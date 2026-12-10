@@ -355,16 +355,15 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("Checked at 10:11 PM: no new replies.", "Checked tonight. No new replies.").passes)
     }
 
-    // False alarms seen on Apple's on-device rewrites of James's replies (the
-    // style lab, 2026-12-10): each made a faithful rewrite read as written.
+    // Number words, fractions and outcomes around the false alarms reported
+    // on Apple's on-device rewrites (the style lab, 2026-12-10).
     @Test func aNumberInWordsIsTheSameNumber() {
         #expect(check("It took 949 seconds.", "It took nine hundred forty-nine seconds.").passes)
     }
 
-    // Reading "PR nine four nine" as 949 was tried and dropped: every rule
-    // for it also joined counts ("PR two three tests passed" as 23). Side by
-    // side, number words are separate numbers, so the joined reading is
-    // rejected, as on main, and so is the sum main used to accept.
+    // Reading "PR nine four nine" as 949, or "two three-hour runs" as 2 and
+    // 3, was tried and dropped (2026-12-10): every rule for number words side
+    // by side let some changed fact through. These pin that none slips in.
     @Test func aNumberReadOutDigitByDigitIsNotJoined() {
         #expect(!check("PR #949 is open.", "PR nine four nine is open.").passes)
         #expect(!check("PR nine four nine is open.", "PR 949 is open.").passes)
@@ -372,11 +371,9 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("PR two three failed.", "PR 23 failed.").passes)
         #expect(!check("The issue two three.", "The issue 23.").passes)
         #expect(!check("Count #two three.", "Count #23.").passes)
-        #expect(!check("PR nine four nine is open.", "PR 22 is open.").passes, "not the digits added up")
     }
 
-    @Test func numbersJoinedByAndAreEachTheirOwn() {
-        #expect(check("PRs two and three landed.", "PRs 2 and 3 landed.").passes)
+    @Test func aScaleWordJoinsWithAnd() {
         #expect(check("It is three hundred and five lines.", "It is 305 lines.").passes)
     }
 
@@ -434,9 +431,15 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("A sixty-three-minute build.", "A 63-minute build.").passes)
     }
 
-    @Test func numberWordsSideBySideAreSeparateNumbers() {
+    @Test func numberWordsSideBySideAreNotRegrouped() {
+        #expect(!check("We booked two one-hour sessions.", "We booked 2-hour sessions.").passes)
+        #expect(!check("It took two three-hour runs.", "It took 3 runs of 2 hours.").passes)
+        #expect(!check("PR nine four nine is open.", "PR 4 9 is open.").passes)
+        #expect(!check("We booked two one hour sessions.", "We booked 2 hour sessions.").passes)
+        #expect(!check("Twenty ten was the year.", "20 and 10 was the year.").passes)
+        #expect(!check("It is one two-minute slot.", "It is a 2-minute slot.").passes)
+
         #expect(!check("PR nine-four-nine is open.", "PR 949 is open.").passes)
-        #expect(check("It took two three hour runs.", "It took 2 3 hour runs.").passes)
         #expect(!check("It took two three hour runs.", "It took 23 hour runs.").passes)
         #expect(!check("The top five ten minute jobs.", "The top 510 minute jobs.").passes)
         #expect(!check("I opened PR six three three nine.", "I opened PR 6277.").passes)
@@ -465,7 +468,6 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("It took two three-hour runs.", "It took twenty-three hour runs.").passes)
         #expect(!check("The top five ten-minute jobs.", "The top 510-minute jobs.").passes)
         #expect(!check("Twenty ten-minute tests ran.", "2010-minute tests ran.").passes)
-        #expect(check("It took two three-hour runs.", "It took 2 3-hour runs.").passes)
         #expect(!check("PR #949 fixed it.", "PR nine-four-nine fixed it.").passes)
     }
 

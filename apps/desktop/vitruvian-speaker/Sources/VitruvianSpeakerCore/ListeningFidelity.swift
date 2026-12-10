@@ -30,10 +30,7 @@ import Foundation
 /// - **Numbers.** PR and issue numbers, versions, times, commit-like codes
 ///   and long numbers must come back exactly. A measurement ("51.4s",
 ///   "197 s", "2.53 GB") may come back rounded ("about 51 seconds"); a plain
-///   count ("20 checks") may not. Numbers said in words count as numbers,
-///   but number words side by side are separate numbers: "two three-hour
-///   runs" is 2 and 3, never 23, and "PR nine four nine" is not 949.
-///   "19/20" may be said "19 of 20".
+///   count ("20 checks") may not. Numbers said in words count as numbers.
 ///   A number in the rewrite that no number in the reply explains is made up.
 /// - **Names.** A name in the middle of a sentence (Greg, Nest Wifi Pro), a
 ///   code-shaped name (AnnouncementStylist, sw1, 111b1b28), a file named by a
@@ -304,34 +301,14 @@ public enum ListeningFidelity {
         /// Numbers said in words ("twenty-one", "three hundred", "six")
         /// written as digits, each marked so the words are what is reported.
         static func digitsForWords(_ text: String) -> String {
-            // "and" joins only after a scale word ("three hundred and five");
-            // "two and three" is two numbers.
-            let scaleAnd = "(?<=(?:hundred|thousand|million)[\\s-]{1,3})and"
-            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:\(NumberWords.wordPattern)|\(scaleAnd)(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
+            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:\(NumberWords.wordPattern)|and(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
             guard let re = try? NSRegularExpression(pattern: pattern) else { return text }
-            func mark(_ words: Substring, _ value: Double) -> String {
-                "\u{1}\(words.replacingOccurrences(of: " ", with: "\u{2}"))\u{3}\(NumberWords.format(value))"
-            }
             var result = ""
             var last = text.startIndex
             for m in re.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-                guard let r = Range(m.range, in: text) else { continue }
-                let phrase = text[r]
-                let parts = NumberWords.parts(of: phrase)
-                if parts.count >= 2 {
-                    result += text[last..<r.lowerBound]
-                    // "two three-hour runs" is 2 and 3, never 23 or 5. Not even
-                    // "PR nine four nine": no rule that joins those was safe.
-                    var from = r.lowerBound
-                    for part in parts {
-                        result += text[from..<part.range.lowerBound] + mark(text[part.range], Double(part.value))
-                        from = part.range.upperBound
-                    }
-                    last = r.upperBound
-                    continue
-                }
-                guard let value = NumberWords.value(of: String(phrase)) else { continue }
-                result += text[last..<r.lowerBound] + mark(phrase, value)
+                guard let r = Range(m.range, in: text), let value = NumberWords.value(of: String(text[r])) else { continue }
+                result += text[last..<r.lowerBound]
+                result += "\u{1}\(String(text[r]).replacingOccurrences(of: " ", with: "\u{2}"))\u{3}\(NumberWords.format(value))"
                 last = r.upperBound
             }
             result += text[last...]
@@ -557,40 +534,6 @@ public enum ListeningFidelity {
                 else if let s = scales[w] { total += max(current, 1) * Double(s); current = 0 }
             }
             return sawNumber ? total + current : nil
-        }
-
-        /// Number words side by side that do not make one number ("nine
-        /// four nine", "two three"), each part
-        /// under a hundred with where it is. A new part starts where the
-        /// words could not go on as one number: a digit after a digit, a
-        /// tens word after anything. One part, or none, when the words are
-        /// one number or use a scale word ("three hundred and five").
-        static func parts(of phrase: Substring) -> [(value: Int, range: Range<String.Index>)] {
-            var out: [(value: Int, range: Range<String.Index>)] = []
-            var openTens = false
-            var i = phrase.startIndex
-            while i < phrase.endIndex {
-                guard phrase[i].isLetter else { i = phrase.index(after: i); continue }
-                var end = i
-                while end < phrase.endIndex, phrase[end].isLetter { end = phrase.index(after: end) }
-                let w = phrase[i..<end].lowercased()
-                if scales[w] != nil || w == "and" { return [] }
-                if let n = ones.firstIndex(of: w) {
-                    if openTens, (1...9).contains(n), let last = out.last {
-                        out[out.count - 1] = (last.value + n, last.range.lowerBound..<end)
-                    } else {
-                        out.append((n, i..<end))
-                    }
-                    openTens = false
-                } else if let t = tens[w] {
-                    out.append((t, i..<end))
-                    openTens = true
-                } else {
-                    return []
-                }
-                i = end
-            }
-            return out
         }
 
         static func format(_ v: Double) -> String {
