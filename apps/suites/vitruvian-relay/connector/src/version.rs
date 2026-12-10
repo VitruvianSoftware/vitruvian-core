@@ -30,7 +30,7 @@ use std::fmt;
 use crate::Result;
 
 /// This build's version. Do not edit by hand: release-please does.
-pub const VERSION: &str = "0.1.3"; // x-release-please-version
+pub const VERSION: &str = "0.1.4"; // x-release-please-version
 
 /// The release-please component, and so the prefix of every release tag.
 pub const COMPONENT: &str = "vitruvian-relay-connector";
