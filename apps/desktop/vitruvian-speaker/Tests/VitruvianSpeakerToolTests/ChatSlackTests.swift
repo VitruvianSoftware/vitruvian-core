@@ -1062,6 +1062,35 @@ final class ChatSlackTests: XCTestCase {
         XCTAssertEqual(tool.settingsEvent(PanelEvent(block: Pages.Block.announcementStyle, kind: .change,
                                                      value: .string("listening.claude"))), .keep)
         XCTAssertEqual(saved.effectiveAnnouncementStyle, .verbatim)
+
+        // The rows' caption is the app's: one text for both.
+        tree = event(tool, Pages.Block.announcementStyle, .tap, .string("custom.gemini"))
+        XCTAssertEqual(Pages.styleModelHelp, SettingsCatalog.styleModelHelp)
+        XCTAssertTrue(texts(tree).contains(SettingsCatalog.styleModelHelp))
+    }
+
+    /// Every row's value is its own row id, so a tap on a list row (an app
+    /// that draws no pop-up menu) and a pick from the menu both read back.
+    func testEveryStyleRowIsItsOwnRowIdAndATapPicksIt() throws {
+        for choice in StyleChoice.all {
+            XCTAssertEqual(Pages.Block.rowId(choice.value), choice.value, choice.value)
+        }
+        let tool = settings(on: .general)
+        _ = tool.settingsPage()
+        let tree = event(tool, Pages.Block.announcementStyle, .tap, .string("casual.gemini"))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .casual)
+        XCTAssertEqual(saved.effectiveStyleModel, .gemini)
+        guard case .list(let styles)? = content(tree, Pages.Block.announcementStyle) else { return XCTFail("no style picker") }
+        XCTAssertEqual(styles.rows.first { $0.trailing == "✓" }?.id, "casual.gemini")
+
+        // Drawn as a pop-up menu, the value is the row's id too.
+        var status = Pages.Status()
+        status.config = saved
+        status.offersChoice = true
+        guard case .choice(let menu)? = Pages.settings(status).blocks.first(where: { $0.id == Pages.Block.announcementStyle })?.content
+        else { return XCTFail("no style menu") }
+        XCTAssertEqual(menu.value, "casual.gemini")
+        XCTAssertEqual(menu.options.map(\.value), StyleChoice.all.map(\.value))
     }
 
     /// The AI voice, as the app's Settings shows it: the engine, the voice

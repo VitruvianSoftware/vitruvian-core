@@ -1180,9 +1180,11 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             guard let picked, AnnounceSourceLabel(rawValue: picked) != nil else { return false }
             _ = try applySetting(.announceSource, picked)
         case Pages.Block.announcementStyle?:
-            // One row of the Style list: the style and its model together.
+            // One row of the Style list: the style and its model together,
+            // read back from its row id. A bare style, which no row sends,
+            // keeps its model.
             guard let picked else { return false }
-            return try applyStyleChoice(picked)
+            return try applyStyleChoice(Pages.Block.rowValue(picked, among: StyleChoice.all.map(\.value)) ?? picked)
         case Pages.Block.customStylePrompt?:
             guard let text = event.text else { return false }
             guard text != (config.customStylePrompt ?? "") else { return false }
@@ -2073,7 +2075,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         let islandOpen = openPanels.contains(Self.islandPanel)
         let usesGemini = config.effectiveLocalEngine == .gemini
             || config.effectivePhoneVoiceEngine == .gemini
-            || config.effectiveStyleModel == .gemini
+            || config.effectiveStyleModel.needsGeminiKey
         if islandOpen || openPanels.contains(Self.settingsPanel) {
             drawnConfig = config
             drawnConfigProblem = configProblem

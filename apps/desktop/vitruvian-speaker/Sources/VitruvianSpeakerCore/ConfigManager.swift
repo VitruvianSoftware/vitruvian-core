@@ -337,6 +337,12 @@ public class ConfigManager: ObservableObject {
         return config != before
     }
 
+    /// Whether a Gemini API key is saved: a blank one counts as none. Read
+    /// afresh each time, as the secrets file can change under the app.
+    public var hasGeminiKey: Bool {
+        !(secrets.load().geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Applies one row of the Style picker (`StyleChoice.value`) through
     /// `SettingsActions.applyStyleChoice` and saves both settings at once;
     /// `true` when anything changed and was written to disk.

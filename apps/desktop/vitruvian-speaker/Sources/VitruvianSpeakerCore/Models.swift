@@ -814,7 +814,7 @@ public struct SpeakerConfig: Codable, Equatable {
     /// a coding agent announces, the style rewords with Gemini, and the key is
     /// not already shown under the Gemini voice controls (`!geminiSpeaks`).
     public var showsStyleGeminiKey: Bool {
-        showsAnnouncementStyle && effectiveAnnouncementStyle != .verbatim && effectiveStyleModel == .gemini && !geminiSpeaks
+        showsAnnouncementStyle && effectiveAnnouncementStyle != .verbatim && effectiveStyleModel.needsGeminiKey && !geminiSpeaks
     }
 
     /// What the Home speakers' Cast voice adds up to, for both Settings'

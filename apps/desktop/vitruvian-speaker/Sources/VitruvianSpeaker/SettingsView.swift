@@ -626,7 +626,7 @@ public struct SettingsView: View {
             get: { StyleChoice(config: configManager.config).value },
             set: { configManager.applyStyleChoice($0) }
         )) {
-            StyleChoiceRows(groups: StyleChoice.groups)
+            StyleChoiceRows(groups: styleGroups)
         }
         .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
 
@@ -643,11 +643,15 @@ public struct SettingsView: View {
             geminiKeyControls
         }
         if configManager.config.effectiveAnnouncementStyle != .verbatim {
-            Text("On this Mac uses Apple's model (macOS 26 and Apple Intelligence). Gemini sends the reply to Google with your Gemini API key. If one fails, the next is used: Gemini, then Apple, then the reply as written. Chat messages and what you type are always read as written.")
+            Text(SettingsCatalog.styleModelHelp + " Chat messages and what you type are always read as written.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
+
+    /// The Style rows Settings offers: every row, since the key field is
+    /// right under the picker.
+    var styleGroups: [[StyleChoice]] { StyleChoice.groups }
 
     /// The Gemini API key, as a token is shown: the field, Save Key, Clear.
     @ViewBuilder

@@ -179,10 +179,18 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
                        "the saved Gemini row stays, so the picker shows what is set")
     }
 
-    /// Settings and the menu bar with the combined picker, as a person meets
-    /// them: a legacy file (listening, no model), and a Gemini row with no key
-    /// (Settings shows the key field under the picker).
-    func testSettingsAndMenuBarDrawTheCombinedStylePicker() throws {
+    /// Settings sits beside the key field: every row, key or not.
+    func testSettingsOffersEveryRowWithOrWithoutAKey() throws {
+        let noKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
+        XCTAssertEqual(settings(noKey).styleGroups, StyleChoice.groups)
+        XCTAssertEqual(settings(noKey).styleGroups.flatMap { $0 }.count, 11)
+    }
+
+    /// Settings and the menu bar render with the combined picker, as a person
+    /// meets them: a legacy file (listening, no model), and a Gemini row with
+    /// no key (Settings shows the key field under the picker). The rows
+    /// themselves are checked above; this checks the screens still draw.
+    func testSettingsAndMenuBarRenderWithTheCombinedStylePicker() throws {
         let legacy = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
         XCTAssertEqual(StyleChoice(config: legacy.configManager.config).label, "Written for listening — on this Mac")
         expectSensible(try Snapshot.render("settings-style-listening-on-this-mac", width: 540) {

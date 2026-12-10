@@ -521,9 +521,7 @@ public struct MenuBarView: View {
     /// The Style rows the menu bar offers: every row once a Gemini key is
     /// saved; without one, no Gemini row but the one in use.
     var styleGroups: [[StyleChoice]] {
-        let hasGeminiKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return StyleChoice.offeredGroups(hasGeminiKey: hasGeminiKey, current: StyleChoice(config: configManager.config))
+        StyleChoice.offeredGroups(hasGeminiKey: configManager.hasGeminiKey, current: StyleChoice(config: configManager.config))
     }
 
     /// Where announcements go right now: "Speaking on Lake Office + This Mac".

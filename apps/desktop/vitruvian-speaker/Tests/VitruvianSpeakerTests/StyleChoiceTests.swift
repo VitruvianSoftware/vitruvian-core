@@ -180,8 +180,30 @@ import Testing
         config.effectiveSpeakLocal = true
         config.effectiveLocalEngine = .apple
         _ = try SettingsActions.applyStyleChoice(choice.value, to: &config)
-        #expect(config.showsStyleGeminiKey == (choice.model == .gemini))
-        #expect(choice.needsGeminiKey == (choice.model == .gemini))
+        #expect(config.showsStyleGeminiKey == choice.needsGeminiKey,
+                "the field follows the row's model, so a new model that needs the key gets it too")
+        #expect(choice.needsGeminiKey == (choice.model?.needsGeminiKey ?? false))
+
+        // Where the Gemini voice already shows the key, not twice.
+        config.effectiveLocalEngine = .gemini
+        #expect(!config.showsStyleGeminiKey)
+    }
+
+    @Test func onlyGeminiNeedsTheKey() {
+        #expect(!StyleModel.apple.needsGeminiKey, "Apple's model runs on this Mac with no key")
+        #expect(StyleModel.gemini.needsGeminiKey)
+        #expect(StyleChoice.all.filter(\.needsGeminiKey).map(\.value)
+                == ["listening.gemini", "plain.gemini", "briefing.gemini", "casual.gemini", "custom.gemini"])
+        #expect(!StyleChoice(style: .verbatim, model: nil).needsGeminiKey)
+    }
+
+    /// The caption under the picker names the rows as the picker does, and
+    /// is one text for the app and the extension.
+    @Test func theCaptionNamesTheRowsAsThePickerDoes() {
+        #expect(SettingsCatalog.styleModelHelp.contains("On this Mac rows use Apple's model"))
+        #expect(SettingsCatalog.styleModelHelp.contains("Gemini rows send the reply to Google"))
+        #expect(SettingsCatalog.styleModelHelp.contains("Gemini, then Apple, then the reply as written"),
+                "the fallback is unchanged")
     }
 
     /// The app's pickers save through the config manager: one pick, both
@@ -203,6 +225,40 @@ import Testing
         #expect(manager.applyStyleChoice("listening.gemini") == false, "the same row writes nothing")
         #expect(manager.applyStyleChoice("haiku.gemini") == false, "an unknown row writes nothing")
         #expect(StyleChoice(config: manager.config).label == "Written for listening — Gemini")
+    }
+
+    /// A blank key is no key, for the menu bar's Gemini rows.
+    @Test @MainActor func theConfigManagerSaysWhetherAGeminiKeyIsSaved() throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("vitruvian-speaker-style-key-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let secrets = SecretStore(fileURL: scratch.appendingPathComponent("secrets.json"))
+        let manager = ConfigManager(configPath: scratch.appendingPathComponent("speaker_broadcast.json"),
+                                    historyPath: scratch.appendingPathComponent("history.json"),
+                                    secrets: secrets, fileSystem: MemoryFiles())
+        #expect(!manager.hasGeminiKey)
+        try secrets.save(Secrets(geminiApiKey: "   "))
+        #expect(!manager.hasGeminiKey, "blank counts as none")
+        try secrets.save(Secrets(geminiApiKey: "test-gemini-key")) // gitleaks:allow
+        #expect(manager.hasGeminiKey)
+    }
+
+    /// A pick the file will not take leaves the settings in memory as they were.
+    @Test @MainActor func aPickThatCannotBeSavedChangesNothing() throws {
+        final class FailingWrites: ConfigFileSystem, @unchecked Sendable {
+            struct Refused: Error {}
+            func read(_ url: URL) throws -> Data? { nil }
+            func write(_ data: Data, to url: URL) throws { throw Refused() }
+        }
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("vitruvian-speaker-style-fail-\(UUID().uuidString)")
+        let manager = ConfigManager(configPath: scratch.appendingPathComponent("speaker_broadcast.json"),
+                                    historyPath: scratch.appendingPathComponent("history.json"),
+                                    secrets: SecretStore(fileURL: scratch.appendingPathComponent("secrets.json")),
+                                    fileSystem: FailingWrites())
+        let before = manager.config
+        #expect(manager.applyStyleChoice("casual.gemini") == false)
+        #expect(manager.config == before)
+        #expect(StyleChoice(config: manager.config).label == "As written")
     }
 
     @Test func theCatalogKeepsBothSettingsForThePhone() {

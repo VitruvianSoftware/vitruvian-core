@@ -291,9 +291,7 @@ public enum Pages {
         + "Written for listening has a language model say the whole reply for the ear (tables as sentences, "
         + "no symbols) and is used only when it keeps every number and name; the other styles say it in a "
         + "sentence or two. Chat messages and what you type are always read as written."
-    public static let styleModelHelp = "Apple's model runs on this Mac (macOS 26 and Apple Intelligence). "
-        + "Gemini sends the reply to Google with your Gemini API key. "
-        + "If one fails, the next is used: Gemini, then Apple, then the reply as written."
+    public static let styleModelHelp = SettingsCatalog.styleModelHelp
     public static let geminiKeyHelp = "Make a key at aistudio.google.com › Get API key. "
         + "With Gemini TTS, what this Mac says is sent to Google to be spoken; "
         + "with no key, or when Gemini fails, this Mac uses the Mac voice below."
