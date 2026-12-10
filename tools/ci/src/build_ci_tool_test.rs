@@ -300,39 +300,90 @@ fn every_tool_a_workflow_builds_compiles_with_the_actions_own_rustc_lines() {
     }
 
     let ws = workspace(&tools);
-    let runner_temp = tmp();
     let shim = rustc_shim();
-    // One RUNNER_TEMP for every tool, as in a job that builds two of them.
-    let pairs = caller_deps();
+    let pairs: Vec<(String, String)> = caller_deps().into_iter().collect();
     let built_tools: BTreeSet<String> = pairs.iter().map(|(t, _)| t.clone()).collect();
     assert_eq!(
         built_tools, tools,
         "every caller's tool must be built with its deps"
     );
-    for (t, d) in &pairs {
-        let s = run_step_deps(&script, t, d, &ws, &runner_temp, &shim);
-        assert!(
-            s.out.status.success(),
-            "building {t} failed ({:?})\nstdout:\n{}\nstderr:\n{}",
-            s.out.status,
-            text(&s.out.stdout),
-            text(&s.out.stderr)
-        );
-        assert!(
-            text(&s.out.stdout).lines().any(|l| l.starts_with("rustc ")),
-            "{t}: the step must log `rustc --version`:\n{}",
-            text(&s.out.stdout)
-        );
-        let built = runner_temp.join("ci-tools").join(t);
-        assert_eq!(
-            s.github_output,
-            format!("path={}\n", built.display()),
-            "the step's only output is the binary's path"
-        );
-        let mode = fs::metadata(&built).unwrap().permissions().mode();
-        assert!(mode & 0o111 != 0, "{} is not executable", built.display());
 
-        // Same answer as the Bazel-built binary, from the same empty start.
+    // Each (tool, deps) pair builds in its own RUNNER_TEMP, so the pairs can
+    // run on parallel workers without clobbering RUNNER_TEMP/ci-tools.
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |n| n.get().min(6))
+        .min(pairs.len())
+        .max(1);
+    let next = AtomicUsize::new(0);
+    let mut failures: Vec<(usize, String)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut failed = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::SeqCst);
+                        let Some((t, d)) = pairs.get(i) else { break };
+                        let runner_temp = tmp();
+                        if let Err(e) = check_built(&script, t, d, &ws, &runner_temp, &shim, true) {
+                            failed.push((i, e));
+                        }
+                    }
+                    failed
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a build worker panicked"))
+            .collect()
+    });
+    // Report in the pairs' order, whatever order the workers finished in.
+    failures.sort();
+    assert!(
+        failures.is_empty(),
+        "{} of {} tool builds failed:\n\n{}",
+        failures.len(),
+        pairs.len(),
+        failures
+            .iter()
+            .map(|(_, e)| e.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    );
+
+    // One RUNNER_TEMP for two tools, one after the other, as in a job that
+    // builds two of them: the second build must not break the first's binary.
+    let mut distinct = Vec::new();
+    for (t, d) in &pairs {
+        if !distinct.iter().any(|(dt, _): &(String, String)| dt == t) {
+            distinct.push((t.clone(), d.clone()));
+        }
+        if distinct.len() == 2 {
+            break;
+        }
+    }
+    assert_eq!(
+        distinct.len(),
+        2,
+        "the shared-RUNNER_TEMP check needs two tools a workflow builds"
+    );
+    let shared = tmp();
+    for (t, d) in &distinct {
+        if let Err(e) = check_built(&script, t, d, &ws, &shared, &shim, false) {
+            panic!("shared RUNNER_TEMP: {e}");
+        }
+    }
+    for (t, _) in &distinct {
+        let built = shared.join("ci-tools").join(t);
+        let mode = fs::metadata(&built)
+            .unwrap_or_else(|e| panic!("shared RUNNER_TEMP: {}: {e}", built.display()))
+            .permissions()
+            .mode();
+        assert!(
+            mode & 0o111 != 0,
+            "shared RUNNER_TEMP: {} is not executable after building both tools",
+            built.display()
+        );
         let bazel_bin = PathBuf::from(format!("tools/ci/{t}"));
         if bazel_bin.exists() {
             let cwd = tmp();
@@ -340,10 +391,70 @@ fn every_tool_a_workflow_builds_compiles_with_the_actions_own_rustc_lines() {
             assert_eq!(
                 bare(&built, &cwd),
                 bare(&bazel, &cwd),
-                "{t}: the rustc build and the Bazel build disagree on an empty environment"
+                "shared RUNNER_TEMP: {t} built beside another tool disagrees with the Bazel build"
             );
         }
     }
+}
+
+/// Runs the step for `tool` with `deps` into `runner_temp` and checks what
+/// it left there: a logged `rustc --version`, the binary's path as the only
+/// output, an executable binary and, when `parity` is set, the same answer as
+/// the Bazel-built binary from the same empty start. Returns the failure as
+/// text so parallel callers can report every one, in a stable order.
+fn check_built(
+    script: &str,
+    t: &str,
+    d: &str,
+    ws: &Path,
+    runner_temp: &Path,
+    shim: &Path,
+    parity: bool,
+) -> Result<(), String> {
+    let s = run_step_deps(script, t, d, ws, runner_temp, shim);
+    let stdout = text(&s.out.stdout);
+    if !s.out.status.success() {
+        return Err(format!(
+            "building {t} (deps {d:?}) failed ({:?})\nstdout:\n{stdout}\nstderr:\n{}",
+            s.out.status,
+            text(&s.out.stderr)
+        ));
+    }
+    if !stdout.lines().any(|l| l.starts_with("rustc ")) {
+        return Err(format!(
+            "{t}: the step must log `rustc --version`:\n{stdout}"
+        ));
+    }
+    let built = runner_temp.join("ci-tools").join(t);
+    let want = format!("path={}\n", built.display());
+    if s.github_output != want {
+        return Err(format!(
+            "{t}: the step's only output is the binary's path\n  want: {want:?}\n   got: {:?}",
+            s.github_output
+        ));
+    }
+    let mode = fs::metadata(&built)
+        .map_err(|e| format!("{t}: {}: {e}", built.display()))?
+        .permissions()
+        .mode();
+    if mode & 0o111 == 0 {
+        return Err(format!("{} is not executable", built.display()));
+    }
+
+    // Same answer as the Bazel-built binary, from the same empty start.
+    let bazel_bin = PathBuf::from(format!("tools/ci/{t}"));
+    if parity && bazel_bin.exists() {
+        let cwd = tmp();
+        let bazel = fs::canonicalize(&bazel_bin).unwrap();
+        let (ours, theirs) = (bare(&built, &cwd), bare(&bazel, &cwd));
+        if ours != theirs {
+            return Err(format!(
+                "{t}: the rustc build and the Bazel build disagree on an empty environment\n  \
+                 rustc: {ours:?}\n  bazel: {theirs:?}"
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[test]

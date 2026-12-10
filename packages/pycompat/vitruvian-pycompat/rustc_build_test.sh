@@ -8,6 +8,11 @@
 # (agent-app-permissions), and release-scope with its tests (the required
 # release-scope check). Their only CI is a schedule or a push to main, so
 # without this a missing link surfaces the next morning, not on the PR.
+#
+# The tools build concurrently, one job per output directory (a tool's binary
+# and its --test share a directory, so they stay in one job, in order), all
+# sharing one RUSTC_BUILD_CACHE_DIR: pycompat and jq compile once, and the
+# cache's locking is exercised by real contention on every run.
 set -euo pipefail
 
 : "${REAL_RUSTC:?}"
@@ -16,60 +21,159 @@ RUSTC=$(cd "$(dirname "$REAL_RUSTC")" && pwd)/$(basename "$REAL_RUSTC")
 build=packages/pycompat/vitruvian-pycompat/rustc-build.sh
 out=${TEST_TMPDIR:-$(mktemp -d)}
 
-bash "$build" "$out/sync" sync_downloads \
-	tools/sync-downloads/src/lib.rs tools/sync-downloads/src/main.rs
-"$out/sync/sync_downloads" --help >/dev/null
-echo "PASS sync_downloads builds with plain rustc and runs"
+export RUSTC_BUILD_CACHE_DIR="$out/_rlib_cache"
+mkdir -p "$RUSTC_BUILD_CACHE_DIR"
 
-bash "$build" "$out/drift" permission_drift \
-	tools/agent-app/src/lib.rs tools/agent-app/src/main.rs \
-	--cfg 'feature="standalone_permission_drift"'
-"$out/drift/permission_drift" --help >/dev/null
-echo "PASS permission_drift builds with plain rustc and runs"
+# A rustc that logs the crate it compiles, so the cache's "at most once" is
+# checked, not assumed.
+calls="$out/_rustc_calls"
+: >"$calls"
+mkdir -p "$out/_shim"
+cat >"$out/_shim/rustc" <<EOF
+#!/bin/sh
+prev=
+for a in "\$@"; do
+    [ "\$prev" = --crate-name ] && echo "\$a" >>'$calls'
+    prev=\$a
+done
+exec '$RUSTC' "\$@"
+EOF
+chmod +x "$out/_shim/rustc"
+RUSTC="$out/_shim/rustc"
 
-bash "$build" "$out/scope" release_scope \
-	tools/release-scope/src/lib.rs tools/release-scope/src/main.rs
-"$out/scope/release_scope" --help >/dev/null
-bash "$build" --test "$out/scope" release_scope tools/release-scope/src/lib.rs
-"$out/scope/release_scope-test" >/dev/null
-echo "PASS release_scope and its tests build with plain rustc and run"
+sync_downloads() {
+	bash "$build" "$out/sync" sync_downloads \
+		tools/sync-downloads/src/lib.rs tools/sync-downloads/src/main.rs
+	"$out/sync/sync_downloads" --help >/dev/null
+	echo "PASS sync_downloads builds with plain rustc and runs"
+}
 
-bash "$build" --lib "$out/appset-lib" appset_render \
-	tools/gitops/appset-render/src/lib.rs -O
-test -f "$out/appset-lib/libvitruvian_pycompat.rlib"
-test -f "$out/appset-lib/libappset_render.rlib"
-echo "PASS appset_render rlib builds with plain rustc (--lib) and links pycompat"
+permission_drift() {
+	bash "$build" "$out/drift" permission_drift \
+		tools/agent-app/src/lib.rs tools/agent-app/src/main.rs \
+		--cfg 'feature="standalone_permission_drift"'
+	"$out/drift/permission_drift" --help >/dev/null
+	echo "PASS permission_drift builds with plain rustc and runs"
+}
 
-bash "$build" "$out/appset" appset_render \
-	tools/gitops/appset-render/src/lib.rs tools/gitops/appset-render/src/main.rs -O
-"$out/appset/appset_render" --help >/dev/null 2>&1
-bash "$build" --test "$out/appset" appset_render tools/gitops/appset-render/src/lib.rs -O
-"$out/appset/appset_render-test" >/dev/null
-echo "PASS appset_render and its tests build with plain rustc and run"
+release_scope() {
+	bash "$build" "$out/scope" release_scope \
+		tools/release-scope/src/lib.rs tools/release-scope/src/main.rs
+	"$out/scope/release_scope" --help >/dev/null
+	bash "$build" --test "$out/scope" release_scope tools/release-scope/src/lib.rs
+	"$out/scope/release_scope-test" >/dev/null
+	echo "PASS release_scope and its tests build with plain rustc and run"
+}
 
-bash "$build" "$out/pipeline" pipeline_status \
-	tools/pipeline-status/src/lib.rs tools/pipeline-status/src/main.rs -O
-test -f "$out/pipeline/libvitruvian_jq.rlib"
-test -x "$out/pipeline/pipeline_status"
-bash "$build" --test "$out/pipeline" pipeline_status tools/pipeline-status/src/lib.rs -O
-"$out/pipeline/pipeline_status-test" >/dev/null
-echo "PASS pipeline_status and its tests build with plain rustc (linking vitruvian_jq) and run"
+appset_render_lib() {
+	bash "$build" --lib "$out/appset-lib" appset_render \
+		tools/gitops/appset-render/src/lib.rs -O
+	test -f "$out/appset-lib/libvitruvian_pycompat.rlib"
+	test -f "$out/appset-lib/libappset_render.rlib"
+	echo "PASS appset_render rlib builds with plain rustc (--lib) and links pycompat"
+}
 
-bash "$build" "$out/osv" osv_scan tools/osv-scan/src/lib.rs tools/osv-scan/src/main.rs
-test -f "$out/osv/libvitruvian_jq.rlib"
-test -x "$out/osv/osv_scan"
-echo "PASS osv_scan builds with plain rustc (linking vitruvian_jq)"
+appset_render() {
+	bash "$build" "$out/appset" appset_render \
+		tools/gitops/appset-render/src/lib.rs tools/gitops/appset-render/src/main.rs -O
+	"$out/appset/appset_render" --help >/dev/null 2>&1
+	bash "$build" --test "$out/appset" appset_render tools/gitops/appset-render/src/lib.rs -O
+	"$out/appset/appset_render-test" >/dev/null
+	echo "PASS appset_render and its tests build with plain rustc and run"
+}
 
-bash "$build" "$out/catalog-bump" catalog catalog/src/lib.rs catalog/src/bin/bump.rs
-test -f "$out/catalog-bump/libvitruvian_pycompat.rlib"
-"$out/catalog-bump/catalog" --help >/dev/null
-bash "$build" "$out/catalog-dl" catalog catalog/src/lib.rs catalog/src/bin/check_downloads.rs -O
-test -f "$out/catalog-dl/libvitruvian_pycompat.rlib"
-"$out/catalog-dl/catalog" --help >/dev/null
-echo "PASS catalog (bump and check_downloads) build with plain rustc (linking vitruvian_pycompat) and run"
+pipeline_status() {
+	bash "$build" "$out/pipeline" pipeline_status \
+		tools/pipeline-status/src/lib.rs tools/pipeline-status/src/main.rs -O
+	test -f "$out/pipeline/libvitruvian_jq.rlib"
+	test -x "$out/pipeline/pipeline_status"
+	bash "$build" --test "$out/pipeline" pipeline_status tools/pipeline-status/src/lib.rs -O
+	"$out/pipeline/pipeline_status-test" >/dev/null
+	echo "PASS pipeline_status and its tests build with plain rustc (linking vitruvian_jq) and run"
+}
 
-bash "$build" "$out/registry-trust" registry_trust \
-	tools/registry-trust/src/lib.rs tools/registry-trust/src/main.rs
-test -f "$out/registry-trust/libvitruvian_pycompat.rlib"
-test -x "$out/registry-trust/registry_trust"
-echo "PASS registry_trust builds with plain rustc (linking vitruvian_pycompat)"
+osv_scan() {
+	bash "$build" "$out/osv" osv_scan tools/osv-scan/src/lib.rs tools/osv-scan/src/main.rs
+	test -f "$out/osv/libvitruvian_jq.rlib"
+	test -x "$out/osv/osv_scan"
+	echo "PASS osv_scan builds with plain rustc (linking vitruvian_jq)"
+}
+
+catalog_bump() {
+	bash "$build" "$out/catalog-bump" catalog catalog/src/lib.rs catalog/src/bin/bump.rs
+	test -f "$out/catalog-bump/libvitruvian_pycompat.rlib"
+	"$out/catalog-bump/catalog" --help >/dev/null
+	echo "PASS catalog bump builds with plain rustc (linking vitruvian_pycompat) and runs"
+}
+
+catalog_check_downloads() {
+	bash "$build" "$out/catalog-dl" catalog catalog/src/lib.rs catalog/src/bin/check_downloads.rs -O
+	test -f "$out/catalog-dl/libvitruvian_pycompat.rlib"
+	"$out/catalog-dl/catalog" --help >/dev/null
+	echo "PASS catalog check_downloads builds with plain rustc (linking vitruvian_pycompat) and runs"
+}
+
+registry_trust() {
+	bash "$build" "$out/registry-trust" registry_trust \
+		tools/registry-trust/src/lib.rs tools/registry-trust/src/main.rs
+	test -f "$out/registry-trust/libvitruvian_pycompat.rlib"
+	test -x "$out/registry-trust/registry_trust"
+	echo "PASS registry_trust builds with plain rustc (linking vitruvian_pycompat)"
+}
+
+jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
+	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust)
+max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
+logs="$out/_logs"
+mkdir -p "$logs"
+
+# bash 3.2 (macOS) has no `wait -n`: throttle by polling the running count.
+pids=()
+for j in "${jobs_list[@]}"; do
+	while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do sleep 0.1; done
+	(
+		set -euo pipefail
+		"$j"
+	) >"$logs/$j.log" 2>&1 &
+	pids+=("$!")
+done
+
+failed=()
+for i in "${!jobs_list[@]}"; do
+	j=${jobs_list[$i]}
+	if wait "${pids[$i]}"; then
+		grep '^PASS ' "$logs/$j.log" || {
+			echo "FAIL $j: exited 0 but printed no PASS line" >&2
+			failed+=("$j")
+		}
+	else
+		rc=$?
+		echo "FAIL $j (exit $rc); its output:" >&2
+		sed 's/^/    /' "$logs/$j.log" >&2
+		failed+=("$j")
+	fi
+done
+
+# The shared cache did its job: each crate compiled once, no lock left behind.
+for crate in vitruvian_pycompat vitruvian_jq; do
+	if [ ! -f "$RUSTC_BUILD_CACHE_DIR/lib$crate.rlib" ]; then
+		echo "FAIL lib$crate.rlib is missing from $RUSTC_BUILD_CACHE_DIR:" >&2
+		ls -la "$RUSTC_BUILD_CACHE_DIR" >&2
+		failed+=("$crate-cached")
+	fi
+	n=$(grep -cx "$crate" "$calls" || true)
+	if [ "$n" -ne 1 ]; then
+		echo "FAIL $crate compiled $n times with a shared RUSTC_BUILD_CACHE_DIR; want 1" >&2
+		failed+=("$crate-once")
+	fi
+done
+if ls -d "$RUSTC_BUILD_CACHE_DIR"/.lock.* >/dev/null 2>&1; then
+	echo "FAIL a lock directory was left in $RUSTC_BUILD_CACHE_DIR" >&2
+	failed+=(cache-locks)
+fi
+
+if [ "${#failed[@]}" -gt 0 ]; then
+	echo "FAILED: ${failed[*]}" >&2
+	exit 1
+fi
+echo "PASS all ${#jobs_list[@]} plain-rustc builds"
