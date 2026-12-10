@@ -49,18 +49,20 @@
 
   <rect x="24" y="266" width="276" height="330" rx="6" class="box-bg" />
   <text x="42" y="294" class="accent">2. SHIPPED REPOS &amp; PLUGINS</text>
-  <text x="42" y="322" class="code">vitruvian-slack-mcp</text>
-  <text x="42" y="340" class="box-body">Rust server · 47 tools · v1.27.0</text>
-  <text x="42" y="368" class="code">vitruvian-roborock-mcp</text>
-  <text x="42" y="386" class="box-body">Rust rrctl + MCP · v0.2.0</text>
-  <text x="42" y="414" class="code">vitruvian-tesla-mcp</text>
-  <text x="42" y="432" class="box-body">Go teslactl + MCP · v0.1.0</text>
-  <text x="42" y="460" class="code">vitruvian-desktop-relay-mcp</text>
-  <text x="42" y="478" class="box-body">macOS connector · v0.1.2</text>
-  <text x="42" y="506" class="code">vitruvian-orchestrator</text>
-  <text x="42" y="524" class="box-body">agy · OpenCode (npm) · Claude</text>
-  <text x="42" y="552" class="code">gh-watch</text>
-  <text x="42" y="570" class="box-body">Antigravity PR &amp; CI watcher</text>
+  <text x="42" y="316" class="code">vitruvian-slack-mcp</text>
+  <text x="42" y="332" class="box-body">Rust server · 47 tools · v1.27.0</text>
+  <text x="42" y="355" class="code">vitruvian-roborock-mcp</text>
+  <text x="42" y="371" class="box-body">Rust rrctl + MCP · v0.2.0</text>
+  <text x="42" y="394" class="code">vitruvian-tesla-mcp</text>
+  <text x="42" y="410" class="box-body">Go teslactl + MCP · v0.1.0</text>
+  <text x="42" y="433" class="code">vitruvian-pagerduty-mcp</text>
+  <text x="42" y="449" class="box-body">Rust pdctl + MCP · v0.1.7</text>
+  <text x="42" y="472" class="code">vitruvian-desktop-relay-mcp</text>
+  <text x="42" y="488" class="box-body">macOS connector · v0.1.2</text>
+  <text x="42" y="511" class="code">vitruvian-orchestrator</text>
+  <text x="42" y="527" class="box-body">agy · OpenCode (npm) · Claude</text>
+  <text x="42" y="550" class="code">gh-watch</text>
+  <text x="42" y="566" class="box-body">Antigravity PR &amp; CI watcher</text>
 
   <!-- Routing Arrows -->
   <line x1="300" y1="220" x2="342" y2="220" class="flow-ok" marker-end="url(#arr-ok)" />
@@ -73,15 +75,15 @@
   <!-- Row 1 Cards -->
   <rect x="366" y="150" width="216" height="90" rx="5" class="card-bg" />
   <text x="380" y="174" class="box-head">Official MCP Registry</text>
-  <text x="380" y="196" class="code">4 servers active (OIDC)</text>
-  <text x="380" y="214" class="box-body">Slack · Roborock</text>
-  <text x="380" y="229" class="box-body">Tesla · Desktop Relay</text>
+  <text x="380" y="196" class="code">5 servers active (OIDC)</text>
+  <text x="380" y="214" class="box-body">Slack · Roborock · Tesla</text>
+  <text x="380" y="229" class="box-body">PagerDuty · Desktop Relay</text>
 
   <rect x="594" y="150" width="216" height="90" rx="5" class="card-bg" />
   <text x="608" y="174" class="box-head">Glama.ai</text>
-  <text x="608" y="196" class="code">Slack v0.1.0 (B / License A)</text>
-  <text x="608" y="214" class="code">Tesla v0.1.0 (B / License A)</text>
-  <text x="608" y="229" class="box-body">Claimed &amp; container-tested</text>
+  <text x="608" y="196" class="code">Slack &amp; Tesla (B / License A)</text>
+  <text x="608" y="214" class="code">PagerDuty (Claimed / Lic A)</text>
+  <text x="608" y="229" class="box-body">3 live · Roborock in queue</text>
 
   <rect x="822" y="150" width="216" height="90" rx="5" class="card-bg" />
   <text x="836" y="174" class="box-head">mcpservers.org (+ wong2)</text>
@@ -98,9 +100,9 @@
 
   <rect x="594" y="254" width="216" height="90" rx="5" class="card-bg" />
   <text x="608" y="278" class="box-head">Gemini CLI Extensions</text>
-  <text x="608" y="300" class="code">3 Vitruvian extensions</text>
-  <text x="608" y="318" class="box-body">roborock · tesla · code</text>
-  <text x="608" y="333" class="box-body">Auto-crawled via topic</text>
+  <text x="608" y="300" class="code">4 Vitruvian extensions</text>
+  <text x="608" y="318" class="box-body">roborock · tesla · pagerduty</text>
+  <text x="608" y="333" class="box-body">vitruvian-code · auto-crawled</text>
 
   <rect x="822" y="254" width="216" height="90" rx="5" class="card-bg" />
   <text x="836" y="278" class="box-head">Direct Harnesses &amp; npm</text>
@@ -123,9 +125,9 @@
   <text x="724" y="484" class="box-body">gh-watch · orchestrator · roborock · tesla</text>
 
   <rect x="366" y="508" width="328" height="76" rx="5" class="card-bg" />
-  <text x="380" y="532" class="box-head">Glama Moderation Queue</text>
-  <text x="380" y="552" class="code">vitruvian-roborock-mcp</text>
-  <text x="380" y="570" class="box-body">Submitted &amp; awaiting Glama review</text>
+  <text x="380" y="532" class="box-head">Glama Moderation &amp; Scoring</text>
+  <text x="380" y="552" class="code">Roborock: pending Glama review</text>
+  <text x="380" y="570" class="box-body">PagerDuty: awaiting TDQS release</text>
 
   <rect x="710" y="508" width="328" height="76" rx="5" class="card-bg" />
   <text x="724" y="532" class="box-head">Upstream Catalog Crawlers</text>
