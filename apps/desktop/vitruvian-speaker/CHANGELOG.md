@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.3...vitruvian-speaker-v1.52.0) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-speaker:** add a "Written for listening" announcement style ([#6315](https://github.com/VitruvianSoftware/vitruvian-core/issues/6315)) ([51c3115](https://github.com/VitruvianSoftware/vitruvian-core/commit/51c3115422a0dcc43602b3e8eba65f37f517c347))
+
 ## [1.51.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.2...vitruvian-speaker-v1.51.3) (2026-12-10)
 
 
