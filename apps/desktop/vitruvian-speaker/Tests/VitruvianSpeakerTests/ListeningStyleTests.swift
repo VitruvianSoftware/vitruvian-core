@@ -369,12 +369,10 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("It is three hundred and five lines.", "It is 305 lines.").passes)
     }
 
-    @Test func aWholeFractionOfChecksMaySayTheyPassed() {
-        #expect(check("The catalog bump is in (PR #6182, 19/19 post-merge checks).",
-                      "The catalog bump is in: PR 6182 passed all 19 post-merge checks.").passes)
-        #expect(check("Bazel: 17 of 17 tests.", "Bazel passed all 17 tests.").passes)
-        #expect(check("CI is 19/19 checks.", "CI is 19 of 19 checks.").passes, "X of Y is X/Y")
+    @Test func aFractionMaySayItsSlashAsOf() {
+        #expect(check("CI is 19/19 checks.", "CI is 19 of 19 checks.").passes)
         #expect(check("CI is 19/20 checks.", "CI is 19 of 20 checks.").passes)
+        #expect(check("CI is 19/19 checks.", "CI is all 19 checks.").passes)
     }
 
     // What the rules above must still catch.
@@ -388,8 +386,9 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
 
     @Test func aFractionMustStillBeSaidAsItWas() {
         #expect(check("CI: 19/20 checks.", "CI passed all 20 checks.").dropped == ["19"])
-        #expect(check("CI: 19/20 checks.", "CI passed 19 of 20 checks.").invented == ["passed"],
-                "only a whole fraction says they passed")
+        #expect(check("CI: 19/20 checks.", "CI passed 19 of 20 checks.").invented == ["passed"])
+        #expect(check("Bazel: 17 of 17 tests.", "Bazel passed all 17 tests.").invented == ["passed"],
+                "a whole count does not say they passed")
         #expect(check("Shards: 19/19 tests skipped.", "All 19 tests passed.").invented == ["passed"])
         #expect(check("Uploaded 19/19 files.", "All 19 files passed.").invented == ["passed"])
         #expect(check("19/19 tests, but the deploy failed.", "All 19 tests passed, and the deploy passed.").dropped == ["failed"])
@@ -397,19 +396,43 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("CI: 19/19 checks.", "CI passed about 20 checks.").passes, "a count is not rounded")
     }
 
-    // Found in review: "all passed" must not hide a skipped check or a
-    // partial fraction elsewhere in the reply.
-    @Test func aWholeFractionDoesNotSayTheyPassedWhenTheReplyHedges() {
+    // Found in review: "all passed" would hide a skipped or hung check, so
+    // a whole count never licenses "passed".
+    @Test func aWholeFractionDoesNotSayTheyPassed() {
         let allPassed = "All 19 checks passed."
         #expect(check("19/19 checks; one skipped.", allPassed).invented == ["passed"])
         #expect(check("19/19 checks. Some were skipped.", allPassed).invented == ["passed"])
         #expect(check("19/19 skipped checks.", allPassed).invented == ["passed"])
-        for hedge in ["aborted", "ignored", "quarantined", "excluded", "incomplete", "unfinished", "in progress"] {
+        for hedge in ["aborted", "ignored", "quarantined", "excluded", "incomplete", "unfinished", "in progress",
+                      "hung", "stalled", "errored", "unverified", "deferred", "waived", "untested", "unrun", "stale",
+                      "lost", "omitted", "unchecked", "dropped", "open", "unstable", "unreachable"] {
             #expect(check("19/19 checks, one \(hedge).", allPassed).invented == ["passed"], "\(hedge)")
         }
         #expect(check("19/19 checks and 19/20 tests.", "All 19 checks and all 20 tests passed.").invented
             .contains("passed"), "a partial fraction anywhere")
+        #expect(check("19/19 checks and nineteen of twenty tests.", "All 19 checks and all 20 tests passed.").invented
+            .contains("passed"))
         #expect(check("00/00 checks.", "All 0 checks passed.").invented == ["passed"])
+    }
+
+    @Test func aHyphenatedNumberBeforeAUnitStaysOneNumber() {
+        #expect(check("Use a twenty-four-hour window.", "Use a 24-hour window.").passes)
+        #expect(check("It is a twenty-one-day trial.", "It is a 21-day trial.").passes)
+        #expect(check("A sixty-three-minute build.", "A 63-minute build.").passes)
+    }
+
+    @Test func onlyAnIdentifierIsReadInParts() {
+        #expect(check("I opened number six three three nine.", "I opened PR 6339.").passes)
+        #expect(check("PR nine-four-nine is open.", "PR 949 is open.").passes)
+        #expect(check("It took two three hour runs.", "It took 2 3 hour runs.").passes)
+        #expect(!check("It took two three hour runs.", "It took 23 hour runs.").passes)
+        #expect(!check("The top five ten minute jobs.", "The top 510 minute jobs.").passes)
+        #expect(!check("I opened number six three three nine.", "I opened PR 6277.").passes)
+    }
+
+    @Test func erroredIsAFailure() {
+        #expect(check("The job errored.", "The job finished.").dropped == ["errored"])
+        #expect(check("The job errored.", "The job errored.").passes)
     }
 
     @Test func aCountBeforeAHyphenatedWordIsNotPartOfALongerNumber() {
