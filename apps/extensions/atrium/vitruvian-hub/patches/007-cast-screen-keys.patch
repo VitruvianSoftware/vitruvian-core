@@ -1,6 +1,6 @@
 --- a/server/dashhub/cast.py
 +++ b/server/dashhub/cast.py
-@@ -21,10 +21,14 @@ PAGE_GRACE = 45
+@@ -22,10 +22,14 @@
  TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
  
  
@@ -20,15 +20,15 @@
  def shown(query):
 --- a/server/dashhub/routes/preferences.py
 +++ b/server/dashhub/routes/preferences.py
-@@ -9,6 +9,7 @@ from aiohttp import web
+@@ -11,6 +11,7 @@
  
- from .. import i18n
+ from .. import i18n, whatsnew
  from ..cast import CastKeeper, cast_url
 +from .. import screen_key
+ from ..market import app_version
  from ..updates import ACTIONS
  from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
- from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, _host, _announce
-@@ -57,7 +58,7 @@ def _casts(value, errors):
+@@ -61,7 +62,7 @@
  
  def _keepers(app):
      settings, page = app["settings"], app["shown"].get
@@ -39,7 +39,7 @@
  
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -6,7 +6,7 @@ import time
+@@ -6,7 +6,7 @@
  
  from aiohttp import web
  
@@ -48,7 +48,7 @@
  from .automations import Automations
  from .cast import shown
  from .host import Host
-@@ -34,7 +34,7 @@ async def events(req):
+@@ -34,7 +34,7 @@
      queue.ip = req.remote
      host.clients.add(queue)
      viewers[req.remote] = viewers.get(req.remote, 0) + 1

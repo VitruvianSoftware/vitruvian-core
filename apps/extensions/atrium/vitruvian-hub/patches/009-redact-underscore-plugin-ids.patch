@@ -1,13 +1,21 @@
 --- a/server/dashhub/host.py
 +++ b/server/dashhub/host.py
-@@ -251,7 +251,9 @@
+@@ -281,13 +281,15 @@
+         and a screen without commands also gets what hide_commands() leaves."""
+         private = getattr(self, "private_state_ids", ())
+         if role == "admin" or (role != "view" and commands
+-                               and not any(k.partition("_")[0] in private for k in data)):
++                               and not any(k == p or k.startswith(p + "_") for p in private for k in data)):
              return data
          out = {}
          for key, value in data.items():
 -            plugin = self.plugins.get(key.split("_")[0])
+-            if key.partition("_")[0] in private:
 +            # The longest extension id that owns this key (an id may itself contain "_").
 +            pid = max((p for p in self.plugins if key == p or key.startswith(p + "_")), key=len, default=None)
++            if (pid or key.partition("_")[0]) in private:
+                 continue
 +            plugin = self.plugins.get(pid) if pid else None
-             out[key] = plugin.redact(key, value) if plugin and value is not None else value
-         return out
- 
+             if plugin and value is not None:
+                 value = plugin.redact(key, value) if role == "view" else value
+                 value = value if commands else plugin.hide_commands(key, value)

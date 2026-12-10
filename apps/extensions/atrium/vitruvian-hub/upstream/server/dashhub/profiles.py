@@ -2,7 +2,7 @@ import copy
 import json
 import re
 import time
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlsplit
 
 from . import i18n
 from .deck import migrate_http, new_id, profile_trigger, walk
@@ -15,10 +15,16 @@ SENSITIVE = {"windows.command", "windows.open", "windows.app", "windows.power", 
              "windows.recycle", "keyboard.text", "keyboard.hotkey", "network.wake", "youtube.chat",
              "twitch.chat", "twitch.announce", "twitch.raid", "twitch.ad", "twitch.shoutout", "twitch.title", "twitch.category"}
 SENSITIVE_PLUGINS = {"homeassistant", "googlehome"}
-SECRET_KEY = re.compile(r"token|secret|pass|auth|key|sig|session|cookie", re.I)
 GESTURES = ("actions", "holdActions", "doubleActions")
 API_REF = re.compile(r"\bapi\.(\w+)")
 API_KEYS = ("name", "method", "url", "headers", "body", "path", "map", "whole", "mode", "script", "every", "open", "manual")
+API_PRIVATE = ("url", "headers", "body", "script")
+FREE_TEXT = ("text", "textarea", "secret", "list")
+NESTED = ("then", "else", "actions", "branches")
+PLAIN_WORD = re.compile(r"[a-z][a-z_-]{0,23}(?:\.(?:json|xml|csv|txt))?|v?\d{1,2}(?:\.\d{1,2})?|\{[\w.+-]{1,40}\}")
+PARAM_NAME = re.compile(r"[A-Za-z][A-Za-z_-]{0,23}")
+HEADER_NAME = re.compile(r"[A-Za-z][A-Za-z-]{0,39}")
+UNSET_URL = "https://reconfigure.invalid"
 API_RUNS = ("api.run", "api.refresh")
 
 
@@ -31,27 +37,76 @@ def _widget_actions(widget):
         yield from walk(widget.get(key))
 
 
-def _scrub_url(url):
-    if not isinstance(url, str) or "?" not in url:
-        return url
-    parts = urlsplit(url)
-    query = [(k, "" if SECRET_KEY.search(k) else v) for k, v in parse_qsl(parts.query, keep_blank_values=True)]
-    return urlunsplit(parts._replace(query=urlencode(query), netloc=parts.netloc.rsplit("@", 1)[-1]))
+def _share_url(url):
+    """The host and the plain words of the path. Credentials, the fragment, parameter values and any path part
+    that could be a token are left out, so the owner sets them again after importing. Returns (url, lost something)."""
+    try:
+        parts = urlsplit(str(url or ""))
+        host, port = parts.hostname, parts.port
+    except ValueError:
+        return UNSET_URL, True
+    if parts.scheme not in ("http", "https") or not host:
+        return UNSET_URL, True
+    words = parts.path.split("/")[1:]
+    if words and words[-1] == "":
+        words.pop()
+    kept = []
+    for word in words:
+        if not PLAIN_WORD.fullmatch(word):
+            break
+        kept.append(word)
+    params = [q.partition("=") for q in parts.query.split("&") if q]
+    names = [name for name, eq, _ in params if eq and PARAM_NAME.fullmatch(name)]
+    lost = len(kept) < len(words) or bool(params) or bool(parts.fragment) or "@" in parts.netloc
+    shown = f"[{host}]" if ":" in host else host
+    return f"{parts.scheme}://{shown}{f':{port}' if port else ''}" + "".join(f"/{w}" for w in kept) + (f"?{'&'.join(f'{n}=' for n in names)}" if names else ""), lost
 
 
-def _scrub(action, secret_fields):
-    for key in secret_fields.get(action.get("do"), ()):
-        action.pop(key, None)
-
-
-def _scrub_headers(text):
+def _share_headers(text):
+    """The header names only. A value is never kept, whatever its name."""
     try:
         headers = json.loads(text or "{}")
     except ValueError:
-        return ""
+        return "", True
     if not isinstance(headers, dict) or not headers:
-        return ""
-    return json.dumps({k: "" if SECRET_KEY.search(k) else v for k, v in headers.items()}, ensure_ascii=False)
+        return "", False
+    names = [k for k in headers if isinstance(k, str) and HEADER_NAME.fullmatch(k)]
+    return (json.dumps(dict.fromkeys(names, ""), ensure_ascii=False) if names else ""), True
+
+
+def _share_api(src):
+    api = {k: copy.deepcopy(src[k]) for k in API_KEYS if k in src and k not in API_PRIVATE}
+    todo = []
+    if "url" in src:
+        api["url"], lost = _share_url(src["url"])
+        todo += ["url"] * lost
+    if "headers" in src:
+        api["headers"], lost = _share_headers(src["headers"])
+        todo += ["headers"] * lost
+    for key in ("body", "script"):
+        if key in src:
+            api[key] = ""
+            todo += [key] * bool(src[key])
+    return {**api, **({"todo": todo} if todo else {})}
+
+
+def _share_action(action, fields):
+    """Keeps what shapes the action. Free text, which may hold a password or a token, is left for the owner to type again."""
+    known = fields.get(action.get("do"))
+    todo = []
+    for key in [k for k in action if k not in ("do", "off", "todo")]:
+        kind = known.get(key) if known is not None else None
+        if key in NESTED or (kind is not None and kind not in FREE_TEXT and kind != "json"):
+            continue
+        if kind == "json" and isinstance(action[key], list):
+            for inner in walk(action[key]):
+                _share_action(inner, fields)
+            continue
+        todo += [key] * bool(action[key])
+        del action[key]
+    action.pop("todo", None)
+    if todo:
+        action["todo"] = todo
 
 
 def _runs(pages, sequences, automations=()):
@@ -62,23 +117,28 @@ def _runs(pages, sequences, automations=()):
 
 def _apis_used(cfg, things):
     names = set(API_REF.findall(json.dumps(things, ensure_ascii=False))) | {a["source"] for a in _runs(*things)}
-    out = []
-    for src in cfg.get("apis", []):
-        if src.get("name") in names:
-            api = {k: copy.deepcopy(src[k]) for k in API_KEYS if k in src}
-            api["url"], api["headers"] = _scrub_url(api.get("url")), _scrub_headers(api.get("headers"))
-            out.append(api)
-    return out
+    return [_share_api(src) for src in cfg.get("apis", []) if src.get("name") in names]
 
 
-def _secret_fields(host):
+def _action_fields(host):
     out = {}
     for plugin in host.plugins.values():
         for key, (meta, _) in plugin.declared("action").items():
-            secret = [f["key"] for f in meta["fields"] if f.get("kind") == "secret"]
-            if secret:
-                out[f"{plugin.id}.{key}"] = secret
+            out[f"{plugin.id}.{key}"] = {f["key"]: f.get("kind", "text") for f in meta["fields"]}
     return out
+
+
+def activity_share(widget, export=False, shared=False):
+    if (shared and not export) or not str(widget.get("type") or "").startswith("activity."):
+        return widget
+    private = {"app", "project", "category", "language", "game", "label"}
+    hidden = any(widget.get(key) for key in private - {"label"})
+    if not hidden and not widget.get("label"):
+        return widget
+    safe = {k: v for k, v in widget.items() if k not in private}
+    if hidden and not export:
+        safe["activityPrivate"] = True
+    return safe
 
 
 def export(cfg, host, profile_id=None):
@@ -87,7 +147,7 @@ def export(cfg, host, profile_id=None):
         raise KeyError(profile_id)
     ids = set(profile["pages"]) if profile else {p["id"] for p in cfg["pages"]}
     pages = copy.deepcopy([p for p in cfg["pages"] if p["id"] in ids])
-    secret = _secret_fields(host)
+    fields = _action_fields(host)
     sequences, wanted = {s["id"]: s for s in cfg.get("sequences", [])}, set()
 
     def calls(actions):
@@ -102,6 +162,7 @@ def export(cfg, host, profile_id=None):
     chosen = copy.deepcopy([s for s in cfg.get("sequences", []) if s["id"] in wanted])
     needs = set()
     for page in pages:
+        page["widgets"] = [activity_share(w, export=True) for w in page["widgets"]]
         for widget in page["widgets"]:
             if "." in widget.get("type", ""):
                 needs.add(_plugin_of(widget["type"]))
@@ -109,11 +170,11 @@ def export(cfg, host, profile_id=None):
                 needs.add(_plugin_of(widget["control"]))
             for a in _widget_actions(widget):
                 needs.add(_plugin_of(a.get("do")))
-                _scrub(a, secret)
+                _share_action(a, fields)
     for seq in chosen:
         for a in walk(seq["actions"]):
             needs.add(_plugin_of(a.get("do")))
-            _scrub(a, secret)
+            _share_action(a, fields)
     builtin = {p.id for p in host.plugins.values() if p.builtin}
     return {
         "format": FORMAT, "version": VERSION, "exported": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -158,7 +219,7 @@ def _sensitive(do):
 
 def _review(action, have):
     do = action.get("do")
-    return _sensitive(do) or (_plugin_of(do) not in have and do != "flow.call")
+    return bool(action.get("todo")) or _sensitive(do) or (_plugin_of(do) not in have and do != "flow.call")
 
 
 def _review_widget(widget, host):
@@ -279,6 +340,6 @@ def apply(cfg, data, host):
     cfg["pages"] += pages
     cfg.setdefault("sequences", []).extend(sequences)
     cfg.setdefault("automations", []).extend(automations)
-    cfg.setdefault("apis", []).extend({k: a[k] for k in (*API_KEYS, "id", "enabled", "review") if k in a} for a in apis)
+    cfg.setdefault("apis", []).extend({k: a[k] for k in (*API_KEYS, "id", "enabled", "review", "todo") if k in a} for a in apis)
     cfg.setdefault("profiles", []).append(new)
     return new["id"]

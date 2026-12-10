@@ -10,6 +10,7 @@
   list-style: none;
   scrollbar-width: none;
   touch-action: pan-y;
+  will-change: scroll-position;
 }
 
 .ag-empty {
@@ -464,6 +465,7 @@
   list-style: none;
   scrollbar-width: none;
   touch-action: pan-y;
+  will-change: scroll-position;
 }
 
 .as-log li.step {
@@ -785,6 +787,10 @@
   gap: 8px;
   color: var(--text-2);
   font-size: 13px;
+}
+
+.us-full .us-at {
+  color: var(--accent-hi);
 }
 
 .us-credits {
@@ -1137,6 +1143,10 @@
   white-space: nowrap;
 }
 
+.au-note.soon {
+  color: var(--accent-hi);
+}
+
 .au-resets {
   display: flex;
   grid-column: 1 / -1;
@@ -1373,9 +1383,11 @@
   margin: 0;
   padding: 12px 14px;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
   list-style: none;
-  scrollbar-width: none;
+  scrollbar-width: thin;
   touch-action: pan-y;
+  will-change: scroll-position;
 }
 
 .as-talk-list > li {
@@ -1443,9 +1455,20 @@
   font-size: 12px;
 }
 
-.as-talk-end {
-  flex: none;
-  height: 1px;
+.as-talk-list .md {
+  max-height: none;
+  overflow: visible;
+  font: inherit;
+  white-space: normal;
+}
+
+.as-talk-list .md > :last-child {
+  margin-bottom: 0;
+}
+
+.as-talk-list .md a {
+  color: var(--accent-hi);
+  text-decoration: underline;
 }
 
 .au-resets.soon {
@@ -1498,6 +1521,15 @@
 .as-ctx {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+.as-tests.fail {
+  color: var(--accent-hi);
+}
+
+.as-tests.none,
+.as-tests.stale {
+  opacity: 0.7;
 }
 
 .as-left {
@@ -1681,4 +1713,180 @@
 
 .as-talk-list > li.thinking p {
   margin: 4px 0 0;
+}
+
+.as-body.one {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.as-tabs {
+  flex: none;
+}
+
+.as-talk-list > li.as-talk-final {
+  padding: 10px 12px;
+  border-radius: 4px 12px 12px 12px;
+  background: var(--raise);
+}
+
+.as-talk-list > li.as-talk-note {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.as-talk-list .relay {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.as-talk-list > li.actions {
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.as-talk-list > li.actions summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.as-talk-list > li.actions summary::-webkit-details-marker {
+  display: none;
+}
+
+.as-talk-list > li.actions.error summary {
+  color: var(--accent-hi);
+}
+
+.as-talk-list > li.actions ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0 0 0 4px;
+  list-style: none;
+}
+
+.as-talk-list > li.actions li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.as-talk-list > li.actions small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  opacity: 0.7;
+}
+
+.as-talk-list > li.plan {
+  max-width: 100%;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--ground);
+}
+
+.as-talk-list > li.plan summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.as-talk-list > li.plan p {
+  margin: 6px 0 0;
+}
+
+.as-talk-list > li.ask {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ground);
+  white-space: normal;
+}
+
+.ask-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+
+.ask-title b {
+  margin-right: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.ask-q ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ask-q li {
+  display: flex;
+  flex-direction: column;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--tile);
+  color: var(--text-2);
+}
+
+.ask-q li.on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.ask-q li small {
+  font-size: 12px;
+  opacity: 0.8;
+}
+
+.ask-answer {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+.ask-answer:empty {
+  display: none;
+}
+
+.as-talk-list > li.compact {
+  display: flex;
+  align-items: center;
+  align-self: stretch;
+  gap: 10px;
+  max-width: 100%;
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.as-talk-list > li.compact::before,
+.as-talk-list > li.compact::after {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+  content: "";
+}
+
+.as-compacting {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px;
+  background: var(--raise);
+  color: var(--text-2);
+  font-size: 13px;
 }

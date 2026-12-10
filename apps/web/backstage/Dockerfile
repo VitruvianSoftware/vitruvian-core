@@ -20,7 +20,10 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-FROM node:26-bookworm-slim AS build
+# The build stage produces arch-independent bundles, so it runs on $BUILDPLATFORM.
+# That keeps linux/arm64 builds off QEMU, which hits SIGILL during `pnpm install`
+# (same approach as gods-eye-view and mini-party).
+FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS build
 
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
@@ -36,7 +39,7 @@ COPY apps/web/backstage/package.json ./apps/web/backstage/
 COPY apps/web/backstage/packages/app/package.json ./apps/web/backstage/packages/app/
 COPY apps/web/backstage/packages/backend/package.json ./apps/web/backstage/packages/backend/
 
-RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --frozen-lockfile
 
 COPY apps/web/backstage/ ./apps/web/backstage/
@@ -86,7 +89,7 @@ COPY --from=build /app/apps/web/backstage/package.json ./apps/web/backstage/
 COPY --from=build /app/apps/web/backstage/packages/backend/package.json ./apps/web/backstage/packages/backend/
 COPY --from=build /app/apps/web/backstage/packages/app/package.json ./apps/web/backstage/packages/app/
 
-RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store,sharing=locked \
     pnpm install --prod --frozen-lockfile
 
 # aspect CLI, statically-linked (musl) so it needs no libc/dynamic deps beyond

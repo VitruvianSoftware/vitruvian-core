@@ -1,4 +1,5 @@
 import asyncio
+import ctypes as C
 import json
 import os
 import re
@@ -8,6 +9,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 
 import psutil
 
@@ -15,6 +17,7 @@ HOSTS = {"applicationframehost.exe"}
 SHELL = {"progman", "workerw", "shell_traywnd", "shell_secondarytraywnd", "windows.ui.core.corewindow"}
 RETRY = 60
 EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND, WINEVENT_OUTOFCONTEXT = 0x0003, 0x0016, 0x0017, 0
+DETAIL_WAKES = re.compile(r'^windowtitle>>|"change":\s*"title"')
 WAKES = re.compile(r'^(activewindow|fullscreen)>>|"change":\s*"(focus|fullscreen_mode)"|^_NET_ACTIVE_WINDOW')
 KWIN_NAME = "dashhub-focus"
 KWIN_SCRIPT = """
@@ -41,6 +44,9 @@ _state = {"unknown_until": 0, "kwin": None, "kwin_bus": None}
 class Window:
     app: str = ""
     fullscreen: bool | None = None
+    pid: int = 0
+    title: str = ""
+    window_id: str = ""
 
 
 def app_name(name):
@@ -159,7 +165,7 @@ def is_fullscreen(cls, caption, maximized, window, monitor):
     return cls.lower() not in SHELL and not (caption and maximized) and fills_monitor(window, monitor)
 
 
-def _windows(fullscreen):
+def _windows(fullscreen, details=False):
     import win32api
     import win32con
     import win32gui
@@ -184,7 +190,11 @@ def _windows(fullscreen):
                 win32gui.EnumChildWindows(window, each, None)
             except Exception:
                 pass
-            name = next((n for n in map(name_of, others) if n), name)
+            for owner in others:
+                child_name = name_of(owner)
+                if child_name:
+                    name, pid = child_name, owner
+                    break
         full = None
         if fullscreen and name:
             try:
@@ -195,62 +205,126 @@ def _windows(fullscreen):
                 full = is_fullscreen(win32gui.GetClassName(window), caption, maximized, win32gui.GetWindowRect(window), bounds)
             except Exception:
                 pass
-        return Window(name, full)
+        if not details:
+            return Window(name, full)
+        try:
+            title = win32gui.GetWindowText(window)[:1024] if details is True else ""
+        except Exception:
+            title = ""
+        return Window(name, full, pid, title, str(window))
     except Exception:
         return Window()
 
 
-def _mac(fullscreen):
+def _mac_native(fullscreen, details):
+    from AppKit import NSWorkspace
+
+    running = NSWorkspace.sharedWorkspace().frontmostApplication()
+    if running is None:
+        return Window()
+    pid = running.processIdentifier()
+    name = name_of(pid) or (running.localizedName() or "").lower()
+    full, title, window_id = None, "", ""
+    if name and (details or fullscreen):
+        try:
+            import ApplicationServices as ax
+
+            app = ax.AXUIElementCreateApplication(pid)
+            err, window = ax.AXUIElementCopyAttributeValue(app, "AXFocusedWindow", None)
+            if not err and window is not None:
+                if fullscreen:
+                    err, value = ax.AXUIElementCopyAttributeValue(window, "AXFullScreen", None)
+                    full = bool(value) if not err and value is not None else None
+                if details is True:
+                    err, value = ax.AXUIElementCopyAttributeValue(window, "AXTitle", None)
+                    title = str(value or "")[:1024] if not err else ""
+                if details:
+                    # AX equality/hash identifies a window without reading its contents.
+                    window_id = str(hash(window))
+        except Exception:
+            # Missing framework, consent or AX support must not hide the app itself.
+            pass
+    return Window(name, full, pid, title, window_id) if details else Window(name, full)
+
+
+def _mac(fullscreen, details=False):
+    if details:
+        try:
+            return _mac_native(fullscreen, details)
+        except (AttributeError, ImportError, OSError, TypeError):
+            pass
     front = _run("lsappinfo", "front").strip()
     if not front:
         return None
     pid = lsappinfo_pid(_run("lsappinfo", "info", "-only", "pid", front))
     name = name_of(pid)
     if not fullscreen or not name:
-        return Window(name)
+        return Window(name, pid=pid) if details else Window(name)
     full = _run("osascript", "-e", 'tell application "System Events"', "-e",
                 f'get value of attribute "AXFullScreen" of front window of (first application process whose unix id is {pid})',
                 "-e", "end tell").strip()
-    return Window(name, {"true": True, "false": False}.get(full))
+    state = {"true": True, "false": False}.get(full)
+    return Window(name, state, pid) if details else Window(name, state)
 
 
-def _x11(fullscreen):
+def _x11(fullscreen, details=False):
     if shutil.which("xprop"):
         window = xprop_window(_run("xprop", "-root", "_NET_ACTIVE_WINDOW"))
         if not window:
             return Window()
-        props = _run("xprop", "-id", window, "_NET_WM_PID", "_NET_WM_STATE") if fullscreen else _run("xprop", "-id", window, "_NET_WM_PID")
-        return Window(name_of(xprop_pid(props)), "_NET_WM_STATE_FULLSCREEN" in props if fullscreen and props else None)
+        keys = ["_NET_WM_PID"] + (["_NET_WM_STATE"] if fullscreen else []) + (["_NET_WM_NAME"] if details is True else [])
+        props = _run("xprop", "-id", window, *keys)
+        pid = xprop_pid(props)
+        name = name_of(pid)
+        full = "_NET_WM_STATE_FULLSCREEN" in props if fullscreen and props else None
+        title = re.search(r'^_NET_WM_NAME[^=]*=\s*"(.*)"', props, re.M) if details is True else None
+        return Window(name, full, pid, title[1][:1024] if title else "", window) if details else Window(name, full)
     if shutil.which("xdotool"):
-        return Window(name_of(_run("xdotool", "getactivewindow", "getwindowpid").strip()))
+        pid = _pid(_run("xdotool", "getactivewindow", "getwindowpid").strip())
+        return Window(name_of(pid), pid=pid) if details else Window(name_of(pid))
     return None
 
 
-def _hyprland(_):
+def _pid(value):
+    try:
+        return max(0, int(value or 0))
+    except (ValueError, TypeError):
+        return 0
+
+
+def _with_details(name, full, details, pid, title, window):
+    return Window(name, full, _pid(pid), str(title or "")[:1024] if details is True else "",
+                  str(window or "")[:64]) if details else Window(name, full)
+
+
+def _hyprland(_, details=False):
     if not shutil.which("hyprctl"):
         return None
     window = _json_object(_run("hyprctl", "activewindow", "-j"))
     full = window.get("fullscreen")
-    return Window(name_of(window.get("pid")) or (window.get("class") or "").lower(),
-                  full if isinstance(full, bool) else full in (2, 3) if full is not None else None)
+    return _with_details(name_of(window.get("pid")) or (window.get("class") or "").lower(),
+                         full if isinstance(full, bool) else full in (2, 3) if full is not None else None,
+                         details, window.get("pid"), window.get("title"), window.get("address"))
 
 
-def _sway(_):
+def _sway(_, details=False):
     if not shutil.which("swaymsg"):
         return None
     window = sway_window(_run("swaymsg", "-t", "get_tree"))
-    return Window(name_of(window.get("pid")) or (window.get("app_id") or "").lower(),
-                  window["fullscreen_mode"] in (1, 2) if "fullscreen_mode" in window else None)
+    return _with_details(name_of(window.get("pid")) or (window.get("app_id") or "").lower(),
+                         window["fullscreen_mode"] in (1, 2) if "fullscreen_mode" in window else None,
+                         details, window.get("pid"), window.get("name"), window.get("id"))
 
 
-async def _gnome():
+async def _gnome(details=False):
     from . import dbus
 
     reply = await dbus.call("org.gnome.Shell", "/org/gnome/shell/extensions/FocusedWindow",
                             "org.gnome.shell.extensions.FocusedWindow", "Get", timeout=2)
     window = _json_object(reply[0])
-    return Window(name_of(window.get("pid")) or (window.get("wm_class") or "").lower(),
-                  window.get("fullscreen") if isinstance(window.get("fullscreen"), bool) else None)
+    return _with_details(name_of(window.get("pid")) or (window.get("wm_class") or "").lower(),
+                         window.get("fullscreen") if isinstance(window.get("fullscreen"), bool) else None,
+                         details, window.get("pid"), window.get("title"), window.get("id"))
 
 
 async def _kwin():
@@ -267,7 +341,7 @@ async def _kwin():
 
             @method()
             def Active(self, pid: "s", app: "s", fullscreen: "b"):  # noqa: F821, N802
-                _state["kwin"] = Window(name_of(pid) or app.lower(), fullscreen)
+                _state["kwin"] = Window(name_of(pid) or app.lower(), fullscreen, _pid(pid))
                 if _state.get("wake"):
                     _state["wake"]()
 
@@ -288,8 +362,8 @@ def poll_every(interval):
     return max(interval, 1) if backend() in ("mac", "x11", "hyprland", "sway") else interval
 
 
-def wakes(line):
-    return bool(WAKES.search(line))
+def wakes(line, details=False):
+    return bool(WAKES.search(line) or (details and DETAIL_WAKES.search(line)))
 
 
 def _windows_watch(wake):
@@ -297,9 +371,14 @@ def _windows_watch(wake):
     from ctypes import wintypes
 
     user32 = ctypes.windll.user32
-    hook = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG, wintypes.LONG,
-                              wintypes.DWORD, wintypes.DWORD)(lambda *_: wake())
-    for first, last in ((EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND), (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)):
+    callback = ctypes.WINFUNCTYPE(None, wintypes.HANDLE, wintypes.DWORD, wintypes.HWND, wintypes.LONG,
+                                 wintypes.LONG, wintypes.DWORD, wintypes.DWORD)
+    user32.SetWinEventHook.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.HMODULE, callback,
+                                      wintypes.DWORD, wintypes.DWORD, wintypes.DWORD]
+    user32.SetWinEventHook.restype = wintypes.HANDLE
+    hook = callback(lambda *_: wake())
+    for first, last in ((EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
+                        (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)):
         user32.SetWinEventHook(first, last, None, hook, 0, 0, WINEVENT_OUTOFCONTEXT)
     msg = wintypes.MSG()
     while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -331,7 +410,11 @@ async def _lines(kind):
             proc.kill()
 
 
-async def watch(wake):
+def _no_details():
+    return False
+
+
+async def watch(wake, details=_no_details):
     kind = backend()
     _state["wake"] = wake
     if kind == "windows":
@@ -342,22 +425,134 @@ async def watch(wake):
     while True:
         try:
             async for line in _lines(kind):
-                if wakes(line):
+                if wakes(line, details()):
                     wake()
         except Exception:
             pass
         await asyncio.sleep(RETRY)
 
 
-async def foreground(fullscreen=False):
+class _ScreenIterator(C.Structure):
+    _fields_ = [("screen", C.POINTER(C.c_uint32)), ("remaining", C.c_int), ("index", C.c_int)]
+
+
+@lru_cache(maxsize=1)
+def _xcb():
+    xcb, libc = C.CDLL("libxcb.so.1"), C.CDLL(None)
+    uid, ptr, u8, u16 = C.c_uint32, C.c_void_p, C.c_uint8, C.c_uint16
+    signatures = {
+        "connect": (ptr, [C.c_char_p, C.POINTER(C.c_int)]),
+        "connection_has_error": (C.c_int, [ptr]),
+        "disconnect": (None, [ptr]),
+        "get_setup": (ptr, [ptr]),
+        "setup_roots_iterator": (_ScreenIterator, [ptr]),
+        "screen_next": (None, [C.POINTER(_ScreenIterator)]),
+        "intern_atom": (uid, [ptr, u8, u16, C.c_char_p]),
+        "intern_atom_reply": (ptr, [ptr, uid, ptr]),
+        "get_property": (uid, [ptr, u8, uid, uid, uid, uid, uid]),
+        "get_property_reply": (ptr, [ptr, uid, ptr]),
+        "get_property_value": (ptr, [ptr]),
+        "get_property_value_length": (C.c_int, [ptr]),
+    }
+    for name, (result, args) in signatures.items():
+        fn = getattr(xcb, f"xcb_{name}")
+        fn.restype, fn.argtypes = result, args
+    libc.free.restype, libc.free.argtypes = None, [ptr]
+    return xcb, libc.free
+
+
+def _xcb_window(fullscreen, details):
+    # XCB replies report a vanished window as missing data, instead of Xlib's fatal
+    # asynchronous BadWindow handler getting involved. Bound the text read at source.
+    xcb, free = _xcb()
+    index = C.c_int()
+    conn = xcb.xcb_connect(None, C.byref(index))
+    if not conn:
+        return None
+    try:
+        if xcb.xcb_connection_has_error(conn):
+            return None
+        screen = xcb.xcb_setup_roots_iterator(xcb.xcb_get_setup(conn))
+        for _ in range(index.value):
+            if screen.remaining > 1:
+                xcb.xcb_screen_next(C.byref(screen))
+        if not screen.screen:
+            return None
+        root = screen.screen[0]
+        names = [b"_NET_ACTIVE_WINDOW", b"_NET_WM_PID", b"WM_CLASS"]
+        if fullscreen:
+            names += [b"_NET_WM_STATE", b"_NET_WM_STATE_FULLSCREEN"]
+        if details is True:
+            names += [b"_NET_WM_NAME", b"WM_NAME"]
+        atoms = {}
+        for name, cookie in [(name, xcb.xcb_intern_atom(conn, 1, len(name), name)) for name in names]:
+            reply = xcb.xcb_intern_atom_reply(conn, cookie, None)
+            if reply:
+                atoms[name] = C.c_uint32.from_address(reply + 8).value
+                free(reply)
+
+        def request(window, name):
+            atom = atoms.get(name)
+            return xcb.xcb_get_property(conn, 0, window, atom, 0, 0, 256) if atom else None
+
+        def value(cookie):
+            reply = xcb.xcb_get_property_reply(conn, cookie, None) if cookie is not None else None
+            if reply:
+                try:
+                    length = xcb.xcb_get_property_value_length(reply)
+                    return C.string_at(xcb.xcb_get_property_value(reply), length) if 0 < length <= 1024 else b""
+                finally:
+                    free(reply)
+            return b""
+
+        # No EWMH support is different from EWMH reporting no active window.
+        if not atoms.get(b"_NET_ACTIVE_WINDOW"):
+            return None
+
+        def ids(raw):
+            return [int.from_bytes(raw[i:i + 4], sys.byteorder) for i in range(0, len(raw) - 3, 4)]
+
+        active = ids(value(request(root, b"_NET_ACTIVE_WINDOW")))
+        if not active or not active[0]:
+            return Window()
+        window = active[0]
+        keys = [b"_NET_WM_PID", b"WM_CLASS"] + ([b"_NET_WM_STATE"] if fullscreen else [])
+        keys += [b"_NET_WM_NAME", b"WM_NAME"] if details is True else []
+        info = {key: value(cookie) for key, cookie in [(key, request(window, key)) for key in keys]}
+        pids = ids(info[b"_NET_WM_PID"])
+        pid = pids[0] if pids else 0
+        name = name_of(pid) or info[b"WM_CLASS"].rstrip(b"\0").split(b"\0")[-1].decode("utf-8", "replace").lower()
+        full = atoms.get(b"_NET_WM_STATE_FULLSCREEN") in ids(info[b"_NET_WM_STATE"]) if fullscreen else None
+        title = (info[b"_NET_WM_NAME"] or info[b"WM_NAME"]).decode("utf-8", "replace").rstrip("\0") if details is True else ""
+        return _with_details(name, full, details, pid, title, window)
+    finally:
+        xcb.xcb_disconnect(conn)
+
+
+def _native_x11(fullscreen, details):
+    return _xcb_window(fullscreen, details) if os.environ.get("DISPLAY") else None
+
+
+def _x11_preferred(fullscreen, details=False):
+    try:
+        native = _native_x11(fullscreen, details)
+    except (OSError, AttributeError):
+        native = None
+    return native if native is not None else _x11(fullscreen, details)
+
+
+async def foreground(fullscreen=False, details=False):
     if time.monotonic() < _state["unknown_until"]:
         return None
     kind = backend()
     try:
         if kind in ("gnome", "kwin"):
-            window = await (_gnome() if kind == "gnome" else _kwin())
+            window = await (_gnome(details) if kind == "gnome" else _kwin())
+            if kind == "kwin" and not details and window is not None:
+                window = Window(window.app, window.fullscreen)
         elif kind:
-            window = await asyncio.to_thread({"windows": _windows, "mac": _mac, "x11": _x11, "hyprland": _hyprland, "sway": _sway}[kind], fullscreen)
+            reader = {"windows": _windows, "mac": _mac, "x11": _x11_preferred, "hyprland": _hyprland, "sway": _sway}[kind]
+            window = await asyncio.to_thread(reader, fullscreen, details)
         else:
             window = None
     except Exception:

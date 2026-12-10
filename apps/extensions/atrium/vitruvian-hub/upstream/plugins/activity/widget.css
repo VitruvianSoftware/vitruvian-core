@@ -1,0 +1,220 @@
+.activity-box {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.activity-preview {
+  padding-bottom: 16px;
+}
+
+.activity-example {
+  position: absolute;
+  inset: auto 8px 2px;
+  color: var(--text-2);
+  font-size: 10px;
+  line-height: 14px;
+  text-align: right;
+}
+
+.activity-loading {
+  align-self: center;
+  justify-self: center;
+  padding: 8px;
+  color: var(--text-2);
+  font-size: clamp(11px, 5cqh, 15px);
+  text-align: center;
+}
+
+.activity-current,
+.activity-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: clamp(4px, 6cqh, 10px);
+  min-width: 0;
+  min-height: 0;
+  padding: clamp(7px, 8cqh, 14px);
+}
+
+.activity-current > strong {
+  margin-top: auto;
+  overflow: hidden;
+  font-size: clamp(13px, min(22cqh, 12cqw), 28px);
+  font-weight: 500;
+  letter-spacing: -.02em;
+  line-height: 1.1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-current-meta {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: clamp(11px, min(14cqh, 8cqw), 16px);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-current-meta > span::before {
+  margin-inline: 6px;
+  content: "·";
+}
+
+.activity-timeline > .value-head {
+  flex: none;
+}
+
+.activity-timeline > ol {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  color: var(--text);
+  list-style: none;
+  scrollbar-color: var(--line) transparent;
+}
+
+.activity-event {
+  display: grid;
+  grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  align-items: baseline;
+  gap: clamp(4px, 3cqw, 12px);
+  padding-block: 4px;
+  border-bottom: 1px solid var(--line);
+  font-size: clamp(11px, 5.2cqh, 15px);
+  line-height: 1.25;
+}
+
+.activity-event.is-idle,
+.activity-event time,
+.activity-event > span:last-child {
+  color: var(--text-2);
+}
+
+.activity-event > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.activity-box > :is(.empty, .stat, .goal, .ranks, .pie, .chart, .heat) {
+  min-width: 0;
+  min-height: 0;
+}
+
+.activity-preview > :is(.stat, .goal, .ranks, .pie, .chart, .heat) {
+  height: calc(100% - 16px);
+}
+
+@container (max-width: 125px) {
+  .activity-current-meta > span,
+  .activity-box .pie-legend,
+  .activity-box .activity-event > time {
+    display: none;
+  }
+
+  .activity-event {
+    grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  }
+}
+
+.activity-current > strong > img {
+  margin-inline-end: 7px;
+  object-fit: contain;
+  vertical-align: -.1em;
+}
+
+.activity-box .goal-dial {
+  max-width: 33cqw;
+  height: auto;
+  width: min(96px, 33cqw, 75cqh);
+}
+
+.activity-box .goal-value {
+  font-size: clamp(12px, min(27cqh, 10cqw), 32px);
+}
+
+@container (max-width: 170px) {
+  .activity-box > :is(.stat, .goal, .ranks, .pie, .chart, .heat) {
+    padding-inline: 8px;
+  }
+
+  .activity-box .stat-line {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+
+  .activity-box .goal {
+    flex-direction: column;
+    justify-content: center;
+    align-items: stretch;
+    gap: 5px;
+  }
+
+  .activity-box .goal-dial {
+    align-self: center;
+    width: min(52px, 57cqw, 39cqh);
+    max-width: none;
+  }
+
+  .activity-box .goal-of {
+    font-size: 10px;
+  }
+
+  .activity-box .pie-body {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+  }
+
+  .activity-box .pie-dial {
+    width: min(85%, 112px);
+  }
+}
+
+@container (max-width: 105px) {
+  .activity-box .value-head {
+    min-height: 0;
+    font-size: 11px;
+  }
+
+  .activity-box .value-head > .icon {
+    display: none;
+  }
+
+  .activity-event > span:last-child {
+    display: none;
+  }
+
+  .activity-event {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .activity-box .value-head > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    white-space: normal;
+  }
+}
+
+@container (max-width: 105px) and (max-height: 100px) {
+  .activity-box .value-head > span {
+    -webkit-line-clamp: 1;
+  }
+
+  .activity-box .es-icon {
+    display: none;
+  }
+}
+
+@container (max-width: 170px) and (max-height: 100px) {
+  .activity-box .goal-dial {
+    display: none;
+  }
+}

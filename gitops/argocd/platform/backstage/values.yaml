@@ -28,7 +28,7 @@ backstage:
   image:
     registry: ghcr.io
     repository: vitruviansoftware/backstage
-    tag: latest@sha256:90baca9f79f9b864d41a8c6648feeacbb17dff34e69f00da1a4dac19ca7c415c
+    tag: latest@sha256:075a00bfa6b1510c987b4a860a46ba5fbb1ec7b3c8ddebded3ceb80ada4e1ec4
     pullPolicy: Always
   command:
   - node

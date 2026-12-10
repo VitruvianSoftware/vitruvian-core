@@ -86,6 +86,7 @@ def _load_routes_modules():
         get = post = put = delete = route = _reg
 
     aiohttp_web = types.ModuleType("aiohttp.web")
+    aiohttp_web.AppKey = lambda *_args, **_kw: object()
     aiohttp_web.RouteTableDef = _RouteTableDef
     aiohttp_web.middleware = lambda fn: fn
     aiohttp_web.HTTPForbidden = _HTTPForbidden
@@ -363,9 +364,12 @@ class SecurityPatchesTest(unittest.TestCase):
 
         class _StubHost:
             def __init__(self):
+                self.plugins = {}
                 self.deck = {
                     "profiles": [{"id": "work", "name": "Work"}],
-                    "pages": [{"id": "main", "name": "Main", "icon": "grid"}],
+                    "pages": [
+                        {"id": "main", "name": "Main", "icon": "grid", "widgets": []}
+                    ],
                     "apis": [
                         {
                             "id": "api1",
@@ -425,7 +429,7 @@ class SecurityPatchesTest(unittest.TestCase):
                 asyncio.run(middleware(req_view, call_meta))
 
             # _screen_deck redacts API headers/body when role != "admin".
-            redacted = self.routes_web._screen_deck(host.deck, "control")
+            redacted = self.routes_web._screen_deck(host.deck, "control", req_client)
             self.assertNotIn("headers", redacted["apis"][0])
             self.assertNotIn("body", redacted["apis"][0])
 

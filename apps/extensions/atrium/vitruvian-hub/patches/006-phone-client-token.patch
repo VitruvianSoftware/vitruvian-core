@@ -1,6 +1,6 @@
 --- a/server/dashhub/routes/base.py
 +++ b/server/dashhub/routes/base.py
-@@ -64,6 +64,13 @@ def guard(settings):
+@@ -76,6 +76,13 @@
      @web.middleware
      async def middleware(req, handler):
          role = access(settings, req.remote)
@@ -14,18 +14,30 @@
          # Speakers on the network fetch the built-in sounds without being allowed as screens.
          if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(req.remote)):
              _refused(req.app, req.remote)
+@@ -110,7 +117,7 @@
+         if role == "view" and req.method not in READ_ONLY:
+             raise web.HTTPForbidden()
+         req["role"] = role
+-        req["see"], req["commands"] = lens(settings, req.remote)
++        req["see"], req["commands"] = ("control", True) if req.get("phone_client") else lens(settings, req.remote)
+         return await handler(req)
+ 
+     return middleware
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -62,7 +62,7 @@ async def events(req):
+@@ -62,7 +62,10 @@
                  if held[0] != "state":
                      break
                  data, held = {**data, **held[1]}, None
--            role = access(settings, req.remote)
-+            role = "control" if req.get("phone_client") else access(settings, req.remote)
-             if event is None or role == "none":
+-            see, commands = lens(settings, req.remote)
++            if req.get("phone_client"):
++                see, commands = "control", True
++            else:
++                see, commands = lens(settings, req.remote)
+             if event is None or see == "none":
                  break
-             await resp.write(_sse(event, host.visible(data, role) if event == "state" else _screen_deck(data, role) if event == "deck" else data))
-@@ -93,7 +93,7 @@ async def audio_events(req):
+             visible = (host.visible(data, see, commands) if event == "state" else _screen_deck(data, see, req) if event == "deck"
+@@ -109,7 +112,7 @@
      await resp.prepare(req)
      try:
          async with host.audio.listen() as frames:
@@ -34,7 +46,7 @@
                  try:
                      async with asyncio.timeout(2):
                          frame = await frames.get()
-@@ -158,10 +158,22 @@ async def ping(_):
+@@ -174,10 +177,22 @@
  
  @routes.get("/api/manifest")
  async def manifest(req):

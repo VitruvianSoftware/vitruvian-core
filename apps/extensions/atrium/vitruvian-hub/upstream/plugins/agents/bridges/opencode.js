@@ -9,6 +9,7 @@ const EVENTS = {
   "session.execution.started": "UserPromptSubmit",
   "session.execution.succeeded": "Stop",
   "session.execution.failed": "StopFailure",
+  "session.compacted": "PostCompact",
   "permission.replied": "PermissionReplied",
   "question.replied": "PermissionReplied",
   "question.rejected": "PermissionReplied",
@@ -148,6 +149,9 @@ export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
       const args = calls.get(input?.callID) ?? {};
       calls.delete(input?.callID);
       run({ hook_event_name: "PostToolUse", ...tool(input, { tool_input: args, tool_use_id: input?.callID }) });
+    },
+    "experimental.session.compacting": async (input) => {
+      run({ hook_event_name: "PreCompact", ...who(input?.sessionID), cwd: directory, trigger: "auto" });
     },
     "permission.ask": async (permission, output) => {
       if (permission?.id) asked.add(permission.id);

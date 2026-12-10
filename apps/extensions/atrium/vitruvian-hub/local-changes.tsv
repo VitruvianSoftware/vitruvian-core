@@ -7,8 +7,9 @@
 # prefix (exact match beats prefix, longest prefix wins). See UPSTREAM.md and SYNC.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	41c1374341a597228b01c64768ca0685b4ff472b	tree	cef0cf260b0388e3cedb5ed9becc357c40f10855
+# base	485079b87ccabc2a81f04335cd9f7c6f2bfde2f4	tree	83ec9d7b7671bdeb3b58faa6c344b94e8d21ad34
 # path	change	why
+.claude/	deleted	Upstream Claude release notes and launch config excluded from the shipped runtime bundle.
 .github/	deleted	Upstream CI workflows are not shipped in the Atrium extension runtime bundle.
 .gitignore	deleted	Repository ignore file not needed in the vendored runtime bundle.
 .impeccable/	deleted	Upstream design notes not needed in the runtime bundle.
@@ -20,6 +21,8 @@ TODO.md	deleted	Upstream task list not shipped in the runtime bundle.
 dashhub.log	deleted	Upstream checked-in log artifact excluded from the runtime bundle.
 desktop/	deleted	Upstream Tauri desktop wrapper; replaced by Vitruvian Hub's Atrium Protocol 2 Rust supervisor in src/.
 docs/	deleted	Upstream repository docs excluded from the runtime bundle.
+examples/	deleted	Upstream example configs and docs excluded from the shipped runtime bundle.
+external-plugins/	deleted	Upstream optional external plugin sources excluded from the shipped runtime bundle.
 market/	deleted	Upstream hosted marketplace web app excluded from the runtime bundle.
 packaging/	deleted	Upstream Windows/Linux packaging scripts excluded from the runtime bundle.
 plugins/_template/	deleted	Upstream plugin template omitted from the shipped runtime bundle.
@@ -51,8 +54,12 @@ plugins/vitruvian_telemetry/	added	Vitruvian Hub's standalone AI telemetry widge
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 promo/	deleted	109 MB upstream promotional media excluded to stay well below Atrium's extension bundle size limit.
+server/activity_runtime.py	deleted	Upstream Activity validation runner omitted from the shipped runtime bundle.
+server/activity_x11_smoke.py	deleted	Upstream X11 activity smoke test omitted from the shipped runtime bundle.
+server/bench_activity.py	deleted	Upstream activity benchmark omitted from the shipped runtime bundle.
+server/bench_vision_hud.py	deleted	Upstream Vision HUD benchmark omitted from the shipped runtime bundle.
 server/dashhub/cast.py	modified	Patch 007: cast_url adds a registered display's key (k=) to the address Hub casts, when keys are on (VITRUVIAN_HUB_ADMIN_TOKEN set).
-server/dashhub/host.py	modified	Patch 009: visible() finds the extension that owns a state key by longest id prefix, so view-only screens reach redact() for ids containing "_" (vitruvian_github, vitruvian_telemetry, claude_questions).
+server/dashhub/host.py	modified	Patch 009: visible() finds the extension that owns a state key by longest id prefix, so view-only screens reach redact() and hide_commands() for ids containing "_" (vitruvian_github, vitruvian_telemetry, claude_questions).
 server/dashhub/macos/builtin.py	modified	Patch 008: reads macOS output/input volume and mute via stdlib ctypes CoreAudio instead of polling osascript every 2s (avoids WindowServer Mach port leak).
 server/dashhub/paths.py	modified	Patch 001: honors DASHHUB_BUNDLE so bin/tool runs DashHub directly against the bundled upstream/ folder.
 server/dashhub/power.py	modified	Patch 005: adds stdlib ctypes macOS (darwin) IOKit sleep/wake watcher (IORegisterForSystemPower + CFRunLoop) so sleep notifies Cast screens and wake triggers CastKeeper immediately.
@@ -62,6 +69,11 @@ server/dashhub/routes/preferences.py	modified	Patch 007: each CastKeeper casts i
 server/dashhub/screen_key.py	added	Vitruvian Hub's per-display keys (HMAC of the display's address under VITRUVIAN_HUB_ADMIN_TOKEN); off when that variable is unset.
 server/dashhub/web.py	modified	Patch 006 & 007: preserves phone_client control role in SSE/manifest and adds GET /api/client/meta for control/admin clients; marks a page that lacks its display's key (screen_key.mark) so CastKeeper recasts it with one.
 server/requirements.txt	deleted	Upstream loose requirements file replaced by hash-locked binary wheel locks in python/requirements-{arm64,x86_64}.lock.
+server/test_activity.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_activity_agents.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_activity_context.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_activity_native.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_activity_store.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_audio_features.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_core.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_event_clock.py	deleted	Upstream server test omitted from the shipped runtime bundle.
@@ -73,5 +85,12 @@ server/test_macos.py	deleted	Upstream server test omitted from the shipped runti
 server/test_market.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_platform_contract.py	deleted	Upstream server test omitted from the shipped runtime bundle.
 server/test_storage.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision_composition.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision_display.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision_packs.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision_profiles.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/test_vision_studio.py	deleted	Upstream server test omitted from the shipped runtime bundle.
+server/vision_test_fixture.py	deleted	Upstream Vision test fixture omitted from the shipped runtime bundle.
 web/	deleted	Upstream Preact/TypeScript 7 frontend source excluded so it does not conflict with vitruvian-core's TypeScript 6 pnpm workspace; rebuilt into web/dist/ during upstream syncs.
 web/dist/	added	Production Preact/Vite SPA bundle rebuilt from upstream web/ at the pinned commit.
