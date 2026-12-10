@@ -26,8 +26,9 @@ SOFTWARE.
 Vitruvian Desktop Relay lets Claude, on the web or your phone, work on your own
 Mac: read and edit files, search, and run terminal commands. Claude never
 connects to your Mac. It talks to our relay server, and your Mac keeps its own
-connection open to that server. Your Mac decides what actually runs, and asks
-you before anything that changes something.
+connection open to that server. Your Mac decides what actually runs. By
+default it asks you before anything that changes something; you can turn some
+or all of that asking off ([Limits](#limits-worth-knowing)).
 
 This page is the overview for people who use it or work on it. The full
 reasoning is in [the design spec](../../../docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md).
@@ -101,18 +102,23 @@ sequenceDiagram
 ```
 
 1. Claude sends the call to your Mac's own address on the relay
-   (`/mcp/d/<device id>`).
+   (`/mcp/d/<device id>`). Gemini uses one address for all your Macs and
+   signs in through the relay instead (`/mcp/app/...`,
+   [Connecting Gemini](./relay/deploy/README.md#connecting-gemini)).
 2. The relay checks your sign-in, that you were invited, that the Mac is yours
    and that it is online. If any check fails, Claude gets a clear error, such as
    "your computer is offline".
-3. vrelay checks your rules. Reads run straight away by default. Anything else,
-   such as a terminal command, a write or a move, shows the Allow / Deny dialog.
+3. vrelay checks your rules. By default, reads run straight away and anything
+   else, such as a terminal command, a write or a move, shows the Allow / Deny
+   dialog. Your rules can ask less often
+   ([Fewer Allow dialogs](./connector/README.md#fewer-allow-dialogs)).
 4. If you allow it, desktop-commander runs it and the result goes back the same
    way.
 
 If you take a while to answer the dialog, Claude can come back for the result
-later with the relay's own tool, `check_request`, and it shows a live approval
-card while it waits.
+later with the relay's own tool, `check_request`. AI apps that can show MCP
+App cards also get a live approval card while it waits; others just see the
+text answer.
 
 ## Who decides what
 
@@ -126,9 +132,24 @@ Every safety decision has one place where it is made.
 | Stop everything now | Your Mac | `vrelay pause` |
 
 Nothing from the relay can change your rules. A relay that was broken into
-still could not widen what your Mac allows. vrelay also refuses calls that
-name its own folders (sign-in, rules, logs). A full copy of each call,
+still could not widen what your Mac allows. A full copy of each call,
 arguments included, is kept only on your Mac, in `~/Library/Logs/vrelay/calls.log`.
+
+### Limits worth knowing
+
+- **Asking is a default, not a guarantee.** `prompts = "off"`,
+  `no_prompt_commands` and "Allow for session" all let calls run without a
+  dialog. Turn them on only for work you trust.
+- **Folder limits don't contain a terminal command.** A command you allow can
+  reach anything your user account can. That is why terminal commands ask first
+  by default.
+- **vrelay's own folders are guarded, not walled off.** Calls that name them
+  (sign-in, rules, logs, and desktop-commander's own log) are refused, and a
+  search rooted above them asks. But a search or terminal command you approve
+  can still read them ([Files](./connector/README.md#files)).
+- **Text the AI reads can steer it.** A web page or file can tell the AI to run
+  a command. The rules and the Allow dialog are the defence, so read what you
+  approve.
 
 ## Two kinds of vrelay tools
 
