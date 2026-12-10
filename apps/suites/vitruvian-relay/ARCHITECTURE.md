@@ -102,9 +102,10 @@ sequenceDiagram
 ```
 
 1. Claude sends the call to your Mac's own address on the relay
-   (`/mcp/d/<device id>`). Gemini uses one address for all your Macs and
-   signs in through the relay instead (`/mcp/app/...`,
-   [Connecting Gemini](./relay/deploy/README.md#connecting-gemini)).
+   (`/mcp/d/<device id>`). Gemini uses a similar address per Mac
+   (`/mcp/app/<device id>`) and signs in through the relay instead; one Allow
+   there covers every Mac on your account
+   ([Connecting Gemini](./relay/deploy/README.md#connecting-gemini)).
 2. The relay checks your sign-in, that you were invited, that the Mac is yours
    and that it is online. If any check fails, Claude gets a clear error, such as
    "your computer is offline".
