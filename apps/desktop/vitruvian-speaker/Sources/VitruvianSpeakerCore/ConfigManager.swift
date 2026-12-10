@@ -43,6 +43,10 @@ public class ConfigManager: ObservableObject {
     /// as soon as the file reads again.
     @Published public private(set) var configProblem: String?
 
+    /// Whether a Gemini API key is saved (a blank one counts as none), as
+    /// `checkConnection` last read it.
+    @Published public private(set) var hasGeminiKey = false
+
     /// Told when an edit from outside (the phone, the CLI) changes the
     /// chat monitor's settings, so the running poller follows. Weak: the
     /// service holds this manager, not the other way round.
@@ -337,10 +341,12 @@ public class ConfigManager: ObservableObject {
         return config != before
     }
 
-    /// Whether a Gemini API key is saved: a blank one counts as none. Read
-    /// afresh each time, as the secrets file can change under the app.
-    public var hasGeminiKey: Bool {
-        !(secrets.load().geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// Saves the Gemini API key (blank clears it) and updates
+    /// `hasGeminiKey` at once.
+    public func saveGeminiKey(_ key: String) throws {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        try secrets.update { $0.geminiApiKey = trimmed.isEmpty ? nil : trimmed }
+        checkConnection()
     }
 
     /// Applies one row of the Style picker (`StyleChoice.value`) through
@@ -502,9 +508,16 @@ public class ConfigManager: ObservableObject {
 
     /// Re-reads the secret store; the Google login is "connected" when a
     /// refresh token is present.
+    /// Reads the secrets file once: the Google sign-in and whether a Gemini
+    /// key is saved. The menu and Settings call it as they open, so a key
+    /// saved elsewhere (the CLI, sync-secrets) shows then; views read the
+    /// result, never the file, as they draw.
     public func checkConnection() {
-        let google = secrets.load().google
+        let saved = secrets.load()
+        let google = saved.google
         isConnectedToGoogle = !(google?.refreshToken.isEmpty ?? true)
         googleEmail = google?.email
+        let hasKey = !(saved.geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasGeminiKey != hasKey { hasGeminiKey = hasKey }
     }
 }

@@ -622,13 +622,7 @@ public struct SettingsView: View {
     /// same rows as the extension's Settings › General.
     @ViewBuilder
     private var styleControls: some View {
-        Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
-            get: { StyleChoice(config: configManager.config).value },
-            set: { configManager.applyStyleChoice($0) }
-        )) {
-            StyleChoiceRows(groups: styleGroups)
-        }
-        .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
+        stylePicker
 
         if SettingsCatalog.Key.customStylePrompt.shown(config: configManager.config) {
             TextField(SettingsCatalog.Key.customStylePrompt.label(), text: Binding(
@@ -649,15 +643,16 @@ public struct SettingsView: View {
         }
     }
 
-    /// The Style rows Settings offers: every row, since the key field is
-    /// right under the picker.
-    var styleGroups: [[StyleChoice]] { StyleChoice.groups }
+    /// The Style picker as Settings places it: every row, key or not, since
+    /// the key field is right under it.
+    var stylePicker: StyleChoicePicker {
+        StyleChoicePicker(configManager: configManager, groups: StyleChoice.groups)
+    }
 
     /// The Gemini API key, as a token is shown: the field, Save Key, Clear.
     @ViewBuilder
     private var geminiKeyControls: some View {
-        let hasSavedKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasSavedKey = configManager.hasGeminiKey
         if hasSavedKey && !viewModel.showReplaceGeminiKey {
             HStack {
                 Label("Gemini API key saved", systemImage: "checkmark.circle.fill")
@@ -702,16 +697,15 @@ public struct SettingsView: View {
     private func saveGeminiKey() {
         do {
             let key = viewModel.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            try configManager.secrets.update { $0.geminiApiKey = key.isEmpty ? nil : key }
+            try configManager.saveGeminiKey(key)
             status(key.isEmpty ? "Gemini API key cleared." : "Gemini API key saved.")
         } catch { status(error.localizedDescription, isError: true) }
     }
 
     /// Where announcements play: the Google Home speaker, this Mac, this phone, or any combination.
     private var outputsSection: some View {
-        let hasGeminiKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let catalog = SettingsCatalog(config: configManager.config, systemVoices: viewModel.macVoices, hasGeminiKey: hasGeminiKey)
+        let catalog = SettingsCatalog(config: configManager.config, systemVoices: viewModel.macVoices,
+                                      hasGeminiKey: configManager.hasGeminiKey)
         return Section {
             Toggle(SettingsCatalog.Key.speakHome.label(), isOn: Binding(
                 get: { configManager.config.effectiveSpeakHome },

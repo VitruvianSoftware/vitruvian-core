@@ -359,7 +359,7 @@ public struct MenuBarView: View {
         // The style only rewords coding agents' replies: with every agent
         // off there is nothing for it to word.
         if SettingsCatalog.Key.announcementStyle.shown(config: configManager.config) {
-            stylePicker
+            styleRow
         }
 
         Divider()
@@ -395,9 +395,7 @@ public struct MenuBarView: View {
     }
 
     private var speakerPicker: some View {
-        let hasGeminiKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let catalog = SettingsCatalog(config: configManager.config, hasGeminiKey: hasGeminiKey)
+        let catalog = SettingsCatalog(config: configManager.config, hasGeminiKey: configManager.hasGeminiKey)
         return VStack(alignment: .leading, spacing: 4) {
             // Where to speak, one click away. Always available when broadcasting is on.
             Text("Speak on")
@@ -495,33 +493,26 @@ public struct MenuBarView: View {
     }
 
     /// How coding agents' replies are worded and by which model, one click
-    /// away; a custom style's instruction is in Settings › General. A key
-    /// cannot be typed here, so Gemini rows only once one is saved (the row
-    /// in use always stays).
-    private var stylePicker: some View {
-        let current = StyleChoice(config: configManager.config)
-        return HStack {
+    /// away; a custom style's instruction is in Settings › General.
+    private var styleRow: some View {
+        HStack {
             Text(SettingsCatalog.Key.announcementStyle.label())
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
-            Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
-                get: { current.value },
-                set: { configManager.applyStyleChoice($0) }
-            )) {
-                StyleChoiceRows(groups: styleGroups)
-            }
-            .labelsHidden()
-            .fixedSize()
-            .accessibilityLabel("Announcement style")
-            .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
+            stylePicker
         }
     }
 
-    /// The Style rows the menu bar offers: every row once a Gemini key is
-    /// saved; without one, no Gemini row but the one in use.
-    var styleGroups: [[StyleChoice]] {
-        StyleChoice.offeredGroups(hasGeminiKey: configManager.hasGeminiKey, current: StyleChoice(config: configManager.config))
+    /// The Style picker as the menu bar places it. A key cannot be typed
+    /// here, so Gemini rows only once one is saved; the row in use always
+    /// stays, so the picker shows what is set.
+    var stylePicker: StyleChoicePicker {
+        StyleChoicePicker(
+            configManager: configManager,
+            groups: StyleChoice.offeredGroups(hasGeminiKey: configManager.hasGeminiKey,
+                                              current: StyleChoice(config: configManager.config)),
+            hidesLabel: true)
     }
 
     /// Where announcements go right now: "Speaking on Lake Office + This Mac".

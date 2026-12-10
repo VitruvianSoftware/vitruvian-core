@@ -238,9 +238,23 @@ import Testing
                                     secrets: secrets, fileSystem: MemoryFiles())
         #expect(!manager.hasGeminiKey)
         try secrets.save(Secrets(geminiApiKey: "   "))
+        manager.checkConnection()
         #expect(!manager.hasGeminiKey, "blank counts as none")
+
+        // Saved elsewhere: kept as last read until the next check, so a
+        // view never reads the file as it draws.
         try secrets.save(Secrets(geminiApiKey: "test-gemini-key")) // gitleaks:allow
+        #expect(!manager.hasGeminiKey)
+        manager.checkConnection()
         #expect(manager.hasGeminiKey)
+
+        // Saved here: at once, trimmed; blank clears it.
+        try manager.saveGeminiKey("")
+        #expect(!manager.hasGeminiKey)
+        #expect(secrets.load().geminiApiKey == nil)
+        try manager.saveGeminiKey("  test-gemini-key  ") // gitleaks:allow
+        #expect(manager.hasGeminiKey)
+        #expect(secrets.load().geminiApiKey == "test-gemini-key")
     }
 
     /// A pick the file will not take leaves the settings in memory as they were.

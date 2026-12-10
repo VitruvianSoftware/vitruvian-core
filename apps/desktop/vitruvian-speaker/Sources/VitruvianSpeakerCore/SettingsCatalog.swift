@@ -195,6 +195,12 @@ public struct SettingsCatalog: Sendable, Equatable {
         StyleModel.allCases.map { Choice(value: $0.rawValue, label: $0.label) }
     }
 
+    /// Under the Style picker while a rewording row is picked, in the app
+    /// and the extension alike.
+    public static let styleModelHelp = "On this Mac rows use Apple's model (macOS 26 and Apple Intelligence). "
+        + "Gemini rows send the reply to Google with your Gemini API key. "
+        + "If one fails, the next is used: Gemini, then Apple, then the reply as written."
+
     /// The one Style picker the Mac draws (Settings, the menu bar, the
     /// extension): As written, then each rewording style once per model
     /// (`StyleChoice`). Picking a row writes `announcement_style` and
@@ -204,12 +210,6 @@ public struct SettingsCatalog: Sendable, Equatable {
     /// `hasGeminiKey` is for a picker that cannot take a key: false leaves
     /// out the rows that need one, except the row `config` holds. Nil, for a
     /// picker beside the key field, lists every row.
-    /// Under the Style picker while a rewording row is picked, in the app
-    /// and the extension alike.
-    public static let styleModelHelp = "On this Mac rows use Apple's model (macOS 26 and Apple Intelligence). "
-        + "Gemini rows send the reply to Google with your Gemini API key. "
-        + "If one fails, the next is used: Gemini, then Apple, then the reply as written."
-
     public static func styleChoices(hasGeminiKey: Bool? = nil, config: SpeakerConfig = SpeakerConfig()) -> [Choice] {
         let rows = hasGeminiKey.map { StyleChoice.offered(hasGeminiKey: $0, current: StyleChoice(config: config)) }
             ?? StyleChoice.all

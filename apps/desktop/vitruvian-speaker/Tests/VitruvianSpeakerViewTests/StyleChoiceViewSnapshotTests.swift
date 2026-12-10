@@ -161,29 +161,53 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
                      door: fx.door, switcher: fx.switcher)
     }
 
+    private static let macRows = [
+        "Written for listening — on this Mac", "Plain summary — on this Mac", "Status update — on this Mac",
+        "Conversational — on this Mac", "Custom — on this Mac…",
+    ]
+    private static let geminiRows = [
+        "Written for listening — Gemini", "Plain summary — Gemini", "Status update — Gemini",
+        "Conversational — Gemini", "Custom — Gemini…",
+    ]
+
+    private func labels(_ picker: StyleChoicePicker) -> [[String]] { picker.groups.map { $0.map(\.label) } }
+
     /// The menu bar cannot take a Gemini key: Gemini rows only once one is
-    /// saved, and the row in use always.
+    /// saved, and the row in use always. Read from the picker the menu bar
+    /// places, not from the list it is built from.
     func testTheMenuBarOffersGeminiRowsOnlyWithASavedKey() throws {
         let noKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
-        XCTAssertEqual(menuBar(noKey).styleGroups.map { $0.map(\.label) }, [
-            ["As written"],
-            ["Written for listening — on this Mac", "Plain summary — on this Mac", "Status update — on this Mac",
-             "Conversational — on this Mac", "Custom — on this Mac…"],
-        ])
+        XCTAssertEqual(labels(menuBar(noKey).stylePicker), [["As written"], Self.macRows])
+        XCTAssertTrue(menuBar(noKey).stylePicker.hidesLabel, "the menu bar's caption names it")
 
         let withKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: true)
-        XCTAssertEqual(menuBar(withKey).styleGroups, StyleChoice.groups)
+        XCTAssertEqual(labels(menuBar(withKey).stylePicker), [["As written"], Self.macRows, Self.geminiRows])
 
         let geminiNoKey = try makeFixture(style: .plain, model: .gemini, hasGeminiKey: false)
-        XCTAssertEqual(menuBar(geminiNoKey).styleGroups.last?.map(\.label), ["Plain summary — Gemini"],
+        XCTAssertEqual(labels(menuBar(geminiNoKey).stylePicker), [["As written"], Self.macRows, ["Plain summary — Gemini"]],
                        "the saved Gemini row stays, so the picker shows what is set")
     }
 
-    /// Settings sits beside the key field: every row, key or not.
+    /// Settings sits beside the key field: every row, with a key or without.
     func testSettingsOffersEveryRowWithOrWithoutAKey() throws {
-        let noKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
-        XCTAssertEqual(settings(noKey).styleGroups, StyleChoice.groups)
-        XCTAssertEqual(settings(noKey).styleGroups.flatMap { $0 }.count, 11)
+        for hasKey in [false, true] {
+            let fx = try makeFixture(style: .listening, model: nil, hasGeminiKey: hasKey)
+            XCTAssertEqual(labels(settings(fx).stylePicker), [["As written"], Self.macRows, Self.geminiRows], "key: \(hasKey)")
+            XCTAssertFalse(settings(fx).stylePicker.hidesLabel, "Settings shows the picker's own label")
+        }
+    }
+
+    /// The key saved from Settings shows at once; one saved elsewhere shows
+    /// the next time the menu or Settings opens (`checkConnection`), and no
+    /// view reads the secrets file as it draws.
+    func testAKeySavedInSettingsBringsTheGeminiRowsToTheMenuBar() throws {
+        let fx = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
+        XCTAssertEqual(labels(menuBar(fx).stylePicker).count, 2)
+        try fx.configManager.saveGeminiKey("  test-gemini-key  ") // gitleaks:allow
+        XCTAssertTrue(fx.configManager.hasGeminiKey)
+        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows, Self.geminiRows])
+        try fx.configManager.saveGeminiKey("")
+        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows], "cleared: the Gemini rows go")
     }
 
     /// Settings and the menu bar render with the combined picker, as a person

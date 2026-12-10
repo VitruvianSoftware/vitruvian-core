@@ -30,7 +30,9 @@ import Foundation
 /// settings, and the phone and the Mac helper keep both keys.
 ///
 /// The rows are every rewording style once per `StyleModel`, model by model:
-/// a new model adds a group of rows with no other change here.
+/// a new model case adds its group of rows (and says whether it needs the
+/// Gemini key) with no change to the pickers. It still needs a backend in
+/// `AnnouncementStylist` to do the rewording.
 public struct StyleChoice: Hashable, Sendable, CustomStringConvertible {
     public let style: AnnouncementStyle
     /// The model that rewords; nil for As written, which uses none.

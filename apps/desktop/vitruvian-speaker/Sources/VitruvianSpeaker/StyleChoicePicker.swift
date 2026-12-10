@@ -21,16 +21,31 @@
 import SwiftUI
 import VitruvianSpeakerCore
 
-/// The Style picker's rows for Settings and the menu bar: As written, then
-/// one group per model, with a separator between groups. Each row's tag is
-/// its `StyleChoice.value`.
-struct StyleChoiceRows: View {
+/// The Style picker for Settings and the menu bar: the rows it is given
+/// (`groups`), As written then one group per model, with a separator between
+/// groups. Each row's tag is its `StyleChoice.value`; a pick saves both
+/// settings through `ConfigManager.applyStyleChoice`. The screens place this
+/// value as it is, so the rows a test reads from it are the rows drawn.
+struct StyleChoicePicker: View {
+    @ObservedObject var configManager: ConfigManager
     let groups: [[StyleChoice]]
+    var hidesLabel = false
 
     var body: some View {
-        ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-            if index > 0 { Divider() }
-            ForEach(group, id: \.value) { Text($0.label).tag($0.value) }
+        let picker = Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
+            get: { StyleChoice(config: configManager.config).value },
+            set: { configManager.applyStyleChoice($0) }
+        )) {
+            ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
+                if index > 0 { Divider() }
+                ForEach(group, id: \.value) { Text($0.label).tag($0.value) }
+            }
+        }
+        .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
+        if hidesLabel {
+            picker.labelsHidden().fixedSize().accessibilityLabel("Announcement style")
+        } else {
+            picker
         }
     }
 }
