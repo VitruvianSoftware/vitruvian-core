@@ -24,7 +24,6 @@ and the files the site registry reads.
 
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 # gazelle:ignore
 
@@ -185,17 +184,5 @@ rust_test(
     ],
 )
 
-pipeline_unit(
-    name = "antigravity-vitruvian-orchestrator",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":ag_ui_test",
-        ":drift_test",
-        ":panel_test",
-        ":server_test",
-        ":version_rs_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
-)
+# Presubmit runs these tests in the batched antigravity-plugins unit in
+# apps/antigravity/BUILD: one runner for every plugin instead of one each.

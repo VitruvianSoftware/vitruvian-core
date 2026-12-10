@@ -14,7 +14,6 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_library.bzl", "sh_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 # gazelle:ignore
 
@@ -183,23 +182,8 @@ filegroup(
     ],
 )
 
-pipeline_unit(
-    name = "antigravity-hookify",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":core_test",
-        ":evaluate_rules_lib_test",
-        ":evaluate-rules_test",
-        ":evaluate_rules_lib_test",
-        ":openui_test",
-        ":rust_hook_test",
-        ":sidecar_lib_test",
-        ":version_rs_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
-)
+# Presubmit runs these tests in the batched antigravity-plugins unit in
+# apps/antigravity/BUILD: one runner for every plugin instead of one each.
 
 filegroup(
     name = "site_sources",
