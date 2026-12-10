@@ -60,7 +60,8 @@ export class CloudStorage extends pulumi.ComponentResource {
         retentionPolicy: args.retentionPolicy
           ? {
               isLocked: args.retentionPolicy.isLocked ?? false,
-              retentionPeriod: args.retentionPolicy.retentionPeriod,
+              // @pulumi/gcp types the retention period (seconds) as a string.
+              retentionPeriod: String(args.retentionPolicy.retentionPeriod),
             }
           : undefined,
         logging: args.logging

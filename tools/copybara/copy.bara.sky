@@ -652,6 +652,8 @@ COMPONENTS = [
             "packages/pulumi/library/release-please-config.json",
             "packages/pulumi/library/CHANGELOG.md",
             "packages/pulumi/library/**/CHANGELOG.md",
+            # Monorepo-only Bazel test runner (its BUILD is already excluded).
+            "packages/pulumi/library/ts/tsc_all_packages_test.mjs",
         ],
         "export_only": True,
         "export_transformations": _library_export_transforms(),
