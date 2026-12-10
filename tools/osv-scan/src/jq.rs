@@ -25,20 +25,11 @@
 //! `del(.version)` must succeed on every value (objects and null only), and
 //! the sorted compact canonical outputs must be identical.
 
-use vitruvian_jq::{compact_sorted, parse_stream, StreamItem};
+pub use vitruvian_jq::sorted_compact_without;
 
+/// `jq -S 'del(.version)'` on one side; `None` where jq fails.
 fn canon(input: &[u8]) -> Option<Vec<String>> {
-    let mut out = Vec::new();
-    for item in parse_stream(input) {
-        match item {
-            StreamItem::Value(mut v, _) => {
-                v.del_key("version").ok()?;
-                out.push(compact_sorted(&v));
-            }
-            StreamItem::ParseError(_) => return None,
-        }
-    }
-    Some(out)
+    sorted_compact_without(input, "version")
 }
 
 /// The comparison the script makes: `_old = $(git show base:f | jq -S

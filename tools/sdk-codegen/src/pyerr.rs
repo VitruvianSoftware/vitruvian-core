@@ -25,55 +25,9 @@
 
 use crate::json::Value;
 
-/// An exception: its class as the traceback names it, and `str()` of it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct PyErr {
-    pub class: String,
-    pub message: String,
-    /// `SystemExit(message)`: printed alone, exit status 1.
-    pub exit: bool,
-    /// The exception this one was raised from (`raise ... from cause`).
-    pub cause: Option<Box<PyErr>>,
-}
-
-pub type PyResult<T> = Result<T, PyErr>;
-
-impl PyErr {
-    pub fn new(class: &str, message: impl Into<String>) -> PyErr {
-        PyErr {
-            class: class.to_string(),
-            message: message.into(),
-            exit: false,
-            cause: None,
-        }
-    }
-
-    /// `raise SystemExit(message)`.
-    pub fn exit(message: impl Into<String>) -> PyErr {
-        PyErr {
-            class: "SystemExit".into(),
-            message: message.into(),
-            exit: true,
-            cause: None,
-        }
-    }
-
-    /// The last line(s) of the traceback: `Class: message`, or `Class`
-    /// alone when the message is empty.
-    pub fn render(&self) -> String {
-        if self.message.is_empty() {
-            self.class.clone()
-        } else {
-            format!("{}: {}", self.class, self.message)
-        }
-    }
-}
-
-impl From<vitruvian_pycompat::pyerr::Crash> for PyErr {
-    fn from(c: vitruvian_pycompat::pyerr::Crash) -> Self {
-        PyErr::new(&c.class, c.msg)
-    }
-}
+/// An exception: its class as the traceback names it, and `str()` of it,
+/// whether it is `SystemExit`, and its `raise ... from` cause.
+pub use vitruvian_pycompat::pyerr::{PyErr, PyResult};
 
 /// `model.SchemaProblem(message)`.
 pub fn schema_problem(message: impl Into<String>) -> PyErr {

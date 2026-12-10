@@ -22,6 +22,7 @@
 //! `vitruvian_pycompat::json`.
 
 use crate::py::{Dict, Val};
+pub use vitruvian_pycompat::json::JsonBuilder;
 use vitruvian_pycompat::json::{dumps_with, normalize_int, DumpOptions, Value};
 
 /// A `json.JSONDecodeError`, already rendered like `str(err)`.
@@ -34,20 +35,32 @@ impl std::fmt::Display for DecodeError {
     }
 }
 
-fn from_value(mut v: Value) -> Val {
-    match &mut v {
-        Value::Null => Val::None,
-        Value::Bool(b) => Val::Bool(*b),
-        Value::Int(s) => Val::Int(normalize_int(s)),
-        Value::Float(f) => Val::Float(*f),
-        Value::Str(s) => Val::Str(std::mem::take(s)),
-        Value::Arr(items) => Val::List(std::mem::take(items).into_iter().map(from_value).collect()),
-        Value::Obj(pairs) => Val::Dict(Dict(
-            std::mem::take(pairs)
-                .into_iter()
-                .map(|(k, v)| (k, from_value(v)))
-                .collect(),
-        )),
+/// Builds adb_connect's `Val` from the shared parser's tree, without
+/// recursion.
+struct ToVal;
+
+impl JsonBuilder<String> for ToVal {
+    type Out = Val;
+    fn null(&mut self) -> Val {
+        Val::None
+    }
+    fn bool(&mut self, b: bool) -> Val {
+        Val::Bool(b)
+    }
+    fn int(&mut self, text: &str) -> Val {
+        Val::Int(normalize_int(text))
+    }
+    fn float(&mut self, f: f64) -> Val {
+        Val::Float(f)
+    }
+    fn str(&mut self, s: String) -> Val {
+        Val::Str(s)
+    }
+    fn arr(&mut self, items: Vec<Val>) -> Val {
+        Val::List(items)
+    }
+    fn obj(&mut self, entries: Vec<(String, Val)>) -> Val {
+        Val::Dict(Dict(entries))
     }
 }
 
@@ -66,7 +79,7 @@ fn to_value(v: &Val) -> Value {
 /// `json.loads(text)`.
 pub fn loads(text: &str) -> Result<Val, DecodeError> {
     vitruvian_pycompat::json::loads(text)
-        .map(from_value)
+        .map(|v| v.convert(&mut ToVal))
         .map_err(|e| DecodeError(e.python_str()))
 }
 

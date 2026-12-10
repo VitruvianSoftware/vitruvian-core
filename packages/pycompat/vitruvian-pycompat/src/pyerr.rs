@@ -42,15 +42,7 @@ impl Crash {
 
     /// The traceback Python prints for this exception.
     pub fn traceback(&self) -> String {
-        let tail = if self.msg.is_empty() {
-            self.class.clone()
-        } else {
-            format!("{}: {}", self.class, self.msg)
-        };
-        format!(
-            "Traceback (most recent call last):\n  File \"<rust port>\", line 0, in <module>\n{}\n",
-            tail
-        )
+        traceback_with_frame(RUST_PORT_FRAME, &last_line(&self.class, &self.msg))
     }
 
     pub fn attribute(v: &Value, attr: &str) -> Crash {
@@ -118,6 +110,114 @@ impl Crash {
 impl std::fmt::Display for Crash {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}: {}", self.class, self.msg)
+    }
+}
+
+/// The frame line a port prints where Python would name its own file and
+/// line, which the port does not have.
+pub const RUST_PORT_FRAME: &str = "  File \"<rust port>\", line 0, in <module>";
+
+/// A traceback's last line: `Class: message`, or `Class` alone when the
+/// message is empty (as `raise StopIteration` prints).
+pub fn last_line(class: &str, msg: &str) -> String {
+    if msg.is_empty() {
+        class.to_string()
+    } else {
+        format!("{}: {}", class, msg)
+    }
+}
+
+/// What Python's excepthook writes: the header, one `frame` line (without
+/// its newline), and `last` (the exception's line).
+pub fn traceback_with_frame(frame: &str, last: &str) -> String {
+    format!("Traceback (most recent call last):\n{}\n{}\n", frame, last)
+}
+
+/// [`traceback_with_frame`] for a last line that is already bytes, such as
+/// a message holding lone surrogates written with `backslashreplace`.
+pub fn traceback_bytes(frame: &str, last: &[u8]) -> Vec<u8> {
+    let mut out = traceback_with_frame(frame, "").into_bytes();
+    out.pop();
+    out.extend_from_slice(last);
+    out.push(b'\n');
+    out
+}
+
+/// `data.decode("utf-8")` (or `errors="surrogatepass"`, which lets an
+/// encoded surrogate through as U+FFFD), failing with the
+/// UnicodeDecodeError CPython's decoder raises: the same byte range and
+/// reason.
+pub fn decode_utf8(data: &[u8], surrogatepass: bool) -> Result<String, Crash> {
+    pystr::decode_utf8_py(data, surrogatepass)
+        .map_err(|e| Crash::new("UnicodeDecodeError", e.message()))
+}
+
+/// `bytes.decode("ascii")`.
+pub fn decode_ascii(data: &[u8]) -> Result<String, Crash> {
+    match data.iter().position(|b| *b >= 0x80) {
+        None => Ok(data.iter().map(|b| *b as char).collect()),
+        Some(at) => Err(Crash::new(
+            "UnicodeDecodeError",
+            format!(
+                "'ascii' codec can't decode byte 0x{:02x} in position {}: ordinal not in range(128)",
+                data[at], at
+            ),
+        )),
+    }
+}
+
+/// The UnicodeEncodeError `.encode("utf-8")` raises for the surrogates at
+/// `start..end` of `text` (code points).
+pub fn utf8_encode_error(text: &[u32], start: usize, end: usize) -> Crash {
+    Crash::new(
+        "UnicodeEncodeError",
+        pystr::utf8_encode_error_message(text, start, end),
+    )
+}
+
+/// An exception as a port that tracks more than [`Crash`] carries it:
+/// whether it is `SystemExit` (printed alone) and what it was raised from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PyErr {
+    pub class: String,
+    pub message: String,
+    /// `SystemExit(message)`: printed alone, exit status 1.
+    pub exit: bool,
+    /// The exception this one was raised from (`raise ... from cause`).
+    pub cause: Option<Box<PyErr>>,
+}
+
+pub type PyResult<T> = Result<T, PyErr>;
+
+impl PyErr {
+    pub fn new(class: &str, message: impl Into<String>) -> PyErr {
+        PyErr {
+            class: class.to_string(),
+            message: message.into(),
+            exit: false,
+            cause: None,
+        }
+    }
+
+    /// `raise SystemExit(message)`.
+    pub fn exit(message: impl Into<String>) -> PyErr {
+        PyErr {
+            class: "SystemExit".into(),
+            message: message.into(),
+            exit: true,
+            cause: None,
+        }
+    }
+
+    /// The last line of the traceback: see [`last_line`].
+    pub fn render(&self) -> String {
+        last_line(&self.class, &self.message)
+    }
+}
+
+impl From<Crash> for PyErr {
+    fn from(c: Crash) -> Self {
+        PyErr::new(&c.class, c.msg)
     }
 }
 
@@ -288,6 +388,45 @@ mod tests {
             assert_eq!(err.class, "AttributeError");
             assert_eq!(err.msg, expected);
         }
+    }
+
+    #[test]
+    fn traceback_pieces_and_decoders() {
+        assert_eq!(last_line("ValueError", ""), "ValueError");
+        assert_eq!(last_line("ValueError", "x"), "ValueError: x");
+        assert_eq!(
+            traceback_with_frame("  File \"a.py\", in main", "E: m"),
+            "Traceback (most recent call last):\n  File \"a.py\", in main\nE: m\n"
+        );
+        assert_eq!(
+            traceback_bytes("  F", b"E: \\udc80"),
+            b"Traceback (most recent call last):\n  F\nE: \\udc80\n".to_vec()
+        );
+        assert_eq!(decode_utf8(b"ok\xc3\xa9", false).unwrap(), "ok\u{e9}");
+        assert_eq!(
+            decode_utf8(b"a\xffb", false).unwrap_err(),
+            Crash::new(
+                "UnicodeDecodeError",
+                "'utf-8' codec can't decode byte 0xff in position 1: invalid start byte"
+            )
+        );
+        assert_eq!(decode_utf8(b"\xed\xa0\x80", true).unwrap(), "\u{FFFD}");
+        assert_eq!(decode_ascii(b"abc").unwrap(), "abc");
+        assert_eq!(
+            decode_ascii(b"a\xe9").unwrap_err().msg,
+            "'ascii' codec can't decode byte 0xe9 in position 1: ordinal not in range(128)"
+        );
+        assert_eq!(
+            utf8_encode_error(&[0x61, 0xD800, 0xDFFF], 1, 3).msg,
+            "'utf-8' codec can't encode characters in position 1-2: surrogates not allowed"
+        );
+        let e: PyErr = Crash::key_error("k").into();
+        assert_eq!(e.render(), "KeyError: 'k'");
+        assert!(!e.exit && e.cause.is_none());
+        let x = PyErr::exit("bye");
+        assert!(x.exit);
+        assert_eq!(x.class, "SystemExit");
+        assert_eq!(PyErr::new("StopIteration", "").render(), "StopIteration");
     }
 
     #[test]

@@ -92,6 +92,29 @@ pub enum TransportError {
     },
 }
 
+impl TransportError {
+    /// The reason urllib's URLError would carry (`str(e.reason)`), for every
+    /// failure but [`TransportError::InvalidScheme`], which urllib raises as
+    /// something else (callers word that one themselves).
+    pub fn reason(&self) -> String {
+        match self {
+            TransportError::InvalidScheme => "unknown url type".into(),
+            TransportError::NoHost => "no host given".into(),
+            TransportError::Resolve(e)
+            | TransportError::Connect { err: e, .. }
+            | TransportError::Io(e)
+            | TransportError::CurlSpawn(e)
+            | TransportError::CurlWait(e) => os_error_reason(e),
+            TransportError::NoAddress => "no address".into(),
+            TransportError::NoResponse => "Remote end closed connection without response".into(),
+            TransportError::BadStatusLine(s) => format!("bad status line {:?}", s),
+            TransportError::CurlFailed { stderr, .. } | TransportError::NoStatus { stderr } => {
+                stderr.clone()
+            }
+        }
+    }
+}
+
 /// Format an `std::io::Error` as `[Errno N] text` (or `text` alone if no raw errno).
 pub fn os_error_reason(e: &std::io::Error) -> String {
     let text = e.to_string();
@@ -154,6 +177,321 @@ pub fn illegal_header_value(v: &str) -> bool {
         '\r' => !matches!(c.get(i + 1), Some(' ' | '\t' | '\n')),
         _ => false,
     })
+}
+
+/// urllib's `_splittype`: the scheme as written (callers lower-case it),
+/// when the URL has one before its first `/`.
+pub fn split_type(url: &str) -> Option<&str> {
+    let i = url.find(':')?;
+    let s = &url[..i];
+    if s.is_empty() || s.contains('/') {
+        None
+    } else {
+        Some(s)
+    }
+}
+
+/// http.client's `_get_hostport`: the host as written (brackets kept, for
+/// the Host header) and the port, `default` when absent or empty. `Err`
+/// carries a port that is not a number (`nonnumeric port: '...'`).
+pub fn host_port(authority: &str, default: u16) -> Result<(&str, u16), &str> {
+    match (authority.rfind(':'), authority.rfind(']')) {
+        (Some(i), j) if j.map_or(true, |j| i > j) => {
+            let p = &authority[i + 1..];
+            if p.is_empty() {
+                Ok((&authority[..i], default))
+            } else {
+                p.parse::<u16>()
+                    .map(|n| (&authority[..i], n))
+                    .map_err(|_| p)
+            }
+        }
+        _ => Ok((authority, default)),
+    }
+}
+
+/// A host for connecting: an IPv6 literal without its brackets.
+pub fn unbracket(host: &str) -> &str {
+    host.trim_start_matches('[').trim_end_matches(']')
+}
+
+/// `urllib.parse.unquote`: `%XX` escapes decoded, the bytes read as UTF-8
+/// (invalid sequences replaced).
+pub fn unquote(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Ok(v) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// What urllib's file handler opens for a `file:` URL: the unquoted local
+/// path, or None for a remote host (anything but empty or `localhost`).
+pub fn file_url_path(url: &str) -> Option<String> {
+    let rest = url.get(5..)?;
+    let path = if let Some(r) = rest.strip_prefix("//") {
+        let slash = r.find('/').unwrap_or(r.len());
+        let host = &r[..slash];
+        if !host.is_empty() && host != "localhost" {
+            return None;
+        }
+        &r[slash..]
+    } else {
+        rest
+    };
+    Some(unquote(path))
+}
+
+/// The message http.client gives a header value that is not latin-1.
+pub const HEADER_NOT_LATIN1: &str = "'latin-1' codec can't encode characters in a header";
+
+/// The message http.client gives a request line that is not ASCII.
+pub const REQUEST_LINE_NOT_ASCII: &str =
+    "'ascii' codec can't encode characters in the request line";
+
+/// Whether http.client refuses `s` in a URL: a space, a control character
+/// or DEL.
+pub fn has_control_chars(s: &str) -> bool {
+    s.chars().any(|c| (c as u32) <= 0x20 || c == '\u{7f}')
+}
+
+/// The InvalidURL http.client raises for control characters, naming `shown`.
+pub fn control_chars_error(shown: &str) -> (&'static str, String) {
+    (
+        "http.client.InvalidURL",
+        format!(
+            "URL can't contain control characters. {}",
+            crate::pystr::repr_str(shown)
+        ),
+    )
+}
+
+/// What http.client refuses in a request line before it sends: control
+/// characters (InvalidURL), then anything not ASCII (UnicodeEncodeError).
+pub fn invalid_request_line(path: &str) -> Option<(&'static str, String)> {
+    if has_control_chars(path) {
+        return Some(control_chars_error(path));
+    }
+    if !path.is_ascii() {
+        return Some(("UnicodeEncodeError", REQUEST_LINE_NOT_ASCII.into()));
+    }
+    None
+}
+
+/// Whether a header value holds a character latin-1 cannot encode.
+pub fn header_not_latin1(v: &str) -> bool {
+    v.chars().any(|c| (c as u32) > 0xFF)
+}
+
+/// `response.headers.get(name)`: the first header of that name, any case.
+pub fn header_get<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .map(|(_, v)| v.as_str())
+}
+
+/// Header lines after the status line, as `(name, value)` trimmed; a line
+/// without a colon is skipped.
+pub fn parse_header_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<(String, String)> {
+    lines
+        .filter_map(|line| line.split_once(':'))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .collect()
+}
+
+/// The body as the headers frame it: dechunked for `Transfer-Encoding:
+/// chunked`, else cut at `Content-Length`, else as read.
+pub fn frame_body(mut body: Vec<u8>, headers: &[(String, String)]) -> Vec<u8> {
+    if header_get(headers, "transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
+        return dechunk(&body);
+    }
+    if let Some(n) = header_get(headers, "content-length").and_then(|v| v.trim().parse().ok()) {
+        body.truncate(n);
+    }
+    body
+}
+
+/// Header lines for the wire, values encoded latin-1 as http.client does.
+pub fn push_latin1_headers(wire: &mut Vec<u8>, headers: &[(&str, String)]) {
+    for (k, v) in headers {
+        wire.extend_from_slice(k.as_bytes());
+        wire.extend_from_slice(b": ");
+        wire.extend(v.chars().map(|c| c as u32 as u8));
+        wire.extend_from_slice(b"\r\n");
+    }
+}
+
+/// `socket.create_connection`: the first address that answers within
+/// `timeout`, with read and write timeouts set to the same.
+pub fn connect_any(
+    addr: impl ToSocketAddrs,
+    timeout: Duration,
+) -> Result<TcpStream, TransportError> {
+    let addrs: Vec<SocketAddr> = addr
+        .to_socket_addrs()
+        .map_err(TransportError::Resolve)?
+        .collect();
+    let mut last = None;
+    for a in addrs {
+        match TcpStream::connect_timeout(&a, timeout) {
+            Ok(s) => {
+                let _ = s.set_read_timeout(Some(timeout));
+                let _ = s.set_write_timeout(Some(timeout));
+                return Ok(s);
+            }
+            Err(e) => last = Some((a, e)),
+        }
+    }
+    Err(match last {
+        Some((addr, err)) => TransportError::Connect { addr, err },
+        None => TransportError::NoAddress,
+    })
+}
+
+/// Runs `curl` with a static `args` list, never through a shell, writing
+/// `config` (URL, headers, secrets) to its stdin for `-K -`. A stdin closed
+/// early (curl exited first) is not an error; curl's own status says why.
+pub fn run_curl(args: &[&str], config: &str) -> Result<std::process::Output, TransportError> {
+    let mut child = Command::new("curl")
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(TransportError::CurlSpawn)?;
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Err(e) = stdin.write_all(config.as_bytes()) {
+            if e.kind() != std::io::ErrorKind::BrokenPipe {
+                let _ = child.wait();
+                return Err(TransportError::Io(e));
+            }
+        }
+    }
+    child.wait_with_output().map_err(TransportError::CurlWait)
+}
+
+/// `quote(url, encoding="iso-8859-1", safe=string.punctuation)`, as
+/// urllib's redirect handler quotes a Location; `Err` is the
+/// UnicodeEncodeError for a character past latin-1.
+pub fn quote_redirect(s: &str) -> Result<String, crate::pyerr::Crash> {
+    let mut out = String::new();
+    for c in s.chars() {
+        let cp = c as u32;
+        if c.is_ascii_alphanumeric() || c.is_ascii_punctuation() {
+            out.push(c);
+        } else if cp <= 0xFF {
+            out.push_str(&format!("%{:02X}", cp));
+        } else {
+            return Err(crate::pyerr::Crash::new(
+                "UnicodeEncodeError",
+                "'latin-1' codec can't encode characters in the redirect URL",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Where urllib's HTTPRedirectHandler sends a redirect from `base`: None
+/// for a scheme it will not follow (it then reports the redirect's own
+/// status), else the quoted Location joined onto `base` (`urljoin`, for the
+/// shapes a Location takes).
+pub fn redirect_target(base: &str, location: &str) -> Result<Option<String>, crate::pyerr::Crash> {
+    let loc_scheme = match location.find(|c| c == ':' || c == '/' || c == '?' || c == '#') {
+        Some(i) if i > 0 && location[i..].starts_with(':') => {
+            let s = &location[..i];
+            if s.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+            {
+                s.to_lowercase()
+            } else {
+                String::new()
+            }
+        }
+        _ => String::new(),
+    };
+    if !["http", "https", "ftp", ""].contains(&loc_scheme.as_str()) {
+        return Ok(None);
+    }
+    let quoted = quote_redirect(location)?;
+    let joined = if !loc_scheme.is_empty() {
+        let rest = &quoted[loc_scheme.len() + 1..];
+        match rest.strip_prefix("//") {
+            Some(after) if after.find(['/', '?', '#']).is_none() => format!("{}/", quoted),
+            _ => quoted,
+        }
+    } else {
+        let base_scheme = split_type(base).map(str::to_lowercase).unwrap_or_default();
+        let after = &base[base_scheme.len() + 1..];
+        let (authority, path) = match after.strip_prefix("//") {
+            Some(a) => match a.find(['/', '?']) {
+                Some(i) => (format!("//{}", &a[..i]), a[i..].to_string()),
+                None => (format!("//{}", a), String::new()),
+            },
+            None => (String::new(), after.to_string()),
+        };
+        if let Some(net) = quoted.strip_prefix("//") {
+            format!("{}://{}", base_scheme, net)
+        } else if quoted.starts_with('/') {
+            format!("{}:{}{}", base_scheme, authority, quoted)
+        } else if quoted.starts_with('?') {
+            let p = path.split('?').next().unwrap_or("");
+            format!("{}:{}{}{}", base_scheme, authority, p, quoted)
+        } else {
+            let p = path.split('?').next().unwrap_or("");
+            let dir = match p.rfind('/') {
+                Some(i) => &p[..=i],
+                None => "/",
+            };
+            format!("{}:{}{}{}", base_scheme, authority, dir, quoted)
+        }
+    };
+    Ok(Some(joined))
+}
+
+/// HTTPRedirectHandler's loop guard: made on the first redirect, checked
+/// from the second. A URL seen four times, or ten redirects, is a loop.
+#[derive(Debug, Default)]
+pub struct RedirectGuard {
+    visited: Option<Vec<(String, u32)>>,
+}
+
+impl RedirectGuard {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Records a redirect to `next`; false when urllib would give up.
+    pub fn allow(&mut self, next: &str) -> bool {
+        let v = match self.visited.as_mut() {
+            None => self.visited.insert(Vec::new()),
+            Some(v) => {
+                let seen = v.iter().find(|(u, _)| u == next).map_or(0, |(_, n)| *n);
+                if seen >= 4 || v.len() >= 10 {
+                    return false;
+                }
+                v
+            }
+        };
+        match v.iter_mut().find(|(u, _)| u == next) {
+            Some(slot) => slot.1 += 1,
+            None => v.push((next.to_string(), 1)),
+        }
+        true
+    }
 }
 
 /// Split curl's stdout at the last `marker` that a `write-out` line put
@@ -226,24 +564,7 @@ pub fn curl_config(req: &Request<'_>, timeout: Duration) -> Result<String, Trans
 pub fn send_curl(req: &Request<'_>, timeout: Option<Duration>) -> Result<Response, TransportError> {
     let timeout = timeout.unwrap_or_else(|| Duration::from_secs(req.timeout));
     let config = curl_config(req, timeout)?;
-    let mut child = Command::new("curl")
-        .args(["-q", "-sS", "-K", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(TransportError::CurlSpawn)?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        if let Err(e) = stdin.write_all(config.as_bytes()) {
-            if e.kind() != std::io::ErrorKind::BrokenPipe {
-                let _ = child.wait();
-                return Err(TransportError::Io(e));
-            }
-        }
-    }
-
-    let out = child.wait_with_output().map_err(TransportError::CurlWait)?;
+    let out = run_curl(&["-q", "-sS", "-K", "-"], &config)?;
     let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
     if !out.status.success() {
         return Err(TransportError::CurlFailed {
@@ -300,33 +621,7 @@ pub fn send_plain(req: &Request<'_>, opts: &Options<'_>) -> Result<Response, Tra
     let timeout = opts
         .timeout
         .unwrap_or_else(|| Duration::from_secs(req.timeout));
-    let addrs: Vec<SocketAddr> = hostport
-        .to_socket_addrs()
-        .map_err(TransportError::Resolve)?
-        .collect();
-    let mut last = None;
-    let mut stream = None;
-    for a in addrs {
-        match TcpStream::connect_timeout(&a, timeout) {
-            Ok(s) => {
-                stream = Some(s);
-                break;
-            }
-            Err(e) => last = Some((a, e)),
-        }
-    }
-    let mut stream = match stream {
-        Some(s) => s,
-        None => {
-            return Err(match last {
-                Some((addr, err)) => TransportError::Connect { addr, err },
-                None => TransportError::NoAddress,
-            });
-        }
-    };
-    let _ = stream.set_read_timeout(Some(timeout));
-    let _ = stream.set_write_timeout(Some(timeout));
-
+    let mut stream = connect_any(hostport.as_str(), timeout)?;
     let mut head = format!("{} {} HTTP/1.1\r\n", req.method, path);
     head.push_str("Accept-Encoding: identity\r\n");
     head.push_str(&format!("Host: {}\r\n", authority));
@@ -338,13 +633,7 @@ pub fn send_plain(req: &Request<'_>, opts: &Options<'_>) -> Result<Response, Tra
         head.push_str(&format!("Content-Length: {}\r\n", body.len()));
     }
     let mut wire = head.into_bytes();
-    // Header values go out as latin-1, as Python's http.client encodes them.
-    for (k, v) in req.headers {
-        wire.extend_from_slice(k.as_bytes());
-        wire.extend_from_slice(b": ");
-        wire.extend(v.chars().map(|c| c as u32 as u8));
-        wire.extend_from_slice(b"\r\n");
-    }
+    push_latin1_headers(&mut wire, req.headers);
     wire.extend_from_slice(b"\r\n");
     if let Some(body) = req.body {
         wire.extend_from_slice(body);
@@ -358,7 +647,6 @@ pub fn send_plain(req: &Request<'_>, opts: &Options<'_>) -> Result<Response, Tra
         .position(|w| w == b"\r\n\r\n")
         .ok_or(TransportError::NoResponse)?;
     let head = String::from_utf8_lossy(&raw[..split]).to_string();
-    let mut body = raw[split + 4..].to_vec();
     let mut lines = head.split("\r\n");
     let status_line = lines.next().unwrap_or("");
     let mut parts = status_line.splitn(3, ' ');
@@ -368,24 +656,8 @@ pub fn send_plain(req: &Request<'_>, opts: &Options<'_>) -> Result<Response, Tra
         .and_then(|c| c.parse().ok())
         .ok_or_else(|| TransportError::BadStatusLine(status_line.to_string()))?;
     let reason = parts.next().unwrap_or("").to_string();
-    let mut chunked = false;
-    let mut length: Option<usize> = None;
-    for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            let k = k.trim().to_ascii_lowercase();
-            let v = v.trim();
-            if k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked") {
-                chunked = true;
-            } else if k == "content-length" {
-                length = v.parse().ok();
-            }
-        }
-    }
-    if chunked {
-        body = dechunk(&body);
-    } else if let Some(n) = length {
-        body.truncate(n);
-    }
+    let headers = parse_header_lines(lines);
+    let body = frame_body(raw[split + 4..].to_vec(), &headers);
     Ok(Response {
         status: code,
         reason,

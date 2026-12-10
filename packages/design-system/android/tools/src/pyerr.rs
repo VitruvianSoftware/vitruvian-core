@@ -26,6 +26,8 @@
 //! cannot have, so only its last line (class and message) is the same.
 
 use crate::pystr::{self, ps, PyStr};
+use vitruvian_pycompat::pyerr as shared;
+pub use vitruvian_pycompat::pyerr::{last_line, traceback_with_frame};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Exc {
@@ -65,14 +67,9 @@ impl Exc {
 
     /// What Python's excepthook writes to stderr.
     pub fn traceback(&self) -> String {
-        let last = if self.msg.is_empty() {
-            self.class.to_string()
-        } else {
-            format!("{}: {}", self.class, pystr::backslashreplace(&self.msg))
-        };
-        format!(
-            "Traceback (most recent call last):\n  File \"<rust port of gen_tokens.py>\", line 0, in <module>\n{}\n",
-            last
+        traceback_with_frame(
+            "  File \"<rust port of gen_tokens.py>\", line 0, in <module>",
+            &last_line(self.class, &pystr::backslashreplace(&self.msg)),
         )
     }
 }
@@ -84,10 +81,10 @@ pub fn os_error(err: &std::io::Error, filename: &PyStr) -> Exc {
         return Exc::new("OSError", err.to_string());
     }
     Exc::new(
-        vitruvian_pycompat::pyerr::os_error_class(err),
+        shared::os_error_class(err),
         format!(
             "{}: {}",
-            vitruvian_pycompat::pyerr::os_error_message(err, None),
+            shared::os_error_message(err, None),
             pystr::repr(filename)
         ),
     )
@@ -96,15 +93,14 @@ pub fn os_error(err: &std::io::Error, filename: &PyStr) -> Exc {
 /// `data.decode("utf-8")`, failing with the UnicodeDecodeError CPython's
 /// decoder raises (the same maximal-subpart ranges Rust reports).
 pub fn decode_utf8(data: &[u8]) -> Result<String, Exc> {
-    vitruvian_pycompat::pystr::decode_utf8_py(data, false)
-        .map_err(|e| Exc::new("UnicodeDecodeError", e.message()))
+    shared::decode_utf8(data, false).map_err(|e| Exc::new("UnicodeDecodeError", e.msg))
 }
 
 /// The UnicodeEncodeError for surrogates at `start..end` of `text`.
 pub fn encode_error(text: &[u32], start: usize, end: usize) -> Exc {
     Exc::new(
         "UnicodeEncodeError",
-        vitruvian_pycompat::pystr::utf8_encode_error_message(text, start, end),
+        shared::utf8_encode_error(text, start, end).msg,
     )
 }
 

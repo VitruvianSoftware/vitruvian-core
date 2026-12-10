@@ -22,6 +22,7 @@
 //! line is `Type: message`, or `raise SystemExit(message)`.
 
 use crate::pystr::PyStr;
+pub use vitruvian_pycompat::pyerr::traceback_bytes;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum PyErr {
@@ -74,21 +75,21 @@ impl PyErr {
     /// Python's own files and lines, which the port does not have: it
     /// writes one frame, and the last line, which is Python's.
     pub fn stderr_bytes(&self) -> Vec<u8> {
-        let mut text = PyStr::new();
         match self {
             PyErr::Exception { kind, message } => {
-                text.push_str("Traceback (most recent call last):\n");
-                text.push_str("  File \"sync.py\", in main\n");
-                text.push_str(kind);
-                text.push_str(": ");
-                text.push(message);
-                text.push_str("\n");
+                let mut last = PyStr::from(kind.as_str());
+                last.push_str(": ");
+                last.push(message);
+                traceback_bytes(
+                    "  File \"sync.py\", in main",
+                    &last.to_utf8_backslashreplace(),
+                )
             }
             PyErr::Exit(message) => {
-                text.push(message);
+                let mut text = message.clone();
                 text.push_str("\n");
+                text.to_utf8_backslashreplace()
             }
         }
-        text.to_utf8_backslashreplace()
     }
 }
