@@ -231,6 +231,26 @@
       ]
     },
     {
+      "name": "vitruvian-pagerduty-mcp",
+      "source": "./apps/mcp/vitruvian-pagerduty-mcp/plugin",
+      "description": "Triage and resolve PagerDuty incidents with an AI agent through PagerDuty's official MCP server and one Rust binary (pdctl): runbook matching, autonomous remediation for trusted runbooks, and human approval for the rest.",
+      "author": {
+        "name": "VitruvianSoftware",
+        "url": "https://github.com/VitruvianSoftware"
+      },
+      "homepage": "https://vitruviansoftware.dev/ai/",
+      "repository": "https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp",
+      "license": "MIT",
+      "keywords": [
+        "pagerduty",
+        "incident-response",
+        "sre",
+        "oncall",
+        "runbooks",
+        "mcp"
+      ]
+    },
+    {
       "name": "vitruvian-desktop-relay-mcp",
       "source": "./apps/suites/vitruvian-relay/connector/plugin",
       "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",

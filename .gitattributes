@@ -75,6 +75,7 @@ apps/antigravity/plugins/*/plugin.json                 rules-lint-ignored=true
 apps/claude-code/plugins/*/.claude-plugin/plugin.json  rules-lint-ignored=true
 apps/mcp/*/server.json                                 rules-lint-ignored=true
 apps/mcp/*/gemini-extension.json                       rules-lint-ignored=true
+apps/mcp/*/.claude-plugin/marketplace.json               rules-lint-ignored=true
 apps/mcp/*/plugin/plugin.json                          rules-lint-ignored=true
 apps/mcp/*/plugin/.claude-plugin/plugin.json           rules-lint-ignored=true
 apps/mcp/*/plugin/.codex-plugin/plugin.json            rules-lint-ignored=true
