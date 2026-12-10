@@ -229,7 +229,6 @@ rust_test(
         "HEADER": "$(rlocationpath //packages/design-system/android/tools:kt_license_header.txt)",
         "CHECKED_IN": "$(rlocationpath src/main/kotlin/dev/vitruvian/design/VitruvianTokens.kt)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/design-system/android/tools:gen_tokens_lib"],
 )
 
@@ -242,7 +241,6 @@ rust_test(
         "//packages/design-system/web:src/Illustrations.tsx",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Developer-environment check: `bazel run //packages/design-system/android:doctor`.

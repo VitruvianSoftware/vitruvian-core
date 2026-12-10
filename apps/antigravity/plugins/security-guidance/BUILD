@@ -84,7 +84,6 @@ rust_test(
         "skills/security-guidance/SKILL.md",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_library(
@@ -121,7 +120,6 @@ rust_test(
     size = "small",
     crate = ":sidecar_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -135,7 +133,6 @@ rust_test(
         "PLUGIN_NAME": "security-guidance",
         "PLUGIN_PKG": package_name(),
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",

@@ -95,6 +95,5 @@ rust_test(
     ],
     crate = ":vitruvian_pagerduty_mcp_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     version = "0.1.7",  # x-release-please-version
 )

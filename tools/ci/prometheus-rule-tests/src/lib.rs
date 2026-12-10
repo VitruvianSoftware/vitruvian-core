@@ -506,24 +506,48 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
     }
 
     let work_tests = list_test_yml_files(&work);
+    // Each suite is independent, so run them all at once and print their
+    // output afterwards, in the same sorted order as before.
+    let results: Vec<(String, Option<std::process::Output>)> = std::thread::scope(|s| {
+        let handles: Vec<_> = work_tests
+            .iter()
+            .map(|t| {
+                let base = t
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let promtool = &promtool;
+                let work = &work;
+                s.spawn(move || {
+                    let output = Command::new(promtool)
+                        .arg("test")
+                        .arg("rules")
+                        .arg(&base)
+                        .current_dir(work)
+                        .stdin(Stdio::null())
+                        .output()
+                        .ok();
+                    (base, output)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_else(|_| (String::new(), None)))
+            .collect()
+    });
     let mut rc = 0;
-    for t in &work_tests {
-        let base = t
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
+    for (base, output) in &results {
         out(format!("prometheus-rule-tests: {base}\n").as_bytes());
-        let st = Command::new(&promtool)
-            .arg("test")
-            .arg("rules")
-            .arg(&base)
-            .current_dir(&work)
-            .stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status();
-        if !st.map(|s| s.success()).unwrap_or(false) {
-            rc = 1;
+        match output {
+            Some(o) => {
+                out(&o.stdout);
+                err(&o.stderr);
+                if !o.status.success() {
+                    rc = 1;
+                }
+            }
+            None => rc = 1,
         }
     }
 

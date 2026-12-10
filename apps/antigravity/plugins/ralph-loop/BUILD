@@ -84,7 +84,6 @@ rust_test(
         "skills/ralph-loop/SKILL.md",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_library(
@@ -120,7 +119,6 @@ rust_test(
     size = "small",
     crate = ":sidecar_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -134,7 +132,6 @@ rust_test(
         "PLUGIN_NAME": "ralph-loop",
         "PLUGIN_PKG": package_name(),
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",
