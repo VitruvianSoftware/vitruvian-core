@@ -50,10 +50,16 @@
 //! queued on that base, and a squash trial commit's only parent is that same
 //! commit. The first version compared it with the PR head, so it judged every
 //! PR "changed" and in 29 runs from 2026-12-05 to 2026-12-09 re-queued none
-//! (#5920). When the head reached GitHub is read instead from the earliest
-//! check suite on it: GitHub creates one on every push, on its own clock. The
-//! commit's own date would not do: its author sets it. GraphQL's `pushedDate`
-//! is gone (null).
+//! (#5920). Whether the PR changed is read from two things instead:
+//!
+//! - when its head commit first reached GitHub: the earliest check suite on
+//!   that exact commit, made on GitHub's own clock when the commit was first
+//!   pushed. The commit's own date would not do (its author sets it), and
+//!   GraphQL's `pushedDate` is deprecated and no longer supported.
+//! - its last force-push. Suites belong to a commit, not a push, so a PR
+//!   reset to an older commit after it was queued would look unchanged by the
+//!   first check alone; the reset is a force-push, and one at or after the
+//!   queue run starts means the PR changed.
 //! Auto-merge being armed is no reason to stop: a drop leaves it armed (the
 //! PR timelines show no auto_merge_disabled), and `gh pr merge --auto` on an
 //! armed PR puts it back in the queue, as `pr-enqueue` did for #5811.
@@ -154,15 +160,18 @@ pub fn parse_jobs(text: &str) -> Result<Vec<Job>, String> {
 pub struct Pr {
     pub state: String,
     pub head: String,
+    /// When the PR was last force-pushed (UTC), or empty if never.
+    pub forced: String,
     pub draft: bool,
     pub queued: bool,
     pub labels: Vec<String>,
 }
 
-/// `state \t head \t draft \t queued \t label,label` -> Pr.
+/// `state \t head \t last force-push \t draft \t queued \t label,label` -> Pr.
+/// The force-push time is empty when there was none, else a UTC time.
 pub fn parse_pr(row: &str) -> Option<Pr> {
-    let f: Vec<&str> = row.trim_end_matches('\n').splitn(5, '\t').collect();
-    if f.len() != 5 || f[0].is_empty() || f[1].is_empty() {
+    let f: Vec<&str> = row.trim_end_matches('\n').splitn(6, '\t').collect();
+    if f.len() != 6 || f[0].is_empty() || f[1].is_empty() || !(f[2].is_empty() || is_utc(f[2])) {
         return None;
     }
     let flag = |s: &str| match s {
@@ -173,9 +182,10 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
     Some(Pr {
         state: f[0].to_string(),
         head: f[1].to_ascii_lowercase(),
-        draft: flag(f[2])?,
-        queued: flag(f[3])?,
-        labels: f[4]
+        forced: f[2].to_string(),
+        draft: flag(f[3])?,
+        queued: flag(f[4])?,
+        labels: f[5]
             .split(',')
             .filter(|s| !s.is_empty())
             .map(str::to_string)
@@ -199,7 +209,16 @@ pub fn is_utc(t: &str) -> bool {
         return false;
     }
     let n = |a: usize| (b[a] - b'0') as u32 * 10 + (b[a + 1] - b'0') as u32;
-    (1..=12).contains(&n(5)) && (1..=31).contains(&n(8)) && n(11) < 24 && n(14) < 60 && n(17) < 61
+    let (year, month, day) = (n(0) * 100 + n(2), n(5), n(8));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day) && n(11) < 24 && n(14) < 60 && n(17) < 61
 }
 
 /// The earliest of one UTC time per line, or None when there is none or any
@@ -229,6 +248,12 @@ pub fn refuse(
 ) -> Option<String> {
     if pr.state != "OPEN" {
         return Some(format!("is {}", pr.state.to_ascii_lowercase()));
+    }
+    if !pr.forced.is_empty() && pr.forced.as_str() >= queued_at {
+        return Some(format!(
+            "has new commits (force-pushed at {}, not before the queue run started at {queued_at})",
+            pr.forced
+        ));
     }
     if pushed_at >= queued_at {
         return Some(format!(
@@ -427,7 +452,7 @@ pub fn run() -> i32 {
 
     // 3. Is the PR still the one that was queued, and free to re-queue?
     let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
-    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],last:1){nodes{... on HeadRefForcePushedEvent{createdAt}}} isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
     let row = match gh(&[
         "api",
         "graphql",
@@ -440,7 +465,7 @@ pub fn run() -> i32 {
         "-f",
         &format!("query={query}"),
         "--jq",
-        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
+        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.timelineItems.nodes[0].createdAt // "")\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
     ]) {
         Ok(t) => t,
         Err(e) => return warn(&format!("#{pr}: could not read the PR: {e}")),
@@ -606,7 +631,7 @@ mod tests {
     }
 
     fn pr() -> Pr {
-        parse_pr("OPEN\tABC\tfalse\tfalse\tci,area/x\n").unwrap()
+        parse_pr("OPEN\tABC\t\tfalse\tfalse\tci,area/x\n").unwrap()
     }
 
     #[test]
@@ -614,10 +639,14 @@ mod tests {
         let p = pr();
         assert_eq!(p.head, "abc");
         assert_eq!(p.labels, vec!["ci", "area/x"]);
-        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\t").is_none());
-        assert!(parse_pr("OPEN\tabc\tfalse").is_none());
+        assert!(parse_pr("OPEN\tabc\t\tmaybe\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\t\tfalse").is_none());
+        assert!(parse_pr("OPEN\tabc\tnull\tfalse\tfalse\t").is_none());
         assert_eq!(
-            parse_pr("OPEN\tabc\tfalse\tfalse\t").unwrap().labels.len(),
+            parse_pr("OPEN\tabc\t\tfalse\tfalse\t")
+                .unwrap()
+                .labels
+                .len(),
             0
         );
     }
@@ -632,6 +661,10 @@ mod tests {
         assert!(!is_utc("2026-99-99T99:99:99Z"));
         assert!(!is_utc("2026-12-00T10:00:00Z"));
         assert!(!is_utc("2026-12-07T24:00:00Z"));
+        assert!(!is_utc("2026-02-31T10:00:00Z"));
+        assert!(!is_utc("2026-02-29T10:00:00Z"));
+        assert!(is_utc("2028-02-29T10:00:00Z"));
+        assert!(!is_utc("2100-02-29T10:00:00Z"));
     }
 
     #[test]
@@ -670,6 +703,12 @@ mod tests {
             .unwrap()
             .contains("new commits"));
         assert!(refuse(&pr(), q, q, 0, 2).unwrap().contains("new commits"));
+        // Reset to an older commit after queuing: old suites, but a force-push.
+        let mut p = pr();
+        p.forced = q.into();
+        assert!(refuse(&p, pu, q, 0, 2).unwrap().contains("force-pushed"));
+        p.forced = "2026-12-07T20:00:00Z".into();
+        assert_eq!(refuse(&p, pu, q, 0, 2), None);
         let mut p = pr();
         p.state = "MERGED".into();
         assert_eq!(refuse(&p, pu, q, 0, 2).unwrap(), "is merged");

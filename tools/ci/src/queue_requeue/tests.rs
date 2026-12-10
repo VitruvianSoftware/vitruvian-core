@@ -143,7 +143,7 @@ impl Rq {
                  6\tskipped\t\tvitruvian-tabs-web\n",
         )
         .fx("ann.7", NOT_ACQUIRED)
-        .fx("pr", &format!("OPEN\t{SHA}\tfalse\tfalse\tci\n"))
+        .fx("pr", &format!("OPEN\t{SHA}\t\tfalse\tfalse\tci\n"))
         .fx("comments", "")
         // The head first reached GitHub before the 18:29:14 queue run.
         .fx("suites", "2026-12-04T17:00:05Z\n2026-12-04T17:00:00Z\n");
@@ -376,7 +376,7 @@ fn leaves_a_pr_with_new_commits_alone() {
     let r = Rq::presubmit_drop();
     r.fx(
         "pr",
-        "OPEN\t1111111111111111111111111111111111111111\tfalse\tfalse\t\n",
+        "OPEN\t1111111111111111111111111111111111111111\t\tfalse\tfalse\t\n",
     )
     .fx("suites", "2026-12-04T19:00:00Z\n");
     let ran = r.go();
@@ -405,7 +405,7 @@ fn the_branch_sha_is_mains_commit_not_the_pr_head() {
     )
     .fx(
         "pr",
-        "OPEN\t7e3d00de211ab02e6e37bf1ccdb404928b73a294\tfalse\tfalse\t\n",
+        "OPEN\t7e3d00de211ab02e6e37bf1ccdb404928b73a294\t\tfalse\tfalse\t\n",
     )
     .fx("suites", "2026-12-07T21:10:20Z\n");
     let ran = r.go();
@@ -416,6 +416,29 @@ fn the_branch_sha_is_mains_commit_not_the_pr_head() {
         "the counter is keyed on the PR head, not main's commit",
     );
     assert_lacks(&ran.posted, "691e57f0", "main's commit is not the PR's");
+}
+
+/// A PR reset to an older commit after it was queued: the old commit's
+/// suites predate the queue run, but the reset was a force-push after it.
+#[test]
+fn leaves_a_pr_force_pushed_after_the_queue_run_alone() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "pr",
+        &format!("OPEN\t{SHA}\t2026-12-04T18:40:00Z\tfalse\tfalse\t\n"),
+    );
+    r.go().left_alone("force-pushed at 2026-12-04T18:40:00Z");
+}
+
+#[test]
+fn an_older_force_push_does_not_stop_it() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "pr",
+        &format!("OPEN\t{SHA}\t2026-12-04T16:00:00Z\tfalse\tfalse\t\n"),
+    );
+    let ran = r.go();
+    ran.yes(ran.requeued(), "a force-push before queuing is history");
 }
 
 /// A head pushed after the queue run started is not what the queue tested,
@@ -461,6 +484,40 @@ fn an_unreadable_run_time_warns() {
     assert_has(&ran.o.stdout, "unreadable queue run list", "says why");
 }
 
+/// Exactly at the cap after the re-count (this run's own comment made it
+/// so): still re-queues.
+#[test]
+fn reaching_the_cap_on_the_recount_still_requeues() {
+    let r = Rq::presubmit_drop();
+    r.rm("comments")
+        .fx("comments.1", &format!("\"<!-- queue-requeue:{SHA} -->\"\n"))
+        .fx(
+            "comments.2",
+            &format!("\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n"),
+        );
+    let ran = r.go();
+    ran.yes(ran.requeued(), "2 of 2 is within the cap");
+    assert_has(
+        &ran.posted,
+        "re-queue 2 of 2",
+        "counted from the first read",
+    );
+}
+
+#[test]
+fn a_failed_recount_warns_and_does_not_requeue() {
+    let r = Rq::presubmit_drop();
+    r.rm("comments")
+        .fx("comments.1", "")
+        // The fake walks numbered fixtures that exist, then checks `.rc`.
+        .fx("comments.2", "")
+        .fx("comments.2.rc", "");
+    let ran = r.go();
+    ran.yes(ran.commented(), "the comment went first");
+    ran.yes(!ran.requeued(), "no re-queue it could not count");
+    assert_has(&ran.o.stdout, "could not re-count", "says why");
+}
+
 /// Two judges for one PR at once (queue entries on different bases): both
 /// count 0 and comment, but the one that then sees the cap passed stops.
 #[test]
@@ -482,22 +539,22 @@ fn a_concurrent_requeue_past_the_cap_stops() {
 fn leaves_held_draft_closed_and_queued_prs_alone() {
     for (row, why) in [
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tci,do-not-automerge\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tci,do-not-automerge\n"),
             "is held (do-not-automerge)",
         ),
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tdev-deploy-red\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tdev-deploy-red\n"),
             "is held (dev-deploy-red)",
         ),
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tbeta-not-built\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tbeta-not-built\n"),
             "is held (beta-not-built)",
         ),
-        (format!("OPEN\t{SHA}\ttrue\tfalse\t\n"), "is a draft"),
-        (format!("CLOSED\t{SHA}\tfalse\tfalse\t\n"), "is closed"),
-        (format!("MERGED\t{SHA}\tfalse\tfalse\t\n"), "is merged"),
+        (format!("OPEN\t{SHA}\t\ttrue\tfalse\t\n"), "is a draft"),
+        (format!("CLOSED\t{SHA}\t\tfalse\tfalse\t\n"), "is closed"),
+        (format!("MERGED\t{SHA}\t\tfalse\tfalse\t\n"), "is merged"),
         (
-            format!("OPEN\t{SHA}\tfalse\ttrue\t\n"),
+            format!("OPEN\t{SHA}\t\tfalse\ttrue\t\n"),
             "already in the merge queue",
         ),
     ] {
