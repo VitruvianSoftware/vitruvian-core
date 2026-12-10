@@ -46,6 +46,10 @@ pub enum Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Waited {
     Allow,
+    /// "Allow for session": run this call, and let the calls the rules
+    /// group with it run without asking for a while
+    /// (`rules::Rules::session_key`).
+    AllowForSession,
     Deny,
     /// The dialog gave up, or never answered within its time.
     TimedOut,
@@ -77,7 +81,7 @@ impl PromptHandle {
     /// timeout, failure or anything else is `Deny`.
     pub fn wait(self) -> Answer {
         match self.wait_until(None) {
-            Waited::Allow => Answer::Allow,
+            Waited::Allow | Waited::AllowForSession => Answer::Allow,
             Waited::Deny | Waited::TimedOut | Waited::Dismissed => Answer::Deny,
         }
     }
@@ -154,6 +158,8 @@ impl PromptHandle {
             .unwrap_or_default();
         if is_allow(&out) {
             Waited::Allow
+        } else if is_allow_for_session(&out) {
+            Waited::AllowForSession
         } else if out.contains("gave up:true") {
             Waited::TimedOut
         } else {
@@ -183,8 +189,32 @@ fn is_allow(out: &str) -> bool {
     out.trim() == "button returned:Allow, gave up:false"
 }
 
-pub fn ask(_tool: &str, summary: &str, timeout: Duration) -> PromptHandle {
-    ask_with(Path::new(OSASCRIPT), summary, timeout)
+/// The third button, shown only when the rules allow it
+/// (`session_allow_minutes`).
+pub const SESSION_BUTTON: &str = "Allow for session";
+
+/// `osascript` prints exactly this when the person clicks [`SESSION_BUTTON`].
+fn is_allow_for_session(out: &str) -> bool {
+    out.trim() == format!("button returned:{SESSION_BUTTON}, gave up:false")
+}
+
+/// The dialog's fixed script: two buttons, or three with `session`. Deny is
+/// the default either way, so Return never allows.
+fn script(session: bool) -> String {
+    let buttons = if session {
+        format!("{{\"Deny\",\"{SESSION_BUTTON}\",\"Allow\"}}")
+    } else {
+        "{\"Deny\",\"Allow\"}".to_string()
+    };
+    format!(
+        "display dialog (item 1 of argv) buttons {buttons} \
+         default button \"Deny\" giving up after (item 2 of argv as integer)"
+    )
+}
+
+/// Opens the dialog; with `session` it also offers [`SESSION_BUTTON`].
+pub fn ask(_tool: &str, summary: &str, session: bool, timeout: Duration) -> PromptHandle {
+    ask_buttons(Path::new(OSASCRIPT), summary, session, timeout)
 }
 
 /// Spawn attempts. Tests write a fake script and run it from parallel
@@ -201,10 +231,21 @@ const SPAWN_TRIES: u32 = 1;
 /// is fixed; `summary` and the seconds travel as arguments, so nothing in the
 /// summary can be read as script. The dialog runs in its own process group.
 pub fn ask_with(osascript: &Path, summary: &str, timeout: Duration) -> PromptHandle {
+    ask_buttons(osascript, summary, false, timeout)
+}
+
+/// Like [`ask_with`], offering [`SESSION_BUTTON`] too when `session`.
+pub fn ask_buttons(
+    osascript: &Path,
+    summary: &str,
+    session: bool,
+    timeout: Duration,
+) -> PromptHandle {
     let secs = timeout.as_secs().max(1);
     ask_limited(
         osascript,
         summary,
+        session,
         secs,
         Duration::from_secs(secs) + GRACE,
         leader_state,
@@ -218,16 +259,14 @@ pub fn ask_with(osascript: &Path, summary: &str, timeout: Duration) -> PromptHan
 fn ask_limited(
     osascript: &Path,
     summary: &str,
+    session: bool,
     secs: u64,
     hard_limit: Duration,
     check: fn(i32) -> Leader,
 ) -> PromptHandle {
     let mut cmd = Command::new(osascript);
     cmd.args(["-e", "on run argv", "-e"])
-        .arg(
-            "display dialog (item 1 of argv) buttons {\"Deny\",\"Allow\"} \
-             default button \"Deny\" giving up after (item 2 of argv as integer)",
-        )
+        .arg(script(session))
         .args(["-e", "end run", "--"])
         .arg(summary)
         .arg(secs.to_string())
@@ -630,7 +669,7 @@ mod tests {
     const SHORT: Duration = Duration::from_millis(300);
 
     fn ask_short(script: &Path) -> PromptHandle {
-        ask_limited(script, "x", 1, SHORT, leader_state)
+        ask_limited(script, "x", false, 1, SHORT, leader_state)
     }
 
     // Fakes that answer at once; the long limit is only so a loaded machine
@@ -735,6 +774,53 @@ mod tests {
         // The script text (the -e arguments) never contains the summary.
         for i in [1, 3, 5] {
             assert!(!a[i].contains("rm") && !a[i].contains("line2"), "{}", a[i]);
+        }
+    }
+
+    /// With the session option the dialog has a third button, still with
+    /// Deny as the default; only its exact answer is `AllowForSession`, and
+    /// to a caller that only knows Allow and Deny it is an Allow.
+    #[test]
+    fn the_session_button_is_offered_only_when_asked() {
+        let (s, out) = fake(
+            "p-session",
+            "button returned:Allow for session, gave up:false",
+            0,
+        );
+        let no = AtomicBool::new(false);
+        let w = ask_buttons(&s, "x", true, Duration::from_secs(30)).wait_or_dismiss(&no);
+        assert_eq!(w, Waited::AllowForSession);
+        assert_eq!(
+            argv(&out)[3],
+            "display dialog (item 1 of argv) buttons {\"Deny\",\"Allow for session\",\"Allow\"} default button \"Deny\" giving up after (item 2 of argv as integer)"
+        );
+        let (s, _) = fake(
+            "p-session2",
+            "button returned:Allow for session, gave up:false",
+            0,
+        );
+        assert_eq!(run(&s, "x"), Answer::Allow);
+        // Without it, the script is the two-button one (prompt_passes_summary_as_argument).
+        let (s, out) = fake("p-session3", "button returned:Allow, gave up:false", 0);
+        let w = ask_buttons(&s, "x", false, Duration::from_secs(30)).wait_or_dismiss(&no);
+        assert_eq!(w, Waited::Allow);
+        assert!(!argv(&out)[3].contains("session"));
+        // Near misses are a Deny; giving up is a timeout.
+        for (name, text, want) in [
+            (
+                "p-s-near",
+                "button returned:Allow for sessions, gave up:false",
+                Waited::Deny,
+            ),
+            (
+                "p-s-gave",
+                "button returned:Allow for session, gave up:true",
+                Waited::TimedOut,
+            ),
+        ] {
+            let (s, _) = fake(name, text, 0);
+            let w = ask_buttons(&s, "x", true, Duration::from_secs(30)).wait_or_dismiss(&no);
+            assert_eq!(w, want, "{text}");
         }
     }
 
@@ -1070,7 +1156,9 @@ mod tests {
             "p-gone",
             "sleep 60 &\necho $! > \"$(dirname \"$0\")/pid\"\necho 'button returned:Allow, gave up:false'",
         );
-        let h = ask_limited(&script, "x", 30, Duration::from_secs(30), |_| Leader::Gone);
+        let h = ask_limited(&script, "x", false, 30, Duration::from_secs(30), |_| {
+            Leader::Gone
+        });
         let child = read_pid(&dir);
         assert_eq!(h.wait(), Answer::Deny);
         // A killed child can linger a moment as a zombie: watch it for a
@@ -1121,7 +1209,7 @@ mod tests {
             crate::proc::leader_state_with(pid, interrupted_every_other_time)
         }
         let (s, _) = fake("p-eintr", "button returned:Allow, gave up:false", 0);
-        let h = ask_limited(&s, "x", 30, Duration::from_secs(30), check);
+        let h = ask_limited(&s, "x", false, 30, Duration::from_secs(30), check);
         assert_eq!(h.wait(), Answer::Allow);
         assert!(
             N.load(Ordering::SeqCst) >= 2,

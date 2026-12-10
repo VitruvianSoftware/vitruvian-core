@@ -78,6 +78,8 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
     let mut s = String::new();
     if rules.paused {
         s.push_str("Paused in rules.toml: every tool is hidden.\n");
+    } else if rules.prompts == rules::Prompts::Off {
+        s.push_str("Prompts are off in rules.toml: every visible tool runs without asking.\n");
     }
     let width = tools.iter().map(|t| t.name.len()).max().unwrap_or(0);
     for t in tools {
@@ -85,7 +87,10 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
             "hidden"
         } else {
             match rules.decide(&t.name, &json!({})) {
-                rules::Decision::Run => "run",
+                rules::Decision::Run
+                | rules::Decision::RunCommand
+                | rules::Decision::PromptsOff
+                | rules::Decision::Session => "run",
                 rules::Decision::AskFirst => "ask first",
                 rules::Decision::Refuse(_) => "hidden",
             }
@@ -95,10 +100,13 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
             .filter(|(tool, _)| *tool == t.name && what == "run")
             .map(|(_, a)| *a)
             .collect();
-        let extra = if args.is_empty() {
-            String::new()
-        } else {
+        let commands = &rules.no_prompt_commands;
+        let extra = if !args.is_empty() {
             format!(" (asks first with {})", args.join(", "))
+        } else if t.name == rules::COMMAND_TOOL && what == "ask first" && !commands.is_empty() {
+            format!(" (runs without asking: {})", commands.join("; "))
+        } else {
+            String::new()
         };
         s.push_str(&format!("{:width$}  {what}{extra}\n", t.name));
     }

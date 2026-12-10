@@ -327,16 +327,31 @@ impl Tools for Bridge {
 
 /// The "ask first" dialog. Blocking: it runs on its own thread.
 pub trait Asker: Send + Sync + 'static {
-    /// Returns as soon as `dismiss` is set, closing the dialog.
-    fn ask(&self, tool: &str, summary: &str, timeout: Duration, dismiss: &AtomicBool) -> Waited;
+    /// Returns as soon as `dismiss` is set, closing the dialog. `session`:
+    /// offer "Allow for session" too.
+    fn ask(
+        &self,
+        tool: &str,
+        summary: &str,
+        session: bool,
+        timeout: Duration,
+        dismiss: &AtomicBool,
+    ) -> Waited;
 }
 
 /// The real dialog (`osascript`).
 pub struct Dialog;
 
 impl Asker for Dialog {
-    fn ask(&self, tool: &str, summary: &str, timeout: Duration, dismiss: &AtomicBool) -> Waited {
-        crate::prompt::ask(tool, summary, timeout).wait_or_dismiss(dismiss)
+    fn ask(
+        &self,
+        tool: &str,
+        summary: &str,
+        session: bool,
+        timeout: Duration,
+        dismiss: &AtomicBool,
+    ) -> Waited {
+        crate::prompt::ask(tool, summary, session, timeout).wait_or_dismiss(dismiss)
     }
 }
 
@@ -648,10 +663,12 @@ fn prompt_refusal(
         (Some(Stop::Expired), _) => Some(("timed out", TIMED_OUT, false)),
         // The relay still waits on it: say why.
         (Some(Stop::Paused), _) => Some(("paused at prompt", PAUSED, true)),
-        (None, Waited::Allow) if in_time => None,
+        (None, Waited::Allow | Waited::AllowForSession) if in_time => None,
         // The dialog's own limit can end before the call's deadline: the
         // relay still waits then, so it is told.
-        (None, Waited::Allow) | (None, Waited::TimedOut) => Some(("timed out", TIMED_OUT, in_time)),
+        (None, Waited::Allow | Waited::AllowForSession) | (None, Waited::TimedOut) => {
+            Some(("timed out", TIMED_OUT, in_time))
+        }
         (None, Waited::Deny) | (None, Waited::Dismissed) => Some(("denied", DENIED, in_time)),
     }
 }
@@ -1350,7 +1367,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             drop(calls);
             return refuse(&call_id, RESTARTING, "vrelay is restarting");
         }
-        let decision = self.rules.lock().unwrap().decide(&tool, &arguments);
+        let decision = self
+            .rules
+            .lock()
+            .unwrap()
+            .decide_at(&tool, &arguments, (self.clock)());
         if !matches!(decision, Decision::Refuse(_)) {
             if calls.in_flight() >= self.timing.max_in_flight {
                 drop(calls);
@@ -1466,6 +1487,8 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 me.refuse_unrecorded(&call_id, &tool, &arguments, &e);
                 return;
             }
+            // Which rule let it run, for the call log.
+            let approval = decision.approval();
             match decision {
                 Decision::AskFirst => {
                     #[cfg(test)]
@@ -1482,7 +1505,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                         g.reached.notify_one();
                         g.go.notified().await;
                     }
-                    me.run_tool(call_id, tool, arguments, deadline, "no_prompt")
+                    me.run_tool(call_id, tool, arguments, deadline, approval)
                         .await
                 }
             }
@@ -1521,10 +1544,23 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 _ => return,
             }
         };
+        // What an "Allow for session" here would cover, if offered.
+        let (session_key, minutes) = {
+            let rules = self.rules.lock().unwrap();
+            (rules.session_key(&tool, &args), rules.session_allow_minutes)
+        };
         let waited = if stopped_early {
             Waited::Dismissed
         } else {
-            let summary = summarize(&tool, &args);
+            let mut summary = summarize(&tool, &args);
+            if let Some(key) = &session_key {
+                summary.push_str(&format!(
+                    "\n\n{}: {} run without asking for {minutes} min.",
+                    crate::prompt::SESSION_BUTTON,
+                    crate::rules::session_label(key)
+                ));
+            }
+            let offer = session_key.is_some();
             // The dialog is about to open: the relay can now tell the AI
             // app the call is waiting for approval, instead of letting the
             // app's own timeout cancel it.
@@ -1535,8 +1571,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 .min(deadline.at.saturating_duration_since(Instant::now()));
             let asker = self.asker.clone();
             let t = tool.clone();
-            let mut dialog =
-                tokio::task::spawn_blocking(move || asker.ask(&t, &summary, timeout, &dismiss));
+            let mut dialog = tokio::task::spawn_blocking(move || {
+                asker.ask(&t, &summary, offer, timeout, &dismiss)
+            });
             // The dialog never outlives the call's deadline: by then the
             // relay has given up on it.
             tokio::select! {
@@ -1546,6 +1583,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                     dialog.await.unwrap_or(Waited::Deny)
                 }
             }
+        };
+        // "Allow for session" is an Allow for this call; what it remembers
+        // is recorded once the call is cleared to run.
+        let remember = waited == Waited::AllowForSession && session_key.is_some();
+        let waited = match waited {
+            Waited::AllowForSession => Waited::Allow,
+            w => w,
         };
         // The answer is checked, and the call moved on, under the lock that a
         // cancel, a drop or the deadline takes: a late Allow finds it stopped.
@@ -1598,8 +1642,16 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         };
         match refusal {
             None => {
-                self.run_tool(call_id, tool, args, deadline, "allowed")
-                    .await
+                let approval = if remember {
+                    self.rules
+                        .lock()
+                        .unwrap()
+                        .allow_for_session(&tool, &args, (self.clock)());
+                    "allowed_and_remembered"
+                } else {
+                    "allowed"
+                };
+                self.run_tool(call_id, tool, args, deadline, approval).await
             }
             Some((decision, text, send)) => {
                 self.log_call(&call_id, &tool, &args, decision, json!({}));

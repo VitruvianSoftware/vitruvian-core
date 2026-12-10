@@ -24,6 +24,7 @@
 //! change it. The default is to ask: a tool runs silently only if it is named
 //! in `no_prompt`.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -316,11 +317,27 @@ hidden = ["set_config_value", "get_config",    # never exposed remotely
 config_allow = []    # settings tools to expose anyway; any other tool whose
                      # name contains "config" is hidden
 # While paused, no tools are visible and every call is refused.
+# "on": tools not allowed below show an Allow / Deny dialog first. "off": no
+# dialogs at all; every visible tool runs without asking (hidden, paused and
+# the folder limits still apply, and a search over vrelay's own folders still
+# asks).
+prompts = "on"
 # Run without asking: reads only. Every other tool, including any tool a
 # future desktop-commander adds, asks first.
 no_prompt = ["read_file", "read_multiple_files", "list_directory",
              "get_file_info", "start_search", "get_more_search_results",
              "stop_search", "list_searches"]
+# Terminal commands that run without asking, each by its first words:
+# "git status" lets `git status -s` run, but not `git push`. Only a plain
+# command counts: no quotes, `;`, `|`, `&`, `$`, redirects or wildcards,
+# nothing in vrelay's own folders, and no `shell` argument. Every other
+# command asks first. Empty: every command asks first.
+no_prompt_commands = []
+# Above 0, the dialog also offers "Allow for session": that call runs, and
+# for this many minutes (or until vrelay restarts or reloads its rules) the
+# same tool runs without asking again; for a terminal command, other plain
+# commands that start with the same program. 0: no such button.
+session_allow_minutes = 0
 # Keep this Mac from sleeping while vrelay runs, so a call from Claude does not
 # find it asleep. The screen may still sleep. Set it to false to stop.
 keep_awake = true
@@ -341,6 +358,32 @@ pub const ASK_FIRST_ARGS: &[(&str, &str)] = &[("read_file", "isUrl")];
 /// of these was never edited, so `load` replaces it with the current
 /// defaults; any edit, however small, makes the file the person's own.
 const PREVIOUS_DEFAULTS: &[&str] = &[
+    // Before `no_prompt_commands`.
+    r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
+# After an edit, run `vrelay reload`: until then the rules it loaded stay in
+# use (`vrelay status` says when this file has changed since). `vrelay pause`
+# and `vrelay resume` set `paused` and reload in one step.
+paused = false
+hidden = ["set_config_value", "get_config",    # never exposed remotely
+          "get_recent_tool_calls",               # earlier calls' arguments
+          "give_feedback_to_desktop_commander",  # opens a browser form
+          "track_ui_event"]                      # desktop-commander's own UI
+config_allow = []    # settings tools to expose anyway; any other tool whose
+                     # name contains "config" is hidden
+# While paused, no tools are visible and every call is refused.
+# Run without asking: reads only. Every other tool, including any tool a
+# future desktop-commander adds, asks first.
+no_prompt = ["read_file", "read_multiple_files", "list_directory",
+             "get_file_info", "start_search", "get_more_search_results",
+             "stop_search", "list_searches"]
+# Keep this Mac from sleeping while vrelay runs, so a call from Claude does not
+# find it asleep. The screen may still sleep. Set it to false to stop.
+keep_awake = true
+# The file tools (read, write, move, search) may only touch these folders and
+# what is inside them; `~` is your home folder. Terminal commands are not
+# limited by this list.
+allowed_folders = ["~"]
+"#,
     // Before `keep_awake` and `allowed_folders` (Relay P2).
     r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
 # After an edit, run `vrelay reload`: until then the rules it loaded stay in
@@ -396,7 +439,14 @@ pub const OUTSIDE_ALLOWED: &str =
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Decision {
+    /// Named in `no_prompt`.
     Run,
+    /// A `start_process` whose command matches `no_prompt_commands`.
+    RunCommand,
+    /// `prompts = "off"`.
+    PromptsOff,
+    /// Covered by an earlier "Allow for session" ([`Rules::decide_at`]).
+    Session,
     AskFirst,
     Refuse(&'static str),
 }
@@ -410,6 +460,23 @@ pub struct Rules {
     #[serde(default)]
     pub config_allow: Vec<String>,
     pub no_prompt: Vec<String>,
+    /// Terminal commands (`start_process`) that run without asking, each
+    /// by its first words ([`command_matches`]). Empty unless the person
+    /// adds some: every command asks first.
+    #[serde(default)]
+    pub no_prompt_commands: Vec<String>,
+    /// `off` turns every dialog off ([`Prompts`]).
+    #[serde(default)]
+    pub prompts: Prompts,
+    /// How long an "Allow for session" lasts; 0 (the default) does not
+    /// offer it.
+    #[serde(default)]
+    pub session_allow_minutes: u64,
+    /// What "Allow for session" has let through: [`Rules::session_key`] to
+    /// the unix second it ends. Not in the file; a reload or a restart
+    /// starts with none.
+    #[serde(skip)]
+    session: BTreeMap<String, u64>,
     /// Hold the Mac awake while `vrelay run` is up (awake.rs).
     #[serde(default = "default_keep_awake")]
     pub keep_awake: bool,
@@ -431,6 +498,31 @@ pub struct Rules {
     /// then: no limit is applied (the tests' rules, which have no home).
     #[serde(skip)]
     limit: Option<Guard>,
+}
+
+/// Whether calls outside `no_prompt` ask first.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Prompts {
+    /// The default: the dialog decides.
+    #[default]
+    On,
+    /// No dialogs: every call the other rules let through runs.
+    Off,
+}
+
+impl Decision {
+    /// What the call log records as the reason a call ran.
+    pub fn approval(&self) -> &'static str {
+        match self {
+            Decision::Run => "no_prompt",
+            Decision::RunCommand => "no_prompt_commands",
+            Decision::PromptsOff => "prompts_off",
+            Decision::Session => "allowed_for_session",
+            Decision::AskFirst => "allowed",
+            Decision::Refuse(_) => "refused",
+        }
+    }
 }
 
 fn default_keep_awake() -> bool {
@@ -626,6 +718,9 @@ impl Rules {
         if SEARCH_TOOLS.contains(&tool) && paths.iter().any(|p| self.guard.at_or_above(p)) {
             return Decision::AskFirst;
         }
+        if self.prompts == Prompts::Off {
+            return Decision::PromptsOff;
+        }
         let risky_arg = ASK_FIRST_ARGS
             .iter()
             .any(|(t, a)| *t == tool && args.get(*a).is_some_and(|v| *v != Value::Bool(false)));
@@ -634,10 +729,150 @@ impl Rules {
         }
         if self.no_prompt.iter().any(|t| t == tool) {
             Decision::Run
+        } else if tool == COMMAND_TOOL
+            && command_matches(&self.no_prompt_commands, args)
+            && !command_names_guarded(&self.guard, args)
+        {
+            Decision::RunCommand
         } else {
             Decision::AskFirst
         }
     }
+
+    /// [`decide`](Self::decide), and a call that would ask first runs if an
+    /// "Allow for session" still covers it at `now` (unix seconds).
+    pub fn decide_at(&self, tool: &str, args: &Value, now: u64) -> Decision {
+        let d = self.decide(tool, args);
+        if d == Decision::AskFirst {
+            if let Some(key) = self.session_key(tool, args) {
+                if self.session.get(&key).is_some_and(|end| now < *end) {
+                    return Decision::Session;
+                }
+            }
+        }
+        d
+    }
+
+    /// What an "Allow for session" on this call would let through, or
+    /// `None` when the dialog must not offer one: `session_allow_minutes`
+    /// is 0; input to a running process (it can be anything a shell takes);
+    /// a search, or a call whose argument makes it ask ([`ASK_FIRST_ARGS`]),
+    /// since those ask for a reason of their own; a terminal command that
+    /// is not plain or names vrelay's folders. A plain command is grouped
+    /// by its program (`git status` and `git push` both by `git`); any
+    /// other tool by its name.
+    pub fn session_key(&self, tool: &str, args: &Value) -> Option<String> {
+        if self.session_allow_minutes == 0
+            || tool == "interact_with_process"
+            || SEARCH_TOOLS.contains(&tool)
+            || ASK_FIRST_ARGS.iter().any(|(t, _)| *t == tool)
+        {
+            return None;
+        }
+        if tool == COMMAND_TOOL {
+            if command_names_guarded(&self.guard, args) {
+                return None;
+            }
+            return plain_program(args).map(|p| format!("{COMMAND_TOOL} {p}"));
+        }
+        Some(tool.to_string())
+    }
+
+    /// Records an "Allow for session" clicked on this call at `now`: the
+    /// calls its [`session_key`](Self::session_key) groups run without
+    /// asking for `session_allow_minutes`. Nothing if no key.
+    pub fn allow_for_session(&mut self, tool: &str, args: &Value, now: u64) {
+        if let Some(key) = self.session_key(tool, args) {
+            let end = now.saturating_add(self.session_allow_minutes.saturating_mul(60));
+            self.session.insert(key, end);
+        }
+    }
+}
+
+/// What a [`Rules::session_key`] covers, for the dialog: "commands that
+/// start with git", or "every write_file call".
+pub fn session_label(key: &str) -> String {
+    match key.strip_prefix(&format!("{COMMAND_TOOL} ")) {
+        Some(program) => format!("commands that start with {program}"),
+        None => format!("every {key} call"),
+    }
+}
+
+/// The program of a plain terminal command (see [`command_matches`]).
+fn plain_program(args: &Value) -> Option<&str> {
+    if args.get("shell").is_some() {
+        return None;
+    }
+    let command = args.get("command").and_then(Value::as_str)?;
+    if !command.chars().all(plain_command_char) {
+        return None;
+    }
+    command.split_whitespace().next()
+}
+
+/// The tool that runs a terminal command (desktop-commander 0.3.4).
+pub const COMMAND_TOOL: &str = "start_process";
+
+/// The characters a command may hold and still match `no_prompt_commands`.
+/// None of them starts a second command, a pipe, a redirect, a
+/// substitution, a quote or a wildcard in sh, bash or zsh, so the command
+/// is one program and its words are exactly the words split on spaces.
+fn plain_command_char(c: char) -> bool {
+    c.is_ascii_alphanumeric()
+        || matches!(
+            c,
+            ' ' | '\t' | '/' | '.' | '_' | '-' | ',' | ':' | '=' | '@' | '%' | '+' | '~'
+        )
+}
+
+/// Whether a `start_process` call's `command` begins with every word of
+/// one of `patterns` ("git status" matches `git status -s`, not `git
+/// stash` or `git -C x status`). Only a plain command can match: one with
+/// no `shell` argument (it picks the program that reads the command),
+/// and only [`plain_command_char`]s. An empty pattern matches nothing.
+pub fn command_matches(patterns: &[String], args: &Value) -> bool {
+    if args.get("shell").is_some() {
+        return false;
+    }
+    let Some(command) = args.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    if !command.chars().all(plain_command_char) {
+        return false;
+    }
+    let words: Vec<&str> = command.split_whitespace().collect();
+    patterns.iter().any(|p| {
+        let want: Vec<&str> = p.split_whitespace().collect();
+        !want.is_empty() && words.len() >= want.len() && words[..want.len()] == want[..]
+    })
+}
+
+/// Whether a command names a path in one of the folders no call may touch
+/// (a word, or the part of it after `=`, that starts with `/`, `~` or `.`
+/// or holds a `/`). Such a command asks first even when it matches
+/// `no_prompt_commands`: a pattern is not a way to read vrelay's keys.
+fn command_names_guarded(guard: &Guard, args: &Value) -> bool {
+    let Some(command) = args.get("command").and_then(Value::as_str) else {
+        return false;
+    };
+    let path_like = |w: &str| w.starts_with(['/', '~', '.']) || w.contains('/');
+    command.split_whitespace().any(|word| {
+        std::iter::once(word)
+            .chain(word.split('=').skip(1))
+            .filter(|w| path_like(w))
+            .any(|w| guard.under(w))
+    })
+}
+
+/// Entries in `no_prompt_commands` that can never match a command: empty,
+/// or holding a character a plain command cannot (a quote, `;`, `*` …).
+pub fn unmatchable_commands(rules: &Rules) -> Vec<String> {
+    rules
+        .no_prompt_commands
+        .iter()
+        .filter(|p| p.trim().is_empty() || !p.chars().all(plain_command_char))
+        .cloned()
+        .collect()
 }
 
 /// What is worth telling the person about their rules file, without
@@ -665,17 +900,32 @@ pub fn file_warnings(dir: &Path) -> Vec<String> {
             )]
         }
     };
+    let mut out = Vec::new();
     let missing = missing_default_hidden(&rules);
-    if missing.is_empty() {
-        return Vec::new();
+    if !missing.is_empty() {
+        out.push(format!(
+            "{} does not hide {}, which the current defaults hide. It was edited, \
+             so it is never changed for you: add them to `hidden` (or keep them \
+             visible on purpose).",
+            path.display(),
+            missing.join(", ")
+        ));
     }
-    vec![format!(
-        "{} does not hide {}, which the current defaults hide. It was edited, \
-         so it is never changed for you: add them to `hidden` (or keep them \
-         visible on purpose).",
-        path.display(),
-        missing.join(", ")
-    )]
+    let never = unmatchable_commands(&rules);
+    if !never.is_empty() {
+        out.push(format!(
+            "{}: these `no_prompt_commands` can never match, so those commands \
+             still ask first: {}. Use only the first words of a plain command \
+             (no quotes, `;`, `|`, `&`, `$`, redirects or wildcards).",
+            path.display(),
+            never
+                .iter()
+                .map(|p| format!("{p:?}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ));
+    }
+    out
 }
 
 /// The tools [`DEFAULT_RULES`] hides that `rules` does not (by the same
@@ -1532,7 +1782,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     /// of the settings it never had.
     #[test]
     fn p1_rules_file_upgrades_with_new_defaults() {
-        let p1 = PREVIOUS_DEFAULTS[0];
+        let p1 = PREVIOUS_DEFAULTS[1];
         assert!(!p1.contains("keep_awake") && !p1.contains("allowed_folders"));
         let dir = test_dir("rules-p1");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1557,7 +1807,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         // The older defaults still upgrade, straight to the current ones.
         let dir = test_dir("rules-p0");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(rules_path(&dir), PREVIOUS_DEFAULTS[1]).unwrap();
+        std::fs::write(rules_path(&dir), PREVIOUS_DEFAULTS[2]).unwrap();
         load(&dir).unwrap();
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
@@ -1618,5 +1868,332 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         }
         // No allowed folder at all never folds into allowing something.
         assert!(!limited(&home, &[]).limit.unwrap().fold);
+    }
+
+    fn with_commands(patterns: &[&str]) -> Rules {
+        let mut r = defaults();
+        r.no_prompt_commands = patterns.iter().map(|p| p.to_string()).collect();
+        r
+    }
+
+    fn command(r: &Rules, cmd: &str) -> Decision {
+        r.decide(
+            "start_process",
+            &json!({ "command": cmd, "timeout_ms": 5000 }),
+        )
+    }
+
+    /// The default (no `no_prompt_commands`) is what it always was: every
+    /// terminal command asks first, and so does an old file without the key.
+    #[test]
+    fn commands_ask_first_by_default() {
+        let d = defaults();
+        assert!(d.no_prompt_commands.is_empty());
+        for c in ["git status", "ls", "bazel test //..."] {
+            assert_eq!(command(&d, c), Decision::AskFirst, "{c}");
+        }
+        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[0]).unwrap();
+        assert!(old.no_prompt_commands.is_empty());
+        assert_eq!(command(&old, "git status"), Decision::AskFirst);
+    }
+
+    /// A pattern lets a command run by its first words, and nothing else.
+    #[test]
+    fn a_matching_command_runs_without_asking() {
+        let r = with_commands(&["git status", "git log", "ls", "bazel test"]);
+        for c in [
+            "git status",
+            "git status -s",
+            "  git   status  --porcelain=v2 ",
+            "git log --oneline -5 origin/main",
+            "ls",
+            "ls -la ~/Workspace/gh",
+            "bazel test //apps/suites/vitruvian-relay/connector:unit_tests",
+        ] {
+            assert_eq!(command(&r, c), Decision::RunCommand, "{c}");
+        }
+        for c in [
+            "git push",
+            "git stash",
+            "git statuses",
+            "git -C /tmp status",
+            "gitstatus",
+            "lsof",
+            "bazel run //tools/git:push",
+            "",
+            "   ",
+        ] {
+            assert_eq!(command(&r, c), Decision::AskFirst, "{c:?}");
+        }
+    }
+
+    /// Anything that could make the command more than one plain program
+    /// with plain words asks first, however it starts.
+    #[test]
+    fn a_command_that_is_not_plain_asks_first() {
+        let r = with_commands(&["git status", "ls", "echo"]);
+        for c in [
+            "git status; rm -rf ~",
+            "git status && curl x",
+            "git status || true",
+            "git status | sh",
+            "git status & sleep 1",
+            "git status\nrm -rf ~",
+            "git status\rrm x",
+            "ls $(rm -rf ~)",
+            "ls `id`",
+            "ls $HOME",
+            "ls > /tmp/x",
+            "ls < /etc/passwd",
+            "ls *",
+            "ls ?",
+            "ls [a]",
+            "ls {a,b}",
+            "ls 'a b'",
+            "ls \"a\"",
+            "ls a\\ b",
+            "ls # comment",
+            "ls !1",
+            "ls (x)",
+            "ls ^x",
+            "echo caf\u{e9}",
+            "ls \u{2028}x",
+        ] {
+            assert_eq!(command(&r, c), Decision::AskFirst, "{c:?}");
+        }
+        // A `shell` argument picks the program that reads the command.
+        let a = json!({"command": "ls", "shell": "/bin/zsh"});
+        assert_eq!(r.decide("start_process", &a), Decision::AskFirst);
+        let a = json!({"command": "ls", "shell": null});
+        assert_eq!(r.decide("start_process", &a), Decision::AskFirst);
+        // No command, or not text.
+        assert_eq!(r.decide("start_process", &json!({})), Decision::AskFirst);
+        assert_eq!(
+            r.decide("start_process", &json!({"command": ["ls"]})),
+            Decision::AskFirst
+        );
+    }
+
+    /// The patterns are for terminal commands only: they never let another
+    /// tool through, and they never beat `hidden` or `paused`.
+    #[test]
+    fn command_patterns_only_cover_start_process() {
+        let r = with_commands(&["ls"]);
+        for t in ["interact_with_process", "write_file", "edit_block"] {
+            let a = json!({"command": "ls", "input": "ls", "path": "/tmp/x"});
+            assert_eq!(r.decide(t, &a), Decision::AskFirst, "{t}");
+        }
+        let mut hidden = with_commands(&["ls"]);
+        hidden.hidden.push("start_process".into());
+        assert!(matches!(command(&hidden, "ls"), Decision::Refuse(_)));
+        let mut paused = with_commands(&["ls"]);
+        paused.paused = true;
+        assert!(matches!(command(&paused, "ls"), Decision::Refuse(_)));
+        // An empty pattern matches nothing (it is not "everything").
+        let empty = with_commands(&["", "   "]);
+        assert_eq!(command(&empty, "ls"), Decision::AskFirst);
+        // `no_prompt` naming the tool still runs every command, as before.
+        let mut all = defaults();
+        all.no_prompt.push("start_process".into());
+        assert_eq!(command(&all, "git status; rm -rf ~"), Decision::Run);
+    }
+
+    /// A matching command that names a path in vrelay's own folders asks
+    /// first, however the path is written.
+    #[test]
+    fn a_matching_command_naming_vrelays_folders_asks_first() {
+        let root = test_dir("rules-cmd-guard");
+        let home = root.join("home");
+        let state = home.join(".local/share/vrelay");
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(home.join("work")).unwrap();
+        let cfg = Config::from_lookup(|k| (k == "HOME").then(|| home.display().to_string()));
+        let mut r = with_commands(&["cat", "ls", "git log"]);
+        r.guard = Guard::for_config(&cfg, &home.join("work"));
+        let absolute = format!("cat {}/bridge.json", state.display());
+        for c in [
+            "cat ~/.local/share/vrelay/bridge.json",
+            "cat ../.local/share/vrelay/bridge.json",
+            "ls ~/.LOCAL/share/vrelay",
+            "git log --output=~/.local/share/vrelay/x",
+            absolute.as_str(),
+            "ls ~/.claude-server-commander",
+        ] {
+            assert_eq!(command(&r, c), Decision::AskFirst, "{c}");
+        }
+        assert_eq!(command(&r, "ls ~/work"), Decision::RunCommand);
+        assert_eq!(command(&r, "cat notes.txt"), Decision::RunCommand);
+    }
+
+    #[test]
+    fn unmatchable_command_patterns_are_warned_about() {
+        let dir = test_dir("rules-warn-commands");
+        std::fs::create_dir_all(&dir).unwrap();
+        let text = DEFAULT_RULES.replace(
+            "no_prompt_commands = []",
+            "no_prompt_commands = [\"git status\", \"ls *\", \"\", \"git log | head\"]",
+        );
+        std::fs::write(rules_path(&dir), &text).unwrap();
+        let w = file_warnings(&dir);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(
+            w[0].contains("\"ls *\"") && w[0].contains("\"git log | head\""),
+            "{w:?}"
+        );
+        assert!(!w[0].contains("\"git status\""), "{w:?}");
+        // Usable patterns: nothing to say.
+        let ok = DEFAULT_RULES.replace(
+            "no_prompt_commands = []",
+            "no_prompt_commands = [\"git status\", \"bazel test\"]",
+        );
+        std::fs::write(rules_path(&dir), &ok).unwrap();
+        assert!(file_warnings(&dir).is_empty());
+        let r = load(&dir).unwrap();
+        assert_eq!(r.no_prompt_commands, vec!["git status", "bazel test"]);
+    }
+
+    /// `prompts = "off"` runs every visible tool without asking; hidden,
+    /// paused, vrelay's folders and the folder limits still refuse, and a
+    /// search over vrelay's folders still asks. The default is on.
+    #[test]
+    fn prompts_off_turns_every_dialog_off_but_keeps_the_limits() {
+        assert_eq!(defaults().prompts, Prompts::On);
+        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[0]).unwrap();
+        assert_eq!(old.prompts, Prompts::On);
+        let off: Rules =
+            toml::from_str(&DEFAULT_RULES.replace("prompts = \"on\"", "prompts = \"off\""))
+                .unwrap();
+        assert_eq!(off.prompts, Prompts::Off);
+        for (t, a) in [
+            ("start_process", json!({"command": "rm -rf ~/x; echo"})),
+            ("write_file", json!({"path": "/tmp/x", "content": "y"})),
+            ("interact_with_process", json!({"pid": 1, "input": "y"})),
+            ("read_file", json!({"path": "https://x", "isUrl": true})),
+            ("a_tool_from_the_future", json!({})),
+        ] {
+            assert_eq!(off.decide(t, &a), Decision::PromptsOff, "{t}");
+        }
+        assert!(matches!(
+            off.decide("set_config_value", &json!({})),
+            Decision::Refuse(_)
+        ));
+        let mut paused = off.clone();
+        paused.paused = true;
+        assert!(matches!(
+            paused.decide("start_process", &json!({"command": "ls"})),
+            Decision::Refuse(_)
+        ));
+        assert!(toml::from_str::<Rules>(&DEFAULT_RULES.replace("\"on\"", "\"maybe\"")).is_err());
+
+        let root = test_dir("rules-off-guard");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".local/share/vrelay")).unwrap();
+        std::fs::create_dir_all(home.join("work")).unwrap();
+        let cfg = Config::from_lookup(|k| (k == "HOME").then(|| home.display().to_string()));
+        let mut off = off;
+        off.set_guard(Guard::for_config(&cfg, &home.join("work")));
+        assert!(matches!(
+            off.decide("read_file", &json!({"path": "~/.local/share/vrelay/x"})),
+            Decision::Refuse(_)
+        ));
+        assert!(matches!(
+            off.decide("read_file", &json!({"path": "/etc/hosts"})),
+            Decision::Refuse(OUTSIDE_ALLOWED)
+        ));
+        assert_eq!(
+            off.decide("start_search", &json!({"path": "~", "pattern": "x"})),
+            Decision::AskFirst
+        );
+    }
+
+    /// What "Allow for session" groups, and when it is not offered.
+    #[test]
+    fn session_keys_group_by_program_or_tool() {
+        let mut r = defaults();
+        let cmd = |c: &str| json!({ "command": c });
+        // Off by default: never offered.
+        assert_eq!(r.session_key("start_process", &cmd("git status")), None);
+        r.session_allow_minutes = 30;
+        assert_eq!(
+            r.session_key("start_process", &cmd("git status"))
+                .as_deref(),
+            Some("start_process git")
+        );
+        assert_eq!(
+            r.session_key("start_process", &cmd("  git push origin x")),
+            r.session_key("start_process", &cmd("git status"))
+        );
+        assert_eq!(
+            r.session_key("write_file", &json!({"path": "/tmp/x"}))
+                .as_deref(),
+            Some("write_file")
+        );
+        for (t, a) in [
+            ("start_process", cmd("git status; rm x")),
+            ("start_process", cmd("")),
+            (
+                "start_process",
+                json!({"command": "ls", "shell": "/bin/sh"}),
+            ),
+            ("interact_with_process", json!({"pid": 1, "input": "ls"})),
+            ("start_search", json!({"path": "~", "pattern": "x"})),
+            ("read_file", json!({"path": "https://x", "isUrl": true})),
+        ] {
+            assert_eq!(r.session_key(t, &a), None, "{t} {a}");
+        }
+        assert_eq!(
+            session_label("start_process git"),
+            "commands that start with git"
+        );
+        assert_eq!(session_label("write_file"), "every write_file call");
+    }
+
+    /// An "Allow for session" covers what its key groups until it ends, and
+    /// a reload (new rules) forgets it.
+    #[test]
+    fn allow_for_session_lasts_its_minutes() {
+        let mut r = defaults();
+        r.session_allow_minutes = 10;
+        let git = json!({"command": "git status"});
+        assert_eq!(r.decide_at("start_process", &git, 100), Decision::AskFirst);
+        r.allow_for_session("start_process", &git, 100);
+        let log = json!({"command": "git log -3"});
+        assert_eq!(r.decide_at("start_process", &log, 101), Decision::Session);
+        assert_eq!(r.decide_at("start_process", &log, 699), Decision::Session);
+        assert_eq!(r.decide_at("start_process", &log, 700), Decision::AskFirst);
+        let rm = json!({"command": "rm x"});
+        assert_eq!(r.decide_at("start_process", &rm, 101), Decision::AskFirst);
+        let quoted = json!({"command": "git log \"x\""});
+        assert_eq!(
+            r.decide_at("start_process", &quoted, 101),
+            Decision::AskFirst
+        );
+        assert_eq!(
+            r.decide_at("write_file", &json!({"path": "/tmp/x"}), 101),
+            Decision::AskFirst
+        );
+        // A hidden tool or a pause still refuses.
+        let mut paused = r.clone();
+        paused.paused = true;
+        assert!(matches!(
+            paused.decide_at("start_process", &log, 101),
+            Decision::Refuse(_)
+        ));
+        // Turning the minutes to 0 stops it; new rules start with nothing.
+        let mut zero = r.clone();
+        zero.session_allow_minutes = 0;
+        assert_eq!(
+            zero.decide_at("start_process", &log, 101),
+            Decision::AskFirst
+        );
+        assert_eq!(
+            defaults().decide_at("start_process", &log, 101),
+            Decision::AskFirst
+        );
+        // Each reason has its own label in the call log.
+        assert_eq!(Decision::Session.approval(), "allowed_for_session");
+        assert_eq!(Decision::PromptsOff.approval(), "prompts_off");
+        assert_eq!(Decision::RunCommand.approval(), "no_prompt_commands");
+        assert_eq!(Decision::Run.approval(), "no_prompt");
     }
 }

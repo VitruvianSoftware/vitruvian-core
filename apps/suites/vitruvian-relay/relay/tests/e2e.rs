@@ -522,7 +522,14 @@ struct E2eAsker {
 }
 
 impl Asker for E2eAsker {
-    fn ask(&self, _tool: &str, _summary: &str, timeout: Duration, dismiss: &AtomicBool) -> Waited {
+    fn ask(
+        &self,
+        _tool: &str,
+        _summary: &str,
+        _session: bool,
+        timeout: Duration,
+        dismiss: &AtomicBool,
+    ) -> Waited {
         self.opened.fetch_add(1, Ordering::SeqCst);
         let end = Instant::now() + timeout;
         loop {

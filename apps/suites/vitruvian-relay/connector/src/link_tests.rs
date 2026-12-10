@@ -456,6 +456,8 @@ struct FakeAsker {
     opened: AtomicUsize,
     dismissed: AtomicUsize,
     summaries: Mutex<Vec<String>>,
+    /// Whether each dialog offered "Allow for session".
+    offered: Mutex<Vec<bool>>,
 }
 
 impl FakeAsker {
@@ -470,8 +472,16 @@ impl FakeAsker {
 }
 
 impl Asker for FakeAsker {
-    fn ask(&self, _tool: &str, summary: &str, _timeout: Duration, dismiss: &AtomicBool) -> Waited {
+    fn ask(
+        &self,
+        _tool: &str,
+        summary: &str,
+        session: bool,
+        _timeout: Duration,
+        dismiss: &AtomicBool,
+    ) -> Waited {
         self.summaries.lock().unwrap().push(summary.to_string());
+        self.offered.lock().unwrap().push(session);
         self.opened.fetch_add(1, Ordering::SeqCst);
         let start = Instant::now();
         let mut noted = false;
@@ -1346,6 +1356,122 @@ async fn missed_pings_trigger_reconnect() {
         relay.conns.try_recv().is_err(),
         "reconnected while pongs flowed"
     );
+}
+
+/// A terminal command matching `no_prompt_commands` runs with no dialog and
+/// is logged as such; one that does not match still opens the dialog.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_no_prompt_commands_runs_without_a_dialog() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-cmd");
+    let mut p = parts();
+    p.rules.no_prompt_commands = vec!["git status".into()];
+    let asker = FakeAsker::answering(Some(Waited::Deny));
+    p.asker = asker.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "start_process", json!({"command": "git status -s"}));
+    assert!(!c.result().await.is_error);
+    let started = until_logged(&dir, "running").await;
+    assert_eq!(started["call_id"], "c1");
+    assert_eq!(started["approval"], "no_prompt_commands");
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0);
+    // Not on the list: the dialog opens (and is denied here).
+    c.call("c2", "start_process", json!({"command": "git push"}));
+    assert_eq!(text(&c.result().await), DENIED);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+}
+
+/// "Allow for session": the click runs the call, and later calls it covers
+/// run with no dialog until it ends; a call it does not cover still asks.
+/// Without `session_allow_minutes` the button is not offered at all.
+#[tokio::test(flavor = "multi_thread")]
+async fn allow_for_session_skips_later_dialogs_until_it_ends() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-session");
+    let mut p = parts();
+    p.rules.session_allow_minutes = 10;
+    let clock = Arc::new(TestClock::default());
+    p.clock = clock.clock();
+    let asker = FakeAsker::answering(Some(Waited::AllowForSession));
+    p.asker = asker.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "start_process", json!({"command": "git status"}));
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(*asker.offered.lock().unwrap(), vec![true]);
+    assert!(
+        asker.summaries.lock().unwrap()[0].contains("commands that start with git"),
+        "{:?}",
+        asker.summaries.lock().unwrap()
+    );
+    // Same program: no dialog, logged as such.
+    asker.set(Waited::Deny);
+    c.call("c2", "start_process", json!({"command": "git log -3"}));
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    let end = Instant::now() + WAIT;
+    while !log_lines(&dir)
+        .iter()
+        .any(|l| l["call_id"] == "c2" && l["approval"] == "allowed_for_session")
+    {
+        assert!(Instant::now() < end, "{:?}", log_lines(&dir));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    // Another program still asks (and is denied here).
+    c.call("c3", "start_process", json!({"command": "rm x"}));
+    assert_eq!(text(&c.result().await), DENIED);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 2);
+    // Ten minutes on, it asks again.
+    clock.advance(600);
+    c.call("c4", "start_process", json!({"command": "git status"}));
+    assert_eq!(text(&c.result().await), DENIED);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn no_session_button_by_default() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-session-off");
+    let mut p = parts();
+    // A fake that clicks it anyway is just an Allow: nothing is remembered.
+    let asker = FakeAsker::answering(Some(Waited::AllowForSession));
+    p.asker = asker.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "start_process", json!({"command": "git status"}));
+    assert!(!c.result().await.is_error);
+    c.call("c2", "start_process", json!({"command": "git status"}));
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 2);
+    assert_eq!(*asker.offered.lock().unwrap(), vec![false, false]);
+    assert!(!asker.summaries.lock().unwrap()[0].contains("session"));
+}
+
+/// `prompts = "off"`: no dialog for anything visible.
+#[tokio::test(flavor = "multi_thread")]
+async fn prompts_off_runs_without_any_dialog() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-prompts-off");
+    let mut p = parts();
+    p.rules.prompts = crate::rules::Prompts::Off;
+    let asker = FakeAsker::answering(Some(Waited::Deny));
+    p.asker = asker.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call(
+        "c1",
+        "start_process",
+        json!({"command": "rm -rf ~/x; echo hi"}),
+    );
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0);
+    let started = until_logged(&dir, "running").await;
+    assert_eq!(started["approval"], "prompts_off");
+    // Hidden stays hidden.
+    c.call("c2", "set_config_value", json!({"key": "x", "value": 1}));
+    assert!(c.result().await.is_error);
 }
 
 #[tokio::test(flavor = "multi_thread")]

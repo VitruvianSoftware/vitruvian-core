@@ -345,12 +345,75 @@ asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
 reload. Nothing from the relay can change the rules.
 
-Two more settings, both on by default. `keep_awake = true` runs
-`caffeinate` while `vrelay run` is up, so a call does not find the Mac
-asleep (the screen may still sleep); `vrelay status` says whether it is.
-`allowed_folders = ["~"]` limits the file tools (read, write, move, search)
-to those folders and what is inside them, however the path is written (`~`,
-`..`, a symlink); a call outside them is refused. Terminal commands are not
-path-checked.
+### Fewer Allow dialogs
+
+By default every tool outside `no_prompt` (terminal commands, writes, moves)
+shows the Allow / Deny dialog. Three settings in `rules.toml` cut that down,
+all off by default; run `vrelay reload` after changing them.
+
+| Setting | What it does |
+|---|---|
+| `prompts = "on"` (default) | The dialog decides for every tool outside `no_prompt`. |
+| `prompts = "off"` | No dialogs: every visible tool runs without asking. |
+| `no_prompt_commands = [...]` | Only the terminal commands you list run without asking. |
+| `session_allow_minutes = N` | The dialog gets an **Allow for session** button. |
+
+`hidden`, `paused`, vrelay's own folders and `allowed_folders` apply in every
+mode, and a search rooted at or above vrelay's folders still asks, even with
+prompts off.
+
+```mermaid
+flowchart TD
+  A[call] --> B{hidden, paused, or outside the folders?}
+  B -- yes --> R[refused]
+  B -- no --> C{prompts = off?}
+  C -- yes --> RUN[runs]
+  C -- no --> D{in no_prompt, or a listed command?}
+  D -- yes --> RUN
+  D -- no --> E{covered by an Allow for session?}
+  E -- yes --> RUN
+  E -- no --> ASK[Allow / Deny dialog]
+```
+
+**`no_prompt_commands`** lists terminal commands (`start_process`) by their
+first words:
+
+```toml
+no_prompt_commands = ["git status", "git log", "git diff", "ls", "pwd",
+                      "gh pr view", "gh pr checks", "bazel test"]
+```
+
+A command runs without asking only when all of these hold; anything else
+still shows the dialog:
+
+- its first words are one entry's words (`git status` matches `git status -s`,
+  not `git stash`, `git push` or `git -C x status`);
+- it is one plain command: only letters, digits, spaces and `/ . _ - , : = @ %
+  + ~`, so no quotes, `;`, `&&`, `|`, `$`, backticks, redirects, wildcards or
+  line breaks that could add a second command;
+- the call sets no `shell` (which would pick the program that reads it);
+- it names no path in vrelay's own folders or desktop-commander's (see
+  [Files](#files)).
+
+An entry trusts every argument after it: `bazel run` would run any target,
+and `git log --output=<file>` writes a file. List reads, not tools that change
+things. `vrelay tools` shows the patterns next to `start_process`, and
+`vrelay status` warns about an entry that can never match.
+
+**Allow for session** (`session_allow_minutes = 60`, say) adds a third button
+to the dialog, which says what it would cover. Clicking it runs the call, and
+for that many minutes the same kind of call runs without asking: for a plain
+terminal command, every plain command with the same program (`git status`
+covers `git push` too); for any other tool, every call of that tool. It ends
+early when vrelay restarts or reloads its rules. It is not offered for input
+to a running process, for searches, for URL reads, or for commands that are
+not plain or name vrelay's folders.
+
+**`prompts = "off"`** is the switch for "never ask": anything Claude asks for
+runs. Use it only on a Mac where that is what you want.
+
+The call log (`recent_calls`) says why each call ran: `approval` is
+`no_prompt`, `no_prompt_commands`, `prompts_off`, `allowed_for_session`,
+`allowed` (a click) or `allowed_and_remembered` (an Allow for session click).
 
 `bazel test //apps/suites/vitruvian-relay/connector:unit_tests`
