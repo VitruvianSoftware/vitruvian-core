@@ -37,16 +37,16 @@ vite.vite(
         [
             "src/**",
             "public/**",
-            "config/**",
-            "scripts/**",
-            "pinokio/**",
             # vite.config.js re-exports server/standalone/vite.config.js, which
             # builds on build/vite.js; both trees are inputs to the bundle.
             "server/**",
             "build/**",
         ],
-        exclude = ["scripts/src/**"],
     ) + [
+        # The one script the config reaches (server/standalone/key-setup.js).
+        # The other scripts, the Pinokio launcher and config/ are run or read
+        # at runtime, never by the bundle, so editing them must not rebuild it.
+        "scripts/pinokio-environment.mjs",
         "index.html",
         "package.json",
         "style.css",

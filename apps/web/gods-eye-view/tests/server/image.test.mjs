@@ -41,6 +41,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import zlib from 'node:zlib';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(HERE, '..', '..');
@@ -418,4 +419,61 @@ test('Celestrak groups come from the TLE mirror, then CelesTrak', async () => {
   // share the layout's cache, so this asks for a group neither has cached.)
   const direct = await fetch(`${keyed.base}/api/celestrak/geo`);
   assert.equal(direct.status, 502);
+});
+
+/** GETs `pathname` without decoding the body, so the coding on the wire shows. */
+function rawGet(base, pathname, acceptEncoding) {
+  return new Promise((resolve, reject) => {
+    const headers = acceptEncoding === undefined ? {} : { 'Accept-Encoding': acceptEncoding };
+    http
+      .get(`${base}${pathname}`, { headers }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => resolve({ res, body: Buffer.concat(chunks) }));
+      })
+      .on('error', reject);
+  });
+}
+
+test('precompressed assets are served by Accept-Encoding', async () => {
+  // vite.config.js (gev-precompress) writes <file>.br and <file>.gz beside
+  // each compressible file in dist/; the server picks the one the client takes.
+  const text = JSON.stringify({ rows: Array.from({ length: 400 }, (_, i) => ({ i, name: `row ${i}` })) });
+  const dist = path.join(root, 'dist', 'assets');
+  fs.mkdirSync(dist, { recursive: true });
+  fs.writeFileSync(path.join(dist, 'pack.json'), text);
+  fs.writeFileSync(path.join(dist, 'pack.json.br'), zlib.brotliCompressSync(text));
+  fs.writeFileSync(path.join(dist, 'pack.json.gz'), zlib.gzipSync(text));
+  fs.writeFileSync(path.join(dist, 'plain.json'), text);
+  fs.writeFileSync(path.join(dist, 'logo.png'), 'not really a png');
+  fs.writeFileSync(path.join(dist, 'logo.png.br'), 'must never be served');
+
+  const br = await rawGet(keyless.base, '/assets/pack.json', 'gzip, br');
+  assert.equal(br.res.headers['content-encoding'], 'br');
+  assert.equal(br.res.headers.vary, 'Accept-Encoding');
+  assert.equal(br.res.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(Number(br.res.headers['content-length']), br.body.length);
+  assert.equal(zlib.brotliDecompressSync(br.body).toString(), text);
+
+  const gz = await rawGet(keyless.base, '/assets/pack.json', 'gzip, deflate');
+  assert.equal(gz.res.headers['content-encoding'], 'gzip');
+  assert.equal(zlib.gunzipSync(gz.body).toString(), text);
+
+  // q=0 refuses a coding; no header, or only unknown codings, gets the raw file.
+  const refused = await rawGet(keyless.base, '/assets/pack.json', 'br;q=0, gzip');
+  assert.equal(refused.res.headers['content-encoding'], 'gzip');
+  for (const header of [undefined, 'identity', 'zstd']) {
+    const raw = await rawGet(keyless.base, '/assets/pack.json', header);
+    assert.equal(raw.res.headers['content-encoding'], undefined);
+    assert.equal(raw.body.toString(), text);
+  }
+
+  // A file the build did not compress is served as it is, and a sibling .br
+  // of a type the build never compresses is ignored.
+  const plain = await rawGet(keyless.base, '/assets/plain.json', 'br, gzip');
+  assert.equal(plain.res.headers['content-encoding'], undefined);
+  assert.equal(plain.body.toString(), text);
+  const png = await rawGet(keyless.base, '/assets/logo.png', 'br, gzip');
+  assert.equal(png.res.headers['content-encoding'], undefined);
+  assert.equal(png.body.toString(), 'not really a png');
 });
