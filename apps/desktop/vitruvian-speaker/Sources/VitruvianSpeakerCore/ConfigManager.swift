@@ -506,12 +506,12 @@ public class ConfigManager: ObservableObject {
         if items != recentBroadcasts { recentBroadcasts = items }
     }
 
-    /// Re-reads the secret store; the Google login is "connected" when a
-    /// refresh token is present.
-    /// Reads the secrets file once: the Google sign-in and whether a Gemini
-    /// key is saved. The menu and Settings call it as they open, so a key
-    /// saved elsewhere (the CLI, sync-secrets) shows then; views read the
-    /// result, never the file, as they draw.
+    /// Re-reads the secret store once and updates two things: the Google
+    /// login, "connected" when a refresh token is present, and
+    /// `hasGeminiKey`, true when a non-blank Gemini key is saved. The menu
+    /// and Settings call it as they open, so a key saved elsewhere (the CLI,
+    /// sync-secrets) shows then; views read the result, never the file, as
+    /// they draw.
     public func checkConnection() {
         let saved = secrets.load()
         let google = saved.google
