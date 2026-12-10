@@ -159,111 +159,47 @@ jobs:
 
   # PLAN BEFORE APPROVAL. This job is deliberately UNGATED and runs ahead of
   # `deploy`, so the diff exists on the run page *before* a reviewer is asked to
-  # approve the gated apply. Previously the only diff was produced by `pulumi up`
-  # INSIDE the gated job — i.e. after approval and after the change had already
-  # been made — so an approver was clicking approve with nothing to look at.
+  # approve the gated apply. Previously the only diff was produced by the apply
+  # INSIDE the gated job, i.e. after approval and after the change had already
+  # been made, so an approver was clicking approve with nothing to look at.
   #
   # This is the failure that revoked a live IAM binding: a release run pinned to
   # an older commit sat at the gate, was approved in good faith, and then
   # deleted a grant added by a newer apply. Nothing in the UI signalled it.
-  # Now the destroy is visible up front, and the guard below fails the run
-  # outright so a stale plan cannot be approved by mistake.
+  # Now the destroy is visible up front, and the guard fails the run outright
+  # so a stale plan cannot be approved by mistake.
   preview:
     # Runs only from main: a hand-started run of a branch must not get this
     # job's Environment secrets. //tools/conformance (DISPATCHGATE) checks it.
     if: github.ref == 'refs/heads/main'
     needs: leaf-guard
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    # Approval must not be required to SEE the plan, so this job needs an
-    # Environment with no required reviewer. It uses foundation-proj-development:
-    # pinned to protected branches (so only main's code can run here) and
-    # federated to the projects deploy identity, which `--refresh` below needs
-    # to read the stack's live state exactly as the apply will. NOT
-    # foundation-proj-preview: that Environment is for PR previews, has no
-    # branch policy, and federates only to the read-only preview identity.
-    # Side effect: each run records a deployment against
-    # foundation-proj-development, whichever environment it plans.
-    environment: foundation-proj-development
-    outputs:
-      deleted: ${{ steps.summary.outputs.deleted }}
-      replaced: ${{ steps.summary.outputs.replaced }}
-      destructive: ${{ steps.summary.outputs.destructive }}
-    env:
-      GOWORK: off
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Authenticate to GCP (WIF, keyless)
-        uses: ./.github/actions/gcp-auth
-        with:
-          workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-
-      - name: Install Pulumi
-        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
-
-      # --refresh mirrors the apply below EXACTLY. A preview computed without it
-      # can differ from what the apply then does, which would make this gate
-      # worse than useless: reassuring but wrong.
-      - name: Pulumi preview (${{ inputs.environment }})
-        id: pulumi
-        uses: ./.github/actions/pulumi-run-captured
-        with:
-          command: preview
-          stack: production
-          refresh: "true"
-          working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
-          pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      # Same renderer as the apply, so the plan the approver reads and the
-      # receipt they get afterwards are produced by one parser and cannot drift.
-      # It also exports the counts this job gates on.
-      - name: Compute the pulumi digest label
-        if: always()
-        id: label
-        env:
-          WORKING_DIRECTORY: ${{ inputs['working-directory'] || inputs.working_directory }}
-          BUSINESS_UNIT: ${{ inputs['business-unit'] || inputs.business_unit }}
-        run: echo "value=$(basename "${WORKING_DIRECTORY}")/${BUSINESS_UNIT#business_unit_}-${{ inputs.environment }} (plan)" >> "${GITHUB_OUTPUT}"
-
-      - name: Pulumi plan → step summary
-        id: summary
-        if: always()
-        uses: ./.github/actions/pulumi-summary
-        with:
-          label: ${{ steps.label.outputs.value }}
-          out-file: ${{ runner.temp }}/pulumi-out.txt
-          exit-code: ${{ steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code }}
-
-      # FAIL CLOSED on a destructive plan. gcp projects/serviceaccount IAMMember
-      # are non-authoritative: a delete REMOVES the member, revoking live access
-      # that the owning stack will not re-add. Requiring an explicit opt-in makes
-      # a silent revert impossible — a deliberate removal or rollback still
-      # works, it just has to say so.
-      - name: Guard — refuse a destructive plan
-        if: ${{ (steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code) == '0' && !(inputs['allow-destructive'] || inputs.allow_destructive) }}
-        env:
-          DELETED: ${{ steps.summary.outputs.deleted }}
-          REPLACED: ${{ steps.summary.outputs.replaced }}
-        run: |
-          set -euo pipefail
-          # FAIL CLOSED on missing counts. If the summary step did not emit them
-          # the plan was never successfully parsed, so we cannot claim it is
-          # safe — defaulting to 0 here would turn a broken parser into a
-          # rubber stamp, which is the exact failure this guard exists to stop.
-          if [ -z "${DELETED:-}" ] || [ -z "${REPLACED:-}" ]; then
-            echo "::error::Refusing to apply: the plan summary produced no resource counts, so the plan could not be verified as non-destructive. Check the 'Pulumi plan → step summary' step."
-            exit 1
-          fi
-          if [ "$DELETED" -gt 0 ] || [ "$REPLACED" -gt 0 ]; then
-            echo "::error::Refusing to apply: this plan would DELETE ${DELETED} and REPLACE ${REPLACED} resource(s). See the plan in this run's summary. If the removal is intended (a deliberate deletion or a rollback), re-run with allow_destructive=true. If it is NOT intended, this run is probably built from a commit older than the last apply to this stack — compare it against main before approving."
-            exit 1
-          fi
-          echo "plan is non-destructive (0 deleted, 0 replaced) — safe to apply"
+    uses: ./.github/workflows/_foundation-pulumi-deploy.yaml
+    secrets: inherit
+    with:
+      # Approval must not be required to SEE the plan, so this job needs an
+      # Environment with no required reviewer. It uses foundation-proj-development:
+      # pinned to protected branches (so only main's code can run here) and
+      # federated to the projects deploy identity, which `--refresh` needs to
+      # read the stack's live state exactly as the apply will. NOT
+      # foundation-proj-preview: that Environment is for PR previews, has no
+      # branch policy, and federates only to the read-only preview identity.
+      # Side effect: each run records a deployment against
+      # foundation-proj-development, whichever environment it plans.
+      gh-environment: foundation-proj-development
+      stage-root: ${{ inputs['working-directory'] || inputs.working_directory }}
+      working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
+      environment: ${{ inputs.environment }}
+      business-unit: ${{ inputs['business-unit'] || inputs.business_unit }}
+      label-suffix: " (plan)"
+      command: preview
+      # --refresh mirrors the apply EXACTLY. A preview computed without it can
+      # differ from what the apply then does, which would make this gate worse
+      # than useless: reassuring but wrong.
+      refresh: true
+      timeout-minutes: 30
+      # FAIL CLOSED on a destructive plan unless the run opts in.
+      refuse-destructive-plan: true
+      allow-destructive: ${{ inputs['allow-destructive'] || inputs.allow_destructive }}
 
   deploy:
     # Runs only from main: a hand-started run of a branch must not get this
@@ -271,73 +207,29 @@ jobs:
     if: github.ref == 'refs/heads/main'
     # Serialize per (stack dir + environment): a newer promotion run waits for an
     # older in-flight one rather than racing/deploying out of order onto live org
-    # infra. Never cancel an in-flight pulumi up.
+    # infra. Never cancel an in-flight apply.
     concurrency:
       group: foundation-proj-deploy-${{ inputs['working-directory'] || inputs.working_directory }}-${{ inputs['business-unit'] || inputs.business_unit }}-${{ inputs.environment }}
       cancel-in-progress: false
     # The plan must exist and be non-destructive before anyone is asked to
     # approve the apply (see the `preview` job).
     needs: preview
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    environment: foundation-proj-${{ inputs.environment }}
-    env:
-      GOWORK: off
-      # Authenticate Pulumi's github:// plugin downloads so the job does not hit
-      # the 60/hr/IP unauthenticated GitHub API rate limit that CI runners
-      # routinely exhaust (intermittent 403s); GITHUB_TOKEN raises this to
-      # 5000/hr. Same class of fix as #756.
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Authenticate to GCP (WIF, keyless)
-        uses: ./.github/actions/gcp-auth
-        with:
-          workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-
-      - name: Install Pulumi
-        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
-
+    uses: ./.github/workflows/_foundation-pulumi-deploy.yaml
+    secrets: inherit
+    with:
+      gh-environment: foundation-proj-${{ inputs.environment }}
+      stage-root: ${{ inputs['working-directory'] || inputs.working_directory }}
       # Upstream-leaf layout: the environment selects the business-unit leaf
-      # Pulumi project dir; every leaf has exactly one stack, `production`.
-      #
+      # Pulumi project dir.
+      working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
+      environment: ${{ inputs.environment }}
+      business-unit: ${{ inputs['business-unit'] || inputs.business_unit }}
       # --refresh makes this stage SELF-HEALING for non-authoritative IAM.
       # gcp.projects/serviceaccount IAMMember are additive: create = add
       # member, delete = REMOVE member. Several app deploy-identity grants
       # are currently dual-declared here and in the app's own identity stack
       # during the §4.1 migration, so if the app stack ever drops a member,
-      # this stack's state still claims to own it and would never re-add it
-      # — a permanent silent revocation that breaks the app's CI. Refreshing
+      # this stack's state still claims to own it and would never re-add it:
+      # a permanent silent revocation that breaks the app's CI. Refreshing
       # first reconciles state with reality so the member is restored.
-      - name: Pulumi up (${{ inputs.environment }})
-        id: pulumi
-        uses: ./.github/actions/pulumi-run-captured
-        with:
-          command: up
-          stack: production
-          refresh: "true"
-          working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
-          pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      # Render the pulumi output digest onto the run's step-summary page via the
-      # shared composite (.github/actions/pulumi-summary). Runs even when the
-      # deploy fails so the failure — and what it touched — is surfaced.
-      - name: Compute the pulumi digest label
-        if: always()
-        id: label
-        env:
-          WORKING_DIRECTORY: ${{ inputs['working-directory'] || inputs.working_directory }}
-          BUSINESS_UNIT: ${{ inputs['business-unit'] || inputs.business_unit }}
-        run: echo "value=$(basename "${WORKING_DIRECTORY}")/${BUSINESS_UNIT#business_unit_}-${{ inputs.environment }}" >> "${GITHUB_OUTPUT}"
-
-      - name: Pulumi digest → step summary
-        if: always()
-        uses: ./.github/actions/pulumi-summary
-        with:
-          label: ${{ steps.label.outputs.value }}
-          out-file: ${{ runner.temp }}/pulumi-out.txt
-          exit-code: ${{ steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code }}
+      refresh: true

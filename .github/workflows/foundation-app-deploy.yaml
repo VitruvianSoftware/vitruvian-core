@@ -191,81 +191,24 @@ jobs:
     needs: leaf-guard
     # Serialize per (stack dir + environment): a newer promotion run waits for an
     # older in-flight one rather than racing/deploying out of order onto live org
-    # infra. Never cancel an in-flight pulumi up.
+    # infra. Never cancel an in-flight apply.
     concurrency:
       group: foundation-app-deploy-${{ inputs['working-directory'] || inputs.working_directory }}-${{ inputs['business-unit'] || inputs.business_unit }}-${{ inputs.environment }}
       cancel-in-progress: false
-    runs-on: ubuntu-26.04
-    timeout-minutes: 60
-    # BU-aware identity selection: bu1 keeps the legacy unsuffixed environment
-    # (foundation-app-<env>); other BUs are suffixed (foundation-app-bu2-<env>),
-    # each carrying its own sa-app-infra-<bu> — see repo-config appPhaseEnvironments.
-    environment: foundation-app-${{ (inputs['business-unit'] || inputs.business_unit) == 'business_unit_2' && 'bu2-' || '' }}${{ inputs.environment }}
-    env:
-      GOWORK: off
-      # Authenticate Pulumi's github:// plugin downloads so the job does not hit
-      # the 60/hr/IP unauthenticated GitHub API rate limit that CI runners
-      # routinely exhaust (intermittent 403s); GITHUB_TOKEN raises this to
-      # 5000/hr. Same class of fix as #756.
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Authenticate to GCP (WIF, keyless)
-        uses: ./.github/actions/gcp-auth
-        with:
-          workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
-          service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
-
-      - name: Install Pulumi
-        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
-
-      # An enabled workload with no digest renders a Service with an EMPTY
-      # image. On a leaf that has ADOPTED a live service that is not a no-op —
-      # the apply STRIPS the image off something that is serving traffic. The
-      # §7 step-2 preview caught exactly this before it reached an apply, so it
-      # is enforced here rather than trusted to the caller.
-      - name: Build //tools/ci:foundation_app_digest_guard (no Bazel on this job)
-        id: digest-guard-bin
-        uses: ./.github/actions/build-ci-tool
-        with:
-          tool: foundation_app_digest_guard
-
-      - name: Export image digests and refuse an enabled workload without one
-        env:
-          APP_IMAGE_DIGESTS: ${{ inputs['app-image-digests'] || inputs.app_image_digests }}
-          DIGEST_GUARD_BIN: ${{ steps.digest-guard-bin.outputs.path }}
-        working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
-        run: '"$DIGEST_GUARD_BIN" "$APP_IMAGE_DIGESTS" Pulumi.production.yaml'
-
+    uses: ./.github/workflows/_foundation-pulumi-deploy.yaml
+    secrets: inherit
+    with:
+      # BU-aware identity selection: bu1 keeps the legacy unsuffixed environment
+      # (foundation-app-<env>); other BUs are suffixed (foundation-app-bu2-<env>),
+      # each carrying its own sa-app-infra-<bu>; see repo-config appPhaseEnvironments.
+      gh-environment: foundation-app-${{ (inputs['business-unit'] || inputs.business_unit) == 'business_unit_2' && 'bu2-' || '' }}${{ inputs.environment }}
+      stage-root: ${{ inputs['working-directory'] || inputs.working_directory }}
       # Upstream-leaf layout: the environment selects the business-unit leaf
-      # Pulumi project dir; every leaf has exactly one stack, `production`.
-      - name: Pulumi up (${{ inputs.environment }})
-        id: pulumi
-        uses: ./.github/actions/pulumi-run-captured
-        with:
-          command: up
-          stack: production
-          working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
-          pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
-
-      # Render the pulumi output digest onto the run's step-summary page via the
-      # shared composite (.github/actions/pulumi-summary). Runs even when the
-      # deploy fails so the failure — and what it touched — is surfaced.
-      - name: Compute the pulumi digest label
-        if: always()
-        id: label
-        env:
-          WORKING_DIRECTORY: ${{ inputs['working-directory'] || inputs.working_directory }}
-          BUSINESS_UNIT: ${{ inputs['business-unit'] || inputs.business_unit }}
-        run: echo "value=$(basename "${WORKING_DIRECTORY}")/${BUSINESS_UNIT#business_unit_}-${{ inputs.environment }}" >> "${GITHUB_OUTPUT}"
-
-      - name: Pulumi digest → step summary
-        if: always()
-        uses: ./.github/actions/pulumi-summary
-        with:
-          label: ${{ steps.label.outputs.value }}
-          out-file: ${{ runner.temp }}/pulumi-out.txt
-          exit-code: ${{ steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code }}
+      # Pulumi project dir.
+      working-directory: ${{ inputs['working-directory'] || inputs.working_directory }}/${{ inputs['business-unit'] || inputs.business_unit }}/${{ inputs.environment }}
+      environment: ${{ inputs.environment }}
+      business-unit: ${{ inputs['business-unit'] || inputs.business_unit }}
+      # An enabled workload with no digest would STRIP the image off an adopted
+      # live service, so the digest guard runs before Pulumi.
+      require-digest-guard: true
+      app-image-digests: ${{ inputs['app-image-digests'] || inputs.app_image_digests }}

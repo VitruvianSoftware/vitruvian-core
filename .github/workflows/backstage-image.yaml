@@ -39,6 +39,7 @@ on:
       - '!apps/web/backstage/**/*.md'
       - '.github/actions/node-toolcache/action.yml'
       - '.github/workflows/backstage-image.yaml'
+      - '.github/workflows/_node-image-build.yaml'
       - 'tools/ci/src/backstage_boot_smoke/**'
       - '!tools/ci/src/backstage_boot_smoke/**/BUILD'
       - '!tools/ci/src/backstage_boot_smoke/**/BUILD.bazel'
@@ -72,6 +73,7 @@ on:
       - '!apps/web/backstage/**/*.md'
       - '.github/actions/node-toolcache/action.yml'
       - '.github/workflows/backstage-image.yaml'
+      - '.github/workflows/_node-image-build.yaml'
       - 'tools/ci/src/backstage_boot_smoke/**'
       - '!tools/ci/src/backstage_boot_smoke/**/BUILD'
       - '!tools/ci/src/backstage_boot_smoke/**/BUILD.bazel'
@@ -100,10 +102,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  IMAGE: ghcr.io/vitruviansoftware/backstage
-  PLATFORMS: linux/amd64,linux/arm64
 
 jobs:
   # Fail-open lockfile closure gate: if only pnpm-lock.yaml (plus ignored docs/files)
@@ -241,135 +239,18 @@ jobs:
   image:
     needs: [gate]
     if: ${{ !cancelled() && needs.gate.outputs.skip != 'true' }}
-    runs-on: ubuntu-26.04
-    # 30 was already marginal, and #1738 proved it: the multi-arch build hit
-    # the ceiling and was CANCELLED mid-build, so no image was published. A
-    # lockfile change evicts the cached dependency layer for both arches, and
-    # linux/arm64 is QEMU-emulated on an amd64 runner. The smoke step adds ~3m.
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Log in to GHCR
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push container image
-        id: publish
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: apps/web/backstage/Dockerfile
-          platforms: ${{ env.PLATFORMS }}
-          push: ${{ github.event_name != 'pull_request' }}
-          build-args: |
-            GIT_REVISION=${{ github.sha }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-          tags: |
-            ${{ env.IMAGE }}:latest
-            ${{ env.IMAGE }}:${{ github.sha }}
-          # Without a layer cache every run reinstalls the whole dependency tree
-          # from scratch -- and does it twice, because linux/arm64 is emulated
-          # under QEMU on an amd64 runner. The pnpm install layer is keyed on the
-          # lockfile + package.json, so a source-only change now reuses it.
-          # Scoped per image so the two builds cannot evict each other from the
-          # shared 10GB GitHub Actions cache.
-          # Layer cache (#2841). On main it lives in the registry, next to the
-          # image, as the `buildcache` tag -- NOT in the Actions cache, where
-          # these three image builds held about 2.2 GiB of the repo's shared
-          # 10 GiB budget and pushed it over the limit, evicting other jobs'
-          # entries. Non-main runs (PRs, merge queue) read from the registry and
-          # gha caches without writing; only main writes cache-to.
-          # ignore-error: a failed cache upload must not fail the image build.
-          cache-from: |
-            type=registry,ref=${{ env.IMAGE }}:buildcache
-            type=gha,scope=backstage-image
-          cache-to: ${{ github.ref == 'refs/heads/main' && format('type=registry,ref={0}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true', env.IMAGE) || '' }}
-
-      # buildx cannot --load a multi-arch manifest, so export an amd64-only copy
-      # the runner can actually execute. Every layer was just built by the step
-      # above and is in the shared cache, so this is an export, not a rebuild.
-      - name: Load image for smoke test
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: apps/web/backstage/Dockerfile
-          platforms: linux/amd64
-          load: true
-          build-args: |
-            GIT_REVISION=${{ github.sha }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-          tags: backstage:smoke
-          # Same two sources as the build above, so this step reuses what it
-          # just built on either lane.
-          cache-from: |
-            type=registry,ref=${{ env.IMAGE }}:buildcache
-            type=gha,scope=backstage-image
-
-      - name: Verify the revision label on the built image
-        run: |
-          set -euo pipefail
-          got="$(docker image inspect backstage:smoke \
-            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
-          if [ "$got" != "${GITHUB_SHA}" ]; then
-            echo "::error::org.opencontainers.image.revision is '${got}', expected '${GITHUB_SHA}'"
-            exit 1
-          fi
-          echo "revision label = ${got}"
-
-      # Boots the image and asserts every plugin initializes and readiness
-      # serves 200. Unit tests cannot catch a plugin that fails to REGISTER --
-      # #1709 shipped with a green suite and wedged production for hours.
-      - name: Build //tools/ci:backstage_boot_smoke (no Bazel on this job)
-        id: boot-smoke-bin
-        uses: ./.github/actions/build-ci-tool
-        with:
-          tool: backstage_boot_smoke
-
-      - name: Boot smoke test
-        env:
-          BOOT_SMOKE: ${{ steps.boot-smoke-bin.outputs.path }}
-        run: |
-          set -euo pipefail
-          "$BOOT_SMOKE" backstage:smoke
-
-      - name: Verify the pushed manifest
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          DIGEST: ${{ steps.publish.outputs.digest }}
-        run: |
-          set -euo pipefail
-          digest="${DIGEST:-}"
-          if [ -z "$digest" ]; then
-            digest="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_SHA}" \
-              --format '{{.Manifest.Digest}}')"
-          fi
-          ref="${IMAGE}@${digest}"
-          img="$(docker buildx imagetools inspect "${ref}" --format '{{json .Image}}')"
-          for want in linux/amd64 linux/arm64; do
-            got="$(echo "$img" | jq -r --arg p "$want" \
-              '.[$p].config.Labels["org.opencontainers.image.revision"] // "ABSENT"')"
-            if [ "$got" = "null" ] || [ "$got" = "ABSENT" ]; then
-              echo "::error::pushed index has no ${want} image with a revision label — the cluster has nodes of that architecture"
-              exit 1
-            fi
-            if [ "$got" != "${GITHUB_SHA}" ]; then
-              echo "::error::${want} revision label is '${got}', expected '${GITHUB_SHA}'"
-              exit 1
-            fi
-            echo "${want}: revision=${got}"
-          done
+    uses: ./.github/workflows/_node-image-build.yaml
+    with:
+      image-name: backstage
+      dockerfile: apps/web/backstage/Dockerfile
+      verify-tag: backstage:smoke
+      # linux/arm64 is QEMU-emulated on an amd64 runner.
+      setup-qemu: true
+      use-registry-cache: true
+      cache-scope: backstage-image
+      # 30 was already marginal, and #1738 proved it: the multi-arch build hit
+      # the ceiling and was CANCELLED mid-build, so no image was published. A
+      # lockfile change evicts the cached dependency layer for both arches, and
+      # linux/arm64 is QEMU-emulated on an amd64 runner. The smoke step adds ~3m.
+      timeout-minutes: 50
+      smoke-mode: backstage-boot-smoke
