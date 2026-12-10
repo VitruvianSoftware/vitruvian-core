@@ -45,6 +45,7 @@ plugins/streamlabs/test_streamlabs.py	deleted	Upstream plugin test omitted from 
 plugins/twitch/test_twitch.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/vitruvian_cluster/	added	Vitruvian Hub's cluster health widget: reads the homelab cluster's nodes, Argo CD apps, failing pods and optional Alertmanager alerts with read-only kubectl.
 plugins/vitruvian_github/	added	Vitruvian Hub's GitHub pull request widget: open PRs you wrote or must review, with checks, merge state and merge queue, read through the signed-in gh CLI; re-runs failed workflow runs and opens PRs on the Mac.
+plugins/vitruvian_pagerduty/	added	Vitruvian Hub's PagerDuty widget: open incidents, who is on call, and one-tap Acknowledge through pdctl (the Vitruvian PagerDuty CLI); redacts incident and on-call details on view-only screens.
 plugins/vitruvian_telemetry/	added	Vitruvian Hub's standalone AI telemetry widget powered by //packages/agent-telemetry (shared Swift library with Vitruvian Atrium).
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
