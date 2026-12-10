@@ -574,7 +574,7 @@ impl Store for MemStore {
         let m = self.inner.lock().unwrap();
         let mut entries: Vec<WaitlistEntry> = m.waitlist.iter().map(|w| mem_entry(&m, w)).collect();
         // Stable, so two that joined at the same instant stay in joining order.
-        entries.sort_by(|a, b| b.joined_at.cmp(&a.joined_at));
+        entries.sort_by_key(|a| std::cmp::Reverse(a.joined_at));
         Ok(entries)
     }
 
