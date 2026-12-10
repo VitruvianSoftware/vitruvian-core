@@ -22,6 +22,10 @@
 
 use std::net::IpAddr;
 
+use vitruvian_mcp_server::{
+    error_envelope, result_envelope, Method, INVALID_PARAMS, INVALID_REQUEST, METHOD_NOT_FOUND,
+    PARSE_ERROR,
+};
 use vitruvian_remote_macagent_metrics::{JsonMap, JsonValue};
 
 use crate::http_util::{agent_log, HttpRequest, HttpResponse};
@@ -31,11 +35,6 @@ use crate::server::VERSION;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
 pub const MCP_SERVER_NAME: &str = "vitruvian-phone";
-
-pub const RPC_PARSE_ERROR: i32 = -32700;
-pub const RPC_INVALID_REQUEST: i32 = -32600;
-pub const RPC_METHOD_NOT_FOUND: i32 = -32601;
-pub const RPC_INVALID_PARAMS: i32 = -32602;
 
 pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
     if !is_loopback(&req.remote_addr) {
@@ -61,20 +60,16 @@ pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -
     }
 
     let Ok(rpc_req) = JsonValue::parse(&req.body_str()) else {
-        return write_rpc_error(JsonValue::Null, RPC_PARSE_ERROR, "invalid JSON");
+        return write_rpc_error(JsonValue::Null, PARSE_ERROR, "invalid JSON");
     };
     let Some(obj) = rpc_req.as_object() else {
-        return write_rpc_error(
-            JsonValue::Null,
-            RPC_INVALID_REQUEST,
-            "expected JSON-RPC 2.0",
-        );
+        return write_rpc_error(JsonValue::Null, INVALID_REQUEST, "expected JSON-RPC 2.0");
     };
     let id_opt = obj.get("id").cloned();
     if obj.get_str("jsonrpc") != "2.0" {
         return write_rpc_error(
             id_opt.unwrap_or(JsonValue::Null),
-            RPC_INVALID_REQUEST,
+            INVALID_REQUEST,
             "expected JSON-RPC 2.0",
         );
     }
@@ -84,8 +79,8 @@ pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -
         return HttpResponse::new(202, Vec::new());
     };
 
-    match obj.get_str("method") {
-        "initialize" => {
+    match Method::parse(obj.get_str("method")) {
+        Method::Initialize => {
             let mut tools_cap = JsonMap::new();
             tools_cap.insert("listChanged", JsonValue::from_bool(false));
             let mut caps = JsonMap::new();
@@ -104,8 +99,8 @@ pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -
             res.insert("serverInfo", JsonValue::Object(srv_info));
             write_rpc_result(id, JsonValue::Object(res))
         }
-        "ping" => write_rpc_result(id, JsonValue::empty_object()),
-        "tools/list" => {
+        Method::Ping => write_rpc_result(id, JsonValue::empty_object()),
+        Method::ToolsList => {
             let tools: Vec<JsonValue> = phone
                 .tools_list()
                 .into_iter()
@@ -115,13 +110,13 @@ pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -
             res.insert("tools", JsonValue::Array(tools));
             write_rpc_result(id, JsonValue::Object(res))
         }
-        "tools/call" => {
+        Method::ToolsCall => {
             let Some(params) = obj.get("params").and_then(|p| p.as_object()) else {
-                return write_rpc_error(id, RPC_INVALID_PARAMS, "invalid params");
+                return write_rpc_error(id, INVALID_PARAMS, "invalid params");
             };
             let name = params.get_str("name");
             if name.is_empty() {
-                return write_rpc_error(id, RPC_INVALID_PARAMS, "invalid params");
+                return write_rpc_error(id, INVALID_PARAMS, "invalid params");
             }
             let args = params.get("arguments").cloned().unwrap_or(JsonValue::Null);
 
@@ -160,29 +155,19 @@ pub fn handle_mcp_phone(store: &Store, phone: &PhoneBridge, req: &HttpRequest) -
         }
         other => write_rpc_error(
             id,
-            RPC_METHOD_NOT_FOUND,
-            &format!("unknown method {:?}", other),
+            METHOD_NOT_FOUND,
+            &format!("unknown method {:?}", other.as_str()),
         ),
     }
 }
 
 fn write_rpc_result(id: JsonValue, result: JsonValue) -> HttpResponse {
-    let mut m = JsonMap::new();
-    m.insert("jsonrpc", JsonValue::from_str_val("2.0"));
-    m.insert("id", id);
-    m.insert("result", result);
-    HttpResponse::json(200, &JsonValue::Object(m))
+    let body = result_envelope(&id.to_json_string(), &result.to_json_string());
+    HttpResponse::json_str(200, &body)
 }
 
-fn write_rpc_error(id: JsonValue, code: i32, message: &str) -> HttpResponse {
-    let mut err_obj = JsonMap::new();
-    err_obj.insert("code", JsonValue::from_i32(code));
-    err_obj.insert("message", JsonValue::from_str_val(message));
-    let mut m = JsonMap::new();
-    m.insert("jsonrpc", JsonValue::from_str_val("2.0"));
-    m.insert("id", id);
-    m.insert("error", JsonValue::Object(err_obj));
-    HttpResponse::json(200, &JsonValue::Object(m))
+fn write_rpc_error(id: JsonValue, code: i64, message: &str) -> HttpResponse {
+    HttpResponse::json_str(200, &error_envelope(&id.to_json_string(), code, message))
 }
 
 pub fn is_loopback(remote_addr: &str) -> bool {
@@ -261,6 +246,43 @@ pub mod tests {
     use std::sync::{mpsc, Arc, Mutex};
     use std::thread;
     use std::time::Duration;
+
+    /// The shared envelopes must produce the exact bytes, headers and status
+    /// the agent wrote when it built them from its own JSON maps.
+    #[test]
+    fn test_rpc_envelopes_match_the_json_map_encoding() {
+        let mut detail = JsonMap::new();
+        detail.insert("isError", JsonValue::from_bool(false));
+        detail.insert("text", JsonValue::from_str_val("a \"q\"\n\u{1}é"));
+        for id in [
+            JsonValue::Null,
+            JsonValue::from_i32(7),
+            JsonValue::from_str_val("a\\b"),
+        ] {
+            let mut m = JsonMap::new();
+            m.insert("jsonrpc", JsonValue::from_str_val("2.0"));
+            m.insert("id", id.clone());
+            m.insert("result", JsonValue::Object(detail.clone()));
+            let want = HttpResponse::json(200, &JsonValue::Object(m));
+            let got = write_rpc_result(id.clone(), JsonValue::Object(detail.clone()));
+            assert_eq!(got.status, want.status);
+            assert_eq!(got.headers, want.headers);
+            assert_eq!(got.body_bytes(), want.body_bytes());
+
+            let mut err = JsonMap::new();
+            err.insert("code", JsonValue::from_i32(-32601));
+            err.insert("message", JsonValue::from_str_val("unknown method \"x\"\t"));
+            let mut m = JsonMap::new();
+            m.insert("jsonrpc", JsonValue::from_str_val("2.0"));
+            m.insert("id", id.clone());
+            m.insert("error", JsonValue::Object(err));
+            let want = HttpResponse::json(200, &JsonValue::Object(m));
+            let got = write_rpc_error(id, METHOD_NOT_FOUND, "unknown method \"x\"\t");
+            assert_eq!(got.status, want.status);
+            assert_eq!(got.headers, want.headers);
+            assert_eq!(got.body_bytes(), want.body_bytes());
+        }
+    }
 
     fn temp_dir() -> std::path::PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -806,13 +828,13 @@ pub mod tests {
         );
         let e = out.unwrap();
         assert_eq!(
-            e.get("error").unwrap().get_i32("code"),
-            RPC_METHOD_NOT_FOUND
+            e.get("error").unwrap().get_i32("code") as i64,
+            METHOD_NOT_FOUND
         );
 
         let (_, out) = rpc(&srv.url, &mtok, r#"{"jsonrpc":"2.0","id":1,"#);
         let e = out.unwrap();
-        assert_eq!(e.get("error").unwrap().get_i32("code"), RPC_PARSE_ERROR);
+        assert_eq!(e.get("error").unwrap().get_i32("code") as i64, PARSE_ERROR);
         assert!(e.get("id").unwrap().is_null());
     }
 
