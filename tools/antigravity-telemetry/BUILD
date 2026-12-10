@@ -38,7 +38,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -49,7 +48,6 @@ rust_binary(
     name = "antigravity-telemetry",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":antigravity_telemetry_lib"],
 )
@@ -65,7 +63,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["session-exporter"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":antigravity_telemetry_lib"],
 )
@@ -81,7 +78,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["telemetry-hook"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":antigravity_telemetry_lib"],
 )
@@ -97,7 +93,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     args = ["telemetry-loader"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":antigravity_telemetry_lib"],
 )
@@ -112,7 +107,6 @@ rust_test(
     name = "antigravity_telemetry_lib_test",
     size = "small",
     crate = ":antigravity_telemetry_lib",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

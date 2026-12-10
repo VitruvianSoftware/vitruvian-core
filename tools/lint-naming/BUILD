@@ -32,7 +32,6 @@ rust_library(
     crate_name = "lint_naming",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -41,7 +40,6 @@ rust_binary(
     name = "lint-naming",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":lint_naming_lib"],
 )
@@ -50,7 +48,6 @@ rust_binary(
     name = "check-retired",
     srcs = ["src/check_retired.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":lint_naming_lib"],
 )
@@ -67,7 +64,6 @@ rust_test(
     crate = ":lint_naming_lib",
     data = glob(["testdata/**/*"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

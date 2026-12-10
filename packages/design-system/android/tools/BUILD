@@ -35,7 +35,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = ["kt_license_header.txt"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":gen_tokens_lib"],
 )
@@ -60,7 +59,6 @@ rust_library(
     crate_name = "gen_tokens",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
 
@@ -68,7 +66,6 @@ rust_binary(
     name = "gen-unicode-tables",
     srcs = ["src/gen_unicode_tables.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":gen_tokens_lib"],
 )
@@ -86,7 +83,6 @@ rust_test(
     compile_data = ["//packages/design-system/web:src/tokens.json"],
     crate = ":gen_tokens_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde_json"],
 )
 
@@ -105,7 +101,6 @@ rust_binary(
         "//packages/design-system/web:src/Illustrations.tsx",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -118,7 +113,6 @@ rust_test(
         "//packages/design-system/web:src/Illustrations.tsx",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
@@ -132,7 +126,6 @@ rust_binary(
         "//tools/format:ktfmt",
     ],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":gen_tokens_lib"],
 )
 
@@ -155,7 +148,6 @@ rust_test(
         "HEADER": "$(rlocationpath kt_license_header.txt)",
         "CHECKED_IN": "$(rlocationpath //packages/design-system/android:src/main/kotlin/dev/vitruvian/design/VitruvianTokens.kt)",
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [":gen_tokens_lib"],
 )
 

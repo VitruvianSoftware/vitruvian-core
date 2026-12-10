@@ -42,7 +42,6 @@ rust_library(
     crate_name = "vitruvian_openui",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde_json"],
 )
 
@@ -51,7 +50,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_openui",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 js_library(

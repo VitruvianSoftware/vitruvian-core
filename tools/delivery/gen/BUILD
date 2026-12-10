@@ -38,7 +38,6 @@ rust_library(
     crate_name = "delivery_gen",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/gocompat:vitruvian_gocompat"],
 )
 
@@ -47,7 +46,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = ["//:pins_manifest"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":delivery_gen_lib"],
 )
@@ -58,7 +56,6 @@ rust_test(
     crate = ":delivery_gen_lib",
     data = glob(["testdata/**"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
