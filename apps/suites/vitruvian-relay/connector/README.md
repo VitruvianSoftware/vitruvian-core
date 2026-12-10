@@ -92,8 +92,10 @@ to the same package.
 
 **Auto-update.** The installer also loads a second LaunchAgent,
 `com.vitruvian.vrelay.update`, which runs `vrelay update` when you log in and
-every 6 hours. It reads the newest release from GitHub's public API (no token)
-and does nothing unless it is newer than the vrelay you have. If it is, it
+every 6 hours. It reads the newest release tag the way `git ls-remote` does
+(one small request to `github.com`, no token; not GitHub's REST API, whose
+60-an-hour limit for unauthenticated callers is shared by everyone behind the
+same address) and does nothing unless it is newer than the vrelay you have. If it is, it
 installs it by itself, keeping your sign-in, device key and rules. It
 refuses, and tells you why in `~/Library/Logs/vrelay/update.log`, when:
 
@@ -140,9 +142,9 @@ allows it (the `ExitTimeOut` in its plist, set to 30 s, plus 5 s), and loads the
 update agent last, after the plugins. The environment variable `VRELAY_STOP_BUDGET_MS` can only shorten the 22 second stop budget, never lengthen it (it exists for the stop test; a short value drops unsent results and kills desktop-commander at that deadline).
 
 Each attempt is one line in `update.log`. If GitHub is rate limiting this Mac
-(HTTP 403 or 429; an unauthenticated caller gets 60 requests an hour per
-address) that is not an error: it logs one "will try again later" line, exits
-0, and asks again at the next run. To look without installing, run
+(HTTP 403 or 429) or cannot be reached (no network, DNS, a timeout), that is
+not an error: it logs one "will try again later" line, exits 0, and asks again
+at the next run. To look without installing, run
 `vrelay update --check`.
 
 **Turning it off.** `vrelay update --disable` (and `--enable` to undo it), or

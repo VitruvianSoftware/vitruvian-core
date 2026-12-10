@@ -24,10 +24,14 @@
 //!
 //! 1. `VRELAY_AUTO_UPDATE=0`, or `vrelay update --disable`: nothing runs.
 //! 2. Not an Apple silicon Mac: refused (the release is `darwin-arm64` only).
-//! 3. The newest `vitruvian-relay-connector-v*` tag, read from GitHub's public
-//!    API. A tag that is not exactly `MAJOR.MINOR.PATCH` is never chosen.
-//!    The URLs after this are built from the parsed version, never from
-//!    anything the API said.
+//! 3. The newest `vitruvian-relay-connector-v*` tag, read the way `git
+//!    ls-remote` reads it: one git protocol v2 `ls-refs` request to
+//!    `github.com/<repo>.git`, asking only for refs under that prefix. Not
+//!    GitHub's REST API (`api.github.com`), which allows an unauthenticated
+//!    caller 60 requests an hour per public address, shared by every machine
+//!    behind it. A tag that is not exactly `MAJOR.MINOR.PATCH` is never
+//!    chosen. The URLs after this are built from the parsed version, never
+//!    from anything GitHub said.
 //! 4. Not newer than this build: nothing to do. Older: refused (a downgrade).
 //! 5. The tarball and its `.sha256` go to a new 0700 folder. The checksum must
 //!    match, and name this tarball.
@@ -44,8 +48,9 @@
 //!    the rules, checks search works before it stops the agent, and puts the
 //!    old files back if loading the new ones fails.
 //!
-//! GitHub answering 403 or 429 (its rate limit) is not a failure: the run ends
-//! as [`Outcome::TryLater`] and the next one asks again.
+//! GitHub answering 403 or 429 (a rate limit), or not answering at all (no
+//! network, DNS, a timeout), is not a failure: the run ends as
+//! [`Outcome::TryLater`] and the next one asks again.
 //!
 //! Each attempt is one line in `update.log`. Everything outside this process
 //! (GitHub, `codesign`, `gzip`, the installer) comes in through [`Host`], so
@@ -68,8 +73,8 @@ pub const PLATFORM: &str = "darwin-arm64";
 pub const MAX_TARBALL_BYTES: u64 = 512 * 1024 * 1024;
 /// Largest `.sha256` taken.
 pub const MAX_CHECKSUM_BYTES: u64 = 4096;
-/// Largest API answer read.
-const MAX_API_BYTES: u64 = 4 * 1024 * 1024;
+/// Largest `ls-refs` answer read (the real one is a few hundred bytes).
+const MAX_REFS_BYTES: u64 = 1024 * 1024;
 /// `update.log` moves to `update.log.1` once past this.
 pub const LOG_MAX_BYTES: u64 = 256 * 1024;
 /// How long an update waits for the Mac to be free of calls before it goes
@@ -94,26 +99,27 @@ pub fn folder_name(v: &Version) -> String {
     format!("vrelay-{v}")
 }
 
-/// Where the API and the release downloads are.
+/// Where the git repository (for the list of tags) and the release downloads
+/// are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    pub api: String,
+    pub git: String,
     pub download: String,
 }
 
 impl Source {
+    /// GitHub. Neither is `api.github.com`: both are the ones `git` and a
+    /// browser use, which are not held to the REST API's hourly limit.
     pub fn github() -> Source {
         Source {
-            api: "https://api.github.com".into(),
+            git: "https://github.com".into(),
             download: "https://github.com".into(),
         }
     }
 
-    fn refs_url(&self) -> String {
-        format!(
-            "{}/repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}",
-            self.api
-        )
+    /// The git smart-HTTP endpoint a protocol v2 `ls-refs` is sent to.
+    fn upload_pack_url(&self) -> String {
+        format!("{}/{REPO}.git/git-upload-pack", self.git)
     }
 
     fn asset_url(&self, v: &Version, asset: &str) -> String {
@@ -138,6 +144,9 @@ pub enum NetError {
     /// GitHub said 403 or 429 (its rate limit, for an unauthenticated
     /// caller): not a fault, try again later.
     RateLimited(String),
+    /// GitHub did not answer (no network, DNS, a refused connection, a
+    /// timeout): not a fault of the release, try again later.
+    Unreachable(String),
     Failed(String),
 }
 
@@ -185,8 +194,9 @@ pub fn parse_signing_info(text: &str) -> SigningInfo {
 pub trait Host {
     /// `(std::env::consts::OS, std::env::consts::ARCH)`.
     fn platform(&self) -> (String, String);
-    /// GET `url` as text (the API).
-    fn get(&self, url: &str) -> std::result::Result<String, NetError>;
+    /// POSTs a git protocol v2 request (see [`ls_refs_request`]) to a
+    /// `git-upload-pack` URL, and returns the answer's bytes.
+    fn git_upload_pack(&self, url: &str, request: &[u8]) -> std::result::Result<Vec<u8>, NetError>;
     /// Saves `url` to `dest` (a new file), taking at most `max_bytes`.
     fn download(
         &self,
@@ -270,8 +280,9 @@ pub enum Outcome {
         calls: u64,
         since: u64,
     },
-    /// GitHub is rate limiting this Mac (403 or 429). Nothing is wrong; the
-    /// next run (6 hours on) asks again.
+    /// GitHub is rate limiting this Mac (403 or 429), or cannot be reached.
+    /// Nothing is wrong with the release; the next run (6 hours on) asks
+    /// again. The text says which.
     TryLater(String),
 }
 
@@ -302,13 +313,15 @@ fn failed(msg: impl Into<String>) -> Failure {
     Failure::Failed(msg.into())
 }
 
-/// A network result: the value, or the early end of the run (a rate limit is
-/// "try later", not a failure).
+/// A network result: the value, or the early end of the run (a rate limit, or
+/// GitHub not answering, is "try later", not a failure).
 macro_rules! net {
     ($e:expr) => {
         match $e {
             Ok(v) => v,
-            Err(NetError::RateLimited(why)) => return Ok(Outcome::TryLater(why)),
+            Err(NetError::RateLimited(why) | NetError::Unreachable(why)) => {
+                return Ok(Outcome::TryLater(why))
+            }
             Err(NetError::Failed(why)) => return Err(failed(why)),
         }
     };
@@ -493,26 +506,106 @@ impl Drop for Scratch {
     }
 }
 
-/// The highest `MAJOR.MINOR.PATCH` among the tags in a `git/matching-refs`
-/// answer. Tags that are not that (`-rc.1`, `-vnext`) are passed over. `None`
-/// when there are no tags; an error when there are tags and none is a version.
-pub fn newest_tag(refs_json: &str) -> Result<Option<Version>> {
-    let refs: serde_json::Value =
-        serde_json::from_str(refs_json).map_err(|e| format!("GitHub's answer is not JSON: {e}"))?;
-    let refs = refs
-        .as_array()
-        .ok_or("GitHub's list of tags is not a list")?;
+/// One git pkt-line: four hex digits giving the length (themselves included),
+/// then the payload.
+pub fn pkt_line(payload: &[u8]) -> Vec<u8> {
+    let mut out = format!("{:04x}", payload.len() + 4).into_bytes();
+    out.extend_from_slice(payload);
+    out
+}
+
+/// The git protocol v2 request for the release tags, and nothing else:
+/// `command=ls-refs`, then `ref-prefix refs/tags/vitruvian-relay-connector-v`.
+/// No `peel` and no `symrefs`: only names (and their object ids) come back.
+pub fn ls_refs_request() -> Vec<u8> {
+    let mut out = pkt_line(b"command=ls-refs\n");
+    out.extend_from_slice(b"0001"); // delimiter: the arguments follow
+    out.extend_from_slice(&pkt_line(
+        format!("ref-prefix refs/tags/{TAG_PREFIX}\n").as_bytes(),
+    ));
+    out.extend_from_slice(b"0000"); // flush: the end
+    out
+}
+
+/// The ref names in an `ls-refs` answer: pkt-lines of `<object id> <name>`
+/// (attributes after the name are ignored), ended by a flush (`0000`).
+/// Anything else (an `ERR` line, a web page, a cut-off answer) is an error,
+/// never a list.
+pub fn parse_ls_refs(answer: &[u8]) -> Result<Vec<String>> {
+    const NOT_GIT: &str = "GitHub's answer to ls-refs is not a git ref list";
+    let mut rest = answer;
+    let mut names = Vec::new();
+    loop {
+        if rest.len() < 4 {
+            return Err(format!("{NOT_GIT}: it ends before its last line"));
+        }
+        let len = std::str::from_utf8(&rest[..4])
+            .ok()
+            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|h| usize::from_str_radix(h, 16).ok())
+            .ok_or_else(|| {
+                let start: String = String::from_utf8_lossy(&rest[..rest.len().min(60)])
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .collect();
+                format!("{NOT_GIT} (it starts {start:?})")
+            })?;
+        match len {
+            0 => {
+                // Flush: the end of the list.
+                rest = &rest[4..];
+                break;
+            }
+            1..=3 => return Err(format!("{NOT_GIT}: unexpected special line {len:04x}")),
+            _ => {}
+        }
+        if len > rest.len() {
+            return Err(format!("{NOT_GIT}: a line runs past the end"));
+        }
+        let line = std::str::from_utf8(&rest[4..len])
+            .map_err(|_| format!("{NOT_GIT}: a line is not text"))?;
+        rest = &rest[len..];
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        if let Some(msg) = line.strip_prefix("ERR ") {
+            return Err(format!("GitHub refused the ls-refs request: {msg}"));
+        }
+        let mut parts = line.split(' ');
+        let oid = parts.next().unwrap_or("");
+        let name = parts.next().unwrap_or("");
+        if !matches!(oid.len(), 40 | 64) || !oid.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(format!(
+                "{NOT_GIT}: {line:?} does not start with an object id"
+            ));
+        }
+        if name.is_empty() {
+            return Err(format!("{NOT_GIT}: {line:?} names no ref"));
+        }
+        names.push(name.to_string());
+    }
+    if !rest.is_empty() {
+        return Err(format!("{NOT_GIT}: there is more after its end"));
+    }
+    Ok(names)
+}
+
+/// The highest `MAJOR.MINOR.PATCH` among the release tags in an `ls-refs`
+/// answer. Refs that are not `refs/tags/vitruvian-relay-connector-v*` are
+/// passed over (the prefix was asked for, but is not trusted), and so are tags
+/// that are not plain versions (`-rc.1`, `-vnext`). `None` when there are no
+/// release tags; an error when there are and none is a version.
+pub fn newest_tag(answer: &[u8]) -> Result<Option<Version>> {
     let mut best = None;
     let mut skipped = Vec::new();
-    for r in refs {
-        let name = r
-            .get("ref")
-            .and_then(|n| n.as_str())
-            .and_then(|n| n.strip_prefix("refs/tags/"))
-            .ok_or("a tag in GitHub's answer has no name")?;
-        match parse_tag(name) {
+    for name in parse_ls_refs(answer)? {
+        let Some(tag) = name.strip_prefix("refs/tags/") else {
+            continue;
+        };
+        if !tag.starts_with(TAG_PREFIX) {
+            continue;
+        }
+        match parse_tag(tag) {
             Ok(v) => best = best.max(Some(v)),
-            Err(_) => skipped.push(name.to_string()),
+            Err(_) => skipped.push(tag.to_string()),
         }
     }
     if best.is_none() && !skipped.is_empty() {
@@ -719,7 +812,7 @@ pub fn run(o: &Options, host: &dyn Host, mode: Mode) -> Done {
         sweep_stale_scratch(&o.tmp_root, o.now);
     }
 
-    let refs = net!(host.get(&o.source.refs_url()));
+    let refs = net!(host.git_upload_pack(&o.source.upload_pack_url(), &ls_refs_request()));
     let latest = match newest_tag(&refs).map_err(Failure::Refused)? {
         Some(v) => v,
         None => return Ok(Outcome::NoRelease),
@@ -886,9 +979,7 @@ pub fn describe(r: &Done) -> String {
              since {}, goes ahead anyway after 24 h)",
             utc_stamp(*since)
         ),
-        Ok(Outcome::TryLater(why)) => format!(
-            "skipped: GitHub is limiting requests from this Mac ({why}); will try again later"
-        ),
+        Ok(Outcome::TryLater(why)) => format!("skipped: {why}; will try again later"),
         Err(Failure::Refused(m)) => format!("refused: {m}"),
         Err(Failure::Failed(m)) => format!("failed: {m}"),
     }
@@ -1066,14 +1157,17 @@ fn said(resp: ureq::Response) -> String {
 
 fn http_error(url: &str, e: ureq::Error) -> NetError {
     match e {
-        // GitHub's answer for a caller over its unauthenticated limit.
-        ureq::Error::Status(code @ (403 | 429), resp) => {
-            NetError::RateLimited(format!("HTTP {code} for {url}: {}", said(resp)))
-        }
+        // GitHub's answer for a caller over a limit.
+        ureq::Error::Status(code @ (403 | 429), resp) => NetError::RateLimited(format!(
+            "GitHub is limiting requests from this Mac (HTTP {code} for {url}: {})",
+            said(resp)
+        )),
         ureq::Error::Status(code, resp) => {
             NetError::Failed(format!("GitHub answered {code} for {url} ({})", said(resp)))
         }
-        ureq::Error::Transport(t) => NetError::Failed(format!("cannot reach {url}: {t}")),
+        ureq::Error::Transport(t) => {
+            NetError::Unreachable(format!("cannot reach GitHub ({url}: {t})"))
+        }
     }
 }
 
@@ -1084,13 +1178,26 @@ impl Host for SystemHost {
         self.platform.clone()
     }
 
-    fn get(&self, url: &str) -> std::result::Result<String, NetError> {
-        let resp = self.request(url).map_err(|e| http_error(url, e))?;
-        let mut body = String::new();
+    fn git_upload_pack(&self, url: &str, request: &[u8]) -> std::result::Result<Vec<u8>, NetError> {
+        let resp = self
+            .agent
+            .post(url)
+            .set("Content-Type", "application/x-git-upload-pack-request")
+            .set("Accept", "application/x-git-upload-pack-result")
+            // Without it GitHub speaks protocol v0, which has no ls-refs.
+            .set("Git-Protocol", "version=2")
+            .send_bytes(request)
+            .map_err(|e| http_error(url, e))?;
+        let mut body = Vec::new();
         resp.into_reader()
-            .take(MAX_API_BYTES)
-            .read_to_string(&mut body)
+            .take(MAX_REFS_BYTES + 1)
+            .read_to_end(&mut body)
             .map_err(|e| format!("read {url}: {e}"))?;
+        if body.len() as u64 > MAX_REFS_BYTES {
+            return Err(NetError::Failed(format!(
+                "{url} answered more than the {MAX_REFS_BYTES} bytes allowed"
+            )));
+        }
         Ok(body)
     }
 
