@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.53.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.52.0...vitruvian-speaker-v1.53.0) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-speaker:** listen to each AI voice part before it plays ([#6319](https://github.com/VitruvianSoftware/vitruvian-core/issues/6319)) ([b1ef732](https://github.com/VitruvianSoftware/vitruvian-core/commit/b1ef7322e3bb8917b47afa989a9803df90d0bff0))
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say tables, PR numbers and figures so the AI voice reads them right ([#6320](https://github.com/VitruvianSoftware/vitruvian-core/issues/6320)) ([e438008](https://github.com/VitruvianSoftware/vitruvian-core/commit/e43800814c0635d615c30e93c9874c4f97bba0ce))
+
 ## [1.52.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.3...vitruvian-speaker-v1.52.0) (2026-12-10)
 
 
