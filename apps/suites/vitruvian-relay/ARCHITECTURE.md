@@ -80,6 +80,36 @@ We don't patch desktop-commander and we don't use its own "remote" mode. vrelay
 starts it as a local program and talks to it over its standard input and
 output, so it never opens a network port.
 
+## When to use it, and what it is for
+
+**A relay is for AI apps that can't reach your Mac on their own.** Claude
+Desktop, Claude Code and other desktop apps can start a local tool server such
+as desktop-commander themselves. Claude on the web, the Claude phone app and
+Gemini can't start anything on your computer; they can only call a web address.
+The relay gives them one. (Claude and Gemini are the AI apps it supports today.)
+
+| You are... | Use |
+|---|---|
+| At your Mac, in a desktop app that runs local tool servers | desktop-commander directly, no relay needed |
+| On your phone or in a browser, away from your Mac | Vitruvian Desktop Relay |
+| In Claude or Gemini on the web, with no local tool support | Vitruvian Desktop Relay |
+
+**What it is for: any tool on your Mac, from any AI app.** Desktop Commander
+also offers a hosted way to reach your computer. Vitruvian Desktop Relay is not
+meant as a copy of that service. Its aim is to be a bridge to whatever tool
+servers you run on your Mac, with desktop-commander as the first. Today:
+
+- **Your Mac makes the safety decisions.** Your rules, hidden tools and the
+  Allow dialog run in vrelay, and nothing from the relay can loosen them.
+- **The relay keeps no call content**, only tool names, sizes, times and
+  outcomes.
+- **Calls arrive straight away** over the connection your Mac keeps open, with
+  no queue in between.
+- **Your coding agents can check on and pause it** through vrelay's plugins.
+
+Planned: Cua Driver for using Mac apps in the background, and other local tool
+servers you choose ([Where it is heading](#where-it-is-heading)).
+
 ## One request, start to finish
 
 ```mermaid
