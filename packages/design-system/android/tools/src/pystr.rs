@@ -72,11 +72,15 @@ fn lower_one(cp: u32, out: &mut PyStr) {
     }
 }
 
+/// Python 3.12's title case where it differs from its upper case, else
+/// [`upper`]'s.
 fn title_one(cp: u32, out: &mut PyStr) {
-    let t = unicode_tables::TITLE;
-    match t.binary_search_by_key(&cp, |&(k, _)| k) {
-        Ok(i) => out.extend_from_slice(t[i].1),
-        Err(_) => out.extend(upper(&[cp])),
+    use vitruvian_pycompat::pystr::{title_full, upper_full};
+    match char::from_u32(cp) {
+        Some(c) if title_full(c) != upper_full(c) => {
+            out.extend(title_full(c).to_string().chars().map(|t| t as u32))
+        }
+        _ => out.extend(upper(&[cp])),
     }
 }
 

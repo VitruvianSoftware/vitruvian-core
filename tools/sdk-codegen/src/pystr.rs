@@ -28,17 +28,10 @@ pub use vitruvian_pycompat::pystr::{
     is_decimal, is_digit, is_line_break, is_printable, is_space, is_word, repr_float, repr_str,
     rstrip, splitlines, strip,
 };
+use vitruvian_pycompat::pystr::{lower_full, title_full, upper_full};
 
 fn in_ranges(table: &[(u32, u32)], c: char) -> bool {
     vitruvian_pycompat::pystr::in_ranges(table, c as u32)
-}
-
-fn mapped(table: &'static [(u32, &'static str)], c: char) -> Option<&'static str> {
-    let cp = c as u32;
-    table
-        .binary_search_by_key(&cp, |&(k, _)| k)
-        .ok()
-        .map(|i| table[i].1)
 }
 
 /// `str.isalpha()` of one character.
@@ -67,18 +60,12 @@ pub fn is_identifier(s: &str) -> bool {
 
 /// `c.upper()` for one character.
 pub fn upper_char(c: char) -> String {
-    match mapped(t::UPPER_MAP, c) {
-        Some(m) => m.to_string(),
-        None => c.to_string(),
-    }
+    upper_full(c).to_string()
 }
 
 /// `c.lower()` for one character, which no final sigma touches.
 pub fn lower_char(c: char) -> String {
-    match mapped(t::LOWER_MAP, c) {
-        Some(m) => m.to_string(),
-        None => c.to_string(),
-    }
+    lower_full(c).to_string()
 }
 
 /// `s.upper()`.
@@ -129,10 +116,7 @@ pub fn capitalize(s: &str) -> String {
     let mut out = String::new();
     for (i, &c) in chars.iter().enumerate() {
         if i == 0 {
-            match mapped(t::TITLE_MAP, c) {
-                Some(m) => out.push_str(m),
-                None => out.push(c),
-            }
+            title_full(c).push_to(&mut out);
         } else {
             out.push_str(&lower_at(&chars, i, c));
         }

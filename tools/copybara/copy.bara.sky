@@ -718,6 +718,8 @@ COMPONENTS = [
         "extra_exports": {"packages/pycompat/vitruvian-pycompat": "vendor/vitruvian-pycompat"},
         "origin_only_exclude": [
             "packages/pycompat/vitruvian-pycompat/README.md",
+            "packages/pycompat/vitruvian-pycompat/gen_unicode_tables.py",
+            "packages/pycompat/vitruvian-pycompat/gen_unicode_tables_test.py",
             "packages/pycompat/vitruvian-pycompat/rustc-build.sh",
             "packages/pycompat/vitruvian-pycompat/rustc_build_test.sh",
             "packages/pycompat/vitruvian-pycompat/testdata/gen_json_golden.py",

@@ -50,7 +50,6 @@ rust_library(
     srcs = glob(
         ["src/**/*.rs"],
         exclude = [
-            "src/gen_unicode_tables.rs",
             "src/main.rs",
             "src/parity_test.rs",
             "src/tokens_are_current.rs",
@@ -60,20 +59,6 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
-)
-
-rust_binary(
-    name = "gen-unicode-tables",
-    srcs = ["src/gen_unicode_tables.rs"],
-    edition = "2021",
-    visibility = ["//visibility:public"],
-    deps = [":gen_tokens_lib"],
-)
-
-alias(
-    name = "gen_unicode_tables",
-    actual = ":gen-unicode-tables",
-    visibility = ["//visibility:public"],
 )
 
 # The #[cfg(test)] unit tests in src/.
