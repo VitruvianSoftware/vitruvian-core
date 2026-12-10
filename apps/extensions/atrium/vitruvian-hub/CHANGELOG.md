@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.14](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.13...vitruvian-hub-v0.1.14) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-hub:** add vitruvian_cluster health widget ([#6273](https://github.com/VitruvianSoftware/vitruvian-core/issues/6273)) ([b6d428f](https://github.com/VitruvianSoftware/vitruvian-core/commit/b6d428f9e3711c8d71155d588d1b60879816f8ea))
+* **vitruvian-hub:** add vitruvian_pagerduty incidents widget ([#6274](https://github.com/VitruvianSoftware/vitruvian-core/issues/6274)) ([432ccdf](https://github.com/VitruvianSoftware/vitruvian-core/commit/432ccdfafa46055f6824c16514839185c5ce0b87))
+
 ## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.12...vitruvian-hub-v0.1.13) (2026-12-10)
 
 
