@@ -34,6 +34,8 @@ pub fn create_token_verifier(config: TokenVerifierConfig) -> Result<StandardToke
 
 Who gets in is either a list of subjects (`verifier`, `allowed_subjects`: the Slack MCP) or a Zitadel project role (`verifier_requiring_role(cfg, role)`: the relay). With a role, the token's `urn:zitadel:iam:org:project:{project_id}:roles` claim must hold it, and a token without it is refused with `AuthError::RoleMissing` (403, logged as `role_missing`). `allowed_subjects` may stay empty there (anyone with the role gets in) and, if not empty, applies as well; `verifier` still refuses an empty list.
 
+`verifier_for_any_subject(cfg)` accepts every signed-in person, with no list and no role. It exists for sign-up flows, such as the relay's waitlist, that are pinned to their own OIDC client: the token must still pass the issuer, audience, client-id, signature and time checks, and `allowed_client_ids` must still name at least one real client. It refuses a non-empty `allowed_subjects` (use `verifier` for a list) so a list is never silently ignored. Never use it for anything that acts on a person's behalf.
+
 ## Depend on it
 
 - `//packages/mcp-auth:vitruvian_mcp_auth` (for consumers on the root `@crates` hub, such as the relay)

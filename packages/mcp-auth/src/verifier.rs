@@ -499,6 +499,18 @@ pub fn verifier_requiring_role(cfg: VerifierConfig, role: String) -> Result<Veri
     Verifier::build_with_role(cfg, Some(role), None, None)
 }
 
+/// Build a verifier that accepts every person Zitadel will issue a token to,
+/// for sign-up flows (a waitlist) where the point is to let anyone in, but
+/// only through one OIDC client of ours. The token must still pass issuer,
+/// audience (`cfg.project_id`), client-id pin, signature and time checks; only
+/// the check of `sub` against a list is skipped (a `sub` must still be
+/// present). Refuses a non-empty `cfg.allowed_subjects`: a list means
+/// [`verifier`], and silently ignoring it would widen the door. Refuses an
+/// empty client list or one holding `""`, as [`verifier`] does.
+pub fn verifier_for_any_subject(cfg: VerifierConfig) -> Result<Verifier, String> {
+    Verifier::build_any_subject(cfg, None, None)
+}
+
 struct CachedJwks {
     set: Value,
     fetched_at: Instant,
@@ -509,6 +521,9 @@ pub struct Verifier {
     project_id: String,
     allowed_subjects: HashSet<String>,
     required_role: Option<String>,
+    /// Set only by [`verifier_for_any_subject`]: skips the subject-list
+    /// check, and the refusal of an empty list.
+    any_subject: bool,
     allowed_client_ids: HashSet<String>,
     jwks_uri: String,
     key_source: Option<KeySourceFn>,
@@ -534,9 +549,32 @@ impl Verifier {
         Verifier::build_with_role(cfg, None, key_source, jwks_timeout_ms)
     }
 
+    fn build_any_subject(
+        cfg: VerifierConfig,
+        key_source: Option<KeySourceFn>,
+        jwks_timeout_ms: Option<u64>,
+    ) -> Result<Verifier, String> {
+        if !cfg.allowed_subjects.is_empty() {
+            return Err("verifier_for_any_subject was given a list of allowed \
+subjects. Use verifier() for a list; this constructor accepts every subject."
+                .to_string());
+        }
+        Verifier::build_inner(cfg, None, true, key_source, jwks_timeout_ms)
+    }
+
     fn build_with_role(
         cfg: VerifierConfig,
         required_role: Option<String>,
+        key_source: Option<KeySourceFn>,
+        jwks_timeout_ms: Option<u64>,
+    ) -> Result<Verifier, String> {
+        Verifier::build_inner(cfg, required_role, false, key_source, jwks_timeout_ms)
+    }
+
+    fn build_inner(
+        cfg: VerifierConfig,
+        required_role: Option<String>,
+        any_subject: bool,
         key_source: Option<KeySourceFn>,
         jwks_timeout_ms: Option<u64>,
     ) -> Result<Verifier, String> {
@@ -555,7 +593,7 @@ or leave it unset and list the allowed subjects."
             }
             other => other,
         };
-        if allowed_subjects.is_empty() && required_role.is_none() {
+        if allowed_subjects.is_empty() && required_role.is_none() && !any_subject {
             return Err("verifier requires at least one allowed subject. An empty \
 list would authenticate every caller Zitadel is willing to issue a \
 token to, which is not the same set as the people this endpoint serves."
@@ -588,6 +626,7 @@ which defeats the pin this check exists to enforce."
             project_id: cfg.project_id,
             allowed_subjects,
             required_role,
+            any_subject,
             allowed_client_ids,
             jwks_uri,
             key_source,
@@ -641,7 +680,8 @@ which defeats the pin this check exists to enforce."
 
         // With a role to hold, a list of subjects is optional: empty means
         // anyone with the role.
-        if !(self.allowed_subjects.is_empty() && self.required_role.is_some())
+        if !self.any_subject
+            && !(self.allowed_subjects.is_empty() && self.required_role.is_some())
             && !self.allowed_subjects.contains(&subject)
         {
             return Err(AuthError::SubjectNotAllowed { subject });
@@ -1951,6 +1991,92 @@ mod tests {
         // A role-less token passes where no role is required (Slack MCP).
         let (a, slack_like) = verifier_a();
         assert!(slack_like.verify(&mint(&a, header("a"), &claims())).is_ok());
+    }
+
+    /// The sign-up kind of verifier, with the test key source injected.
+    fn any_subject_verifier(set: Value) -> Verifier {
+        Verifier::build_any_subject(
+            any_subject_config(),
+            Some(Arc::new(move || Ok(set.clone()))),
+            None,
+        )
+        .unwrap()
+    }
+
+    fn any_subject_config() -> VerifierConfig {
+        VerifierConfig {
+            allowed_subjects: Vec::new(),
+            ..config(None)
+        }
+    }
+
+    #[test]
+    fn any_subject_verifier_accepts_any_sub() {
+        let a = key_pair(TEST_KEY_A);
+        let verifier = any_subject_verifier(key_set(vec![jwk(&a, "a")]));
+        for sub in ["user-42", "someone-else"] {
+            let c = with(claims(), "sub", json!(sub));
+            let caller = verifier
+                .verify(&mint(&a, header("a"), &c))
+                .unwrap_or_else(|e| panic!("{sub}: {e:?}"));
+            assert_eq!(caller.subject, sub);
+        }
+    }
+
+    #[test]
+    fn any_subject_verifier_still_pins_the_client() {
+        let a = key_pair(TEST_KEY_A);
+        let verifier = any_subject_verifier(key_set(vec![jwk(&a, "a")]));
+        let c = with(claims(), "client_id", json!("some-other-client"));
+        assert!(matches!(
+            verifier.verify(&mint(&a, header("a"), &c)),
+            Err(AuthError::ClientNotAllowed { .. })
+        ));
+        // Audience and subject presence are still checked too.
+        let c = with(claims(), "aud", json!(["not-our-project"]));
+        assert!(matches!(
+            verifier.verify(&mint(&a, header("a"), &c)),
+            Err(AuthError::AudienceMismatch { .. })
+        ));
+        let c = without(claims(), "sub");
+        assert!(matches!(
+            verifier.verify(&mint(&a, header("a"), &c)),
+            Err(AuthError::InvalidToken { .. })
+        ));
+    }
+
+    #[test]
+    fn any_subject_verifier_refuses_a_subject_list() {
+        let err = verifier_for_any_subject(config(None))
+            .err()
+            .expect("refused");
+        assert!(err.contains("verifier()"), "{err}");
+    }
+
+    #[test]
+    fn any_subject_verifier_refuses_empty_client_ids() {
+        let mut none = any_subject_config();
+        none.allowed_client_ids.clear();
+        assert!(verifier_for_any_subject(none).is_err());
+        let mut blank = any_subject_config();
+        blank.allowed_client_ids = vec![CLIENT_ID.to_string(), String::new()];
+        assert!(verifier_for_any_subject(blank).is_err());
+        assert!(verifier_for_any_subject(any_subject_config()).is_ok());
+    }
+
+    #[test]
+    fn plain_verifier_still_refuses_an_empty_list() {
+        let err = verifier(any_subject_config()).err().expect("refused");
+        assert!(err.contains("at least one allowed subject"), "{err}");
+        // And a plain verifier still enforces its list.
+        let (a, plain) = verifier_a();
+        let c = with(claims(), "sub", json!("someone-else"));
+        assert_eq!(
+            plain.verify(&mint(&a, header("a"), &c)).unwrap_err(),
+            AuthError::SubjectNotAllowed {
+                subject: "someone-else".to_string()
+            }
+        );
     }
 
     #[test]
