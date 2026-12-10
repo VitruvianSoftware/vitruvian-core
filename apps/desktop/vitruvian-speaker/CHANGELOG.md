@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.54.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.53.1...vitruvian-speaker-v1.54.0) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-speaker:** one Style picker that includes the model ([#6363](https://github.com/VitruvianSoftware/vitruvian-core/issues/6363)) ([b626aca](https://github.com/VitruvianSoftware/vitruvian-core/commit/b626aca7cd911cec87504e6fb9d573c684901ed9))
+
 ## [1.53.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.53.0...vitruvian-speaker-v1.53.1) (2026-12-10)
 
 
