@@ -90,7 +90,7 @@ categories:
 
       - id: vitruvian-speaker
         name: Vitruvian Speaker
-        version: "1.51.2"
+        version: "1.53.0"
         summary: >-
           A macOS menu bar app that announces agent summaries, chat notifications, and spoken
           briefings aloud on Google Home, Nest speakers, or local system speech synthesis with quiet hours.
@@ -98,20 +98,20 @@ categories:
         brew_cask: vitruviansoftware/tap/vitruvian-speaker
         downloads:
           - label: Universal DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.2/VitruvianSpeaker-1.51.2-universal.dmg
-            size: 8.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.53.0/VitruvianSpeaker-1.53.0-universal.dmg
+            size: 8.6 MB
             arch: Universal
           - label: Apple Silicon DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.2/VitruvianSpeaker-1.51.2-arm64.dmg
-            size: 5.0 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.53.0/VitruvianSpeaker-1.53.0-arm64.dmg
+            size: 5.2 MB
             arch: arm64
           - label: Intel x86_64 DMG
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.2/VitruvianSpeaker-1.51.2-x86_64.dmg
-            size: 5.3 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.53.0/VitruvianSpeaker-1.53.0-x86_64.dmg
+            size: 5.4 MB
             arch: x86_64
           - label: Universal ZIP
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.2/VitruvianSpeaker-1.51.2-universal.zip
-            size: 8.2 MB
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.53.0/VitruvianSpeaker-1.53.0-universal.zip
+            size: 8.6 MB
             arch: Universal
         releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases?q=vitruvian-speaker
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker
@@ -152,16 +152,16 @@ categories:
     items:
       - id: vitruvian-remote
         name: Vitruvian Remote
-        version: "0.1.79"
+        version: "0.1.80"
         summary: >-
           Android companion app for Vitruvian. Answer agent permission prompts, monitor
           coding sessions, and review status updates directly from your phone.
         platforms: ["Android (arm64-v8a, x86_64)"]
         downloads:
           - label: Android APK
-            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.79/VitruvianRemote-0.1.79.apk
+            url: https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.80/VitruvianRemote-0.1.80.apk
             size: 16.3 MB
-        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-remote-v0.1.79
+        releases_url: https://github.com/VitruvianSoftware/vitruvian-core/releases/tag/vitruvian-remote-v0.1.80
         source_url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote
         extensions_url: /ai/#eco-vitruvian-remote
         extensions_label: Companion Extensions
