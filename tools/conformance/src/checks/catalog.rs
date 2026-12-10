@@ -418,3 +418,289 @@ pub fn advisory_catalog(ctx: &Context) {
         ctx.inc_warn();
     }
 }
+
+// ---------------------------------------------------------------------------
+// CHECK: TypeScript 6+ moduleResolution=node requires ignoreDeprecations=6.0
+// ---------------------------------------------------------------------------
+
+/// Parse `typescript:` version declarations from the `catalog:` (default) and
+/// `catalogs:` (named) blocks of `pnpm-workspace.yaml`.
+fn parse_workspace_typescript_catalog(
+    workspace_yaml: &str,
+) -> (Option<String>, HashMap<String, String>) {
+    let content = match fs::read_to_string(workspace_yaml) {
+        Ok(c) => c,
+        Err(_) => return (None, HashMap::new()),
+    };
+
+    enum Block {
+        Other,
+        DefaultCatalog,
+        NamedCatalogs,
+    }
+
+    let mut block = Block::Other;
+    let mut current_group: Option<String> = None;
+    let mut default_ts: Option<String> = None;
+    let mut named_ts: HashMap<String, String> = HashMap::new();
+
+    for line in content.lines() {
+        let stripped = line.trim_start();
+        if stripped.is_empty() || stripped.starts_with('#') {
+            continue;
+        }
+        let indent = line.len() - stripped.len();
+        if indent == 0 {
+            current_group = None;
+            let trimmed = line.trim();
+            block = if trimmed == "catalog:" {
+                Block::DefaultCatalog
+            } else if trimmed == "catalogs:" {
+                Block::NamedCatalogs
+            } else {
+                Block::Other
+            };
+            continue;
+        }
+
+        let Some(colon_pos) = stripped.find(':') else {
+            continue;
+        };
+        let raw_key = stripped[..colon_pos]
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'');
+        let after_colon = stripped[colon_pos + 1..].trim();
+        let val_part = after_colon.split('#').next().unwrap_or("").trim();
+
+        match block {
+            Block::DefaultCatalog => {
+                if raw_key == "typescript" && !val_part.is_empty() {
+                    let clean = val_part.trim_matches('"').trim_matches('\'');
+                    default_ts = Some(clean.to_string());
+                }
+            }
+            Block::NamedCatalogs => {
+                if val_part.is_empty() {
+                    current_group = Some(raw_key.to_string());
+                } else if raw_key == "typescript" {
+                    if let Some(ref grp) = current_group {
+                        let clean = val_part.trim_matches('"').trim_matches('\'');
+                        named_ts.insert(grp.clone(), clean.to_string());
+                    }
+                }
+            }
+            Block::Other => {}
+        }
+    }
+
+    (default_ts, named_ts)
+}
+
+/// Extract the leading major version number from a TypeScript semver spec.
+fn parse_ts_major(raw: &str) -> Option<u32> {
+    let trimmed = raw
+        .trim()
+        .trim_start_matches(['^', '~', '>', '<', '=', 'v', ' ']);
+    let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+/// Walk upward from `start_dir` to `root_dir` looking for the nearest
+/// `package.json` declaring `"typescript"` and resolve `catalog:` references.
+fn find_typescript_spec(
+    start_dir: &std::path::Path,
+    root_dir: &std::path::Path,
+    default_ts: Option<&str>,
+    named_ts: &HashMap<String, String>,
+) -> Option<String> {
+    let mut dir = Some(start_dir);
+    while let Some(d) = dir {
+        let pkg = d.join("package.json");
+        if pkg.is_file() {
+            if let Ok(text) = fs::read_to_string(&pkg) {
+                for (k, v) in extract_string_pairs(&text) {
+                    if k == "typescript" {
+                        if v == "catalog:" {
+                            return default_ts.map(str::to_string);
+                        }
+                        if let Some(group) = v.strip_prefix("catalog:") {
+                            return named_ts.get(group).cloned();
+                        }
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        if d == root_dir {
+            break;
+        }
+        dir = d.parent();
+    }
+    None
+}
+
+/// TypeScript 6.0+ turns `moduleResolution=node` (`node10`) into compile error
+/// `TS5107` unless `"ignoreDeprecations": "6.0"` is set (or resolution is
+/// migrated). Fail early when any `tsconfig*.json` pairs `moduleResolution` of
+/// `node`/`node10` with a workspace resolving to TypeScript >= 6 without
+/// `"ignoreDeprecations": "6.0"`.
+pub fn check_ts6_module_resolution(ctx: &Context) {
+    let (default_ts, named_ts) = parse_workspace_typescript_catalog(&ctx.workspace_yaml);
+    let root_path = std::path::Path::new(&ctx.root);
+    let json_files = ctx.files.discover(&ctx.root, "*.json");
+
+    for path in &json_files {
+        let p = std::path::Path::new(path);
+        let filename = match p.file_name().and_then(|n| n.to_str()) {
+            Some(n) => n,
+            None => continue,
+        };
+        if !filename.starts_with("tsconfig") || !filename.ends_with(".json") {
+            continue;
+        }
+        let text = match fs::read_to_string(p) {
+            Ok(t) => t,
+            Err(_) => continue,
+        };
+        let pairs = extract_string_pairs(&text);
+        let module_res = pairs
+            .iter()
+            .find(|(k, _)| k == "moduleResolution")
+            .map(|(_, v)| v.to_ascii_lowercase());
+        if !matches!(module_res.as_deref(), Some("node") | Some("node10")) {
+            continue;
+        }
+        let ignore_dep = pairs
+            .iter()
+            .find(|(k, _)| k == "ignoreDeprecations")
+            .map(|(_, v)| v.as_str());
+        if ignore_dep == Some("6.0") {
+            let rel = ctx.rel(path);
+            ctx.emit_ok(
+                "CATALOG",
+                &rel,
+                "ignoreDeprecations=6.0",
+                "ignoreDeprecations=6.0",
+                "ts6-moduleResolution",
+            );
+            continue;
+        }
+        let start_dir = p.parent().unwrap_or(root_path);
+        let Some(ts_spec) =
+            find_typescript_spec(start_dir, root_path, default_ts.as_deref(), &named_ts)
+        else {
+            continue;
+        };
+        if let Some(major) = parse_ts_major(&ts_spec) {
+            if major >= 6 {
+                let rel = ctx.rel(path);
+                ctx.emit_fail(
+                    "CATALOG",
+                    &rel,
+                    "moduleResolution=node (TS 6+)",
+                    "ignoreDeprecations=6.0 or nodenext/bundler",
+                    &format!("TypeScript {ts_spec} rejects moduleResolution=node/node10 (TS5107)"),
+                    &format!(
+                        "set \"ignoreDeprecations\": \"6.0\" or migrate moduleResolution in {rel}"
+                    ),
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo(files: &[(&str, &str)]) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "conformance-catalog-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        for (rel, body) in files {
+            let p = dir.join(rel);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, body).unwrap();
+        }
+        dir
+    }
+
+    fn run_ts6_check(files: &[(&str, &str)]) -> (u32, String) {
+        let dir = repo(files);
+        let ctx = Context::for_root(dir.to_str().unwrap());
+        check_ts6_module_resolution(&ctx);
+        let out = (ctx.fail_count.get(), ctx.rows.get("CATALOG"));
+        let _ = fs::remove_dir_all(&dir);
+        out
+    }
+
+    const WS_YAML: &str =
+        "catalog:\n  typescript: 6.0.3\ncatalogs:\n  backstage:\n    typescript: ~5.8.0\n";
+
+    #[test]
+    fn ts6_rejects_node_module_resolution_without_ignore_deprecations_6() {
+        let (fail, rows) = run_ts6_check(&[
+            ("pnpm-workspace.yaml", WS_YAML),
+            (
+                "packages/lib/package.json",
+                "{\n  \"name\": \"@test/lib\",\n  \"devDependencies\": {\n    \"typescript\": \"catalog:\"\n  }\n}\n",
+            ),
+            (
+                "packages/lib/tsconfig.json",
+                "{\n  \"compilerOptions\": {\n    \"moduleResolution\": \"node\",\n    \"ignoreDeprecations\": \"5.0\"\n  }\n}\n",
+            ),
+        ]);
+        assert_eq!(fail, 1, "{rows}");
+        assert!(rows.contains("packages/lib/tsconfig.json"), "{rows}");
+    }
+
+    #[test]
+    fn ts6_accepts_node_module_resolution_with_ignore_deprecations_6() {
+        let (fail, rows) = run_ts6_check(&[
+            ("pnpm-workspace.yaml", WS_YAML),
+            (
+                "packages/lib/package.json",
+                "{\n  \"name\": \"@test/lib\",\n  \"devDependencies\": {\n    \"typescript\": \"catalog:\"\n  }\n}\n",
+            ),
+            (
+                "packages/lib/tsconfig.json",
+                "{\n  \"compilerOptions\": {\n    \"moduleResolution\": \"node\",\n    \"ignoreDeprecations\": \"6.0\"\n  }\n}\n",
+            ),
+        ]);
+        assert_eq!(fail, 0, "{rows}");
+    }
+
+    #[test]
+    fn ts5_allows_node_module_resolution_without_ignore_deprecations_6() {
+        let (fail, rows) = run_ts6_check(&[
+            ("pnpm-workspace.yaml", WS_YAML),
+            (
+                "apps/backstage/package.json",
+                "{\n  \"name\": \"@test/backstage\",\n  \"devDependencies\": {\n    \"typescript\": \"catalog:backstage\"\n  }\n}\n",
+            ),
+            (
+                "apps/backstage/tsconfig.json",
+                "{\n  \"compilerOptions\": {\n    \"moduleResolution\": \"node\"\n  }\n}\n",
+            ),
+            (
+                "examples/legacy/package.json",
+                "{\n  \"name\": \"@test/legacy\",\n  \"devDependencies\": {\n    \"typescript\": \"^5.0.0\"\n  }\n}\n",
+            ),
+            (
+                "examples/legacy/tsconfig.json",
+                "{\n  \"compilerOptions\": {\n    \"moduleResolution\": \"node\"\n  }\n}\n",
+            ),
+        ]);
+        assert_eq!(fail, 0, "{rows}");
+    }
+}
