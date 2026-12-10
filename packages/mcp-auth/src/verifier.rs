@@ -511,6 +511,17 @@ pub fn verifier_for_any_subject(cfg: VerifierConfig) -> Result<Verifier, String>
     Verifier::build_any_subject(cfg, None, None)
 }
 
+/// How a verifier decides who gets in on `sub`. Named, so a call site reads
+/// plainly where a bare `bool` beside an `Option<String>` would not.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Door {
+    /// The subject must be on the list, unless a required role stands in for
+    /// an empty list.
+    Subjects,
+    /// Every subject is let in (the client pin and the rest still apply).
+    AnySubject,
+}
+
 struct CachedJwks {
     set: Value,
     fetched_at: Instant,
@@ -521,9 +532,9 @@ pub struct Verifier {
     project_id: String,
     allowed_subjects: HashSet<String>,
     required_role: Option<String>,
-    /// Set only by [`verifier_for_any_subject`]: skips the subject-list
-    /// check, and the refusal of an empty list.
-    any_subject: bool,
+    /// [`Door::AnySubject`] only from [`verifier_for_any_subject`]: skips the
+    /// subject-list check, and the refusal of an empty list.
+    door: Door,
     allowed_client_ids: HashSet<String>,
     jwks_uri: String,
     key_source: Option<KeySourceFn>,
@@ -559,7 +570,7 @@ impl Verifier {
 subjects. Use verifier() for a list; this constructor accepts every subject."
                 .to_string());
         }
-        Verifier::build_inner(cfg, None, true, key_source, jwks_timeout_ms)
+        Verifier::build_inner(cfg, None, Door::AnySubject, key_source, jwks_timeout_ms)
     }
 
     fn build_with_role(
@@ -568,13 +579,19 @@ subjects. Use verifier() for a list; this constructor accepts every subject."
         key_source: Option<KeySourceFn>,
         jwks_timeout_ms: Option<u64>,
     ) -> Result<Verifier, String> {
-        Verifier::build_inner(cfg, required_role, false, key_source, jwks_timeout_ms)
+        Verifier::build_inner(
+            cfg,
+            required_role,
+            Door::Subjects,
+            key_source,
+            jwks_timeout_ms,
+        )
     }
 
     fn build_inner(
         cfg: VerifierConfig,
         required_role: Option<String>,
-        any_subject: bool,
+        door: Door,
         key_source: Option<KeySourceFn>,
         jwks_timeout_ms: Option<u64>,
     ) -> Result<Verifier, String> {
@@ -593,7 +610,7 @@ or leave it unset and list the allowed subjects."
             }
             other => other,
         };
-        if allowed_subjects.is_empty() && required_role.is_none() && !any_subject {
+        if allowed_subjects.is_empty() && required_role.is_none() && door == Door::Subjects {
             return Err("verifier requires at least one allowed subject. An empty \
 list would authenticate every caller Zitadel is willing to issue a \
 token to, which is not the same set as the people this endpoint serves."
@@ -626,7 +643,7 @@ which defeats the pin this check exists to enforce."
             project_id: cfg.project_id,
             allowed_subjects,
             required_role,
-            any_subject,
+            door,
             allowed_client_ids,
             jwks_uri,
             key_source,
@@ -680,7 +697,7 @@ which defeats the pin this check exists to enforce."
 
         // With a role to hold, a list of subjects is optional: empty means
         // anyone with the role.
-        if !self.any_subject
+        if self.door == Door::Subjects
             && !(self.allowed_subjects.is_empty() && self.required_role.is_some())
             && !self.allowed_subjects.contains(&subject)
         {
@@ -2050,6 +2067,11 @@ mod tests {
         let err = verifier_for_any_subject(config(None))
             .err()
             .expect("refused");
+        assert!(err.contains("verifier()"), "{err}");
+        // A list holding only an empty string is still a list.
+        let mut blank_list = any_subject_config();
+        blank_list.allowed_subjects = vec![String::new()];
+        let err = verifier_for_any_subject(blank_list).err().expect("refused");
         assert!(err.contains("verifier()"), "{err}");
     }
 
