@@ -12,9 +12,10 @@ from .. import deck, focus
 from ..api import Plugin, field, preset
 
 METRICS = [["cpu", "core.cpu"], ["ram", "core.memory"], ["gpu", "core.gpu"], ["vram", "core.video_memory"],
-           ["disk", "core.system_disk"], ["net", "core.network"], ["swap", "core.page_file"]]
+           ["disk", "core.system_disk"], ["net", "core.network"], ["swap", "core.page_file"],
+           ["cpu_temp", "core.cpu_temperature"], ["gpu_temp", "core.gpu_temperature"], ["gpu_fan", "core.gpu_fan"]]
 if sys.platform == "darwin":
-    METRICS = [metric for metric in METRICS if metric[0] != "vram"]
+    METRICS = [metric for metric in METRICS if metric[0] not in ("vram", "cpu_temp", "gpu_temp", "gpu_fan")]
 GB = 2 ** 30
 
 
@@ -100,34 +101,89 @@ class _Memory(ctypes.Structure):
     _fields_ = [("total", ctypes.c_ulonglong), ("free", ctypes.c_ulonglong), ("used", ctypes.c_ulonglong)]
 
 
+def nvml_paths():
+    if sys.platform != "win32":
+        return ["libnvidia-ml.so.1"]
+    # Recent drivers keep the library in their own folder of the driver store, not in System32.
+    root = os.environ.get("SystemRoot", r"C:\Windows") + r"\System32"
+    stores = glob.glob(root + r"\DriverStore\FileRepository\nv*\nvml.dll")
+    return [root + r"\nvml.dll", *sorted(stores, key=os.path.getmtime, reverse=True)]
+
+
+class Nvml:
+    def __init__(self):
+        self.lib, self.handles = None, []
+        for path in nvml_paths():
+            try:
+                lib = ctypes.CDLL(path)
+                if lib.nvmlInit_v2() != 0:
+                    continue
+            except (OSError, AttributeError):
+                continue
+            count = ctypes.c_uint()
+            lib.nvmlDeviceGetCount_v2(ctypes.byref(count))
+            for i in range(count.value):
+                handle = ctypes.c_void_p()
+                if lib.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(handle)) == 0:
+                    name = ctypes.create_string_buffer(96)
+                    lib.nvmlDeviceGetName(handle, name, 96)
+                    self.handles.append((handle, name.value.decode(errors="replace")))
+            self.lib = lib
+            break
+
+    def sensors(self, handle):
+        out, value = {}, ctypes.c_uint()
+        for key, read in (("gpu_temp", lambda: self.lib.nvmlDeviceGetTemperature(handle, 0, ctypes.byref(value))),
+                          ("gpu_fan", lambda: self.lib.nvmlDeviceGetFanSpeed(handle, ctypes.byref(value)))):
+            try:
+                if read() == 0:
+                    out[key] = int(value.value)
+            except AttributeError:
+                pass
+        return out
+
+
+def amd_sensors(device):
+    out = {}
+    for key, name, scale in (("gpu_temp", "temp1_input", 1000), ("gpu_fan", "pwm1", 2.55)):
+        for path in glob.glob(f"{device}/hwmon/hwmon*/{name}"):
+            try:
+                out[key] = round(int(open(path).read()) / scale)
+            except (OSError, ValueError):
+                pass
+    return out
+
+
+CPU_CHIPS = ("coretemp", "k10temp", "zenpower", "cpu_thermal")
+
+
+def board_sensors():
+    out = {}
+    temps = getattr(psutil, "sensors_temperatures", dict)()
+    chip = next((temps[c] for c in CPU_CHIPS if temps.get(c)), None)
+    if chip:
+        out["cpu_temp"] = round(max(t.current for t in chip))
+    fans = [f.current for chip in getattr(psutil, "sensors_fans", dict)().values() for f in chip if f.current]
+    if fans:
+        out["fan_rpm"] = max(fans)
+    return out
+
+
 class LinuxGpus:
     def __init__(self):
-        self.nvml = None
-        self.handles = []
-        try:
-            nvml = ctypes.CDLL("libnvidia-ml.so.1")
-            if nvml.nvmlInit_v2() == 0:
-                count = ctypes.c_uint()
-                nvml.nvmlDeviceGetCount_v2(ctypes.byref(count))
-                for i in range(count.value):
-                    handle = ctypes.c_void_p()
-                    if nvml.nvmlDeviceGetHandleByIndex_v2(i, ctypes.byref(handle)) == 0:
-                        name = ctypes.create_string_buffer(96)
-                        nvml.nvmlDeviceGetName(handle, name, 96)
-                        self.handles.append((handle, name.value.decode(errors="replace")))
-                self.nvml = nvml
-        except OSError:
-            pass
+        self.nvml = Nvml()
         self.amd = [os.path.dirname(p) for p in sorted(glob.glob("/sys/class/drm/card[0-9]*/device/gpu_busy_percent"))]
 
     def read(self):
         cards = []
-        for handle, name in self.handles:
+        lib = self.nvml.lib
+        for handle, name in self.nvml.handles:
             util, mem = _Util(), _Memory()
-            if self.nvml.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(util)) or self.nvml.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)):
+            if lib.nvmlDeviceGetUtilizationRates(handle, ctypes.byref(util)) or lib.nvmlDeviceGetMemoryInfo(handle, ctypes.byref(mem)):
                 continue
             cards.append((mem.total, {"name": name, "gpu": int(util.gpu), "vram_used": round(mem.used / GB, 1),
-                                      "vram_total": round(mem.total / GB, 1), "vram": round(mem.used / mem.total * 100) if mem.total else 0}))
+                                      "vram_total": round(mem.total / GB, 1), "vram": round(mem.used / mem.total * 100) if mem.total else 0,
+                                      **self.nvml.sensors(handle)}))
         for device in self.amd:
             try:
                 busy = int(open(f"{device}/gpu_busy_percent").read())
@@ -136,7 +192,7 @@ class LinuxGpus:
             except (OSError, ValueError):
                 continue
             card = {"name": "AMD GPU", "gpu": busy, "vram_used": round(used / GB, 1), "vram_total": round(total / GB, 1),
-                    "vram": round(used / total * 100) if total else 0}
+                    "vram": round(used / total * 100) if total else 0, **amd_sensors(device)}
             cards.append((total, card))
         return [card for _, card in sorted(cards, key=lambda c: -c[0])]
 
@@ -154,11 +210,15 @@ class System(Plugin):
         preset("core.video_memory", "monitor", "gauge", w=4, h=2, label="core.video_memory", path="system.vram", max=100, unit="%"),
         preset("core.cpu_graph", "sliders", "graph", w=4, h=2, label="core.cpu", path="system.cpu", max=100, unit="%"),
         preset("core.gpu_graph", "sliders", "graph", w=4, h=2, label="core.gpu", path="system.gpu", max=100, unit="%"),
+        preset("core.cpu_temperature", "thermometer", "gauge", w=4, h=2, label="core.cpu_temperature", path="system.cpu_temp", max=100, unit="°C"),
+        preset("core.gpu_temperature", "thermometer", "gauge", w=4, h=2, label="core.gpu_temperature", path="system.gpu_temp", max=100, unit="°C"),
         preset("core.uptime", "clock", "value", label="core.uptime", icon="clock", text="{system.uptime}"),
         preset("core.processes", "app", "value", label="core.processes", icon="app", text="{system.processes}"),
     ]
     if sys.platform == "darwin":
-        presets = [p for p in presets if p["widget"].get("path") != "system.vram"]
+        presets = [p for p in presets if p["widget"].get("path") not in ("system.vram", "system.gpu_temp")]
+    if not sys.platform.startswith("linux"):
+        presets = [p for p in presets if p["widget"].get("path") != "system.cpu_temp"]
     widgets = [dict(type="system.stats", label="core.pc_load", icon="cpu", w=4, h=2, fields=[
         field("metrics", "core.metrics_shown", kind="multi", choices=METRICS, default=["cpu", "ram", "disk"] if sys.platform == "darwin" else ["cpu", "ram", "vram"]),
     ])]
@@ -170,6 +230,7 @@ class System(Plugin):
     async def start(self):
         self.launches = focus.LaunchWatch()
         self.front = {}
+        self.focus_listeners = {}
         self.gpu = None
         self.cards = {}
         self.sizes = vram_sizes()
@@ -189,6 +250,7 @@ class System(Plugin):
         except Exception:
             self.gpu = None
         self.linux_gpu = LinuxGpus() if sys.platform.startswith("linux") else None
+        self.nvml = Nvml() if self.gpu else None
         self.mac_gpu = None
         if sys.platform == "darwin":
             from ..macos.hardware import MacGpus
@@ -199,7 +261,8 @@ class System(Plugin):
             if not loop.is_closed():
                 loop.call_soon_threadsafe(wake.set)
 
-        self.watcher = asyncio.create_task(focus.watch(woken))
+        self.focus_wake = wake
+        self.watcher = asyncio.create_task(focus.watch(woken, details=lambda: any(self.focus_listeners.values())))
         self.follower = asyncio.create_task(self._follow(wake))
 
     def _since(self, seconds):
@@ -238,6 +301,7 @@ class System(Plugin):
             "processes": len(psutil.pids()),
             "cores": psutil.cpu_count(),
             "uptime": self._since(now - psutil.boot_time()),
+            **board_sensors(),
         }
         if self.gpu:
             try:
@@ -263,6 +327,9 @@ class System(Plugin):
                         card.update(vram_total=round(total / GB, 1), vram=round(bytes_used / total * 100))
                     cards.append((total, card))
                 gpus = [card for _, card in sorted(cards, key=lambda c: -c[0])]
+                read = {name: self.nvml.sensors(handle) for handle, name in self.nvml.handles}
+                for card in gpus:
+                    card.update(read.get(card["name"], {}))
                 if gpus:
                     out["gpus"] = gpus
                     out.update({k: v for k, v in gpus[0].items() if k != "name"})
@@ -296,13 +363,40 @@ class System(Plugin):
         for task in (self.follower, self.watcher):
             task.cancel()
 
+    def subscribe_focus(self, listener, *, details=False):
+        self.focus_listeners[listener] = details
+        self.focus_wake.set()
+
+        def unsubscribe():
+            self.focus_listeners.pop(listener, None)
+            self.focus_wake.set()
+
+        return unsubscribe
+
     async def _follow(self, wake):
         while True:
             profiles = self.host.deck.get("profiles") or []
             modes = {deck.profile_trigger(p) for p in profiles if p.get("apps")}
             modes |= {"fullscreen" for p in profiles if p.get("anyFullscreen")}
+            profiles_need = bool(self.host.clients and modes & {"foreground", "fullscreen"})
+            watchers = self.focus_listeners
+            details = True if any(v is True for v in watchers.values()) else "app" if any(watchers.values()) else False
+            if profiles_need or watchers:
+                wake.clear()
+                window = await focus.foreground(fullscreen=profiles_need and "fullscreen" in modes, details=details)
+            else:
+                window = None
+            if watchers:
+                now = time.time()
+                for listener in tuple(watchers):
+                    if listener not in self.focus_listeners:
+                        continue
+                    try:
+                        listener(window, now)
+                    except Exception:
+                        print("Could not deliver a foreground notification.", flush=True)
             if self.host.clients:
-                front = await focus.foreground(fullscreen="fullscreen" in modes) if modes & {"foreground", "fullscreen"} else None
+                front = window if profiles_need else None
                 found = {} if front is None else {"focus": front.app, **({} if front.fullscreen is None else {"fullscreen": front.fullscreen})}
                 if found != self.front:
                     self.front = found
@@ -310,7 +404,10 @@ class System(Plugin):
                     if current is not None:
                         self.host.set_state("system", {**{k: v for k, v in current.items() if k not in ("focus", "fullscreen")}, **found})
             try:
-                await asyncio.wait_for(wake.wait(), focus.poll_every(deck.checks(self.host.deck)["focus"]))
+                interval = focus.poll_every(deck.checks(self.host.deck)["focus"])
+                if watchers and not profiles_need:
+                    interval = max(interval, 2)
+                await asyncio.wait_for(wake.wait(), interval)
             except asyncio.TimeoutError:
                 pass
             wake.clear()

@@ -143,7 +143,7 @@ async def automation_run(req):
     auto = req.app["automations"].find(req.match_info["aid"])
     if not auto:
         raise web.HTTPNotFound()
-    return web.json_response(await req.app["automations"].run(auto, "manual"))
+    return web.json_response(await req.app["automations"].manual(auto))
 
 
 @routes.get("/api/admin/automations/activity")

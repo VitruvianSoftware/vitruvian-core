@@ -544,8 +544,12 @@ class HostVisibleTest(unittest.TestCase):
 
     def test_visible_routes_underscore_ids_to_their_plugin(self):
         source = (_UPSTREAM / "server" / "dashhub" / "host.py").read_text("utf-8")
-        start = source.index("    def visible(self, data, role):")
-        end = source.index("\n    def ", start + 1)
+        start = source.index("    def visible(self, data, role, commands=True):")
+        end = min(
+            source.index(m, start + 1)
+            for m in ("\n    def ", "\n    @")
+            if m in source[start + 1 :]
+        )
         namespace = {}
         exec("class Host:\n" + source[start:end], namespace)  # noqa: S102 - our own vendored source
         host = namespace["Host"]()

@@ -16,6 +16,7 @@ from pychromecast.discovery import discover_chromecasts  # noqa: E402
 DASHCAST_ID = "84912283"
 CHECK_EVERY = 30
 PAGE_GRACE = 45
+LOST_AFTER = 75
 
 
 TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
@@ -79,6 +80,7 @@ class CastKeeper:
         self.reason = None
         self.busy = None
         self.loaded_at = time.time()
+        self.sure_at = time.time()
         self.auto = True
         self.dev = None
         self.last_error = None
@@ -98,6 +100,12 @@ class CastKeeper:
         """Cast state for the editor: phase, last error, failures in a row, last success (epoch seconds)."""
         return {"phase": self.phase, "error": self.last_error, "failures": self.failures, "last_ok": self.last_ok,
                 "since": self.since, "auto": self.auto, "reason": self.reason, "busy": self.busy}
+
+    def lost(self, confirmed):
+        """True once the page has gone unconfirmed for LOST_AFTER seconds: a screen we cannot vouch for counts as not connected."""
+        if confirmed:
+            self.sure_at = time.time()
+        return time.time() - self.sure_at > LOST_AFTER
 
     def start(self, force=False):
         self.force_first = force
@@ -172,6 +180,7 @@ class CastKeeper:
 
     def recast(self):
         self.auto = True
+        self.sure_at = time.time()
         return self.cast(force=True)
 
     def uncast(self):

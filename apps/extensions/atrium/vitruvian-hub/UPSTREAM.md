@@ -2,8 +2,8 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `41c1374341a597228b01c64768ca0685b4ff472b` (2026-12-06)
-- **Last synced:** `2026-12-07`
+- **Pinned commit:** `485079b87ccabc2a81f04335cd9f7c6f2bfde2f4` (2026-12-09)
+- **Last synced:** `2026-12-10`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/vitruvian-hub-upstream-watch.yaml`](../../../../.github/workflows/vitruvian-hub-upstream-watch.yaml)

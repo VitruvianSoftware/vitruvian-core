@@ -37,6 +37,13 @@ def run_script():
 
 
 def main():
+    from multiprocessing import freeze_support
+
+    freeze_support()
+    if sys.argv[1:] == ["--vision-worker"]:
+        from .vision_worker import run_stdio
+
+        return run_stdio()
     if "--script" in sys.argv:
         return run_script()
     managed = "--managed" in sys.argv

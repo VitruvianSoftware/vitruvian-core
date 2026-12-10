@@ -12,3 +12,5 @@ pyobjc-framework-Quartz
 pyobjc-framework-ApplicationServices
 pyobjc-framework-GameController
 pyobjc-framework-ScreenCaptureKit
+mss>=10.2,<11
+PyNaCl>=1.5,<2

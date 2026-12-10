@@ -60,8 +60,10 @@ async def cast_status(req):
 
     async def screen(cast):
         keeper = app["casts"][cast["ip"]]
+        confirmed = cast["ip"] in app["viewers"] and app["shown"].get(cast["ip"]) == cast["show"]
         out = {**keeper.snapshot(), **cast, "url": keeper.hub_url, "page": cast["ip"] in app["viewers"],
-               "confirmed": app["shown"].get(cast["ip"]) == cast["show"], "can": access(app["settings"], cast["ip"])}
+               "confirmed": app["shown"].get(cast["ip"]) == cast["show"], "lost": keeper.lost(confirmed),
+               "can": access(app["settings"], cast["ip"])}
         if check:
             out["reachable"] = await asyncio.to_thread(reachable, cast["ip"])
         return out

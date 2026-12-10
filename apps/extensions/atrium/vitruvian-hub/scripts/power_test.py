@@ -73,6 +73,7 @@ def _load_web_on_power():
         get = post = put = delete = route = _reg
 
     aiohttp_web = types.ModuleType("aiohttp.web")
+    aiohttp_web.AppKey = lambda *_args, **_kw: object()
     aiohttp_web.RouteTableDef = _RouteTableDef
     aiohttp_web.middleware = lambda fn: fn
     aiohttp_mod = types.ModuleType("aiohttp")

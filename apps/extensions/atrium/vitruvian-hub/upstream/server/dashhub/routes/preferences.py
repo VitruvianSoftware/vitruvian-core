@@ -1,15 +1,18 @@
 import asyncio
 import ipaddress
 import re
+import sys
 import threading
 import time
 
+import aiohttp
 import psutil
 from aiohttp import web
 
-from .. import i18n
+from .. import i18n, whatsnew
 from ..cast import CastKeeper, cast_url
 from .. import screen_key
+from ..market import app_version
 from ..updates import ACTIONS
 from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
 from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, _host, _announce
@@ -32,10 +35,10 @@ def _clients(value, errors):
         if not _ipv4(ip) or ip.startswith("127.") or ip == "0.0.0.0" or can not in ROLES[1:]:
             errors.append(i18n.t("core.invalid_device_address_ip", ip=ip or "?"))
             continue
-        out[ip] = can
+        out[ip] = {"ip": ip, "can": can, "commands": client.get("commands") is not False}
     if len(out) > 64:
         errors.append(i18n.t("core.too_many_devices"))
-    return [{"ip": ip, "can": can} for ip, can in out.items()]
+    return list(out.values())
 
 
 SHOW = re.compile(r"profile:[\w-]{1,64}|pages:[\w-]{1,64}(,[\w-]{1,64}){0,99}")
@@ -50,7 +53,8 @@ def _casts(value, errors):
             continue
         show = cast.get("show")
         out[ip] = {"ip": ip, "name": str(cast.get("name") or "")[:80],
-                   "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "", "patient": cast.get("patient") is True}
+                   "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "", "patient": cast.get("patient") is True,
+                   "commands": cast.get("commands") is not False}
     if len(out) > 16:
         errors.append(i18n.t("core.too_many_devices"))
     return list(out.values())
@@ -119,9 +123,71 @@ async def post_updates(req):
     return web.json_response(req.app["updates"].snapshot(), headers={"Cache-Control": "no-store"})
 
 
+def _version(app):
+    return app_version(app["updates"].snapshot())
+
+
+@routes.get("/api/admin/whatsnew")
+async def whats_new(req):
+    version, settings = _version(req.app), raw_settings()
+    if not version or not settings["onboarded"] or settings["seen_version"] == version:
+        return web.json_response({"show": False})
+    try:
+        sections = await whatsnew.release(version)
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+        sections = []
+    repo = f"https://github.com/{whatsnew.REPO}"
+    return web.json_response({"show": True, "version": version, "sections": sections, "repo": repo, "url": f"{repo}/releases/tag/v{version}"})
+
+
+@routes.post("/api/admin/whatsnew")
+async def whats_new_seen(req):
+    save_settings({"seen_version": _version(req.app)})
+    return web.json_response({"ok": True})
+
+
+@routes.post("/api/admin/feedback")
+async def send_feedback(req):
+    try:
+        body = await req.json()
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    text = body["text"].strip() if isinstance(body, dict) and isinstance(body.get("text"), str) else ""
+    if not text or len(text) > whatsnew.MAX_FEEDBACK:
+        raise web.HTTPBadRequest()
+    try:
+        status = await whatsnew.send_feedback({"text": text, "version": _version(req.app), "os": sys.platform, "lang": i18n.current()})
+    except (aiohttp.ClientError, asyncio.TimeoutError):
+        status = 0
+    if status == 429:
+        raise web.HTTPTooManyRequests(text=i18n.t("core.feedback_too_many"))
+    if status != 200:
+        raise web.HTTPBadGateway(text=i18n.t("core.feedback_not_sent"))
+    return web.json_response({"ok": True})
+
+
 @routes.get("/api/admin/settings")
 async def get_settings(req):
     return web.json_response(_settings_view(req.app))
+
+
+def _recent_logs():
+    with LOG.open("rb") as stream:
+        start = max(0, stream.seek(0, 2) - 128 * 1024)
+        stream.seek(start)
+        data = stream.read(128 * 1024)
+    if start and b"\n" in data:
+        data = data.partition(b"\n")[2]
+    return data.decode("utf-8", errors="replace")
+
+
+@routes.get("/api/admin/logs")
+async def get_logs(req):
+    try:
+        content = await asyncio.to_thread(_recent_logs)
+    except FileNotFoundError:
+        content = ""
+    return web.json_response({"content": content}, headers={"Cache-Control": "no-store"})
 
 
 @routes.put("/api/admin/settings")
@@ -162,6 +228,9 @@ async def put_settings(req):
     for key in ("onboarded", "autostart"):
         if key in body:
             patch[key] = bool(body[key])
+    # A new install has nothing to be told about: only a later version shows what changed.
+    if patch.get("onboarded") and not raw_settings()["onboarded"]:
+        patch["seen_version"] = _version(req.app)
     if "clients" in body:
         patch["clients"] = _clients(body["clients"], errors)
     if "api_limits" in body:
@@ -184,6 +253,8 @@ async def put_settings(req):
     if "casts" in patch and patch["casts"] != running["casts"]:
         running["hub_ip"], running["casts"] = saved["hub_ip"], saved["casts"]
         _sync_casts(app)
+    if "casts" in patch or "clients" in patch or "others" in patch:
+        host.publish("state", dict(host.state))
     _announce(app, "settings")
     resolved_pc = saved["pc_ip"] if saved["pc_ip"] != "auto" else local_ip(saved["hub_ip"] or "192.168.0.1")
     restart = saved["port"] != running["port"] or resolved_pc != running["pc_ip"]

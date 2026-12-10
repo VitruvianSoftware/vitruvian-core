@@ -7,6 +7,9 @@ from collections import deque
 from .deck import checks
 from .logic import resolve, test_all
 
+from .vision_studio import (MAX_CONDITIONS, VisionAutomationLoop, choice, granted, grants_for,
+                            reference_folder, source, synthetic_plugin)
+
 START_DELAY = 3
 HISTORY = 60
 
@@ -27,6 +30,7 @@ class Automations:
     def __init__(self, host):
         self.host = host
         self.task = None
+        self.vision_task = None
         self.running = {}
         self.history = deque(maxlen=HISTORY)
         self.last = {}
@@ -34,11 +38,14 @@ class Automations:
 
     def start(self):
         self.task = asyncio.create_task(self._loop())
+        self.vision_task = asyncio.create_task(VisionAutomationLoop(self.host, self).run())
 
     async def stop(self):
-        for task in [self.task, *self.running.values()]:
+        for task in [self.task, self.vision_task, *self.running.values()]:
             if task:
                 task.cancel()
+        if self.vision_task:
+            await asyncio.gather(self.vision_task, return_exceptions=True)
 
     def find(self, aid):
         return next((a for a in self.host.deck.get("automations", []) if a.get("id") == aid), None)
@@ -50,17 +57,90 @@ class Automations:
         aid = auto.get("id")
         if aid in self.running or not self._allowed(auto):
             return False
-        task = asyncio.create_task(self.run(auto, "trigger"))
+        task = asyncio.create_task(self._run_trigger(auto))
         self.running[aid] = task
         task.add_done_callback(lambda _: self.running.pop(aid, None))
         return True
 
+    @staticmethod
+    def _vision_conditions(auto):
+        only = auto.get("only")
+        conds = only.get("conds") if isinstance(only, dict) else None
+        return [c["vision"] for c in conds or [] if isinstance(c, dict) and "vision" in c]
+
     def _allowed(self, auto):
         only = auto.get("only") or {}
-        if only.get("conds") and not test_all(self.host.state, only["conds"], only.get("join")):
-            return False
+        if not self._vision_conditions(auto):
+            if only.get("conds") and not test_all(self.host.state, only["conds"], only.get("join")):
+                return False
         last = self.last.get(auto.get("id"))
         return not last or time.time() - last >= _number(auto.get("cooldown"))
+
+    async def _check_vision_gate(self, auto):
+        """Read a condition at trigger time, not on the background tick."""
+        only = auto["only"]
+        current = [c for c in only["conds"] if isinstance(c, dict) and "vision" not in c]
+        any_of = only.get("join") == "or"
+        if current:
+            settled = test_all(self.host.state, current, only.get("join"))
+            if settled == any_of:
+                return settled, None
+        probes = self._vision_conditions(auto)
+        if len(probes) > MAX_CONDITIONS:
+            return False, "vision_too_many_conditions"
+        permits = await asyncio.to_thread(grants_for, self.host)
+        folder = reference_folder(self.host)
+        failed = None
+        for i, raw in enumerate(probes):
+            try:
+                if not isinstance(raw, dict):
+                    raise ValueError("unconfigured")
+                probe = source(raw, folder)
+                if not granted(permits, auto["id"], probe):
+                    raise ValueError("unapproved")
+            except (OSError, KeyError, TypeError, ValueError):
+                if not any_of:
+                    return False, "vision_reconfigure"
+                failed = "vision_reconfigure"
+                continue
+            try:
+                stub = synthetic_plugin(self.host, f"__vision_gate_{auto['id']}_{i}", folder)
+                results = await self.host.vision.read(stub, {"source": probe["spec"]},
+                                                      monitor=probe["monitor"], hz=probe["hz"])
+                matched = choice(results["source"]["value"], probe["comparison"])
+                if matched is None:
+                    error = "vision_read_unavailable"
+                else:
+                    error = None
+            except (OSError, RuntimeError, TimeoutError, ValueError):
+                matched, error = None, "vision_read_unavailable"
+            if matched is any_of:
+                return matched, None
+            if matched is None:
+                if not any_of:
+                    return False, error
+                failed = failed or error
+        return (not any_of), failed
+
+    async def _run_trigger(self, auto):
+        if self._vision_conditions(auto):
+            ok, error = await self._check_vision_gate(auto)
+            if error:
+                self.history.append({"id": auto["id"], "name": auto.get("name", auto["id"]),
+                                     "at": time.time(), "ms": 0, "source": "trigger", "errors": [error]})
+            if not ok or auto != self.find(auto["id"]):
+                return
+        return await self.run(auto, "trigger")
+
+    async def manual(self, auto):
+        # Keep the existing Run now behaviour for ordinary automations.
+        if self._vision_conditions(auto):
+            if auto["id"] in self.running:
+                return {"errors": [], "skipped": "busy"}
+            ok, error = await self._check_vision_gate(auto)
+            if not ok or auto != self.find(auto["id"]):
+                return {"errors": [error] if error else [], "skipped": "conditions"}
+        return await self.run(auto, "manual")
 
     async def run(self, auto, source):
         aid, name = auto.get("id"), auto.get("name") or auto.get("id")

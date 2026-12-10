@@ -13,7 +13,7 @@
  
  from aiohttp import web
  
-@@ -76,6 +79,22 @@
+@@ -88,6 +91,22 @@
              raise web.HTTPForbidden()
          if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
              raise web.HTTPForbidden()
@@ -43,10 +43,10 @@
  import copy
  import json
 +import os
+ import shutil
+ import tempfile
  import time
- from urllib.parse import quote
- 
-@@ -143,6 +144,8 @@
+@@ -189,6 +190,8 @@
  
  @routes.post("/api/admin/market/install")
  async def market_install(req):
@@ -55,7 +55,7 @@
      try:
          body = await req.json()
          slug, tag = market.check_slug(body.get("slug")), body.get("tag")
-@@ -167,6 +170,8 @@
+@@ -210,6 +213,8 @@
  
  @routes.post("/api/admin/market/manual")
  async def market_manual(req):

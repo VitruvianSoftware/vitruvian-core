@@ -70,7 +70,7 @@ TEXT_KEYS = ("label", "help", "description", "short", "plus", "minus", "zero", "
 def translate_field(f, folder=None):
     out = {k: (t(v, folder) if k in TEXT_KEYS else v) for k, v in f.items()}
     if "choices" in f:
-        out["choices"] = [[value, t(label, folder)] for value, label in f["choices"]]
+        out["choices"] = [[value, *(t(text, folder) for text in rest)] for value, *rest in f["choices"]]
     if "fields" in f:
         out["fields"] = [translate_field(x, folder) for x in f["fields"]]
     return out
