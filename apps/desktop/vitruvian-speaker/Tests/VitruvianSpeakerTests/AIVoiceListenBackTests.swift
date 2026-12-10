@@ -417,6 +417,7 @@ private final class FakeListener: AIVoiceListening, @unchecked Sendable {
 private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     private let lock = NSLock()
     private var _said: [(String, String)] = []
+    private var _cancelled = false
     let fails: Bool
     let delay: TimeInterval
     init(fails: Bool = false, delay: TimeInterval = 0) {
@@ -424,9 +425,16 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
         self.delay = delay
     }
     var said: [(text: String, voice: String)] { lock.withLock { _said.map { (text: $0.0, voice: $0.1) } } }
+    /// Whether a rendering was given up on before it finished.
+    var cancelled: Bool { lock.withLock { _cancelled } }
     func render(_ text: String, voiceID: String) async throws -> Data {
         lock.withLock { _said.append((text, voiceID)) }
-        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        if delay > 0 {
+            do { try await Task.sleep(for: .seconds(delay)) } catch {
+                lock.withLock { _cancelled = true }
+                throw error
+            }
+        }
         if fails { throw AIVoiceError.noAudio }
         return macVoiceAudio
     }
@@ -610,11 +618,12 @@ private let fiveSentences = [
     /// A Mac voice slower than the part's deadline is not waited for: the
     /// closer take plays in time, and no gap is heard.
     @Test func aSlowMacVoiceLeavesNoGap() async throws {
-        let rig = try Rig(junk: [2, 3], renderDelay: 30)
+        let rig = try Rig(junk: [2, 3], renderDelay: 300)
         defer { rig.held.release() }
-        let began = Date()
         try await rig.speak()
-        #expect(Date().timeIntervalSince(began) < 20, "the 30 s rendering was not waited for")
+        // Given up on at the deadline, not waited out (no clock is read here:
+        // a busy test machine runs timers late).
+        #expect(rig.renderer.cancelled, "the slow rendering was given up on")
         let checks = try #require(rig.clip?.listenBack)
         #expect(checks[1].outcome == .closestAttempt)
         #expect(rig.player.worstGap < 0.5, "a listener heard nothing for \(rig.player.worstGap) s")
