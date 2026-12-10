@@ -1466,6 +1466,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 me.refuse_unrecorded(&call_id, &tool, &arguments, &e);
                 return;
             }
+            // Which rule let it run, for the call log.
+            let approval = match decision {
+                Decision::RunCommand => "no_prompt_commands",
+                _ => "no_prompt",
+            };
             match decision {
                 Decision::AskFirst => {
                     #[cfg(test)]
@@ -1482,7 +1487,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                         g.reached.notify_one();
                         g.go.notified().await;
                     }
-                    me.run_tool(call_id, tool, arguments, deadline, "no_prompt")
+                    me.run_tool(call_id, tool, arguments, deadline, approval)
                         .await
                 }
             }

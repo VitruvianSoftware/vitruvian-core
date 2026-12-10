@@ -1348,6 +1348,30 @@ async fn missed_pings_trigger_reconnect() {
     );
 }
 
+/// A terminal command matching `no_prompt_commands` runs with no dialog and
+/// is logged as such; one that does not match still opens the dialog.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_command_in_no_prompt_commands_runs_without_a_dialog() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-cmd");
+    let mut p = parts();
+    p.rules.no_prompt_commands = vec!["git status".into()];
+    let asker = FakeAsker::answering(Some(Waited::Deny));
+    p.asker = asker.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "start_process", json!({"command": "git status -s"}));
+    assert!(!c.result().await.is_error);
+    let started = until_logged(&dir, "running").await;
+    assert_eq!(started["call_id"], "c1");
+    assert_eq!(started["approval"], "no_prompt_commands");
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0);
+    // Not on the list: the dialog opens (and is denied here).
+    c.call("c2", "start_process", json!({"command": "git push"}));
+    assert_eq!(text(&c.result().await), DENIED);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn call_log_is_0600_and_has_arguments() {
     let mut relay = FakeRelay::start().await;

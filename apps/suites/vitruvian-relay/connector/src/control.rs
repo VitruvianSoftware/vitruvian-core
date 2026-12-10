@@ -85,7 +85,7 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
             "hidden"
         } else {
             match rules.decide(&t.name, &json!({})) {
-                rules::Decision::Run => "run",
+                rules::Decision::Run | rules::Decision::RunCommand => "run",
                 rules::Decision::AskFirst => "ask first",
                 rules::Decision::Refuse(_) => "hidden",
             }
@@ -95,10 +95,13 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
             .filter(|(tool, _)| *tool == t.name && what == "run")
             .map(|(_, a)| *a)
             .collect();
-        let extra = if args.is_empty() {
-            String::new()
-        } else {
+        let commands = &rules.no_prompt_commands;
+        let extra = if !args.is_empty() {
             format!(" (asks first with {})", args.join(", "))
+        } else if t.name == rules::COMMAND_TOOL && what == "ask first" && !commands.is_empty() {
+            format!(" (runs without asking: {})", commands.join("; "))
+        } else {
+            String::new()
         };
         s.push_str(&format!("{:width$}  {what}{extra}\n", t.name));
     }

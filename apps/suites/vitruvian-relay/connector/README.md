@@ -345,6 +345,41 @@ asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
 reload. Nothing from the relay can change the rules.
 
+### Fewer Allow dialogs
+
+Terminal commands (`start_process`) ask first, because a command can do
+anything. To let the ones you trust run without the dialog, list them by their
+first words in `no_prompt_commands` (empty by default, so nothing changes
+until you add some), then run `vrelay reload`:
+
+```toml
+no_prompt_commands = ["git status", "git log", "git diff", "ls", "pwd",
+                      "gh pr view", "gh pr checks", "bazel test"]
+```
+
+A command runs without asking only when all of these hold; anything else
+still shows the dialog:
+
+- its first words are one entry's words (`git status` matches `git status -s`,
+  not `git stash`, `git push` or `git -C x status`);
+- it is one plain command: only letters, digits, spaces and `/ . _ - , : = @ %
+  + ~`, so no quotes, `;`, `&&`, `|`, `$`, backticks, redirects, wildcards or
+  line breaks that could add a second command;
+- the call sets no `shell` (which would pick the program that reads it);
+- it names no path in vrelay's own folders or desktop-commander's (see
+  [Files](#files)).
+
+An entry trusts every argument after it: `bazel run` would run any target,
+and `git log --output=<file>` writes a file. List reads, not tools that change
+things. `vrelay tools` shows the patterns next to `start_process`,
+`vrelay status` warns about an entry that can never match, and
+`recent_calls` logs such a call with `approval: no_prompt_commands`.
+
+Other tools that ask first (writes, `interact_with_process`,
+`read_process_output`) can be added to `no_prompt`, which lets every call of
+that tool through. Adding `start_process` there turns the dialog off for every
+command, which `no_prompt_commands` exists to avoid.
+
 Two more settings, both on by default. `keep_awake = true` runs
 `caffeinate` while `vrelay run` is up, so a call does not find the Mac
 asleep (the screen may still sleep); `vrelay status` says whether it is.
