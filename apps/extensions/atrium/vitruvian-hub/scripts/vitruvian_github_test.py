@@ -252,6 +252,7 @@ class ParseTest(unittest.TestCase):
         self.assertEqual([f["name"] for f in failing["failing"]], ["test", "ci/legacy"])
 
         queued = state["prs"][0]
+        # position is passed through unchanged: GitHub already counts from 1.
         self.assertEqual(queued["queue"], {"state": "QUEUED", "position": 2})
         self.assertEqual(queued["checks"], "success")
         self.assertIsNone(queued["failed_run_id"])
@@ -585,6 +586,13 @@ class FilesTest(unittest.TestCase):
             self.assertIn(key, en, f"missing {key} in en.json")
             self.assertIn(key, fr, f"missing {key} in fr.json")
         self.assertEqual(set(en), set(fr))
+
+    def test_queue_position_is_shown_as_is(self):
+        # GitHub's MergeQueueEntry.position is already 1-based (1 = next to
+        # merge), so the widget must not add one before showing it.
+        widget = (_PLUGIN_DIR / "widget.js").read_text("utf-8")
+        self.assertIn("queue.position", widget)
+        self.assertIsNone(re.search(r"queue\.position\s*\+\s*1", widget))
 
     def test_plugin_shape(self):
         cls = MOD.VitruvianGitHub

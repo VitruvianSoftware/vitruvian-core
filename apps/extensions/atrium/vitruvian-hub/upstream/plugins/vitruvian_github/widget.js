@@ -36,7 +36,7 @@ function ago(ts, now) {
 function badge(pr) {
   if (pr.queue) {
     return pr.queue.position != null
-      ? t("vitruvian_github.queued_at", { n: pr.queue.position + 1 })
+      ? t("vitruvian_github.queued_at", { n: pr.queue.position })
       : t("vitruvian_github.queued");
   }
   if (pr.draft) return t("vitruvian_github.draft");
@@ -142,7 +142,7 @@ function PullSheet({ id }) {
       <dl class="vgs-facts">
         <dt>${t("vitruvian_github.checks")}</dt><dd class=${`vg-${pr.checks}`}>${t(`vitruvian_github.checks_${pr.checks}`)}</dd>
         <dt>${t("vitruvian_github.merge_state")}</dt><dd>${pr.merge_state}</dd>
-        ${pr.queue && html`<dt>${t("vitruvian_github.merge_queue")}</dt><dd>${pr.queue.state}${pr.queue.position != null ? ` · ${t("vitruvian_github.queued_at", { n: pr.queue.position + 1 })}` : ""}</dd>`}
+        ${pr.queue && html`<dt>${t("vitruvian_github.merge_queue")}</dt><dd>${pr.queue.state}${pr.queue.position != null ? ` · ${t("vitruvian_github.queued_at", { n: pr.queue.position })}` : ""}</dd>`}
         ${pr.review_decision && html`<dt>${t("vitruvian_github.review")}</dt><dd>${pr.review_decision}</dd>`}
       </dl>
       ${(pr.failing ?? []).length > 0 && html`
