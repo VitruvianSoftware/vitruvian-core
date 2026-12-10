@@ -27,7 +27,6 @@ rust_library(
     crate_name = "osv_scan",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/jq:vitruvian_jq",
         "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
@@ -44,7 +43,6 @@ rust_binary(
     name = "osv-scan",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":osv_scan_lib"],
 )
@@ -56,7 +54,6 @@ rust_test(
     # ci.yaml's `osvscan` filter must list every name in MANIFESTS.
     data = ["//:.github/workflows/ci.yaml"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

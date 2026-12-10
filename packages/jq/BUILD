@@ -16,7 +16,6 @@ rust_library(
     crate_name = "vitruvian_jq",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
@@ -25,7 +24,6 @@ rust_test(
     size = "small",
     crate = ":vitruvian_jq",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -44,7 +42,6 @@ rust_test(
     data = ["tests/parity_cases.tsv"],
     edition = "2021",
     env = {"PARITY_CASES": "$(rootpath tests/parity_cases.tsv)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = [":vitruvian_jq"],
 )
 

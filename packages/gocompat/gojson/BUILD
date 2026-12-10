@@ -28,7 +28,6 @@ rust_library(
     crate_name = "vitruvian_gojson",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         "//packages/gocompat:vitruvian_gocompat",
@@ -42,5 +41,4 @@ rust_test(
     size = "small",
     crate = ":vitruvian_gojson",
     data = ["//packages/gocompat/gojson/testdata/goparity:fixture.txt"],
-    rustc_flags = ["-Copt-level=3"],
 )

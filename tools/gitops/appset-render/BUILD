@@ -23,7 +23,6 @@ rust_library(
     crate_name = "appset_render",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -34,7 +33,6 @@ rust_binary(
     name = "appset-render",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":appset_render_lib"],
 )
@@ -50,7 +48,6 @@ rust_test(
     size = "small",
     crate = ":appset_render_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

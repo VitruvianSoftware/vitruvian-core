@@ -35,7 +35,6 @@ rust_library(
     crate_name = "orchestrate",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "//packages/gocompat:vitruvian_gocompat",
         "//packages/gocompat/gojson:vitruvian_gojson",
@@ -49,7 +48,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = ["//tools/ci:deploy_affected"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [
         ":delivery_orchestrate_lib",
@@ -64,7 +62,6 @@ rust_test(
     data = ["//tools/ci:deploy_affected"],
     edition = "2021",
     env = {"DEPLOY_AFFECTED": "$(rootpath //tools/ci:deploy_affected)"},
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

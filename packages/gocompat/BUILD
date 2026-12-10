@@ -14,7 +14,6 @@ rust_library(
     crate_name = "vitruvian_gocompat",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
