@@ -360,7 +360,7 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
     @Test func aNumberReadOutInPartsIsTheSameNumber() {
         #expect(check("PR #949 is open.", "PR nine four nine is open.").passes)
         #expect(check("PR six three two one fixed it.", "PR 6321 fixed it.").passes)
-        #expect(check("PR #6321 fixed it.", "PR sixty-three twenty-one fixed it.").passes)
+        #expect(check("See issue six three two one.", "See issue 6321.").passes)
         #expect(check("It took 949 seconds.", "It took nine hundred forty-nine seconds.").passes)
     }
 
@@ -373,6 +373,9 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("CI is 19/19 checks.", "CI is 19 of 19 checks.").passes)
         #expect(check("CI is 19/20 checks.", "CI is 19 of 20 checks.").passes)
         #expect(check("CI is 19/19 checks.", "CI is all 19 checks.").passes)
+        // A bare whole count does not say they passed (a hung or skipped
+        // check hides in it): "passed" must come from the reply.
+        #expect(check("CI is 19/19 checks.", "All 19 checks passed.").invented == ["passed"])
     }
 
     // What the rules above must still catch.
@@ -422,12 +425,25 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
     }
 
     @Test func onlyAnIdentifierIsReadInParts() {
-        #expect(check("I opened number six three three nine.", "I opened PR 6339.").passes)
         #expect(check("PR nine-four-nine is open.", "PR 949 is open.").passes)
         #expect(check("It took two three hour runs.", "It took 2 3 hour runs.").passes)
         #expect(!check("It took two three hour runs.", "It took 23 hour runs.").passes)
         #expect(!check("The top five ten minute jobs.", "The top 510 minute jobs.").passes)
-        #expect(!check("I opened number six three three nine.", "I opened PR 6277.").passes)
+        #expect(!check("I opened PR six three three nine.", "I opened PR 6277.").passes)
+        // Found in review: only a singular PR, issue or "#" followed by
+        // single digits, and never a digit that belongs to "two-minute".
+        #expect(!check("PR two three-hour runs.", "PR 23-hour runs.").passes)
+        #expect(!check("The issue one two-minute fix.", "The issue 12-minute fix.").passes)
+        #expect(!check("PR one two-minute deploy.", "PR 12-minute deploy.").passes)
+        #expect(!check("PRs two three landed.", "PRs 23 landed.").passes)
+        #expect(!check("The number two three runs.", "The number 23 runs.").passes)
+        #expect(!check("I opened number six three three nine.", "I opened PR 6339.").passes)
+        #expect(!check("PR sixty-three twenty-one is open.", "PR 6321 is open.").passes)
+    }
+
+    @Test func aReplyThatSaysTheyPassedMaySayAllOfThemPassed() {
+        #expect(check("19/19 checks passed.", "All 19 checks passed.").passes)
+        #expect(check("It passed 19/19.", "It passed all 19 checks.").passes)
     }
 
     @Test func erroredIsAFailure() {
@@ -441,7 +457,7 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("The top five ten-minute jobs.", "The top 510-minute jobs.").passes)
         #expect(!check("Twenty ten-minute tests ran.", "2010-minute tests ran.").passes)
         #expect(check("It took two three-hour runs.", "It took 2 3-hour runs.").passes)
-        #expect(check("PR #6321 fixed it.", "PR sixty-three twenty-one fixed it.").passes)
+        #expect(check("PR #949 fixed it.", "PR nine-four-nine fixed it.").passes)
     }
 
     @Test func anOutcomeQuotedButNeverSaidIsStillMadeUp() {

@@ -31,10 +31,11 @@ import Foundation
 ///   and long numbers must come back exactly. A measurement ("51.4s",
 ///   "197 s", "2.53 GB") may come back rounded ("about 51 seconds"); a plain
 ///   count ("20 checks") may not. Numbers said in words count as numbers,
-///   and so does a PR, issue or "number" read out in parts ("PR nine four
-///   nine" is 949, "number sixty-three twenty-one" is 6321). Anywhere else,
-///   number words side by side are separate numbers: "two three-hour runs"
-///   is 2 and 3, never 23. "19/20" may be said "19 of 20".
+///   and so does a PR or issue number read out digit by digit ("PR nine
+///   four nine" is 949; only single digits right after a singular PR,
+///   issue or "#"). Anywhere else, number words side by side are separate
+///   numbers: "two three-hour runs" is 2 and 3, never 23. "19/20" may be
+///   said "19 of 20".
 ///   A number in the rewrite that no number in the reply explains is made up.
 /// - **Names.** A name in the middle of a sentence (Greg, Nest Wifi Pro), a
 ///   code-shaped name (AnnouncementStylist, sw1, 111b1b28), a file named by a
@@ -321,10 +322,14 @@ public enum ListeningFidelity {
                 let parts = NumberWords.parts(of: phrase)
                 if parts.count >= 2 {
                     result += text[last..<r.lowerBound]
-                    // "PR nine four nine" is 949; "two three-hour runs" is 2 and 3.
+                    // "PR nine four nine" is 949: single digits right after a
+                    // singular PR, issue or "#", and not "PR one two-minute
+                    // deploy". "two three-hour runs" is 2 and 3.
                     let identifier = text[..<r.lowerBound].range(
-                        of: "(?i)(?:\\bprs?|\\bissues?|\\bpull requests?|\\bnumbers?|#)\\s*$", options: .regularExpression) != nil
-                    if identifier, let joined = Double(parts.map { String($0.value) }.joined()) {
+                        of: "(?i)(?:\\bpr|\\bissue|#)\\s*$", options: .regularExpression) != nil
+                    let digitsOnly = parts.allSatisfy { $0.value <= 9 }
+                    let ownsNextWord = text[r.upperBound...].range(of: "^-[A-Za-z]", options: .regularExpression) != nil
+                    if identifier, digitsOnly, !ownsNextWord, let joined = Double(parts.map { String($0.value) }.joined()) {
                         result += mark(phrase, joined)
                     } else {
                         var from = r.lowerBound
@@ -439,7 +444,7 @@ public enum ListeningFidelity {
             self.fromWords = words != nil
             self.text = words ?? (sign == "#" ? plain : raw)
             self.isWhole = dots == 0 && !isTime && scale == nil
-            let named = before.range(of: "(?:\\bprs?|\\bissues?|pull requests?|\\bnumbers?|\\bruns?|\\bversion|\\bv|\\bport|\\bcase|\\bid)\\s*$",
+            let named = before.range(of: "(?:\\bprs?|\\bissues?|pull requests?|\\bruns?|\\bversion|\\bv|\\bport|\\bcase|\\bid)\\s*$",
                                      options: .regularExpression) != nil
             let longNumber = isWhole && plain.count >= 4 && !raw.contains(",")
             self.exact = sign == "#" || isTime || dots >= 2 || named || (longNumber && words == nil)
@@ -566,7 +571,7 @@ public enum ListeningFidelity {
         }
 
         /// Number words side by side that do not make one number ("nine
-        /// four nine", "two three", "sixty-three twenty-one"), each part
+        /// four nine", "two three"), each part
         /// under a hundred with where it is. A new part starts where the
         /// words could not go on as one number: a digit after a digit, a
         /// tens word after anything. One part, or none, when the words are
