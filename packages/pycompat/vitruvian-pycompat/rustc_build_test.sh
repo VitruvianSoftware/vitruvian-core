@@ -67,3 +67,9 @@ bash "$build" "$out/catalog-dl" catalog catalog/src/lib.rs catalog/src/bin/check
 test -f "$out/catalog-dl/libvitruvian_pycompat.rlib"
 "$out/catalog-dl/catalog" --help >/dev/null
 echo "PASS catalog (bump and check_downloads) build with plain rustc (linking vitruvian_pycompat) and run"
+
+bash "$build" "$out/registry-trust" registry_trust \
+	tools/registry-trust/src/lib.rs tools/registry-trust/src/main.rs
+test -f "$out/registry-trust/libvitruvian_pycompat.rlib"
+test -x "$out/registry-trust/registry_trust"
+echo "PASS registry_trust builds with plain rustc (linking vitruvian_pycompat)"

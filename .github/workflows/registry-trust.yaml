@@ -52,6 +52,7 @@ on:
       - "**/release-please-config.json"
       - "tools/copybara/copy.bara.sky"
       - "tools/registry-trust/**"
+      - "packages/pycompat/vitruvian-pycompat/**"
       - ".github/workflows/registry-trust.yaml"
 
 # Least privilege: it reads the checkout and three public registries. No
@@ -73,15 +74,14 @@ jobs:
         with:
           persist-credentials: false
 
-      # Plain python3, standard library only: no Bazel, so no cache key and no
-      # secret. It exits 1 naming each package and version a person
-      # published, and 2 when a registry could not be read.
+      # Plain rustc via rustc-build.sh (standard library + pycompat only): no
+      # Bazel, so no cache key and no secret. It exits 1 naming each package and
+      # version a person published, and 2 when a registry could not be read.
       - name: Ask npm, crates.io and PyPI who published each version
         run: |
           set -euo pipefail
-          rustc --edition 2021 --crate-type lib --crate-name registry_trust tools/registry-trust/src/lib.rs -o "$RUNNER_TEMP/libregistry_trust.rlib"
-          rustc --edition 2021 tools/registry-trust/src/main.rs -L "$RUNNER_TEMP" --extern registry_trust="$RUNNER_TEMP/libregistry_trust.rlib" -o "$RUNNER_TEMP/check"
-          "$RUNNER_TEMP/check"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" registry_trust tools/registry-trust/src/lib.rs tools/registry-trust/src/main.rs
+          "$RUNNER_TEMP/registry_trust" check
 
   # Separate job, so the check itself keeps read-only permissions on every
   # event. One issue, found by its exact title: later red days comment on it,
