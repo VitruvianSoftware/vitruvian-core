@@ -47,7 +47,8 @@ import Testing
     @Test func markdownLinksAndBareUrlsCleanWithoutDanglingBrackets() {
         let prInput = "See [PR #5136](https://github.com/VitruvianSoftware/vitruvian-core/pull/5136). Merged ([PR #3787](https://a.b/1) and [PR #3791](https://a.b/2))."
         let prOut = GoogleHomeClient.cleanForSpeech(prInput, length: .full)
-        #expect(prOut == "See PR #5136. Merged (PR #3787 and PR #3791).")
+        // The PR numbers are said digit by digit (`SpeakableNames.sayFigures`).
+        #expect(prOut == "See PR five one three six. Merged (PR three seven eight seven and PR three seven nine one).")
         #expect(!prOut.contains("]("))
         #expect(!prOut.contains("["))
 
