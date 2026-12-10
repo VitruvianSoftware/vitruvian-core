@@ -958,3 +958,87 @@ fn a_huge_tools_change_does_not_hang_the_global_impact_guard() {
     );
     assert_has(&o.stdout, "global-impact file changed", "reason");
 }
+
+#[test]
+fn after_rev_runs_target_determinator_at_after_rev_not_head() {
+    let fx = Fx::new();
+    let a = fx.head();
+    fx.commit("unrelated/b.txt", "b", "commit B");
+    let b = fx.head();
+    fx.commit("unrelated/c.txt", "c", "commit C");
+    let c = fx.head();
+
+    let td_head_log = fx.work.join("td-head");
+    let td_script = fx.work.join("check-head-td");
+    write_exe(
+        &td_script,
+        r#"#!/usr/bin/env bash
+git rev-parse HEAD > "$TD_HEAD_LOG"
+if [ "$(git rev-parse HEAD)" != "$EXPECTED_AFTER" ]; then
+    echo "//apps/x:wrong-head"
+fi
+"#,
+    );
+
+    let out = fx.work.join("out");
+    std::fs::write(&out, "").unwrap();
+    let o = Run::new(&bin("BIN"))
+        .cwd(&fx.repo)
+        .env("GITHUB_OUTPUT", &out)
+        .env("BEFORE_REV", &a)
+        .env("AFTER_REV", &b)
+        .env("DEPLOY_TARGETS", "//apps/x:image")
+        .env("TD_BIN", &td_script)
+        .env("BUILDBUDDY_API_KEY", "unused")
+        .env("TD_HEAD_LOG", &td_head_log)
+        .env("EXPECTED_AFTER", &b)
+        .go();
+
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(read(&td_head_log).trim(), b, "TD must run at AFTER_REV");
+    assert_has(&read(&out), "affected=false", "B should not be affected");
+    assert_eq!(fx.head(), c, "caller repo HEAD must stay unchanged");
+    assert_eq!(
+        git(&fx.repo, &["worktree", "list", "--porcelain"])
+            .lines()
+            .filter(|l| l.starts_with("worktree "))
+            .count(),
+        1,
+        "temporary worktree must be cleaned up"
+    );
+}
+
+#[test]
+fn default_after_rev_runs_target_determinator_in_place() {
+    let fx = Fx::new();
+    let base = fx.file("unrelated/z.txt");
+    let td_cwd_log = fx.work.join("td-cwd");
+    let td_script = fx.work.join("check-cwd-td");
+    write_exe(
+        &td_script,
+        r#"#!/usr/bin/env bash
+pwd -P > "$TD_CWD_LOG"
+"#,
+    );
+
+    let out = fx.work.join("out");
+    std::fs::write(&out, "").unwrap();
+    let o = Run::new(&bin("BIN"))
+        .cwd(&fx.repo)
+        .env("GITHUB_OUTPUT", &out)
+        .env("BEFORE_REV", &base)
+        .env("DEPLOY_TARGETS", "//apps/x:image")
+        .env("TD_BIN", &td_script)
+        .env("BUILDBUDDY_API_KEY", "unused")
+        .env("TD_CWD_LOG", &td_cwd_log)
+        .go();
+
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_has(&read(&out), "affected=false", "nothing affected");
+    let expected_cwd = std::fs::canonicalize(&fx.repo).unwrap();
+    assert_eq!(
+        read(&td_cwd_log).trim(),
+        expected_cwd.to_str().unwrap(),
+        "default AFTER_REV=HEAD must run TD directly in the caller repo"
+    );
+}

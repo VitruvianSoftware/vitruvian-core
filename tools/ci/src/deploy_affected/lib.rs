@@ -450,6 +450,86 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
         td_universe.extend_from_slice(&t);
     }
 
+    let head_r = capture(
+        0,
+        Command::new("git").args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]),
+    );
+    let after_r = capture(
+        0,
+        Command::new("git")
+            .args(["rev-parse", "--verify", "--quiet"])
+            .arg(os(&cat(&[&after_rev, b"^{commit}"]))),
+    );
+    if !head_r.ok() || !after_r.ok() {
+        return emit(
+            b"true",
+            b"AFTER_REV does not resolve to a commit",
+            b"degraded",
+        );
+    }
+    let head_oid = subst(head_r.stdout);
+    let after_oid = subst(after_r.stdout);
+
+    struct WorktreeGuard {
+        tmp_parent: std::path::PathBuf,
+        wt_path: std::path::PathBuf,
+    }
+    impl Drop for WorktreeGuard {
+        fn drop(&mut self) {
+            let _ = Command::new("git")
+                .args(["worktree", "remove", "--force"])
+                .arg(&self.wt_path)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+            let _ = std::fs::remove_dir_all(&self.tmp_parent);
+        }
+    }
+
+    let mut _wt_guard: Option<WorktreeGuard> = None;
+    let mut td_cwd: Option<std::path::PathBuf> = None;
+    if after_oid != head_oid {
+        let tmp = match mktemp_dir() {
+            Ok(d) => d,
+            Err(_) => {
+                return emit(
+                    b"true",
+                    b"mktemp failed for AFTER_REV worktree",
+                    b"degraded",
+                );
+            }
+        };
+        let tmp_parent = shell_compat::path(&tmp).to_path_buf();
+        let wt_path = tmp_parent.join("wt");
+        let guard = WorktreeGuard {
+            tmp_parent,
+            wt_path: wt_path.clone(),
+        };
+        let add_r = capture(
+            0,
+            Command::new("git")
+                .args(["worktree", "add", "--detach", "--quiet"])
+                .arg(&wt_path)
+                .arg(os(&after_oid)),
+        );
+        if !add_r.ok() {
+            if !add_r.stderr.is_empty() {
+                err(&add_r.stderr);
+            }
+            return emit(
+                b"true",
+                b"git worktree add for AFTER_REV failed",
+                b"degraded",
+            );
+        }
+        _wt_guard = Some(guard);
+        td_cwd = Some(wt_path);
+    }
+
+    let td_bin = std::fs::canonicalize(shell_compat::path(&td))
+        .unwrap_or_else(|_| shell_compat::path(&td).to_path_buf());
+
     let bb_key = env_or_empty("BUILDBUDDY_API_KEY");
     out(&cat(&[
         b"deploy-affected: computing affected deploy targets since ",
@@ -474,23 +554,24 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
             );
         }
     };
-    let rc = status(
-        208,
-        Command::new(os(&td))
-            .arg("--bazel")
-            .arg("bazel")
-            .arg("--targets")
-            .arg(os(&td_universe))
-            .arg("--bazel-opts=--config=remotecache-ci")
-            .arg(os(&cat(&[
-                b"--bazel-opts=--remote_header=x-buildbuddy-api-key=",
-                &bb_key,
-            ])))
-            .arg("--before-query-error-behavior=ignore-and-build-all")
-            .arg(os(&before_rev))
-            .stdout(std::process::Stdio::from(td_out)),
-        false,
-    );
+    let mut td_cmd = Command::new(&td_bin);
+    td_cmd
+        .arg("--bazel")
+        .arg("bazel")
+        .arg("--targets")
+        .arg(os(&td_universe))
+        .arg("--bazel-opts=--config=remotecache-ci")
+        .arg(os(&cat(&[
+            b"--bazel-opts=--remote_header=x-buildbuddy-api-key=",
+            &bb_key,
+        ])))
+        .arg("--before-query-error-behavior=ignore-and-build-all")
+        .arg(os(&before_rev))
+        .stdout(std::process::Stdio::from(td_out));
+    if let Some(ref dir) = td_cwd {
+        td_cmd.current_dir(dir);
+    }
+    let rc = status(208, &mut td_cmd, false);
     if rc != 0 {
         return emit(
             b"true",
