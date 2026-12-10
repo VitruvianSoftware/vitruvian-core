@@ -842,13 +842,15 @@ public enum VitruvianSpeakerCommandLine {
     /// broadcast; this Mac or this phone speaking adds its own time.
     /// `restyle` is `--announce`'s rewording, which can take both models'
     /// time limits; the reworded text is never longer than the speech
-    /// length allows, so the rest still holds.
+    /// length allows, and a rewrite for listening is timed as half as long
+    /// again as the reply (`AnnouncementStylist.spokenForTiming`).
     static func announceTimeout(_ text: String, config: SpeakerConfig, restyle: Bool = false,
                                 aiVoices: AIVoiceStore) -> TimeInterval {
         var timeout: TimeInterval = 20
-        let spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
+        var spoken = GoogleHomeClient.cleanForSpeech(text, length: config.effectiveSpeechLength)
         if restyle && AnnouncementStylist.rewrites(config) {
-            timeout += AnnouncementStylist.worstCaseSeconds
+            timeout += AnnouncementStylist.worstCaseSeconds(for: config)
+            spoken = AnnouncementStylist.spokenForTiming(text, config: config)
         }
         if config.effectiveSpeakLocal || config.effectiveSpeakPhone {
             timeout += LocalSpeaker.timeLimit(for: spoken)

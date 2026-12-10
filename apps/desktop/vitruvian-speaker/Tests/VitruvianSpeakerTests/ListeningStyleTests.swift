@@ -1,0 +1,357 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// "Written for listening" (`announcement_style: listening`): a model says the
+// whole reply again for the ear, and the rewrite is only spoken when it kept
+// every fact and added none. Nothing here reaches the network: every model is
+// a fake.
+
+/// A model that answers, fails or stalls, and records what it was asked.
+private final class ListeningModel: StyleRewriting, @unchecked Sendable {
+    enum Behaviour { case answer(String), fail, stall }
+    private let lock = NSLock()
+    private let behaviour: Behaviour
+    private var _calls: [(text: String, instructions: String, maxOutputTokens: Int?)] = []
+    var calls: [(text: String, instructions: String, maxOutputTokens: Int?)] { lock.withLock { _calls } }
+    private var _gaveUp = false
+    /// A stalled call was cancelled: the stylist gave up on it.
+    var gaveUp: Bool { lock.withLock { _gaveUp } }
+
+    init(_ behaviour: Behaviour) { self.behaviour = behaviour }
+
+    func rewrite(_ text: String, instructions: String, apiKey: String?) async throws -> String {
+        try await rewrite(text, instructions: instructions, apiKey: apiKey, maxOutputTokens: nil)
+    }
+
+    func rewrite(_ text: String, instructions: String, apiKey: String?, maxOutputTokens: Int?) async throws -> String {
+        lock.withLock { _calls.append((text, instructions, maxOutputTokens)) }
+        switch behaviour {
+        case .answer(let out): return out
+        case .fail: throw StyleRewriteError.unavailable("no model")
+        case .stall:
+            // Stalls until cancelled; a stylist that never gives up hangs
+            // here, and the test target's own timeout fails it.
+            do { try await Task.sleep(for: .seconds(3600)) } catch {
+                lock.withLock { _gaveUp = true }
+                throw error
+            }
+            return "too late"
+        }
+    }
+}
+
+private final class LogLines: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [String] = []
+    func add(_ s: String) { lock.withLock { items.append(s) } }
+    var all: [String] { lock.withLock { items } }
+}
+
+private func listening(model: StyleModel = .apple, length: SpeechLength = .full) -> SpeakerConfig {
+    var c = SpeakerConfig()
+    c.announcementStyle = .listening
+    c.styleModel = model
+    c.speechLength = length
+    return c
+}
+
+/// A real shape of reply: a table, PR numbers, a path, a duration.
+private let tableReply = """
+    Both PRs are open and green.
+
+    | PR | Change | Before | After |
+    |---|---|---|---|
+    | #6277 | Cache the crate hub | 51.4s | 12.9s |
+    | #6281 | Share test helpers | 197 s | 140 s |
+
+    The change is in `apps/desktop/vitruvian-speaker/Sources/VitruvianSpeakerCore/AnnouncementStylist.swift`.
+    ```swift
+    let x = 1
+    ```
+    Next: James approves PR #6277.
+    """
+
+private let faithfulRewrite = """
+    Both pull requests are open and green. PR 6277 caches the crate hub: it went from about 51 seconds \
+    to about 13 seconds. PR 6281 shares test helpers: it went from 197 seconds to 140 seconds. The change \
+    is in the AnnouncementStylist file. Next, James approves PR 6277.
+    """
+
+private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningModel(.fail),
+                     key: String? = nil, timeout: Double = 4, listeningTimeout: Double = 4,
+                     log: LogLines = LogLines()) -> AnnouncementStylist {
+    AnnouncementStylist(
+        gemini: gemini, apple: apple, geminiKey: { key }, timeout: timeout,
+        listeningTimeouts: .init(gemini: listeningTimeout, apple: listeningTimeout), log: { log.add($0) })
+}
+
+// MARK: - The setting
+
+@Suite struct ListeningStyleSettingTests {
+    @Test func itIsAChoiceRightAfterAsWritten() {
+        #expect(AnnouncementStyle.listening.rawValue == "listening")
+        #expect(AnnouncementStyle.listening.label == "Written for listening")
+        let values = SettingsCatalog.announcementStyleChoices.map(\.value)
+        #expect(values.prefix(2) == ["verbatim", "listening"])
+    }
+
+    @Test func itRoundTripsAndAnOlderNameStillReadsAsWritten() throws {
+        var c = SpeakerConfig()
+        c.effectiveAnnouncementStyle = .listening
+        let data = try JSONEncoder().encode(c)
+        let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(json["announcement_style"] as? String == "listening")
+        #expect(try JSONDecoder().decode(SpeakerConfig.self, from: data).effectiveAnnouncementStyle == .listening)
+    }
+
+    @Test func itRewritesButNeverSummarises() {
+        let c = listening()
+        #expect(AnnouncementStylist.rewrites(c))
+        #expect(!AnnouncementStylist.summarises(c))
+        #expect(SettingsCatalog.Key.styleModel.shown(config: {
+            var shown = c
+            shown.announceClaudeCode = true
+            return shown
+        }()) == SettingsCatalog.Key.announcementStyle.shown(config: {
+            var shown = c
+            shown.announceClaudeCode = true
+            return shown
+        }()), "the model picker shows for it, as for every rewriting style")
+    }
+
+    @Test func itsInstructionKeepsEveryFactRatherThanSummarising() throws {
+        let text = try #require(AnnouncementStylist.instructions(for: listening()))
+        #expect(!text.contains("one or two short sentences"), "it must not ask for a summary")
+        #expect(text.contains("Keep every fact"))
+        #expect(text.localizedCaseInsensitiveContains("table"))
+        #expect(text.contains("PR 6277"))
+    }
+}
+
+// MARK: - The stylist
+
+@Suite struct ListeningStylistTests {
+    @Test func aFaithfulRewriteIsSpokenCleaned() async throws {
+        let apple = ListeningModel(.answer(faithfulRewrite))
+        let out = await stylist(apple: apple).style(tableReply, config: listening())
+        #expect(out == GoogleHomeClient.cleanForSpeech(faithfulRewrite, length: .full))
+        let call = try #require(apple.calls.first)
+        #expect(call.instructions == AnnouncementStylist.instructions(for: listening()))
+    }
+
+    @Test func theModelSeesTheTableRowsButNotTheCode() async throws {
+        let apple = ListeningModel(.answer(faithfulRewrite))
+        _ = await stylist(apple: apple).style(tableReply, config: listening())
+        let input = try #require(apple.calls.first?.text)
+        #expect(input.contains("| #6277 | Cache the crate hub | 51.4s | 12.9s |\n| #6281"), "one row per line")
+        #expect(!input.contains("let x = 1"))
+        #expect(!input.contains("```"))
+    }
+
+    @Test func itAsksForRoomForTheWholeReply() async throws {
+        let apple = ListeningModel(.answer(faithfulRewrite))
+        _ = await stylist(apple: apple).style(tableReply, config: listening())
+        let tokens = try #require(apple.calls.first?.maxOutputTokens)
+        #expect(tokens >= 1024)
+    }
+
+    @Test func aRewriteThatDropsAPRNumberIsNotSpoken() async {
+        let log = LogLines()
+        let dropped = faithfulRewrite.replacingOccurrences(of: "PR 6281 shares", with: "Another one shares")
+        let out = await stylist(apple: ListeningModel(.answer(dropped)), log: log).style(tableReply, config: listening())
+        #expect(out == GoogleHomeClient.cleanForSpeech(tableReply, length: .full), "as written instead")
+        #expect(log.all.contains { $0.contains("dropped") })
+    }
+
+    @Test func aRewriteThatInventsANumberIsNotSpoken() async {
+        let invented = faithfulRewrite + " That saves 25 minutes a day."
+        let out = await stylist(apple: ListeningModel(.answer(invented))).style(tableReply, config: listening())
+        #expect(out == GoogleHomeClient.cleanForSpeech(tableReply, length: .full))
+    }
+
+    @Test func aRewriteThatFlipsAnOutcomeIsNotSpoken() async {
+        let reply = "The build failed on #6290, so nothing was merged. I'll retry it after lunch with Greg."
+            + " It needs your approval first, and the queue is paused until then for everyone."
+        let flipped = "The build passed on PR 6290, so it was merged. I'll retry it after lunch with Greg."
+            + " It needs your approval first, and the queue is paused until then for everyone."
+        let out = await stylist(apple: ListeningModel(.answer(flipped))).style(reply, config: listening())
+        #expect(out == GoogleHomeClient.cleanForSpeech(reply, length: .full))
+    }
+
+    @Test func geminiIsTriedFirstWhenChosenAndAppleWhenItFailsTheCheck() async {
+        let gemini = ListeningModel(.answer("Something else entirely about 99 bottles."))
+        let apple = ListeningModel(.answer(faithfulRewrite))
+        let out = await stylist(apple: apple, gemini: gemini, key: "k")
+            .style(tableReply, config: listening(model: .gemini))
+        #expect(gemini.calls.count == 1)
+        #expect(out == GoogleHomeClient.cleanForSpeech(faithfulRewrite, length: .full))
+    }
+
+    /// No wall-clock bound (a busy CI runner took 17 s, and #5749 learned
+    /// the same): the stalled call must be cancelled, or this hangs and the
+    /// target's own timeout fails it.
+    @Test func aModelThatStallsIsGivenUpOnAtTheListeningLimit() async {
+        let gemini = ListeningModel(.stall), apple = ListeningModel(.stall)
+        let out = await stylist(apple: apple, gemini: gemini, key: "k", listeningTimeout: 0.2)
+            .style(tableReply, config: listening(model: .gemini))
+        #expect(out == GoogleHomeClient.cleanForSpeech(tableReply, length: .full))
+        #expect(gemini.calls.count == 1 && gemini.gaveUp, "Gemini was asked, then given up on")
+        #expect(apple.calls.count == 1 && apple.gaveUp, "Apple was asked, then given up on")
+    }
+
+    @Test func noModelReadsTheReplyAsWritten() async {
+        let out = await stylist(apple: ListeningModel(.fail)).style(tableReply, config: listening())
+        #expect(out == GoogleHomeClient.cleanForSpeech(tableReply, length: .full))
+    }
+
+    @Test func aShortPlainReplyAsksNoModel() async {
+        let apple = ListeningModel(.answer("Anything."))
+        let out = await stylist(apple: apple).style("Done. The tests pass.", config: listening())
+        #expect(apple.calls.isEmpty)
+        #expect(out == "Done. The tests pass.")
+    }
+
+    @Test func theInputIsCappedForTheSpeechLength() async throws {
+        let long = (1...400).map { "Line \($0) says something plain." }.joined(separator: "\n")
+        let apple = ListeningModel(.answer("x"))
+        _ = await stylist(apple: apple).style(long, config: listening(length: .summary))
+        let input = try #require(apple.calls.first?.text)
+        #expect(input.count <= 2 * SpeechLength.summary.maxCharacters)
+        #expect(input.hasSuffix("."), "cut at a line, never mid-word")
+    }
+
+    @Test func theTimeLimitCoversListening() {
+        var c = SpeakerConfig()
+        c.speakHome = true
+        let none = AIVoiceStore(root: FileManager.default.temporaryDirectory.appendingPathComponent("no-voices-\(UUID().uuidString)"))
+        let base = VitruvianSpeakerCommandLine.announceTimeout(tableReply, config: c, restyle: true, aiVoices: none)
+        c.effectiveAnnouncementStyle = .listening
+        let styled = VitruvianSpeakerCommandLine.announceTimeout(tableReply, config: c, restyle: true, aiVoices: none)
+        #expect(styled >= base + AnnouncementStylist.worstCaseSeconds(for: c))
+        #expect(AnnouncementStylist.worstCaseSeconds(for: c) > AnnouncementStylist.worstCaseSeconds)
+    }
+}
+
+// MARK: - The fidelity check
+
+@Suite struct ListeningFidelityTests {
+    private func check(_ original: String, _ rewrite: String) -> ListeningFidelity.Report {
+        ListeningFidelity.check(original: original, rewrite: rewrite)
+    }
+
+    @Test func aFaithfulTableRewritePasses() {
+        let r = check(tableReply, faithfulRewrite)
+        #expect(r.passes, "dropped \(r.dropped), invented \(r.invented)")
+    }
+
+    @Test func aPRNumberMustBeKeptExactly() {
+        #expect(check("I opened PR #6306.", "I opened PR 6306.").passes)
+        #expect(check("I opened PR #6306.", "I opened PR 6036.").dropped == ["6306"])
+        #expect(check("I opened PR #6306.", "I opened PR 6036.").invented == ["6036"])
+    }
+
+    @Test func aMeasurementMayBeRoundedButACountMayNot() {
+        #expect(check("It took 51.4s.", "It took about 51 seconds.").passes)
+        #expect(check("It took 197 s.", "It took about 200 seconds.").passes)
+        #expect(check("Peak memory was 2.53 GB.", "Peak memory was about 2.5 gigabytes.").passes)
+        #expect(!check("All 20 CI checks passed.", "All 25 CI checks passed.").passes)
+        #expect(!check("It took 51.4s.", "It took about 80 seconds.").passes)
+    }
+
+    @Test func numbersInWordsCount() {
+        #expect(check("Three PRs landed.", "3 PRs landed.").passes)
+        #expect(check("All 6 plugins are on 0.1.5.", "All six plugins are on 0.1.5.").passes)
+        #expect(check("All 6 plugins are on 0.1.5.", "All twenty-one plugins are on 0.1.5.").invented == ["twenty-one"])
+    }
+
+    @Test func aVersionMustBeExact() {
+        #expect(check("Speaker 1.51.3 is out.", "Speaker 1.51.3 is out.").passes)
+        #expect(check("Speaker 1.51.3 is out.", "Speaker 1.51 is out.").dropped == ["1.51.3"])
+    }
+
+    @Test func aDroppedOrInventedNameIsCaught() {
+        #expect(check("I sent the reply to Greg and Louis.", "I sent the reply to Greg.").dropped == ["Louis"])
+        #expect(check("I sent the reply to Greg.", "I sent the reply to Greg and Kubernetes.").invented == ["Kubernetes"])
+    }
+
+    @Test func aPathIsKeptByItsMeaningfulPart() {
+        let original = "The fix is in `Sources/VitruvianSpeakerCore/SpeakableNames.swift`."
+        #expect(check(original, "The fix is in the SpeakableNames file.").passes)
+        #expect(check(original, "The fix is in the speakable names file.").passes)
+        #expect(!check(original, "The fix is in a file.").passes)
+    }
+
+    @Test func anEmailIsKeptByWhoseItIs() {
+        #expect(check("Sent to greg@example.com.", "Sent to Greg's address.").passes)
+        #expect(!check("Sent to greg@example.com.", "Sent to the address.").passes)
+    }
+
+    @Test func aDateMaySayItsMonth() {
+        #expect(check("It ships on 2026-12-09.", "It ships on December 9.").passes)
+        #expect(!check("It ships on 2026-12-09.", "It ships on December 19.").passes)
+    }
+
+    @Test func anOutcomeMustNotFlip() {
+        #expect(check("The build failed.", "The build did not pass.").passes == false, "failed must be said")
+        #expect(check("The build failed.", "The build passed.").dropped.contains("failed"))
+        #expect(check("The build failed.", "The build passed.").invented.contains("passed"))
+        #expect(check("It was not merged.", "It was merged.").dropped.contains("not"))
+    }
+
+    @Test func aCommitAndACaseNumberAreKept() {
+        #expect(check("Landed as 111b1b28.", "Landed as 111b1b28.").passes)
+        #expect(!check("Landed as 111b1b28.", "Landed.").passes)
+        #expect(check("It is case 2026-GBL-48449.", "It is case 2026 GBL 48449.").passes)
+    }
+
+    // False alarms seen on James's replies (the style lab, 2026-12-09): each
+    // made a faithful Gemini rewrite read as written.
+    @Test func aDateMaySwapItsOrderOrSpellItsMonthOut() {
+        #expect(check("D&B's deadline is 21 December.", "D and B's deadline is December 21st.").passes)
+        #expect(check("Due Dec 18, then Dec 21.", "It is due December 18th, then December 21st.").passes)
+        #expect(!check("Due Dec 18.", "It is due December 21st.").passes)
+    }
+
+    @Test func aShortcutKeyMaySayItsName() {
+        #expect(check("Press Shift + Cmd + A to open it.", "Press Shift plus Command plus A to open it.").passes)
+    }
+
+    @Test func aTablesColumnLabelsAreNotFacts() {
+        let table = "| Optimization | Measured Improvement |\n|---|---|\n| Crate hub | -39% compile steps |"
+        #expect(check(table, "The crate hub change cut compile steps by 39 percent.").passes)
+        let flat = "| Optimization | Measured Improvement | |---|---| | Crate hub | -39% compile steps |"
+        #expect(check(flat, "The crate hub change cut compile steps by 39 percent.").passes)
+    }
+
+    @Test func anAddressWrittenOutIsTheSameAddress() {
+        #expect(check("All three units (192.168.86.1, .26, and .27) are on port 6.",
+                      "All three units, at 192.168.86.1, 192.168.86.26 and 192.168.86.27, are on port 6.").passes)
+        #expect(!check("The router is 192.168.86.1.", "The router is 192.168.86.99.").passes)
+    }
+
+    @Test func aTimeIsKept() {
+        #expect(check("Checked at 10:11 PM: no new replies.", "Checked at 10:11 PM. No new replies.").passes)
+        #expect(!check("Checked at 10:11 PM: no new replies.", "Checked tonight. No new replies.").passes)
+    }
+}
