@@ -88,8 +88,9 @@ enum DropFrame<T: TreeNode> {
 }
 
 trait TreeNode: Sized {
-    type Text: Clone + PartialEq;
+    type Text: Clone + PartialEq + Default;
     fn as_node(&self) -> NodeRef<'_, Self::Text, Self>;
+    fn take_str(&mut self) -> Self::Text;
     fn eq_step<'a>(a: &'a Self, b: &'a Self) -> EqStep<'a, Self::Text, Self>;
     fn take_children(&mut self) -> Option<DropFrame<Self>>;
     fn null() -> Self;
@@ -151,6 +152,13 @@ impl TreeNode for Value {
         tree_eq_step!(Value, a, b)
     }
     #[inline(always)]
+    fn take_str(&mut self) -> Self::Text {
+        match self {
+            Value::Str(s) => std::mem::take(s),
+            _ => Self::Text::default(),
+        }
+    }
+    #[inline(always)]
     fn null() -> Self {
         Value::Null
     }
@@ -209,6 +217,13 @@ impl TreeNode for CodepointValue {
     #[inline(always)]
     fn eq_step<'a>(a: &'a Self, b: &'a Self) -> EqStep<'a, Self::Text, Self> {
         tree_eq_step!(CodepointValue, a, b)
+    }
+    #[inline(always)]
+    fn take_str(&mut self) -> Self::Text {
+        match self {
+            CodepointValue::Str(s) => std::mem::take(s),
+            _ => Self::Text::default(),
+        }
     }
     #[inline(always)]
     fn null() -> Self {
@@ -357,6 +372,98 @@ fn clone_tree<T: TreeNode>(root: &T) -> T {
                         unreachable!()
                     };
                     val = T::obj(out);
+                }
+            }
+        }
+    }
+}
+
+/// Builds a caller's own value type from a parsed document; see
+/// [`Value::convert`] and [`CodepointValue::convert`]. `K` is the string type
+/// (`String` or code points). Tools that keep their own value type (a dict with
+/// an index, Python's `str` as code points, an unbounded int) parse with this
+/// module and convert, instead of keeping a parser of their own.
+pub trait JsonBuilder<K> {
+    type Out;
+    fn null(&mut self) -> Self::Out;
+    fn bool(&mut self, b: bool) -> Self::Out;
+    /// An integer's text exactly as the document wrote it (`-0` stays `-0`).
+    fn int(&mut self, text: &str) -> Self::Out;
+    fn float(&mut self, f: f64) -> Self::Out;
+    fn str(&mut self, s: K) -> Self::Out;
+    fn arr(&mut self, items: Vec<Self::Out>) -> Self::Out;
+    /// Entries in document order, already deduplicated as `json.loads` does.
+    fn obj(&mut self, entries: Vec<(K, Self::Out)>) -> Self::Out;
+}
+
+enum ConvertFrame<T: TreeNode, O> {
+    Arr(std::vec::IntoIter<T>, Vec<O>),
+    Obj(std::vec::IntoIter<(T::Text, T)>, Vec<(T::Text, O)>, T::Text),
+}
+
+fn convert_leaf<T: TreeNode, B: JsonBuilder<T::Text>>(node: &mut T, b: &mut B) -> B::Out {
+    match node.as_node() {
+        NodeRef::Null => b.null(),
+        NodeRef::Bool(x) => b.bool(x),
+        NodeRef::Int(s) => b.int(s),
+        NodeRef::Float(f) => b.float(f),
+        NodeRef::Str(_) => {
+            let s = node.take_str();
+            b.str(s)
+        }
+        NodeRef::Arr(_) => b.arr(Vec::new()),
+        NodeRef::Obj(_) => b.obj(Vec::new()),
+    }
+}
+
+/// Moves `root` into the builder's tree without recursion, so documents nested
+/// up to [`CPYTHON_312_MAX_DEPTH`] convert on any thread's stack.
+fn convert_tree<T: TreeNode, B: JsonBuilder<T::Text>>(root: T, b: &mut B) -> B::Out {
+    let mut stack: Vec<ConvertFrame<T, B::Out>> = Vec::new();
+    let mut cur = root;
+    loop {
+        let mut out = match cur.take_children() {
+            Some(DropFrame::Arr(mut rest)) => {
+                let first = rest.next().expect("non-empty array");
+                let items = Vec::with_capacity(rest.len() + 1);
+                stack.push(ConvertFrame::Arr(rest, items));
+                cur = first;
+                continue;
+            }
+            Some(DropFrame::Obj(mut rest)) => {
+                let (key, first) = rest.next().expect("non-empty object");
+                let entries = Vec::with_capacity(rest.len() + 1);
+                stack.push(ConvertFrame::Obj(rest, entries, key));
+                cur = first;
+                continue;
+            }
+            None => convert_leaf(&mut cur, b),
+        };
+        loop {
+            match stack.last_mut() {
+                None => return out,
+                Some(ConvertFrame::Arr(rest, items)) => {
+                    items.push(out);
+                    if let Some(next) = rest.next() {
+                        cur = next;
+                        break;
+                    }
+                    let Some(ConvertFrame::Arr(_, items)) = stack.pop() else {
+                        unreachable!()
+                    };
+                    out = b.arr(items);
+                }
+                Some(ConvertFrame::Obj(rest, entries, key)) => {
+                    entries.push((std::mem::take(key), out));
+                    if let Some((next_key, next)) = rest.next() {
+                        *key = next_key;
+                        cur = next;
+                        break;
+                    }
+                    let Some(ConvertFrame::Obj(_, entries, _)) = stack.pop() else {
+                        unreachable!()
+                    };
+                    out = b.obj(entries);
                 }
             }
         }
@@ -536,7 +643,21 @@ impl Drop for CodepointValue {
     }
 }
 
+impl CodepointValue {
+    /// Moves this value into a caller's own tree (see [`JsonBuilder`]),
+    /// without recursion.
+    pub fn convert<B: JsonBuilder<Vec<u32>>>(self, b: &mut B) -> B::Out {
+        convert_tree(self, b)
+    }
+}
+
 impl Value {
+    /// Moves this value into a caller's own tree (see [`JsonBuilder`]),
+    /// without recursion.
+    pub fn convert<B: JsonBuilder<String>>(self, b: &mut B) -> B::Out {
+        convert_tree(self, b)
+    }
+
     /// Drop a [`Value`]. [`Value`]'s [`Drop`] implementation is iterative, so
     /// normal `drop(v)` is already safe for deeply nested values.
     pub fn drop_iteratively(self) {
@@ -554,6 +675,42 @@ impl Value {
     /// `key in d` on an object; `false` for a missing key or a non-object.
     pub fn has(&self, key: &str) -> bool {
         self.get(key).is_some()
+    }
+
+    /// `d[key]` for assignment on an object; `None` for a missing key or a
+    /// non-object.
+    pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
+        match self {
+            Value::Obj(items) => items.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    /// `d[key] = value` on an object: an existing key keeps its place, a new
+    /// one goes last. Does nothing to a non-object.
+    pub fn set(&mut self, key: &str, value: Value) {
+        if let Value::Obj(items) = self {
+            match items.iter_mut().find(|(k, _)| k == key) {
+                Some(slot) => slot.1 = value,
+                None => items.push((key.to_string(), value)),
+            }
+        }
+    }
+
+    /// `d.pop(key, None)` on an object; `None` for a missing key or a
+    /// non-object.
+    pub fn remove(&mut self, key: &str) -> Option<Value> {
+        match self {
+            Value::Obj(items) => {
+                let i = items.iter().position(|(k, _)| k == key)?;
+                Some(items.remove(i).1)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, Value::Null)
     }
 
     pub fn as_str(&self) -> Option<&str> {
@@ -977,6 +1134,21 @@ impl JsonError {
             self.py_msg, self.line, self.col, self.py_pos
         )
     }
+
+    /// The exception CPython 3.12's `json.loads` raises for this error: its
+    /// class as a traceback's last line names it, and its `str()`.
+    /// `JSONDecodeError` for bad text, `ValueError` for an integer over the
+    /// digit limit, `RecursionError` for nesting over the depth limit.
+    pub fn python_exception(&self) -> (&'static str, String) {
+        match self.kind {
+            JsonErrorKind::Decode => ("json.decoder.JSONDecodeError", self.python_str()),
+            JsonErrorKind::IntDigitLimit => ("ValueError", self.msg.clone()),
+            JsonErrorKind::Recursion => (
+                "RecursionError",
+                self.recursion_msg.unwrap_or(self.msg.as_str()).to_string(),
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for JsonError {
@@ -1066,7 +1238,7 @@ pub fn loads_codepoints(
 }
 
 trait Sink {
-    type Str: Eq;
+    type Str: Eq + std::hash::Hash + Clone;
     type Val;
     fn new_str() -> Self::Str;
     fn push_cp(s: &mut Self::Str, cp: u32);
@@ -1230,7 +1402,45 @@ fn parse_codepoints<S: Sink>(
 
 enum Frame<S: Sink> {
     Arr(Vec<S::Val>),
-    Obj(Vec<(S::Str, S::Val)>, S::Str),
+    /// Entries so far, the key being read, and (once the object is big enough
+    /// for a linear search to cost more than hashing) each key's position.
+    Obj(Vec<(S::Str, S::Val)>, S::Str, Option<KeyIndex<S>>),
+}
+
+type KeyIndex<S> = std::collections::HashMap<<S as Sink>::Str, usize>;
+
+/// Objects with this many keys find a repeated key by hash, not by scanning.
+const OBJ_INDEX_AT: usize = 32;
+
+/// `d[k] = val` while reading an object: a repeated key keeps its first
+/// position and takes the last value.
+fn obj_insert<S: Sink>(
+    items: &mut Vec<(S::Str, S::Val)>,
+    index: &mut Option<KeyIndex<S>>,
+    k: S::Str,
+    val: S::Val,
+) {
+    let found = match index {
+        Some(map) => map.get(&k).copied(),
+        None => items.iter().position(|(ek, _)| *ek == k),
+    };
+    if let Some(i) = found {
+        S::drop_val(std::mem::replace(&mut items[i].1, val));
+        return;
+    }
+    if let Some(map) = index {
+        map.insert(k.clone(), items.len());
+    }
+    items.push((k, val));
+    if index.is_none() && items.len() >= OBJ_INDEX_AT {
+        *index = Some(
+            items
+                .iter()
+                .enumerate()
+                .map(|(i, (ek, _))| (ek.clone(), i))
+                .collect(),
+        );
+    }
 }
 
 struct FrameStack<S: Sink>(Vec<Frame<S>>);
@@ -1244,7 +1454,7 @@ impl<S: Sink> Drop for FrameStack<S> {
                         S::drop_val(v);
                     }
                 }
-                Frame::Obj(items, _) => {
+                Frame::Obj(items, _, _) => {
                     for (_, v) in items {
                         S::drop_val(v);
                     }
@@ -1362,7 +1572,7 @@ impl<'a> Parser<'a> {
                             container = Some(S::obj(Vec::new()));
                         } else {
                             let key = self.object_key::<S>()?;
-                            stack.0.push(Frame::Obj(Vec::new(), key));
+                            stack.0.push(Frame::Obj(Vec::new(), key, None));
                             continue;
                         }
                     } else if self.peek() == Some(']' as u32) {
@@ -1387,14 +1597,9 @@ impl<'a> Parser<'a> {
                         items.push(val);
                         (']' as u32, true)
                     }
-                    Frame::Obj(items, key) => {
+                    Frame::Obj(items, key, index) => {
                         let k = std::mem::replace(key, S::new_str());
-                        if let Some(slot) = items.iter_mut().find(|(ek, _)| *ek == k) {
-                            let old = std::mem::replace(&mut slot.1, val);
-                            S::drop_val(old);
-                        } else {
-                            items.push((k, val));
-                        }
+                        obj_insert::<S>(items, index, k, val);
                         ('}' as u32, false)
                     }
                 };
@@ -1404,7 +1609,7 @@ impl<'a> Parser<'a> {
                         self.i += 1;
                         val = match stack.0.pop().expect("frame present") {
                             Frame::Arr(items) => S::arr(items),
-                            Frame::Obj(items, _) => S::obj(items),
+                            Frame::Obj(items, _, _) => S::obj(items),
                         };
                     }
                     Some(ch) if ch == ',' as u32 => {
@@ -1412,7 +1617,7 @@ impl<'a> Parser<'a> {
                         self.ws();
                         if !is_arr {
                             let key = self.object_key::<S>()?;
-                            if let Some(Frame::Obj(_, slot)) = stack.0.last_mut() {
+                            if let Some(Frame::Obj(_, slot, _)) = stack.0.last_mut() {
                                 *slot = key;
                             }
                         }
@@ -1914,6 +2119,13 @@ fn format_value<F: JsonFormat>(root: &Value, fmt: &F, out: &mut String) {
             }
         }
     }
+}
+
+/// A string as `json.dumps` writes it, quotes included.
+pub fn quote(s: &str, ensure_ascii: bool) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    write_str(s, ensure_ascii, &mut out);
+    out
 }
 
 fn write_str(s: &str, ensure_ascii: bool, out: &mut String) {
@@ -3526,5 +3738,228 @@ mod tests {
             };
             verify_cp_tree(mk_first(D, "1"), mk_first(D, "2"));
         });
+    }
+
+    /// Rebuilds the parsed tree as text, so a test can see every node the
+    /// builder was handed and in what order.
+    struct Echo;
+
+    impl JsonBuilder<String> for Echo {
+        type Out = String;
+        fn null(&mut self) -> String {
+            "N".into()
+        }
+        fn bool(&mut self, b: bool) -> String {
+            format!("B{b}")
+        }
+        fn int(&mut self, text: &str) -> String {
+            format!("I{text}")
+        }
+        fn float(&mut self, f: f64) -> String {
+            format!("F{f:?}")
+        }
+        fn str(&mut self, s: String) -> String {
+            format!("S{s:?}")
+        }
+        fn arr(&mut self, items: Vec<String>) -> String {
+            format!("[{}]", items.join(","))
+        }
+        fn obj(&mut self, entries: Vec<(String, String)>) -> String {
+            let inner: Vec<String> = entries.iter().map(|(k, v)| format!("{k}={v}")).collect();
+            format!("{{{}}}", inner.join(","))
+        }
+    }
+
+    struct Depth;
+
+    impl JsonBuilder<Vec<u32>> for Depth {
+        type Out = usize;
+        fn null(&mut self) -> usize {
+            0
+        }
+        fn bool(&mut self, _: bool) -> usize {
+            0
+        }
+        fn int(&mut self, _: &str) -> usize {
+            0
+        }
+        fn float(&mut self, _: f64) -> usize {
+            0
+        }
+        fn str(&mut self, s: Vec<u32>) -> usize {
+            s.len()
+        }
+        fn arr(&mut self, items: Vec<usize>) -> usize {
+            1 + items.into_iter().max().unwrap_or(0)
+        }
+        fn obj(&mut self, entries: Vec<(Vec<u32>, usize)>) -> usize {
+            1 + entries.into_iter().map(|(_, d)| d).max().unwrap_or(0)
+        }
+    }
+
+    #[test]
+    fn convert_hands_every_node_to_the_builder_in_document_order() {
+        let v =
+            loads(r#"{"b": [1, -0, 2.5, true, null, "x", [], {}], "a": {"c": NaN}, "b": "last"}"#)
+                .unwrap();
+        assert_eq!(v.convert(&mut Echo), r#"{b=S"last",a={c=FNaN}}"#);
+        let v = loads(r#"[1, -0, 2.5, true, null, "x", [], {}, [[3]]]"#).unwrap();
+        assert_eq!(
+            v.convert(&mut Echo),
+            r#"[I1,I-0,F2.5,Btrue,N,S"x",[],{},[[I3]]]"#
+        );
+        assert_eq!(loads("7").unwrap().convert(&mut Echo), "I7");
+    }
+
+    #[test]
+    fn convert_keeps_lone_surrogates_and_survives_full_depth_on_a_small_stack() {
+        let doc: Vec<u32> = "[\"\\ud800\"]".chars().map(|c| c as u32).collect();
+        let v = loads_codepoints(&doc, &CodepointLoadOptions::default()).unwrap();
+        struct Units;
+        impl JsonBuilder<Vec<u32>> for Units {
+            type Out = Vec<u32>;
+            fn null(&mut self) -> Vec<u32> {
+                vec![]
+            }
+            fn bool(&mut self, _: bool) -> Vec<u32> {
+                vec![]
+            }
+            fn int(&mut self, _: &str) -> Vec<u32> {
+                vec![]
+            }
+            fn float(&mut self, _: f64) -> Vec<u32> {
+                vec![]
+            }
+            fn str(&mut self, s: Vec<u32>) -> Vec<u32> {
+                s
+            }
+            fn arr(&mut self, items: Vec<Vec<u32>>) -> Vec<u32> {
+                items.concat()
+            }
+            fn obj(&mut self, _: Vec<(Vec<u32>, Vec<u32>)>) -> Vec<u32> {
+                vec![]
+            }
+        }
+        assert_eq!(v.convert(&mut Units), vec![0xD800]);
+
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(|| {
+                let n = CPYTHON_312_MAX_DEPTH;
+                let text = format!("{}\"ab\"{}", "[".repeat(n - 1), "]".repeat(n - 1));
+                let doc: Vec<u32> = text.chars().map(|c| c as u32).collect();
+                let v = loads_codepoints(&doc, &CodepointLoadOptions::default()).unwrap();
+                assert_eq!(v.convert(&mut Depth), n - 1 + 2);
+                let text = format!("{}1{}", "{\"k\":".repeat(n), "}".repeat(n));
+                let doc: Vec<u32> = text.chars().map(|c| c as u32).collect();
+                let v = loads_codepoints(&doc, &CodepointLoadOptions::default()).unwrap();
+                assert_eq!(v.convert(&mut Depth), n);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn quote_is_dumps_of_a_str() {
+        for (text, ascii) in [
+            ("plain", true),
+            ("q\"b\\n\n\r\t\u{8}\u{c}\u{1}\u{7f}", true),
+            ("é😀", true),
+            ("é😀", false),
+            ("", true),
+        ] {
+            let opts = DumpOptions {
+                ensure_ascii: ascii,
+                ..DumpOptions::default()
+            };
+            assert_eq!(
+                quote(text, ascii),
+                dumps_with(&Value::Str(text.into()), &opts)
+            );
+        }
+        assert_eq!(quote("é😀\u{7f}", true), "\"\\u00e9\\ud83d\\ude00\\u007f\"");
+    }
+
+    #[test]
+    fn python_exception_names_what_json_loads_raises() {
+        let decode = loads("[1,]").unwrap_err();
+        assert_eq!(
+            decode.python_exception(),
+            (
+                "json.decoder.JSONDecodeError",
+                "Expecting value: line 1 column 4 (char 3)".to_string()
+            )
+        );
+        let digits = loads_with_limits(&"9".repeat(5), None, Some(4)).unwrap_err();
+        assert_eq!(
+            digits.python_exception(),
+            (
+                "ValueError",
+                "Exceeds the limit (4 digits) for integer string conversion: value has 5 digits; use sys.set_int_max_str_digits() to increase the limit".to_string()
+            )
+        );
+        let doc: Vec<u32> = "[[[1]]]".chars().map(|c| c as u32).collect();
+        let deep = loads_codepoints(
+            &doc,
+            &CodepointLoadOptions {
+                max_depth: Some(2),
+                max_int_digits: None,
+            },
+        )
+        .unwrap_err();
+        assert_eq!(
+            deep.python_exception(),
+            (
+                "RecursionError",
+                "maximum recursion depth exceeded while decoding a JSON array from a unicode string".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn object_mutators_keep_dict_order() {
+        let mut v = loads(r#"{"a": 1, "b": 2}"#).unwrap();
+        v.set("a", Value::Int("9".into()));
+        v.set("c", Value::Null);
+        assert_eq!(dumps(&v), r#"{"a": 9, "b": 2, "c": null}"#);
+        *v.get_mut("b").unwrap() = Value::Bool(true);
+        assert_eq!(v.remove("a"), Some(Value::Int("9".into())));
+        assert_eq!(v.remove("a"), None);
+        assert_eq!(dumps(&v), r#"{"b": true, "c": null}"#);
+        assert!(v.get("c").unwrap().is_null());
+        assert!(!v.is_null());
+
+        let mut list = Value::Arr(vec![]);
+        list.set("a", Value::Null);
+        assert_eq!(list.remove("a"), None);
+        assert!(list.get_mut("a").is_none());
+        assert_eq!(dumps(&list), "[]");
+    }
+
+    #[test]
+    fn big_objects_keep_first_position_last_value_past_the_hash_index() {
+        // Keys cycle so repeats land before, at and after OBJ_INDEX_AT.
+        for n in [OBJ_INDEX_AT - 1, OBJ_INDEX_AT, OBJ_INDEX_AT + 1, 200] {
+            let keys = n / 2 + 1;
+            let body: Vec<String> = (0..n).map(|i| format!("\"k{}\": {i}", i % keys)).collect();
+            let text = format!("{{{}}}", body.join(", "));
+            let mut want: Vec<(String, Value)> = Vec::new();
+            for i in 0..n {
+                let k = format!("k{}", i % keys);
+                let v = Value::Int(i.to_string());
+                match want.iter_mut().find(|(ek, _)| *ek == k) {
+                    Some(slot) => slot.1 = v,
+                    None => want.push((k, v)),
+                }
+            }
+            assert_eq!(loads(&text).unwrap(), Value::Obj(want), "n = {n}");
+            let doc: Vec<u32> = text.chars().map(|c| c as u32).collect();
+            let cp = loads_codepoints(&doc, &CodepointLoadOptions::default()).unwrap();
+            let CodepointValue::Obj(items) = &cp else {
+                panic!("object")
+            };
+            assert_eq!(items.len(), keys.min(n), "n = {n}");
+        }
     }
 }

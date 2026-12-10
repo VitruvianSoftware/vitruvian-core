@@ -26,7 +26,7 @@
 use crate::pystr::PyStr;
 use crate::pyval::{Dict, Exc, PyInt, PyVal};
 use vitruvian_pycompat::json::{
-    loads_codepoints, CodepointLoadOptions, CodepointValue, JsonError, JsonErrorKind,
+    loads_codepoints, CodepointLoadOptions, JsonBuilder, JsonError, JsonErrorKind,
     CPYTHON_312_MAX_DEPTH, DEFAULT_INT_MAX_STR_DIGITS,
 };
 
@@ -34,86 +34,33 @@ use vitruvian_pycompat::json::{
 /// and raises RecursionError on 9998.
 pub const MAX_DEPTH: usize = CPYTHON_312_MAX_DEPTH;
 
-enum ConvertFrame {
-    List {
-        out: Vec<PyVal>,
-        rem: std::vec::IntoIter<CodepointValue>,
-    },
-    Dict {
-        out: Vec<(PyStr, PyVal)>,
-        key: PyStr,
-        rem: std::vec::IntoIter<(Vec<u32>, CodepointValue)>,
-    },
-}
+/// Builds release-scope's `PyVal` from a parsed document.
+struct ToPyVal;
 
-fn convert_value(mut current: CodepointValue) -> PyVal {
-    let mut stack: Vec<ConvertFrame> = Vec::new();
-    loop {
-        let mut produced = match &mut current {
-            CodepointValue::Null => PyVal::None,
-            CodepointValue::Bool(b) => PyVal::Bool(*b),
-            CodepointValue::Int(text) => PyVal::Int(PyInt::from_decimal(text)),
-            CodepointValue::Float(x) => PyVal::Float(*x),
-            CodepointValue::Str(cps) => PyVal::Str(PyStr(std::mem::take(cps))),
-            CodepointValue::Arr(items) => {
-                let mut iter = std::mem::take(items).into_iter();
-                match iter.next() {
-                    None => PyVal::List(Vec::new()),
-                    Some(first) => {
-                        stack.push(ConvertFrame::List {
-                            out: Vec::with_capacity(iter.len() + 1),
-                            rem: iter,
-                        });
-                        current = first;
-                        continue;
-                    }
-                }
-            }
-            CodepointValue::Obj(entries) => {
-                let mut iter = std::mem::take(entries).into_iter();
-                match iter.next() {
-                    None => PyVal::Dict(Dict::default()),
-                    Some((key, first)) => {
-                        stack.push(ConvertFrame::Dict {
-                            out: Vec::with_capacity(iter.len() + 1),
-                            key: PyStr(key),
-                            rem: iter,
-                        });
-                        current = first;
-                        continue;
-                    }
-                }
-            }
-        };
-
-        loop {
-            match stack.last_mut() {
-                None => return produced,
-                Some(ConvertFrame::List { out, rem }) => {
-                    out.push(produced);
-                    if let Some(next) = rem.next() {
-                        current = next;
-                        break;
-                    }
-                    let Some(ConvertFrame::List { out, .. }) = stack.pop() else {
-                        unreachable!();
-                    };
-                    produced = PyVal::List(out);
-                }
-                Some(ConvertFrame::Dict { out, key, rem }) => {
-                    out.push((std::mem::take(key), produced));
-                    if let Some((next_key, next_val)) = rem.next() {
-                        *key = PyStr(next_key);
-                        current = next_val;
-                        break;
-                    }
-                    let Some(ConvertFrame::Dict { out, .. }) = stack.pop() else {
-                        unreachable!();
-                    };
-                    produced = PyVal::Dict(Dict(out));
-                }
-            }
-        }
+impl JsonBuilder<Vec<u32>> for ToPyVal {
+    type Out = PyVal;
+    fn null(&mut self) -> PyVal {
+        PyVal::None
+    }
+    fn bool(&mut self, b: bool) -> PyVal {
+        PyVal::Bool(b)
+    }
+    fn int(&mut self, text: &str) -> PyVal {
+        PyVal::Int(PyInt::from_decimal(text))
+    }
+    fn float(&mut self, f: f64) -> PyVal {
+        PyVal::Float(f)
+    }
+    fn str(&mut self, s: Vec<u32>) -> PyVal {
+        PyVal::Str(PyStr(s))
+    }
+    fn arr(&mut self, items: Vec<PyVal>) -> PyVal {
+        PyVal::List(items)
+    }
+    fn obj(&mut self, entries: Vec<(Vec<u32>, PyVal)>) -> PyVal {
+        PyVal::Dict(Dict(
+            entries.into_iter().map(|(k, v)| (PyStr(k), v)).collect(),
+        ))
     }
 }
 
@@ -134,7 +81,7 @@ pub fn loads(s: &[u32]) -> Result<PyVal, Exc> {
         max_int_digits: Some(DEFAULT_INT_MAX_STR_DIGITS),
     };
     match loads_codepoints(s, &opts) {
-        Ok(value) => Ok(convert_value(value)),
+        Ok(value) => Ok(value.convert(&mut ToPyVal)),
         Err(err) => Err(convert_error(err)),
     }
 }

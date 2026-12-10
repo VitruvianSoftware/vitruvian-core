@@ -75,13 +75,8 @@ pub trait ValueExt: Sized {
     fn empty_obj() -> Self;
     fn str<S: Into<String>>(s: S) -> Self;
     fn parse(text: &str) -> Result<Self, String>;
-    fn as_str(&self) -> Option<&str>;
     fn as_i128(&self) -> Option<i128>;
-    fn is_null(&self) -> bool;
-    fn get_mut(&mut self, key: &str) -> Option<&mut Value>;
     fn contains_key(&self, key: &str) -> bool;
-    fn set(&mut self, key: &str, value: Value);
-    fn remove(&mut self, key: &str) -> Option<Value>;
 }
 
 impl ValueExt for Value {
@@ -110,13 +105,6 @@ impl ValueExt for Value {
         loads(text)
     }
 
-    fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
     fn as_i128(&self) -> Option<i128> {
         match self {
             Value::Int(s) => s.parse::<i128>().ok(),
@@ -124,41 +112,8 @@ impl ValueExt for Value {
         }
     }
 
-    fn is_null(&self) -> bool {
-        matches!(self, Value::Null)
-    }
-
-    fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        match self {
-            Value::Obj(pairs) => pairs.iter_mut().find(|(k, _)| k == key).map(|(_, v)| v),
-            _ => None,
-        }
-    }
-
     fn contains_key(&self, key: &str) -> bool {
         self.get(key).is_some()
-    }
-
-    /// `d[key] = value`: replaces in place (keeping position) or appends.
-    /// A no-op on a non-object.
-    fn set(&mut self, key: &str, value: Value) {
-        if let Value::Obj(pairs) = self {
-            if let Some(slot) = pairs.iter_mut().find(|(k, _)| k == key) {
-                slot.1 = value;
-            } else {
-                pairs.push((key.to_string(), value));
-            }
-        }
-    }
-
-    /// `d.pop(key, None)`.
-    fn remove(&mut self, key: &str) -> Option<Value> {
-        if let Value::Obj(pairs) = self {
-            if let Some(i) = pairs.iter().position(|(k, _)| k == key) {
-                return Some(pairs.remove(i).1);
-            }
-        }
-        None
     }
 }
 

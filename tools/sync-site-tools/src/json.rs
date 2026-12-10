@@ -26,6 +26,8 @@
 
 use std::cmp::Ordering;
 
+use vitruvian_pycompat::json as pyjson;
+
 use crate::pyerr::PyErr;
 use crate::pystr::PyStr;
 
@@ -192,14 +194,6 @@ pub fn obj(pairs: Vec<(&str, Value)>) -> Value {
 
 pub fn list_of_str(items: &[&str]) -> Value {
     Value::List(items.iter().map(|item| s(item)).collect())
-}
-
-fn dict_insert(pairs: &mut Vec<(PyStr, Value)>, key: PyStr, value: Value) {
-    if let Some(slot) = pairs.iter_mut().find(|(k, _)| *k == key) {
-        slot.1 = value;
-    } else {
-        pairs.push((key, value));
-    }
 }
 
 /// Python's `float.__repr__`.
@@ -519,339 +513,47 @@ impl PartialOrd for Number {
 
 // --- json.loads -----------------------------------------------------------
 
-fn decode_error(message: &str, doc: &[u32], pos: usize) -> PyErr {
-    let before = &doc[..pos.min(doc.len())];
-    let lineno = before.iter().filter(|&&c| c == '\n' as u32).count() + 1;
-    let colno = match before.iter().rposition(|&c| c == '\n' as u32) {
-        Some(nl) => pos - nl,
-        None => pos + 1,
-    };
-    PyErr::exc(
-        "json.decoder.JSONDecodeError",
-        &format!(
-            "{}: line {} column {} (char {})",
-            message, lineno, colno, pos
-        ),
-    )
-}
+/// Builds this module's `Value` from a parsed document.
+struct ToValue;
 
-/// Not a value at `pos`: the C scanner's StopIteration, which
-/// `raw_decode` turns into "Expecting value".
-enum ScanErr {
-    Stop(usize),
-    Raise(PyErr),
-}
-
-impl From<PyErr> for ScanErr {
-    fn from(e: PyErr) -> Self {
-        ScanErr::Raise(e)
+impl pyjson::JsonBuilder<Vec<u32>> for ToValue {
+    type Out = Value;
+    fn null(&mut self) -> Value {
+        Value::Null
+    }
+    fn bool(&mut self, b: bool) -> Value {
+        Value::Bool(b)
+    }
+    fn int(&mut self, text: &str) -> Value {
+        Value::Int(BigInt::from_literal(text))
+    }
+    fn float(&mut self, f: f64) -> Value {
+        Value::Float(f)
+    }
+    fn str(&mut self, s: Vec<u32>) -> Value {
+        Value::Str(PyStr(s))
+    }
+    fn arr(&mut self, items: Vec<Value>) -> Value {
+        Value::List(items)
+    }
+    fn obj(&mut self, entries: Vec<(Vec<u32>, Value)>) -> Value {
+        Value::Dict(entries.into_iter().map(|(k, v)| (PyStr(k), v)).collect())
     }
 }
 
-struct Scanner<'a> {
-    s: &'a [u32],
-}
-
-fn is_ws(c: u32) -> bool {
-    c == ' ' as u32 || c == '\t' as u32 || c == '\n' as u32 || c == '\r' as u32
-}
-
-fn is_digit(c: u32) -> bool {
-    ('0' as u32..='9' as u32).contains(&c)
-}
-
-impl<'a> Scanner<'a> {
-    fn at(&self, i: usize) -> u32 {
-        self.s[i]
-    }
-
-    fn matches(&self, idx: usize, word: &str) -> bool {
-        let word: Vec<u32> = word.chars().map(|c| c as u32).collect();
-        idx + word.len() <= self.s.len() && self.s[idx..idx + word.len()] == word[..]
-    }
-
-    fn scan_once(&self, idx: usize) -> Result<(Value, usize), ScanErr> {
-        let len = self.s.len();
-        if idx >= len {
-            return Err(ScanErr::Stop(idx));
-        }
-        let c = self.at(idx);
-        match char::from_u32(c).unwrap_or('\0') {
-            '"' => {
-                let (text, end) = self.scanstring(idx + 1)?;
-                return Ok((Value::Str(text), end));
-            }
-            '{' => return self.parse_object(idx + 1),
-            '[' => return self.parse_array(idx + 1),
-            'n' if idx + 3 < len && self.matches(idx, "null") => return Ok((Value::Null, idx + 4)),
-            't' if idx + 3 < len && self.matches(idx, "true") => {
-                return Ok((Value::Bool(true), idx + 4))
-            }
-            'f' if idx + 4 < len && self.matches(idx, "false") => {
-                return Ok((Value::Bool(false), idx + 5))
-            }
-            'N' if idx + 2 < len && self.matches(idx, "NaN") => {
-                return Ok((Value::Float(f64::NAN), idx + 3))
-            }
-            'I' if idx + 7 < len && self.matches(idx, "Infinity") => {
-                return Ok((Value::Float(f64::INFINITY), idx + 8))
-            }
-            '-' if idx + 8 < len && self.matches(idx, "-Infinity") => {
-                return Ok((Value::Float(f64::NEG_INFINITY), idx + 9))
-            }
-            _ => {}
-        }
-        self.match_number(idx)
-    }
-
-    fn match_number(&self, start: usize) -> Result<(Value, usize), ScanErr> {
-        let s = self.s;
-        let end_idx = s.len() - 1;
-        let mut idx = start;
-        if s[idx] == '-' as u32 {
-            idx += 1;
-            if idx > end_idx {
-                return Err(ScanErr::Stop(start));
-            }
-        }
-        if (('1' as u32)..=('9' as u32)).contains(&s[idx]) {
-            idx += 1;
-            while idx <= end_idx && is_digit(s[idx]) {
-                idx += 1;
-            }
-        } else if s[idx] == '0' as u32 {
-            idx += 1;
-        } else {
-            return Err(ScanErr::Stop(start));
-        }
-        let mut is_float = false;
-        if idx < end_idx && s[idx] == '.' as u32 && is_digit(s[idx + 1]) {
-            is_float = true;
-            idx += 2;
-            while idx <= end_idx && is_digit(s[idx]) {
-                idx += 1;
-            }
-        }
-        if idx < end_idx && (s[idx] == 'e' as u32 || s[idx] == 'E' as u32) {
-            let e_start = idx;
-            idx += 1;
-            if idx < end_idx && (s[idx] == '-' as u32 || s[idx] == '+' as u32) {
-                idx += 1;
-            }
-            while idx <= end_idx && is_digit(s[idx]) {
-                idx += 1;
-            }
-            if is_digit(s[idx - 1]) {
-                is_float = true;
-            } else {
-                idx = e_start;
-            }
-        }
-        let text: String = s[start..idx]
-            .iter()
-            .map(|&c| char::from_u32(c).unwrap_or('0'))
-            .collect();
-        if is_float {
-            let value: f64 = text.parse().unwrap_or(f64::NAN);
-            Ok((Value::Float(value), idx))
-        } else {
-            let digits = text.trim_start_matches('-').len();
-            if digits > 4300 {
-                return Err(ScanErr::Raise(PyErr::exc(
-                    "ValueError",
-                    &format!(
-                        "Exceeds the limit (4300 digits) for integer string conversion: value has {} digits; use sys.set_int_max_str_digits() to increase the limit",
-                        digits
-                    ),
-                )));
-            }
-            Ok((Value::Int(BigInt::from_literal(&text)), idx))
-        }
-    }
-
-    /// The string whose opening quote is at `end - 1`, and the index after
-    /// its closing quote.
-    fn scanstring(&self, mut end: usize) -> Result<(PyStr, usize), PyErr> {
-        let s = self.s;
-        let len = s.len();
-        let begin = end - 1;
-        let mut out = PyStr::new();
-        loop {
-            let mut next = end;
-            let mut c = 0u32;
-            while next < len {
-                c = s[next];
-                if c == '"' as u32 || c == '\\' as u32 {
-                    break;
-                }
-                if c <= 0x1F {
-                    return Err(decode_error("Invalid control character at", s, next));
-                }
-                next += 1;
-            }
-            if next >= len || (c != '"' as u32 && c != '\\' as u32) {
-                return Err(decode_error("Unterminated string starting at", s, begin));
-            }
-            out.0.extend_from_slice(&s[end..next]);
-            next += 1;
-            if c == '"' as u32 {
-                return Ok((out, next));
-            }
-            if next == len {
-                return Err(decode_error("Unterminated string starting at", s, begin));
-            }
-            let mut ch = s[next];
-            if ch != 'u' as u32 {
-                end = next + 1;
-                ch = match char::from_u32(ch).unwrap_or('\0') {
-                    '"' => '"' as u32,
-                    '\\' => '\\' as u32,
-                    '/' => '/' as u32,
-                    'b' => 0x08,
-                    'f' => 0x0C,
-                    'n' => '\n' as u32,
-                    'r' => '\r' as u32,
-                    't' => '\t' as u32,
-                    _ => return Err(decode_error("Invalid \\escape", s, end - 2)),
-                };
-            } else {
-                next += 1;
-                end = next + 4;
-                if end >= len {
-                    return Err(decode_error("Invalid \\uXXXX escape", s, next - 1));
-                }
-                ch = self.hex4(next, end)?;
-                next = end;
-                if (0xD800..=0xDBFF).contains(&ch)
-                    && end + 6 < len
-                    && s[next] == '\\' as u32
-                    && s[next + 1] == 'u' as u32
-                {
-                    next += 2;
-                    let end2 = end + 6;
-                    let low = self.hex4(next, end2)?;
-                    if (0xDC00..=0xDFFF).contains(&low) {
-                        ch = 0x10000 + (((ch - 0xD800) << 10) | (low - 0xDC00));
-                        end = end2;
-                    }
-                }
-            }
-            out.push_char(ch);
-        }
-    }
-
-    /// Four hex digits ending at `end`.
-    fn hex4(&self, from: usize, end: usize) -> Result<u32, PyErr> {
-        let mut value = 0u32;
-        for i in from..end {
-            let digit = char::from_u32(self.s[i]).and_then(|c| c.to_digit(16));
-            match digit {
-                Some(d) => value = (value << 4) | d,
-                None => return Err(decode_error("Invalid \\uXXXX escape", self.s, end - 5)),
-            }
-        }
-        Ok(value)
-    }
-
-    fn skip_ws(&self, mut idx: usize) -> usize {
-        while idx < self.s.len() && is_ws(self.s[idx]) {
-            idx += 1;
-        }
-        idx
-    }
-
-    fn parse_object(&self, idx: usize) -> Result<(Value, usize), ScanErr> {
-        let s = self.s;
-        let len = s.len();
-        let mut pairs: Vec<(PyStr, Value)> = Vec::new();
-        let mut idx = self.skip_ws(idx);
-        if idx >= len || s[idx] != '}' as u32 {
-            loop {
-                if idx >= len || s[idx] != '"' as u32 {
-                    return Err(ScanErr::Raise(decode_error(
-                        "Expecting property name enclosed in double quotes",
-                        s,
-                        idx,
-                    )));
-                }
-                let (key, next) = self.scanstring(idx + 1)?;
-                idx = self.skip_ws(next);
-                if idx >= len || s[idx] != ':' as u32 {
-                    return Err(ScanErr::Raise(decode_error(
-                        "Expecting ':' delimiter",
-                        s,
-                        idx,
-                    )));
-                }
-                idx = self.skip_ws(idx + 1);
-                let (value, next) = self.scan_once(idx)?;
-                dict_insert(&mut pairs, key, value);
-                idx = self.skip_ws(next);
-                if idx < len && s[idx] == '}' as u32 {
-                    break;
-                }
-                if idx >= len || s[idx] != ',' as u32 {
-                    return Err(ScanErr::Raise(decode_error(
-                        "Expecting ',' delimiter",
-                        s,
-                        idx,
-                    )));
-                }
-                idx = self.skip_ws(idx + 1);
-            }
-        }
-        Ok((Value::Dict(pairs), idx + 1))
-    }
-
-    fn parse_array(&self, idx: usize) -> Result<(Value, usize), ScanErr> {
-        let s = self.s;
-        let len = s.len();
-        let mut items = Vec::new();
-        let mut idx = self.skip_ws(idx);
-        if idx >= len || s[idx] != ']' as u32 {
-            loop {
-                let (value, next) = self.scan_once(idx)?;
-                items.push(value);
-                idx = self.skip_ws(next);
-                if idx < len && s[idx] == ']' as u32 {
-                    break;
-                }
-                if idx >= len || s[idx] != ',' as u32 {
-                    return Err(ScanErr::Raise(decode_error(
-                        "Expecting ',' delimiter",
-                        s,
-                        idx,
-                    )));
-                }
-                idx = self.skip_ws(idx + 1);
-            }
-        }
-        Ok((Value::List(items), idx + 1))
-    }
-}
-
-/// `json.loads(text)`.
+/// `json.loads(text)`, lone surrogates and the 4,300-digit int limit included.
 pub fn loads(text: &PyStr) -> Result<Value, PyErr> {
-    let s = text.chars();
-    if s.first() == Some(&0xFEFF) {
-        return Err(decode_error(
-            "Unexpected UTF-8 BOM (decode using utf-8-sig)",
-            s,
-            0,
-        ));
-    }
-    let scanner = Scanner { s };
-    let start = scanner.skip_ws(0);
-    let (value, end) = match scanner.scan_once(start) {
-        Ok(found) => found,
-        Err(ScanErr::Stop(pos)) => return Err(decode_error("Expecting value", s, pos)),
-        Err(ScanErr::Raise(e)) => return Err(e),
+    let opts = pyjson::CodepointLoadOptions {
+        max_depth: None,
+        max_int_digits: Some(pyjson::DEFAULT_INT_MAX_STR_DIGITS),
     };
-    let end = scanner.skip_ws(end);
-    if end != s.len() {
-        return Err(decode_error("Extra data", s, end));
+    match pyjson::loads_codepoints(text.chars(), &opts) {
+        Ok(value) => Ok(value.convert(&mut ToValue)),
+        Err(e) => {
+            let (class, message) = e.python_exception();
+            Err(PyErr::exc(class, &message))
+        }
     }
-    Ok(value)
 }
 
 // --- json.dumps -----------------------------------------------------------
@@ -985,6 +687,30 @@ mod tests {
             .unwrap_err()
             .trim_start_matches("json.decoder.JSONDecodeError: ")
             .to_string()
+    }
+
+    /// CPython 3.12 decodes 9,997 nested containers and raises RecursionError
+    /// at 9,998. The tool's own parser had no limit before it moved to
+    /// pycompat, so this pins the one behaviour that changed.
+    #[test]
+    fn nesting_stops_where_python_3_12_does() {
+        let n = pyjson::CPYTHON_312_MAX_DEPTH;
+        let ok = format!("{}{}", "[".repeat(n), "]".repeat(n));
+        assert!(load(&ok).is_ok());
+        let over = format!("{}{}", "[".repeat(n + 1), "]".repeat(n + 1));
+        assert_eq!(
+            load(&over).unwrap_err(),
+            "RecursionError: maximum recursion depth exceeded while decoding a JSON array from a unicode string"
+        );
+    }
+
+    #[test]
+    fn ints_over_4300_digits_are_python_s_value_error() {
+        assert!(load(&"9".repeat(4300)).is_ok());
+        assert_eq!(
+            load(&"9".repeat(4301)).unwrap_err(),
+            "ValueError: Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; use sys.set_int_max_str_digits() to increase the limit"
+        );
     }
 
     #[test]
