@@ -78,6 +78,8 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
     let mut s = String::new();
     if rules.paused {
         s.push_str("Paused in rules.toml: every tool is hidden.\n");
+    } else if rules.prompts == rules::Prompts::Off {
+        s.push_str("Prompts are off in rules.toml: every visible tool runs without asking.\n");
     }
     let width = tools.iter().map(|t| t.name.len()).max().unwrap_or(0);
     for t in tools {
@@ -85,7 +87,10 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
             "hidden"
         } else {
             match rules.decide(&t.name, &json!({})) {
-                rules::Decision::Run | rules::Decision::RunCommand => "run",
+                rules::Decision::Run
+                | rules::Decision::RunCommand
+                | rules::Decision::PromptsOff
+                | rules::Decision::Session => "run",
                 rules::Decision::AskFirst => "ask first",
                 rules::Decision::Refuse(_) => "hidden",
             }
