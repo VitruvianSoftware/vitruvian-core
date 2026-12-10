@@ -143,7 +143,6 @@ import Testing
             "GET /api/v1/users/profile",
             "GET /v1/speaker.json",
             "read /tmp/x.json",
-            "in ~/Downloads",
             "ran /usr/bin/true and /opt/homebrew",
             "ran /usr/local/bin/gh",
             "in ~/Workspace/gh",
@@ -243,10 +242,9 @@ import Testing
     @Test func ordinaryWritingIsLeftAlone() {
         for text in [
             "Approve PR #5896 on GitHub.",
-            "and/or TCP/IP read/write",
+            "TCP/IP read/write",
             "on 12/04/2026 at 10:45 PM",
             "pages 10-20 of 2026-12-04",
-            "mail james@example.com today",
             "Live now: Official MCP Registry",
             "Speaker 1.48.5 is out.",
             // Found in review: writing that looks a little like code.
@@ -257,7 +255,6 @@ import Testing
             "Vote yes/no.",
             "Team handle @platform/infra pinged.",
             "uses @types/node",
-            "Email dev@42.works about it today.",
             "Runs Mon-Fri, 9-5.",
             "We run well-known co-founder re-run checks.",
             "released on 2026-12-04 after COVID-19",
@@ -267,14 +264,11 @@ import Testing
             "Q1-Q2 plan",
             "Reminder:meeting at noon.",
             "Note:see the log.",
-            "mail admin@3d-print.com or admin@my-cool-site.com",
             // Found in the third review.
-            "ops@v2-prod.io and admin@123-print.com",
             "Q1-Q2-Q3 and Mon-Fri-Sat.",
             "Front-end/back-end/full-stack developers",
             "Save 20%/year on Pro.",
             "Protocol tls-v1.3",
-            "mail first_last@example.com",
             "Time 9:00-17:00.",
             // Found in the fourth review.
             "Available in the U.S./U.K. at 9 a.m./p.m.",
@@ -315,7 +309,6 @@ import Testing
             "Supports .jpg/.png/.webp files and .ts/.tsx/.js modules and .yml/.yaml/.json configs.",
             "Hours noon-2:30p.m. and midnight-6:00a.m. and mon-9:00a.m.",
             "Hours mon-9:00-5pm and noon-2:30-4pm.",
-            "Email version v1.2@example.com and compare version v1.2/v1.3.",
             "Node.js/TypeScript/Go",
             "It costs $5 + tax.",
         ] {
@@ -373,6 +366,111 @@ import Testing
             var steps = 0
             _ = SpeakableNames.shortenMacPaths(text, steps: &steps)
             #expect(steps <= 40 * text.utf8.count, "\(steps / text.utf8.count) steps a byte on \(text.prefix(12))")
+        }
+    }
+
+    // Found on 2026-12-09 (flagged clips 832, 866 and 734): each of these
+    // tokens sent the AI voice into babble until its part's length limit,
+    // and the words after it were never said.
+
+    @Test func aHomeFolderIsSaidAsYourFolder() {
+        #expect(said("If you download both to ~/Downloads first, I can check.")
+                == "If you download both to your Downloads folder first, I can check.")
+        #expect(said("(or that it is in ~/Downloads) and") == "(or that it is in your Downloads folder) and")
+        #expect(said("open ~/Desktop/ now") == "open your Desktop folder now")
+        // Deeper paths keep the rules they had.
+        #expect(said("in ~/Workspace/gh") == "in ~/Workspace/gh")
+        #expect(said("edit ~/.claude/settings.json now") == "edit settings.json now")
+    }
+
+    @Test func anUnderscoredFileNameIsSaidWithSpaces() {
+        #expect(said("signed Abrial_HRS1_Background_Check_Management_Representation_UNSIGNED.pdf, let me know")
+                == "signed Abrial HRS1 Background Check Management Representation UNSIGNED.pdf, let me know")
+        #expect(said("open ~/Downloads/Q4_Board_Deck.key now") == "open Q4 Board Deck.key now")
+        // A name with more dots than its extension keeps its shape.
+        #expect(said("saved claude_desktop_config.before-restore.json") == "saved claude_desktop_config.before-restore.json")
+    }
+
+    @Test func anEmailAddressIsSaidAsAPersonSaysIt() {
+        #expect(said("Sent your reply to Greg (greg@constellationgrc.com, CC'ing louis@abrial.ai, with Nathan)")
+                == "Sent your reply to Greg (greg at constellationgrc dot com, CC'ing louis at abrial dot ai, with Nathan)")
+        #expect(said("mail first.last@example.co.uk today") == "mail first dot last at example dot co dot uk today")
+        #expect(said("mail first_last@example.com") == "mail first underscore last at example dot com")
+        // Not a version: the address is said whole.
+        #expect(said("Email version v1.2@example.com and compare version v1.2/v1.3.")
+                == "Email version v1 dot 2 at example dot com and compare version v1.2/v1.3.")
+        // Emails that were once listed as left alone: never read as a
+        // package or a version, now said as a person says them.
+        #expect(said("mail james@example.com today") == "mail james at example dot com today")
+        #expect(said("Email dev@42.works about it today.") == "Email dev at 42 dot works about it today.")
+        #expect(said("mail admin@3d-print.com or admin@my-cool-site.com")
+                == "mail admin at 3d-print dot com or admin at my cool site dot com")
+        #expect(said("ops@v2-prod.io and admin@123-print.com") == "ops at v2-prod dot io and admin at 123-print dot com")
+        // An IP address after "@" is no email.
+        #expect(said("SSH to james@192.168.1.50 or root@10.0.0.1.") == "SSH to james@192.168.1.50 or root@10.0.0.1.")
+    }
+
+    @Test func aMenuPathIsSaidStepByStep() {
+        #expect(said("export a copy via File > Print > Save as PDF before signing")
+                == "export a copy via File, then Print, then Save as PDF before signing")
+        #expect(said("Open Vitruvian Atrium -> Settings -> Extensions and update")
+                == "Open Vitruvian Atrium, then Settings, then Extensions and update")
+        #expect(said("Open Settings → Privacy now") == "Open Settings, then Privacy now")
+        // Comparisons stay.
+        #expect(said("when count > 5 and x->y") == "when count > 5 and x->y")
+    }
+
+    @Test func aKeyboardShortcutIsSaidInWords() {
+        #expect(said("or press Shift + Cmd + A.") == "or press Shift Command A.")
+        #expect(said("Save with Cmd + S (or File > Export).") == "Save with Command S (or File, then Export).")
+        #expect(said("press Cmd+Opt+Esc or Ctrl + C") == "press Command Option Esc or Control C")
+        #expect(said("hold ⌘ + ⇧ + 4") == "hold Command Shift 4")
+        // "Opt" outside a shortcut is a word.
+        #expect(said("Opt in to updates.") == "Opt in to updates.")
+    }
+
+    @Test func aLeadingEllipsisOnANameIsDropped() {
+        #expect(said("if ...Signed.pdf is locked, use ...LS Executed.pdf instead.")
+                == "if Signed.pdf is locked, use LS Executed.pdf instead.")
+        #expect(said("or File > Export as PDF... to flatten") == "or File, then Export as PDF... to flatten")
+        #expect(said("wait...what") == "wait...what")
+    }
+
+    @Test func roughNumbersFlagsAndCountsAreSaidInWords() {
+        #expect(said("takes ~30 seconds in Preview") == "takes about 30 seconds in Preview")
+        #expect(said("(~5 min)") == "(about 5 min)")
+        #expect(said("Whenever you and/or Louis have signed") == "Whenever you and or Louis have signed")
+        #expect(said("send-file in --help, and worktree --prune dry run")
+                == "send-file in help, and worktree prune dry run")
+        #expect(said("run it with --dry-run.") == "run it with dry-run.")
+        #expect(said("(PR #6182, 19/19 post-merge checks)") == "(PR #6182, 19 of 19 post-merge checks)")
+        #expect(said("12/40 tests passed") == "12 of 40 tests passed")
+        #expect(said("an exact SHA-256 match and AES-256") == "an exact SHA 256 match and AES 256")
+        // Dates, fractions and dashes stay.
+        #expect(said("on 12/04/2026, 1/2 cup and 3/4 done, 10 -- 12") == "on 12/04/2026, 1/2 cup and 3/4 done, 10 -- 12")
+        #expect(said("after COVID-19 and ~/Workspace/gh") == "after COVID-19 and ~/Workspace/gh")
+    }
+
+    @Test func aBundleIDIsSaidWithSpaces() {
+        #expect(said("now points dev.vitruvian.remote to 0.1.77") == "now points dev vitruvian remote to 0.1.77")
+        #expect(said("in com.apple.Safari, then") == "in com apple Safari, then")
+        // Files and two-part names stay.
+        #expect(said("edit tools.json and foo.test.ts on vitruviansoftware.dev")
+                == "edit tools.json and foo.test.ts on vitruviansoftware.dev")
+    }
+
+    @Test func theFlaggedRepliesAreSaidInWordsAndSettle() {
+        let replies = [
+            "If you download both to ~/Downloads first, press Shift + Cmd + A (takes ~30 seconds) via File > Print > Save as PDF.",
+            "Sent to Greg (greg@constellationgrc.com). Whenever you and/or Louis have signed Abrial_HRS1_Background_Check_Management_Representation_UNSIGNED.pdf, let me know.",
+            "The signed catalog now points dev.vitruvian.remote to 0.1.77 (19/19 checks), SHA-256 match, --help OK. Open Atrium -> Settings.",
+        ]
+        for reply in replies {
+            let once = GoogleHomeClient.cleanForSpeech(reply, length: .full)
+            for token in ["~/", "_", "@", " > ", " -> ", "Cmd", "--", "/19", "SHA-", "dev.vitruvian", "and/or"] {
+                #expect(!once.contains(token), "\(token) still in: \(once)")
+            }
+            #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once, "second clean changed: \(once)")
         }
     }
 
