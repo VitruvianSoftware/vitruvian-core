@@ -79,3 +79,10 @@ test_suite(
     name = "setup_test",
     tests = [":registry_trust_lib_test"],
 )
+
+# Plain-rustc sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)

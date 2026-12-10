@@ -53,6 +53,7 @@ sh_test(
         "//tools/gitops/appset-render:srcs",
         "//tools/osv-scan:rust_sources",
         "//tools/pipeline-status:rust_sources",
+        "//tools/registry-trust:rust_sources",
         "//tools/release-scope:rust_sources",
         "//tools/sync-downloads:rust_sources",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",
