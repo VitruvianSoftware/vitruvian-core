@@ -40,6 +40,8 @@ import Foundation
 /// - **Outcomes.** Each kind of outcome word in the reply (not, failed,
 ///   passed, merged, blocked) must still be there, and none the reply did not
 ///   use may appear: "the build failed" must not come back as "it passed".
+///   "19/19 checks" said as "passed all 19 checks" adds "passed": the reply
+///   did not say it, and a whole count can still hide a skipped or hung one.
 ///
 /// It is deliberately literal: a rewrite it cannot vouch for is read as
 /// written, which is today's behaviour, never something worse.
@@ -98,7 +100,7 @@ public enum ListeningFidelity {
         var pattern: String {
             switch self {
             case .negative: return "\\b(not|no|never|none|nothing|nobody|neither|nor|without|cannot|zero)\\b|n't\\b"
-            case .failed: return "\\b(fail|fails|failed|failing|failure|failures|error|errors|broke|broken|crash|crashed|crashes|red)\\b"
+            case .failed: return "\\b(fail|fails|failed|failing|failure|failures|error|errors|errored|erroring|broke|broken|crash|crashed|crashes|red)\\b"
             case .passed: return "\\b(pass|passes|passed|passing|green|succeeded|succeeds|success|successful|successfully)\\b"
             case .merged: return "\\b(merged|landed|shipped|released)\\b"
             case .blocked: return "\\b(blocked|stuck)\\b"

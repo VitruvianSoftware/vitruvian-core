@@ -354,4 +354,131 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("Checked at 10:11 PM: no new replies.", "Checked at 10:11 PM. No new replies.").passes)
         #expect(!check("Checked at 10:11 PM: no new replies.", "Checked tonight. No new replies.").passes)
     }
+
+    // Number words, fractions and outcomes around the false alarms reported
+    // on Apple's on-device rewrites (the style lab, 2026-12-10).
+    @Test func aNumberInWordsIsTheSameNumber() {
+        #expect(check("It took 949 seconds.", "It took nine hundred forty-nine seconds.").passes)
+    }
+
+    // Reading "PR nine four nine" as 949, or "two three-hour runs" as 2 and
+    // 3, was tried and dropped (2026-12-10): every rule for number words side
+    // by side let some changed fact through. These pin that none slips in.
+    @Test func aNumberReadOutDigitByDigitIsDeliberatelyNotJoined() {
+        #expect(!check("PR #949 is open.", "PR nine four nine is open.").passes)
+        #expect(!check("PR nine four nine is open.", "PR 949 is open.").passes)
+        #expect(!check("PR two three tests passed.", "PR 23 tests passed.").passes)
+        #expect(!check("PR two three failed.", "PR 23 failed.").passes)
+        #expect(!check("The issue two three.", "The issue 23.").passes)
+        #expect(!check("Count #two three.", "Count #23.").passes)
+    }
+
+    @Test func andJoinsNumberWordsAsOnMain() {
+        #expect(check("It is three hundred and five lines.", "It is 305 lines.").passes)
+        // A known false rejection, kept on purpose: "two and three" reads as
+        // five. Splitting it let "two and one" lose its "one" (2026-12-10).
+        #expect(!check("PRs two and three landed.", "PRs 2 and 3 landed.").passes)
+    }
+
+    @Test func aFractionMaySayItsSlashAsOf() {
+        #expect(check("CI is 19/19 checks.", "CI is 19 of 19 checks.").passes)
+        #expect(check("CI is 19/20 checks.", "CI is 19 of 20 checks.").passes)
+        #expect(check("CI is 19/19 checks.", "CI is all 19 checks.").passes)
+        // A bare whole count does not say they passed (a hung or skipped
+        // check hides in it): "passed" must come from the reply.
+        #expect(check("CI is 19/19 checks.", "All 19 checks passed.").invented == ["passed"])
+    }
+
+    // What the rules above must still catch.
+    @Test func aNumberRunsMustStillBeExact() {
+        #expect(check("PR #949 is open.", "PR nine four eight is open.").dropped == ["949"])
+        #expect(!check("PR six three two one fixed it.", "It fixed it.").passes)
+        #expect(!check("PRs 2 and 3 landed.", "PRs two and four landed.").passes)
+        #expect(!check("All 17 checks passed.", "All twenty checks passed.").passes, "a count is not rounded")
+    }
+
+    @Test func aFractionMustStillBeSaidAsItWas() {
+        #expect(check("CI: 19/20 checks.", "CI passed all 20 checks.").dropped == ["19"])
+        #expect(check("CI: 19/20 checks.", "CI passed 19 of 20 checks.").invented == ["passed"])
+        #expect(check("Bazel: 17 of 17 tests.", "Bazel passed all 17 tests.").invented == ["passed"],
+                "a whole count does not say they passed")
+        #expect(check("Shards: 19/19 tests skipped.", "All 19 tests passed.").invented == ["passed"])
+        #expect(check("Uploaded 19/19 files.", "All 19 files passed.").invented == ["passed"])
+        #expect(check("19/19 tests, but the deploy failed.", "All 19 tests passed, and the deploy passed.").dropped == ["failed"])
+        #expect(check("CI: 19/19 checks.", "CI passed all 20 checks.").invented.contains("20"))
+        #expect(!check("CI: 19/19 checks.", "CI passed about 20 checks.").passes, "a count is not rounded")
+    }
+
+    // Found in review: "all passed" would hide a skipped or hung check, so
+    // a whole count never licenses "passed".
+    @Test func aWholeFractionDoesNotSayTheyPassed() {
+        let allPassed = "All 19 checks passed."
+        #expect(check("19/19 checks; one skipped.", allPassed).invented == ["passed"])
+        #expect(check("19/19 checks. Some were skipped.", allPassed).invented == ["passed"])
+        #expect(check("19/19 skipped checks.", allPassed).invented == ["passed"])
+        for hedge in ["aborted", "ignored", "quarantined", "excluded", "incomplete", "unfinished", "in progress",
+                      "hung", "stalled", "errored", "unverified", "deferred", "waived", "untested", "unrun", "stale",
+                      "lost", "omitted", "unchecked", "dropped", "open", "unstable", "unreachable"] {
+            #expect(check("19/19 checks, one \(hedge).", allPassed).invented == ["passed"], "\(hedge)")
+        }
+        #expect(check("19/19 checks and 19/20 tests.", "All 19 checks and all 20 tests passed.").invented
+            .contains("passed"), "a partial fraction anywhere")
+        #expect(check("19/19 checks and nineteen of twenty tests.", "All 19 checks and all 20 tests passed.").invented
+            .contains("passed"))
+        #expect(check("00/00 checks.", "All 0 checks passed.").invented == ["passed"])
+    }
+
+    @Test func aHyphenatedNumberBeforeAUnitStaysOneNumber() {
+        #expect(check("Use a twenty-four-hour window.", "Use a 24-hour window.").passes)
+        #expect(check("It is a twenty-one-day trial.", "It is a 21-day trial.").passes)
+        #expect(check("A sixty-three-minute build.", "A 63-minute build.").passes)
+    }
+
+    @Test func numberWordsSideBySideAreDeliberatelyNotRegrouped() {
+        #expect(!check("We booked two one-hour sessions.", "We booked 2-hour sessions.").passes)
+        #expect(!check("It took two three-hour runs.", "It took 3 runs of 2 hours.").passes)
+        #expect(!check("PR nine four nine is open.", "PR 4 9 is open.").passes)
+        #expect(!check("We booked two one hour sessions.", "We booked 2 hour sessions.").passes)
+        #expect(!check("Twenty ten was the year.", "20 and 10 was the year.").passes)
+        #expect(!check("It is one two-minute slot.", "It is a 2-minute slot.").passes)
+
+        #expect(!check("PR nine-four-nine is open.", "PR 949 is open.").passes)
+        #expect(!check("It took two three hour runs.", "It took 23 hour runs.").passes)
+        #expect(!check("The top five ten minute jobs.", "The top 510 minute jobs.").passes)
+        #expect(!check("I opened PR six three three nine.", "I opened PR 6277.").passes)
+        // Found in review.
+        #expect(!check("PR two three-hour runs.", "PR 23-hour runs.").passes)
+        #expect(!check("The issue one two-minute fix.", "The issue 12-minute fix.").passes)
+        #expect(!check("PR one two-minute deploy.", "PR 12-minute deploy.").passes)
+        #expect(!check("PRs two three landed.", "PRs 23 landed.").passes)
+        #expect(!check("The number two three runs.", "The number 23 runs.").passes)
+        #expect(!check("I opened number six three three nine.", "I opened PR 6339.").passes)
+        #expect(!check("PR sixty-three twenty-one is open.", "PR 6321 is open.").passes)
+    }
+
+    @Test func aReplyThatSaysTheyPassedMaySayAllOfThemPassed() {
+        #expect(check("19/19 checks passed.", "All 19 checks passed.").passes)
+        #expect(check("It passed 19/19.", "It passed all 19 checks.").passes)
+    }
+
+    @Test func erroredIsAFailure() {
+        #expect(check("The job errored.", "The job finished.").dropped == ["errored"])
+        #expect(check("The job errored.", "The job errored.").passes)
+    }
+
+    @Test func aCountBeforeAHyphenatedWordIsNotPartOfALongerNumber() {
+        #expect(!check("It took two three-hour runs.", "It took 23-hour runs.").passes)
+        #expect(!check("It took two three-hour runs.", "It took twenty-three hour runs.").passes)
+        #expect(!check("The top five ten-minute jobs.", "The top 510-minute jobs.").passes)
+        #expect(!check("Twenty ten-minute tests ran.", "2010-minute tests ran.").passes)
+        #expect(!check("PR #949 fixed it.", "PR nine-four-nine fixed it.").passes)
+    }
+
+    @Test func anOutcomeQuotedButNeverSaidIsStillMadeUp() {
+        // A quote in the rewrite is the rewrite's words unless the reply has
+        // them: the model only ever sees the reply, so a quoted "merged" it
+        // never used is not a quotation.
+        #expect(check("I read Greg's reply.", "Greg replied \"merged\".").invented == ["merged"])
+        #expect(check("Greg wrote \"it merged\" this morning.", "Greg wrote \"it merged\" this morning.").passes)
+    }
 }
