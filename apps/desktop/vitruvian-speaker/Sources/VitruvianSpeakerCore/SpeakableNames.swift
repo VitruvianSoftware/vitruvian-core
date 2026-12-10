@@ -110,7 +110,63 @@ public enum SpeakableNames {
         }
         s = s.replacingOccurrences(of: "\\bCmd\\b", with: "Command", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\bCtrl\\b", with: "Control", options: .regularExpression)
-        return sayCounts(s)
+        return sayCounts(sayFigures(s))
+    }
+
+    // Found on 2026-12-09 (clip 939): number-dense prose came out wrong
+    // without any babble. "#6277" was heard as "six two seven six", a
+    // different PR; "-34" as "19 is 34"; "51.4s" as "514 seconds"; "94s/107s"
+    // lost the 107. Each form below was picked by replaying it on the real
+    // model against the alternatives (PR body of the change that added it).
+
+    /// PR and issue numbers, signed figures and seconds, in words.
+    static func sayFigures(_ text: String) -> String {
+        var s = text
+        // "#6277" is "number six two seven seven", digit by digit in words:
+        // the one form that said every number in a list of eight right in
+        // every replay ("number 6277", "PR 6277" and "sixty-two seventy-seven"
+        // each lost or changed some). After "PR" or "issue" that word stands
+        // for "number": "PR #6182" is "PR six one eight two". Not inside a
+        // word or an HTML entity ("C#7", "&#39;").
+        s = map(s, "(?i)(?:\\b(PRs?|pull requests?|issues?|tickets?)\\s+)?(?<![\\w&#/])#\\d{1,7}(?!\\w)") { match in
+            let hash = match.lastIndex(of: "#")!
+            let lead = match[..<hash].trimmingCharacters(in: .whitespaces)
+            let digits = match[match.index(after: hash)...].map { digitNames[Int(String($0))!] }.joined(separator: " ")
+            return (lead.isEmpty ? "number" : lead) + " " + digits
+        }
+        // "-34 Go lines" is "minus 34", "+162 lines" "plus 162", only when
+        // the sign starts the word: ranges ("5-10"), dates ("2026-12-09") and
+        // time zones ("UTC-08:00") stay.
+        s = s.replacingOccurrences(of: "(?<![\\w.+\\-/])-(?=\\d)", with: "minus ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?<![\\w.+\\-/])\\+(?=\\d)", with: "plus ", options: .regularExpression)
+        // "94s/107s" is "94 and 107 seconds".
+        s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)s ?/ ?(\\d+(?:\\.\\d+)?)s\\b", with: "$1 and $2 seconds", options: .regularExpression)
+        // "51.4s" and "107s" are seconds, "120ms" milliseconds. A whole ten
+        // ("the 90s", "1990s", "40s") may be a decade or an age and stays.
+        s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)ms\\b", with: "$1 milliseconds", options: .regularExpression)
+        s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+\\.\\d+|\\d*[1-9])s\\b", with: "$1 seconds", options: .regularExpression)
+        return s
+    }
+
+    private static let digitNames = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
+
+    /// How long `text` was as written, for the speech length cap: what
+    /// `sayFigures` makes of "#6277" ("number six two seven seven") counts
+    /// as the five characters it was. Any run of two or more digit words
+    /// counts one character a digit, and a "number " before it one.
+    public static func writtenLength(_ text: String) -> Int {
+        let digit = "(?:zero|one|two|three|four|five|six|seven|eight|nine)"
+        guard let regex = try? NSRegularExpression(pattern: "\\b(number )?\(digit)(?: \(digit)\\b)+") else { return text.count }
+        var length = text.count
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let range = Range(match.range, in: text) else { continue }
+            let run = text[range]
+            let words = run.split(separator: " ")
+            let digits = match.range(at: 1).location == NSNotFound ? words.count : words.count - 1
+            let written = digits + (digits == words.count ? 0 : 1)
+            length -= run.count - written
+        }
+        return length
     }
 
     private static let keyNames: [String: String] = [
@@ -215,6 +271,17 @@ public enum SpeakableNames {
         // Everything else with a slash is left as written: "/plan", routes
         // ("/v1/speaker"), lists ("bun/deno/node.js", "in/ft/sq.ft."), pairs
         // (".jpg/.png") and short paths ("docs/setup.md") read well enough.
+        // "VitruvianSoftware/vitruvian-pagerduty-mcp" (a GitHub repository)
+        // and "packages/mcp-server" (a folder and a package): the name after
+        // the slash said as words, the slash kept. Read as written, the voice
+        // lost its place on the name ("PagerDuty MikMick Mick Mick", clip 898;
+        // "ERMX Spee Server", clip 939). Only a lowercase code-shaped name
+        // after the one slash: "TCP/IP", "read/write", "bun/deno" and
+        // "react-router/remix" stay.
+        if let parts = captures(word, "^([A-Za-z0-9][A-Za-z0-9.-]*)/([a-z0-9]+(?:[-_][a-z0-9]+)+)$"),
+           parts[1].contains(where: \.isLetter) {
+            return parts[0] + "/" + words(parts[1])
+        }
         if word.contains("/"), matches(word, "^[A-Za-z0-9._~@+:/-]+$") {
             let parts = word.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
             let folders = Array(parts.dropLast())

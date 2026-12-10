@@ -241,7 +241,6 @@ import Testing
 
     @Test func ordinaryWritingIsLeftAlone() {
         for text in [
-            "Approve PR #5896 on GitHub.",
             "TCP/IP read/write",
             "on 12/04/2026 at 10:45 PM",
             "pages 10-20 of 2026-12-04",
@@ -443,7 +442,7 @@ import Testing
         #expect(said("send-file in --help, and worktree --prune dry run")
                 == "send-file in help, and worktree prune dry run")
         #expect(said("run it with --dry-run.") == "run it with dry-run.")
-        #expect(said("(PR #6182, 19/19 post-merge checks)") == "(PR #6182, 19 of 19 post-merge checks)")
+        #expect(said("(PR #6182, 19/19 post-merge checks)") == "(PR six one eight two, 19 of 19 post-merge checks)")
         #expect(said("12/40 tests passed") == "12 of 40 tests passed")
         #expect(said("an exact SHA-256 match and AES-256") == "an exact SHA 256 match and AES 256")
         // Dates, fractions and dashes stay.
@@ -472,6 +471,76 @@ import Testing
             }
             #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once, "second clean changed: \(once)")
         }
+    }
+
+    // Found on 2026-12-09 (clip 939): figures said wrong with no babble at
+    // all. "#6277" came out as "six two seven six", another PR; "-34" as
+    // "19 is 34"; "51.4s" as "514 seconds"; "94s/107s" lost the 107.
+    @Test func prNumbersAreSaidAsNumbers() {
+        #expect(said("6 PRs (#6269, #6270, #6271) landed, and the remaining 2 PRs (#6277 and #6294) await approval.")
+                == "6 PRs (number six two six nine, number six two seven zero, number six two seven one) landed, "
+                + "and the remaining 2 PRs (number six two seven seven and number six two nine four) await approval.")
+        #expect(said("Merged PR #6182 and issue #12; see pull request #7.") == "Merged PR six one eight two and issue one two; see pull request seven.")
+        // Once listed as left alone; now said digit by digit too.
+        #expect(said("Approve PR #5896 on GitHub.") == "Approve PR five eight nine six on GitHub.")
+        #expect(said("ranked #1 today") == "ranked number one today")
+        // Not inside a word, an HTML entity or a channel name.
+        #expect(said("C#7 and &#39; and #general and #6292abc") == "C#7 and &#39; and #general and #6292abc")
+    }
+
+    @Test func aSignedFigureIsSaidWithItsSign() {
+        #expect(said("(#6271, -34 Go lines), -45 net lines, +162 lines of tests (-1.5%)")
+                == "(number six two seven one, minus 34 Go lines), minus 45 net lines, plus 162 lines of tests (minus 1.5%)")
+        // Ranges, dates, time zones, dashes and options stay.
+        #expect(said("pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
+                == "pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
+    }
+
+    @Test func secondsAreSaidAsSeconds() {
+        #expect(said("roughly halved from 94s/107s to 40s/53s") == "roughly halved from 94 and 107 seconds to 40 and 53 seconds")
+        #expect(said("mean down 72.2s to 51.4s, 9s each, p99 120ms (94s / 107s wall)")
+                == "mean down 72.2 seconds to 51.4 seconds, 9 seconds each, p99 120 milliseconds (94 and 107 seconds wall)")
+        // A whole ten may be a decade or an age; versions and names stay.
+        #expect(said("back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s") == "back in the 90s and 1990s, in her 40s, on 0.1.5s, x86s")
+    }
+
+    @Test func aRepositoryOrPackageAfterASlashIsSaidAsWords() {
+        #expect(said("from the public GitHub mirror (VitruvianSoftware/vitruvian-pagerduty-mcp), the job")
+                == "from the public GitHub mirror (VitruvianSoftware/vitruvian pagerduty MCP), the job")
+        #expect(said("shared packages/mcp-server (#6276)") == "shared packages/MCP-server (number six two seven six)")
+        #expect(said("see anthropics/claude_code today") == "see anthropics/claude code today")
+        // Pairs and lists stay.
+        #expect(said("TCP/IP read/write bun/deno react-router/remix input/output") == "TCP/IP read/write bun/deno react-router/remix input/output")
+    }
+
+    @Test func theNumberDenseReplyIsSaidInWords() {
+        // Clip 939's reply, cleaned: no "#", no sign or "s" on a figure, no
+        // raw repository name is left, and cleaning again changes nothing.
+        let reply = """
+            6 PRs (`#6269`, `#6270`) have already landed green on `main`, and the remaining 2 PRs \
+            ([#6277](https://github.com/o/r/pull/6277) and [#6294](https://github.com/o/r/pull/6294)) await your approval.
+            - **CI batching:** extracted shared HTTP helpers ([#6269](https://github.com/o/r/pull/6269), -45 net lines), \
+            shared `packages/mcp-server` ([#6276](https://github.com/o/r/pull/6276)), halved from 94s/107s to 40s/53s, mean 72.2s to 51.4s.
+            """
+        let once = GoogleHomeClient.cleanForSpeech(reply, length: .full)
+        for token in ["#", "-45", "94s", "107s", "40s/", "72.2s", "51.4s", "mcp-server"] {
+            #expect(!once.contains(token), "\(token) still in: \(once)")
+        }
+        #expect(once.contains("number six two seven seven and number six two nine four"))
+        #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once)
+    }
+
+    @Test func aSpelledOutNumberCountsAsWrittenForTheSpeechLength() {
+        // Clip 939: spelling out nine PR numbers made the reply 190
+        // characters longer, and its last paragraph no longer fitted the
+        // "Full reply" length. The cap counts the number as it was written.
+        let first = "Landed " + (6200..<6260).map { "#\($0)" }.joined(separator: ", ") + "."
+        let second = "CI batching and deduplication: " + String(repeating: "more words here ", count: 60) + "done."
+        #expect(first.count + 1 + second.count <= SpeechLength.full.maxCharacters)
+        let once = GoogleHomeClient.cleanForSpeech(first + " " + second, length: .full)
+        #expect(once.count > SpeechLength.full.maxCharacters)
+        #expect(once.hasSuffix("more words here done."))
+        #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once)
     }
 
     @Test func inlineCodeIsSaidInWordsToo() {

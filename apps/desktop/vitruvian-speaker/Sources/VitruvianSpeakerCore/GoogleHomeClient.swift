@@ -82,6 +82,9 @@ public actor GoogleHomeClient {
         // Remove embedded OpenUI / artifact tags
         s = s.replacingOccurrences(of: "<agent-embed\\b[^>]*>[\\s\\S]*?</agent-embed>", with: "", options: .regularExpression)
         s = s.replacingOccurrences(of: "<agent-embed\\b[^>]*/?>", with: "", options: .regularExpression)
+        // A markdown table, while its rows are still lines, in one sentence:
+        // its rows by name, never its pipes and cells (`SpokenTables`).
+        s = SpokenTables.rewrite(s)
         s = s.replacingOccurrences(of: "`([^`]+)`", with: "$1", options: .regularExpression)
         // Convert markdown links [title](url) -> title before stripping bare URLs,
         // so URL removal never eats the closing ')' and leaves dangling "[title](".
@@ -103,6 +106,8 @@ public actor GoogleHomeClient {
         s = s.replacingOccurrences(of: "\\b(Problem|Fix|Next):\\s*", with: "$1: ", options: .regularExpression)
         // Collapse whitespace
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        // A table that came already on one line, and any pipe left over.
+        s = SpokenTables.rewriteInline(s)
         // Package names, versions, paths and model tags, said in words. After
         // the collapse, so a name split across lines is seen whole and a
         // second clean changes nothing.
@@ -127,16 +132,22 @@ public actor GoogleHomeClient {
             sentences = sentences.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 
             if !sentences.isEmpty {
+                // The cap is on what was written: a number said digit by
+                // digit ("#6277", "number six two seven seven") counts as
+                // its digits, so spelling it out never pushes a sentence out.
                 let cap = length.maxCharacters
                 var spoken = sentences[0]
+                var size = SpeakableNames.writtenLength(spoken)
                 var used = 1
                 for next in sentences.dropFirst() {
                     if let limit = length.maxSentences, used >= limit { break }
-                    guard spoken.count + 1 + next.count <= cap else { break }
+                    let nextSize = SpeakableNames.writtenLength(next)
+                    guard size + 1 + nextSize <= cap else { break }
                     spoken += " " + next
+                    size += 1 + nextSize
                     used += 1
                 }
-                return truncate(spoken, to: cap)
+                return size <= cap ? spoken : truncate(spoken, to: cap)
             }
         }
         return truncate(s, to: length.maxCharacters)
