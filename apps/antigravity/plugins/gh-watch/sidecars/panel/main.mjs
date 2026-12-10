@@ -25,8 +25,6 @@
 // watcher polls whether or not the panel is open. 'sidecar_sdk' is resolved
 // by Antigravity; there is nothing to install.
 
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Response, SidecarApp } from "sidecar_sdk";
@@ -51,23 +49,26 @@ import { listFlaky } from "./lib/flakes.mjs";
 import { Inbox } from "./lib/inbox.mjs";
 import { landingActive } from "./lib/landing.mjs";
 import { parseOpenUILang, toOpenUILang } from "./lib/openui.mjs";
+import {
+  appDataDir,
+  executableDataDir,
+  jsonError,
+  localReader,
+  readPluginVersion,
+  servePanelAssets,
+} from "./lib/sidecar-runtime.mjs";
 import { LIMITS, MERGE_METHODS } from "./lib/pace.mjs";
 import { summariseLists } from "./lib/reviews.mjs";
 import { Store, watchKey } from "./lib/store.mjs";
 import { Watcher } from "./lib/watcher.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR =
-  process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR || join(HERE, ".data");
+const DATA_DIR = executableDataDir(HERE);
 
 // Where hooks/note-pr-create.sh leaves its notes. It is a fixed folder under
 // Antigravity's data folder, not inside DATA_DIR, because DATA_DIR is named
 // after however the plugin was installed and the hook cannot know that name.
-const INBOX_DIR = join(
-  process.env.ANTIGRAVITY_APP_DATA_DIR ||
-    join(homedir(), ".gemini", "antigravity"),
-  "gh-watch-inbox",
-);
+const INBOX_DIR = join(appDataDir(), "gh-watch-inbox");
 
 const app = new SidecarApp();
 const store = new Store(join(DATA_DIR, "watches.json"));
@@ -84,51 +85,13 @@ const watcher = new Watcher({
     app.sendMessage(conversationId, message, opts),
 });
 
-const readLocal = (name) => readFileSync(join(HERE, name), "utf8");
+const readLocal = localReader(HERE);
 
 // The plugin's version, shown in the panel so a bug report can name it.
-function readVersion() {
-  try {
-    return String(
-      JSON.parse(readFileSync(join(HERE, "..", "..", "plugin.json"), "utf8"))
-        .version ?? "",
-    );
-  } catch {
-    return "";
-  }
-}
-const VERSION = readVersion();
-const fail = (message, status = 400) =>
-  new Response(JSON.stringify({ error: message }), {
-    contentType: "application/json",
-    status,
-  });
+const VERSION = readPluginVersion(HERE);
+const fail = jsonError(Response);
 
-app.page("/", () => readLocal("index.html"));
-app.page("/app.js", () => readLocal("app.js"));
-app.api(
-  "/styles.css",
-  () => new Response(readLocal("styles.css"), { contentType: "text/css" }),
-  "GET",
-);
-// The OpenUI Lang parser and renderer, for the page or anything else that
-// wants to draw the document /api/openui returns. Served from lib/.
-app.api(
-  "/openui.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
-app.api(
-  "/openui-runtime.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui-runtime.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
+servePanelAssets(app, Response, readLocal);
 
 // The three lists of open pull requests: waiting on the user's review, opened
 // by the user, and all of them in the repositories the user has ticked. Read

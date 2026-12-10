@@ -36,8 +36,17 @@ js_library(
         "sidecars/panel/lib/ag-ui.mjs",
         "sidecars/panel/lib/orchestrator-core.mjs",
         "sidecars/panel/lib/prices.mjs",
+        "sidecars/panel/lib/sidecar-runtime.mjs",
         "sidecars/panel/lib/tier-defaults.mjs",
     ],
+)
+
+# The file //apps/antigravity:hooks_drift_test checks against its canonical
+# source (this plugin has no hooks/, so only the sidecar runtime).
+filegroup(
+    name = "conformance_files",
+    srcs = ["sidecars/panel/lib/sidecar-runtime.mjs"],
+    visibility = ["//apps/antigravity:__pkg__"],
 )
 
 js_library(
