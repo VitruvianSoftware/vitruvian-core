@@ -364,6 +364,37 @@ public enum SettingsActions {
         return effectiveValue(for: key, in: config) != beforeEffective
     }
 
+    /// Applies one row of the Style picker (`StyleChoice.value`): its style
+    /// to `announcement_style` and, for a style that rewords, its model to
+    /// `style_model`, so the file holds exactly what the two pickers saved.
+    /// Only a value that differs from what the settings already mean is
+    /// written: As written leaves the saved model for later, and Apple's
+    /// model is not written where no model is saved. A bare style
+    /// ("briefing") keeps the model as it is. True when anything changed;
+    /// throws, changing nothing, for a value that is no row.
+    @discardableResult
+    public static func applyStyleChoice(_ value: String, to config: inout SpeakerConfig) throws -> Bool {
+        let choice: StyleChoice
+        if let row = StyleChoice(value: value) {
+            choice = row
+        } else if let style = AnnouncementStyle(rawValue: value) {
+            choice = StyleChoice(style: style, model: config.effectiveStyleModel)
+        } else {
+            throw Refusal.invalidChoice(key: SettingsCatalog.Key.announcementStyle.rawValue, value: value,
+                                        allowed: StyleChoice.all.map(\.value))
+        }
+        var draft = config
+        if draft.effectiveAnnouncementStyle != choice.style {
+            _ = try applySet(key: .announcementStyle, value: .string(choice.style.rawValue), to: &draft)
+        }
+        if let model = choice.model, draft.effectiveStyleModel != model {
+            _ = try applySet(key: .styleModel, value: .string(model.rawValue), to: &draft)
+        }
+        guard draft != config else { return false }
+        config = draft
+        return true
+    }
+
     /// Returns the catalog value for `key` under `config`, filling in the
     /// catalog's default quiet-hour times when unset and `speakerVolume` (or
     /// the catalog's default volume) for `.speakerVolume`.

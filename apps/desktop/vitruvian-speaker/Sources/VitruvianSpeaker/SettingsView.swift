@@ -617,17 +617,18 @@ public struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    /// How a coding agent's reply is worded, and by which model: the same
-    /// controls as the extension's Settings › General.
+    /// How a coding agent's reply is worded, and by which model, in one
+    /// picker (As written, then each rewording style once per model): the
+    /// same rows as the extension's Settings › General.
     @ViewBuilder
     private var styleControls: some View {
         Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
-            get: { configManager.config.effectiveAnnouncementStyle.rawValue },
-            set: { configManager.applySetting(.announcementStyle, .string($0)) }
+            get: { StyleChoice(config: configManager.config).value },
+            set: { configManager.applyStyleChoice($0) }
         )) {
-            ForEach(SettingsCatalog.announcementStyleChoices, id: \.value) { Text($0.label).tag($0.value) }
+            StyleChoiceRows(groups: StyleChoice.groups)
         }
-        .accessibilityHint("How a coding agent's reply is worded before it is spoken")
+        .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
 
         if SettingsCatalog.Key.customStylePrompt.shown(config: configManager.config) {
             TextField(SettingsCatalog.Key.customStylePrompt.label(), text: Binding(
@@ -637,19 +638,12 @@ public struct SettingsView: View {
             .accessibilityHint("The instruction the model follows")
         }
 
-        if SettingsCatalog.Key.styleModel.shown(config: configManager.config) {
-            Picker(SettingsCatalog.Key.styleModel.label(), selection: Binding(
-                get: { configManager.config.effectiveStyleModel.rawValue },
-                set: { configManager.applySetting(.styleModel, .string($0)) }
-            )) {
-                ForEach(SettingsCatalog.styleModelChoices, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .accessibilityHint("Which model rewords the reply")
-            // The key, here unless Speakers › This Mac shows it.
-            if configManager.config.showsStyleGeminiKey {
-                geminiKeyControls
-            }
-            Text("Apple's model runs on this Mac (macOS 26 and Apple Intelligence). Gemini sends the reply to Google with your Gemini API key. If one fails, the next is used: Gemini, then Apple, then the reply as written. Chat messages and what you type are always read as written.")
+        // A Gemini row's key, here unless Speakers › This Mac shows it.
+        if configManager.config.showsStyleGeminiKey {
+            geminiKeyControls
+        }
+        if configManager.config.effectiveAnnouncementStyle != .verbatim {
+            Text("On this Mac uses Apple's model (macOS 26 and Apple Intelligence). Gemini sends the reply to Google with your Gemini API key. If one fails, the next is used: Gemini, then Apple, then the reply as written. Chat messages and what you type are always read as written.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

@@ -96,8 +96,8 @@ flowchart TD
     Sources --> Agents["Coding Agents (Claude, Antigravity, OpenCode, Codex)"]
     Sources --> Chats["Chat Apps (Slack, Google Chat, Beeper)"]
 
-    Agents -. "Any Agent ON" .-> AgentStyle["• Speech Length Dropdown\n• Style Dropdown (Verbatim / Plain / Briefing / Casual / Custom)"]
-    AgentStyle -. "Style != Verbatim" .-> StyleModel["• Style Model (Apple / Gemini)\n• Custom Prompt (only when Style == Custom)"]
+    Agents -. "Any Agent ON" .-> AgentStyle["• Speech Length Dropdown\n• Style Dropdown (As written, then each style on this Mac, then each style with Gemini)"]
+    AgentStyle -. "A Custom or Gemini row" .-> StyleModel["• Custom Prompt (only for Custom)\n• Gemini API Key (only for a Gemini row)"]
 
     Chats -. "Slack ON" .-> SlackCfg["• Slack Token ('Saved · Replace…')"]
     Chats -. "Google Chat ON" .-> GChatCfg["• Read Via Dropdown + Compact Auth Status"]

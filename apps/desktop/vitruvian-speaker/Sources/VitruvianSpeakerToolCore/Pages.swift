@@ -353,7 +353,6 @@ public enum Pages {
         public static let announceSource = "announceSource"
         public static let announcementStyle = "announcementStyle"
         public static let customStylePrompt = "customStylePrompt"
-        public static let styleModel = "styleModel"
         public static let localEngine = "localEngine"
         public static let geminiVoice = "geminiVoice"
         public static let aiVoice = "aiVoice"
@@ -701,6 +700,13 @@ public enum Pages {
             if SettingsCatalog.Key.announcementStyle.shown(config: config) {
                 stylePicker(status)
                 customStyleBlocks(status)
+                // A Gemini row with no key: the field to paste it, as Speak
+                // on asks for it while Gemini speaks, in Settings' order.
+                if config.showsStyleGeminiKey && !status.chat.hasGeminiKey {
+                    field(Block.geminiApiKey, title: UIText.plain(geminiKeyTitle), value: "", placeholder: UIText.plain(pasteGeminiKey),
+                          kind: .secret)
+                    button(Block.saveGeminiApiKey, UIText.plain(saveKeyButton))
+                }
             }
             toggle(Block.quiet, "Quiet hours", isOn: config.quietHoursEnabled ?? false)
             // The times only while quiet hours are on: off, they hold nothing.
@@ -1145,12 +1151,14 @@ public enum Pages {
                choice: status.offersChoice)
     }
 
-    /// How an agent's reply is worded: one picker for the island and
-    /// Settings › General.
+    /// How an agent's reply is worded and by which model, in one list (As
+    /// written, then each rewording style once per model): one picker for
+    /// the island and Settings › General. Both can take a Gemini key, so
+    /// every row is listed.
     static func stylePicker(_ status: Status) -> [UIBlock] {
         picker(Block.announcementStyle, title: SettingsCatalog.Key.announcementStyle.label(),
-               value: status.config.effectiveAnnouncementStyle.rawValue,
-               options: SettingsCatalog.announcementStyleChoices.map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
+               value: StyleChoice(config: status.config).value,
+               options: SettingsCatalog.styleChoices().map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
                choice: status.offersChoice)
     }
 
@@ -1159,14 +1167,6 @@ public enum Pages {
         guard SettingsCatalog.Key.customStylePrompt.shown(config: status.config) else { return [] }
         return [field(Block.customStylePrompt, title: UIText.plain(SettingsCatalog.Key.customStylePrompt.label()),
                       value: status.config.effectiveCustomStylePrompt, placeholder: UIText.plain(customStylePlaceholder))]
-    }
-
-    /// Which model rewords, while a style rewords.
-    static func styleModelPicker(_ status: Status) -> [UIBlock] {
-        picker(Block.styleModel, title: SettingsCatalog.Key.styleModel.label(),
-               value: status.config.effectiveStyleModel.rawValue,
-               options: SettingsCatalog.styleModelChoices.map { UIChoiceOption(value: $0.value, title: UIText.plain($0.label)) },
-               choice: status.offersChoice)
     }
 
     /// What speaks on this Mac.
@@ -1492,13 +1492,10 @@ public enum Pages {
             if SettingsCatalog.Key.announcementStyle.shown(config: config) {
                 stylePicker(status)
                 customStyleBlocks(status)
-                if SettingsCatalog.Key.styleModel.shown(config: config) {
-                    styleModelPicker(status)
-                    // The key, here unless Speakers › This Mac shows it (one
-                    // place at a time: every section can be on one page).
-                    if config.showsStyleGeminiKey {
-                        geminiKeyBlocks(status)
-                    }
+                // A Gemini row's key, here unless Speakers › This Mac shows
+                // it (one place at a time: every section can be on one page).
+                if config.showsStyleGeminiKey {
+                    geminiKeyBlocks(status)
                 }
                 captionUnlessHelp(config.effectiveAnnouncementStyle == .verbatim ? styleHelp : styleModelHelp,
                                   report: nil, status)

@@ -616,10 +616,11 @@ final class PagesTests: XCTestCase {
         status.config = configured
         status.config.announcementStyle = .briefing
         status.config.effectiveAnnounceVolumeEnabled = true
-        let style: Set<String> = [Pages.Block.announcementStyle, Pages.Block.styleModel]
+        let style: Set<String> = [Pages.Block.announcementStyle]
         let volume: Set<String> = [Pages.Block.announceVolume, Pages.Block.announceLevel]
         var shown = Set(ids(Pages.settings(status)))
         XCTAssertTrue(style.isSubset(of: shown))
+        XCTAssertFalse(shown.contains("styleModel"), "the model is in the Style picker's rows")
         XCTAssertTrue(volume.isSubset(of: shown))
 
         for agent in CodingAgent.allCases { status.config.setAnnounces(agent, false) }

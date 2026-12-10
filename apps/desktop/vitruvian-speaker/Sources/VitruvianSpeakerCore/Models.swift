@@ -150,6 +150,24 @@ public enum StyleModel: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// How the Style picker names the model after the style:
+    /// "Written for listening — on this Mac" (`StyleChoice`).
+    public var pickerName: String {
+        switch self {
+        case .apple: return "on this Mac"
+        case .gemini: return "Gemini"
+        }
+    }
+
+    /// Whether the model needs the saved Gemini API key. A picker that
+    /// cannot take a key offers it only once one is saved.
+    public var needsGeminiKey: Bool {
+        switch self {
+        case .apple: return false
+        case .gemini: return true
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let raw = try decoder.singleValueContainer().decode(String.self)
         self = StyleModel(rawValue: raw) ?? .apple

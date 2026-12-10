@@ -337,6 +337,22 @@ public class ConfigManager: ObservableObject {
         return config != before
     }
 
+    /// Applies one row of the Style picker (`StyleChoice.value`) through
+    /// `SettingsActions.applyStyleChoice` and saves both settings at once;
+    /// `true` when anything changed and was written to disk.
+    @discardableResult
+    public func applyStyleChoice(_ value: String) -> Bool {
+        let before = config
+        var draft = config
+        guard (try? SettingsActions.applyStyleChoice(value, to: &draft)) == true else { return false }
+        config = draft
+        guard saveConfig() else {
+            config = before
+            return false
+        }
+        return true
+    }
+
     /// Switches one chat source here, saves, and brings `chatMonitor`
     /// along as an edit on disk would: on from all off starts it, the last
     /// one off stops it, any other change restarts it. A change this

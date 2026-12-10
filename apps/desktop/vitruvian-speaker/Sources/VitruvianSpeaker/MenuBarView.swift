@@ -494,25 +494,36 @@ public struct MenuBarView: View {
         }
     }
 
-    /// How coding agents' replies are worded, one click away; the model
-    /// and a custom style are in Settings › General.
+    /// How coding agents' replies are worded and by which model, one click
+    /// away; a custom style's instruction is in Settings › General. A key
+    /// cannot be typed here, so Gemini rows only once one is saved (the row
+    /// in use always stays).
     private var stylePicker: some View {
-        HStack {
+        let current = StyleChoice(config: configManager.config)
+        return HStack {
             Text(SettingsCatalog.Key.announcementStyle.label())
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Spacer()
             Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
-                get: { configManager.config.effectiveAnnouncementStyle.rawValue },
-                set: { configManager.applySetting(.announcementStyle, .string($0)) }
+                get: { current.value },
+                set: { configManager.applyStyleChoice($0) }
             )) {
-                ForEach(SettingsCatalog.announcementStyleChoices, id: \.value) { Text($0.label).tag($0.value) }
+                StyleChoiceRows(groups: styleGroups)
             }
             .labelsHidden()
             .fixedSize()
             .accessibilityLabel("Announcement style")
-            .accessibilityHint("How a coding agent's reply is worded before it is spoken")
+            .accessibilityHint("How a coding agent's reply is worded before it is spoken, and which model rewords it")
         }
+    }
+
+    /// The Style rows the menu bar offers: every row once a Gemini key is
+    /// saved; without one, no Gemini row but the one in use.
+    var styleGroups: [[StyleChoice]] {
+        let hasGeminiKey = !(configManager.secrets.load().geminiApiKey ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return StyleChoice.offeredGroups(hasGeminiKey: hasGeminiKey, current: StyleChoice(config: configManager.config))
     }
 
     /// Where announcements go right now: "Speaking on Lake Office + This Mac".
