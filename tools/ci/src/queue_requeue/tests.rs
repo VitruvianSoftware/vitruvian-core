@@ -27,6 +27,9 @@
 use ci_testkit::{assert_has, assert_lacks, bin, read, write, write_exe, Output, Run, TempDir};
 
 const SHA: &str = "45da753de3d8e3f2917156ce9fe76ab2c1b20f95";
+/// The commit on main the trial sits on: what the queue branch name carries.
+/// It is NOT the PR head (#5920).
+const BASE: &str = "443454151f85e7c1f1b6c2d0a9e3d7b4c5a6f701";
 const TRIAL: &str = "0c584cdc28650c6e1c9161fc9fb28ce331268dbc";
 const NOT_ACQUIRED: &str =
     "The job was not acquired by Runner of type hosted even after multiple attempts";
@@ -63,7 +66,15 @@ case "$1" in
         answer runs ;;
       */actions/runs/*/jobs*) id="${path#*/actions/runs/}"; answer "jobs.${id%%/*}" ;;
       */check-runs/*/annotations) id="${path#*/check-runs/}"; answer "ann.${id%%/*}" ;;
-      */issues/*/comments*) answer comments ;;
+      */issues/*/comments*)
+        if [ -f "${FX}/comments.1" ]; then
+          n=$(( $(cat "${FX}/comments.n" 2>/dev/null || echo 0) + 1 ))
+          echo "$n" > "${FX}/comments.n"
+          while [ ! -f "${FX}/comments.$n" ]; do n=$((n - 1)); done
+          answer "comments.$n"
+        fi
+        answer comments ;;
+      */commits/*/check-suites*) answer suites ;;
     esac
     echo "unexpected fake gh api path: $path" >&2; exit 99
     ;;
@@ -118,11 +129,11 @@ impl Rq {
         write_exe(dir.join("bin/gh"), FAKE_GH);
         let r = Rq {
             dir,
-            branch: format!("gh-readonly-queue/main/pr-5811-{SHA}"),
+            branch: format!("gh-readonly-queue/main/pr-5811-{BASE}"),
         };
         r.fx(
             "runs",
-            "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tsuccess\tCI\n",
+            "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tsuccess\t2026-12-04T18:29:14Z\tCI\n",
         )
         .fx(
             "jobs.100",
@@ -132,8 +143,10 @@ impl Rq {
                  6\tskipped\t\tvitruvian-tabs-web\n",
         )
         .fx("ann.7", NOT_ACQUIRED)
-        .fx("pr", &format!("OPEN\t{SHA}\tfalse\tfalse\tci\n"))
-        .fx("comments", "");
+        .fx("pr", &format!("OPEN\t{SHA}\t\tfalse\tfalse\tci\n"))
+        .fx("comments", "")
+        // The head first reached GitHub before the 18:29:14 queue run.
+        .fx("suites", "2026-12-04T17:00:05Z\n2026-12-04T17:00:00Z\n");
         r
     }
 
@@ -230,7 +243,7 @@ fn requeues_a_pr_github_never_started_a_job_for() {
 #[test]
 fn requeues_when_the_queue_cancelled_the_sibling_run() {
     let r = Rq::presubmit_drop();
-    r.fx("runs", "100\tcompleted\tfailure\tCI\n101\tcompleted\tcancelled\tPresubmit\n")
+    r.fx("runs", "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n101\tcompleted\tcancelled\t2026-12-04T18:29:14Z\tPresubmit\n")
         .fx(
             "jobs.100",
             "7\tcancelled\t\tmacos-build\n8\tfailure\tGitHub Actions 1\tbuild-macos\n",
@@ -267,7 +280,7 @@ fn a_real_failure_in_another_workflow_keeps_it_out() {
     let r = Rq::presubmit_drop();
     r.fx(
         "runs",
-        "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tfailure\tCI\n",
+        "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n",
     )
     .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
     r.go().left_alone("CI / license-check ended failure");
@@ -363,31 +376,185 @@ fn leaves_a_pr_with_new_commits_alone() {
     let r = Rq::presubmit_drop();
     r.fx(
         "pr",
-        "OPEN\t1111111111111111111111111111111111111111\tfalse\tfalse\t\n",
+        "OPEN\t1111111111111111111111111111111111111111\t\tfalse\tfalse\t\n",
+    )
+    .fx("suites", "2026-12-04T19:00:00Z\n");
+    let ran = r.go();
+    ran.left_alone("has new commits");
+    assert_has(
+        &ran.log,
+        "commits/1111111111111111111111111111111111111111/check-suites",
+        "reads the push time of the PR's real head",
+    );
+}
+
+/// #6014 on 2026-12-07, the case the first version never re-queued (#5920).
+/// Its queue branch was `pr-6014-691e57f0...`: 691e57f0 is #6012's commit on
+/// main, which #6011's queue branch carried too. The PR head was 7e3d00de,
+/// first pushed (its earliest check suite) at 21:10:20, two hours before the
+/// queue run started at 23:21. The PR had not changed, so it must go back in
+/// the queue.
+#[test]
+fn the_branch_sha_is_mains_commit_not_the_pr_head() {
+    let mut r = Rq::presubmit_drop();
+    // #6014's numbers, under the PR number the fake gh answers for.
+    r.branch = "gh-readonly-queue/main/pr-5811-691e57f04f6c06e0d6e8f0cfb7f5c5cbd2d9e3a1".into();
+    r.fx(
+        "runs",
+        "100\tcompleted\tfailure\t2026-12-07T23:21:10Z\tPresubmit\n101\tcompleted\tsuccess\t2026-12-07T23:21:10Z\tCI\n",
+    )
+    .fx(
+        "pr",
+        "OPEN\t7e3d00de211ab02e6e37bf1ccdb404928b73a294\t\tfalse\tfalse\t\n",
+    )
+    .fx("suites", "2026-12-07T21:10:20Z\n");
+    let ran = r.go();
+    ran.yes(ran.requeued(), "an unchanged PR goes back in the queue");
+    assert_has(
+        &ran.posted,
+        "<!-- queue-requeue:7e3d00de211ab02e6e37bf1ccdb404928b73a294 -->",
+        "the counter is keyed on the PR head, not main's commit",
+    );
+    assert_lacks(&ran.posted, "691e57f0", "main's commit is not the PR's");
+}
+
+/// A PR reset to an older commit after it was queued: the old commit's
+/// suites predate the queue run, but the reset was a force-push after it.
+#[test]
+fn leaves_a_pr_force_pushed_after_the_queue_run_alone() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "pr",
+        &format!("OPEN\t{SHA}\t2026-12-04T18:40:00Z\tfalse\tfalse\t\n"),
+    );
+    r.go().left_alone("force-pushed at 2026-12-04T18:40:00Z");
+}
+
+#[test]
+fn an_older_force_push_does_not_stop_it() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "pr",
+        &format!("OPEN\t{SHA}\t2026-12-04T16:00:00Z\tfalse\tfalse\t\n"),
+    );
+    let ran = r.go();
+    ran.yes(ran.requeued(), "a force-push before queuing is history");
+}
+
+/// A head pushed after the queue run started is not what the queue tested,
+/// whatever date its commit carries (the author sets that one).
+#[test]
+fn leaves_a_pr_pushed_after_the_queue_run_alone() {
+    let r = Rq::presubmit_drop();
+    r.fx("suites", "2026-12-04T18:29:15Z\n");
+    r.go().left_alone("has new commits");
+}
+
+/// The earliest run on the trial commit is when the queue took the PR.
+#[test]
+fn judges_against_the_earliest_queue_run() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "runs",
+        "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tsuccess\t2026-12-04T16:00:00Z\tCI\n",
     );
     r.go().left_alone("has new commits");
+}
+
+#[test]
+fn no_readable_push_time_warns() {
+    for suites in ["", "null\n", "2026-12-04T17:00:00Z\nnull\n"] {
+        let r = Rq::presubmit_drop();
+        r.fx("suites", suites);
+        let ran = r.go();
+        ran.yes(!ran.requeued(), "no re-queue without a push time");
+        assert_has(&ran.o.stdout, "no readable check-suite time", "says why");
+    }
+}
+
+#[test]
+fn an_unreadable_run_time_warns() {
+    let r = Rq::presubmit_drop();
+    r.fx(
+        "runs",
+        "100\tcompleted\tfailure\tnull\tPresubmit\n101\tcompleted\tsuccess\t2026-12-04T18:29:14Z\tCI\n",
+    );
+    let ran = r.go();
+    ran.yes(!ran.requeued(), "no re-queue on a run time it cannot read");
+    assert_has(&ran.o.stdout, "unreadable queue run list", "says why");
+}
+
+/// Exactly at the cap after the re-count (this run's own comment made it
+/// so): still re-queues.
+#[test]
+fn reaching_the_cap_on_the_recount_still_requeues() {
+    let r = Rq::presubmit_drop();
+    r.rm("comments")
+        .fx("comments.1", &format!("\"<!-- queue-requeue:{SHA} -->\"\n"))
+        .fx(
+            "comments.2",
+            &format!("\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n"),
+        );
+    let ran = r.go();
+    ran.yes(ran.requeued(), "2 of 2 is within the cap");
+    assert_has(
+        &ran.posted,
+        "re-queue 2 of 2",
+        "counted from the first read",
+    );
+}
+
+#[test]
+fn a_failed_recount_warns_and_does_not_requeue() {
+    let r = Rq::presubmit_drop();
+    r.rm("comments")
+        .fx("comments.1", "")
+        // The fake walks numbered fixtures that exist, then checks `.rc`.
+        .fx("comments.2", "")
+        .fx("comments.2.rc", "");
+    let ran = r.go();
+    ran.yes(ran.commented(), "the comment went first");
+    ran.yes(!ran.requeued(), "no re-queue it could not count");
+    assert_has(&ran.o.stdout, "could not re-count", "says why");
+}
+
+/// Two judges for one PR at once (queue entries on different bases): both
+/// count 0 and comment, but the one that then sees the cap passed stops.
+#[test]
+fn a_concurrent_requeue_past_the_cap_stops() {
+    let r = Rq::presubmit_drop();
+    r.rm("comments").fx("comments.1", "").fx(
+        "comments.2",
+        &format!(
+            "\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n"
+        ),
+    );
+    let ran = r.go();
+    ran.yes(ran.commented(), "it commented first");
+    ran.yes(!ran.requeued(), "and stopped once the cap was passed");
+    assert_has(&ran.o.stdout, "this one stops", "says why");
 }
 
 #[test]
 fn leaves_held_draft_closed_and_queued_prs_alone() {
     for (row, why) in [
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tci,do-not-automerge\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tci,do-not-automerge\n"),
             "is held (do-not-automerge)",
         ),
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tdev-deploy-red\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tdev-deploy-red\n"),
             "is held (dev-deploy-red)",
         ),
         (
-            format!("OPEN\t{SHA}\tfalse\tfalse\tbeta-not-built\n"),
+            format!("OPEN\t{SHA}\t\tfalse\tfalse\tbeta-not-built\n"),
             "is held (beta-not-built)",
         ),
-        (format!("OPEN\t{SHA}\ttrue\tfalse\t\n"), "is a draft"),
-        (format!("CLOSED\t{SHA}\tfalse\tfalse\t\n"), "is closed"),
-        (format!("MERGED\t{SHA}\tfalse\tfalse\t\n"), "is merged"),
+        (format!("OPEN\t{SHA}\t\ttrue\tfalse\t\n"), "is a draft"),
+        (format!("CLOSED\t{SHA}\t\tfalse\tfalse\t\n"), "is closed"),
+        (format!("MERGED\t{SHA}\t\tfalse\tfalse\t\n"), "is merged"),
         (
-            format!("OPEN\t{SHA}\tfalse\ttrue\t\n"),
+            format!("OPEN\t{SHA}\t\tfalse\ttrue\t\n"),
             "already in the merge queue",
         ),
     ] {
@@ -403,11 +570,11 @@ fn waits_for_sibling_runs_to_finish() {
     r.rm("runs")
         .fx(
             "runs.1",
-            "100\tcompleted\tfailure\tPresubmit\n101\tin_progress\t\tCI\n",
+            "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tin_progress\t\t2026-12-04T18:29:14Z\tCI\n",
         )
         .fx(
             "runs.2",
-            "100\tcompleted\tfailure\tPresubmit\n101\tcompleted\tfailure\tCI\n",
+            "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tcompleted\tfailure\t2026-12-04T18:29:14Z\tCI\n",
         )
         .fx("jobs.101", "30\tfailure\tGitHub Actions 3\tlicense-check\n");
     let ran = r.go();
@@ -425,7 +592,7 @@ fn gives_up_waiting_with_a_warning() {
     let r = Rq::presubmit_drop();
     r.fx(
         "runs",
-        "100\tcompleted\tfailure\tPresubmit\n101\tqueued\t\tCI\n",
+        "100\tcompleted\tfailure\t2026-12-04T18:29:14Z\tPresubmit\n101\tqueued\t\t2026-12-04T18:29:14Z\tCI\n",
     );
     let ran = r.go_with(&[("WAIT_SECONDS", "0")]);
     ran.left_alone("still running after 0s");
@@ -455,7 +622,7 @@ fn a_failed_requeue_warns_after_counting() {
 
 #[test]
 fn api_errors_warn_and_change_nothing() {
-    for broken in ["runs", "jobs.100", "ann.7", "pr", "comments"] {
+    for broken in ["runs", "jobs.100", "ann.7", "pr", "comments", "suites"] {
         let r = Rq::presubmit_drop();
         r.fx(&format!("{broken}.rc"), "");
         let ran = r.go();
