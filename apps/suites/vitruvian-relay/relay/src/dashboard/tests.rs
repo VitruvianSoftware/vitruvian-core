@@ -842,6 +842,24 @@ async fn mcp_token_cannot_open_dashboard() {
 }
 
 #[tokio::test]
+async fn a_waitlist_token_is_refused_at_the_dashboard_callback() {
+    let h = crate::http::tests::waitlist_harness().await;
+    let (state, auth, _) = start_sign_in(&h).await;
+    h.tokens.give_token(&h.waitlist_token(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/auth/callback?code=c&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(set_cookie(&r, "vr_session").is_none());
+    assert_eq!(h.app.dashboard.sessions.count(), 0);
+}
+
+#[tokio::test]
 async fn dashboard_token_cannot_call_tools() {
     let h = harness().await;
     let (device, _) = h.new_device(ALICE).await;

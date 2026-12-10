@@ -81,6 +81,9 @@ const MAX_TOKEN_ANSWER_BYTES: u64 = 64 * 1024;
 /// What the dashboard keeps in memory, beside the verifier.
 pub struct Dashboard {
     pub sessions: Sessions,
+    /// The waitlist's sessions, kept apart from [`Self::sessions`] so a flood
+    /// of sign-ups cannot push a signed-in person out of the dashboard.
+    pub waitlist_sessions: Sessions,
     /// Calls the identity service to exchange a sign-in code.
     agent: ureq::Agent,
     /// Code exchanges in flight, at most [`MAX_EXCHANGES`]: each holds a
@@ -93,6 +96,7 @@ impl Dashboard {
     pub fn new(user_agent: &str) -> Dashboard {
         Dashboard {
             sessions: Sessions::default(),
+            waitlist_sessions: Sessions::default(),
             exchanges: Arc::new(Semaphore::new(MAX_EXCHANGES)),
             agent: ureq::AgentBuilder::new()
                 .timeout(EXCHANGE_TIMEOUT)
