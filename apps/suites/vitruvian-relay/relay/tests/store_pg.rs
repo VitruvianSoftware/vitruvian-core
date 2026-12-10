@@ -64,6 +64,95 @@ async fn store_contract() {
 }
 
 #[tokio::test]
+async fn waitlist_contract() {
+    let db = fresh_database().await;
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    vitruvian_relay::store_contract::waitlist::run_all(&store).await;
+}
+
+#[tokio::test]
+async fn join_is_idempotent() {
+    let db = fresh_database().await;
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    vitruvian_relay::store_contract::waitlist::join_is_idempotent(&store).await;
+}
+
+#[tokio::test]
+async fn has_device_ignores_revoked_devices() {
+    let db = fresh_database().await;
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    vitruvian_relay::store_contract::waitlist::has_device_ignores_revoked_devices(&store).await;
+}
+
+#[tokio::test]
+async fn purge_keeps_recently_updated_entries() {
+    let db = fresh_database().await;
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    vitruvian_relay::store_contract::waitlist::purge_keeps_recently_updated_entries(&store).await;
+}
+
+/// A database left at version 1 (before the waitlist) gains the `waitlist`
+/// table when a relay starts, and its devices and calls stay as they were.
+#[tokio::test]
+async fn a_version_1_database_gains_the_waitlist() {
+    let db = fresh_database().await;
+    let sql = db.client().await;
+    // Version 1, as the first release made it.
+    sql.batch_execute(include_str!("../migrations/0001_init.sql"))
+        .await
+        .unwrap();
+    sql.execute("INSERT INTO schema_version (version) VALUES (1)", &[])
+        .await
+        .unwrap();
+    sql.execute(
+        "INSERT INTO devices (id, owner_sub, name, public_key) VALUES ('d1', 'alice', 'Mac', decode(repeat('00', 32), 'hex'))",
+        &[],
+    )
+    .await
+    .unwrap();
+    sql.execute(
+        "INSERT INTO activity (at, owner_sub, device_id, client_id, tool, outcome) \
+         VALUES (now(), 'alice', 'd1', 'claude', 'list', 'ok')",
+        &[],
+    )
+    .await
+    .unwrap();
+    let before: Vec<String> = sql
+        .query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(before, ["activity", "devices", "schema_version"]);
+
+    let store = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
+    assert_eq!(SCHEMA_VERSION, 2);
+    let versions: Vec<i32> = sql
+        .query("SELECT version FROM schema_version ORDER BY version", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(versions, vec![1, 2]);
+    let tables: Vec<String> = sql
+        .query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name", &[])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        tables,
+        ["activity", "devices", "schema_version", "waitlist"]
+    );
+    assert_eq!(store.devices_of("alice").await.unwrap().len(), 1);
+    assert_eq!(store.activity_of("alice", None, 10).await.unwrap().len(), 1);
+    assert!(store.waitlist_entries().await.unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn migrations_are_idempotent() {
     let db = fresh_database().await;
     let first = PgStore::connect(&db.url(), None, quiet()).await.unwrap();
@@ -88,8 +177,8 @@ async fn migrations_are_idempotent() {
         .collect();
     assert_eq!(
         versions,
-        vec![SCHEMA_VERSION],
-        "applied once, not once per start"
+        (1..=SCHEMA_VERSION).collect::<Vec<_>>(),
+        "each applied once, not once per start"
     );
     // Nothing was dropped or recreated.
     for store in [&first, &a, &b] {
@@ -106,7 +195,10 @@ async fn migrations_are_idempotent() {
         .iter()
         .map(|r| r.get(0))
         .collect();
-    assert_eq!(tables, ["activity", "devices", "schema_version"]);
+    assert_eq!(
+        tables,
+        ["activity", "devices", "schema_version", "waitlist"]
+    );
 }
 
 /// The relay keeps no content: the tables have nowhere to put arguments or

@@ -65,6 +65,26 @@ pub struct Settings {
     /// `APP_SIGNIN_KEY` and `APPS_CLIENT_ID` are set; then every `/oauth/*`
     /// and `/mcp/app/*` path answers 404.
     pub app_signin: Option<AppSignin>,
+    /// Sign-in for the public waitlist (`/waitlist/*`). None unless all of
+    /// `WAITLIST_CLIENT_ID`, `WAITLIST_PROJECT_ID` and `WAITLIST_ORG_ID` are
+    /// set; then those paths answer 404.
+    pub waitlist: Option<Waitlist>,
+    /// Who may open the waitlist's admin page: Zitadel user ids (token
+    /// subjects), from `ADMIN_SUBJECTS` (comma separated, may be empty).
+    pub admin_subjects: Vec<String>,
+}
+
+/// What the waitlist needs. Its sign-in lives in its own Zitadel project and
+/// organisation, apart from the invited people's.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waitlist {
+    /// The waitlist sign-in's client id: in none of the other client id
+    /// settings, so a token from it works nowhere else.
+    pub client_id: String,
+    /// The Zitadel project the waitlist sign-in belongs to.
+    pub project_id: String,
+    /// The Zitadel organisation the waitlist's people sign up in.
+    pub org_id: String,
 }
 
 /// What the app sign-in needs: the server key and the one client id that
@@ -263,6 +283,49 @@ impl Settings {
                 return Err("APP_SIGNIN_KEY and APPS_CLIENT_ID must be set together".into());
             }
         };
+        let waitlist = match (
+            opt("WAITLIST_CLIENT_ID"),
+            opt("WAITLIST_PROJECT_ID"),
+            opt("WAITLIST_ORG_ID"),
+        ) {
+            (None, None, None) => None,
+            (Some(client_id), Some(project_id), Some(org_id)) => {
+                // Its tokens must never work on /mcp, /devices, /connect,
+                // /auth/* or the app sign-in, nor theirs on /waitlist/*.
+                if mcp_client_ids.contains(&client_id)
+                    || client_id == connector_client_id
+                    || client_id == dashboard_client_id
+                    || app_signin
+                        .as_ref()
+                        .is_some_and(|a| a.client_id == client_id)
+                {
+                    return Err("WAITLIST_CLIENT_ID must not be in MCP_CLIENT_IDS, \
+                         or be CONNECTOR_CLIENT_ID, DASHBOARD_CLIENT_ID or APPS_CLIENT_ID"
+                        .into());
+                }
+                Some(Waitlist {
+                    client_id,
+                    project_id,
+                    org_id,
+                })
+            }
+            (client_id, project_id, org_id) => {
+                let missing: Vec<&str> = [
+                    ("WAITLIST_CLIENT_ID", client_id.is_none()),
+                    ("WAITLIST_PROJECT_ID", project_id.is_none()),
+                    ("WAITLIST_ORG_ID", org_id.is_none()),
+                ]
+                .into_iter()
+                .filter(|(_, absent)| *absent)
+                .map(|(name, _)| name)
+                .collect();
+                return Err(format!(
+                    "WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID and WAITLIST_ORG_ID must be set together; missing: {}",
+                    missing.join(", ")
+                ));
+            }
+        };
+        let admin_subjects = csv(&opt("ADMIN_SUBJECTS").unwrap_or_default());
         Ok(Settings {
             port,
             metrics_port,
@@ -279,6 +342,8 @@ impl Settings {
             jwks_uri,
             token_uri,
             app_signin,
+            waitlist,
+            admin_subjects,
         })
     }
 
@@ -355,6 +420,11 @@ impl Settings {
     /// Where Zitadel sends a person back to after signing in for an app.
     pub fn apps_callback_url(&self) -> String {
         format!("{}/oauth/callback", self.public_url)
+    }
+
+    /// Where Zitadel sends a person back to after signing in to the waitlist.
+    pub fn waitlist_callback_url(&self) -> String {
+        format!("{}/waitlist/callback", self.public_url)
     }
 
     /// The relay's own metadata, for clients that look at the bare path first.
@@ -707,6 +777,96 @@ mod tests {
             env.insert("PUBLIC_URL", ok);
             assert!(load(&env).is_ok(), "{ok} must be accepted");
         }
+    }
+
+    fn waitlist_env() -> HashMap<&'static str, &'static str> {
+        let mut env = base();
+        env.insert("WAITLIST_CLIENT_ID", "wait-id");
+        env.insert("WAITLIST_PROJECT_ID", "456");
+        env.insert("WAITLIST_ORG_ID", "789");
+        env
+    }
+
+    #[test]
+    fn the_waitlist_is_off_unless_configured() {
+        let s = load(&base()).unwrap();
+        assert_eq!(s.waitlist, None);
+        assert_eq!(s.admin_subjects, Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_waitlist_settings_are_read_together() {
+        let mut env = waitlist_env();
+        env.insert("ADMIN_SUBJECTS", " a, b ,");
+        let s = load(&env).unwrap();
+        assert_eq!(
+            s.waitlist,
+            Some(Waitlist {
+                client_id: "wait-id".into(),
+                project_id: "456".into(),
+                org_id: "789".into(),
+            })
+        );
+        assert_eq!(s.admin_subjects, vec!["a", "b"]);
+        assert_eq!(
+            s.waitlist_callback_url(),
+            "https://relay.example.dev/waitlist/callback"
+        );
+        // Admins can be named with the waitlist off, and may be empty.
+        env.remove("WAITLIST_CLIENT_ID");
+        env.remove("WAITLIST_PROJECT_ID");
+        env.remove("WAITLIST_ORG_ID");
+        env.insert("ADMIN_SUBJECTS", " , ");
+        let s = load(&env).unwrap();
+        assert_eq!(s.waitlist, None);
+        assert_eq!(s.admin_subjects, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_partly_set_waitlist_names_what_is_missing() {
+        let all = [
+            "WAITLIST_CLIENT_ID",
+            "WAITLIST_PROJECT_ID",
+            "WAITLIST_ORG_ID",
+        ];
+        for set in all {
+            let mut env = base();
+            env.insert(set, "x");
+            let err = load(&env).unwrap_err();
+            assert!(err.contains("together"), "{set}: {err}");
+            for missing in all.iter().filter(|k| **k != set) {
+                assert!(err.contains(missing), "{set}: {err}");
+            }
+            assert!(!err.contains(&format!("missing: {set}")), "{set}: {err}");
+        }
+        for drop in all {
+            let mut env = waitlist_env();
+            env.remove(drop);
+            let err = load(&env).unwrap_err();
+            assert!(err.contains(drop), "{drop}: {err}");
+        }
+    }
+
+    #[test]
+    fn the_waitlist_client_is_its_own_client() {
+        let key = key_b64();
+        for (id, with_apps) in [
+            ("claude-id", false),
+            ("chatgpt-id", false),
+            ("conn-id", false),
+            ("dash-id", false),
+            ("chatgpt-id", true),
+        ] {
+            let mut env = waitlist_env();
+            env.insert("WAITLIST_CLIENT_ID", id);
+            if with_apps {
+                env.insert("APP_SIGNIN_KEY", &key);
+                env.insert("APPS_CLIENT_ID", id);
+            }
+            let err = load(&env).unwrap_err();
+            assert!(err.contains("WAITLIST_CLIENT_ID"), "{id}: {err}");
+        }
+        assert!(load(&waitlist_env()).is_ok());
     }
 
     #[test]

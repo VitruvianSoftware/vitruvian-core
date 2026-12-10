@@ -93,7 +93,8 @@ async fn main() {
     .unwrap_or_else(|e| fail(format!("cannot open the device store: {e}")));
     log_event(&log, "store_ready", serde_json::json!({}));
     let store: Arc<dyn Store> = Arc::new(store);
-    // Calls are kept for 30 days: this clears the older ones once an hour.
+    // Calls are kept for 30 days and waitlist entries for a year after they
+    // were last touched: this clears the older ones once an hour.
     tokio::spawn(purge_activity_forever(
         store.clone(),
         log.clone(),

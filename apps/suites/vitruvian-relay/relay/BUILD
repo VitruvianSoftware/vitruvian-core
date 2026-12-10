@@ -234,6 +234,8 @@ rust_test(
         "tests/pg_support.rs",
         "tests/store_pg.rs",
     ],
+    # The upgrade test replays the first migration (include_str!).
+    compile_data = glob(["migrations/*.sql"]),
     crate_root = "tests/store_pg.rs",
     edition = "2021",
     tags = ["manual"],

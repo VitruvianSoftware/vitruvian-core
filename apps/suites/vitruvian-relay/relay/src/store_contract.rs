@@ -342,3 +342,246 @@ pub async fn store_contract(store: &dyn Store) {
         Ok(0)
     );
 }
+
+/// The waitlist's rules, one check per function so each failure names itself.
+/// Every check uses subjects of its own and removes them again, and gives the
+/// store its own clock (whole seconds, which Postgres keeps exactly), so they
+/// can run one after another against one store (`run_all`) or each on a fresh
+/// one.
+pub mod waitlist {
+    use super::*;
+    use crate::store::{purge_expired_waitlist, WaitlistEntry, WAITLIST_KEEP};
+
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    /// A time `base_days` days and `secs` seconds after the epoch, in whole
+    /// seconds; each check has a base of its own, so they do not meet each
+    /// other's rows.
+    fn at(base_days: u64, secs: u64) -> SystemTime {
+        UNIX_EPOCH + DAY * (base_days as u32) + Duration::from_secs(secs)
+    }
+
+    fn who(name: &str) -> String {
+        format!("{name}-{}", random_id())
+    }
+
+    async fn entry(store: &dyn Store, subject: &str) -> Option<WaitlistEntry> {
+        store
+            .waitlist_entries()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|e| e.subject == subject)
+    }
+
+    pub async fn run_all(store: &dyn Store) {
+        join_is_idempotent(store).await;
+        answers_update_updated_at(store).await;
+        leave_removes_only_that_subject(store).await;
+        entries_newest_first(store).await;
+        has_device_ignores_revoked_devices(store).await;
+        purge_keeps_recently_updated_entries(store).await;
+        purge_removes_untouched_entries(store).await;
+    }
+
+    pub async fn join_is_idempotent(store: &dyn Store) {
+        let s = who("join");
+        let first = store.join_waitlist(&s, at(1000, 10)).await.unwrap();
+        assert_eq!(
+            first,
+            WaitlistEntry {
+                subject: s.clone(),
+                joined_at: at(1000, 10),
+                updated_at: at(1000, 10),
+                ai_app: None,
+                use_case: None,
+                has_device: false,
+            }
+        );
+        store
+            .save_waitlist_answers(&s, Some("claude"), Some("notes"), at(1000, 20))
+            .await
+            .unwrap();
+        let again = store.join_waitlist(&s, at(1000, 99)).await.unwrap();
+        assert_eq!(
+            again.joined_at,
+            at(1000, 10),
+            "the second join keeps joined_at"
+        );
+        assert_eq!(again.ai_app.as_deref(), Some("claude"), "and the answers");
+        assert_eq!(again.use_case.as_deref(), Some("notes"));
+        assert_eq!(again.updated_at, at(1000, 20));
+        assert_eq!(
+            store
+                .waitlist_entries()
+                .await
+                .unwrap()
+                .iter()
+                .filter(|e| e.subject == s)
+                .count(),
+            1
+        );
+        assert_eq!(store.leave_waitlist(&s).await, Ok(true));
+    }
+
+    pub async fn answers_update_updated_at(store: &dyn Store) {
+        let s = who("answers");
+        assert_eq!(
+            store
+                .save_waitlist_answers(&s, Some("claude"), None, at(1001, 5))
+                .await,
+            Ok(false),
+            "no row, nothing saved"
+        );
+        assert!(entry(store, &s).await.is_none(), "and none is made");
+        store.join_waitlist(&s, at(1001, 0)).await.unwrap();
+        assert_eq!(
+            store
+                .save_waitlist_answers(&s, Some("gemini"), Some("code review"), at(1001, 50))
+                .await,
+            Ok(true)
+        );
+        let e = entry(store, &s).await.unwrap();
+        assert_eq!(e.joined_at, at(1001, 0));
+        assert_eq!(e.updated_at, at(1001, 50));
+        assert_eq!(e.ai_app.as_deref(), Some("gemini"));
+        assert_eq!(e.use_case.as_deref(), Some("code review"));
+        // Saving again replaces both, and None clears one.
+        store
+            .save_waitlist_answers(&s, None, Some("more"), at(1001, 80))
+            .await
+            .unwrap();
+        let e = entry(store, &s).await.unwrap();
+        assert_eq!((e.ai_app, e.use_case), (None, Some("more".to_string())));
+        assert_eq!(e.updated_at, at(1001, 80));
+        assert_eq!(store.leave_waitlist(&s).await, Ok(true));
+    }
+
+    pub async fn leave_removes_only_that_subject(store: &dyn Store) {
+        let (a, b) = (who("leave-a"), who("leave-b"));
+        store.join_waitlist(&a, at(1002, 1)).await.unwrap();
+        store.join_waitlist(&b, at(1002, 2)).await.unwrap();
+        assert_eq!(store.leave_waitlist(&a).await, Ok(true));
+        assert_eq!(store.leave_waitlist(&a).await, Ok(false), "already gone");
+        assert!(entry(store, &a).await.is_none());
+        assert!(entry(store, &b).await.is_some());
+        // Signing in again later is a fresh entry.
+        store
+            .save_waitlist_answers(&b, Some("other"), Some("x"), at(1002, 5))
+            .await
+            .unwrap();
+        assert_eq!(store.leave_waitlist(&b).await, Ok(true));
+        let fresh = store.join_waitlist(&b, at(1002, 9)).await.unwrap();
+        assert_eq!(
+            (fresh.joined_at, fresh.ai_app, fresh.use_case),
+            (at(1002, 9), None, None)
+        );
+        assert_eq!(store.leave_waitlist(&b).await, Ok(true));
+    }
+
+    pub async fn entries_newest_first(store: &dyn Store) {
+        let names: Vec<String> = (0..3).map(|i| who(&format!("order{i}"))).collect();
+        // Joined out of order; the answer to the oldest does not move it.
+        store.join_waitlist(&names[1], at(1003, 20)).await.unwrap();
+        store.join_waitlist(&names[0], at(1003, 10)).await.unwrap();
+        store.join_waitlist(&names[2], at(1003, 30)).await.unwrap();
+        store
+            .save_waitlist_answers(&names[0], Some("claude"), None, at(1003, 99))
+            .await
+            .unwrap();
+        let mine: Vec<String> = store
+            .waitlist_entries()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| names.contains(&e.subject))
+            .map(|e| e.subject)
+            .collect();
+        assert_eq!(mine, [&names[2], &names[1], &names[0]].map(String::clone));
+        for n in &names {
+            store.leave_waitlist(n).await.unwrap();
+        }
+    }
+
+    pub async fn has_device_ignores_revoked_devices(store: &dyn Store) {
+        let (with, revoked, without) = (who("with"), who("revoked"), who("without"));
+        for s in [&with, &revoked, &without] {
+            store.join_waitlist(s, at(1004, 1)).await.unwrap();
+        }
+        store
+            .insert_device(&new_device(&with, "Mac", 1))
+            .await
+            .unwrap();
+        let gone = new_device(&revoked, "Old Mac", 2);
+        store.insert_device(&gone).await.unwrap();
+        assert!(entry(store, &revoked).await.unwrap().has_device);
+        assert_eq!(store.revoke(&gone.device_id, &revoked).await, Ok(true));
+        assert!(entry(store, &with).await.unwrap().has_device);
+        assert!(
+            !entry(store, &revoked).await.unwrap().has_device,
+            "a revoked device is not a Mac added"
+        );
+        assert!(!entry(store, &without).await.unwrap().has_device);
+        // The same answer when joining as when listing.
+        assert!(
+            store
+                .join_waitlist(&with, at(1004, 2))
+                .await
+                .unwrap()
+                .has_device
+        );
+        assert!(
+            !store
+                .join_waitlist(&revoked, at(1004, 2))
+                .await
+                .unwrap()
+                .has_device
+        );
+        for s in [&with, &revoked, &without] {
+            store.leave_waitlist(s).await.unwrap();
+        }
+    }
+
+    pub async fn purge_keeps_recently_updated_entries(store: &dyn Store) {
+        assert_eq!(WAITLIST_KEEP, DAY * 365);
+        let now = at(3000, 0);
+        let (answered, untouched) = (who("answered"), who("untouched"));
+        // Both joined 400 days ago; one was answered 10 days ago.
+        for s in [&answered, &untouched] {
+            store.join_waitlist(s, now - DAY * 400).await.unwrap();
+        }
+        store
+            .save_waitlist_answers(&answered, Some("claude"), None, now - DAY * 10)
+            .await
+            .unwrap();
+        assert_eq!(purge_expired_waitlist(store, now).await, Ok(1));
+        assert!(
+            entry(store, &answered).await.is_some(),
+            "kept: updated lately"
+        );
+        assert!(entry(store, &untouched).await.is_none());
+        assert_eq!(purge_expired_waitlist(store, now).await, Ok(0));
+        store.leave_waitlist(&answered).await.unwrap();
+    }
+
+    pub async fn purge_removes_untouched_entries(store: &dyn Store) {
+        let now = at(4000, 0);
+        let (old, edge, fresh) = (who("old"), who("edge"), who("fresh"));
+        store.join_waitlist(&old, now - DAY * 366).await.unwrap();
+        store.join_waitlist(&edge, now - DAY * 364).await.unwrap();
+        store.join_waitlist(&fresh, now).await.unwrap();
+        // The cut-off itself is by `updated_at`, strictly before.
+        assert_eq!(
+            store.purge_waitlist_before(now - DAY * 365).await,
+            Ok(1),
+            "only the 366-day-old entry"
+        );
+        assert!(entry(store, &old).await.is_none());
+        assert!(entry(store, &edge).await.is_some());
+        assert!(entry(store, &fresh).await.is_some());
+        assert_eq!(purge_expired_waitlist(store, now).await, Ok(0));
+        for s in [&edge, &fresh] {
+            store.leave_waitlist(s).await.unwrap();
+        }
+    }
+}
