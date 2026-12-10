@@ -29,8 +29,9 @@
 // release (PagerDuty #285: TS 6 rejected moduleResolution=node10). Nothing in
 // the monorepo compiled these packages, so nothing caught it before export.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const tsDir = path.resolve("packages/pulumi/library/ts");
@@ -125,29 +126,56 @@ const version = spawnSync(process.execPath, [tsc, "--version"], {
 }).stdout.trim();
 console.log(`# ${version}; ${packages.length} packages`);
 
-// Same order as `npm run build`: network and project-factory first.
+// Same order as `npm run build`: network and project-factory first. Only
+// bootstrap (on project-factory) and cb-private-pool (on network) import
+// another package, so the rest compile in parallel once those two are built.
 const first = ["network", "project-factory"];
-const order = [...first, ...packages.filter((p) => !first.includes(p))];
-const failures = [];
-const run = (label, cwd, args) => {
-  const r = spawnSync(process.execPath, [tsc, ...args], {
-    cwd,
-    encoding: "utf8",
+const rest = packages.filter((p) => !first.includes(p));
+const order = [...first, ...rest];
+
+const tscRun = (cwd, args) =>
+  new Promise((resolve) => {
+    const child = spawn(process.execPath, [tsc, ...args], { cwd });
+    let output = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (d) => (output += d));
+    child.stderr.on("data", (d) => (output += d));
+    child.on("error", (e) => resolve({ ok: false, output: `${output}${e}\n` }));
+    child.on("close", (code) => resolve({ ok: code === 0, output }));
   });
-  if (r.status !== 0) {
-    failures.push(label);
-    console.log(`FAIL ${label}\n${r.stdout}${r.stderr}`);
-  } else {
+
+const results = new Map();
+const compile = async (p) => {
+  results.set(p, await tscRun(path.join(ws, "packages", p), []));
+};
+const pool = async (items, size, fn) => {
+  const queue = [...items];
+  const worker = async () => {
+    while (queue.length > 0) await fn(queue.shift());
+  };
+  await Promise.all(Array.from({ length: size }, worker));
+};
+
+// Stage 1: the packages others depend on. Stage 2: everything else, bounded.
+// Stage 3: the root type check, which reads every package.
+await Promise.all(first.map(compile));
+await pool(rest, Math.max(1, Math.min(os.cpus().length, 6)), compile);
+const rootLabel = "root: tsc --noEmit (npm run lint)";
+const rootResult = await tscRun(ws, ["--noEmit"]);
+
+const failures = [];
+const report = (label, r) => {
+  if (r.ok) {
     console.log(`ok   ${label}`);
+  } else {
+    failures.push(label);
+    console.log(`FAIL ${label}\n${r.output}`);
   }
 };
 for (const p of order)
-  run(
-    `@vitruviansoftware/foundation-${p}: tsc`,
-    path.join(ws, "packages", p),
-    [],
-  );
-run("root: tsc --noEmit (npm run lint)", ws, ["--noEmit"]);
+  report(`@vitruviansoftware/foundation-${p}: tsc`, results.get(p));
+report(rootLabel, rootResult);
 
 if (failures.length > 0) {
   console.error(

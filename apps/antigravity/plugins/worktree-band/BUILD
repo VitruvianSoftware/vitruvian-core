@@ -77,7 +77,6 @@ rust_test(
     size = "small",
     crate = ":session_worktree_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
@@ -159,7 +158,6 @@ rust_test(
     size = "small",
     crate = ":sidecar_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -173,7 +171,6 @@ rust_test(
         "PLUGIN_NAME": "worktree-band",
         "PLUGIN_PKG": package_name(),
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",

@@ -192,7 +192,6 @@ rust_test(
     crate = ":note_pr_create_lib",
     data = ["rules/AGENTS.md"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The hook Antigravity runs after each shell command (hooks.json).
@@ -234,7 +233,6 @@ rust_test(
     size = "small",
     crate = ":sidecar_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -248,7 +246,6 @@ rust_test(
         "PLUGIN_NAME": "gh-watch",
         "PLUGIN_PKG": package_name(),
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",

@@ -186,7 +186,6 @@ rust_test(
         "PLUGIN_NAME": "vitruvian-orchestrator",
         "PLUGIN_PKG": package_name(),
     },
-    rustc_flags = ["-Copt-level=3"],
     deps = [
         "@crates//:serde",
         "@crates//:serde_json",

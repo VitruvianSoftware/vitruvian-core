@@ -190,7 +190,6 @@ rust_test(
         "src/fonts/**",
     ]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The Storybook devserver: `bazel run //packages/design-system/web:storybook`.

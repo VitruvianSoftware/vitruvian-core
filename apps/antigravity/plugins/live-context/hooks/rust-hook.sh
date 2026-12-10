@@ -34,8 +34,10 @@
 # build is retried after RUST_HOOK_RETRY_MIN minutes (default 10), so
 # installing a compiler recovers without a source change.
 #
-# For tests: RUST_HOOK_RUSTC, if set, is the only rustc tried, and
-# RUST_HOOK_WHICH=1 prints the binary path and stops.
+# For tests: RUST_HOOK_RUSTC, if set, is the only rustc tried,
+# RUST_HOOK_RUSTC_OPT_FLAG replaces -O (say, -Copt-level=0 for a quicker
+# build; it is part of the hash, so such binaries never mix with -O ones),
+# and RUST_HOOK_WHICH=1 prints the binary path and stops.
 #
 # Each plugin's copy is generated from apps/antigravity/hook_rust_hook.sh by
 # //apps/antigravity:hooks-gen (//apps/antigravity:hooks_drift_test checks it).
@@ -45,7 +47,8 @@ umask 077
 crate=${1:-}
 main=${2:-}
 fallback=${3:-'{}'}
-flags="--edition 2021 -O"
+opt_flag=${RUST_HOOK_RUSTC_OPT_FLAG:--O}
+flags="--edition 2021 $opt_flag"
 retry_min=${RUST_HOOK_RETRY_MIN:-10}
 gc_days=${RUST_HOOK_GC_DAYS:-7}
 self=$0
