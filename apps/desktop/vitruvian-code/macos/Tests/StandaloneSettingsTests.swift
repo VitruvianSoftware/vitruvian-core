@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Combine
+import MacTestSupport
 import XCTest
 
 import VitruvianCodeCore

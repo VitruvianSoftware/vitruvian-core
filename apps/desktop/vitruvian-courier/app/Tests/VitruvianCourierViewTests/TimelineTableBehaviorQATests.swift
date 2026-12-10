@@ -4,6 +4,7 @@
 import AppKit
 import Darwin
 import ImageIO
+import MacTestSupport
 import SwiftUI
 import UniformTypeIdentifiers
 import VitruvianCourierCore

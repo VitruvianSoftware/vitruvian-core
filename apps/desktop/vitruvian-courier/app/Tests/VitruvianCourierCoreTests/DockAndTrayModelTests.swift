@@ -1,6 +1,7 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import MacTestSupport
 import VitruvianCourierCore
 import Foundation
 import XCTest

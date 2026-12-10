@@ -24,10 +24,13 @@
 //! - Every Bazel `swift_test` comes from //tools/swift-test-preferences:defs.bzl,
 //!   which keeps the test's UserDefaults in a container under TEST_TMPDIR. A
 //!   BUILD or .bzl file that loads rules_swift's `swift_test` directly fails.
-//! - A Swift test opens a suite only through its folder's `ScratchDefaults.swift`;
-//!   `UserDefaults(suiteName:)` anywhere else in test code fails, and so does
-//!   writing preferences with CFPreferences, which no container covers.
-//! - Every copy of `ScratchDefaults.swift` is the same below its licence lines.
+//! - A Swift test opens a suite only through `ScratchDefaults.suite(named:)`, from
+//!   //packages/macos-test-support (or, in Vitruvian Atrium, which is GPL and keeps
+//!   its own, its folder's `ScratchDefaults.swift`); `UserDefaults(suiteName:)`
+//!   anywhere else in test code fails, and so does writing preferences with
+//!   CFPreferences, which no container covers.
+//! - Every copy of `ScratchDefaults.swift` under a Tests folder is the same below
+//!   its licence lines.
 
 use std::fs;
 
@@ -108,7 +111,7 @@ pub fn check_test_preferences(ctx: &Context) {
                 found,
                 "ScratchDefaults.suite(named:)",
                 "a test's own suite would land in ~/Library/Preferences when run outside Bazel",
-                "open it with ScratchDefaults.suite(named:) from the folder's ScratchDefaults.swift",
+                "open it with ScratchDefaults.suite(named:) from //packages/macos-test-support (import MacTestSupport)",
             );
         }
     }

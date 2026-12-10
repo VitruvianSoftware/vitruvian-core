@@ -4,6 +4,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import VitruvianCourierCore

@@ -18,6 +18,9 @@ let package = Package(
         // The colours of a message's fenced code blocks, shared with Vitruvian Code (BUILD's
         // //packages/syntax-highlight:SyntaxHighlight).
         .package(path: "../../../../packages/syntax-highlight"),
+        // The tests' scratch UserDefaults suites and light and dark snapshots, shared with Vitruvian Code and
+        // Speaker (BUILD's //packages/macos-test-support:MacTestSupport).
+        .package(path: "../../../../packages/macos-test-support"),
     ],
     targets: [
         .target(
@@ -34,12 +37,19 @@ let package = Package(
         ),
         .testTarget(
             name: "VitruvianCourierCoreTests",
-            dependencies: ["VitruvianCourierCore"],
+            dependencies: [
+                "VitruvianCourierCore",
+                .product(name: "MacTestSupport", package: "macos-test-support"),
+            ],
             path: "Tests/VitruvianCourierCoreTests"
         ),
         .testTarget(
             name: "VitruvianCourierViewTests",
-            dependencies: ["VitruvianCourier", "VitruvianCourierCore"],
+            dependencies: [
+                "VitruvianCourier",
+                "VitruvianCourierCore",
+                .product(name: "MacTestSupport", package: "macos-test-support"),
+            ],
             path: "Tests/VitruvianCourierViewTests"
         ),
     ]

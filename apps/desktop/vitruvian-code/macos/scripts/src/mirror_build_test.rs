@@ -47,32 +47,33 @@ fn test_mirror_build() {
         .expect("cp macos sources");
     assert!(status.success(), "cp macos sources failed");
 
-    // The syntax highlighter lives outside this folder (packages/syntax-highlight),
-    // so the mirror carries its own copy at syntax-highlight/, beside macos/, and
-    // the export rewrites Package.swift's path to it. Lay the files out the same
-    // way, with the same rewrite (tools/copybara/copy.bara.sky, "vitruvian-code").
-    let highlighter_src = PathBuf::from(&test_srcdir)
-        .join(&test_workspace)
-        .join("packages/syntax-highlight");
-    let status = Command::new("cp")
-        .arg("-RL")
-        .arg(&highlighter_src)
-        .arg(mirror.join("syntax-highlight"))
-        .status()
-        .expect("cp syntax-highlight");
-    assert!(status.success(), "cp syntax-highlight failed");
+    // The syntax highlighter and the test helpers live outside this folder
+    // (packages/syntax-highlight, packages/macos-test-support), so the mirror
+    // carries its own copy of each beside macos/, and the export rewrites
+    // Package.swift's paths to them. Lay the files out the same way, with the
+    // same rewrites (tools/copybara/copy.bara.sky, "vitruvian-code").
     let manifest_path = work.join("Package.swift");
-    let manifest = fs::read_to_string(&manifest_path).expect("read Package.swift");
-    let monorepo_path = r#"path: "../../../../packages/syntax-highlight""#;
-    assert!(
-        manifest.contains(monorepo_path),
-        "Package.swift no longer names {monorepo_path}; tools/copybara/copy.bara.sky rewrites exactly that"
-    );
-    fs::write(
-        &manifest_path,
-        manifest.replace(monorepo_path, r#"path: "../syntax-highlight""#),
-    )
-    .expect("write Package.swift");
+    let mut manifest = fs::read_to_string(&manifest_path).expect("read Package.swift");
+    for package in ["syntax-highlight", "macos-test-support"] {
+        let src = PathBuf::from(&test_srcdir)
+            .join(&test_workspace)
+            .join("packages")
+            .join(package);
+        let status = Command::new("cp")
+            .arg("-RL")
+            .arg(&src)
+            .arg(mirror.join(package))
+            .status()
+            .unwrap_or_else(|e| panic!("cp {package}: {e}"));
+        assert!(status.success(), "cp {package} failed");
+        let monorepo_path = format!(r#"path: "../../../../packages/{package}""#);
+        assert!(
+            manifest.contains(&monorepo_path),
+            "Package.swift no longer names {monorepo_path}; tools/copybara/copy.bara.sky rewrites exactly that"
+        );
+        manifest = manifest.replace(&monorepo_path, &format!(r#"path: "../{package}""#));
+    }
+    fs::write(&manifest_path, manifest).expect("write Package.swift");
 
     // The contract tests read the helper's protocol examples from beside the tests.
     let protocol_dst = work.join("claude-helper");

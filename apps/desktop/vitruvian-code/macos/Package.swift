@@ -42,6 +42,10 @@ let package = Package(
         // rewrites this path to match; mirror_build_test lays the files out the
         // same way before it runs `swift build`.
         .package(path: "../../../../packages/syntax-highlight"),
+        // The tests' scratch UserDefaults suites, shared with Vitruvian
+        // Courier (packages/macos-test-support); the mirror gets its own copy
+        // at ../macos-test-support the same way.
+        .package(path: "../../../../packages/macos-test-support"),
     ],
     targets: [
         // MUST MIRROR apps/desktop/vitruvian-code/macos/BUILD. These sources have TWO build
@@ -116,12 +120,20 @@ let package = Package(
         // The tool's tests, Swift 6 mode as the core they test.
         .testTarget(
             name: "VitruvianCodeToolTests",
-            dependencies: ["VitruvianCodeCore", "VitruvianCodeToolCore"],
+            dependencies: [
+                "VitruvianCodeCore",
+                "VitruvianCodeToolCore",
+                .product(name: "MacTestSupport", package: "macos-test-support"),
+            ],
             path: "Tests/VitruvianCodeToolTests"
         ),
         .testTarget(
             name: "VitruvianCodeTests",
-            dependencies: ["VitruvianCodeCore", "VitruvianCodeUI"],
+            dependencies: [
+                "VitruvianCodeCore",
+                "VitruvianCodeUI",
+                .product(name: "MacTestSupport", package: "macos-test-support"),
+            ],
             path: "Tests",
             // The tool's tests are the target above, on the tool's core.
             exclude: ["VitruvianCodeToolTests"],
