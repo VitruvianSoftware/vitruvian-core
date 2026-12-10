@@ -182,6 +182,20 @@ swift_binary(
     ],
 )
 
+# The style lab: rewrites real replies "for listening" with the shipped
+# instruction, models and fidelity check, and times each (lab/style-lab).
+# A developer's measuring tool: never shipped, never speaks.
+#
+#   bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- --data "<data folder>"
+swift_binary(
+    name = "style-lab",
+    srcs = glob(["lab/style-lab/*.swift"]),
+    module_name = "VitruvianSpeakerStyleLab",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [":VitruvianSpeakerCore"],
+)
+
 # The tool as a folder the app can add: the manifest and bin/tool, as the
 # release zips them (scripts/publish.sh). Without google-oauth-client.json,
 # which only the release's zip holds (scripts/zip-tool.sh): CI has no

@@ -75,7 +75,10 @@ public actor GoogleHomeClient {
 
     // MARK: Speech
 
-    public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline) -> String {
+    /// `maxCharacters` replaces the length's own cap: a rewrite for listening
+    /// says the same facts in more words (`AnnouncementStylist`).
+    public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline,
+                                      maxCharacters: Int? = nil) -> String {
         var s = text
         // Remove code blocks and inline code
         s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: "", options: .regularExpression)
@@ -127,7 +130,7 @@ public actor GoogleHomeClient {
             sentences = sentences.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
 
             if !sentences.isEmpty {
-                let cap = length.maxCharacters
+                let cap = maxCharacters ?? length.maxCharacters
                 var spoken = sentences[0]
                 var used = 1
                 for next in sentences.dropFirst() {
@@ -139,7 +142,7 @@ public actor GoogleHomeClient {
                 return truncate(spoken, to: cap)
             }
         }
-        return truncate(s, to: length.maxCharacters)
+        return truncate(s, to: maxCharacters ?? length.maxCharacters)
     }
 
     /// Cuts at a word boundary so the speaker never reads half a word.

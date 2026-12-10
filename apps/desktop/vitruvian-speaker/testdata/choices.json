@@ -34,6 +34,7 @@
       "default_value": "verbatim",
       "choices": [
         { "value": "verbatim", "label": "As written" },
+        { "value": "listening", "label": "Written for listening" },
         { "value": "plain", "label": "Plain summary" },
         { "value": "briefing", "label": "Status update" },
         { "value": "casual", "label": "Conversational" },
