@@ -25,11 +25,12 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `packaging/`, `docs/`, `.github/`, `.impeccable/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
-## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_telemetry/`)
+## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_cluster/`, `upstream/plugins/vitruvian_telemetry/`)
 
 Vitruvian Hub's own widgets, not part of DashHub (listed in `local-changes.tsv` as `added`), so upstream syncs never conflict with them:
 
 - `upstream/plugins/claude_questions/`: draws the Vitruvian Remote helper's A2UI screens for Claude Code's questions and forwards answers to the helper. `a2ui-core.js` is generated: refresh it with `bazel run //apps/extensions/atrium/vitruvian-hub:update_a2ui_bundle`. Design and findings: [docs/claude-questions.md](./docs/claude-questions.md).
+- `upstream/plugins/vitruvian_cluster/`: cluster health widget (`vitruvian_cluster.health`): nodes, Argo CD Applications, failing pods and optional Alertmanager alerts, read with `kubectl get` and an SSRF-checked Alertmanager GET. Opt-in; refresh is admin/control only; `redact()` hides names, addresses, namespaces and alert text from view-only screens.
 - `upstream/plugins/vitruvian_telemetry/`: standalone AI telemetry widget powered by the shared `//packages/agent-telemetry` Swift package (`bin/vitruvian-telemetry`, reading Vitruvian Atrium's live `agent-telemetry.json` snapshot and falling back to shared Swift quota readers).
 
 ## Local Patches (`patches/`)
