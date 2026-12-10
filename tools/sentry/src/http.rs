@@ -28,6 +28,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Quote a string for a `curl -K` config file.
+pub use vitruvian_pycompat::http::config_quote as quote;
+use vitruvian_pycompat::http::split_status_marker;
+
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
 const STATUS_MARKER: &[u8] = b"\n__sentry_pagerduty_install_status__";
 
@@ -199,24 +203,6 @@ fn safe_temp_base() -> PathBuf {
     }
 }
 
-/// Quote a string for a `curl -K` config file.
-pub fn quote(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 pub fn redact(text: &str, token: &str) -> String {
     if token.is_empty() {
         text.to_string()
@@ -295,13 +281,10 @@ impl HttpClient for CurlClient {
             let _ = fs::set_permissions(&self.cookie_jar, fs::Permissions::from_mode(0o600));
         }
 
-        let pos = out
-            .stdout
-            .windows(STATUS_MARKER.len())
-            .rposition(|w| w == STATUS_MARKER);
+        let split = split_status_marker(&out.stdout, STATUS_MARKER);
 
-        let pos = match (out.status.success(), pos) {
-            (true, Some(p)) => p,
+        let (body, tail) = match (out.status.success(), split) {
+            (true, Some(parts)) => parts,
             _ => {
                 let err_msg = String::from_utf8_lossy(&out.stderr);
                 let trimmed = err_msg.trim();
@@ -314,17 +297,14 @@ impl HttpClient for CurlClient {
             }
         };
 
-        let status: u16 = String::from_utf8_lossy(&out.stdout[pos + STATUS_MARKER.len()..])
-            .trim()
-            .parse()
-            .unwrap_or(0);
+        let status: u16 = String::from_utf8_lossy(tail).trim().parse().unwrap_or(0);
         if status == 0 {
             return Err("curl returned HTTP status 0".into());
         }
 
         Ok(Response {
             status,
-            body: out.stdout[..pos].to_vec(),
+            body: body.to_vec(),
         })
     }
 }

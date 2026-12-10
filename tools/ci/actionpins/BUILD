@@ -31,7 +31,6 @@ rust_library(
     crate_name = "actionpins",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/gocompat:vitruvian_gocompat"],
 )
@@ -41,7 +40,6 @@ rust_binary(
     name = "actionpins",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":actionpins_lib"],
 )
@@ -52,7 +50,6 @@ rust_test(
     size = "small",
     crate = ":actionpins_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

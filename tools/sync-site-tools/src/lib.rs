@@ -125,6 +125,7 @@ mod in_sync_tests {
             "savvy-fleet",
             "vitruvian-roborock-mcp",
             "vitruvian-tesla-mcp",
+            "vitruvian-pagerduty-mcp",
             "vitruvian-desktop-relay-mcp",
             "vitruvian-code",
             "vitruvian-slack-mcp",
@@ -147,6 +148,7 @@ mod in_sync_tests {
             "gh-watch",
             "vitruvian-roborock-mcp",
             "vitruvian-tesla-mcp",
+            "vitruvian-pagerduty-mcp",
             "vitruvian-desktop-relay-mcp",
         ] {
             assert!(names.iter().any(|n| n == expected), "{}", expected);

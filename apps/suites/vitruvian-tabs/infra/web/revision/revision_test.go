@@ -23,9 +23,9 @@ SOFTWARE.
 package revision
 
 import (
-	"regexp"
-	"strings"
 	"testing"
+
+	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname"
 )
 
 func TestEnvMap(t *testing.T) {
@@ -72,69 +72,17 @@ func TestEnvMap(t *testing.T) {
 	})
 }
 
-func TestShortDigest(t *testing.T) {
-	t.Run("extracts the 8-hex fragment after @sha256:", func(t *testing.T) {
-		got, err := ShortDigest("us-central1-docker.pkg.dev/p/tabula/web@sha256:1c1447862222deadbeef")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if got != "1c144786" {
-			t.Errorf("ShortDigest = %q, want 1c144786", got)
-		}
-	})
-
-	t.Run("errors on a non-digest ref", func(t *testing.T) {
-		for _, in := range []string{"", "no-marker", "x@sha256:short"} {
-			if _, err := ShortDigest(in); err == nil {
-				t.Errorf("ShortDigest(%q) = nil error, want error", in)
-			}
-		}
-	})
-}
-
-// A Cloud Run revision is immutable: its name identifies image AND config
-// together, so a revision name must change whenever API_URL changes — this is
-// the exact env value that was silently wrong across environments (a single
-// build-time constant baked into the client bundle) before this change made
-// it a per-environment runtime env var instead.
-func TestName(t *testing.T) {
+// A Cloud Run revision name identifies image AND config together, so it must
+// change whenever API_URL changes: the exact env value that was silently wrong
+// across environments when it was a build-time constant in the client bundle.
+func TestRevisionNameTracksAPIURL(t *testing.T) {
 	const (
 		svc    = "tabula-web-development"
 		digest = "1c144786"
 	)
-	base := EnvMap("https://a.example/api/v1", "")
-
-	t.Run("is stable for the same image and config", func(t *testing.T) {
-		a := Name(svc, digest, base)
-		b := Name(svc, digest, EnvMap("https://a.example/api/v1", ""))
-		if a != b {
-			t.Errorf("unstable across equal configs (map order must not matter): %q vs %q", a, b)
-		}
-	})
-
-	t.Run("changes when API_URL changes, same image", func(t *testing.T) {
-		changed := EnvMap("https://b.example/api/v1", "")
-		if got, other := Name(svc, digest, base), Name(svc, digest, changed); got == other {
-			t.Errorf("same revision name %q for different API_URL — a promotion to a new env would silently keep serving the OLD env's API host", got)
-		}
-	})
-
-	t.Run("changes when the image changes, same config", func(t *testing.T) {
-		if got, other := Name(svc, digest, base), Name(svc, "deadbeef", base); got == other {
-			t.Errorf("same revision name %q for different images", got)
-		}
-	})
-
-	t.Run("stays a legal Cloud Run revision name", func(t *testing.T) {
-		got := Name(svc, digest, base)
-		if !strings.HasPrefix(got, svc+"-") {
-			t.Errorf("%q is not prefixed with the service name", got)
-		}
-		if len(got) > 63 {
-			t.Errorf("%q is %d chars, over the 63 limit", got, len(got))
-		}
-		if !regexp.MustCompile(`^[a-z][a-z0-9-]*$`).MatchString(got) {
-			t.Errorf("%q is not a legal RFC1035 name", got)
-		}
-	})
+	a := revisionname.Name(svc, digest, EnvMap("https://a.example/api/v1", ""))
+	b := revisionname.Name(svc, digest, EnvMap("https://b.example/api/v1", ""))
+	if a == b {
+		t.Errorf("same revision name %q for different API_URL, so a promotion to a new env would keep serving the OLD env's API host", a)
+	}
 }

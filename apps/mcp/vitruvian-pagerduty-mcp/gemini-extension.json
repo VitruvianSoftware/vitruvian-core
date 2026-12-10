@@ -1,6 +1,6 @@
 {
   "name": "vitruvian-pagerduty-mcp",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Triage and resolve PagerDuty incidents with an AI agent: runbook matching, autonomous SRE remediation for trusted runbooks, human-in-the-loop for the rest, through PagerDuty's official remote MCP server.",
   "mcpServers": {
     "vitruvian-pagerduty-mcp": {

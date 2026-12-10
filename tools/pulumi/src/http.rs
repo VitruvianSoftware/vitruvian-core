@@ -27,7 +27,9 @@
 //! http.client raises before anything is sent. Redirects are not followed.
 
 pub use vitruvian_pycompat::http::Request;
-use vitruvian_pycompat::http::{os_error_reason, send_with, Options, TransportError};
+use vitruvian_pycompat::http::{
+    illegal_header_value, os_error_reason, send_with, Options, TransportError,
+};
 
 #[derive(Debug, PartialEq)]
 pub enum Error {
@@ -50,17 +52,6 @@ fn scheme(url: &str) -> Option<&str> {
     } else {
         Some(s)
     }
-}
-
-/// http.client's `_is_illegal_header_value`: a line break not followed by
-/// folding whitespace.
-fn illegal_header_value(v: &str) -> bool {
-    let c: Vec<char> = v.chars().collect();
-    c.iter().enumerate().any(|(i, ch)| match ch {
-        '\n' => !matches!(c.get(i + 1), Some(' ' | '\t')),
-        '\r' => !matches!(c.get(i + 1), Some(' ' | '\t' | '\n')),
-        _ => false,
-    })
 }
 
 pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
@@ -240,10 +231,6 @@ mod tests {
 
     #[test]
     fn header_values_are_checked_as_http_client_checks_them() {
-        assert!(illegal_header_value("a\nb"));
-        assert!(illegal_header_value("a\r"));
-        assert!(!illegal_header_value("a\r\n b"));
-        assert!(!illegal_header_value("token abc"));
         let headers = [("Authorization", "token a\nb".to_string())];
         let r = send(&Request {
             method: "GET",

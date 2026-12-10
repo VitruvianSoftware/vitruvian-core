@@ -533,12 +533,24 @@ impl Installer {
                 }
                 detail += &format!(" (replaced the marketplace registered from {where_})");
             }
-            Some(_) => {}
+            Some(_) => {
+                // Already registered here, so this is a reinstall, usually
+                // after pdctl upgraded. Claude Code keeps its own copy of the
+                // catalog: re-read it so it sees the version just written.
+                self.exec(&claude, &["plugin", "marketplace", "update", NAME])?;
+            }
             None => {
                 self.exec(&claude, &["plugin", "marketplace", "add", dir_s])?;
             }
         }
-        self.exec(&claude, &["plugin", "install", &id, "--scope", "user"])?;
+        // `plugin install` leaves an installed plugin at its cached version,
+        // so an installed plugin is updated instead.
+        if self.claude_plugin_installed(&claude, &id)? {
+            self.exec(&claude, &["plugin", "update", &id, "--scope", "user"])?;
+            detail += " (updated)";
+        } else {
+            self.exec(&claude, &["plugin", "install", &id, "--scope", "user"])?;
+        }
         Ok((Outcome::Installed, detail))
     }
 
@@ -2707,6 +2719,67 @@ mod tests {
             "{left}"
         );
         assert!(!left.contains(NAME), "{left}");
+    }
+
+    /// After pdctl upgrades, `pdctl install` again must move Claude Code to
+    /// the new plugin version: re-read the marketplace and update the
+    /// plugin, not `plugin install`, which keeps the cached version.
+    #[test]
+    fn install_claude_reinstall_refreshes_marketplace_and_updates_plugin() {
+        let (inst, fake) = setup(&["claude"]);
+        let id = format!("{NAME}@{NAME}");
+        let claude_dir = inst.data_dir.join("agents/claude-code");
+        let refresh = ["claude", "plugin", "marketplace", "update", NAME];
+        let update = ["claude", "plugin", "update", &id, "--scope", "user"];
+        let install = ["claude", "plugin", "install", &id, "--scope", "user"];
+
+        // First install: nothing registered, so add and install.
+        let r = one(inst.install(&[Agent::ClaudeCode]));
+        assert_eq!(r.outcome, Outcome::Installed, "{}", r.detail);
+        assert!(fake.called(&install));
+        assert!(!fake.called(&refresh) && !fake.called(&update));
+
+        // Claude Code now has the marketplace at our folder and the plugin.
+        fake.reply(
+            "claude plugin marketplace list --json",
+            &json!([{"name": NAME, "path": claude_dir}]).to_string(),
+        );
+        fake.reply(
+            "claude plugin list --json",
+            &json!([{"id": id, "scope": "user"}]).to_string(),
+        );
+        let before = fake.calls().len();
+        let r = one(inst.install(&[Agent::ClaudeCode]));
+        assert_eq!(r.outcome, Outcome::Installed, "{}", r.detail);
+        assert!(r.detail.contains("(updated)"), "{}", r.detail);
+        let again: Vec<Vec<String>> = fake.calls()[before..].to_vec();
+        let pos = |argv: &[&str]| again.iter().position(|c| c == argv);
+        let (Some(r_at), Some(u_at)) = (pos(&refresh), pos(&update)) else {
+            panic!("expected a marketplace refresh and a plugin update, got {again:?}");
+        };
+        assert!(r_at < u_at, "refresh must come before update: {again:?}");
+        assert_eq!(
+            pos(&install),
+            None,
+            "reinstall must not `plugin install`: {again:?}"
+        );
+        assert!(
+            !again
+                .iter()
+                .any(|c| c.get(3).map(String::as_str) == Some("add")),
+            "the marketplace must not be added again: {again:?}"
+        );
+
+        // Registered here but the plugin was uninstalled by hand: refresh,
+        // then install.
+        fake.reply("claude plugin list --json", "[]");
+        let before = fake.calls().len();
+        let r = one(inst.install(&[Agent::ClaudeCode]));
+        assert_eq!(r.outcome, Outcome::Installed, "{}", r.detail);
+        let again: Vec<Vec<String>> = fake.calls()[before..].to_vec();
+        assert!(again.iter().any(|c| c == &refresh), "{again:?}");
+        assert!(again.iter().any(|c| c == &install), "{again:?}");
+        assert!(!again.iter().any(|c| c == &update), "{again:?}");
     }
 
     #[test]

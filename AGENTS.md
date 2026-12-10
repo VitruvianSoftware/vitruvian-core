@@ -169,6 +169,7 @@ prints the command to use instead. If no target fits, stop and say which one is 
 | Finish a merge | `bazel run //tools/git:commit -- <fixed files>` |
 | Scan for secrets | `bazel run //tools/secret-scan` (`--staged`, `--range a..b`) |
 | Install or repair a developer CLI (codex, …) | `bazel run //tools/devtool -- install <name>` (also `status`, `upgrade`, `list`; `--dry-run`) |
+| Colab auth, SSH key setup, sessions & GPU verify | `bazel run //tools/colab -- <status\|login\|setup-ssh\|usage\|sessions\|stop\|verify>` |
 | Lint workflows | `bazel run //tools/ci:actionlint` |
 | Remove a worktree | `bazel run //tools/worktree -- --remove <branch\|name> [--delete-branch]` |
 | Delete a local branch with no worktree whose work landed changed | `bazel run //tools/worktree -- --remove <branch> --delete-branch --landed-as <PR,PR>` (after checking which PRs it went into) |

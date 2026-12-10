@@ -85,6 +85,7 @@ updates:
       - "/apps/opencode/plugins/vitruvian-orchestrator/.github/workflows"
       - "/apps/antigravity/plugins/worktree-band/.github/workflows"
       - "/apps/desktop/vitruvian-code/.github/workflows"
+      - "/apps/mcp/vitruvian-pagerduty-mcp/.github/workflows"
       - "/apps/mcp/vitruvian-roborock-mcp/.github/workflows"
       - "/apps/mcp/vitruvian-slack-mcp/.github/workflows"
       - "/apps/mcp/vitruvian-tesla-mcp/.github/workflows"

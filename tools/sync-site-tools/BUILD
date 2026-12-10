@@ -69,7 +69,6 @@ rust_library(
     crate_name = "sync_site_tools",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -78,7 +77,6 @@ rust_binary(
     name = "sync",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":sync_site_tools_lib"],
 )
@@ -89,7 +87,6 @@ rust_test(
     crate = ":sync_site_tools_lib",
     data = SYNC_DATA,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 

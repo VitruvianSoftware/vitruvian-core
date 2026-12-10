@@ -29,6 +29,8 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
+use vitruvian_pycompat::http::{config_quote, dechunk, illegal_header_value, os_error_reason};
+
 use crate::pyerr::Crash;
 use crate::pystr;
 
@@ -229,15 +231,7 @@ fn os_error(e: &std::io::Error) -> String {
     if e.kind() == std::io::ErrorKind::TimedOut || e.kind() == std::io::ErrorKind::WouldBlock {
         return "timed out".into();
     }
-    let text = e.to_string();
-    let text = match text.rfind(" (os error ") {
-        Some(i) => text[..i].to_string(),
-        None => text,
-    };
-    match e.raw_os_error() {
-        Some(code) => format!("[Errno {}] {}", code, text),
-        None => text,
-    }
+    os_error_reason(e)
 }
 
 /// What http.client refuses before it sends: a path with a space or a
@@ -266,13 +260,7 @@ fn validate(path: &str, headers: &[(&str, String)]) -> Result<(), Error> {
                 "'latin-1' codec can't encode characters in a header",
             )));
         }
-        let b: Vec<char> = v.chars().collect();
-        let illegal = b.iter().enumerate().any(|(i, c)| match c {
-            '\n' => !matches!(b.get(i + 1), Some(' ' | '\t')),
-            '\r' => !matches!(b.get(i + 1), Some(' ' | '\t' | '\n')),
-            _ => false,
-        });
-        if illegal {
+        if illegal_header_value(v) {
             return Err(Error::Crash(Crash::new(
                 "ValueError",
                 "Invalid header value",
@@ -422,45 +410,6 @@ fn parse_head(head: &[u8]) -> Result<(u16, Vec<(String, String)>), Error> {
     Ok((code, headers))
 }
 
-fn dechunk(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < data.len() {
-        let line_end = match data[i..].windows(2).position(|w| w == b"\r\n") {
-            Some(p) => i + p,
-            None => break,
-        };
-        let size_text = String::from_utf8_lossy(&data[i..line_end]);
-        let size_text = size_text.split(';').next().unwrap_or("").trim();
-        let size = usize::from_str_radix(size_text, 16).unwrap_or(0);
-        i = line_end + 2;
-        if size == 0 {
-            break;
-        }
-        let end = (i + size).min(data.len());
-        out.extend_from_slice(&data[i..end]);
-        i = end + 2;
-    }
-    out
-}
-
-/// A string for a curl config file: quoted, with \ and " escaped.
-fn curl_quote(s: &str) -> String {
-    let mut out = String::from("\"");
-    for c in s.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 fn curl(url: &str, headers: &[(&str, String)], timeout: u64) -> Result<Raw, Error> {
     let after = &url["https://".len().min(url.len())..];
     let path = match after.find(['/', '?']) {
@@ -473,14 +422,14 @@ fn curl(url: &str, headers: &[(&str, String)], timeout: u64) -> Result<Raw, Erro
     validate(path, headers)?;
     // Everything goes in a config on stdin, so the token stays out of `ps`.
     let mut config = String::new();
-    config.push_str(&format!("url = {}\n", curl_quote(url)));
+    config.push_str(&format!("url = {}\n", config_quote(url)));
     config.push_str(&format!("max-time = {}\n", timeout));
     config.push_str("include\n");
     config.push_str("header = \"Accept-Encoding: identity\"\n");
     for (k, v) in headers {
         config.push_str(&format!(
             "header = {}\n",
-            curl_quote(&format!("{}: {}", k, v))
+            config_quote(&format!("{}: {}", k, v))
         ));
     }
     let mut child = Command::new("curl")

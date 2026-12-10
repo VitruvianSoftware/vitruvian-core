@@ -251,19 +251,11 @@ class Host:
             return data
         out = {}
         for key, value in data.items():
-            plugin = self._state_owner(key)
+            # The longest extension id that owns this key (an id may itself contain "_").
+            pid = max((p for p in self.plugins if key == p or key.startswith(p + "_")), key=len, default=None)
+            plugin = self.plugins.get(pid) if pid else None
             out[key] = plugin.redact(key, value) if plugin and value is not None else value
         return out
-
-    def _state_owner(self, key):
-        """The plugin that published state `key`: `<id>` or `<id>_<part>`, longest id first, so an id that
-        holds an underscore (claude_questions, vitruvian_telemetry) still finds its own redact()."""
-        if key in self.plugins:
-            return self.plugins[key]
-        for pid in sorted(self.plugins, key=len, reverse=True):
-            if key.startswith(pid + "_"):
-                return self.plugins[pid]
-        return None
 
     def publish(self, event, data, ips=None):
         for queue in self.clients:

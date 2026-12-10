@@ -133,6 +133,7 @@ jobs:
             VitruvianSoftware/vitruvian-slack-mcp
             VitruvianSoftware/vitruvian-roborock-mcp
             VitruvianSoftware/vitruvian-tesla-mcp
+            VitruvianSoftware/vitruvian-pagerduty-mcp
             VitruvianSoftware/gh-watch
             VitruvianSoftware/vitruvian-orchestrator-antigravity
             VitruvianSoftware/vitruvian-orchestrator-opencode

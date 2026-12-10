@@ -95,6 +95,24 @@ mod release_tests {
     }
 
     #[test]
+    fn marketplace_lists_the_plugin_at_the_crate_version() {
+        // `claude plugin marketplace add VitruvianSoftware/vitruvian-pagerduty-mcp`
+        // reads this file from the mirror; a stale version here leaves
+        // `claude plugin update` thinking an old release is the latest.
+        let m: Value =
+            serde_json::from_str(include_str!("../.claude-plugin/marketplace.json")).unwrap();
+        assert_eq!(m["name"], "vitruvian-pagerduty-mcp");
+        let p = &m["plugins"][0];
+        assert_eq!(p["name"], "vitruvian-pagerduty-mcp");
+        assert_eq!(p["source"], "./plugin");
+        assert_eq!(p["version"], super::VERSION);
+        let manifest: Value = serde_json::from_str(include_str!("../plugin/plugin.json")).unwrap();
+        for k in ["description", "keywords", "license", "repository"] {
+            assert_eq!(p[k], manifest[k], "{k}");
+        }
+    }
+
+    #[test]
     fn every_mcp_config_starts_pdctl_mcp() {
         for (name, text) in [
             (

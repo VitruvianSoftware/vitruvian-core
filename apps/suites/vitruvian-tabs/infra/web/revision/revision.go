@@ -20,28 +20,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
 
-// Package revision derives tabula-web's Cloud Run revision name from an image
-// digest and the rendered service environment.
+// Package revision renders the plain (non-secret) environment of the
+// tabula-web service. The revision name derived from it lives in the shared
+// revisionname package.
 package revision
-
-import (
-	"crypto/sha256"
-	"encoding/hex"
-	"fmt"
-	"sort"
-	"strings"
-)
-
-const digestMarker = "@sha256:"
-
-// ShortDigest extracts the 8-hex revision-name fragment from an image digest ref.
-func ShortDigest(imageDigest string) (string, error) {
-	i := strings.LastIndex(imageDigest, digestMarker)
-	if i < 0 || len(imageDigest) < i+len(digestMarker)+8 {
-		return "", fmt.Errorf("imageDigest %q is not a digest ref (want <image>@sha256:<hex>)", imageDigest)
-	}
-	return imageDigest[i+len(digestMarker) : i+len(digestMarker)+8], nil
-}
 
 // EnvMap builds the plain (non-secret) environment for the web service.
 //
@@ -69,24 +51,4 @@ func EnvMap(apiURL, sentryDSN string) map[string]string {
 		env["NEXT_PUBLIC_SENTRY_DSN"] = sentryDSN
 	}
 	return env
-}
-
-// Name derives the Cloud Run revision name from the image digest AND the rendered environment.
-func Name(serviceName, shortDigest string, env map[string]string) string {
-	keys := make([]string, 0, len(env))
-	for k := range env {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-
-	h := sha256.New()
-	for _, k := range keys {
-		h.Write([]byte(k))
-		h.Write([]byte{0})
-		h.Write([]byte(env[k]))
-		h.Write([]byte{0})
-	}
-	configHash := hex.EncodeToString(h.Sum(nil))[:6]
-
-	return fmt.Sprintf("%s-%s-%s", serviceName, shortDigest, configHash)
 }
