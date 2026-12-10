@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.15](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.14...vitruvian-hub-v0.1.15) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-hub:** add vitruvian_dev_focus controls widget ([#6275](https://github.com/VitruvianSoftware/vitruvian-core/issues/6275)) ([a1e4368](https://github.com/VitruvianSoftware/vitruvian-core/commit/a1e436869241d7d8562ffb6a229442cf3a00fa7a))
+
 ## [0.1.14](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.13...vitruvian-hub-v0.1.14) (2026-12-10)
 
 
