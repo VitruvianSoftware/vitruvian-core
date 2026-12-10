@@ -34,7 +34,6 @@ load("@build_bazel_rules_swift//swift:swift_binary.bzl", "swift_binary")
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 swift_library(
@@ -232,22 +231,8 @@ macos_application(
     deps = [":RemoteMenuLib"],
 )
 
-# Mac runners are scarce (5 at a time on GitHub's free plan), so this unit
-# lists only what needs a Mac: Swift, app bundles, and tests whose code differs
-# on macOS. Tests that pass on Linux run in ci.yaml's build-test whenever they
-# are affected, so listing them here only spent Mac time running them twice.
-pipeline_unit(
-    name = "remote-mac-menu",
-    persona = "frontend",
-    runner = "xcode-27",
-    test_targets = [
-        ":RemoteMenuTests",
-        ":RemoteToolTests",
-        ":tool_conformance_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 30,
-)
+# Presubmit runs this package's Mac tests in the batched mac-tools unit in
+# packages/vitruvian-sdk/BUILD, which shares one scarce Mac runner.
 
 # --- Rust ports ---------------------------------------------------------------
 

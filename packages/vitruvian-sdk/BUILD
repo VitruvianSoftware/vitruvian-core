@@ -897,8 +897,14 @@ rust_test(
 # lists only what needs a Mac: Swift, app bundles, and tests whose code differs
 # on macOS. Tests that pass on Linux run in ci.yaml's build-test whenever they
 # are affected, so listing them here only spent Mac time running them twice.
+#
+# It is one batched lane for the SDK and the small tools built on it (GitHub,
+# Scribe, the Remote menu-bar tool). A change to the SDK reaches all of them,
+# and as separate units that one change took four of the five Mac runners at
+# once. The large desktop apps keep lanes of their own so they neither wait on
+# this one nor push it past its timeout.
 pipeline_unit(
-    name = "vitruvian-sdk",
+    name = "mac-tools",
     persona = "platform",
     runner = "xcode-27",
     test_targets = [
@@ -910,9 +916,19 @@ pipeline_unit(
         ":python_kit_apple_python_test",
         ":swift_samples_test",
         ":swift_template_test",
+        "//apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests",
+        "//apps/extensions/atrium/vitruvian-github:conformance_test",
+        "//apps/extensions/atrium/vitruvian-github:github-tool",
+        "//apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests",
+        "//apps/extensions/atrium/vitruvian-scribe:conformance_test",
+        "//apps/extensions/atrium/vitruvian-scribe:minos_test",
+        "//apps/extensions/atrium/vitruvian-scribe:scribe-tool",
+        "//apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests",
+        "//apps/mobile/vitruvian-remote/macmenu:RemoteToolTests",
+        "//apps/mobile/vitruvian-remote/macmenu:tool_conformance_test",
     ],
     tier = "L1",
-    timeout_minutes = 30,
+    timeout_minutes = 45,
 )  # What a release bumps. The site's sync test holds that it copies none of it.
 
 # //tools/release-scope's test reads it too: it replays the pull requests that

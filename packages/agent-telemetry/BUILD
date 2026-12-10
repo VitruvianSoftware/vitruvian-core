@@ -27,7 +27,6 @@
 load("@build_bazel_rules_apple//apple:macos.bzl", "macos_command_line_application")
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 swift_library(
@@ -79,11 +78,5 @@ swift_test(
     ],
 )
 
-pipeline_unit(
-    name = "agent-telemetry",
-    persona = "platform",
-    runner = "xcode-27",
-    test_targets = [":AgentTelemetryTests"],
-    tier = "L1",
-    timeout_minutes = 20,
-)
+# Presubmit runs this package's Mac tests in the batched mac-packages unit in
+# packages/peripherals/BUILD, which shares one scarce Mac runner.

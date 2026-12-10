@@ -35,7 +35,6 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 load(":tool_folder.bzl", "vitruvian_scribe_folder")
 
@@ -243,19 +242,8 @@ rust_test(
     crate = ":publish_tool_lib",
 )
 
-pipeline_unit(
-    name = "vitruvian-scribe",
-    persona = "platform",
-    runner = "xcode-27",
-    test_targets = [
-        ":ScribeToolCoreTests",
-        ":conformance_test",
-        ":minos_test",
-        ":scribe-tool",
-    ],
-    tier = "L1",
-    timeout_minutes = 30,
-)
+# Presubmit runs this package's Mac tests in the batched mac-tools unit in
+# packages/vitruvian-sdk/BUILD, which shares one scarce Mac runner.
 
 filegroup(
     name = "release_please_manifest",

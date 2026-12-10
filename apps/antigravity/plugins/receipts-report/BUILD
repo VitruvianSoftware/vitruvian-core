@@ -14,7 +14,6 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_library.bzl", "sh_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 # gazelle:ignore
 
@@ -179,23 +178,8 @@ test_suite(
     tests = [":record_turn_lib_test"],
 )
 
-pipeline_unit(
-    name = "antigravity-receipts-report",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":rust_hook_test",
-        ":core_test",
-        ":openui_test",
-        ":record_turn_lib_test",
-        ":record-turn_test",
-        ":record_turn_lib_test",
-        ":sidecar_lib_test",
-        ":version_rs_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
-)
+# Presubmit runs these tests in the batched antigravity-plugins unit in
+# apps/antigravity/BUILD: one runner for every plugin instead of one each.
 
 filegroup(
     name = "site_sources",
