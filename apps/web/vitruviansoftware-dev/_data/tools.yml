@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-10T04:03:49Z"
+generated: "2026-12-10T04:54:46Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -43,11 +43,11 @@ tools:
     name: "Vitruvian Speaker"
     publisher: "VitruvianSoftware"
     summary: "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
-    version: "1.51.2"
+    version: "1.51.3"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.2/VitruvianSpeaker-1.51.2-tool.zip"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.51.3/VitruvianSpeaker-1.51.3-tool.zip"
     size: "6.8 MB"
-    sha256: "ff30c11943c0c70c3a675aea4ac8d730e3821476d3ec99d79a83bc99280fd383"
+    sha256: "b80b66e8149b29af8e3aa2d4d728e73964d677aa8a321fce542b406152a920d6"
     uses:
       - "Show messages and play the alert sound"
       - "Read the clipboard"
