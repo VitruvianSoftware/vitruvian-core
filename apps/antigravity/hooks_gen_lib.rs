@@ -9,6 +9,11 @@
 //! shared launcher, its test script, and the JSON helper must be checked in
 //! inside every plugin that uses them. This library keeps all copies
 //! generated from single sources of truth under `apps/antigravity/`.
+//!
+//! The same holds for the sidecar panels' JavaScript: every plugin's
+//! `sidecars/panel/main.mjs` runs on the user's Node.js and imports its shared
+//! OpenUI runtime and server runtime from `sidecars/panel/lib/`, so those are
+//! generated too (the OpenUI one from `packages/openui`).
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -32,6 +37,23 @@ pub const ALL_PLUGINS: [&str; 9] = [
 pub const JSON_HELPER_PLUGINS: [&str; 4] =
     ["hookify", "live-context", "ralph-loop", "security-guidance"];
 
+/// Plugins whose sidecar panel imports `lib/sidecar-runtime.mjs`: every hook
+/// plugin plus vitruvian-orchestrator, which has a panel but no hooks/.
+pub const SIDECAR_RUNTIME_PLUGINS: [&str; 10] = [
+    "ext-marketplace",
+    "gh-watch",
+    "hookify",
+    "live-context",
+    "ralph-loop",
+    "receipts-report",
+    "savvy-fleet",
+    "security-guidance",
+    "worktree-band",
+    "vitruvian-orchestrator",
+];
+
+pub const SIDECAR_RUNTIME_REL: &str = "sidecars/panel/lib/sidecar-runtime.mjs";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
     Rust,
@@ -53,7 +75,7 @@ pub struct GeneratedGroup {
     pub plugins: &'static [&'static str],
 }
 
-pub const GROUPS: [GeneratedGroup; 4] = [
+pub const GROUPS: [GeneratedGroup; 5] = [
     GeneratedGroup {
         source: "apps/antigravity/hook_json_helper.rs",
         plugin_rel_path: "hooks/src/json.rs",
@@ -77,6 +99,12 @@ pub const GROUPS: [GeneratedGroup; 4] = [
         plugin_rel_path: "sidecars/panel/lib/openui-runtime.mjs",
         kind: FileKind::Js,
         plugins: &ALL_PLUGINS,
+    },
+    GeneratedGroup {
+        source: "apps/antigravity/sidecar_runtime.mjs",
+        plugin_rel_path: SIDECAR_RUNTIME_REL,
+        kind: FileKind::Js,
+        plugins: &SIDECAR_RUNTIME_PLUGINS,
     },
 ];
 
@@ -227,6 +255,30 @@ pub fn unlisted_json_helper_message(plugin: &str) -> String {
     )
 }
 
+pub fn unlisted_sidecar_runtime_message(plugin: &str) -> String {
+    format!(
+        "plugin \"{plugin}\" carries {SIDECAR_RUNTIME_REL}; add \"{plugin}\" to SIDECAR_RUNTIME_PLUGINS in apps/antigravity/hooks_gen_lib.rs"
+    )
+}
+
+/// The error for a plugin carrying generated files (`files`, plugin-relative)
+/// that the generator does not manage for it, if any.
+fn unlisted_files_message(plugin: &str, files: &[String]) -> Option<String> {
+    let json_rel = GROUPS[0].plugin_rel_path;
+    let has_json = files.iter().any(|r| r == json_rel);
+    let has_hook_files = files.iter().any(|r| r != SIDECAR_RUNTIME_REL);
+    let has_runtime = files.iter().any(|r| r == SIDECAR_RUNTIME_REL);
+    if has_hook_files && !ALL_PLUGINS.contains(&plugin) {
+        Some(unlisted_plugin_message(plugin, files, has_json))
+    } else if has_json && !JSON_HELPER_PLUGINS.contains(&plugin) {
+        Some(unlisted_json_helper_message(plugin))
+    } else if has_runtime && !SIDECAR_RUNTIME_PLUGINS.contains(&plugin) {
+        Some(unlisted_sidecar_runtime_message(plugin))
+    } else {
+        None
+    }
+}
+
 pub fn unlisted_subpackage_message(plugin: &str) -> String {
     format!(
         "unlisted plugin subpackage \"{plugin}\" (has its own BUILD file, so Bazel cannot inspect its hooks/); if it carries hooks, add \"{plugin}\" to PLUGINS in apps/antigravity/BUILD and to ALL_PLUGINS in apps/antigravity/hooks_gen_lib.rs (and to JSON_HELPER_PLUGINS if hooks/src/json.rs is present); if it has no hooks, add \"{plugin}\" to NO_HOOK_PLUGINS in apps/antigravity/BUILD"
@@ -239,9 +291,7 @@ pub fn check_unlisted_bazel_plugins(
     no_hook_plugins: &[&str],
 ) -> Vec<String> {
     let managed_all: HashSet<&str> = ALL_PLUGINS.iter().copied().collect();
-    let managed_json: HashSet<&str> = JSON_HELPER_PLUGINS.iter().copied().collect();
     let generated_rels: HashSet<&str> = GROUPS.iter().map(|g| g.plugin_rel_path).collect();
-    let json_rel = GROUPS[0].plugin_rel_path;
 
     let mut errors = Vec::new();
     let mut by_plugin: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -257,12 +307,7 @@ pub fn check_unlisted_bazel_plugins(
     }
 
     for (plugin, files) in by_plugin {
-        let has_json = files.iter().any(|r| r == json_rel);
-        if !managed_all.contains(plugin) {
-            errors.push(unlisted_plugin_message(plugin, &files, has_json));
-        } else if has_json && !managed_json.contains(plugin) {
-            errors.push(unlisted_json_helper_message(plugin));
-        }
+        errors.extend(unlisted_files_message(plugin, &files));
     }
 
     let mut no_hook_set: HashSet<&str> = HashSet::new();
@@ -295,10 +340,6 @@ fn find_unlisted_plugins_on_disk(repo_root: &Path) -> Result<Vec<String>, String
         Err(e) => return Err(format!("failed to read {}: {e}", plugins_dir.display())),
     };
 
-    let managed_all: HashSet<&str> = ALL_PLUGINS.iter().copied().collect();
-    let managed_json: HashSet<&str> = JSON_HELPER_PLUGINS.iter().copied().collect();
-    let json_rel = GROUPS[0].plugin_rel_path;
-
     let mut plugin_dirs = Vec::new();
     for entry in entries {
         let entry = entry.map_err(|e| format!("failed to read {}: {e}", plugins_dir.display()))?;
@@ -322,15 +363,7 @@ fn find_unlisted_plugins_on_disk(repo_root: &Path) -> Result<Vec<String>, String
             .filter(|g| plugin_dir.join(g.plugin_rel_path).exists())
             .map(|g| g.plugin_rel_path.to_string())
             .collect();
-        if found.is_empty() {
-            continue;
-        }
-        let has_json = found.iter().any(|r| r == json_rel);
-        if !managed_all.contains(plugin.as_str()) {
-            unlisted.push(unlisted_plugin_message(&plugin, &found, has_json));
-        } else if has_json && !managed_json.contains(plugin.as_str()) {
-            unlisted.push(unlisted_json_helper_message(&plugin));
-        }
+        unlisted.extend(unlisted_files_message(&plugin, &found));
     }
 
     Ok(unlisted)
@@ -535,6 +568,9 @@ mod tests {
                         {
                             unlisted_json_helper_message(plugin)
                         }
+                        Some((plugin, rel)) if rel == SIDECAR_RUNTIME_REL => {
+                            unlisted_sidecar_runtime_message(plugin)
+                        }
                         Some((plugin, rel)) => unlisted_plugin_message(
                             plugin,
                             &[rel.to_string()],
@@ -635,6 +671,7 @@ mod tests {
             (GROUPS[1].source, sh_sample),
             (GROUPS[2].source, test_sample),
             (GROUPS[3].source, js_sample),
+            (GROUPS[4].source, js_sample),
         ];
         for (src_rel, body) in samples {
             let p = tmp.0.join(src_rel);
@@ -804,6 +841,36 @@ mod tests {
         assert_eq!(errs_overlap.len(), 1);
         assert!(errs_overlap[0].contains("hookify"), "{errs_overlap:?}");
 
+        // 6b. The sidecar runtime is managed for vitruvian-orchestrator (a
+        // no-hook plugin) but not for an unknown plugin.
+        assert_eq!(
+            check_unlisted_bazel_plugins(
+                &["apps/antigravity/plugins/vitruvian-orchestrator/sidecars/panel/lib/sidecar-runtime.mjs"],
+                &all_subpkgs,
+                &["vitruvian-orchestrator"],
+            ),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            check_unlisted_bazel_plugins(
+                &["apps/antigravity/plugins/zz-panel/sidecars/panel/lib/sidecar-runtime.mjs"],
+                &all_subpkgs,
+                &["vitruvian-orchestrator"],
+            ),
+            vec![unlisted_sidecar_runtime_message("zz-panel")]
+        );
+        // ...and hook files still need ALL_PLUGINS even for a runtime plugin.
+        let errs_orch_hook = check_unlisted_bazel_plugins(
+            &["apps/antigravity/plugins/vitruvian-orchestrator/hooks/rust-hook.sh"],
+            &all_subpkgs,
+            &["vitruvian-orchestrator"],
+        );
+        assert_eq!(errs_orch_hook.len(), 1);
+        assert!(
+            errs_orch_hook[0].contains("ALL_PLUGINS"),
+            "{errs_orch_hook:?}"
+        );
+
         // 7. On-disk discovery via check_in_root / run_in_workspace
         let tmp = TempDirGuard::new("disk-unlisted");
         let samples = [
@@ -815,6 +882,10 @@ mod tests {
             (GROUPS[2].source, "#!/bin/sh\n# canonical test\necho pass\n"),
             (
                 GROUPS[3].source,
+                "// canonical js\nexport const answer = 42;\n",
+            ),
+            (
+                GROUPS[4].source,
                 "// canonical js\nexport const answer = 42;\n",
             ),
         ];

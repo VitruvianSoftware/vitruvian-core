@@ -3,6 +3,7 @@
 
 import Foundation
 #if canImport(Speech)
+import MacTestSupport
 import Speech
 #endif
 import XCTest

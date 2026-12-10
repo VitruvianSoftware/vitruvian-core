@@ -75,7 +75,10 @@ public actor GoogleHomeClient {
 
     // MARK: Speech
 
-    public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline) -> String {
+    /// `maxCharacters` replaces the length's own cap: a rewrite for listening
+    /// says the same facts in more words (`AnnouncementStylist`).
+    public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline,
+                                      maxCharacters: Int? = nil) -> String {
         var s = text
         // Remove code blocks and inline code
         s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: "", options: .regularExpression)
@@ -135,7 +138,7 @@ public actor GoogleHomeClient {
                 // The cap is on what was written: a number said digit by
                 // digit ("#6277", "number six two seven seven") counts as
                 // its digits, so spelling it out never pushes a sentence out.
-                let cap = length.maxCharacters
+                let cap = maxCharacters ?? length.maxCharacters
                 var spoken = sentences[0]
                 var size = SpeakableNames.writtenLength(spoken)
                 var used = 1
@@ -150,7 +153,7 @@ public actor GoogleHomeClient {
                 return size <= cap ? spoken : truncate(spoken, to: cap)
             }
         }
-        return truncate(s, to: length.maxCharacters)
+        return truncate(s, to: maxCharacters ?? length.maxCharacters)
     }
 
     /// Cuts at a word boundary so the speaker never reads half a word.

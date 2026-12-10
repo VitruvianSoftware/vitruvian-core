@@ -105,10 +105,13 @@ public enum SpeechLength: String, Codable, CaseIterable, Sendable {
 
 /// How an announcement is worded before it is spoken. `verbatim` reads the
 /// reply as written, cleaned for speech, exactly as before this setting
-/// existed; the others have a language model say it again in a sentence or
-/// two (`AnnouncementStylist`).
+/// existed; `listening` has a language model say the whole reply again for
+/// the ear (tables as sentences, numbers said as a listener needs them) and
+/// is spoken only when it kept every fact (`ListeningFidelity`); the others
+/// have a model say it again in a sentence or two (`AnnouncementStylist`).
 public enum AnnouncementStyle: String, Codable, CaseIterable, Sendable {
     case verbatim
+    case listening
     case plain
     case briefing
     case casual
@@ -117,6 +120,7 @@ public enum AnnouncementStyle: String, Codable, CaseIterable, Sendable {
     public var label: String {
         switch self {
         case .verbatim: return "As written"
+        case .listening: return "Written for listening"
         case .plain: return "Plain summary"
         case .briefing: return "Status update"
         case .casual: return "Conversational"

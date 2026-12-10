@@ -4,6 +4,7 @@
 import CoreServices
 import Darwin
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import VitruvianCourierCore

@@ -226,6 +226,10 @@
           "value": "verbatim"
         },
         {
+          "label": "Written for listening",
+          "value": "listening"
+        },
+        {
           "label": "Plain summary",
           "value": "plain"
         },

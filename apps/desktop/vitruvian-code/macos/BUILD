@@ -114,6 +114,7 @@ swift_test(
     deps = [
         ":VitruvianCodeCore",
         ":VitruvianCodeToolCore",
+        "//packages/macos-test-support:MacTestSupport",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
@@ -299,6 +300,7 @@ swift_test(
     deps = [
         ":VitruvianCodeCore",
         ":VitruvianCodeUI",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 
@@ -429,6 +431,7 @@ rust_test(
     data = [
         "Package.swift",
         ":bundle-app",
+        "//packages/macos-test-support:mirror_files",
         "//packages/syntax-highlight:mirror_files",
         ":node_helper",
         "//apps/desktop/vitruvian-code/macos/claude-helper:bundle_files",

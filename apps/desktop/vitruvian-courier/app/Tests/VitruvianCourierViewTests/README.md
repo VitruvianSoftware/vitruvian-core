@@ -17,7 +17,6 @@ Component package providing implementation for `apps/desktop/vitruvian-courier/a
 - `[SeedScenario.swift:SeedScenario]`
 - `[SeedScenarioSnapshotTests.swift:SeedScenarioSnapshotTests]`
 - `[Snapshot.swift:Snapshot]`
-- `[Snapshot.swift:SnapshotError]`
 - `[UpdatesSnapshotTests.swift:UpdatesSnapshotTests]`
 - `[ViewSnapshotTests.swift:ViewSnapshotTests]`
 - `[ViewSnapshotTests.swift:SnapshotLoginItemService]`

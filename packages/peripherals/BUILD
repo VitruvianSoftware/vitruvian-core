@@ -135,12 +135,16 @@ swift_test(
 # lists only what needs a Mac: Swift, app bundles, and tests whose code differs
 # on macOS. Tests that pass on Linux run in ci.yaml's build-test whenever they
 # are affected, so listing them here only spent Mac time running them twice.
+#
+# One batched lane for the small shared Swift packages (peripherals and
+# agent-telemetry), so a change that reaches both takes one Mac runner, not two.
 pipeline_unit(
-    name = "peripherals",
+    name = "mac-packages",
     persona = "platform",
     runner = "xcode-27",
     test_targets = [
         ":PeripheralsTests",
+        "//packages/agent-telemetry:AgentTelemetryTests",
     ],
     tier = "L1",
     timeout_minutes = 30,

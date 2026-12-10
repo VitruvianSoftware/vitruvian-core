@@ -23,19 +23,21 @@ Even if you never clone the monorepo, you can already install our tools from the
 
 ### 1. The Official MCP Registry (`registry.modelcontextprotocol.io`)
 
-Four Vitruvian MCP servers are active in the Official MCP Registry today, published directly from CI via GitHub Actions OIDC whenever a release ships:
+Five Vitruvian MCP servers are active in the Official MCP Registry today, published directly from CI via GitHub Actions OIDC whenever a release ships:
 
 - **`io.github.VitruvianSoftware/vitruvian-slack-mcp`** (`1.27.0`) — Rust MCP server for Slack with 47 read/write tools, OS-keychain credential storage, and OIDC-authenticated HTTP transport.
 - **`io.github.VitruvianSoftware/vitruvian-roborock-mcp`** (`0.2.0`) — Local Rust daemon, CLI (`rrctl`), and MCP server for Roborock vacuums with cross-platform `.mcpb` bundles.
 - **`io.github.VitruvianSoftware/vitruvian-tesla-mcp`** (`0.1.0`) — Single static Go binary (`teslactl`) and MCP server signing Tesla Fleet API commands in-process, with cross-platform `.mcpb` bundles.
+- **`io.github.VitruvianSoftware/vitruvian-pagerduty-mcp`** (`0.1.7`) — Runbook-driven PagerDuty Rust CLI (`pdctl`), MCP wrapper, dashboard, and watcher proxying PagerDuty's hosted MCP server with cross-platform `.mcpb` bundles.
 - **`io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp`** (`0.1.2`) — Local MCP bridge for controlling Vitruvian Desktop Relay on macOS.
 
 ### 2. Glama (`glama.ai`)
 
-Two servers are live on Glama, claimed, and backed by GitHub Container / Dockerfile builds:
+Three servers are live on Glama, claimed, and backed by GitHub repositories:
 
 - **[Vitruvian Slack MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-slack-mcp)** — Release `0.1.0` live (`Quality B · 3.4/5.0` across 47 tools, `License A`, `Maintenance B`, with one-click Deploy and Try in Browser enabled).
 - **[Vitruvian Tesla MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp)** — Release `0.1.0` live (`Quality B · 3.4/5.0` across 23 tools, `License A`, `Maintenance B`, Go `1.26.10` build test verified with `tools/list`, with one-click Deploy and Try in Browser enabled).
+- **[Vitruvian PagerDuty MCP](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-pagerduty-mcp)** — Indexed and claimed (`License A`, `Maintenance B`; awaiting hosted Glama release and TDQS capability scoring).
 
 ### 3. Curated MCP Directories (`mcpservers.org`, `wong2`, and `TensorBlock`)
 
@@ -44,10 +46,11 @@ Two servers are live on Glama, claimed, and backed by GitHub Container / Dockerf
 
 ### 4. Google Gemini CLI Extensions (`geminicli.com`)
 
-Three Vitruvian repositories are indexed on the [Google Gemini CLI Extensions directory](https://geminicli.com/extensions/):
+Four Vitruvian repositories are indexed on the [Google Gemini CLI Extensions directory](https://geminicli.com/extensions/):
 
 - [`VitruvianSoftware/vitruvian-roborock-mcp`](https://github.com/VitruvianSoftware/vitruvian-roborock-mcp)
 - [`VitruvianSoftware/vitruvian-tesla-mcp`](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp)
+- [`VitruvianSoftware/vitruvian-pagerduty-mcp`](https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp)
 - [`VitruvianSoftware/vitruvian-code`](https://github.com/VitruvianSoftware/vitruvian-code)
 
 ### 5. Direct Agent Harness Marketplaces, npm, and GitHub Releases
@@ -61,6 +64,7 @@ Every MCP server and agent harness plugin can also be installed directly without
   # or per-plugin mirrors:
   claude plugin marketplace add VitruvianSoftware/vitruvian-roborock-mcp
   claude plugin marketplace add VitruvianSoftware/vitruvian-tesla-mcp
+  claude plugin marketplace add VitruvianSoftware/vitruvian-pagerduty-mcp
   claude plugin marketplace add VitruvianSoftware/vitruvian-orchestrator-claude
   ```
 - **Antigravity (`agy`):** Install directly from each standalone GitHub mirror:
@@ -69,9 +73,10 @@ Every MCP server and agent harness plugin can also be installed directly without
   agy plugin install https://github.com/VitruvianSoftware/vitruvian-orchestrator-antigravity
   agy plugin install https://github.com/VitruvianSoftware/vitruvian-roborock-mcp
   agy plugin install https://github.com/VitruvianSoftware/vitruvian-tesla-mcp
+  agy plugin install https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp/tree/main/plugin
   ```
 - **OpenCode (npm):** Install [`@vitruviansoftware/opencode-vitruvian-orchestrator`](https://www.npmjs.com/package/@vitruviansoftware/opencode-vitruvian-orchestrator) from npm, or add our MCP servers directly with `opencode mcp add`.
-- **Standalone GitHub Releases:** Prebuilt `macos-universal` and `linux-x86_64` tarballs, `.mcpb` bundles, and `.sha256` checksums are attached on [vitruvian-roborock-mcp releases](https://github.com/VitruvianSoftware/vitruvian-roborock-mcp/releases), [vitruvian-tesla-mcp releases](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp/releases), and [vitruvian-slack-mcp](https://github.com/VitruvianSoftware/vitruvian-slack-mcp).
+- **Standalone GitHub Releases:** Prebuilt `macos-universal` and `linux-x86_64` tarballs, `.mcpb` bundles, and `.sha256` checksums are attached on [vitruvian-roborock-mcp releases](https://github.com/VitruvianSoftware/vitruvian-roborock-mcp/releases), [vitruvian-tesla-mcp releases](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp/releases), [vitruvian-pagerduty-mcp releases](https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp/releases), and [vitruvian-slack-mcp](https://github.com/VitruvianSoftware/vitruvian-slack-mcp).
 
 ---
 
@@ -83,8 +88,8 @@ Several directories require human moderation, publisher verification, or periodi
 | :--- | :--- | :--- |
 | **Anthropic Claude Official Directory** | Verified Org (`Vitruvian Software, LLC`), then `vitruvian-roborock-mcp` & `vitruvian-tesla-mcp` | Domain `vitruviansoftware.dev` proven; Verified Organization case (`CASE-DBCE4502`) open and awaiting Anthropic review. |
 | **Antigravity Official Marketplace** | `gh-watch`, `vitruvian-orchestrator-antigravity`, `vitruvian-roborock-mcp`, `vitruvian-tesla-mcp` | All 4 submitted through the Antigravity Partner Intake Form (installable today via GitHub URL). |
-| **Glama (`glama.ai`)** | `vitruvian-roborock-mcp` | Submitted and awaiting Glama moderation review. |
-| **PulseMCP & GitHub MCP Registry** | All 4 MCP servers | Awaiting upstream catalog crawlers to index entries published on `registry.modelcontextprotocol.io`. |
+| **Glama (`glama.ai`)** | `vitruvian-roborock-mcp` listing & `vitruvian-pagerduty-mcp` TDQS score | Roborock submitted and awaiting Glama moderation; PagerDuty indexed (`License A`, `Maintenance B`) and awaiting hosted release/TDQS scoring. |
+| **PulseMCP & GitHub MCP Registry** | All 5 MCP servers | Awaiting upstream catalog crawlers to index entries published on `registry.modelcontextprotocol.io`. |
 
 > **Why `vitruvian-orchestrator` and `gh-watch` aren't in the Claude Official Directory:**
 > [`gh-watch`](https://github.com/VitruvianSoftware/gh-watch) is built specifically for Antigravity's desktop hook inbox, while our Claude Code plugin [`vitruvian-orchestrator`](https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude) uses client-side TSX harness hooks that intentionally spawn local subprocesses and track run state outside Anthropic's automated public directory sandbox rules. It stays first-class on our self-hosted Claude Code marketplace instead, with our [`VitruvianSoftware/vitruvian-orchestrator-claude`](https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude) mirror kept under Anthropic's 50 MiB archive limit.
@@ -98,6 +103,7 @@ Several directories require human moderation, publisher verification, or periodi
 | **[`vitruvian-slack-mcp`](https://github.com/VitruvianSoftware/vitruvian-slack-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-slack-mcp), [mcpservers.org](https://mcpservers.org/servers/vitruviansoftware/vitruvian-slack-mcp), TensorBlock, [vitruviansoftware.dev/ai/](/ai/) | PulseMCP, GitHub MCP Registry |
 | **[`vitruvian-roborock-mcp`](https://github.com/VitruvianSoftware/vitruvian-roborock-mcp)** | Official MCP Registry, [mcpservers.org](https://mcpservers.org/servers/vitruviansoftware/vitruvian-roborock-mcp), TensorBlock, Gemini CLI Extensions, GitHub Releases (`.mcpb`), Claude / `agy` | Glama review, Anthropic Claude Directory (`CASE-DBCE4502`), Antigravity Marketplace, PulseMCP, GitHub MCP Registry |
 | **[`vitruvian-tesla-mcp`](https://github.com/VitruvianSoftware/vitruvian-tesla-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-tesla-mcp), [mcpservers.org](https://mcpservers.org/servers/vitruviansoftware/vitruvian-tesla-mcp), TensorBlock, Gemini CLI Extensions, GitHub Releases (`.mcpb`), `go install`, Claude / `agy` | Anthropic Claude Directory, Antigravity Marketplace, PulseMCP, GitHub MCP Registry |
+| **[`vitruvian-pagerduty-mcp`](https://github.com/VitruvianSoftware/vitruvian-pagerduty-mcp)** | Official MCP Registry, [Glama](https://glama.ai/mcp/servers/VitruvianSoftware/vitruvian-pagerduty-mcp), Gemini CLI Extensions, GitHub Releases (`.mcpb`), Cargo, Claude / `agy` | Glama TDQS, PulseMCP, GitHub MCP Registry |
 | **`vitruvian-desktop-relay-mcp`** | Official MCP Registry, [vitruviansoftware.dev/ai/](/ai/) | PulseMCP, GitHub MCP Registry |
 | **`vitruvian-orchestrator`** | npm (OpenCode), `agy plugin install`, Claude Code self-hosted marketplace ([`vitruvian-orchestrator-claude`](https://github.com/VitruvianSoftware/vitruvian-orchestrator-claude)) | Antigravity Marketplace |
 | **[`gh-watch`](https://github.com/VitruvianSoftware/gh-watch)** | `agy plugin install`, [vitruviansoftware.dev/ai/](/ai/) | Antigravity Marketplace |

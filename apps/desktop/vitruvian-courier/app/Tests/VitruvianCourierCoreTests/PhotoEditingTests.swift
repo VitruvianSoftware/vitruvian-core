@@ -4,6 +4,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import MacTestSupport
 import UniformTypeIdentifiers
 import XCTest
 

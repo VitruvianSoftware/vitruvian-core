@@ -177,7 +177,7 @@ jobs:
           RELEASE_SKIP: ${{ steps.release.outputs.skip }}
           QUEUED: ${{ steps.queued.outputs.verdict }}
           QUEUED_RUN: ${{ steps.queued.outputs.run }}
-          ALL_UNITS: '["agent-telemetry","antigravity-ext-marketplace","antigravity-gh-watch","antigravity-hookify","antigravity-live-context","antigravity-plugins-conformance","antigravity-ralph-loop","antigravity-receipts-report","antigravity-savvy-fleet","antigravity-security-guidance","antigravity-vitruvian-orchestrator","antigravity-worktree-band","backstage-backend","claude-code-vitruvian-orchestrator","design-system","backstage-app","design-system-android","gods-eye-view","mini-party","oauth-user-inspector","opencode-vitruvian-orchestrator","peripherals","pulumi-gcp-bootstrap","pulumi-pagerduty","pulumi-repo-config","pulumi-sentry","pulumi-sentry-pagerduty","pulumi-stripe","pulumi-zitadel-apps-mcp-slack","pulumi-zitadel-apps-relay","pulumi-zitadel-mcp-viewer","remote","remote-boot","remote-mac-agent","remote-mac-menu","vitruvian-atrium-macos","vitruvian-code-src","vitruvian-code-macos","vitruvian-courier-app-macos","vitruvian-courier-engine-macos","vitruvian-devx","vitruvian-github","vitruvian-homelab","vitruvian-mcp-auth","vitruvian-relay","vitruvian-relay-protocol","vitruvian-scribe","vitruvian-sdk","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web","vitruvian-wand-android","vitruvian-wand-android-launch","vitruvian-wand-linux","vitruvian-wand-macos","vitruvian-watch-launch","vrelay","vrelay-dc","vrelay-install"]'
+          ALL_UNITS: '["antigravity-plugins","backstage-backend","claude-code-vitruvian-orchestrator","design-system","backstage-app","design-system-android","gods-eye-view","mac-packages","mac-tools","mini-party","oauth-user-inspector","opencode-vitruvian-orchestrator","pulumi-gcp-bootstrap","pulumi-pagerduty","pulumi-repo-config","pulumi-sentry","pulumi-sentry-pagerduty","pulumi-stripe","pulumi-zitadel-apps-mcp-slack","pulumi-zitadel-apps-relay","pulumi-zitadel-mcp-viewer","remote","remote-boot","remote-mac-agent","vitruvian-atrium-macos","vitruvian-code-src","vitruvian-code-macos","vitruvian-courier-app-macos","vitruvian-courier-engine-macos","vitruvian-devx","vitruvian-homelab","vitruvian-mcp-auth","vitruvian-relay","vitruvian-relay-protocol","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web","vitruvian-wand-android","vitruvian-wand-android-launch","vitruvian-wand-linux","vitruvian-wand-macos","vitruvian-watch-launch","vrelay","vrelay-dc","vrelay-install"]'
         run: |
           set +e -u -o pipefail
           if [ "$RELEASE_SKIP" = "true" ]; then
@@ -251,42 +251,12 @@ jobs:
             printf '%s\n' "$units" | jq -r '.[]' 2>/dev/null | sed 's/^/- /' || echo "- (all)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  unit-agent-telemetry:
-    name: agent-telemetry
-    runs-on: xcode-27
-    timeout-minutes: 20
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'agent-telemetry')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit agent-telemetry
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/agent-telemetry:AgentTelemetryTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/agent-telemetry:AgentTelemetryTests; else exit $rc; fi; }
-
-  unit-antigravity-ext-marketplace:
-    name: antigravity-ext-marketplace
+  unit-antigravity-plugins:
+    name: antigravity-plugins
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
+    timeout-minutes: 30
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-ext-marketplace')) }}
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-plugins')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
@@ -304,7 +274,7 @@ jobs:
         id: llvm-contents
         uses: ./.github/actions/llvm-cache-restore
 
-      - name: Build & Test Unit antigravity-ext-marketplace
+      - name: Build & Test Unit antigravity-plugins
         run: |
           set -euo pipefail
           cache_flags=()
@@ -312,427 +282,7 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-gh-watch:
-    name: antigravity-gh-watch
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-gh-watch')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-gh-watch
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-hookify:
-    name: antigravity-hookify
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-hookify')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-hookify
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-live-context:
-    name: antigravity-live-context
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-live-context')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-live-context
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-plugins-conformance:
-    name: antigravity-plugins-conformance
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-plugins-conformance')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-plugins-conformance
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-ralph-loop:
-    name: antigravity-ralph-loop
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-ralph-loop')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-ralph-loop
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-receipts-report:
-    name: antigravity-receipts-report
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-receipts-report')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-receipts-report
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-savvy-fleet:
-    name: antigravity-savvy-fleet
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-savvy-fleet')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-savvy-fleet
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-security-guidance:
-    name: antigravity-security-guidance
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-security-guidance')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-security-guidance
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-vitruvian-orchestrator:
-    name: antigravity-vitruvian-orchestrator
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-vitruvian-orchestrator')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-vitruvian-orchestrator
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-antigravity-worktree-band:
-    name: antigravity-worktree-band
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
-    timeout-minutes: 15
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'antigravity-worktree-band')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit antigravity-worktree-band
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test; else exit $rc; fi; }
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/antigravity:hooks_json_test //apps/antigravity:shared_files_test //apps/antigravity/plugins/ext-marketplace:core_test //apps/antigravity/plugins/ext-marketplace:note-plugin-cmd_test //apps/antigravity/plugins/ext-marketplace:note_plugin_cmd_lib_test //apps/antigravity/plugins/ext-marketplace:openui_test //apps/antigravity/plugins/ext-marketplace:rust_hook_test //apps/antigravity/plugins/ext-marketplace:sidecar_lib_test //apps/antigravity/plugins/ext-marketplace:version_rs_test //apps/antigravity/plugins/gh-watch:actions_test //apps/antigravity/plugins/gh-watch:decide_test //apps/antigravity/plugins/gh-watch:flakes_test //apps/antigravity/plugins/gh-watch:landing_test //apps/antigravity/plugins/gh-watch:logs_test //apps/antigravity/plugins/gh-watch:note-pr-create_test //apps/antigravity/plugins/gh-watch:note_pr_create_lib_test //apps/antigravity/plugins/gh-watch:notices_test //apps/antigravity/plugins/gh-watch:openui_test //apps/antigravity/plugins/gh-watch:pace_test //apps/antigravity/plugins/gh-watch:reviews_test //apps/antigravity/plugins/gh-watch:rust_hook_test //apps/antigravity/plugins/gh-watch:search_test //apps/antigravity/plugins/gh-watch:sidecar_lib_test //apps/antigravity/plugins/gh-watch:version_rs_test //apps/antigravity/plugins/gh-watch:watcher_test //apps/antigravity/plugins/hookify:core_test //apps/antigravity/plugins/hookify:evaluate-rules_test //apps/antigravity/plugins/hookify:evaluate_rules_lib_test //apps/antigravity/plugins/hookify:openui_test //apps/antigravity/plugins/hookify:rust_hook_test //apps/antigravity/plugins/hookify:sidecar_lib_test //apps/antigravity/plugins/hookify:version_rs_test //apps/antigravity/plugins/live-context:core_test //apps/antigravity/plugins/live-context:inject-live-context_test //apps/antigravity/plugins/live-context:live_context_hooks_lib_test //apps/antigravity/plugins/live-context:openui_test //apps/antigravity/plugins/live-context:rust_hook_test //apps/antigravity/plugins/live-context:sidecar_lib_test //apps/antigravity/plugins/live-context:verify-response-shape_test //apps/antigravity/plugins/live-context:version_rs_test //apps/antigravity/plugins/ralph-loop:core_test //apps/antigravity/plugins/ralph-loop:openui_test //apps/antigravity/plugins/ralph-loop:ralph-stop_test //apps/antigravity/plugins/ralph-loop:ralph_stop_lib_test //apps/antigravity/plugins/ralph-loop:rust_hook_test //apps/antigravity/plugins/ralph-loop:sidecar_lib_test //apps/antigravity/plugins/ralph-loop:version_rs_test //apps/antigravity/plugins/receipts-report:core_test //apps/antigravity/plugins/receipts-report:openui_test //apps/antigravity/plugins/receipts-report:record-turn_test //apps/antigravity/plugins/receipts-report:record_turn_lib_test //apps/antigravity/plugins/receipts-report:rust_hook_test //apps/antigravity/plugins/receipts-report:sidecar_lib_test //apps/antigravity/plugins/receipts-report:version_rs_test //apps/antigravity/plugins/savvy-fleet:core_test //apps/antigravity/plugins/savvy-fleet:drift_test //apps/antigravity/plugins/savvy-fleet:openui_test //apps/antigravity/plugins/savvy-fleet:rust_hook_test //apps/antigravity/plugins/savvy-fleet:sidecar_lib_test //apps/antigravity/plugins/savvy-fleet:track-subagent_test //apps/antigravity/plugins/savvy-fleet:track_subagent_lib_test //apps/antigravity/plugins/savvy-fleet:version_rs_test //apps/antigravity/plugins/security-guidance:core_test //apps/antigravity/plugins/security-guidance:openui_test //apps/antigravity/plugins/security-guidance:rust_hook_test //apps/antigravity/plugins/security-guidance:security-check_test //apps/antigravity/plugins/security-guidance:security_check_lib_test //apps/antigravity/plugins/security-guidance:sidecar_lib_test //apps/antigravity/plugins/security-guidance:version_rs_test //apps/antigravity/plugins/vitruvian-orchestrator:ag_ui_test //apps/antigravity/plugins/vitruvian-orchestrator:drift_test //apps/antigravity/plugins/vitruvian-orchestrator:panel_test //apps/antigravity/plugins/vitruvian-orchestrator:server_test //apps/antigravity/plugins/vitruvian-orchestrator:version_rs_test //apps/antigravity/plugins/worktree-band:core_test //apps/antigravity/plugins/worktree-band:openui_test //apps/antigravity/plugins/worktree-band:rust_hook_test //apps/antigravity/plugins/worktree-band:session-worktree_test //apps/antigravity/plugins/worktree-band:session_worktree_lib_test //apps/antigravity/plugins/worktree-band:sidecar_lib_test //apps/antigravity/plugins/worktree-band:version_rs_test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -995,6 +545,66 @@ jobs:
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
+  unit-mac-packages:
+    name: mac-packages
+    runs-on: xcode-27
+    timeout-minutes: 30
+    needs: [plan]
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-packages')) }}
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the pinned Xcode
+        uses: ./.github/actions/select-xcode
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build & Test Unit mac-packages
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          extra_flags=()
+          extra_flags=(--config=macos-app)
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests //packages/agent-telemetry:AgentTelemetryTests; else exit $rc; fi; }
+
+  unit-mac-tools:
+    name: mac-tools
+    runs-on: xcode-27
+    timeout-minutes: 45
+    needs: [plan]
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'mac-tools')) }}
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select the pinned Xcode
+        uses: ./.github/actions/select-xcode
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build & Test Unit mac-tools
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          extra_flags=()
+          extra_flags=(--config=macos-app)
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test; else exit $rc; fi; }
+
   unit-mini-party:
     name: mini-party
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
@@ -1120,36 +730,6 @@ jobs:
           cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-peripherals:
-    name: peripherals
-    runs-on: xcode-27
-    timeout-minutes: 30
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'peripherals')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit peripherals
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/peripherals:PeripheralsTests; else exit $rc; fi; }
 
   unit-pulumi-gcp-bootstrap:
     name: pulumi-gcp-bootstrap
@@ -1925,36 +1505,6 @@ jobs:
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
-  unit-remote-mac-menu:
-    name: remote-mac-menu
-    runs-on: xcode-27
-    timeout-minutes: 30
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'remote-mac-menu')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit remote-mac-menu
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/mobile/vitruvian-remote/macmenu:RemoteMenuTests //apps/mobile/vitruvian-remote/macmenu:RemoteToolTests //apps/mobile/vitruvian-remote/macmenu:tool_conformance_test; else exit $rc; fi; }
-
   unit-vitruvian-atrium-macos:
     name: vitruvian-atrium-macos
     runs-on: xcode-27
@@ -2160,36 +1710,6 @@ jobs:
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
-  unit-vitruvian-github:
-    name: vitruvian-github
-    runs-on: xcode-27
-    timeout-minutes: 30
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-github')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit vitruvian-github
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/extensions/atrium/vitruvian-github:GitHubToolCoreTests //apps/extensions/atrium/vitruvian-github:conformance_test //apps/extensions/atrium/vitruvian-github:github-tool; else exit $rc; fi; }
-
   unit-vitruvian-homelab:
     name: vitruvian-homelab
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
@@ -2357,66 +1877,6 @@ jobs:
           cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-vitruvian-scribe:
-    name: vitruvian-scribe
-    runs-on: xcode-27
-    timeout-minutes: 30
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-scribe')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit vitruvian-scribe
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/extensions/atrium/vitruvian-scribe:ScribeToolCoreTests //apps/extensions/atrium/vitruvian-scribe:conformance_test //apps/extensions/atrium/vitruvian-scribe:minos_test //apps/extensions/atrium/vitruvian-scribe:scribe-tool; else exit $rc; fi; }
-
-  unit-vitruvian-sdk:
-    name: vitruvian-sdk
-    runs-on: xcode-27
-    timeout-minutes: 30
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-sdk')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Select the pinned Xcode
-        uses: ./.github/actions/select-xcode
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Build & Test Unit vitruvian-sdk
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          extra_flags=(--config=macos-app)
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //packages/vitruvian-sdk:VitruvianToolCLITests //packages/vitruvian-sdk:VitruvianToolKitTests //packages/vitruvian-sdk:VitruvianToolProtocolTests //packages/vitruvian-sdk:go_template_test //packages/vitruvian-sdk:init_test //packages/vitruvian-sdk:python_kit_apple_python_test //packages/vitruvian-sdk:swift_samples_test //packages/vitruvian-sdk:swift_template_test; else exit $rc; fi; }
 
   unit-vitruvian-slack-mcp-service:
     name: vitruvian-slack-mcp-service
@@ -3072,7 +2532,7 @@ jobs:
 
   gate:
     name: gate/all-required-passed
-    needs: [plan, unit-agent-telemetry, unit-antigravity-ext-marketplace, unit-antigravity-gh-watch, unit-antigravity-hookify, unit-antigravity-live-context, unit-antigravity-plugins-conformance, unit-antigravity-ralph-loop, unit-antigravity-receipts-report, unit-antigravity-savvy-fleet, unit-antigravity-security-guidance, unit-antigravity-vitruvian-orchestrator, unit-antigravity-worktree-band, unit-backstage-backend, unit-claude-code-vitruvian-orchestrator, unit-design-system, unit-backstage-app, unit-design-system-android, unit-gods-eye-view, unit-mini-party, unit-oauth-user-inspector, unit-opencode-vitruvian-orchestrator, unit-peripherals, unit-pulumi-gcp-bootstrap, unit-pulumi-pagerduty, unit-pulumi-repo-config, unit-pulumi-sentry, unit-pulumi-sentry-pagerduty, unit-pulumi-stripe, unit-pulumi-zitadel-apps-mcp-slack, unit-pulumi-zitadel-apps-relay, unit-pulumi-zitadel-mcp-viewer, unit-remote, unit-remote-boot, unit-remote-mac-agent, unit-remote-mac-menu, unit-vitruvian-atrium-macos, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-courier-app-macos, unit-vitruvian-courier-engine-macos, unit-vitruvian-devx, unit-vitruvian-github, unit-vitruvian-homelab, unit-vitruvian-mcp-auth, unit-vitruvian-relay, unit-vitruvian-relay-protocol, unit-vitruvian-scribe, unit-vitruvian-sdk, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web, unit-vitruvian-wand-android, unit-vitruvian-wand-android-launch, unit-vitruvian-wand-linux, unit-vitruvian-wand-macos, unit-vitruvian-watch-launch, unit-vrelay, unit-vrelay-dc, unit-vrelay-install]
+    needs: [plan, unit-antigravity-plugins, unit-backstage-backend, unit-claude-code-vitruvian-orchestrator, unit-design-system, unit-backstage-app, unit-design-system-android, unit-gods-eye-view, unit-mac-packages, unit-mac-tools, unit-mini-party, unit-oauth-user-inspector, unit-opencode-vitruvian-orchestrator, unit-pulumi-gcp-bootstrap, unit-pulumi-pagerduty, unit-pulumi-repo-config, unit-pulumi-sentry, unit-pulumi-sentry-pagerduty, unit-pulumi-stripe, unit-pulumi-zitadel-apps-mcp-slack, unit-pulumi-zitadel-apps-relay, unit-pulumi-zitadel-mcp-viewer, unit-remote, unit-remote-boot, unit-remote-mac-agent, unit-vitruvian-atrium-macos, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-courier-app-macos, unit-vitruvian-courier-engine-macos, unit-vitruvian-devx, unit-vitruvian-homelab, unit-vitruvian-mcp-auth, unit-vitruvian-relay, unit-vitruvian-relay-protocol, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web, unit-vitruvian-wand-android, unit-vitruvian-wand-android-launch, unit-vitruvian-wand-linux, unit-vitruvian-wand-macos, unit-vitruvian-watch-launch, unit-vrelay, unit-vrelay-dc, unit-vrelay-install]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

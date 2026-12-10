@@ -24,7 +24,7 @@ Vitruvian Speaker can speak an announcement on the Mac it runs on, in a natural 
 | `ai_voice` | string | `aiden` | The AI voice: a stock speaker (`aiden`, `ryan`, `serena`) or a saved voice's id from `ai-voices/` in the data folder. A saved voice that is gone speaks in the `local_voice`. |
 | `gemini_voice` | string | `Kore` | The Gemini prebuilt voice name (`Kore`, `Puck`, `Aoede`, `Charon`, `Zephyr`, `Fenrir`, `Leda`, `Orus`), a built-in custom voice (`voice_vaoo7ayczx69` `Freeman`, `voice_o1be80ujj8bb` `James`), or the ID of a custom cloned voice (`voice_…`). |
 | `custom_voices` | array | `[]` | Custom cloned voices (`{id, name, created_at}`), whose audio clips live in `voices/<id>/` alongside `secrets.json`. |
-| `announcement_style` | `verbatim` / `plain` / `briefing` / `casual` / `custom` | `verbatim` | How a coding agent's reply is worded. Anything but `verbatim` has a model say it in a sentence or two. |
+| `announcement_style` | `verbatim` / `listening` / `plain` / `briefing` / `casual` / `custom` | `verbatim` | How a coding agent's reply is worded. `listening` ("Written for listening") has a model say the whole reply for the ear and is used only when every fact survives; `plain`, `briefing`, `casual` and `custom` say it in a sentence or two. |
 | `custom_style_prompt` | string | empty | The instruction for `custom`; empty reads the reply as written. |
 | `style_model` | `apple` / `gemini` | `apple` | Which model rewords: Apple's on-device model, or Gemini (`gemini-3.5-flash`). |
 
@@ -101,7 +101,11 @@ available to apps.
 12. `announcement_style` rewords coding agents' replies only (the Stop hook's `--announce`); chat
     messages, Quick Announce and `--say` are read as written. Gemini (with a key) is tried first
     when chosen, then Apple's model, each for at most 4 s, then the reply as written. Whatever
-    comes back is cleaned for speech again. With a style on, the Stop hook always hands the whole
+    comes back is cleaned for speech again. `listening` gives each model `listeningTimeout`
+    instead, since it says the whole reply, and speaks a rewrite only when `ListeningFidelity`
+    finds every PR number, count, name, file and outcome of the reply in it and nothing new;
+    otherwise the reply is read as written. Measure it on your own replies with
+    `bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- --data "<data folder>"`. With a style on, the Stop hook always hands the whole
     reply to a detached `--announce`, since rewording can outlast Claude Code's 10 s hook limit.
 
 ## AI voice execution (GPU vs. Neural Engine)

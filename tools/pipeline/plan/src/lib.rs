@@ -193,6 +193,28 @@ pub fn parse_pipeline_units_from_build(content: &str, pkg: &str) -> Result<Vec<U
         .collect())
 }
 
+/// The packages a unit treats as its own: the one it is declared in, and
+/// every package its test_targets name. A batched unit lists other packages'
+/// tests (packages/vitruvian-sdk's mac-tools lists vitruvian-github's), and a
+/// change in one of those packages must wake it just as that package's own
+/// unit used to. Mac tests are tagged manual, so the live query never returns
+/// them and the own-package rule is the only thing that can.
+fn home_packages(u: &UnitDef) -> Vec<String> {
+    let mut out = vec![u.package.clone()];
+    for t in &u.test_targets {
+        let Some(rest) = t.strip_prefix("//") else {
+            continue;
+        };
+        let pkg = rest.split(':').next().unwrap_or("");
+        let pkg = pkg.strip_suffix("/...").unwrap_or(pkg);
+        if pkg.is_empty() || pkg == "..." || out.iter().any(|p| p == pkg) {
+            continue;
+        }
+        out.push(pkg.to_string());
+    }
+    out
+}
+
 fn entry(u: &UnitDef) -> MatrixEntry {
     MatrixEntry {
         name: u.name.clone(),
@@ -439,33 +461,37 @@ impl<'a> Engine<'a> {
             None
         };
         for u in &all_units {
+            let homes = home_packages(u);
+            let changed_home = homes.iter().any(|h| pkg_prefixes.contains(h));
             if let Some(reach) = unit_packages.and_then(|up| up.get(&u.name)) {
                 if query::is_mac_runner(&u.runner) {
-                    if pkg_prefixes.contains(&u.package)
-                        || reach.iter().any(|p| pkg_prefixes.contains(p))
-                    {
+                    if changed_home || reach.iter().any(|p| pkg_prefixes.contains(p)) {
                         plan.matrix.push(entry(u));
                     }
                     continue;
                 }
             }
-            let mut affected = pkg_prefixes.contains(&u.package);
+            let mut affected = changed_home;
             if used_map {
-                let inside = format!("{}/", u.package);
-                if pkg_prefixes.iter().any(|p| p.starts_with(&inside)) {
-                    affected = true;
+                for h in &homes {
+                    let inside = format!("{h}/");
+                    if pkg_prefixes.iter().any(|p| p.starts_with(&inside)) {
+                        affected = true;
+                    }
                 }
             }
-            // A target is in this unit's package when its label is `//pkg:name` or
-            // `//pkg/sub:name`. A bare `//pkg` prefix would also match a sibling
-            // such as `//pkg-android:name`.
-            let own = format!("//{}:", u.package);
-            let below = format!("//{}/", u.package);
             for tt in &u.test_targets {
                 if target_set.contains(tt.as_str()) {
                     affected = true;
                     break;
                 }
+            }
+            // A target is in one of this unit's packages when its label is
+            // `//pkg:name` or `//pkg/sub:name`. A bare `//pkg` prefix would
+            // also match a sibling such as `//pkg-android:name`.
+            for h in &homes {
+                let own = format!("//{h}:");
+                let below = format!("//{h}/");
                 if target_set
                     .iter()
                     .any(|at| at.starts_with(&own) || at.starts_with(&below))

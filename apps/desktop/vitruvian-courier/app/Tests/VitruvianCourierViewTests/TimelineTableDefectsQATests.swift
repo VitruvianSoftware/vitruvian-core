@@ -3,6 +3,7 @@
 
 import AppKit
 import ImageIO
+import MacTestSupport
 import SwiftUI
 import UniformTypeIdentifiers
 import VitruvianCourierCore

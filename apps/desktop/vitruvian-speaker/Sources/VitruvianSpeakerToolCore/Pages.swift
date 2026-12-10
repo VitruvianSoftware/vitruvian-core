@@ -288,8 +288,9 @@ public enum Pages {
     public static let customStylePlaceholder = "e.g. One short sentence, like a ship captain"
     /// Under the Style picker, for an app that draws help.
     public static let styleHelp = "How a coding agent's reply is worded before it is spoken. "
-        + "Anything but As written has a language model say it in a sentence or two; "
-        + "chat messages and what you type are always read as written."
+        + "Written for listening has a language model say the whole reply for the ear (tables as sentences, "
+        + "no symbols) and is used only when it keeps every number and name; the other styles say it in a "
+        + "sentence or two. Chat messages and what you type are always read as written."
     public static let styleModelHelp = "Apple's model runs on this Mac (macOS 26 and Apple Intelligence). "
         + "Gemini sends the reply to Google with your Gemini API key. "
         + "If one fails, the next is used: Gemini, then Apple, then the reply as written."

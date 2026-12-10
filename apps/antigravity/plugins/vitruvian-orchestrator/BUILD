@@ -24,7 +24,6 @@ and the files the site registry reads.
 
 load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 # gazelle:ignore
 
@@ -36,8 +35,17 @@ js_library(
         "sidecars/panel/lib/ag-ui.mjs",
         "sidecars/panel/lib/orchestrator-core.mjs",
         "sidecars/panel/lib/prices.mjs",
+        "sidecars/panel/lib/sidecar-runtime.mjs",
         "sidecars/panel/lib/tier-defaults.mjs",
     ],
+)
+
+# The file //apps/antigravity:hooks_drift_test checks against its canonical
+# source (this plugin has no hooks/, so only the sidecar runtime).
+filegroup(
+    name = "conformance_files",
+    srcs = ["sidecars/panel/lib/sidecar-runtime.mjs"],
+    visibility = ["//apps/antigravity:__pkg__"],
 )
 
 js_library(
@@ -185,17 +193,5 @@ rust_test(
     ],
 )
 
-pipeline_unit(
-    name = "antigravity-vitruvian-orchestrator",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":ag_ui_test",
-        ":drift_test",
-        ":panel_test",
-        ":server_test",
-        ":version_rs_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
-)
+# Presubmit runs these tests in the batched antigravity-plugins unit in
+# apps/antigravity/BUILD: one runner for every plugin instead of one each.

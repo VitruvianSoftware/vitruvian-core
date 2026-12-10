@@ -14,7 +14,6 @@ load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_library.bzl", "sh_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 # gazelle:ignore
 
@@ -73,6 +72,7 @@ js_library(
         "sidecars/panel/lib/openui-runtime.mjs",
         "sidecars/panel/lib/pace.mjs",
         "sidecars/panel/lib/reviews.mjs",
+        "sidecars/panel/lib/sidecar-runtime.mjs",
         "sidecars/panel/lib/store.mjs",
         "sidecars/panel/lib/watcher.mjs",
     ],
@@ -255,32 +255,8 @@ rust_test(
     ],
 )
 
-pipeline_unit(
-    name = "antigravity-gh-watch",
-    persona = "backend",
-    runner = "ubuntu-26.04",
-    test_targets = [
-        ":actions_test",
-        ":decide_test",
-        ":flakes_test",
-        ":landing_test",
-        ":logs_test",
-        ":note_pr_create_lib_test",
-        ":note-pr-create_test",
-        ":note_pr_create_lib_test",
-        ":notices_test",
-        ":openui_test",
-        ":pace_test",
-        ":reviews_test",
-        ":rust_hook_test",
-        ":search_test",
-        ":sidecar_lib_test",
-        ":version_rs_test",
-        ":watcher_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 15,
-)
+# Presubmit runs these tests in the batched antigravity-plugins unit in
+# apps/antigravity/BUILD: one runner for every plugin instead of one each.
 
 filegroup(
     name = "site_sources",
@@ -313,6 +289,7 @@ filegroup(
             "hooks/*.sh",
             "hooks/src/json.rs",
             "sidecars/panel/lib/openui-runtime.mjs",
+            "sidecars/panel/lib/sidecar-runtime.mjs",
         ],
         allow_empty = True,
     ),

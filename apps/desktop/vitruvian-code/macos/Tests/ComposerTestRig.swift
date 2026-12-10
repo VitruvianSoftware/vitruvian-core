@@ -20,6 +20,7 @@
 
 import AppKit
 import Foundation
+import MacTestSupport
 import VitruvianCodeCore
 
 /// A host that says nothing and keeps nothing.

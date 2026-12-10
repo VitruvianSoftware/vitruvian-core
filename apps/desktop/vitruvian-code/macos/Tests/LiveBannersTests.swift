@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import MacTestSupport
 import SwiftUI
 @testable import VitruvianCodeCore
 @testable import VitruvianCodeUI

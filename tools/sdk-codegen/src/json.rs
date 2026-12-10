@@ -28,39 +28,11 @@ pub use vitruvian_pycompat::json::{py_eq, Value};
 
 /// Extension helpers on [`Value`] expected by `tools/sdk-codegen`.
 pub trait ValueExt {
-    /// `key in d` for a dict.
-    fn has(&self, key: &str) -> bool;
-    fn as_str(&self) -> Option<&str>;
-    fn as_obj(&self) -> Option<&Vec<(String, Value)>>;
-    /// Whether this is a JSON number that is not a bool.
-    fn is_number(&self) -> bool;
     /// The sign of a number: -1, 0 or 1; None for NaN or a non-number.
     fn sign(&self) -> Option<i32>;
 }
 
 impl ValueExt for Value {
-    fn has(&self, key: &str) -> bool {
-        self.get(key).is_some()
-    }
-
-    fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    fn as_obj(&self) -> Option<&Vec<(String, Value)>> {
-        match self {
-            Value::Obj(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    fn is_number(&self) -> bool {
-        matches!(self, Value::Int(_) | Value::Float(_))
-    }
-
     fn sign(&self) -> Option<i32> {
         match self {
             Value::Int(s) => {
@@ -233,7 +205,7 @@ mod tests {
         assert!(!obj.has("missing"));
         assert_eq!(obj.get("a").unwrap().as_str(), Some("hi"));
         assert_eq!(obj.get("b").unwrap().as_str(), None);
-        assert_eq!(ValueExt::as_obj(&obj).map(Vec::len), Some(2));
+        assert_eq!(obj.as_obj().map(<[_]>::len), Some(2));
         assert_eq!(Value::Null.as_obj(), None);
 
         assert!(Value::Int("0".into()).is_number());

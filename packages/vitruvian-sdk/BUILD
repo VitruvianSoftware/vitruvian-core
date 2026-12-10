@@ -51,7 +51,6 @@ load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("@rules_go//go:def.bzl", "go_binary")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
-load("//tools/pipeline:defs.bzl", "pipeline_unit")
 load("//tools/pytest:defs.bzl", pytest_test = "py_test")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
@@ -893,31 +892,6 @@ rust_test(
     deps = [":verification_lib"],
 )
 
-# Mac runners are scarce (5 at a time on GitHub's free plan), so this unit
-# lists only what needs a Mac: Swift, app bundles, and tests whose code differs
-# on macOS. Tests that pass on Linux run in ci.yaml's build-test whenever they
-# are affected, so listing them here only spent Mac time running them twice.
-pipeline_unit(
-    name = "vitruvian-sdk",
-    persona = "platform",
-    runner = "xcode-27",
-    test_targets = [
-        ":VitruvianToolCLITests",
-        ":VitruvianToolKitTests",
-        ":VitruvianToolProtocolTests",
-        ":go_template_test",
-        ":init_test",
-        ":python_kit_apple_python_test",
-        ":swift_samples_test",
-        ":swift_template_test",
-    ],
-    tier = "L1",
-    timeout_minutes = 30,
-)  # What a release bumps. The site's sync test holds that it copies none of it.
-
-# //tools/release-scope's test reads it too: it replays the pull requests that
-# let a tool in against this config as it is, to show that doing so releases
-# nothing now.
 exports_files(
     ["release-please-config.json"],
     visibility = [

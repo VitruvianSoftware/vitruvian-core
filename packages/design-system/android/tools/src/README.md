@@ -7,7 +7,6 @@ Component package providing implementation for `packages/design-system/android/t
 - `[fsio.rs:pathlib_str]`
 - `[fsio.rs:read_text]`
 - `[fsio.rs:write_text]`
-- `[gen_unicode_tables.rs:render_unicode_tables]`
 - `[lib.rs:PROG]`
 - `[lib.rs:parser]`
 - `[lib.rs:generate]`
