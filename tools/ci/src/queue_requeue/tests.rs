@@ -518,17 +518,18 @@ fn a_failed_recount_warns_and_does_not_requeue() {
     assert_has(&ran.o.stdout, "could not re-count", "says why");
 }
 
-/// Two judges for one PR at once (queue entries on different bases): both
-/// count 0 and comment, but the one that then sees the cap passed stops.
+/// Two judges for one PR at once (queue entries on different bases): this one
+/// counted 1, then its comment and another judge's took the count past the
+/// cap of 2, so it stops. The other judge sees the same count and stops too.
 #[test]
 fn a_concurrent_requeue_past_the_cap_stops() {
     let r = Rq::presubmit_drop();
-    r.rm("comments").fx("comments.1", "").fx(
-        "comments.2",
-        &format!(
-            "\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n\"<!-- queue-requeue:{SHA} -->\"\n"
-        ),
-    );
+    r.rm("comments")
+        .fx("comments.1", &format!("\"<!-- queue-requeue:{SHA} -->\"\n"))
+        .fx(
+            "comments.2",
+            &format!("\"<!-- queue-requeue:{SHA} -->\"\n").repeat(3),
+        );
     let ran = r.go();
     ran.yes(ran.commented(), "it commented first");
     ran.yes(!ran.requeued(), "and stopped once the cap was passed");
