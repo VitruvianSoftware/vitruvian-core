@@ -22,11 +22,14 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 - The **Claude questions** widget (`upstream/plugins/claude_questions/`, off until turned on) only answers Claude from this Mac or a screen the owner paired: the screen shows a six-digit code and the owner allows it on the phone (Remote helper v1.20) or in Atrium's Vitruvian Hub panel. A Cast display is known by its address plus its display key (`upstream/server/dashhub/screen_key.py`, carried in the address Hub casts), any other screen by a random key kept in its browser. An address alone never counts: not DashHub's blanket "every other device" setting, not a client set to control. It never installs a Claude Code hook; it reads the Vitruvian Remote helper's questions. See [docs/claude-questions.md](./docs/claude-questions.md).
 - The **AI Telemetry** widget (`upstream/plugins/vitruvian_telemetry/`) delegates quota probing and schema handling to `//packages/agent-telemetry` (`bin/vitruvian-telemetry`), reading Vitruvian Atrium's live snapshot when fresh and falling back to live Swift quota readers otherwise; it redacts account identifiers on view-only screens.
 
+- The **Dev Focus** widget (`upstream/plugins/vitruvian_dev_focus/`, off until turned on) only talks to tools on this Mac over loopback addresses, keeps their tokens in the Hub process, and accepts its switches only from admin or control screens on the same origin. View-only screens see counts and on/off, never chat titles, previews, callers or device names.
+
 ## Side Effects
 
 - Downloads pinned `uv` and Python 3.12 wheels into `ToolData/dev.vitruvian.hub/runtime/` on first live launch.
 - Starts `python -m dashhub --managed` listening on the local network (`0.0.0.0:<port>`) so configured Cast displays can load `/`.
 - With the Claude questions widget on: reads the Remote helper's pairing token (`ToolData/dev.vitruvian.remote/config/token`, else `~/.config/vitruvian-remote-agent/token`) and calls the helper on `127.0.0.1` every 2 seconds while a screen is open (all the time when "Announce on a Google display" is set). With that setting it runs Vitruvian Speaker's installed tool (`Tools/dev.vitruvian.speaker/bin/tool`) once per new question.
+- With the Dev Focus widget on: every 15 seconds while a screen is open, calls Courier (`127.0.0.1:23390`, token from the widget's setting or `ToolData/dev.vitruvian.courier/token`) and the Remote helper (`127.0.0.1:7411`, pairing token as above). Its Speaker switch rewrites only the `enabled` key of `ToolData/dev.vitruvian.speaker/settings.json`, atomically and under Speaker's `settings.json.lock`.
 
 ## Verification
 

@@ -25,11 +25,12 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `packaging/`, `docs/`, `.github/`, `.impeccable/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
-## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_telemetry/`)
+## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_dev_focus/`, `upstream/plugins/vitruvian_telemetry/`)
 
 Vitruvian Hub's own widgets, not part of DashHub (listed in `local-changes.tsv` as `added`), so upstream syncs never conflict with them:
 
 - `upstream/plugins/claude_questions/`: draws the Vitruvian Remote helper's A2UI screens for Claude Code's questions and forwards answers to the helper. `a2ui-core.js` is generated: refresh it with `bazel run //apps/extensions/atrium/vitruvian-hub:update_a2ui_bundle`. Design and findings: [docs/claude-questions.md](./docs/claude-questions.md).
+- `upstream/plugins/vitruvian_dev_focus/`: Dev Focus desk widget (off until turned on). Reads Vitruvian Courier's unread chats (loopback `POST /v0/mcp`, `search_chats`), the Vitruvian Remote helper's phone battery, charging and call state and Keep Mac Awake (`/v1/phone`, `/v1/inhibit`, `/v1/alerts/battery`, `/v1/host`), and Vitruvian Speaker's `enabled` flag (`ToolData/dev.vitruvian.speaker/settings.json`). Its switches (Keep Mac Awake, Speaker on/off, silence a ringing call, Deep Focus / Desk Ready presets) check the screen's role and Origin; view-only screens get chat previews, caller details and device names redacted.
 - `upstream/plugins/vitruvian_telemetry/`: standalone AI telemetry widget powered by the shared `//packages/agent-telemetry` Swift package (`bin/vitruvian-telemetry`, reading Vitruvian Atrium's live `agent-telemetry.json` snapshot and falling back to shared Swift quota readers).
 
 ## Local Patches (`patches/`)

@@ -43,6 +43,7 @@ plugins/sonar/plugin.py	modified	Patch 004: wires native macOS (darwin) SteelSer
 plugins/spotify/test_spotify.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/streamlabs/test_streamlabs.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/twitch/test_twitch.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
+plugins/vitruvian_dev_focus/	added	Vitruvian Hub's Dev Focus widget: Courier unread chats, the Remote helper's phone battery/call state and Keep Mac Awake, and Vitruvian Speaker's on/off, with role- and Origin-checked switches and presets.
 plugins/vitruvian_telemetry/	added	Vitruvian Hub's standalone AI telemetry widget powered by //packages/agent-telemetry (shared Swift library with Vitruvian Atrium).
 plugins/weather/test_weather.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/youtube/test_youtube.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
