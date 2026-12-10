@@ -85,7 +85,8 @@ output, so it never opens a network port.
 **A relay is for AI apps that can't reach your Mac on their own.** Claude
 Desktop, Claude Code and other desktop apps can start a local tool server such
 as desktop-commander themselves. Claude on the web, the Claude phone app and
-Gemini can't start anything on your computer; they can only call a web address.
+Gemini on the web can't start anything on your computer; they can only call a
+web address.
 The relay gives them one. (Claude and Gemini are the AI apps it supports today.)
 
 | You are... | Use |
@@ -94,7 +95,7 @@ The relay gives them one. (Claude and Gemini are the AI apps it supports today.)
 | On your phone or in a browser, away from your Mac | Vitruvian Desktop Relay |
 | In Claude or Gemini on the web, with no local tool support | Vitruvian Desktop Relay |
 
-**What it is for: any tool on your Mac, from any AI app.** Desktop Commander
+**What it aims to be: any tool on your Mac, from any AI app.** Desktop Commander
 also offers a hosted way to reach your computer. Vitruvian Desktop Relay is not
 meant as a copy of that service. Its aim is to be a bridge to whatever tool
 servers you run on your Mac, with desktop-commander as the first. Today:
