@@ -3117,6 +3117,22 @@ pub const MUTATIONS: &[Mutation] = &[
         diagnostic: "a tool from the catalog has an update only when the catalog lists a newer version this app can install (an older version)",
     },
     Mutation {
+        name: "a second Check for Updates starts a second fetch",
+        group: "tool-runtime",
+        relative: "Sources/VitruvianAtrium/Services/Platform/External/Catalogue/CatalogueWatch.swift",
+        before: "        guard !checking else { return }\n",
+        after: "",
+        diagnostic: "while a check is under way a second press, or the page opening, starts no second fetch",
+    },
+    Mutation {
+        name: "Check for Updates leaves the daily fetch where it was",
+        group: "tool-runtime",
+        relative: "Sources/VitruvianAtrium/Services/Platform/External/Catalogue/CatalogueWatch.swift",
+        before: "        checked = nil\n        scheduleDaily()\n",
+        after: "        checked = nil\n",
+        diagnostic: "a check the person asks for puts the daily fetch a day after it",
+    },
+    Mutation {
         name: "a tool updated from the catalog stays one added from a folder",
         group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",

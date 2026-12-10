@@ -9,9 +9,10 @@ import VitruvianAtriumCore
 /// The list of tools, kept current: fetched with its signature, verified,
 /// remembered, and asked which tools from the catalog have a newer version.
 ///
-/// It fetches when the person opens the catalog, and, while at least one
-/// tool from the catalog is installed, at launch and once a day after. With
-/// none installed it fetches nothing on its own. Each fetch sends the ETag of
+/// It fetches when the person opens the catalog or presses Check for Updates
+/// there, and, while at least one tool from the catalog is installed, at
+/// launch and once a day after. With none installed it fetches nothing on
+/// its own. Every one of those is the same fetch (`refresh`), one at a time. Each fetch sends the ETag of
 /// the list it has, so an unchanged list costs one small answer. The last
 /// list that verified is kept in the app's support folder, with its
 /// signature and its ETag, and is verified again whenever it is read.
@@ -28,6 +29,19 @@ package final class CatalogueWatch: ObservableObject {
         case unreachable
         /// A list was fetched and its signature is not ours, or it is older
         /// than one accepted before.
+        case notOurs
+    }
+
+    /// What the last check the person asked for came to (`checkNow`).
+    package enum Checked: Equatable, Sendable {
+        /// The list was fetched and verified, or is unchanged since the one
+        /// kept: the rows now say which tools have a newer version.
+        case done
+        /// The list could not be fetched. The one kept from before, if any,
+        /// is still used.
+        case unreachable
+        /// The list fetched is not signed with the app's key, or is older
+        /// than one accepted before. It is not used.
         case notOurs
     }
 
@@ -72,11 +86,17 @@ package final class CatalogueWatch: ObservableObject {
     package static let shared = CatalogueWatch(parts: .live)
 
     @Published package private(set) var state: State = .unknown
+    /// True while a fetch is in flight, whoever started it.
+    @Published package private(set) var checking = false
+    /// What the last check the person asked for came to, until the page
+    /// opens again; nil before one has finished.
+    @Published package private(set) var checked: Checked?
 
     private let parts: Parts
     /// The last list that verified: its bytes, its signature and its ETag.
     private var last: Kept?
-    private var fetching = false
+    /// True from the person's press until the fetch that answers it ends.
+    private var asked = false
     private var daily: (any ToolTimer)?
 
     package init(parts: Parts) {
@@ -108,10 +128,28 @@ package final class CatalogueWatch: ObservableObject {
         return (file, catalogue)
     }
 
+    /// The person's Check for Updates: the same fetch as at launch, once a
+    /// day and when the page opens, with its signature checked the same
+    /// way. A press while a fetch is in flight starts nothing: that fetch
+    /// answers it. It counts as the day's fetch, so the daily one comes a
+    /// day after it.
+    package func checkNow() {
+        asked = true
+        checked = nil
+        scheduleDaily()
+        refresh()
+    }
+
+    /// Forgets what the last check came to: the page's line answers a press,
+    /// and goes when the page is opened again.
+    package func forgetCheck() {
+        checked = nil
+    }
+
     /// Fetches the list now, unless a fetch is already in flight.
     package func refresh() {
-        guard !fetching else { return }
-        fetching = true
+        guard !checking else { return }
+        checking = true
         if last == nil { state = .loading }
         let list = Buffer(limit: Catalogue.mostBytes)
         let toMain = parts.toMain
@@ -207,10 +245,9 @@ package final class CatalogueWatch: ObservableObject {
     /// Verifies a list, and takes it when it is ours and no older than the
     /// last one taken.
     private func accept(list: Data, signature: Data, etag: String?) {
-        fetching = false
         guard CatalogueSigning.verify(list, signatureFile: signature, publicKey: parts.source.publicKey) else {
             state = .notOurs
-            return
+            return finished(.notOurs)
         }
         guard let catalogue = Catalogue.read(list, permits: parts.source.permits) else {
             failed()
@@ -219,7 +256,7 @@ package final class CatalogueWatch: ObservableObject {
         if let before = last.flatMap({ Catalogue.read($0.list, permits: parts.source.permits) }),
            catalogue.generated < before.generated {
             state = .notOurs
-            return
+            return finished(.notOurs)
         }
         let file = Kept(list: list, signature: signature, etag: etag)
         if file != last, let kept = parts.kept, let data = try? JSONEncoder().encode(file),
@@ -229,13 +266,23 @@ package final class CatalogueWatch: ObservableObject {
         }
         last = file
         state = .ready(catalogue)
+        finished(.done)
     }
 
     /// A fetch that did not work: the list kept from before stays.
     private func failed() {
-        fetching = false
+        defer { finished(.unreachable) }
         if case .ready = state { return }
         state = last.flatMap { Catalogue.read($0.list, permits: parts.source.permits) }.map(State.ready) ?? .unreachable
+    }
+
+    /// The fetch in flight has ended: another may start, and a press it
+    /// answers is told what it came to.
+    private func finished(_ outcome: Checked) {
+        checking = false
+        guard asked else { return }
+        asked = false
+        checked = outcome
     }
 
     /// The list as it is kept: its bytes and signature in base64, and the

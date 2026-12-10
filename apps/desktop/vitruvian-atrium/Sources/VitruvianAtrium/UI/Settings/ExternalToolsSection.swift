@@ -541,6 +541,61 @@ package enum ExtensionsPageContent {
         store.listed.filter { watch.update(for: $0) != nil }.count
     }
 
+    /// The header's Check for Updates button: its words, and whether a
+    /// check is under way, when it draws a spinner beside them and does
+    /// nothing.
+    package struct CheckButton: Equatable, Sendable {
+        package let title: String
+        package let busy: Bool
+
+        package init(title: String, busy: Bool) {
+            self.title = title
+            self.busy = busy
+        }
+    }
+
+    /// The button while the catalog is or is not being fetched. A fetch the
+    /// page started on opening counts too: it is the same fetch, and a
+    /// press would only wait for it.
+    package static func checkButton(checking: Bool, strings: ExternalToolStrings) -> CheckButton {
+        CheckButton(title: checking ? strings.checkingLabel : strings.checkButton, busy: checking)
+    }
+
+    /// The line under the header after a check the person asked for.
+    package struct CheckStatus: Equatable, Sendable {
+        package enum Kind: Equatable, Sendable {
+            case upToDate
+            case updates
+            case failed
+        }
+
+        package let kind: Kind
+        package let text: String
+
+        package init(kind: Kind, text: String) {
+            self.kind = kind
+            self.text = text
+        }
+    }
+
+    /// What the last check came to, in words, or nil: before the person
+    /// asks, and while the check runs. `updates` is the sidebar's count
+    /// (`updates(store:watch:)`), read as the page draws, so the line
+    /// follows an update the person installs after the check.
+    package static func checkStatus(checking: Bool, checked: CatalogueWatch.Checked?, updates: Int,
+                                    strings: ExternalToolStrings) -> CheckStatus? {
+        guard !checking, let checked else { return nil }
+        switch checked {
+        case .done:
+            return updates == 0 ? CheckStatus(kind: .upToDate, text: strings.checkUpToDate)
+                : CheckStatus(kind: .updates, text: strings.checkUpdates(updates))
+        case .unreachable:
+            return CheckStatus(kind: .failed, text: strings.catalogUnreachable)
+        case .notOurs:
+            return CheckStatus(kind: .failed, text: strings.catalogNotOurs)
+        }
+    }
+
     /// How a row's Install or Update button is drawn, while one tool at a
     /// time is fetched from the catalog or added.
     package enum InstallButton: Equatable, Sendable {
@@ -603,6 +658,41 @@ package struct ExtensionsSummaryLine: View {
     }
 }
 
+/// The line under the Extensions page's header after Check for Updates, with
+/// the mark the app's own update check uses for each kind of answer.
+private struct ExtensionsCheckStatusView: View {
+    let status: ExtensionsPageContent.CheckStatus
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: symbol)
+                .foregroundStyle(tint)
+                .accessibilityHidden(true)
+            Text(status.text)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .font(.callout)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var symbol: String {
+        switch status.kind {
+        case .upToDate: return "checkmark.circle.fill"
+        case .updates: return "arrow.down.circle.fill"
+        case .failed: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch status.kind {
+        case .upToDate: return .green
+        case .updates: return .accentColor
+        case .failed: return .orange
+        }
+    }
+}
+
 /// The Extensions page: what the person added, each with its switch and its
 /// detail, then what the catalog lists that is not added, each with
 /// Install. Adding from a folder opens a folder picker and then the
@@ -656,13 +746,35 @@ package struct ExtensionsSettings: View {
         let rows = ExternalToolRow.all(store: store, language: l10n.language, strings: text, watch: watch)
         let catalogue = CatalogueSheetContent(state: watch.state, entries: watch.entries, listed: store.listed,
                                               update: watch.update(for:), language: l10n.language, strings: text)
+        let check = ExtensionsPageContent.checkButton(checking: watch.checking, strings: text)
+        let checkStatus = ExtensionsPageContent.checkStatus(
+            checking: watch.checking, checked: watch.checked,
+            updates: ExtensionsPageContent.updates(store: store, watch: watch), strings: text)
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Text(text.pageTitle).font(.title2.bold())
-                    Spacer(minLength: 12)
-                    if !adding.isEmpty { ProgressView().controlSize(.small) }
-                    Button(text.addButton) { chooseFolder() }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Text(text.pageTitle).font(.title2.bold())
+                        Spacer(minLength: 12)
+                        if !adding.isEmpty { ProgressView().controlSize(.small) }
+                        // The same fetch as at launch, daily and on opening
+                        // the page; one at a time, so it waits while one runs.
+                        Button { watch.checkNow() } label: {
+                            if check.busy {
+                                HStack(spacing: 5) {
+                                    ProgressView().controlSize(.mini)
+                                    Text(check.title)
+                                }
+                            } else {
+                                Text(check.title)
+                            }
+                        }
+                        .disabled(check.busy)
+                        Button(text.addButton) { chooseFolder() }
+                    }
+                    if let checkStatus {
+                        ExtensionsCheckStatusView(status: checkStatus)
+                    }
                 }
                 SettingsCard(title: text.installedTitle) {
                     if rows.isEmpty {
@@ -714,8 +826,12 @@ package struct ExtensionsSettings: View {
             .modifier(FeatureHubColumn())
         }
         // The list is asked for each time the page opens, as the catalog's
-        // sheet did when it opened, with the ETag of the one kept.
-        .onAppear { watch.refresh() }
+        // sheet did when it opened, with the ETag of the one kept. What an
+        // earlier Check for Updates came to answered that press, and goes.
+        .onAppear {
+            watch.forgetCheck()
+            watch.refresh()
+        }
         // What a fetch came to is shown when it arrives, or when the page
         // is next opened if the person had left it, once no other sheet is up.
         .onChange(of: installs.waiting, initial: true) { _, _ in showWaiting() }
