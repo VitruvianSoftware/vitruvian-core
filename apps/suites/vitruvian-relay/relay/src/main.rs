@@ -24,8 +24,8 @@
 use std::sync::Arc;
 
 use tokio::net::TcpListener;
-use vitruvian_mcp_auth::{verifier_for_any_subject, verifier_requiring_role, VerifierConfig};
-use vitruvian_relay::config::{wants_version, Settings};
+use vitruvian_mcp_auth::{verifier_requiring_role, VerifierConfig};
+use vitruvian_relay::config::{build_waitlist_verifier, wants_version, Settings};
 use vitruvian_relay::http::{serve, App, Timing};
 use vitruvian_relay::metrics::start_metrics;
 use vitruvian_relay::store::{purge_activity_forever, PgStore, Store, ACTIVITY_PURGE_EVERY};
@@ -71,20 +71,12 @@ async fn main() {
     let mcp = verifier_for(settings.mcp_client_ids.clone());
     let connector = verifier_for(vec![settings.connector_client_id.clone()]);
     let dashboard = verifier_for(vec![settings.dashboard_client_id.clone()]);
-    // The waitlist's sign-in is its own client in its own Zitadel project, and
-    // anyone may sign up, so no role or subject list applies: the project and
-    // client pins are what keep its tokens apart from the relay's.
-    let waitlist = settings.waitlist.clone().map(|w| {
-        verifier_for_any_subject(VerifierConfig {
-            issuer: settings.issuer.clone(),
-            project_id: w.project_id,
-            allowed_client_ids: vec![w.client_id],
-            allowed_subjects: Vec::new(),
-            jwks_uri: settings.jwks_uri.clone(),
-            user_agent: format!("vitruvian-relay/{}", env!("CARGO_PKG_VERSION")),
-        })
-        .unwrap_or_else(|e| fail(format!("configuration error: {e}")))
-    });
+    // The waitlist's sign-in is its own client in its own Zitadel project.
+    let waitlist = build_waitlist_verifier(
+        &settings,
+        &format!("vitruvian-relay/{}", env!("CARGO_PKG_VERSION")),
+    )
+    .map(|v| v.unwrap_or_else(|e| fail(format!("configuration error: {e}"))));
     let port = settings.port;
     let metrics_port = settings.metrics_port;
     let log = stdout_log();

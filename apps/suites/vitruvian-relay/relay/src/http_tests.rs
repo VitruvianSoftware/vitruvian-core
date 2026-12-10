@@ -449,7 +449,7 @@ async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
         .unwrap()
     };
     let mcp_ids = settings.mcp_client_ids.clone();
-    let waitlist = settings.waitlist.clone();
+    let waitlist = crate::config::build_waitlist_verifier(&settings, "vitruvian-relay-test");
     let store = Arc::new(MemStore::new());
     let logs = Arc::new(Mutex::new(Vec::new()));
     let sink_logs = logs.clone();
@@ -464,17 +464,7 @@ async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
         sink,
     );
     let app = match waitlist {
-        Some(w) => app.with_waitlist(
-            vitruvian_mcp_auth::verifier_for_any_subject(VerifierConfig {
-                issuer: ISSUER.into(),
-                project_id: w.project_id,
-                allowed_client_ids: vec![w.client_id],
-                allowed_subjects: Vec::new(),
-                jwks_uri: Some(jwks_uri.clone()),
-                user_agent: "vitruvian-relay-test".into(),
-            })
-            .unwrap(),
-        ),
+        Some(verifier) => app.with_waitlist(verifier.unwrap()),
         None => app,
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1664,6 +1654,20 @@ async fn waitlist_token_is_refused_everywhere_else() {
         )
         .await;
     assert!(refused(r.status), "/mcp: {} {}", r.status, r.body);
+    // The same request with an AI app's token gets through, so the refusal
+    // above is about the token and nothing else.
+    let r = h
+        .send(
+            "POST",
+            &format!("/mcp/d/{device}"),
+            &[
+                ("authorization", format!("Bearer {}", h.mcp_token(ALICE))),
+                ("accept", ACCEPT.into()),
+            ],
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string(),
+        )
+        .await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
 
     // The connector registering a device.
     let key = ed25519();
@@ -1694,7 +1698,8 @@ async fn other_tokens_are_refused_by_the_waitlist_verifier() {
     let verifier = h
         .app
         .waitlist_verifier
-        .clone()
+        .get()
+        .cloned()
         .expect("the waitlist is configured");
     let check = |token: String| {
         let verifier = verifier.clone();
@@ -1728,9 +1733,22 @@ async fn other_tokens_are_refused_by_the_waitlist_verifier() {
 }
 
 #[tokio::test]
+async fn a_second_waitlist_verifier_is_ignored_and_logged() {
+    let h = waitlist_harness().await;
+    let first = h.app.waitlist_verifier.get().cloned().unwrap();
+    let settings = h.app.settings.clone();
+    let again = crate::config::build_waitlist_verifier(&settings, "vitruvian-relay-test")
+        .unwrap()
+        .unwrap();
+    let app = h.app.clone().with_waitlist(again);
+    assert!(Arc::ptr_eq(&first, app.waitlist_verifier.get().unwrap()));
+    assert!(h.logs().contains("waitlist_verifier_already_set"));
+}
+
+#[tokio::test]
 async fn the_waitlist_is_off_without_its_settings() {
     let h = harness().await;
-    assert!(h.app.waitlist_verifier.is_none());
+    assert!(h.app.waitlist_verifier.get().is_none());
 }
 
 #[tokio::test]

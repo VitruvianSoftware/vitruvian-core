@@ -77,8 +77,8 @@ pub async fn purge_expired_activity(store: &dyn Store, now: SystemTime) -> Resul
         .await
 }
 
-/// How long a waitlist entry stays after it was last touched (joined, or its
-/// answers last saved).
+/// How long a waitlist entry stays: it is kept while the person joined, joined
+/// again, or had their answers saved within this long.
 pub const WAITLIST_KEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
 
 /// Deletes the waitlist entries last updated more than [`WAITLIST_KEEP`]

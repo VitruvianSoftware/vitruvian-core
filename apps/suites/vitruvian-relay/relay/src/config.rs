@@ -440,6 +440,27 @@ pub fn wants_version(args: impl IntoIterator<Item = String>) -> bool {
         .any(|a| a == "--version" || a == "-V")
 }
 
+/// The checker for the waitlist sign-in's tokens: `None` while the waitlist
+/// is off. Its own Zitadel project and client are the only pins; anyone who
+/// signs up passes, with no role or subject list. Built here for both
+/// `main` and the tests, so neither can drop a pin the other keeps.
+pub fn build_waitlist_verifier(
+    settings: &Settings,
+    user_agent: &str,
+) -> Option<Result<vitruvian_mcp_auth::Verifier, String>> {
+    let w = settings.waitlist.as_ref()?;
+    Some(vitruvian_mcp_auth::verifier_for_any_subject(
+        vitruvian_mcp_auth::VerifierConfig {
+            issuer: settings.issuer.clone(),
+            project_id: w.project_id.clone(),
+            allowed_client_ids: vec![w.client_id.clone()],
+            allowed_subjects: Vec::new(),
+            jwks_uri: settings.jwks_uri.clone(),
+            user_agent: user_agent.to_string(),
+        },
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
