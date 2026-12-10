@@ -32,9 +32,9 @@
     "@pulumi/random": "catalog:"
   },
   "devDependencies": {
-    "@types/node": "^26",
+    "@types/node": "catalog:",
     "@vitest/coverage-v8": "catalog:",
-    "typescript": "^5.0.0",
+    "typescript": "catalog:",
     "vitest": "catalog:"
   },
   "workspaces": [

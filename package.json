@@ -6,8 +6,8 @@
     "@eslint/js": "^10",
     "eslint": "^10",
     "typescript-eslint": "^8",
-    "typescript": "6.0.3",
-    "prettier": "^3"
+    "typescript": "catalog:",
+    "prettier": "catalog:"
   },
   "pnpm": {
     "onlyBuiltDependencies": [],

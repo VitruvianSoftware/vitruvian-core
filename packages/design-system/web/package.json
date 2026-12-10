@@ -36,21 +36,21 @@
     "typecheck": "tsc -p tsconfig.stories.json --noEmit"
   },
   "peerDependencies": {
-    "react": "^19",
-    "react-dom": "^19"
+    "react": "catalog:",
+    "react-dom": "catalog:"
   },
   "devDependencies": {
     "@storybook/addon-a11y": "^11.0.3",
     "@storybook/addon-docs": "^11.0.3",
     "@storybook/react-vite": "^11.0.3",
-    "@tailwindcss/vite": "^4",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "@tailwindcss/vite": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "storybook": "^11.0.3",
-    "tailwindcss": "^4",
-    "typescript": "6.0.3",
+    "tailwindcss": "catalog:",
+    "typescript": "catalog:",
     "vite": "^8"
   }
 }
