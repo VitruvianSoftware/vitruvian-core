@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.53.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.53.0...vitruvian-speaker-v1.53.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** count 'errored' as a failure in the listening fact check; add guard tests and a lab rescore mode ([#6343](https://github.com/VitruvianSoftware/vitruvian-core/issues/6343)) ([480d3fd](https://github.com/VitruvianSoftware/vitruvian-core/commit/480d3fddab224495728f652ea43d636700001b5f))
+
 ## [1.53.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.52.0...vitruvian-speaker-v1.53.0) (2026-12-10)
 
 
