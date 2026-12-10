@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/VitruvianSoftware/pulumi-library/go/pkg/cloud_run"
+	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname"
 	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/web/revision"
 	"github.com/pulumi/pulumi-cloudflare/sdk/v5/go/cloudflare"
 	"github.com/pulumi/pulumi-gcp/sdk/v9/go/gcp/cloudrun"
@@ -76,11 +77,11 @@ func main() {
 		}
 		serviceEnv := revision.EnvMap(apiURL, sentryDsn)
 
-		shortDigest, err := revision.ShortDigest(imageDigest)
+		shortDigest, err := revisionname.ShortDigest(imageDigest)
 		if err != nil {
 			return err
 		}
-		revisionName := revision.Name(serviceName, shortDigest, serviceEnv)
+		revisionName := revisionname.Name(serviceName, shortDigest, serviceEnv)
 
 		promote := envOrConfigBool("TABULA_WEB_PROMOTE", cfg, "promote")
 		stableRevision := envOrConfig("TABULA_WEB_STABLE_REVISION", cfg, "stableRevision")
