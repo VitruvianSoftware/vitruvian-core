@@ -1,0 +1,176 @@
+<!--
+Copyright (c) 2026 VitruvianSoftware
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+
+
+# How Vitruvian Desktop Relay works
+
+Vitruvian Desktop Relay lets Claude, on the web or your phone, work on your own
+Mac: read and edit files, search, and run terminal commands. Claude never
+connects to your Mac. It talks to our relay server, and your Mac keeps its own
+connection open to that server. Your Mac decides what actually runs, and asks
+you before anything that changes something.
+
+This page is the overview for people who use it or work on it. The full
+reasoning is in [the design spec](../../../docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md).
+
+## The pieces
+
+```mermaid
+flowchart LR
+  AI["Claude or Gemini<br/>web or phone"] -- "MCP over HTTPS,<br/>your sign-in" --> R["Relay server<br/>relay.vitruviansoftware.dev"]
+  R -- "the Mac's own connection,<br/>opened by the Mac" --> V
+  subgraph mac["Your Mac"]
+    V["vrelay<br/>checks your rules"] -- "stdio" --> DC["desktop-commander<br/>files, search, terminal"]
+    V -- "Allow / Deny" --> YOU(["You"])
+  end
+  R -.- Z["Zitadel<br/>sign-in, invites"]
+  R -.- P["Postgres<br/>devices, call history"]
+```
+
+- **The relay server** ([`relay/`](./relay/README.md)) is our code, written
+  in Rust. It runs on the homelab cluster. AI apps send it tool calls, and it
+  passes each one to the right Mac. It checks who you are and that the Mac is
+  yours. It stores only tool names, sizes, times and outcomes, never what was
+  in a call.
+- **vrelay** ([`connector/`](./connector/README.md)) is our code too, written
+  in Rust. It runs on your Mac in the background. It signs in once and keeps a
+  connection to the relay. It applies your rules, shows the Allow / Deny
+  dialog, and hands allowed calls to desktop-commander.
+- **desktop-commander** is an open-source tool (MIT licence) that does the
+  actual file, search and terminal work. vrelay runs it unchanged, at a pinned
+  version ([`connector/dc/`](./connector/dc)).
+- **The protocol** ([`protocol/`](./protocol/README.md)) is the set of
+  messages the relay and vrelay send each other.
+
+Your Mac always dials out, so nothing has to be opened on your router and it
+works behind office firewalls. Everything travels over the normal HTTPS port.
+
+## What we built, and what we borrow
+
+Desktop Commander already sells a paid way to use your computer from an AI app
+(`mcp.desktopcommander.app`). Its tools are open source. Its server is not.
+
+| Part | Ours or borrowed | Why |
+|---|---|---|
+| Relay server | Ours, written from scratch | Their server is closed. We copied none of their server, website or branding. |
+| vrelay (connection, sign-in, rules, Allow dialog, pause) | Ours | The safety decisions have to be ours, and they have to run on your Mac. |
+| File, search and terminal tools | Borrowed: desktop-commander, unchanged | We get their tool improvements for free and never maintain a fork. |
+
+We don't patch desktop-commander and we don't use its own "remote" mode. vrelay
+starts it as a local program and talks to it over its standard input and
+output, so it never opens a network port.
+
+## One request, start to finish
+
+```mermaid
+sequenceDiagram
+  participant AI as Claude
+  participant R as Relay server
+  participant V as vrelay on your Mac
+  participant Y as You
+  participant DC as desktop-commander
+  AI->>R: tool call for this Mac, with your sign-in
+  R->>R: check sign-in, invite, owner, Mac online
+  R->>V: the call, over the Mac's connection
+  V->>V: check rules.toml
+  V->>Y: Allow or Deny? (only if the rules say ask)
+  Y-->>V: Allow
+  V->>DC: run the tool
+  DC-->>V: result
+  V-->>R: result
+  R-->>AI: result
+```
+
+1. Claude sends the call to your Mac's own address on the relay
+   (`/mcp/d/<device id>`).
+2. The relay checks your sign-in, that you were invited, that the Mac is yours
+   and that it is online. If any check fails, Claude gets a clear error, such as
+   "your computer is offline".
+3. vrelay checks your rules. Reads run straight away by default. Anything else,
+   such as a terminal command, a write or a move, shows the Allow / Deny dialog.
+4. If you allow it, desktop-commander runs it and the result goes back the same
+   way.
+
+If you take a while to answer the dialog, Claude can come back for the result
+later with the relay's own tool, `check_request`, and it shows a live approval
+card while it waits.
+
+## Who decides what
+
+Every safety decision has one place where it is made.
+
+| Question | Decided by | Where |
+|---|---|---|
+| Is this person signed in and invited? | Relay | Zitadel token and the `relay-user` role ([relay README](./relay/README.md)) |
+| Is this Mac theirs? | Relay | One ownership check for every route. Someone else's Mac looks exactly like one that doesn't exist. |
+| Which tools Claude sees, which folders it reaches, what needs asking | Your Mac | `rules.toml` ([Rules](./connector/README.md#rules)) |
+| Stop everything now | Your Mac | `vrelay pause` |
+
+Nothing from the relay can change your rules. A relay that was broken into
+still could not widen what your Mac allows. vrelay also refuses calls that
+name its own folders (sign-in, rules, logs). A full copy of each call,
+arguments included, is kept only on your Mac, in `~/Library/Logs/vrelay/calls.log`.
+
+## Two kinds of vrelay tools
+
+These are easy to mix up.
+
+```mermaid
+flowchart LR
+  subgraph local["Local control tools: managing vrelay itself"]
+    A2["Claude Code, Claude Desktop,<br/>Codex, Antigravity, OpenCode"] -- "stdio" --> V2["vrelay mcp"]
+  end
+  subgraph remote["Remote tools: what Claude uses through the relay"]
+    A1["Claude, web or phone"] --> R1["Relay"] --> V1["vrelay"] --> D1["desktop-commander"]
+  end
+```
+
+- **Remote tools** are the file, search and terminal tools. Claude reaches them
+  through the relay. You add your Mac's relay address to Claude as a connector.
+- **Local control tools** are `status`, `pause`, `recent_calls`,
+  `check_for_update`, `list_tools` and `reload_rules`. They come from
+  `vrelay agents install`, which adds vrelay as a plugin to the coding agents
+  on your Mac. They check on and control vrelay; they never go through the
+  relay and can't run files or commands
+  ([Agent plugins](./connector/README.md#agent-plugins)).
+
+## Where it is heading
+
+The design makes vrelay a bridge to any tool server on your Mac, not just
+desktop-commander. Today it bridges only desktop-commander. Planned next:
+
+- **Cua Driver** (`cua.ai`), for using Mac apps in the background through the
+  accessibility tree, without taking over your screen.
+- **Other local tool servers you choose**, such as Courier.
+- Paid plans through the Stripe stack, and installers for Linux and Windows.
+  The relay is invite-only until the launch checklist in the design spec is
+  done.
+
+## Where things live
+
+| What | Where |
+|---|---|
+| Relay server code | [`relay/`](./relay/README.md) |
+| Running the relay (image, Helm chart, database) | [`relay/deploy/`](./relay/deploy/README.md), [`gitops/argocd/platform/relay/`](../../../gitops/argocd/platform/relay) |
+| vrelay code, install, rules, updates | [`connector/`](./connector/README.md) |
+| Messages between relay and vrelay | [`protocol/`](./protocol/README.md) |
+| Design and reasoning | [Design spec](../../../docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md) |
