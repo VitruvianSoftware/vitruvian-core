@@ -128,24 +128,21 @@ public enum SpeakableNames {
         // each lost or changed some). After "PR" or "issue" that word stands
         // for "number": "PR #6182" is "PR six one eight two". Not inside a
         // word or an HTML entity ("C#7", "&#39;"), and not a colour ("color
-        // #333", "#333;").
+        // #333", "#333;", "#000": no issue number starts with 0). A bare
+        // "#333" may be either; it is said as a number.
         s = map(s, "(?i)(?:\\b(?:PRs?|pull requests?|issues?|tickets?)\\s+)?(?<![\\w&#/])"
-                + "(?<!(?:colou?r|background|fill|stroke|border|hex)[:=]?\\s?)#(?!(?:[0-9]{3}|[0-9]{6});)[0-9]{1,7}(?!\\w)") { match in
+                + "(?<!(?:colou?r|background|fill|stroke|border|hex)[:=]?\\s?)#(?!0|(?:[0-9]{3}|[0-9]{6});)[0-9]{1,7}(?!\\w)") { match in
             guard let hash = match.lastIndex(of: "#") else { return match }
             let lead = match[..<hash].trimmingCharacters(in: .whitespaces)
             let digits = match[match.index(after: hash)...].compactMap { $0.wholeNumberValue.map { digitNames[$0] } }
             return (lead.isEmpty ? "number" : lead) + " " + digits.joined(separator: " ")
         }
-        // "-34 Go lines" is "minus 34", "+162 lines" "plus 162", where a
-        // figure is listed: at the start, after a bracket or after a comma,
-        // semicolon or colon, or as a percentage. A command's option ("tail
-        // -20"), ranges ("5-10"), dates ("2026-12-09") and time zones
-        // ("UTC-08:00") stay.
-        for (sign, word) in [("-", "minus"), ("\\+", "plus")] {
-            s = s.replacingOccurrences(
-                of: "(?:^|(?<=[(\\[])|(?<=[,;:] ))\(sign)(?=[0-9])|(?<![\\w.+\\-/])\(sign)(?=[0-9]+(?:\\.[0-9]+)?%)",
-                with: word + " ", options: .regularExpression)
-        }
+        // "-34 Go lines" is "minus 34", "+162 lines" "plus 162", "-36%" "minus
+        // 36%": a sign starting a figure that ends the sentence or clause or
+        // is followed by a word or "%". A command's option ("tail -20
+        // app.log", "kill -9 1234", "head -5 notes"), ranges ("5-10"), dates
+        // ("2026-12-09") and time zones ("UTC-08:00") stay.
+        s = saySigns(s)
         // "94s/107s" is "94 and 107 seconds".
         s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)s ?/ ?(\\d+(?:\\.\\d+)?)s\\b", with: "$1 and $2 seconds", options: .regularExpression)
         // "51.4s" and "107s" are seconds, "120ms" milliseconds. A whole ten
@@ -153,6 +150,28 @@ public enum SpeakableNames {
         s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)ms\\b", with: "$1 milliseconds", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+\\.\\d+|\\d*[1-9])s\\b", with: "$1 seconds", options: .regularExpression)
         return s
+    }
+
+    /// Commands whose options are a dash and a number ("tail -20").
+    private static let numericOptionCommands: Set<String> = [
+        "tail", "head", "kill", "pkill", "killall", "nice", "renice", "ulimit", "ls", "log", "grep", "xargs", "sleep",
+    ]
+
+    /// The signs `sayFigures` says: "-34 lines" is "minus 34 lines".
+    private static func saySigns(_ text: String) -> String {
+        guard text.contains("-") || text.contains("+"),
+              let regex = try? NSRegularExpression(pattern: "(?<![\\w.+\\-/])([-+])(?=[0-9]+(?:\\.[0-9]+)?"
+                  + "(?:%|[),;:!?]|\\.(?![0-9A-Za-z])|$|\\s+[A-Za-z][A-Za-z']*(?![\\w\\-/]|\\.\\w)))") else { return text }
+        var result = text
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let sign = Range(match.range(at: 1), in: text) else { continue }
+            let before = text[..<sign.lowerBound]
+            let previous = before.dropLast(before.last == " " ? 1 : 0).split(separator: " ").last.map(String.init) ?? ""
+            guard before.last != " " || !numericOptionCommands.contains(previous),
+                  let range = Range(match.range(at: 1), in: result) else { continue }
+            result.replaceSubrange(range, with: text[sign] == "-" ? "minus " : "plus ")
+        }
+        return result
     }
 
     private static let digitNames = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]

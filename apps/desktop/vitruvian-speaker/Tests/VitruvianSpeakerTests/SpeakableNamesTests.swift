@@ -487,6 +487,7 @@ import Testing
         // Not inside a word, an HTML entity, a channel name or a colour.
         #expect(said("C#7 and &#39; and #general and #6292abc") == "C#7 and &#39; and #general and #6292abc")
         #expect(said("set color #333 and background: #000000, fill=#123; issue #333") == "set color #333 and background: #000000, fill=#123; issue three three three")
+        #expect(said("the page to #000 and #0a0") == "the page to #000 and #0a0")
         // Digits from other scripts are left as written, never a crash.
         #expect(said("Fixed in #٣٠١.") == "Fixed in #٣٠١.")
     }
@@ -498,7 +499,9 @@ import Testing
         // Ranges, dates, time zones, dashes and a command's options stay.
         #expect(said("pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
                 == "pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
-        #expect(said("run tail -20 app.log or head -n 5, then sort -k2") == "run tail -20 app.log or head -n 5, then sort -k2")
+        #expect(said("The diff was -34 lines. Errors fell -12%, then +3.") == "The diff was minus 34 lines. Errors fell minus 12%, then plus 3.")
+        #expect(said("run tail -20 app.log or head -n 5, then sort -k2, kill -9 1234, head -5 notes, ls -1 dir")
+                == "run tail -20 app.log or head -n 5, then sort -k2, kill -9 1234, head -5 notes, ls -1 dir")
     }
 
     @Test func secondsAreSaidAsSeconds() {
