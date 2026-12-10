@@ -1165,9 +1165,61 @@ fn http_error(url: &str, e: ureq::Error) -> NetError {
         ureq::Error::Status(code, resp) => {
             NetError::Failed(format!("GitHub answered {code} for {url} ({})", said(resp)))
         }
-        ureq::Error::Transport(t) => {
+        ureq::Error::Transport(t) if transport_is_transient(&t) => {
             NetError::Unreachable(format!("cannot reach GitHub ({url}: {t})"))
         }
+        // A bad URL, a redirect loop, a TLS or certificate fault: these do not
+        // go away by waiting, so they are failures, not "try later".
+        ureq::Error::Transport(t) => NetError::Failed(format!("cannot use {url}: {t}")),
+    }
+}
+
+/// An I/O error that waiting may cure: a timeout, a dropped or refused
+/// connection, an answer cut off part way. Not `InvalidData`, which is what a
+/// TLS or certificate fault comes as.
+pub fn io_is_transient(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(
+        kind,
+        TimedOut
+            | WouldBlock
+            | Interrupted
+            | ConnectionRefused
+            | ConnectionReset
+            | ConnectionAborted
+            | NotConnected
+            | BrokenPipe
+            | UnexpectedEof
+            | NetworkUnreachable
+            | HostUnreachable
+            | NetworkDown
+    )
+}
+
+/// GitHub could not be reached, as opposed to reached and misused: DNS, a
+/// proxy that would not connect, or a connection or I/O failure whose cause is
+/// transient. ureq reports a failed TLS handshake as `ConnectionFailed` too,
+/// with an `InvalidData` I/O error as its cause, so the cause decides.
+fn transport_is_transient(t: &ureq::Transport) -> bool {
+    use ureq::ErrorKind::*;
+    let cause = std::error::Error::source(t)
+        .and_then(|e| e.downcast_ref::<std::io::Error>())
+        .map(std::io::Error::kind);
+    match t.kind() {
+        Dns | ProxyConnect => true,
+        ConnectionFailed => cause.is_none_or(io_is_transient),
+        Io => cause.is_some_and(io_is_transient),
+        _ => false,
+    }
+}
+
+/// An error reading an answer's body: [`NetError::Unreachable`] when it is
+/// transient (see [`io_is_transient`]).
+fn read_error(url: &str, e: std::io::Error) -> NetError {
+    if io_is_transient(e.kind()) {
+        NetError::Unreachable(format!("lost the connection to GitHub ({url}: {e})"))
+    } else {
+        NetError::Failed(format!("read {url}: {e}"))
     }
 }
 
@@ -1192,7 +1244,7 @@ impl Host for SystemHost {
         resp.into_reader()
             .take(MAX_REFS_BYTES + 1)
             .read_to_end(&mut body)
-            .map_err(|e| format!("read {url}: {e}"))?;
+            .map_err(|e| read_error(url, e))?;
         if body.len() as u64 > MAX_REFS_BYTES {
             return Err(NetError::Failed(format!(
                 "{url} answered more than the {MAX_REFS_BYTES} bytes allowed"
@@ -1221,7 +1273,7 @@ impl Host for SystemHost {
             .map_err(|e| format!("create {}: {e}", dest.display()))?;
         // One byte past the limit tells "exactly the limit" from "more".
         let copied = std::io::copy(&mut resp.into_reader().take(max_bytes + 1), &mut file)
-            .map_err(|e| format!("download {url}: {e}"))?;
+            .map_err(|e| read_error(url, e))?;
         if copied > max_bytes {
             return Err(NetError::Failed(format!(
                 "{url} is larger than the {max_bytes} bytes allowed"

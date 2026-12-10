@@ -542,6 +542,16 @@ fn an_ls_refs_answer_is_read_strictly() {
     odd.extend(b"0000");
     assert_eq!(parse_ls_refs(&odd).unwrap(), ["refs/tags/a", "refs/tags/b"]);
     assert_eq!(parse_ls_refs(b"0000").unwrap(), Vec::<String>::new());
+    // The length's hex digits may be either case.
+    let upper = format!(
+        "005A{} refs/tags/vitruvian-relay-connector-v10.11.4\n0000",
+        "f".repeat(40)
+    );
+    assert_eq!(upper.len(), 0x5a + 4);
+    assert_eq!(
+        parse_ls_refs(upper.as_bytes()).unwrap(),
+        ["refs/tags/vitruvian-relay-connector-v10.11.4"]
+    );
 
     let err_line = [
         pkt_line(b"ERR upload-pack: not our ref\n"),
@@ -559,6 +569,10 @@ fn an_ls_refs_answer_is_read_strictly() {
         (b"<!DOCTYPE html><html>".to_vec(), "<!DOCTYPE"),
         (err_line, "not our ref"),
         ([b"0001".to_vec(), good.clone()].concat(), "special line"),
+        ([b"0002".to_vec(), good.clone()].concat(), "special line"),
+        ([b"0003".to_vec(), good.clone()].concat(), "special line"),
+        // An empty line (length 4, no payload) names nothing.
+        ([b"0004".to_vec(), good.clone()].concat(), "object id"),
         (
             [pkt_line(b"zz refs/tags/a\n"), b"0000".to_vec()].concat(),
             "object id",
@@ -1653,6 +1667,52 @@ mod real {
             run(&o, &apple_silicon_host(), Mode::Update),
             Err(Failure::Refused(m)) if m.contains("not a git ref list")
         ));
+    }
+
+    #[test]
+    fn a_dropped_connection_is_try_later_and_a_tls_fault_is_a_failure() {
+        use std::net::TcpListener;
+        // One connection, answered with `reply` after reading what was sent.
+        fn once(reply: &'static [u8]) -> String {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = l.accept() {
+                    let mut buf = [0u8; 4096];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(reply);
+                }
+            });
+            addr.to_string()
+        }
+        let host = SystemHost::new();
+        // The answer says 100 bytes, sends 4 and hangs up: cut off part way.
+        let cut = once(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n0000");
+        match host.git_upload_pack(&format!("http://{cut}/r.git/git-upload-pack"), b"") {
+            Err(NetError::Unreachable(m)) => assert!(m.contains("lost the connection"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        // HTTPS to something that does not speak TLS: the handshake fails. That
+        // does not mend itself by waiting, so it must not be "try later".
+        let plain = once(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        match host.git_upload_pack(&format!("https://{plain}/r.git/git-upload-pack"), b"") {
+            Err(NetError::Failed(m)) => assert!(m.contains("cannot use"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        // The same split for any I/O error.
+        use std::io::ErrorKind::*;
+        for k in [
+            TimedOut,
+            ConnectionReset,
+            ConnectionRefused,
+            UnexpectedEof,
+            BrokenPipe,
+        ] {
+            assert!(io_is_transient(k), "{k:?}");
+        }
+        for k in [InvalidData, PermissionDenied, InvalidInput, Other] {
+            assert!(!io_is_transient(k), "{k:?}");
+        }
     }
 
     #[test]
