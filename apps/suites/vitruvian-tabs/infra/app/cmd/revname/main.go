@@ -42,6 +42,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/vitruvian-tabs/revision"
 	"gopkg.in/yaml.v3"
 )
@@ -87,7 +88,7 @@ func computeRevisionName(configPath, imageDigest string) (string, error) {
 		return "", fmt.Errorf("%s: %q is required", configPath, keyEnv)
 	}
 
-	shortDigest, err := revision.ShortDigest(imageDigest)
+	shortDigest, err := revisionname.ShortDigest(imageDigest)
 	if err != nil {
 		return "", err
 	}
@@ -100,7 +101,7 @@ func computeRevisionName(configPath, imageDigest string) (string, error) {
 		sentryDSN = "https://e68b62b2a2f4064278c4e6915c1b4766@sentry-ingest.ipv1337.dev/11"
 	}
 	env2 := revision.EnvMap(project, sc.Config[keyAPIURL], sc.Config[keyPMOrigin], sc.Config[keyCORSOrigin], sentryDSN)
-	return revision.Name(serviceName, shortDigest, env2), nil
+	return revisionname.Name(serviceName, shortDigest, env2), nil
 }
 
 func main() {

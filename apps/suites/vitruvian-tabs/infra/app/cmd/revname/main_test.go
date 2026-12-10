@@ -28,6 +28,7 @@ import (
 	"regexp"
 	"testing"
 
+	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/vitruvian-tabs/revision"
 )
 
@@ -65,7 +66,7 @@ func TestComputeRevisionName(t *testing.T) {
 			"https://tabula.dev.vitruviansoftware.dev",
 			"https://e68b62b2a2f4064278c4e6915c1b4766@sentry-ingest.ipv1337.dev/11",
 		)
-		want := revision.Name("tabula-api-development", "de662165", env)
+		want := revisionname.Name("tabula-api-development", "de662165", env)
 		if got != want {
 			t.Errorf("computeRevisionName = %q, want %q", got, want)
 		}
