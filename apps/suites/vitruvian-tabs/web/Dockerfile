@@ -36,7 +36,8 @@ COPY apps/suites/vitruvian-tabs/web/package.json apps/suites/vitruvian-tabs/web/
 COPY apps/suites/vitruvian-tabs/shared/package.json apps/suites/vitruvian-tabs/shared/package.json
 COPY packages/design-system/web/package.json packages/design-system/web/package.json
 
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
 
 # Copy source for all needed workspaces
 COPY apps/suites/vitruvian-tabs/shared/ apps/suites/vitruvian-tabs/shared/

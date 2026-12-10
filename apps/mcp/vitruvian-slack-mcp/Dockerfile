@@ -63,7 +63,9 @@ FROM --platform=$BUILDPLATFORM rust:1.98.1-slim-bookworm AS build
 ARG TARGETARCH
 ARG BUILDARCH
 
-RUN set -eu; \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    set -eu; \
     : > /tmp/cross.env; \
     case "$TARGETARCH" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-gnu; APT_PKGS="gcc-x86-64-linux-gnu libc6-dev-amd64-cross"; TRIPLET=x86_64-linux-gnu; ENV_SLUG=x86_64_unknown_linux_gnu; LINKER_SLUG=X86_64_UNKNOWN_LINUX_GNU; ELF_EM=3e00 ;; \
@@ -74,7 +76,8 @@ RUN set -eu; \
     echo "ELF_EM=$ELF_EM" >> /tmp/cross.env; \
     if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
       rustup target add "$RUST_TARGET"; \
-      apt-get update && apt-get install -y --no-install-recommends $APT_PKGS && rm -rf /var/lib/apt/lists/*; \
+      rm -f /etc/apt/apt.conf.d/docker-clean; \
+      apt-get update && apt-get install -y --no-install-recommends $APT_PKGS; \
       echo "export CC_${ENV_SLUG}=${TRIPLET}-gcc" >> /tmp/cross.env; \
       echo "export AR_${ENV_SLUG}=${TRIPLET}-ar" >> /tmp/cross.env; \
       echo "export CARGO_TARGET_${LINKER_SLUG}_LINKER=${TRIPLET}-gcc" >> /tmp/cross.env; \
@@ -86,7 +89,10 @@ RUN mkdir -p /src/apps/mcp/vitruvian-slack-mcp /src/packages/mcp-auth/src && \
     printf '// stub for dependency prebuild\n' > /src/packages/mcp-auth/src/lib.rs
 WORKDIR /src/apps/mcp/vitruvian-slack-mcp/rs
 COPY rs/Cargo.toml rs/Cargo.lock ./
-RUN set -eu; \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=vitruvian-slack-mcp-target-${TARGETARCH},target=/src/apps/mcp/vitruvian-slack-mcp/rs/target \
+    set -eu; \
     . /tmp/cross.env; \
     mkdir -p src && \
     printf '// stub for dependency prebuild\n' > src/lib.rs && \
@@ -96,7 +102,10 @@ RUN set -eu; \
 COPY --from=mcpauth /src /src/packages/mcp-auth/src
 COPY assets ../assets
 COPY rs/src ./src
-RUN set -eu; \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=vitruvian-slack-mcp-target-${TARGETARCH},target=/src/apps/mcp/vitruvian-slack-mcp/rs/target \
+    set -eu; \
     . /tmp/cross.env; \
     find /src/packages/mcp-auth/src src -type f -name '*.rs' -exec touch {} + && \
     rm -rf target/"$RUST_TARGET"/release/vitruvian-slack-mcp* \

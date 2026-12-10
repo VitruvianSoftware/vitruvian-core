@@ -22,7 +22,11 @@
 
 FROM node:26-bookworm-slim AS build
 
-RUN apt-get update && apt-get install -y --no-install-recommends     python3     g++     build-essential     git     && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3 g++ build-essential git
 
 WORKDIR /app
 RUN npm install -g pnpm@10.20.0
@@ -32,7 +36,8 @@ COPY apps/web/backstage/package.json ./apps/web/backstage/
 COPY apps/web/backstage/packages/app/package.json ./apps/web/backstage/packages/app/
 COPY apps/web/backstage/packages/backend/package.json ./apps/web/backstage/packages/backend/
 
-RUN pnpm install --frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile
 
 COPY apps/web/backstage/ ./apps/web/backstage/
 
@@ -47,12 +52,14 @@ FROM node:26-bookworm-slim AS runtime
 # mkdocs + mkdocs-techdocs-core power TechDocs' `generator.runIn: local`. Without
 # them the generator defaults to `docker`, which cannot spawn a container from
 # inside this pod, so every /docs/... page failed to build.
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update && apt-get install -y --no-install-recommends \
     curl \
     python3 \
     python3-pip \
-    && pip3 install --break-system-packages --no-cache-dir mkdocs-techdocs-core==1.6.1 \
-    && rm -rf /var/lib/apt/lists/*
+    && pip3 install --break-system-packages --no-cache-dir mkdocs-techdocs-core==1.6.1
 
 WORKDIR /app
 
@@ -79,7 +86,8 @@ COPY --from=build /app/apps/web/backstage/package.json ./apps/web/backstage/
 COPY --from=build /app/apps/web/backstage/packages/backend/package.json ./apps/web/backstage/packages/backend/
 COPY --from=build /app/apps/web/backstage/packages/app/package.json ./apps/web/backstage/packages/app/
 
-RUN pnpm install --prod --frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --prod --frozen-lockfile
 
 # aspect CLI, statically-linked (musl) so it needs no libc/dynamic deps beyond
 # what's already here. Pinned to 2026.26.25 -- the exact version the app

@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+#
 # Copyright (c) 2026 VitruvianSoftware
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -32,7 +34,8 @@ WORKDIR /workspace
 RUN npm install -g pnpm@10.20.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web/mini-party/package.json ./apps/web/mini-party/
-RUN pnpm install --frozen-lockfile --filter=mini-party
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter=mini-party
 COPY apps/web/mini-party/ ./apps/web/mini-party/
 RUN pnpm --filter=mini-party run build:server
 
@@ -43,7 +46,8 @@ WORKDIR /workspace
 RUN npm install -g pnpm@10.20.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web/mini-party/package.json ./apps/web/mini-party/
-RUN pnpm deploy --legacy --prod --frozen-lockfile --filter=mini-party /prod
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm deploy --legacy --prod --frozen-lockfile --filter=mini-party /prod
 
 FROM node:26-bookworm-slim AS runtime
 WORKDIR /app
