@@ -397,6 +397,30 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("CI: 19/19 checks.", "CI passed about 20 checks.").passes, "a count is not rounded")
     }
 
+    // Found in review: "all passed" must not hide a skipped check or a
+    // partial fraction elsewhere in the reply.
+    @Test func aWholeFractionDoesNotSayTheyPassedWhenTheReplyHedges() {
+        let allPassed = "All 19 checks passed."
+        #expect(check("19/19 checks; one skipped.", allPassed).invented == ["passed"])
+        #expect(check("19/19 checks. Some were skipped.", allPassed).invented == ["passed"])
+        #expect(check("19/19 skipped checks.", allPassed).invented == ["passed"])
+        for hedge in ["aborted", "ignored", "quarantined", "excluded", "incomplete", "unfinished", "in progress"] {
+            #expect(check("19/19 checks, one \(hedge).", allPassed).invented == ["passed"], "\(hedge)")
+        }
+        #expect(check("19/19 checks and 19/20 tests.", "All 19 checks and all 20 tests passed.").invented
+            .contains("passed"), "a partial fraction anywhere")
+        #expect(check("00/00 checks.", "All 0 checks passed.").invented == ["passed"])
+    }
+
+    @Test func aCountBeforeAHyphenatedWordIsNotPartOfALongerNumber() {
+        #expect(!check("It took two three-hour runs.", "It took 23-hour runs.").passes)
+        #expect(!check("It took two three-hour runs.", "It took twenty-three hour runs.").passes)
+        #expect(!check("The top five ten-minute jobs.", "The top 510-minute jobs.").passes)
+        #expect(!check("Twenty ten-minute tests ran.", "2010-minute tests ran.").passes)
+        #expect(check("It took two three-hour runs.", "It took 2 3-hour runs.").passes)
+        #expect(check("PR #6321 fixed it.", "PR sixty-three twenty-one fixed it.").passes)
+    }
+
     @Test func anOutcomeQuotedButNeverSaidIsStillMadeUp() {
         // A quote in the rewrite is the rewrite's words unless the reply has
         // them: the model only ever sees the reply, so a quoted "merged" it

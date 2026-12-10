@@ -134,7 +134,7 @@ func json(_ object: [String: Any]) -> String {
 /// Today's check over an earlier run's rewrites: no model is asked.
 func rescore(_ file: URL, out: URL?) -> Never {
     guard let s = try? String(contentsOf: file, encoding: .utf8) else { usage("cannot read \(file.path)") }
-    FileManager.default.createFile(atPath: out?.path ?? "/dev/null", contents: nil)
+    if let out { FileManager.default.createFile(atPath: out.path, contents: nil) }
     let sink = out.flatMap { try? FileHandle(forWritingTo: $0) }
     var total = 0, was = 0, now = 0
     for line in s.split(separator: "\n") {

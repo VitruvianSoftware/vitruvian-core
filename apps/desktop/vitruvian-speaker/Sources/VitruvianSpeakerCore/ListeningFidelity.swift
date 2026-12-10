@@ -42,8 +42,10 @@ import Foundation
 /// - **Outcomes.** Each kind of outcome word in the reply (not, failed,
 ///   passed, merged, blocked) must still be there, and none the reply did not
 ///   use may appear: "the build failed" must not come back as "it passed".
-///   One exception: a whole fraction of checks with nothing failed ("19/19
-///   checks", "17 of 17 tests") may be said as "passed all 19 checks".
+///   One exception: a whole fraction of checks ("19/19 checks", "17 of 17
+///   tests") may be said as "passed all 19 checks", unless the reply says
+///   anything failed, gives a partial fraction, or says skipped, pending or
+///   the like.
 ///
 /// It is deliberately literal: a rewrite it cannot vouch for is read as
 /// written, which is today's behaviour, never something worse.
@@ -133,15 +135,23 @@ public enum ListeningFidelity {
         var names: [Name] = []
 
         /// "19/19 post-merge checks", "17 of 17 tests": every check counted,
-        /// none failed, so "passed all 19 checks" says what the reply did.
-        /// Not "19/20", not "19/19 tests skipped", not "19/19 files", and
-        /// not when the reply says anything failed.
+        /// so "passed all 19 checks" says what the reply did. Only when the
+        /// reply says nothing that could mean some did not pass: no failed
+        /// word, no partial fraction ("19/20") anywhere, and no word such
+        /// as skipped, pending or aborted anywhere. Never "19/19 files".
         var allChecksCounted: Bool {
             guard Outcome.failed.firstWord(in: lowered) == nil else { return false }
+            let fraction = "\\b(\\d+)\\s*(?:/|of|out of)\\s*(\\d+)\\b"
+            let pairs = Facts.groups(lowered, fraction)
+            guard !pairs.isEmpty, pairs.allSatisfy({ $0.count == 2 && $0[0] == $0[1] }) else { return false }
+            let hedges = "skip|skips|skipped|skipping|pending|queued|running|ran|run|started|starting|cancel|cancels"
+                + "|cancelled|canceled|timed|timeout|flaky|flake|scheduled|left|remaining|retried|retrying|aborted"
+                + "|ignored|quarantined|excluded|incomplete|unfinished|progress|disabled|muted|partial|partially"
+                + "|waiting|outstanding|unknown|missing|rerun|rerunning"
+            guard lowered.range(of: "\\b(?:\(hedges))\\b", options: .regularExpression) == nil else { return false }
             let noun = "(?:checks?|tests?|jobs?|suites?|cases?|specs?)"
-            let notPassed = "skip|skips|skipped|pending|queued|running|ran|run|started|cancel|cancelled|canceled|timed|flaky|scheduled|left|remaining|retried"
-            let pattern = "\\b(?!0\\b)(\\d+)\\s*(?:/|of|out of)\\s*\\1\\b(?:\\s+[a-z-]+){0,2}?\\s+\(noun)\\b(?![^.;:\\n]{0,40}\\b(?:\(notPassed))\\b)"
-            return lowered.range(of: pattern, options: .regularExpression) != nil
+            let whole = "\\b(?!0+\\b)(\\d+)\\s*(?:/|of|out of)\\s*\\1\\b(?:\\s+[a-z-]+){0,2}?\\s+\(noun)\\b"
+            return lowered.range(of: whole, options: .regularExpression) != nil
         }
 
         init(_ raw: String) {
@@ -200,6 +210,17 @@ public enum ListeningFidelity {
             guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
             return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap {
                 Range($0.range, in: s).map { String(s[$0]) }
+            }
+        }
+
+        /// Each match's capture groups.
+        static func groups(_ s: String, _ pattern: String) -> [[String]] {
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+            let ns = s as NSString
+            return re.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { m in
+                (1..<m.numberOfRanges).compactMap { i in
+                    m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i))
+                }
             }
         }
 
@@ -320,7 +341,10 @@ public enum ListeningFidelity {
             // "and" joins only after a scale word ("three hundred and five");
             // "two and three" is two numbers.
             let scaleAnd = "(?<=(?:hundred|thousand|million)[\\s-]{1,3})and"
-            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:\(NumberWords.wordPattern)|\(scaleAnd)(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
+            // "two three-hour runs": "three" belongs to "three-hour", so it
+            // does not join "two" (that would be 23).
+            let ownWord = "(?!-(?!(?:\(NumberWords.wordPattern))\\b)[a-z])"
+            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:(?:\(NumberWords.wordPattern))\\b\(ownWord)|\(scaleAnd)(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
             guard let re = try? NSRegularExpression(pattern: pattern) else { return text }
             var result = ""
             var last = text.startIndex
