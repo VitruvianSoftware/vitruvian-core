@@ -596,10 +596,12 @@ package enum ExtensionsPageContent {
         }
     }
 
-    /// What VoiceOver is told when the line under the header appears or
-    /// changes: its words. Nothing when it goes, or stays as it was.
+    /// What VoiceOver is told when the line under the header appears: its
+    /// words. The line is hidden while a check runs, so each press makes it
+    /// appear. Nothing when it goes, and nothing when only its count moves
+    /// because the person installed an update: they did not ask.
     package static func checkAnnouncement(from before: CheckStatus?, to after: CheckStatus?) -> String? {
-        guard let after, after != before else { return nil }
+        guard before == nil, let after else { return nil }
         return after.text
     }
 

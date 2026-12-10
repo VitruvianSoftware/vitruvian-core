@@ -3133,6 +3133,14 @@ pub const MUTATIONS: &[Mutation] = &[
         diagnostic: "a check the person asks for puts the daily fetch a day after it",
     },
     Mutation {
+        name: "a fetch nobody pressed for leaves the last check's line up",
+        group: "tool-runtime",
+        relative: "Sources/VitruvianAtrium/Services/Platform/External/Catalogue/CatalogueWatch.swift",
+        before: "        checked = asked ? outcome : nil\n",
+        after: "        if asked { checked = outcome }\n",
+        diagnostic: "a later fetch the person did not ask for takes away what the last check came to",
+    },
+    Mutation {
         name: "a tool updated from the catalog stays one added from a folder",
         group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",

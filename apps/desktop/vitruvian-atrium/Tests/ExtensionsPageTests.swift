@@ -404,11 +404,13 @@ enum ExtensionsPageTests {
         let upToDate = status(false, .done, 0)
         let two = status(false, .done, 2)
         suite.expect(ExtensionsPageContent.checkAnnouncement(from: nil, to: upToDate) == "All extensions are up to date"
-                         && ExtensionsPageContent.checkAnnouncement(from: upToDate, to: two) == "2 updates available"
+                         && ExtensionsPageContent.checkAnnouncement(from: nil, to: two) == "2 updates available"
                          && ExtensionsPageContent.checkAnnouncement(from: two, to: two) == nil
                          && ExtensionsPageContent.checkAnnouncement(from: two, to: nil) == nil,
-                     "VoiceOver is told what a check came to when the line appears or changes, and nothing when it "
-                         + "goes")
+                     "VoiceOver is told what a check came to when the line appears, and nothing when it goes")
+        suite.expect(ExtensionsPageContent.checkAnnouncement(from: two, to: status(false, .done, 1)) == nil
+                         && ExtensionsPageContent.checkAnnouncement(from: status(false, .done, 1), to: upToDate) == nil,
+                     "nor when its count drops because the person installed an update: only a press makes it speak")
 
         // End to end: the shared watch's answer, and the count the sidebar shows.
         let rig = CatalogueWatchTests.Rig()
