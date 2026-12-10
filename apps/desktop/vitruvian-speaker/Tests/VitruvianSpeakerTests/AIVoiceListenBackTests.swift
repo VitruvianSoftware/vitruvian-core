@@ -75,10 +75,10 @@ private enum Heard {
         seconds: 26.16, errorRate: 0.688, longestMiss: 18, unexplained: 18.2,
         heard: [w("Whenever", 0.40, 0.88), w("you", 0.88, 1.12), w("and", 1.12, 1.28), w("or", 1.36, 1.60), w("Louis", 1.60, 2.08), w("have", 2.08, 2.24), w("signed", 2.24, 2.48), w("Abreel", 2.56, 3.20), w("H", 3.36, 3.52), w("R", 3.68, 3.84), w("S", 3.84, 4.00), w("one", 4.16, 4.24), w("background", 4.48, 4.88), w("check", 4.96, 5.28), w("management", 5.28, 5.76), w("representation.", 5.84, 6.64)])
 
-    /// 940-r1-p4: 48.16 s; prototype: error rate 0.525, longest miss 10, unexplained 10.6 s.
+    /// 940-r1-p4: 48.16 s; prototype: error rate 0.541, longest miss 10, unexplained 10.76 s.
     static let garbledTable = Case(
         text: "5,301 build inputs | -53.9% wire transfer (-63.9% on JSON packs), -205 build inputs (dist/ on disk grows to 173.5 MB) | | Desktop Swift test helpers | #6294 (CI green, needs approval) | 6 duplicate copies (541 lines) across Code, Courier, Speaker | 1 shared MacTestSupport (192 shared + 193 wrapper lines; +162 new test lines) | -45% duplicated code (348 to 192...",
-        seconds: 48.16, errorRate: 0.525, longestMiss: 10, unexplained: 10.6,
+        seconds: 48.16, errorRate: 0.541, longestMiss: 10, unexplained: 10.76,
         heard: [w("5331", 0.32, 2.32), w("build", 2.32, 2.72), w("inputs.", 2.72, 3.28), w("The", 3.28, 3.44), w("vagolid", 3.44, 4.00), w("vagolid", 4.08, 4.56), w("vagulid", 4.64, 5.12), w("Viddy", 5.28, 5.60), w("53.9%", 5.84, 7.28), w("wire", 7.52, 8.00), w("transfer.", 8.00, 8.88), w("Minus", 8.88, 9.28), w("63.9%", 9.28, 10.64), w("on", 10.96, 11.20), w("JSON", 11.20, 11.76), w("packs.", 11.92, 12.72), w("Minus", 12.72, 13.20), w("205", 13.20, 13.92), w("build", 14.16, 14.56), w("inputs.", 14.56, 15.44), w("Dist", 15.44, 15.76), w("on", 16.08, 16.32), w("disc", 16.32, 16.48), w("grows", 16.88, 17.36), w("to", 17.36, 17.60), w("173.5", 17.60, 18.96), w("megabytes.", 19.12, 19.84), w("The", 19.84, 20.00), w("agolid", 20.00, 20.48), w("vagolet", 20.56, 20.96), w("vagolid", 21.04, 21.36), w("vagolet", 21.44, 21.76), w("vagolid", 21.84, 22.16), w("vagolid", 22.24, 22.56), w("vagolad", 22.64, 22.96), w("vag.", 23.04, 24.08), w("Let", 24.08, 24.24), w("it", 24.32, 24.40), w("vagolid", 24.56, 25.04), w("vagolit", 25.12, 25.52), w("vagol", 25.60, 25.92), w("vagad", 26.08, 26.40), w("vag.", 26.48, 27.04), w("Sick", 28.48, 28.72), w("duplicate", 28.88, 29.44), w("copies,", 29.44, 30.24), w("five", 30.24, 30.56), w("hundred", 30.56, 30.72), w("and", 30.80, 30.96), w("forty-one", 30.96, 31.36), w("lines,", 31.52, 32.16), w("across", 32.16, 32.48), w("code", 32.64, 32.88), w("courier", 32.96, 33.52), w("speaker,", 33.60, 33.92), w("one", 33.92, 34.00), w("shared", 34.16, 34.32), w("MAC", 34.40, 34.64), w("test", 34.72, 34.80), w("support,", 34.96, 35.20), w("minus", 35.20, 35.36), w("Monmar", 35.52, 35.92), w("92,", 36.08, 36.48), w("shared", 36.48, 36.72), w("plus", 36.80, 36.88), w("one", 37.04, 37.12), w("hundred", 37.20, 37.36), w("and", 37.36, 37.44), w("ninety-three", 37.44, 37.84), w("wrapper", 37.92, 38.40), w("lines,", 38.40, 39.20), w("mine", 39.20, 39.36), w("hundred", 39.52, 39.68), w("sixteen", 39.84, 40.16), w("do", 40.48, 40.64), w("new", 40.88, 41.20), w("test", 41.20, 41.44), w("lines,", 41.68, 42.48), w("minus", 42.48, 42.88), w("forty-five", 42.88, 43.44), w("percent", 43.44, 43.68), w("duplicated", 43.84, 44.56), w("code,", 44.56, 45.12), w("three", 45.12, 45.44), w("hundred", 45.44, 45.60), w("and", 45.68, 45.76), w("forty-eight", 45.76, 46.40), w("to", 46.56, 46.80), w("one", 46.80, 46.88), w("hundred", 46.96, 47.12), w("and", 47.20, 47.28), w("ninety-two.", 47.28, 48.16)])
 
 }
@@ -319,8 +319,12 @@ private final class MarkedServer: AIVoiceStreaming, @unchecked Sendable {
         self.seconds = seconds
         self.pieceDelay = pieceDelay
     }
+    private var _closedEarly: Set<Int> = []
     var inputs: [String] { lock.withLock { _inputs } }
     func input(_ number: Int) -> String { lock.withLock { _inputs[number - 1] } }
+    /// Requests whose audio was hung up on before it all came.
+    var closedEarly: Set<Int> { lock.withLock { _closedEarly } }
+    fileprivate func closeEarly(_ number: Int) { lock.withLock { _ = _closedEarly.insert(number) } }
 
     func stream(_ request: URLRequest) -> AIVoiceAudioStream {
         let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
@@ -342,9 +346,13 @@ private final class MarkedServer: AIVoiceStreaming, @unchecked Sendable {
                 c.finish()
             })
         }
+        let done = StillOpen()
         return AIVoiceAudioStream.make { c in
             let open = StillOpen()
-            c.onTermination = { _ in open.lower() }
+            c.onTermination = { [self] _ in
+                open.lower()
+                if done.raised { closeEarly(number) }
+            }
             Thread {
                 var at = 0
                 while at < audio.count, open.raised {
@@ -352,6 +360,7 @@ private final class MarkedServer: AIVoiceStreaming, @unchecked Sendable {
                     c.yield(audio.subdata(in: at..<min(audio.count, at + 9_600)))
                     at += 9_600
                 }
+                done.lower()
                 c.finish()
             }.start()
         }
@@ -409,10 +418,15 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     private let lock = NSLock()
     private var _said: [(String, String)] = []
     let fails: Bool
-    init(fails: Bool = false) { self.fails = fails }
+    let delay: TimeInterval
+    init(fails: Bool = false, delay: TimeInterval = 0) {
+        self.fails = fails
+        self.delay = delay
+    }
     var said: [(text: String, voice: String)] { lock.withLock { _said.map { (text: $0.0, voice: $0.1) } } }
     func render(_ text: String, voiceID: String) async throws -> Data {
         lock.withLock { _said.append((text, voiceID)) }
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
         if fails { throw AIVoiceError.noAudio }
         return macVoiceAudio
     }
@@ -425,8 +439,17 @@ private let macVoiceAudio = Data(repeating: 0xEE, count: 4 * oneSecond)
 private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
     private let lock = NSLock()
     private var _audio = Data()
+    private var _worstGap = 0.0
+    private var playedUntil: Date?
     let log: Log
-    init(log: Log) { self.log = log }
+    let fails: Bool
+    init(log: Log, fails: Bool = false) {
+        self.log = log
+        self.fails = fails
+    }
+    /// The longest a listener would have heard nothing, the audio played as
+    /// soon as it was handed over (a piece that came late starts then).
+    var worstGap: Double { lock.withLock { _worstGap } }
     var audio: Data { lock.withLock { _audio } }
     /// Which request (or 0xEE, the Mac voice) each second of what played came from.
     var sources: [UInt8] {
@@ -435,7 +458,16 @@ private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
         for byte in audio where out.last != byte { out.append(byte) }
         return out
     }
-    func enqueue(_ pcm: Data) throws { lock.withLock { _audio.append(pcm) } }
+    func enqueue(_ pcm: Data) throws {
+        if fails { throw AIVoiceError.noAudio }
+        let now = Date()
+        lock.withLock {
+            let until = playedUntil ?? now
+            if now > until { _worstGap = max(_worstGap, now.timeIntervalSince(until)) }
+            playedUntil = max(until, now).addingTimeInterval(AIVoiceAudio.seconds(ofPCMBytes: pcm.count))
+            _audio.append(pcm)
+        }
+    }
     func finish() async throws { log.add("heard") }
     func stop() {}
 }
@@ -472,6 +504,7 @@ private let fiveSentences = [
         let speaker: AIVoiceSpeaker
 
         init(ready: Bool = true, junk: Set<Int> = [], broken: Set<Int> = [], renderFails: Bool = false,
+             renderDelay: TimeInterval = 0, playerFails: Bool = false,
              seconds: @escaping @Sendable (Int) -> Double = { _ in 4 },
              pieceDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0 },
              listenDelay: TimeInterval = 0, firstPartWait: TimeInterval = AIVoiceListenBack.firstPartWait) throws {
@@ -484,11 +517,11 @@ private let fiveSentences = [
             let runtime = AIVoiceRuntime(layout: layout, supported: true, http: ServerWithModel(),
                                          launcher: NeverLaunches(), home: root, environment: [:])
             clips = SpokenClipStore(root: root.appendingPathComponent("spoken-clips"), log: { _ in })
-            let player = KeepingPlayer(log: log)
+            let player = KeepingPlayer(log: log, fails: playerFails)
             self.player = player
             server = MarkedServer(log: log, seconds: seconds, pieceDelay: pieceDelay)
             listener = FakeListener(server: server, ready: ready, junk: junk, broken: broken, delay: listenDelay)
-            renderer = FakeRenderer(fails: renderFails)
+            renderer = FakeRenderer(fails: renderFails, delay: renderDelay)
             speaker = AIVoiceSpeaker(
                 runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                 streamer: server, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in }, clips: clips,
@@ -572,6 +605,30 @@ private let fiveSentences = [
         #expect(checks[1].outcome == .closestAttempt)
         #expect(rig.player.sources.count == AIVoiceTextParts.checkedParts(of: fiveSentences).count, "every part played once")
         #expect(rig.player.sources[1] == 2 || rig.player.sources[1] == 3)
+    }
+
+    /// A Mac voice slower than the part's deadline is not waited for: the
+    /// closer take plays in time, and no gap is heard.
+    @Test func aSlowMacVoiceLeavesNoGap() async throws {
+        let rig = try Rig(junk: [2, 3], renderDelay: 30)
+        defer { rig.held.release() }
+        let began = Date()
+        try await rig.speak()
+        #expect(Date().timeIntervalSince(began) < 20, "the 30 s rendering was not waited for")
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .closestAttempt)
+        #expect(rig.player.worstGap < 0.5, "a listener heard nothing for \(rig.player.worstGap) s")
+    }
+
+    /// A player that fails hangs up on the part being read: the server
+    /// stops making audio nobody will hear.
+    @Test func aFailingPlayerHangsUpOnTheServer() async throws {
+        let rig = try Rig(playerFails: true, pieceDelay: { $0 == 1 ? 0.05 : 0 }, firstPartWait: 0.3)
+        defer { rig.held.release() }
+        await #expect(throws: (any Error).self) { try await rig.speak() }
+        await until { rig.server.closedEarly.contains(1) }
+        #expect(rig.server.closedEarly.contains(1), "request 1 was still being made")
+        #expect(rig.server.inputs.count == 1, "no part after it was asked for")
     }
 
     @Test func whenTheCheckCannotRunThePartPlaysUnchecked() async throws {
@@ -694,6 +751,94 @@ private let fiveSentences = [
 }
 
 // MARK: - The Mac voice, rendered
+
+/// A stand-in synthesizer: hands over `buffers` (then the empty last one)
+/// on a thread of its own, as the system's comes on the main run loop, and
+/// records whether it was asked to start or stop.
+private final class StandInSynthesizer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _started = false
+    private var _stopped = false
+    let buffers: [AVAudioPCMBuffer]
+    let holdBeforeEnd: Bool
+    init(buffers: [AVAudioPCMBuffer], holdBeforeEnd: Bool = false) {
+        self.buffers = buffers
+        self.holdBeforeEnd = holdBeforeEnd
+    }
+    var started: Bool { lock.withLock { _started } }
+    var stopped: Bool { lock.withLock { _stopped } }
+
+    func job() -> RenderJob {
+        RenderJob(synthesize: { [self] _, _, onBuffer in
+            lock.withLock { _started = true }
+            Thread {
+                for buffer in self.buffers { onBuffer(buffer) }
+                if self.holdBeforeEnd { while !self.stopped { usleep(1_000) } }
+                // More after a stop is dropped; the end comes regardless.
+                for buffer in self.buffers { onBuffer(buffer) }
+                onBuffer(AVAudioPCMBuffer(pcmFormat: self.buffers[0].format, frameCapacity: 1)!)
+            }.start()
+        }, stop: { [self] in lock.withLock { _stopped = true } })
+    }
+}
+
+private func floatBuffer(_ values: [Float], rate: Double = 22_050) -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(values.count))!
+    buffer.frameLength = AVAudioFrameCount(values.count)
+    for (i, v) in values.enumerated() { buffer.floatChannelData![0][i] = v }
+    return buffer
+}
+
+private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: false)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(values.count))!
+    buffer.frameLength = AVAudioFrameCount(values.count)
+    for (i, v) in values.enumerated() { buffer.int16ChannelData![0][i] = v }
+    return buffer
+}
+
+@Suite struct RenderJobTests {
+    @Test func theBuffersAreCollectedUntilTheEmptyLastOne() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1, 0.2]), floatBuffer([0.3])])
+        let (samples, rate) = try await synth.job().run(text: "Hi.", voiceID: nil)
+        // The stand-in hands its buffers over twice; the second time is the
+        // same sound again, all of it before the empty last buffer.
+        #expect(samples == [0.1, 0.2, 0.3, 0.1, 0.2, 0.3])
+        #expect(rate == 22_050)
+    }
+
+    @Test func sixteenBitBuffersAreReadToo() async throws {
+        let synth = StandInSynthesizer(buffers: [int16Buffer([16_384, -16_384])])
+        let (samples, rate) = try await synth.job().run(text: "Hi.", voiceID: nil)
+        #expect(samples.prefix(2) == [0.5, -0.5])
+        #expect(rate == 16_000)
+    }
+
+    @Test func aCancelBeforeItStartsSynthesizesNothing() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])])
+        let job = synth.job()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await job.run(text: "Hi.", voiceID: nil)
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(!synth.started)
+    }
+
+    @Test func aCancelWhileItSpeaksStopsItAndResumesOnce() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])], holdBeforeEnd: true)
+        let job = synth.job()
+        let task = Task { try await job.run(text: "Hi.", voiceID: nil) }
+        await until { synth.started }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        await until { synth.stopped }
+        #expect(synth.stopped, "the synthesizer was told to stop")
+        // The buffers and the end that come after the stop resume nothing again.
+        try await Task.sleep(for: .milliseconds(50))
+    }
+}
 
 @Suite struct MacVoiceRenderingTests {
     @Test func samplesAreConvertedToTheVoicesFormat() throws {

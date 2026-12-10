@@ -141,13 +141,14 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     /// does it keep spoken clips there (and then only when the announcer
     /// says so, `SpokenClipContext.keep`): a speaker made without asking
     /// for it, as a test's is, never writes to a real data folder. It
-    /// checks each part when its server has the listen-back check loaded.
+    /// checks each part when its server has the listen-back check loaded;
+    /// on a Mac without the memory for the check it never asks.
     public init(profile: VitruvianSpeakerProfile, keepsClips: Bool = false) {
         let runtime = AIVoiceRuntime(profile: profile)
         self.init(runtime: runtime, store: AIVoiceStore(profile: profile),
                   colabSessionURL: profile.colabTTSSessionURL,
                   clips: keepsClips ? SpokenClipStore(profile: profile) : nil,
-                  listener: ServerListening(http: UnixSocketHTTP(layout: runtime.layout)))
+                  listener: AIVoiceListenBack.fits() ? ServerListening(http: UnixSocketHTTP(layout: runtime.layout)) : nil)
     }
 
     /// Speaks `text`. Throws when the Mac voice should say it instead: not
@@ -220,7 +221,11 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         }
 
         guard runtime.supported else { throw AIVoiceError.unsupported }
-        guard let model = choice.model, AIVoiceRequest.speech(text, choice: choice, store: store) != nil else {
+        // A long text goes as several requests, a few sentences each
+        // (`AIVoiceTextParts`); a short one as one, as it always has.
+        var texts = AIVoiceTextParts.parts(of: text)
+        var bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
+        guard let model = choice.model, bodies.count == texts.count else {
             throw AIVoiceError.voiceNotFound(voiceID)
         }
         // While it waits for the server and while it speaks, this claim
@@ -230,20 +235,18 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         defer { claim.release() }
         let base = try await server(for: model, holding: claim)
         runtime.touch()
-        // A long text goes as several requests, a few sentences each
-        // (`AIVoiceTextParts`); a short one as one, as it always has. With
-        // the listen-back check, the first part is kept short, since it is
-        // made and checked whole before anything plays.
+        // With the listen-back check loaded, the first part is kept short,
+        // since it is made and checked whole before anything plays.
         var listenBack: AIVoiceListenBackSetup?
         if let listener, await listener.isReady(base: base) {
             listenBack = AIVoiceListenBackSetup(listener: listener, base: base, renderer: renderer,
                                                 macVoice: AIVoiceFallbackContext.macVoice ?? "",
                                                 firstPartWait: firstPartWait,
                                                 wordsPerSecond: AIVoiceSpeed.wordsPerSecond(for: choice, store: store))
+            texts = AIVoiceTextParts.checkedParts(of: text)
+            bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
+            guard bodies.count == texts.count else { throw AIVoiceError.voiceNotFound(voiceID) }
         }
-        let texts = listenBack == nil ? AIVoiceTextParts.parts(of: text) : AIVoiceTextParts.checkedParts(of: text)
-        let bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
-        guard bodies.count == texts.count else { throw AIVoiceError.voiceNotFound(voiceID) }
         // How long this voice takes, from the voice itself, sizes the wait
         // and the time limit alike.
         let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
@@ -708,6 +711,9 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 sink.finish()
             }
         } catch {
+            // However it failed (the player too), the request being read is
+            // closed, so the server stops making audio nobody will hear.
+            chunks.cancel()
             cleanUp()
             box.stop()
             throw error

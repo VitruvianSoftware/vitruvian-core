@@ -749,6 +749,23 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
 
 // MARK: - Processes
 
+@Suite struct AIVoiceProcessRunnerTests {
+    /// A run cancelled before its process starts never starts it (the
+    /// listen-back check's download is run so, and a stop can come first).
+    @Test func aRunCancelledFirstNeverStartsItsProcess() async throws {
+        let root = try scratch()
+        let marker = root.appendingPathComponent("ran")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/touch"), [marker.path], environment: [:],
+                                                       workingDirectory: nil, log: nil, timeout: 30)
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+}
+
 @Suite struct AIVoiceProcessTests {
     @Test func theServerWatchesItsSupervisor() {
         #expect(AIVoiceLauncher.script.contains("os.getppid() != parent"))

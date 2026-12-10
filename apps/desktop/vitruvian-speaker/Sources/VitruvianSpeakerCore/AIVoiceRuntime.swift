@@ -959,18 +959,27 @@ public struct SystemProcessRunner: AIVoiceProcessRunning {
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
         }
+        // A cancellation can land before the process starts: then it is
+        // never started; one that lands after is a terminate.
+        let state = ProcessStart()
         return try await withThrowingTaskGroup(of: Int32.self) { group in
             group.addTask {
                 try await withTaskCancellationHandler {
                     try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int32, Error>) in
                         process.terminationHandler = { cont.resume(returning: $0.terminationStatus) }
+                        guard state.begin() else {
+                            process.terminationHandler = nil
+                            cont.resume(throwing: CancellationError())
+                            return
+                        }
                         do { try process.run() } catch {
                             process.terminationHandler = nil
                             cont.resume(throwing: error)
                         }
+                        if state.started() { process.terminate() }
                     }
                 } onCancel: {
-                    if process.isRunning { process.terminate() }
+                    if state.cancel(), process.isRunning { process.terminate() }
                 }
             }
             group.addTask {
@@ -979,6 +988,32 @@ public struct SystemProcessRunner: AIVoiceProcessRunning {
             }
             defer { group.cancelAll() }
             return try await group.next()!
+        }
+    }
+
+    /// Whether the process may start, and whether a cancellation came.
+    private final class ProcessStart: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+        private var running = false
+
+        /// False when cancelled already: do not start it.
+        func begin() -> Bool { lock.withLock { !cancelled } }
+
+        /// It started: true when a cancellation came meanwhile (stop it).
+        func started() -> Bool {
+            lock.withLock {
+                running = true
+                return cancelled
+            }
+        }
+
+        /// A cancellation: true when it is running (stop it).
+        func cancel() -> Bool {
+            lock.withLock {
+                cancelled = true
+                return running
+            }
         }
     }
 

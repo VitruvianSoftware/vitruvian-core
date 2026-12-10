@@ -89,14 +89,7 @@ public struct SystemMacVoiceRenderer: MacVoiceRendering {
 
     public func render(_ text: String, voiceID: String) async throws -> Data {
         let choice = LocalSpeaker.chooseVoice(requested: voiceID, from: SystemSpeechSynthesizer().installedVoices())
-        let job = RenderJob()
-        let (samples, rate) = try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<([Float], Double), Error>) in
-                job.start(text: text, voiceID: choice.voice?.id, continuation: cont)
-            }
-        } onCancel: {
-            job.cancel()
-        }
+        let (samples, rate) = try await RenderJob.system().run(text: text, voiceID: choice.voice?.id)
         guard !samples.isEmpty else { throw AIVoiceError.noAudio }
         return try Self.pcm16(samples, rate: rate)
     }
@@ -132,17 +125,52 @@ public struct SystemMacVoiceRenderer: MacVoiceRendering {
     }
 }
 
-/// One rendering: the synthesizer, the samples so far, and the waiter,
-/// resumed once.
-private final class RenderJob: @unchecked Sendable {
+/// One rendering: the samples so far and the waiter, resumed exactly once,
+/// when the synthesizer hands over its last (empty) buffer or the waiting
+/// task is cancelled. `synthesize` and `stop` are the synthesizer's: the
+/// system's in use, a stand-in in tests.
+final class RenderJob: @unchecked Sendable {
+    typealias Synthesize = @Sendable (_ text: String, _ voiceID: String?,
+                                      _ onBuffer: @escaping @Sendable (AVAudioBuffer) -> Void) -> Void
+
     private let lock = NSLock()
-    private let synthesizer = AVSpeechSynthesizer()
+    private let synthesize: Synthesize
+    private let stop: @Sendable () -> Void
     private var continuation: CheckedContinuation<([Float], Double), Error>?
     private var samples: [Float] = []
     private var rate: Double = 22_050
     private var done = false
 
-    func start(text: String, voiceID: String?, continuation: CheckedContinuation<([Float], Double), Error>) {
+    init(synthesize: @escaping Synthesize, stop: @escaping @Sendable () -> Void) {
+        self.synthesize = synthesize
+        self.stop = stop
+    }
+
+    /// `AVSpeechSynthesizer.write`, kept alive for as long as the job.
+    static func system() -> RenderJob {
+        let box = SynthesizerBox()
+        return RenderJob(synthesize: { text, voiceID, onBuffer in
+            let utterance = AVSpeechUtterance(string: text)
+            if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) { utterance.voice = voice }
+            box.synthesizer.write(utterance) { onBuffer($0) }
+        }, stop: { box.synthesizer.stopSpeaking(at: .immediate) })
+    }
+
+    /// The samples and their rate once the synthesizer has handed over the
+    /// last buffer. A cancellation, before or during, throws
+    /// `CancellationError`; buffers after it are dropped.
+    func run(text: String, voiceID: String?) async throws -> ([Float], Double) {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<([Float], Double), Error>) in
+                start(text: text, voiceID: voiceID, continuation: cont)
+            }
+        } onCancel: {
+            cancel()
+        }
+    }
+
+    private func start(text: String, voiceID: String?, continuation: CheckedContinuation<([Float], Double), Error>) {
+        // A cancellation that came first: nothing is synthesized at all.
         let cancelled: Bool = lock.withLock {
             if done { return true }
             self.continuation = continuation
@@ -152,9 +180,7 @@ private final class RenderJob: @unchecked Sendable {
             continuation.resume(throwing: CancellationError())
             return
         }
-        let utterance = AVSpeechUtterance(string: text)
-        if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) { utterance.voice = voice }
-        synthesizer.write(utterance) { [self] buffer in
+        synthesize(text, voiceID) { [self] buffer in
             guard let pcm = buffer as? AVAudioPCMBuffer else { return }
             if pcm.frameLength == 0 {
                 finish(nil)
@@ -175,14 +201,15 @@ private final class RenderJob: @unchecked Sendable {
             return
         }
         lock.withLock {
+            guard !done else { return }
             rate = pcm.format.sampleRate
             samples += chunk
         }
     }
 
-    func cancel() {
+    private func cancel() {
         finish(CancellationError())
-        synthesizer.stopSpeaking(at: .immediate)
+        stop()
     }
 
     private func finish(_ error: Error?) {
@@ -196,6 +223,11 @@ private final class RenderJob: @unchecked Sendable {
     }
 }
 
+/// The system synthesizer, held by the closures that use it.
+private final class SynthesizerBox: @unchecked Sendable {
+    let synthesizer = AVSpeechSynthesizer()
+}
+
 // MARK: - The checked stream
 
 /// What the speaker needs to check its parts: who listens, on which server,
@@ -206,8 +238,9 @@ struct AIVoiceListenBackSetup: Sendable {
     let base: URL
     let renderer: MacVoiceRendering
     let macVoice: String
-    /// How long a Mac-voice rendering may take, at least, before the closer
-    /// of the AI voice's attempts plays instead; longer parts get longer.
+    /// The longest a Mac-voice rendering may take, and never past the
+    /// part's deadline, before the closer of the AI voice's attempts plays
+    /// instead.
     var renderTimeout: TimeInterval = 10
     /// How long the first part may take to be made and checked before it
     /// plays unchecked, as it arrives (`AIVoiceListenBack.firstPartWait`).
@@ -258,6 +291,8 @@ extension AIVoiceSpeaker {
                 }
                 guard reading.next < parts.count else { return nil }
                 guard !current.isCancelled else { throw CancellationError() }
+                // Nothing handed on yet (the first part, or only empty parts
+                // so far): the first part's wait, from the start.
                 let deadline = reading.playsUntil.map { $0.addingTimeInterval(-setup.margin) }
                     ?? began.addingTimeInterval(setup.firstPartWait)
                 let settled = try await settle(reading.next, parts: parts, texts: texts, setup: setup, streamer: streamer,
@@ -296,10 +331,13 @@ extension AIVoiceSpeaker {
     /// Makes part `index`, checks it, and makes it again once if it failed;
     /// a second failure is rendered in the Mac voice. By `deadline` the part
     /// must be settled: an attempt not made by then plays as it arrives, and
-    /// one made but not checked by then plays as made, both unchecked. When
-    /// the check cannot run (an error from it, not a failing score), the
-    /// part plays as made. When the Mac voice cannot render it in time, the
-    /// closer of the two attempts plays.
+    /// one made but not checked by then plays as made, both unchecked. A
+    /// second attempt is still asked for when the deadline has passed: it
+    /// then plays as it arrives, as every part did before the check, which
+    /// is better than the first, known to be wrong. When the check cannot run
+    /// (an error from it, not a failing score), the part plays as made. When
+    /// the Mac voice cannot render it by the deadline, the closer of the two
+    /// attempts plays.
     static func settle(_ index: Int, parts: [AIVoiceSpeechPart], texts: [String], setup: AIVoiceListenBackSetup,
                        streamer: AIVoiceStreaming, deadline: Date, current: CheckedCurrent, progress: AudioProgress,
                        clock: AIVoiceClock, log: @escaping @Sendable (String) -> Void) async throws -> SettledPart {
@@ -363,12 +401,16 @@ extension AIVoiceSpeaker {
             log("AI voice: \(label) failed the listen-back check (\(score.failure ?? "")); "
                 + (attempt == 1 ? "making it again." : "the Mac voice says it."))
         }
-        let estimate = AIVoiceSpeed.estimatedSeconds(for: text, wordsPerSecond: LocalSpeaker.wordsPerSecond)
+        // The Mac voice too must be ready by the part's deadline, or the audio
+        // before it would run out and leave a gap: past it, the closer of the
+        // two attempts plays instead.
+        let budget = min(setup.renderTimeout, deadline.timeIntervalSince(clock.now()))
         do {
+            guard budget > 0 else { throw AIVoiceError.timedOut }
             let pcm = try await withThrowingTaskGroup(of: Data.self) { group in
                 group.addTask { try await setup.renderer.render(text, voiceID: setup.macVoice) }
                 group.addTask {
-                    try await clock.sleep(max(setup.renderTimeout, estimate))
+                    try await clock.sleep(budget)
                     throw AIVoiceError.timedOut
                 }
                 defer { group.cancelAll() }

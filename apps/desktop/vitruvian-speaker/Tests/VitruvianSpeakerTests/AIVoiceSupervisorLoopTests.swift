@@ -133,10 +133,17 @@ private final class StandInDownload: AIVoiceProcessRunning, @unchecked Sendable 
     private let lock = NSLock()
     private var _runs: [Run] = []
     private var _statusDuring: AIVoiceStatus?
+    private var _cancelled = false
     let effect: @Sendable (Run) -> Void
-    init(effect: @escaping @Sendable (Run) -> Void) { self.effect = effect }
+    /// Runs until cancelled, as a long download does.
+    let blocking: Bool
+    init(blocking: Bool = false, effect: @escaping @Sendable (Run) -> Void) {
+        self.blocking = blocking
+        self.effect = effect
+    }
     var runs: [Run] { lock.withLock { _runs } }
     var statusDuring: AIVoiceStatus? { lock.withLock { _statusDuring } }
+    var cancelled: Bool { lock.withLock { _cancelled } }
 
     func run(_ executable: URL, _ arguments: [String], environment: [String: String],
              workingDirectory: URL?, log: URL?, timeout: TimeInterval) async throws -> Int32 {
@@ -148,6 +155,14 @@ private final class StandInDownload: AIVoiceProcessRunning, @unchecked Sendable 
             _statusDuring = status
         }
         effect(run)
+        if blocking {
+            do {
+                while true { try await Task.sleep(for: .milliseconds(10)) }
+            } catch {
+                lock.withLock { _cancelled = true }
+                throw error
+            }
+        }
         return 0
     }
 }
@@ -756,6 +771,63 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         #expect(download.statusDuring?.line.contains("downloading the listen-back check") == true)
         await until { readStatus(layout)?.detail == nil }
         #expect(readStatus(layout)?.line == "Ready")
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// The check is loaded only once nobody is waiting on the voice or
+    /// speaking in it (loading holds the server up for about a second), and
+    /// a stop during its download stops the download.
+    @Test func theCheckWaitsForAQuietServerAndAStopEndsItsDownload() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = root.appendingPathComponent("hub")
+        let server = StandInModelServer()
+        let download = StandInDownload(blocking: true) { _ in }
+        let speaking = AIVoiceRuntime(layout: layout, supported: true, http: server, home: root, environment: [:], lock: "x")
+            .hold(.stock)
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: download, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
+        let running = Task { await sup.run() }
+        await until { download.runs.count == 1 }
+        #expect(server.loads == [AIVoiceModel.stock.id], "the voice loaded; the check is still downloading")
+        sup.requestStop("asked to stop")
+        #expect(await running.value == 0)
+        await until { download.cancelled }
+        #expect(download.cancelled, "the stop reached the download")
+        #expect(readStatus(layout)?.phase == .idle, "no stale downloading line after the stop")
+        #expect(server.loads == [AIVoiceModel.stock.id], "nothing loaded after the stop")
+        speaking.release()
+    }
+
+    @Test func theCheckIsNotLoadedWhileTheVoiceIsInUse() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = root.appendingPathComponent("hub")
+        let snapshot = cache.appendingPathComponent(AIVoiceListenBack.cacheFolderName)
+            .appendingPathComponent("snapshots").appendingPathComponent(AIVoiceListenBack.revision)
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        let server = StandInModelServer()
+        let speaking = AIVoiceRuntime(layout: layout, supported: true, http: server, home: root, environment: [:], lock: "x")
+            .hold(.stock)
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
+        let running = Task { await sup.run() }
+        await until { readStatus(layout)?.phase == .ready }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(server.loads == [AIVoiceModel.stock.id], "not while an announcement holds the voice")
+        speaking.release()
+        await until { server.loads.count >= 2 }
+        #expect(server.loads == [AIVoiceModel.stock.id, AIVoiceListenBack.modelID])
         sup.requestStop("test over")
         #expect(await running.value == 0)
     }

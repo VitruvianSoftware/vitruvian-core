@@ -174,7 +174,7 @@ public enum AIVoiceListenBack {
     // in a row unheard (the same email addresses), and at most 3.3 seconds
     // the words did not explain. The bad ones that babbled had 4.1 to 97 s
     // of such audio, and the phrases dropped were 7 to 51 words. Of 54 bad
-    // parts 41 fail, and no good part does.
+    // parts 42 fail, and no good part does.
 
     /// The most of a part's words that may be wrong or missing.
     public static let maximumErrorRate = 0.35
@@ -433,12 +433,13 @@ public enum AIVoiceListenBack {
         var heard: [Int]
     }
 
-    /// Whether two words are the same word: equal, or (four letters or more,
+    /// Whether two words are the same word: equal, or (five letters or more,
     /// not numbers) within a quarter of their letters of each other, as a
-    /// misheard name is ("atreum" for "atrium").
+    /// misheard name is ("atreum" for "atrium"). Shorter words must match:
+    /// "rate" is not "rare".
     static func same(_ a: String, _ b: String) -> Bool {
         if a == b { return true }
-        if a.isAllDigits || b.isAllDigits || min(a.count, b.count) < 4 { return false }
+        if a.isAllDigits || b.isAllDigits || min(a.count, b.count) < 5 { return false }
         return Double(editDistance(Array(a), Array(b))) / Double(max(a.count, b.count)) <= 0.25
     }
 

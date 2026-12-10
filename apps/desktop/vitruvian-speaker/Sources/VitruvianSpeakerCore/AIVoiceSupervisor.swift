@@ -257,6 +257,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     /// Downloading (the first time) and loading the listen-back check; set
     /// once per server, after the first voice model is ready.
     private var checkerTask: Task<Void, Never>?
+    /// Set as the server stops: no check is started after it.
+    private var checkerClosed = false
     /// Where `server.log` ended when this server started: a failure is
     /// explained only from what this server wrote.
     private var logStart: UInt64 = 0
@@ -386,7 +388,10 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             }
         }
         lock.withLock { warmTask }?.cancel()
-        lock.withLock { checkerTask }?.cancel()
+        lock.withLock { () -> Task<Void, Never>? in
+            checkerClosed = true
+            return checkerTask
+        }?.cancel()
         python.stop()
         try? fm.removeItem(at: layout.serverFile)
         guard case .stop(let reason, let failed) = outcome else { return 0 }
@@ -489,50 +494,55 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     /// nothing else: announcements play unchecked, as before.
     private func startChecker() {
         guard listenBack else { return }
-        let starting: Bool = lock.withLock {
-            guard checkerTask == nil, stopReason == nil else { return false }
-            checkerTask = Task {}
-            return true
-        }
-        guard starting else { return }
         let http = self.http
         let layout = self.layout
         let runner = self.runner
         let clock = self.clock
         let environment = Self.serverEnvironment(self.environment)
         let downloaded = runtime.listenBackDownloaded()
-        let task = Task { [weak self] in
-            let began = clock.now()
-            do {
-                if !downloaded {
-                    self?.write(.ready, "downloading the listen-back check (\(AIVoiceListenBack.downloadNote))")
-                    self?.log("AI voice: downloading the listen-back check \(AIVoiceListenBack.modelID).")
-                    let status = try await runner.run(
-                        layout.python, Self.checkerDownloadArguments, environment: environment,
-                        workingDirectory: layout.root, log: layout.listenBackLog, timeout: Self.warmTimeout)
-                    guard status == 0 else {
-                        throw AIVoiceError.server("its download exited with \(status); see \(layout.listenBackLog.path)")
+        // Made under the same lock that a stop takes, so a stop either sees
+        // this task (and cancels it) or this never starts it.
+        lock.withLock {
+            guard checkerTask == nil, !checkerClosed, stopReason == nil else { return }
+            checkerTask = Task { [weak self] in
+                let began = clock.now()
+                do {
+                    if !downloaded {
+                        try Task.checkCancellation()
+                        self?.write(.ready, "downloading the listen-back check (\(AIVoiceListenBack.downloadNote))")
+                        self?.log("AI voice: downloading the listen-back check \(AIVoiceListenBack.modelID).")
+                        let status = try await runner.run(
+                            layout.python, Self.checkerDownloadArguments, environment: environment,
+                            workingDirectory: layout.root, log: layout.listenBackLog, timeout: Self.warmTimeout)
+                        guard status == 0 else {
+                            throw AIVoiceError.server("its download exited with \(status); see \(layout.listenBackLog.path)")
+                        }
                     }
+                    // Loading takes the server about a second, during which it
+                    // answers nothing else: wait until no announcement is
+                    // waiting on the voice or speaking in it.
+                    while !AIVoiceTicket.live(in: layout).isEmpty {
+                        try await clock.sleep(Self.tick)
+                    }
+                    try Task.checkCancellation()
+                    var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: 5 * 60)
+                    request.httpMethod = "POST"
+                    let (data, code) = try await http.send(request)
+                    guard code == 200 else {
+                        throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog))
+                    }
+                    guard let self, !Task.isCancelled else { return }
+                    self.log(String(format: "AI voice: the listen-back check is ready after %.1f s.", clock.now().timeIntervalSince(began)))
+                    if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
+                } catch {
+                    guard let self, !Task.isCancelled else { return }
+                    let reason: String
+                    if case AIVoiceError.server(let why) = error { reason = why } else { reason = error.localizedDescription }
+                    self.log("AI voice: the listen-back check did not load (\(reason)); announcements play unchecked.")
+                    if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
                 }
-                try Task.checkCancellation()
-                var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: 5 * 60)
-                request.httpMethod = "POST"
-                let (data, code) = try await http.send(request)
-                guard code == 200 else {
-                    throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog))
-                }
-                guard let self, !Task.isCancelled else { return }
-                self.log(String(format: "AI voice: the listen-back check is ready after %.1f s.", clock.now().timeIntervalSince(began)))
-                if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
-            } catch {
-                guard let self, !Task.isCancelled else { return }
-                let reason: String
-                if case AIVoiceError.server(let why) = error { reason = why } else { reason = error.localizedDescription }
-                self.log("AI voice: the listen-back check did not load (\(reason)); announcements play unchecked.")
-                if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
             }
         }
-        lock.withLock { checkerTask = task }
     }
 
     /// The runtime's Python, asked to fetch the check at its pinned
