@@ -28,6 +28,11 @@ Vitruvian Speaker can speak an announcement on the Mac it runs on, in a natural 
 | `custom_style_prompt` | string | empty | The instruction for `custom`; empty reads the reply as written. |
 | `style_model` | `apple` / `gemini` | `apple` | Which model rewords: Apple's on-device model, or Gemini (`gemini-3.5-flash`). |
 
+On the Mac (Settings, the menu bar and the Vitruvian extension) these two are one **Style** picker:
+"As written", then each style "— on this Mac", then each style "— Gemini". Picking a row writes
+both keys; nothing new is stored. The menu bar lists the Gemini rows only once a Gemini key is
+saved, since it has nowhere to type one. The phone still shows them as two pickers.
+
 The Gemini API key is not a setting: it lives in `secrets.json` as `geminiApiKey` (0600, beside
 the Slack and Beeper tokens), saved from Settings or with
 `bazel run //apps/desktop/vitruvian-speaker:sync-secrets -- --gemini [--extension]`.

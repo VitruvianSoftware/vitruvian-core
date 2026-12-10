@@ -955,6 +955,35 @@ final class ChatSlackTests: XCTestCase {
                         .first { $0.id == Pages.Block.announcementStyle })
     }
 
+    /// The island lists the same rows as Settings and, for a Gemini row with
+    /// no key saved, asks for the key under the picker, as it does for the
+    /// Gemini voice.
+    func testTheIslandPicksAGeminiStyleAndAsksForTheKeyWithoutOne() throws {
+        let tool = tool()
+        var tree = tool.islandPage()
+        guard case .list(let styles)? = content(tree, Pages.Block.announcementStyle) else { return XCTFail("no style picker") }
+        XCTAssertEqual(styles.rows.map(\.id), StyleChoice.all.map(\.value))
+        XCTAssertNil(content(tree, Pages.Block.geminiApiKey))
+
+        tree = islandPage(tool.islandEvent(PanelEvent(block: Pages.Block.announcementStyle, kind: .change,
+                                                      value: .string("plain.gemini"))))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .plain)
+        XCTAssertEqual(saved.effectiveStyleModel, .gemini)
+        let at = try XCTUnwrap(ids(tree).firstIndex(of: Pages.Block.announcementStyle))
+        XCTAssertEqual(Array(ids(tree)[(at + 1)...(at + 2)]), [Pages.Block.geminiApiKey, Pages.Block.saveGeminiApiKey])
+        XCTAssertEqual(field(tree, Pages.Block.geminiApiKey)?.kind, .secret)
+
+        XCTAssertEqual(tool.islandEvent(PanelEvent(block: Pages.Block.geminiApiKey, kind: .change, value: .string("AIza-style"))), .keep)
+        tree = islandPage(tool.islandEvent(PanelEvent(block: Pages.Block.saveGeminiApiKey, kind: .tap)))
+        XCTAssertEqual(chat.geminiSaved, ["AIza-style"])
+        XCTAssertNil(content(tree, Pages.Block.geminiApiKey), "saved: the field goes")
+
+        tree = islandPage(tool.islandEvent(PanelEvent(block: Pages.Block.announcementStyle, kind: .change,
+                                                      value: .string("plain.apple"))))
+        XCTAssertEqual(saved.effectiveStyleModel, .apple)
+        XCTAssertNil(content(tree, Pages.Block.geminiApiKey))
+    }
+
     func testTheIslandAsksForTheGeminiKeyOnlyWhileGeminiSpeaksWithoutOne() throws {
         var config = saved
         config.effectiveSpeakLocal = true
@@ -987,22 +1016,32 @@ final class ChatSlackTests: XCTestCase {
         XCTAssertEqual(store.saves, 0, "the key never goes in the settings file")
     }
 
-    func testGeneralOffersTheModelOnlyWhileAStyleRewords() throws {
+    /// One Style picker: As written, then each rewording style once per
+    /// model. There is no separate model picker; the Gemini key goes with a
+    /// Gemini row, as it went with "Style with: Gemini".
+    func testGeneralOffersOneStylePickerAndTheKeyForGeminiRows() throws {
         let tool = settings(on: .general)
         var tree = tool.settingsPage()
         let at = try XCTUnwrap(ids(tree).firstIndex(of: Pages.Block.speechLength))
         XCTAssertEqual(ids(tree)[at + 1], Pages.Block.announcementStyle)
-        XCTAssertNil(content(tree, Pages.Block.styleModel), "As written uses no model")
+        XCTAssertFalse(ids(tree).contains("styleModel"), "no separate model picker")
+        guard case .list(let styles)? = content(tree, Pages.Block.announcementStyle) else { return XCTFail("no style picker") }
+        XCTAssertEqual(styles.rows.map { $0.title.text(for: "en") }, [
+            "As written",
+            "Written for listening — on this Mac", "Plain summary — on this Mac", "Status update — on this Mac",
+            "Conversational — on this Mac", "Custom — on this Mac…",
+            "Written for listening — Gemini", "Plain summary — Gemini", "Status update — Gemini",
+            "Conversational — Gemini", "Custom — Gemini…",
+        ])
+        XCTAssertEqual(styles.rows.first { $0.trailing == "✓" }?.title.text(for: "en"), "As written")
+        XCTAssertNil(content(tree, Pages.Block.geminiApiKey), "As written uses no model")
 
-        tree = event(tool, Pages.Block.announcementStyle, .change, .string("briefing"))
-        XCTAssertEqual(saved.effectiveAnnouncementStyle, .briefing)
-        XCTAssertEqual(ids(tree)[at + 2], Pages.Block.styleModel)
-        guard case .list(let models)? = content(tree, Pages.Block.styleModel) else { return XCTFail("no model picker") }
-        XCTAssertEqual(models.rows.map { $0.title.text(for: "en") }, ["Apple (on this Mac)", "Gemini"])
-        XCTAssertNil(content(tree, Pages.Block.geminiApiKey), "Apple needs no key")
-
-        tree = event(tool, Pages.Block.styleModel, .change, .string("gemini"))
+        tree = event(tool, Pages.Block.announcementStyle, .change, .string("listening.gemini"))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .listening)
         XCTAssertEqual(saved.effectiveStyleModel, .gemini)
+        XCTAssertFalse(ids(tree).contains("styleModel"))
+        guard case .list(let picked)? = content(tree, Pages.Block.announcementStyle) else { return XCTFail("no style picker") }
+        XCTAssertEqual(picked.rows.first { $0.trailing == "✓" }?.title.text(for: "en"), "Written for listening — Gemini")
         XCTAssertNotNil(content(tree, Pages.Block.geminiApiKey), "Gemini needs the key: here, as This Mac does not speak")
         tree = event(tool, Pages.Block.geminiApiKey, .submit, .string("  gem-key  "))
         XCTAssertEqual(chat.geminiSaved, ["gem-key"])
@@ -1010,6 +1049,48 @@ final class ChatSlackTests: XCTestCase {
         tree = event(tool, Pages.Block.clearGeminiApiKey, .tap)
         XCTAssertEqual(chat.geminiCleared, 1)
         XCTAssertEqual(tool.setupNotice, "Gemini API key cleared")
+
+        tree = event(tool, Pages.Block.announcementStyle, .change, .string("briefing.apple"))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .briefing)
+        XCTAssertEqual(saved.effectiveStyleModel, .apple)
+        XCTAssertNil(content(tree, Pages.Block.geminiApiKey), "Apple needs no key")
+
+        // As written keeps the model; a row this version does not know changes nothing.
+        event(tool, Pages.Block.announcementStyle, .change, .string("verbatim"))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .verbatim)
+        XCTAssertEqual(saved.styleModel, .apple)
+        XCTAssertEqual(tool.settingsEvent(PanelEvent(block: Pages.Block.announcementStyle, kind: .change,
+                                                     value: .string("listening.claude"))), .keep)
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .verbatim)
+
+        // The rows' caption is the app's: one text for both.
+        tree = event(tool, Pages.Block.announcementStyle, .tap, .string("custom.gemini"))
+        XCTAssertEqual(Pages.styleModelHelp, SettingsCatalog.styleModelHelp)
+        XCTAssertTrue(texts(tree).contains(SettingsCatalog.styleModelHelp))
+    }
+
+    /// Every row's value is its own row id, so a tap on a list row (an app
+    /// that draws no pop-up menu) and a pick from the menu both read back.
+    func testEveryStyleRowIsItsOwnRowIdAndATapPicksIt() throws {
+        for choice in StyleChoice.all {
+            XCTAssertEqual(Pages.Block.rowId(choice.value), choice.value, choice.value)
+        }
+        let tool = settings(on: .general)
+        _ = tool.settingsPage()
+        let tree = event(tool, Pages.Block.announcementStyle, .tap, .string("casual.gemini"))
+        XCTAssertEqual(saved.effectiveAnnouncementStyle, .casual)
+        XCTAssertEqual(saved.effectiveStyleModel, .gemini)
+        guard case .list(let styles)? = content(tree, Pages.Block.announcementStyle) else { return XCTFail("no style picker") }
+        XCTAssertEqual(styles.rows.first { $0.trailing == "✓" }?.id, "casual.gemini")
+
+        // Drawn as a pop-up menu, the value is the row's id too.
+        var status = Pages.Status()
+        status.config = saved
+        status.offersChoice = true
+        guard case .choice(let menu)? = Pages.settings(status).blocks.first(where: { $0.id == Pages.Block.announcementStyle })?.content
+        else { return XCTFail("no style menu") }
+        XCTAssertEqual(menu.value, "casual.gemini")
+        XCTAssertEqual(menu.options.map(\.value), StyleChoice.all.map(\.value))
     }
 
     /// The AI voice, as the app's Settings shows it: the engine, the voice

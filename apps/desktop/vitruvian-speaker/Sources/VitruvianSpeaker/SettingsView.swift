@@ -617,17 +617,12 @@ public struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    /// How a coding agent's reply is worded, and by which model: the same
-    /// controls as the extension's Settings › General.
+    /// How a coding agent's reply is worded, and by which model, in one
+    /// picker (As written, then each rewording style once per model): the
+    /// same rows as the extension's Settings › General.
     @ViewBuilder
     private var styleControls: some View {
-        Picker(SettingsCatalog.Key.announcementStyle.label(), selection: Binding(
-            get: { configManager.config.effectiveAnnouncementStyle.rawValue },
-            set: { configManager.applySetting(.announcementStyle, .string($0)) }
-        )) {
-            ForEach(SettingsCatalog.announcementStyleChoices, id: \.value) { Text($0.label).tag($0.value) }
-        }
-        .accessibilityHint("How a coding agent's reply is worded before it is spoken")
+        stylePicker
 
         if SettingsCatalog.Key.customStylePrompt.shown(config: configManager.config) {
             TextField(SettingsCatalog.Key.customStylePrompt.label(), text: Binding(
@@ -637,29 +632,27 @@ public struct SettingsView: View {
             .accessibilityHint("The instruction the model follows")
         }
 
-        if SettingsCatalog.Key.styleModel.shown(config: configManager.config) {
-            Picker(SettingsCatalog.Key.styleModel.label(), selection: Binding(
-                get: { configManager.config.effectiveStyleModel.rawValue },
-                set: { configManager.applySetting(.styleModel, .string($0)) }
-            )) {
-                ForEach(SettingsCatalog.styleModelChoices, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .accessibilityHint("Which model rewords the reply")
-            // The key, here unless Speakers › This Mac shows it.
-            if configManager.config.showsStyleGeminiKey {
-                geminiKeyControls
-            }
-            Text("Apple's model runs on this Mac (macOS 26 and Apple Intelligence). Gemini sends the reply to Google with your Gemini API key. If one fails, the next is used: Gemini, then Apple, then the reply as written. Chat messages and what you type are always read as written.")
+        // A Gemini row's key, here unless Speakers › This Mac shows it.
+        if configManager.config.showsStyleGeminiKey {
+            geminiKeyControls
+        }
+        if configManager.config.effectiveAnnouncementStyle != .verbatim {
+            Text(SettingsCatalog.styleModelHelp + " Chat messages and what you type are always read as written.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
     }
 
+    /// The Style picker as Settings places it: every row, key or not, since
+    /// the key field is right under it.
+    var stylePicker: StyleChoicePicker {
+        StyleChoicePicker(configManager: configManager, groups: StyleChoice.groups)
+    }
+
     /// The Gemini API key, as a token is shown: the field, Save Key, Clear.
     @ViewBuilder
     private var geminiKeyControls: some View {
-        let hasSavedKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasSavedKey = configManager.hasGeminiKey
         if hasSavedKey && !viewModel.showReplaceGeminiKey {
             HStack {
                 Label("Gemini API key saved", systemImage: "checkmark.circle.fill")
@@ -704,16 +697,15 @@ public struct SettingsView: View {
     private func saveGeminiKey() {
         do {
             let key = viewModel.geminiApiKey.trimmingCharacters(in: .whitespacesAndNewlines)
-            try configManager.secrets.update { $0.geminiApiKey = key.isEmpty ? nil : key }
+            try configManager.saveGeminiKey(key)
             status(key.isEmpty ? "Gemini API key cleared." : "Gemini API key saved.")
         } catch { status(error.localizedDescription, isError: true) }
     }
 
     /// Where announcements play: the Google Home speaker, this Mac, this phone, or any combination.
     private var outputsSection: some View {
-        let hasGeminiKey = !(configManager.secrets.load().geminiApiKey ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let catalog = SettingsCatalog(config: configManager.config, systemVoices: viewModel.macVoices, hasGeminiKey: hasGeminiKey)
+        let catalog = SettingsCatalog(config: configManager.config, systemVoices: viewModel.macVoices,
+                                      hasGeminiKey: configManager.hasGeminiKey)
         return Section {
             Toggle(SettingsCatalog.Key.speakHome.label(), isOn: Binding(
                 get: { configManager.config.effectiveSpeakHome },

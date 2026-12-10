@@ -994,7 +994,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                  Pages.Block.courierEnabled?, Pages.Block.courierAnnounce?, Pages.Block.courierAddress?, Pages.Block.courierNetworks?,
                  Pages.Block.muteOwnMessages?, Pages.Block.pollInterval?,
                  Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?,
-                 Pages.Block.announceSource?, Pages.Block.announcementStyle?, Pages.Block.styleModel?,
+                 Pages.Block.announceSource?, Pages.Block.announcementStyle?,
                  Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?,
                  Pages.Block.aiVoice?, Pages.Block.keepSpokenClips?:
                 guard try saveSetting(event, picked: picked) else { return .keep }
@@ -1158,6 +1158,16 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         }
     }
 
+    /// Applies one row of the Style list to `config` (both settings); false
+    /// for a row this version does not know, which changes nothing.
+    private func applyStyleChoice(_ value: String) throws -> Bool {
+        do {
+            return try SettingsActions.applyStyleChoice(value, to: &config)
+        } catch is SettingsActions.Refusal {
+            return false
+        }
+    }
+
     private func change(_ event: PanelEvent, picked: String?) throws -> Bool {
         switch event.block {
         case Pages.Block.broadcasting?:
@@ -1170,8 +1180,11 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             guard let picked, AnnounceSourceLabel(rawValue: picked) != nil else { return false }
             _ = try applySetting(.announceSource, picked)
         case Pages.Block.announcementStyle?:
+            // One row of the Style list: the style and its model together,
+            // read back from its row id. A bare style, which no row sends,
+            // keeps its model.
             guard let picked else { return false }
-            return try applySetting(.announcementStyle, picked)
+            return try applyStyleChoice(Pages.Block.rowValue(picked, among: StyleChoice.all.map(\.value)) ?? picked)
         case Pages.Block.customStylePrompt?:
             guard let text = event.text else { return false }
             guard text != (config.customStylePrompt ?? "") else { return false }
@@ -1179,9 +1192,6 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 config.customStylePrompt = text
             }
-        case Pages.Block.styleModel?:
-            guard let picked else { return false }
-            return try applySetting(.styleModel, picked)
         case Pages.Block.localEngine?:
             guard let picked else { return false }
             return try applySetting(.localEngine, picked)
@@ -2065,15 +2075,16 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
         let islandOpen = openPanels.contains(Self.islandPanel)
         let usesGemini = config.effectiveLocalEngine == .gemini
             || config.effectivePhoneVoiceEngine == .gemini
-            || config.effectiveStyleModel == .gemini
+            || config.effectiveStyleModel.needsGeminiKey
         if islandOpen || openPanels.contains(Self.settingsPanel) {
             drawnConfig = config
             drawnConfigProblem = configProblem
             drawnQueuedCount = queuedCount
             drawnPhoneOutage = phoneOutage
             drawnSnoozed = config.isSnoozed(at: status.effectiveNow)
-            // Whether a Gemini key is saved, whenever Gemini is chosen:
-            // the chat status below reads it only while a chat source is on.
+            // Whether a Gemini key is saved, whenever Gemini is chosen (a
+            // Gemini Style row among them): the chat status below reads it
+            // only while a chat source is on.
             if usesGemini { status.chat.hasGeminiKey = parts.chat.hasGeminiKey }
             status.account = Pages.Account(isSignedIn: account.isSignedIn, email: account.email,
                                            hasOAuthClient: account.hasOAuthClient, hasAntigravityTokens: account.hasAntigravityTokens)

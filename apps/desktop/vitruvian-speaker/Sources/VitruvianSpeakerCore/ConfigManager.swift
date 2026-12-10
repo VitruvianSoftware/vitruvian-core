@@ -43,6 +43,10 @@ public class ConfigManager: ObservableObject {
     /// as soon as the file reads again.
     @Published public private(set) var configProblem: String?
 
+    /// Whether a Gemini API key is saved (a blank one counts as none), as
+    /// `checkConnection` last read it.
+    @Published public private(set) var hasGeminiKey = false
+
     /// Told when an edit from outside (the phone, the CLI) changes the
     /// chat monitor's settings, so the running poller follows. Weak: the
     /// service holds this manager, not the other way round.
@@ -337,6 +341,30 @@ public class ConfigManager: ObservableObject {
         return config != before
     }
 
+    /// Saves the Gemini API key (blank clears it) and updates
+    /// `hasGeminiKey` at once.
+    public func saveGeminiKey(_ key: String) throws {
+        let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        try secrets.update { $0.geminiApiKey = trimmed.isEmpty ? nil : trimmed }
+        checkConnection()
+    }
+
+    /// Applies one row of the Style picker (`StyleChoice.value`) through
+    /// `SettingsActions.applyStyleChoice` and saves both settings at once;
+    /// `true` when anything changed and was written to disk.
+    @discardableResult
+    public func applyStyleChoice(_ value: String) -> Bool {
+        let before = config
+        var draft = config
+        guard (try? SettingsActions.applyStyleChoice(value, to: &draft)) == true else { return false }
+        config = draft
+        guard saveConfig() else {
+            config = before
+            return false
+        }
+        return true
+    }
+
     /// Switches one chat source here, saves, and brings `chatMonitor`
     /// along as an edit on disk would: on from all off starts it, the last
     /// one off stops it, any other change restarts it. A change this
@@ -478,11 +506,18 @@ public class ConfigManager: ObservableObject {
         if items != recentBroadcasts { recentBroadcasts = items }
     }
 
-    /// Re-reads the secret store; the Google login is "connected" when a
-    /// refresh token is present.
+    /// Re-reads the secret store once and updates two things: the Google
+    /// login, "connected" when a refresh token is present, and
+    /// `hasGeminiKey`, true when a non-blank Gemini key is saved. The menu
+    /// and Settings call it as they open, so a key saved elsewhere (the CLI,
+    /// sync-secrets) shows then; views read the result, never the file, as
+    /// they draw.
     public func checkConnection() {
-        let google = secrets.load().google
+        let saved = secrets.load()
+        let google = saved.google
         isConnectedToGoogle = !(google?.refreshToken.isEmpty ?? true)
         googleEmail = google?.email
+        let hasKey = !(saved.geminiApiKey ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasGeminiKey != hasKey { hasGeminiKey = hasKey }
     }
 }
