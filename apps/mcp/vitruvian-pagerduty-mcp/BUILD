@@ -87,7 +87,9 @@ rust_binary(
 rust_test(
     name = "vitruvian_pagerduty_mcp_test",
     size = "small",
+    # Read with include_str! by the release-metadata tests in lib.rs.
     compile_data = [
+        ".claude-plugin/marketplace.json",
         "Cargo.toml",
         ":plugin",
     ],
