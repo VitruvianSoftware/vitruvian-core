@@ -31,7 +31,6 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Response, SidecarApp } from "sidecar_sdk";
@@ -46,34 +45,25 @@ import {
   summariseHookifyState,
 } from "./lib/core.mjs";
 import { parseOpenUILang, toOpenUILang } from "./lib/openui.mjs";
+import {
+  appDataDir,
+  jsonError,
+  localReader,
+  readPluginVersion,
+  servePanelAssets,
+} from "./lib/sidecar-runtime.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const APP_DIR =
-  process.env.ANTIGRAVITY_APP_DATA_DIR ||
-  join(homedir(), ".gemini", "antigravity");
+const APP_DIR = appDataDir();
 const RULES_FILE = join(APP_DIR, "hookify-rules.json");
 const EVENTS_FILE = join(APP_DIR, "hookify-events.json");
 
 const app = new SidecarApp();
-const readLocal = (name) => readFileSync(join(HERE, name), "utf8");
+const readLocal = localReader(HERE);
 
-function readVersion() {
-  try {
-    return String(
-      JSON.parse(readFileSync(join(HERE, "..", "..", "plugin.json"), "utf8"))
-        .version ?? "",
-    );
-  } catch {
-    return "";
-  }
-}
-const VERSION = readVersion();
+const VERSION = readPluginVersion(HERE);
 
-const fail = (message, status = 400) =>
-  new Response(JSON.stringify({ error: message }), {
-    contentType: "application/json",
-    status,
-  });
+const fail = jsonError(Response);
 
 function loadGlobalRules() {
   if (!existsSync(RULES_FILE)) return [];
@@ -152,29 +142,7 @@ function buildState() {
   };
 }
 
-app.page("/", () => readLocal("index.html"));
-app.page("/app.js", () => readLocal("app.js"));
-app.api(
-  "/styles.css",
-  () => new Response(readLocal("styles.css"), { contentType: "text/css" }),
-  "GET",
-);
-app.api(
-  "/openui.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
-app.api(
-  "/openui-runtime.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui-runtime.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
+servePanelAssets(app, Response, readLocal);
 
 app.api(
   "/api/state",

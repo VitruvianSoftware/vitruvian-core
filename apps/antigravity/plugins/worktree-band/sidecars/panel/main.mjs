@@ -51,39 +51,28 @@ import {
   totalCacheKb,
 } from "./lib/core.mjs";
 import { parseOpenUILang, toOpenUILang } from "./lib/openui.mjs";
+import {
+  appDataDir,
+  executableDataDir,
+  jsonError,
+  localReader,
+  readPluginVersion,
+  servePanelAssets,
+} from "./lib/sidecar-runtime.mjs";
 
 const execFileAsync = promisify(execFile);
 const HERE = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR =
-  process.env.ANTIGRAVITY_EXECUTABLE_DATA_DIR || join(HERE, ".data");
-const INBOX_DIR = join(
-  process.env.ANTIGRAVITY_APP_DATA_DIR ||
-    join(homedir(), ".gemini", "antigravity"),
-  "worktree-band-inbox",
-);
+const DATA_DIR = executableDataDir(HERE);
+const INBOX_DIR = join(appDataDir(), "worktree-band-inbox");
 const STATE_FILE = join(DATA_DIR, "worktrees.json");
 
 const app = new SidecarApp();
 
-const readLocal = (name) => readFileSync(join(HERE, name), "utf8");
+const readLocal = localReader(HERE);
 
-function readVersion() {
-  try {
-    return String(
-      JSON.parse(readFileSync(join(HERE, "..", "..", "plugin.json"), "utf8"))
-        .version ?? "",
-    );
-  } catch {
-    return "";
-  }
-}
-const VERSION = readVersion();
+const VERSION = readPluginVersion(HERE);
 
-const fail = (message, status = 400) =>
-  new Response(JSON.stringify({ error: message }), {
-    contentType: "application/json",
-    status,
-  });
+const fail = jsonError(Response);
 
 function loadStore() {
   if (existsSync(STATE_FILE)) {
@@ -364,29 +353,7 @@ function buildState() {
   };
 }
 
-app.page("/", () => readLocal("index.html"));
-app.page("/app.js", () => readLocal("app.js"));
-app.api(
-  "/styles.css",
-  () => new Response(readLocal("styles.css"), { contentType: "text/css" }),
-  "GET",
-);
-app.api(
-  "/openui.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
-app.api(
-  "/openui-runtime.mjs",
-  () =>
-    new Response(readLocal(join("lib", "openui-runtime.mjs")), {
-      contentType: "text/javascript",
-    }),
-  "GET",
-);
+servePanelAssets(app, Response, readLocal);
 
 app.api(
   "/api/state",

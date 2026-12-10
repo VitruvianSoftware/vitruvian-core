@@ -91,6 +91,7 @@ js_library(
         "sidecars/panel/lib/core.mjs",
         "sidecars/panel/lib/openui.mjs",
         "sidecars/panel/lib/openui-runtime.mjs",
+        "sidecars/panel/lib/sidecar-runtime.mjs",
     ],
 )
 
@@ -219,6 +220,7 @@ filegroup(
             "hooks/*.sh",
             "hooks/src/json.rs",
             "sidecars/panel/lib/openui-runtime.mjs",
+            "sidecars/panel/lib/sidecar-runtime.mjs",
         ],
         allow_empty = True,
     ),

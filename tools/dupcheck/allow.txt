@@ -33,6 +33,9 @@ apps/antigravity/plugins/*/hooks/src/json.rs
 # packages/openui/js/openui-runtime.mjs by //apps/antigravity:hooks-gen
 # because each plugin installs standalone and serves the sidecar with Node.js.
 apps/antigravity/plugins/*/sidecars/panel/lib/openui-runtime.mjs
+# Their shared sidecar server runtime, generated the same way from
+# apps/antigravity/sidecar_runtime.mjs.
+apps/antigravity/plugins/*/sidecars/panel/lib/sidecar-runtime.mjs
 # sync-site-tools keeps its private JSON on purpose. It needs Python's exact
 # comparison, printing and lone-surrogate behaviour, which pycompat does not
 # provide. Moving it (#5396, closed) added 73 lines of code instead of removing any.

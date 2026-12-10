@@ -88,6 +88,17 @@ import {
   formatSseEvent,
   hasMeaningfulStateChange,
 } from "./lib/ag-ui.mjs";
+import {
+  SSE_KEEPALIVE,
+  localReader,
+  openSseHead,
+  readBoundedJsonBody,
+  readPluginVersion,
+  sendJson,
+  sendJsonError,
+  sendText,
+  servePanelAssets,
+} from "./lib/sidecar-runtime.mjs";
 import { TIER_DEFAULTS } from "./lib/tier-defaults.mjs";
 
 export { DEFAULT_QUIET_MS, DEFAULT_STALL_MS, DEFAULT_WAITING_STALL_MS, stalls };
@@ -108,17 +119,7 @@ export const PHASES = Object.freeze([
   "close",
 ]);
 
-function readVersion() {
-  try {
-    return String(
-      JSON.parse(readFileSync(join(HERE, "..", "..", "plugin.json"), "utf8"))
-        .version ?? "0.2.0",
-    );
-  } catch {
-    return "0.2.0";
-  }
-}
-const VERSION = readVersion();
+const VERSION = readPluginVersion(HERE, "0.2.0");
 
 export function resolveFlowsDir(overrideDir) {
   if (overrideDir) return overrideDir;
@@ -1824,7 +1825,7 @@ export class Watchdog {
   }
 }
 
-const readLocal = (name) => readFileSync(join(HERE, name), "utf8");
+const readLocal = localReader(HERE);
 const STANDALONE_PRELOAD_JS = `window.sidecar = window.sidecar || {
   standalone: true,
   conversationId: new URLSearchParams(window.location.search).get("conversationId") || "",
@@ -1835,94 +1836,6 @@ const STANDALONE_PRELOAD_JS = `window.sidecar = window.sidecar || {
 const MAX_AGUI_BODY_BYTES = 64 * 1024;
 const VALID_STEER_KINDS = new Set(["note", "question", "result", "defect"]);
 const VALID_STEER_HANDLE_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
-function sendJson(res, statusCode, payload, extraHeaders = {}) {
-  if (res.writableEnded || res.destroyed) return;
-  res.writeHead(statusCode, {
-    "Content-Type": "application/json; charset=utf-8",
-    ...extraHeaders,
-  });
-  res.end(JSON.stringify(payload));
-}
-
-function readBoundedJsonBody(
-  req,
-  { maxBytes = MAX_AGUI_BODY_BYTES, allowEmpty = false } = {},
-) {
-  return new Promise((resolvePromise, rejectPromise) => {
-    const chunks = [];
-    let totalBytes = 0;
-    let settled = false;
-    let tooLarge = false;
-
-    const fail = (statusCode, message) => {
-      if (settled) return;
-      settled = true;
-      const err = new Error(message);
-      err.statusCode = statusCode;
-      rejectPromise(err);
-    };
-
-    req.on("data", (chunk) => {
-      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      totalBytes += buf.length;
-      if (tooLarge) {
-        if (totalBytes > maxBytes * 8) {
-          req.destroy();
-        }
-        return;
-      }
-      if (totalBytes > maxBytes) {
-        tooLarge = true;
-        chunks.length = 0;
-        req.resume();
-        fail(413, "Request body exceeds 64 KiB limit");
-        return;
-      }
-      if (!settled) {
-        chunks.push(buf);
-      }
-    });
-
-    req.on("end", () => {
-      if (settled) return;
-      settled = true;
-      const raw = Buffer.concat(chunks, totalBytes).toString("utf8").trim();
-      if (!raw) {
-        if (allowEmpty) {
-          resolvePromise({});
-          return;
-        }
-        const err = new Error("Request body must be a JSON object");
-        err.statusCode = 400;
-        rejectPromise(err);
-        return;
-      }
-      let parsed;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {
-        const err = new Error("Invalid JSON body");
-        err.statusCode = 400;
-        rejectPromise(err);
-        return;
-      }
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        const err = new Error("Request body must be a JSON object");
-        err.statusCode = 400;
-        rejectPromise(err);
-        return;
-      }
-      resolvePromise(parsed);
-    });
-
-    req.on("error", (err) => {
-      if (settled) return;
-      settled = true;
-      rejectPromise(err);
-    });
-  });
-}
 
 function normalizeSteerRecipients(rawTo) {
   if (rawTo === undefined || rawTo === null) return { ok: true, to: [] };
@@ -1989,11 +1902,7 @@ export function createStandaloneServer(options = {}) {
       params.runId || `agui-${threadId}-${prevState.now || Date.now()}`,
     );
 
-    res.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      Connection: "keep-alive",
-    });
+    openSseHead(res);
 
     const initialEvents = buildAgUiInitialEvents(prevState, {
       threadId,
@@ -2064,7 +1973,7 @@ export function createStandaloneServer(options = {}) {
         return;
       }
       try {
-        res.write(": keepalive\n\n");
+        res.write(SSE_KEEPALIVE);
       } catch {
         client.close();
       }
@@ -2082,27 +1991,19 @@ export function createStandaloneServer(options = {}) {
       req.method === "GET" &&
       (url.pathname === "/" || url.pathname === "/index.html")
     ) {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(readLocal("index.html"));
+      sendText(res, "text/html", readLocal("index.html"));
       return;
     }
     if (req.method === "GET" && url.pathname === "/app.js") {
-      res.writeHead(200, {
-        "Content-Type": "application/javascript; charset=utf-8",
-      });
-      res.end(readLocal("app.js"));
+      sendText(res, "application/javascript", readLocal("app.js"));
       return;
     }
     if (req.method === "GET" && url.pathname === "/styles.css") {
-      res.writeHead(200, { "Content-Type": "text/css; charset=utf-8" });
-      res.end(readLocal("styles.css"));
+      sendText(res, "text/css", readLocal("styles.css"));
       return;
     }
     if (req.method === "GET" && url.pathname === "/preload.js") {
-      res.writeHead(200, {
-        "Content-Type": "application/javascript; charset=utf-8",
-      });
-      res.end(STANDALONE_PRELOAD_JS);
+      sendText(res, "application/javascript", STANDALONE_PRELOAD_JS);
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/state") {
@@ -2168,15 +2069,7 @@ export function createStandaloneServer(options = {}) {
             once: url.searchParams.get("once") === "1",
           });
         })
-        .catch((err) => {
-          const status =
-            err && typeof err === "object" && typeof err.statusCode === "number"
-              ? err.statusCode
-              : 400;
-          sendJson(res, status, {
-            error: err instanceof Error ? err.message : "Invalid request",
-          });
-        });
+        .catch((err) => sendJsonError(res, err));
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/ag-ui/steer") {
@@ -2323,15 +2216,7 @@ export function createStandaloneServer(options = {}) {
           );
           sendJson(res, 200, { ok: true, post });
         })
-        .catch((err) => {
-          const status =
-            err && typeof err === "object" && typeof err.statusCode === "number"
-              ? err.statusCode
-              : 400;
-          sendJson(res, status, {
-            error: err instanceof Error ? err.message : "Invalid request",
-          });
-        });
+        .catch((err) => sendJsonError(res, err));
       return;
     }
     sendJson(res, 404, { error: "Not found" });
@@ -2362,14 +2247,7 @@ async function startServer() {
     try {
       const { Response, SidecarApp } = await import("sidecar_sdk");
       const app = new SidecarApp();
-      app.page("/", () => readLocal("index.html"));
-      app.page("/app.js", () => readLocal("app.js"));
-      app.api(
-        "/styles.css",
-        () =>
-          new Response(readLocal("styles.css"), { contentType: "text/css" }),
-        "GET",
-      );
+      servePanelAssets(app, Response, readLocal, { openui: false });
       app.api(
         "/api/state",
         (data) =>

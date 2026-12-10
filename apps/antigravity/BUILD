@@ -4,6 +4,7 @@
 
 """Checks across the Antigravity plugins under plugins/."""
 
+load("@aspect_rules_js//js:defs.bzl", "js_library", "js_test")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
@@ -33,6 +34,7 @@ UNLISTED_HOOK_FILES = glob(
         "plugins/*/hooks/rust-hook_test.sh",
         "plugins/*/hooks/src/json.rs",
         "plugins/*/sidecars/panel/lib/openui-runtime.mjs",
+        "plugins/*/sidecars/panel/lib/sidecar-runtime.mjs",
     ],
     allow_empty = True,
 )
@@ -57,6 +59,12 @@ CONFORMANCE = ["//apps/antigravity/plugins/%s:conformance_files" % p for p in PL
 CONFORMANCE_ENV = {
     "CONFORMANCE_FILES": " ".join(["$(rootpaths %s)" % c for c in CONFORMANCE]),
 }
+
+# The no-hook plugins' generated files (their sidecar runtime), which only
+# hooks_drift_test reads.
+NO_HOOK_CONFORMANCE = ["//apps/antigravity/plugins/%s:conformance_files" % p for p in NO_HOOK_PLUGINS]
+
+DRIFT_CONFORMANCE = CONFORMANCE + NO_HOOK_CONFORMANCE
 
 # Every hooks.json has the shape Antigravity loads (a wrong entry gets the
 # whole file skipped), and no PreToolUse hook can fall back to `{}`, which
@@ -110,26 +118,43 @@ rust_test(
         "hook_json_helper.rs",
         "hook_rust_hook.sh",
         "hook_rust_hook_test.sh",
+        "sidecar_runtime.mjs",
         "//packages/openui:js/openui-runtime.mjs",
-    ] + CONFORMANCE + UNLISTED_HOOK_FILES,
+    ] + DRIFT_CONFORMANCE + UNLISTED_HOOK_FILES,
     edition = "2021",
     env = dict(
-        CONFORMANCE_ENV,
+        CONFORMANCE_FILES = " ".join(["$(rootpaths %s)" % c for c in DRIFT_CONFORMANCE]),
         NO_HOOK_PLUGINS = " ".join(NO_HOOK_PLUGINS),
         PLUGIN_SUBPACKAGES = " ".join(PLUGIN_SUBPACKAGES),
         UNLISTED_HOOK_FILES = " ".join(["$(rootpaths %s)" % f for f in UNLISTED_HOOK_FILES]),
     ),
 )
 
+# Canonical sidecar server runtime that hooks-gen copies into every plugin's
+# sidecars/panel/lib/sidecar-runtime.mjs.
+js_library(
+    name = "sidecar_runtime",
+    srcs = ["sidecar_runtime.mjs"],
+)
+
+js_test(
+    name = "sidecar_runtime_test",
+    size = "small",
+    data = [":sidecar_runtime"],
+    entry_point = "sidecar_runtime.test.mjs",
+)
+
 # Preserved label that .github/workflows/presubmit.yaml runs (generated from the
 # pipeline_unit below) without editing .github/. Contains:
 # - :hook_json_helper_test (unit tests for the canonical hook JSON helper)
 # - :hooks_drift_test (generator, missing-file, drift, and unlisted-plugin checks)
+# - :sidecar_runtime_test (unit tests for the canonical sidecar server runtime)
 test_suite(
     name = "shared_files_test",
     tests = [
         ":hook_json_helper_test",
         ":hooks_drift_test",
+        ":sidecar_runtime_test",
     ],
 )
 
