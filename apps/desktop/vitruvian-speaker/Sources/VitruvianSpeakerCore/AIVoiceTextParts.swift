@@ -56,10 +56,37 @@ public enum AIVoiceTextParts {
         "cf", "fig", "vol", "dept", "inc", "ltd", "e.g", "i.e", "a.k.a",
     ]
 
+    /// When the listen-back check runs (`AIVoiceListenBack`), a part plays
+    /// only once all of it has been made and checked, so the first part is
+    /// waited for before anything is heard: it is kept to the opening
+    /// sentences up to this many characters (about 7 s of speech, made and
+    /// checked in about 2 s on the dev Mac). A longer first sentence is
+    /// still one part: a part that starts mid-sentence is read worst.
+    public static let firstCheckedCharacters = 120
+    /// The second part may be up to this long, so that while the short first
+    /// part plays, the second is made and checked in time, even made twice.
+    public static let secondCheckedCharacters = 200
+
     /// What to send for `text`: the parts `split` makes, or `text` itself,
     /// untouched, when it makes one part or none.
     public static func parts(of text: String) -> [String] {
         let parts = split(text)
+        return parts.count > 1 ? parts : [text]
+    }
+
+    /// The parts to send when each is checked before it plays: as `parts`,
+    /// but the first part only the opening sentences up to
+    /// `firstCheckedCharacters` and the second up to
+    /// `secondCheckedCharacters`, so the wait before the first audio is
+    /// short. A text of one sentence is sent whole, as before.
+    public static func checkedParts(of text: String) -> [String] {
+        let parts = split(text) { index in
+            switch index {
+            case 0: return firstCheckedCharacters
+            case 1: return secondCheckedCharacters
+            default: return maximumCharacters
+            }
+        }
         return parts.count > 1 ? parts : [text]
     }
 
@@ -69,14 +96,18 @@ public enum AIVoiceTextParts {
     /// sentence longer than that broken, at clause breaks (`breakLong`). A
     /// single word longer than the ceiling is kept whole. Empty or blank
     /// text has no parts.
-    public static func split(_ text: String) -> [String] {
+    ///
+    /// `limit` gives the most characters a part of several sentences may
+    /// have, by the part's index: `maximumCharacters` for every part unless
+    /// told otherwise (`checkedParts`).
+    public static func split(_ text: String, limit: (Int) -> Int = { _ in maximumCharacters }) -> [String] {
         let chars = Array(text)
         var spans: [Range<Int>] = []
         for sentence in sentences(chars) { spans += breakLong(sentence, chars) }
         var parts: [String] = []
         var current: Range<Int>?
         for span in spans {
-            if let run = current, span.upperBound - run.lowerBound <= maximumCharacters {
+            if let run = current, span.upperBound - run.lowerBound <= limit(parts.count) {
                 current = run.lowerBound..<span.upperBound
             } else {
                 if let run = current { parts.append(String(chars[run])) }

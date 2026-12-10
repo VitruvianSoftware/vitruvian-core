@@ -26,7 +26,9 @@ import Foundation
 // gets a numbered folder in `<data>/spoken-clips/` the moment it begins
 // (`clip.json`, status "playing"); when it ends the folder is replaced, in
 // one atomic swap, by the finished record and `received.wav`, the audio
-// exactly as the server sent it. An attempt that fell back to the Mac voice
+// as it played: the server's audio, and, when the listen-back check
+// (`AIVoiceListenBack`) had a part said in the Mac voice, that part in it;
+// what each part's check heard is in the record. An attempt that fell back to the Mac voice
 // keeps its record with no audio. Only the newest `keep` are kept; one
 // flagged with "That one sounded wrong" moves to `flagged/` (the newest
 // `keepFlagged` are kept). Order is a sequence number taken under the lock,
@@ -125,6 +127,84 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
     public var flaggedAt: Date?
     /// Flagged while still playing: applied when it is saved.
     public var flagPendingAt: Date?
+    /// What the listen-back check found, part by part; nil when it did not
+    /// run (not loaded, or a clip from before it).
+    public var listenBack: [ListenBackPart]?
+
+    /// One part's listen-back check: each attempt's score, and what played.
+    public struct ListenBackPart: Codable, Equatable, Sendable {
+        public enum Outcome: String, Codable, Sendable {
+            /// The first attempt passed and played.
+            case passed
+            /// The first failed; the second passed and played.
+            case retried
+            /// Both failed; the Mac voice said the part.
+            case macVoice = "mac_voice"
+            /// The check could not run; the part played as made.
+            case unchecked
+            /// The part was not made and checked by its deadline (the first
+            /// part's wait, or before the audio before it ran out): it
+            /// played unchecked, as it arrived or as made, so nothing waited.
+            case notInTime = "not_in_time"
+            /// Both failed and the Mac voice could not say it in time: the
+            /// attempt closer to the words played.
+            case closestAttempt = "closest_attempt"
+        }
+
+        public struct Attempt: Codable, Equatable, Sendable {
+            /// The audio's length, and whether more came past its allowance.
+            public var seconds: Double
+            public var ranOn: Bool
+            /// The score (`AIVoiceListenBack.Score`); nil when the check could not run.
+            public var errorRate: Double?
+            public var longestMiss: Int?
+            public var unexplainedSeconds: Double?
+            /// What the check heard, as compared.
+            public var heard: String?
+            /// Why it failed; nil when it passed.
+            public var failure: String?
+            /// How long the check took.
+            public var checkSeconds: Double?
+            /// Why the check could not run.
+            public var error: String?
+
+            public init(seconds: Double, ranOn: Bool, errorRate: Double?, longestMiss: Int?,
+                        unexplainedSeconds: Double?, heard: String?, failure: String?, checkSeconds: Double?,
+                        error: String?) {
+                self.seconds = seconds
+                self.ranOn = ranOn
+                self.errorRate = errorRate
+                self.longestMiss = longestMiss
+                self.unexplainedSeconds = unexplainedSeconds
+                self.heard = heard
+                self.failure = failure
+                self.checkSeconds = checkSeconds
+                self.error = error
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case seconds, heard, failure, error
+                case ranOn = "ran_on"
+                case errorRate = "error_rate"
+                case longestMiss = "longest_miss"
+                case unexplainedSeconds = "unexplained_seconds"
+                case checkSeconds = "check_seconds"
+            }
+        }
+
+        /// Counted from 1.
+        public var part: Int
+        public var text: String
+        public var attempts: [Attempt]
+        public var outcome: Outcome
+
+        public init(part: Int, text: String, attempts: [Attempt], outcome: Outcome) {
+            self.part = part
+            self.text = text
+            self.attempts = attempts
+            self.outcome = outcome
+        }
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, sequence, status, text, model, source, started, truncated, pauses, outcome, message, timeline
@@ -137,6 +217,7 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
         case doneAfterSeconds = "done_after_seconds"
         case flaggedAt = "flagged_at"
         case flagPendingAt = "flag_pending_at"
+        case listenBack = "listen_back"
     }
 }
 
@@ -635,7 +716,7 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
             id: "", sequence: 0, status: .playing, text: text, voiceID: voiceID, voiceName: nil, model: nil,
             source: source, started: clock.now(), firstAudioSeconds: nil, serverRate: nil, receivedSeconds: 0,
             keptSeconds: 0, truncated: false, doneAfterSeconds: nil, pauses: 0, outcome: nil, message: nil,
-            timeline: [], flaggedAt: nil, flagPendingAt: nil)
+            timeline: [], flaggedAt: nil, flagPendingAt: nil, listenBack: nil)
     }
 
     /// The folder's name once written; empty before.
@@ -684,6 +765,11 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
 
     /// The speech's time limit ended it.
     public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
+
+    /// One part's listen-back check, in the order the parts play.
+    public func listenedBack(_ part: SpokenClipRecord.ListenBackPart) {
+        lock.withLock { record.listenBack = (record.listenBack ?? []) + [part] }
+    }
 
     /// More audio came than the length limit; it was cut `seconds` in.
     public func ranOn(cutAt seconds: Double) { lock.withLock { ranOnAt = seconds } }

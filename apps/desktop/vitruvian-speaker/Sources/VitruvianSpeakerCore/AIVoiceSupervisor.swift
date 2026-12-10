@@ -237,6 +237,14 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     let links: AIVoiceSocketLinks
     let watchesSignals: Bool
     let log: @Sendable (String) -> Void
+    /// Whether to load the listen-back check (`AIVoiceListenBack`) beside
+    /// the voice model: on a Mac with the memory for it.
+    let listenBack: Bool
+    /// Runs the check's first download, in the runtime's Python.
+    let runner: AIVoiceProcessRunning
+    /// The environment the server and the download run in, and that says
+    /// where Hugging Face's cache is.
+    let environment: [String: String]
 
     /// The app that started it (`--owner`), as it was when this
     /// supervisor started: a later process given the same id is not it.
@@ -246,29 +254,38 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     private var stopReason: String?
     private var core: AIVoiceSupervisorCore
     private var warmTask: Task<Void, Never>?
+    /// Downloading (the first time) and loading the listen-back check; set
+    /// once per server, after the first voice model is ready.
+    private var checkerTask: Task<Void, Never>?
     /// Where `server.log` ended when this server started: a failure is
     /// explained only from what this server wrote.
     private var logStart: UInt64 = 0
 
-    /// `servers`, `installer`, `clock`, `links` and `watchesSignals` are
-    /// for tests: a stand-in server process, an install already done, a
-    /// loop that does not wait in real time, scratch link folders, and no
-    /// signal handlers taken from the test process.
+    /// `servers`, `installer`, `clock`, `links`, `watchesSignals`, `runner`
+    /// and `environment` are for tests: a stand-in server process, an
+    /// install already done, a loop that does not wait in real time, scratch
+    /// link folders, no signal handlers taken from the test process, a
+    /// stand-in for the check's download, and a scratch download cache.
     public init(options: Options, http: AIVoiceHTTP? = nil, doorFile: DoorFile = DoorFile(),
                 installer: AIVoiceInstaller? = nil, servers: AIVoiceServerLaunching = PythonServerLauncher(),
                 clock: AIVoiceClock = .system, links: AIVoiceSocketLinks = .standard, watchesSignals: Bool = true,
+                listenBack: Bool = AIVoiceListenBack.fits(), runner: AIVoiceProcessRunning = SystemProcessRunner(),
+                environment: [String: String] = ProcessInfo.processInfo.environment,
                 log: @escaping @Sendable (String) -> Void = { AIVoiceRuntime.logger.notice("\($0, privacy: .public)") }) {
         self.options = options
         self.layout = AIVoiceLayout(root: options.folder)
         self.installer = installer ?? AIVoiceInstaller(layout: layout)
         let http = http ?? UnixSocketHTTP(layout: layout)
-        self.runtime = AIVoiceRuntime(layout: layout, door: options.door, http: http, clock: clock)
+        self.runtime = AIVoiceRuntime(layout: layout, door: options.door, http: http, environment: environment, clock: clock)
         self.http = http
         self.doorFile = doorFile
         self.servers = servers
         self.clock = clock
         self.links = links
         self.watchesSignals = watchesSignals
+        self.listenBack = listenBack
+        self.runner = runner
+        self.environment = environment
         self.log = log
         self.core = AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(idle: options.idle), door: options.door, started: clock.now())
         self.owner = options.owner.flatMap { pid in
@@ -344,9 +361,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         } catch {
             return fail("could not prepare the speech server: \(error.localizedDescription)")
         }
-        var env = ProcessInfo.processInfo.environment
-        env["PYTHONUNBUFFERED"] = "1"
-        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+        let env = Self.serverEnvironment(environment)
         logStart = ((try? fm.attributesOfItem(atPath: layout.serverLog.path))?[.size] as? NSNumber)?.uint64Value ?? 0
         let python: AIVoiceServerProcess
         do {
@@ -371,6 +386,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             }
         }
         lock.withLock { warmTask }?.cancel()
+        lock.withLock { checkerTask }?.cancel()
         python.stop()
         try? fm.removeItem(at: layout.serverFile)
         guard case .stop(let reason, let failed) = outcome else { return 0 }
@@ -452,6 +468,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                 self.runtime.clearBackoff()
                 self.log(String(format: "AI voice: %@ ready after %.1f s.", model.id, clock.now().timeIntervalSince(began)))
                 self.write(.ready, nil)
+                self.startChecker()
             } catch {
                 guard let self, !Task.isCancelled else { return }
                 // The server's own reason, without "The AI voice server failed".
@@ -462,6 +479,77 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
             }
         }
         lock.withLock { warmTask = task }
+    }
+
+    /// Once per server, after the first voice model is ready: downloads the
+    /// listen-back check the first time (in a process of its own, so the
+    /// server goes on speaking meanwhile: loading a model that is not on the
+    /// disk would hold up every request until the download ended), then
+    /// loads it beside the voice model. Its failure is logged and changes
+    /// nothing else: announcements play unchecked, as before.
+    private func startChecker() {
+        guard listenBack else { return }
+        let starting: Bool = lock.withLock {
+            guard checkerTask == nil, stopReason == nil else { return false }
+            checkerTask = Task {}
+            return true
+        }
+        guard starting else { return }
+        let http = self.http
+        let layout = self.layout
+        let runner = self.runner
+        let clock = self.clock
+        let environment = Self.serverEnvironment(self.environment)
+        let downloaded = runtime.listenBackDownloaded()
+        let task = Task { [weak self] in
+            let began = clock.now()
+            do {
+                if !downloaded {
+                    self?.write(.ready, "downloading the listen-back check (\(AIVoiceListenBack.downloadNote))")
+                    self?.log("AI voice: downloading the listen-back check \(AIVoiceListenBack.modelID).")
+                    let status = try await runner.run(
+                        layout.python, Self.checkerDownloadArguments, environment: environment,
+                        workingDirectory: layout.root, log: layout.listenBackLog, timeout: Self.warmTimeout)
+                    guard status == 0 else {
+                        throw AIVoiceError.server("its download exited with \(status); see \(layout.listenBackLog.path)")
+                    }
+                }
+                try Task.checkCancellation()
+                var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: 5 * 60)
+                request.httpMethod = "POST"
+                let (data, code) = try await http.send(request)
+                guard code == 200 else {
+                    throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog))
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.log(String(format: "AI voice: the listen-back check is ready after %.1f s.", clock.now().timeIntervalSince(began)))
+                if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                let reason: String
+                if case AIVoiceError.server(let why) = error { reason = why } else { reason = error.localizedDescription }
+                self.log("AI voice: the listen-back check did not load (\(reason)); announcements play unchecked.")
+                if !downloaded, self.runtime.statusFile()?.phase == .ready { self.write(.ready, nil) }
+            }
+        }
+        lock.withLock { checkerTask = task }
+    }
+
+    /// The runtime's Python, asked to fetch the check at its pinned
+    /// revision exactly as the server would (`get_model_path`), into the
+    /// same Hugging Face cache.
+    static let checkerDownloadArguments = [
+        "-I", "-c",
+        "import sys; from mlx_audio.utils import get_model_path; get_model_path(sys.argv[1], revision=sys.argv[2])",
+        AIVoiceListenBack.modelID, AIVoiceListenBack.revision,
+    ]
+
+    /// The environment the server and the check's download run with.
+    static func serverEnvironment(_ base: [String: String]) -> [String: String] {
+        var env = base
+        env["PYTHONUNBUFFERED"] = "1"
+        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
+        return env
     }
 
     /// Why a load failed, in words a person can act on. The server's own
@@ -524,10 +612,12 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     }
 
     /// `/v1/models?model_name=<id>`: POST loads it, DELETE unloads it.
-    public static func modelURL(_ model: AIVoiceModel) -> URL {
+    public static func modelURL(_ model: AIVoiceModel) -> URL { modelURL(id: model.id) }
+
+    public static func modelURL(id: String) -> URL {
         var components = URLComponents(url: AIVoiceServerRecord.baseURL.appendingPathComponent("v1/models"),
                                        resolvingAgainstBaseURL: false)!
-        components.queryItems = [URLQueryItem(name: "model_name", value: model.id)]
+        components.queryItems = [URLQueryItem(name: "model_name", value: id)]
         return components.url!
     }
 

@@ -80,6 +80,8 @@ public struct AIVoiceLayout: Sendable, Equatable {
     /// The Python program that runs the server (`AIVoiceLauncher`).
     public var launcherFile: URL { root.appendingPathComponent("launcher.py") }
     public var installLog: URL { logFolder.appendingPathComponent("install.log") }
+    /// The listen-back check's first download (`AIVoiceListenBack`).
+    public var listenBackLog: URL { logFolder.appendingPathComponent("listen-back.log") }
     /// Where a downloaded uv goes when none is installed.
     public var uvFolder: URL { root.appendingPathComponent("uv", isDirectory: true) }
 }
@@ -113,7 +115,7 @@ public struct AIVoiceStatus: Codable, Equatable, Sendable {
         switch phase {
         case .notInstalled: return "Not installed"
         case .preparing: return detail.map { "Preparing… \($0)" } ?? "Preparing…"
-        case .ready: return "Ready"
+        case .ready: return detail.map { "Ready; \($0)" } ?? "Ready"
         case .failed: return "Error: \(detail ?? "unknown")"
         case .idle: return "Installed; starts when next needed"
         case .unsupported: return AIVoicePlatform.unsupportedNote
@@ -669,10 +671,20 @@ public struct AIVoiceRuntime: Sendable {
     /// Whether `model`, at its pinned revision, has finished downloading:
     /// starting from there takes seconds, not minutes.
     public func modelDownloaded(_ model: AIVoiceModel) -> Bool {
+        downloaded(folder: model.cacheFolderName, revision: model.revision)
+    }
+
+    /// Whether the listen-back check (`AIVoiceListenBack`), at its pinned
+    /// revision, has finished downloading.
+    public func listenBackDownloaded() -> Bool {
+        downloaded(folder: AIVoiceListenBack.cacheFolderName, revision: AIVoiceListenBack.revision)
+    }
+
+    private func downloaded(folder: String, revision: String) -> Bool {
         let snapshot = Self.hubCache(environment: environment, home: home)
-            .appendingPathComponent(model.cacheFolderName)
+            .appendingPathComponent(folder)
             .appendingPathComponent("snapshots")
-            .appendingPathComponent(model.revision)
+            .appendingPathComponent(revision)
         return FileManager.default.fileExists(atPath: snapshot.appendingPathComponent("model.safetensors").path)
     }
 

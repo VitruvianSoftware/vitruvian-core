@@ -26,6 +26,9 @@ import os
 // which streams 24 kHz PCM back while it is still generating, and each
 // piece plays as it arrives. A long announcement goes as several requests,
 // a few sentences each (`AIVoiceTextParts`), played back to back as one.
+// When the listen-back check is loaded on the server (`AIVoiceListenBack`),
+// each part plays only once it has been made whole and checked
+// (`AIVoiceCheckedParts`); otherwise it plays as it arrives, as before.
 // Any failure throws, and the announcer then speaks in the Mac voice, so
 // this Mac is never silent.
 
@@ -86,6 +89,13 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
     let log: @Sendable (String) -> Void
     /// Where each announcement's clip is kept; nil keeps none.
     let clips: SpokenClipStore?
+    /// Writes down what each part says before it plays; nil checks nothing.
+    let listener: AIVoiceListening?
+    /// Says a part that failed the check twice in the Mac voice.
+    let renderer: MacVoiceRendering
+    /// How long the first part may take to be made and checked before it
+    /// plays unchecked (`AIVoiceListenBack.firstPartWait`).
+    let firstPartWait: TimeInterval
 
     public init(
         runtime: AIVoiceRuntime, store: AIVoiceStore,
@@ -99,7 +109,10 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         clock: AIVoiceClock = .system,
         pacing: AIVoicePacing = .standard,
         log: @escaping @Sendable (String) -> Void = { AIVoiceSpeaker.logger.notice("\($0, privacy: .public)") },
-        clips: SpokenClipStore? = nil
+        clips: SpokenClipStore? = nil,
+        listener: AIVoiceListening? = nil,
+        renderer: MacVoiceRendering = SystemMacVoiceRenderer(),
+        firstPartWait: TimeInterval = AIVoiceListenBack.firstPartWait
     ) {
         self.runtime = runtime
         self.store = store
@@ -119,16 +132,22 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         self.pacing = pacing
         self.log = log
         self.clips = clips
+        self.listener = listener
+        self.renderer = renderer
+        self.firstPartWait = firstPartWait
     }
 
     /// The AI voice of `profile`'s data folder. Only with `keepsClips`
     /// does it keep spoken clips there (and then only when the announcer
     /// says so, `SpokenClipContext.keep`): a speaker made without asking
-    /// for it, as a test's is, never writes to a real data folder.
+    /// for it, as a test's is, never writes to a real data folder. It
+    /// checks each part when its server has the listen-back check loaded.
     public init(profile: VitruvianSpeakerProfile, keepsClips: Bool = false) {
-        self.init(runtime: AIVoiceRuntime(profile: profile), store: AIVoiceStore(profile: profile),
+        let runtime = AIVoiceRuntime(profile: profile)
+        self.init(runtime: runtime, store: AIVoiceStore(profile: profile),
                   colabSessionURL: profile.colabTTSSessionURL,
-                  clips: keepsClips ? SpokenClipStore(profile: profile) : nil)
+                  clips: keepsClips ? SpokenClipStore(profile: profile) : nil,
+                  listener: ServerListening(http: UnixSocketHTTP(layout: runtime.layout)))
     }
 
     /// Speaks `text`. Throws when the Mac voice should say it instead: not
@@ -201,11 +220,7 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         }
 
         guard runtime.supported else { throw AIVoiceError.unsupported }
-        // A long text goes as several requests, a few sentences each
-        // (`AIVoiceTextParts`); a short one as one, as it always has.
-        let texts = AIVoiceTextParts.parts(of: text)
-        let bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
-        guard let model = choice.model, bodies.count == texts.count else {
+        guard let model = choice.model, AIVoiceRequest.speech(text, choice: choice, store: store) != nil else {
             throw AIVoiceError.voiceNotFound(voiceID)
         }
         // While it waits for the server and while it speaks, this claim
@@ -215,6 +230,20 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         defer { claim.release() }
         let base = try await server(for: model, holding: claim)
         runtime.touch()
+        // A long text goes as several requests, a few sentences each
+        // (`AIVoiceTextParts`); a short one as one, as it always has. With
+        // the listen-back check, the first part is kept short, since it is
+        // made and checked whole before anything plays.
+        var listenBack: AIVoiceListenBackSetup?
+        if let listener, await listener.isReady(base: base) {
+            listenBack = AIVoiceListenBackSetup(listener: listener, base: base, renderer: renderer,
+                                                macVoice: AIVoiceFallbackContext.macVoice ?? "",
+                                                firstPartWait: firstPartWait,
+                                                wordsPerSecond: AIVoiceSpeed.wordsPerSecond(for: choice, store: store))
+        }
+        let texts = listenBack == nil ? AIVoiceTextParts.parts(of: text) : AIVoiceTextParts.checkedParts(of: text)
+        let bodies = texts.compactMap { AIVoiceRequest.speech($0, choice: choice, store: store) }
+        guard bodies.count == texts.count else { throw AIVoiceError.voiceNotFound(voiceID) }
         // How long this voice takes, from the voice itself, sizes the wait
         // and the time limit alike.
         let speed = AIVoiceSpeed.wordsPerSecond(for: choice, store: store)
@@ -229,7 +258,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                 request: try AIVoiceRequest.urlRequest(base: base, body: body, timeout: limit),
                 allowance: AIVoiceSpeed.allowance(for: part, measuredWordsPerSecond: measured).seconds)
         }
-        log("Speaking on this Mac in the AI voice \(choice.displayName)\(Self.inParts(parts.count)).")
+        log("Speaking on this Mac in the AI voice \(choice.displayName)\(Self.inParts(parts.count))"
+            + (listenBack == nil ? "." : ", each part checked before it plays."))
         recorder?.describe(voiceName: choice.displayName, model: model.id)
         try await streamAndPlay(
             parts: parts,
@@ -238,7 +268,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
             started: started,
             speed: speed,
             limit: limit,
-            recorder: recorder
+            recorder: recorder,
+            listenBack: listenBack.map { ($0, texts) }
         )
         runtime.touch()
     }
@@ -296,7 +327,8 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
         started: @escaping @Sendable (Double) async -> Void,
         speed: Double,
         limit: TimeInterval,
-        recorder: SpokenClipRecorder?
+        recorder: SpokenClipRecorder?,
+        listenBack: (setup: AIVoiceListenBackSetup, texts: [String])? = nil
     ) async throws {
         let makePlayer = self.makePlayer
         let log = self.log
@@ -313,7 +345,13 @@ public struct AIVoiceSpeaker: AIVoiceSpeaking {
                     // allowance as it arrives (`joined`).
                     let audio: AIVoiceAudioStream
                     let runOnLimit: TimeInterval?
-                    if parts.count == 1 {
+                    if let listenBack {
+                        // Each part cut at its own allowance, checked, and
+                        // handed on only once settled (`checked`).
+                        audio = Self.checked(parts, texts: listenBack.texts, setup: listenBack.setup, streamer: streamer,
+                                             progress: progress, clock: clock, log: log, recorder: recorder)
+                        runOnLimit = nil
+                    } else if parts.count == 1 {
                         audio = streamer.stream(parts[0].request)
                         runOnLimit = parts[0].allowance
                     } else {

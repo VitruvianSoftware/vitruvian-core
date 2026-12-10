@@ -287,9 +287,10 @@ Apple's Mac voices can sound flat. The **AI voice** is a third choice under
 Qwen3-TTS, that runs entirely on this Mac through the Python package
 mlx-audio. Nothing you hear is sent anywhere.
 
-- **Needs a Mac with Apple silicon** (M1 or later) and about **6 GB of free
-  disk**: a private Python environment, plus the 4-bit voice models at about
-  2.3 GB each, which go in `~/.cache/huggingface`. On an Intel Mac the choice is not
+- **Needs a Mac with Apple silicon** (M1 or later) and about **9 GB of free
+  disk**: a private Python environment, the 4-bit voice models at about
+  2.3 GB each, and the listen-back check's model (below) at about 2.5 GB, all
+  in `~/.cache/huggingface`. On an Intel Mac the choice is not
   offered; a copied settings file that asks for it speaks in the Apple voice
   and says why.
 - **The first time takes a few minutes.** Vitruvian Speaker sets up the
@@ -324,6 +325,22 @@ mlx-audio. Nothing you hear is sent anywhere.
   sends no audio within 15 seconds, that announcement is spoken in the Apple
   voice instead. If it breaks after you have started hearing it, the rest is
   dropped rather than the whole announcement being said again.
+- **Each part is listened to before you hear it.** The model now and then
+  garbles words, drops a phrase, or runs on into babble. So a long
+  announcement goes in parts, and before a part plays, a speech-recognition
+  model (Parakeet, run by the same local server) writes down what the audio
+  says and compares it with the words. A part that does not match well enough
+  is made again once; if it still does not, that part is said in your Apple
+  voice and the rest goes on in the AI voice. The next part is made and
+  checked while the one before plays, so you only wait for the first, which is
+  kept short: usually about 2 seconds before the first word, never more than
+  4. A part that is not ready in time (a long first sentence, or another
+  program busy on the GPU) plays unchecked as it arrives, as before, so the
+  check never adds a gap. The check's model is
+  downloaded after the voice model the first time (Settings shows *Ready;
+  downloading the listen-back check*), takes about 1.5 GB of memory next to
+  the voice, and is skipped on Macs with less than 16 GB. Until it is ready,
+  or if it cannot run, announcements play unchecked, as before.
 
 **Voices.** Three stock voices come with it: Aiden, Ryan and Serena. You can
 also make your own, from the command line for now (making them from Settings
@@ -344,9 +361,10 @@ VitruvianSpeaker --ai-voice-remove mum-1a2b
 this Mac from the moment it starts: `clip.json` with the exact words sent to
 the voice, the voice and model, which agent or app it was for, how fast the
 audio arrived, how long playback took, how it ended, and a timeline of how
-far playback had got, plus `received.wav`, the audio exactly as the voice
-server sent it (at most ten minutes of it; `clip.json` says how much was
-kept). One the Mac voice said instead, because the AI voice was not ready or
+far playback had got, what the listen-back check heard in each part (its
+score, whether the part was made again or said in the Apple voice), plus
+`received.wav`, the audio as it played (at most ten minutes of it;
+`clip.json` says how much was kept). One the Mac voice said instead, because the AI voice was not ready or
 failed before you heard it, is kept too, as "fell back to the Mac voice",
 with no audio. Only the newest 20 are kept. If one sounded wrong, press
 **That one sounded wrong** (under *Recent Broadcasts* in the island, *Sounded
@@ -537,7 +555,7 @@ Google.
 | `~/.gemini/speaker_snooze_queue.json` | Queued announcements waiting while `snooze_queue` is enabled (app profile; cap 50). |
 | `~/.gemini/speaker_door.json` | Which of the two, app or extension, you chose to use, and where the extension keeps its files. The one file both read. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voices/` | Saved AI voices: one folder each, `reference.wav` and `voice.json` (name, transcript, how it was made, description, date). |
-| `~/Library/Application Support/Vitruvian Speaker/spoken-clips/` | The newest 20 AI-voice announcements, one numbered folder each: `clip.json` (the words and what happened) and `received.wav` (the audio as received; none when the Mac voice said it). `flagged/` holds the newest 100 marked *That one sounded wrong*. Owner-only; off with `keep_spoken_clips`. Safe to delete. |
+| `~/Library/Application Support/Vitruvian Speaker/spoken-clips/` | The newest 20 AI-voice announcements, one numbered folder each: `clip.json` (the words and what happened) and `received.wav` (the audio as it played; none when the Mac voice said it all). `flagged/` holds the newest 100 marked *That one sounded wrong*. Owner-only; off with `keep_spoken_clips`. Safe to delete. |
 | `~/Library/Application Support/Vitruvian Speaker/ai-voice-runtime/` | The AI voice's private Python environment, its status, and its server's log. Safe to delete: it is made again when next needed. |
 | `~/.gemini/speaker_monitor_status.json` | What the app's chat monitor is doing (running, last poll, last error, Slack identity, Google Chat reader, the Beeper networks read and skipped, the app's pid), written by the app. The extension writes its own, below, and its Vitruvian tool reads that one. Not settings: a crashed app leaves it saying "running", so a reader checks the app is up. |
 

@@ -638,9 +638,13 @@ public struct Announcer: Sendable {
         }
         defer { keepAlive?.cancel() }
         do {
-            try await ai.speak(spoken, voiceID: config.effectiveAIVoice) { seconds in
-                keepAlive?.cancel()
-                if let hold { await media.extend(seconds: seconds + hold.extra, id: hold.id) }
+            // A part the listen-back check rejects twice is said in the
+            // person's Mac voice (`AIVoiceFallbackContext`).
+            try await AIVoiceFallbackContext.$macVoice.withValue(config.effectiveLocalVoice) {
+                try await ai.speak(spoken, voiceID: config.effectiveAIVoice) { seconds in
+                    keepAlive?.cancel()
+                    if let hold { await media.extend(seconds: seconds + hold.extra, id: hold.id) }
+                }
             }
             return .spoken
         } catch is CancellationError {

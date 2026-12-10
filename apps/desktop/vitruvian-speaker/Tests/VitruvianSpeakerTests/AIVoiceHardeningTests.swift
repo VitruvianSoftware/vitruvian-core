@@ -738,6 +738,12 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit=5c390979e4b93af5f2932f90742ca99c7dd04687"))
         #expect(AIVoiceLauncher.script.contains("get_model_path(name, revision=revision)"))
         #expect(AIVoiceLauncher.script.contains("is not a model Vitruvian Speaker uses"))
+        // The listen-back check: pinned too, named as the check, and loaded
+        // by the speech-to-text loader (a snapshot path carries no model name).
+        #expect(args[2] == "mlx-community/parakeet-tdt-0.6b-v3")
+        #expect(args.contains("mlx-community/parakeet-tdt-0.6b-v3=ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"))
+        #expect(AIVoiceLauncher.script.contains(#"load_stt(path, model_type="parakeet")"#))
+        #expect(AIVoiceLauncher.script.contains("model.set_dtype(mx.bfloat16)"))
     }
 }
 
