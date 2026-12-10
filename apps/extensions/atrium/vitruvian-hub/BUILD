@@ -205,6 +205,14 @@ py_test(
 )
 
 py_test(
+    name = "vitruvian_github_test",
+    size = "small",
+    srcs = ["scripts/vitruvian_github_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/vitruvian_github_test.py",
+)
+
+py_test(
     name = "vitruvian_telemetry_test",
     size = "small",
     srcs = ["scripts/vitruvian_telemetry_test.py"],
