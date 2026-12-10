@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.6...vitruvian-pagerduty-mcp-v0.1.7) (2026-12-10)
+
+
+### Features
+
+* **pagerduty:** add Copybara public mirror and standalone release artifacts ([#6248](https://github.com/VitruvianSoftware/vitruvian-core/issues/6248)) ([88e7011](https://github.com/VitruvianSoftware/vitruvian-core/commit/88e701166210f968a6229641e96e74a9bbc9d734))
+* **pagerduty:** add marketplace manifests and upgradeable plugin installs ([#6281](https://github.com/VitruvianSoftware/vitruvian-core/issues/6281)) ([f49281d](https://github.com/VitruvianSoftware/vitruvian-core/commit/f49281d257a0a3eef2c1d0d61fa30f3879967fbb))
+
 ## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.5...vitruvian-pagerduty-mcp-v0.1.6) (2026-12-09)
 
 
