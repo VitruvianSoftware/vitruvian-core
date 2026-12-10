@@ -42,7 +42,6 @@ rust_library(
     crate_name = "sdk_codegen",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
 
@@ -50,7 +49,6 @@ rust_binary(
     name = "sdk-codegen",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":sdk_codegen_lib"],
 )
@@ -61,7 +59,6 @@ rust_test(
     crate = ":sdk_codegen_lib",
     data = INPUTS,
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 
@@ -72,7 +69,6 @@ rust_test(
     data = [":sdk-codegen"],
     edition = "2021",
     env = {"SDK_CODEGEN_BIN": "$(rootpath :sdk-codegen)"},
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
 )
 

@@ -39,9 +39,27 @@
 //!   pass, so their failure says nothing on its own. Cancelled jobs are
 //!   ignored: the queue cancels the rest of a group when it drops it.
 //!
-//! and the PR is still open, on the same head commit, not a draft, not held
-//! and not already queued, and has been re-queued fewer than MAX_REQUEUES
-//! times for that head commit (counted from this tool's own PR comments).
+//! and the PR is still open, unchanged since the queue took it (its head
+//! commit first reached GitHub before the first queue run on the trial commit
+//! started), not a draft, not held and not already queued, and has been
+//! re-queued fewer than MAX_REQUEUES times for that head commit (counted from
+//! this tool's own PR comments).
+//!
+//! The queue branch `gh-readonly-queue/main/pr-<n>-<sha>` does NOT name the PR
+//! head: `<sha>` is the commit on main the trial sits on, shared by every PR
+//! queued on that base, and a squash trial commit's only parent is that same
+//! commit. The first version compared it with the PR head, so it judged every
+//! PR "changed" and in 29 runs from 2026-12-05 to 2026-12-09 re-queued none
+//! (#5920). Whether the PR changed is read from two things instead:
+//!
+//! - when its head commit first reached GitHub: the earliest check suite on
+//!   that exact commit, made on GitHub's own clock when the commit was first
+//!   pushed. The commit's own date would not do (its author sets it), and
+//!   GraphQL's `pushedDate` is deprecated and no longer supported.
+//! - its last force-push. Suites belong to a commit, not a push, so a PR
+//!   reset to an older commit after it was queued would look unchanged by the
+//!   first check alone; the reset is a force-push, and one at or after the
+//!   queue run starts means the PR changed.
 //! Auto-merge being armed is no reason to stop: a drop leaves it armed (the
 //! PR timelines show no auto_merge_disabled), and `gh pr merge --auto` on an
 //! armed PR puts it back in the queue, as `pr-enqueue` did for #5811.
@@ -73,7 +91,8 @@ pub const NOT_ACQUIRED: &str = "was not acquired by Runner";
 /// Hidden marker in this tool's PR comments, followed by the head commit.
 pub const MARKER: &str = "<!-- queue-requeue:";
 
-/// `gh-readonly-queue/<base>/pr-<number>-<head sha>` -> (number, head sha).
+/// `gh-readonly-queue/<branch>/pr-<number>-<base sha>` -> (number, base sha).
+/// The sha is the commit on main the trial sits on, not the PR head.
 pub fn parse_queue_branch(branch: &str) -> Option<(u64, String)> {
     let rest = branch.strip_prefix("gh-readonly-queue/")?;
     let tail = &rest[rest.rfind('/')? + 1..];
@@ -141,15 +160,18 @@ pub fn parse_jobs(text: &str) -> Result<Vec<Job>, String> {
 pub struct Pr {
     pub state: String,
     pub head: String,
+    /// When the PR was last force-pushed (UTC), or empty if never.
+    pub forced: String,
     pub draft: bool,
     pub queued: bool,
     pub labels: Vec<String>,
 }
 
-/// `state \t head \t draft \t queued \t label,label` -> Pr.
+/// `state \t head \t last force-push \t draft \t queued \t label,label` -> Pr.
+/// The force-push time is empty when there was none, else a UTC time.
 pub fn parse_pr(row: &str) -> Option<Pr> {
-    let f: Vec<&str> = row.trim_end_matches('\n').splitn(5, '\t').collect();
-    if f.len() != 5 || f[0].is_empty() || f[1].is_empty() {
+    let f: Vec<&str> = row.trim_end_matches('\n').splitn(6, '\t').collect();
+    if f.len() != 6 || f[0].is_empty() || f[1].is_empty() || !(f[2].is_empty() || is_utc(f[2])) {
         return None;
     }
     let flag = |s: &str| match s {
@@ -160,9 +182,10 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
     Some(Pr {
         state: f[0].to_string(),
         head: f[1].to_ascii_lowercase(),
-        draft: flag(f[2])?,
-        queued: flag(f[3])?,
-        labels: f[4]
+        forced: f[2].to_string(),
+        draft: flag(f[3])?,
+        queued: flag(f[4])?,
+        labels: f[5]
             .split(',')
             .filter(|s| !s.is_empty())
             .map(str::to_string)
@@ -170,16 +193,72 @@ pub fn parse_pr(row: &str) -> Option<Pr> {
     })
 }
 
-/// Why a PR must be left alone, or None when it may be re-queued.
-pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
+/// `YYYY-MM-DDTHH:MM:SSZ`, the one shape GitHub gives both times in. In this
+/// shape string order is time order, so `refuse` compares them as strings.
+pub fn is_utc(t: &str) -> bool {
+    let b = t.as_bytes();
+    let shape = b.len() == 20
+        && b.iter().enumerate().all(|(i, &c)| match i {
+            4 | 7 => c == b'-',
+            10 => c == b'T',
+            13 | 16 => c == b':',
+            19 => c == b'Z',
+            _ => c.is_ascii_digit(),
+        });
+    if !shape {
+        return false;
+    }
+    let n = |a: usize| (b[a] - b'0') as u32 * 10 + (b[a + 1] - b'0') as u32;
+    let (year, month, day) = (n(0) * 100 + n(2), n(5), n(8));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => return false,
+    };
+    (1..=days).contains(&day) && n(11) < 24 && n(14) < 60 && n(17) < 61
+}
+
+/// The earliest of one UTC time per line, or None when there is none or any
+/// line is not a UTC time (the caller then refuses to judge).
+pub fn earliest(lines: &str) -> Option<String> {
+    let times: Vec<&str> = lines
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if times.is_empty() || !times.iter().all(|t| is_utc(t)) {
+        return None;
+    }
+    times.into_iter().min().map(str::to_string)
+}
+
+/// Why a PR must be left alone, or None when it may be re-queued. `pushed_at`
+/// is when the head commit first reached GitHub; `queued_at` is when the first
+/// queue run on the trial commit started. A head that arrived the same second
+/// is refused: it may have come after the queue took the PR.
+pub fn refuse(
+    pr: &Pr,
+    pushed_at: &str,
+    queued_at: &str,
+    done: usize,
+    max: usize,
+) -> Option<String> {
     if pr.state != "OPEN" {
         return Some(format!("is {}", pr.state.to_ascii_lowercase()));
     }
-    if pr.head != head {
+    if !pr.forced.is_empty() && pr.forced.as_str() >= queued_at {
         return Some(format!(
-            "has new commits (head {} is not the queued {})",
-            short(&pr.head),
-            short(head)
+            "has new commits (force-pushed at {}, not before the queue run started at {queued_at})",
+            pr.forced
+        ));
+    }
+    if pushed_at >= queued_at {
+        return Some(format!(
+            "has new commits (head {} reached GitHub at {pushed_at}, not before the queue run started at {queued_at})",
+            short(&pr.head)
         ));
     }
     if pr.draft {
@@ -194,7 +273,7 @@ pub fn refuse(pr: &Pr, head: &str, done: usize, max: usize) -> Option<String> {
     if done >= max {
         return Some(format!(
             "was already re-queued {done} time(s) for {}; the limit is {max}",
-            short(head)
+            short(&pr.head)
         ));
     }
     None
@@ -257,7 +336,7 @@ pub fn run() -> i32 {
     let wait = Duration::from_secs(env_num("WAIT_SECONDS", 900));
     let poll = Duration::from_secs(env_num("POLL_SECONDS", 30));
 
-    let Some((pr_num, pr_head)) = parse_queue_branch(&branch) else {
+    let Some((pr_num, _base)) = parse_queue_branch(&branch) else {
         notice(&format!(
             "{branch} is not a merge-queue branch; nothing to do."
         ));
@@ -273,9 +352,10 @@ pub fn run() -> i32 {
     let runs = loop {
         let text = match gh(&[
             "api",
+            "--paginate",
             &runs_path,
             "--jq",
-            r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.name)""#,
+            r#".workflow_runs[] | "\(.id)\t\(.status)\t\(.conclusion // "")\t\(.created_at)\t\(.name)""#,
         ]) {
             Ok(t) => t,
             Err(e) => return warn(&format!("#{pr}: could not list the queue runs: {e}")),
@@ -283,9 +363,9 @@ pub fn run() -> i32 {
         let rows: Vec<Vec<String>> = text
             .lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|l| l.splitn(4, '\t').map(str::to_string).collect())
+            .map(|l| l.splitn(5, '\t').map(str::to_string).collect())
             .collect();
-        if rows.iter().any(|r| r.len() != 4) {
+        if rows.iter().any(|r| r.len() != 5 || !is_utc(&r[3])) {
             return warn(&format!("#{pr}: unreadable queue run list: {text}"));
         }
         if rows.iter().all(|r| r[1] == "completed") {
@@ -335,7 +415,7 @@ pub fn run() -> i32 {
                 Kind::Failed => {
                     notice(&format!(
                         "#{pr}: {} / {} ended {}: a real failure, so the PR stays out of the queue.",
-                        run[3], job.name, job.conclusion
+                        run[4], job.name, job.conclusion
                     ));
                     return 0;
                 }
@@ -355,12 +435,14 @@ pub fn run() -> i32 {
                         }
                     };
                     if ann.contains(NOT_ACQUIRED) {
-                        unacquired.push(format!("{} / {}", run[3], job.name));
+                        unacquired.push(format!("{} / {}", run[4], job.name));
                     }
                 }
             }
         }
     }
+    // The queue took the PR when its first run on the trial commit started.
+    let queued_at = runs.iter().map(|r| r[3].clone()).min().unwrap_or_default();
     if unacquired.is_empty() {
         notice(&format!(
             "#{pr}: no job was left unstarted by GitHub; not a runner drop, nothing to do."
@@ -370,7 +452,7 @@ pub fn run() -> i32 {
 
     // 3. Is the PR still the one that was queued, and free to re-queue?
     let (owner, name) = repo.split_once('/').unwrap_or((&repo, ""));
-    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
+    let query = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){state headRefOid timelineItems(itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT],last:1){nodes{... on HeadRefForcePushedEvent{createdAt}}} isDraft isInMergeQueue labels(first:50){nodes{name}}}}}";
     let row = match gh(&[
         "api",
         "graphql",
@@ -383,13 +465,38 @@ pub fn run() -> i32 {
         "-f",
         &format!("query={query}"),
         "--jq",
-        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
+        r#".data.repository.pullRequest | "\(.state)\t\(.headRefOid)\t\(.timelineItems.nodes[0].createdAt // "")\t\(.isDraft)\t\(.isInMergeQueue)\t\([.labels.nodes[].name] | join(","))""#,
     ]) {
         Ok(t) => t,
         Err(e) => return warn(&format!("#{pr}: could not read the PR: {e}")),
     };
     let Some(state) = parse_pr(&row) else {
         return warn(&format!("#{pr}: unreadable PR row: {row}"));
+    };
+    // When the head reached GitHub: the earliest check suite on that exact
+    // commit (GitHub makes one per push, on its own clock).
+    let suites = match gh(&[
+        "api",
+        "--paginate",
+        &format!(
+            "repos/{repo}/commits/{}/check-suites?per_page=100",
+            state.head
+        ),
+        "--jq",
+        ".check_suites[].created_at",
+    ]) {
+        Ok(t) => t,
+        Err(e) => {
+            return warn(&format!(
+                "#{pr}: could not read when its head was pushed: {e}"
+            ))
+        }
+    };
+    let Some(pushed_at) = earliest(&suites) else {
+        return warn(&format!(
+            "#{pr}: no readable check-suite time on head {}, so it cannot tell whether the PR changed",
+            short(&state.head)
+        ));
     };
     // One JSON-encoded body per line, so a multi-line body stays one line and
     // the counting is ours (count_marked), not a jq filter.
@@ -400,10 +507,10 @@ pub fn run() -> i32 {
         "--jq",
         ".[].body | @json",
     ]) {
-        Ok(t) => count_marked(&t, &pr_head),
+        Ok(t) => count_marked(&t, &state.head),
         Err(e) => return warn(&format!("#{pr}: could not count earlier re-queues: {e}")),
     };
-    if let Some(why) = refuse(&state, &pr_head, done, max) {
+    if let Some(why) = refuse(&state, &pushed_at, &queued_at, done, max) {
         notice(&format!("#{pr} {why}; leaving it as it is."));
         return 0;
     }
@@ -412,19 +519,44 @@ pub fn run() -> i32 {
     //    re-queue that could not be counted must not happen: it would repeat
     //    on every drop. A comment whose re-queue then fails uses up an attempt.
     let attempt = done + 1;
+    let pr_head = &state.head;
     let mark = format!("{MARKER}{pr_head} -->");
     let body = format!(
         "Trying to put this back in the merge queue automatically (re-queue {attempt} of {max} for {}). \
          If it is not in the queue in a few minutes, the attempt failed: queue it again by hand.\n\n\
          The queue dropped this PR because GitHub never started {}: the job got no machine \
          (\"{NOT_ACQUIRED} of type hosted\"). No test failed. The queue tests the PR again from scratch.\n\n{mark}",
-        short(&pr_head),
+        short(pr_head),
         unacquired.join(", ")
     );
     if let Err(e) = gh(&["pr", "comment", &pr, "-R", &repo, "--body", &body]) {
         return warn(&format!(
             "#{pr}: could not post the comment that counts re-queues, so it was not re-queued: {e}"
         ));
+    }
+    // Two judges for one PR can run at once: the workflow's concurrency group
+    // is the queue branch, which names main's commit, not the PR. Count again
+    // after commenting; if another judge's comment pushed it past the cap,
+    // that judge re-queues and this one stops.
+    match gh(&[
+        "api",
+        "--paginate",
+        &format!("repos/{repo}/issues/{pr}/comments?per_page=100"),
+        "--jq",
+        ".[].body | @json",
+    ]) {
+        Ok(t) if count_marked(&t, pr_head) > max => {
+            notice(&format!(
+                "#{pr}: another run re-queued it at the same time; the limit is {max}, so this one stops."
+            ));
+            return 0;
+        }
+        Ok(_) => {}
+        Err(e) => {
+            return warn(&format!(
+                "#{pr}: could not re-count re-queues after commenting: {e}"
+            ))
+        }
     }
     if let Err(e) = gh(&["pr", "merge", &pr, "-R", &repo, "--squash", "--auto"]) {
         return warn(&format!("#{pr}: could not put it back in the queue: {e}"));
@@ -499,7 +631,7 @@ mod tests {
     }
 
     fn pr() -> Pr {
-        parse_pr("OPEN\tABC\tfalse\tfalse\tci,area/x\n").unwrap()
+        parse_pr("OPEN\tABC\t\tfalse\tfalse\tci,area/x\n").unwrap()
     }
 
     #[test]
@@ -507,12 +639,42 @@ mod tests {
         let p = pr();
         assert_eq!(p.head, "abc");
         assert_eq!(p.labels, vec!["ci", "area/x"]);
-        assert!(parse_pr("OPEN\tabc\tmaybe\tfalse\t").is_none());
-        assert!(parse_pr("OPEN\tabc\tfalse").is_none());
+        assert!(parse_pr("OPEN\tabc\t\tmaybe\tfalse\t").is_none());
+        assert!(parse_pr("OPEN\tabc\t\tfalse").is_none());
+        assert!(parse_pr("OPEN\tabc\tnull\tfalse\tfalse\t").is_none());
         assert_eq!(
-            parse_pr("OPEN\tabc\tfalse\tfalse\t").unwrap().labels.len(),
+            parse_pr("OPEN\tabc\t\tfalse\tfalse\t")
+                .unwrap()
+                .labels
+                .len(),
             0
         );
+    }
+
+    #[test]
+    fn utc_times() {
+        assert!(is_utc("2026-12-07T23:21:10Z"));
+        assert!(!is_utc("2026-12-07T23:21:10+00:00"));
+        assert!(!is_utc("2026-12-07T23:21:10.5Z"));
+        assert!(!is_utc(""));
+        assert!(!is_utc("null"));
+        assert!(!is_utc("2026-99-99T99:99:99Z"));
+        assert!(!is_utc("2026-12-00T10:00:00Z"));
+        assert!(!is_utc("2026-12-07T24:00:00Z"));
+        assert!(!is_utc("2026-02-31T10:00:00Z"));
+        assert!(!is_utc("2026-02-29T10:00:00Z"));
+        assert!(is_utc("2028-02-29T10:00:00Z"));
+        assert!(!is_utc("2100-02-29T10:00:00Z"));
+    }
+
+    #[test]
+    fn earliest_time() {
+        assert_eq!(
+            earliest("2026-12-07T21:10:40Z\n2026-12-07T21:10:20Z\n\n"),
+            Some("2026-12-07T21:10:20Z".into())
+        );
+        assert_eq!(earliest(""), None);
+        assert_eq!(earliest("2026-12-07T21:10:20Z\nnull\n"), None);
     }
 
     #[test]
@@ -532,23 +694,34 @@ mod tests {
 
     #[test]
     fn refusals() {
-        assert_eq!(refuse(&pr(), "abc", 0, 2), None);
-        assert_eq!(refuse(&pr(), "abc", 1, 2), None);
-        assert!(refuse(&pr(), "abc", 2, 2).unwrap().contains("limit is 2"));
-        assert!(refuse(&pr(), "def", 0, 2).unwrap().contains("new commits"));
+        let (pu, q) = ("2026-12-07T21:10:20Z", "2026-12-07T23:21:10Z");
+        assert_eq!(refuse(&pr(), pu, q, 0, 2), None);
+        assert_eq!(refuse(&pr(), pu, q, 1, 2), None);
+        assert!(refuse(&pr(), pu, q, 2, 2).unwrap().contains("limit is 2"));
+        // Pushed after, or the same second as, the queue run: refused.
+        assert!(refuse(&pr(), "2026-12-07T23:21:11Z", q, 0, 2)
+            .unwrap()
+            .contains("new commits"));
+        assert!(refuse(&pr(), q, q, 0, 2).unwrap().contains("new commits"));
+        // Reset to an older commit after queuing: old suites, but a force-push.
+        let mut p = pr();
+        p.forced = q.into();
+        assert!(refuse(&p, pu, q, 0, 2).unwrap().contains("force-pushed"));
+        p.forced = "2026-12-07T20:00:00Z".into();
+        assert_eq!(refuse(&p, pu, q, 0, 2), None);
         let mut p = pr();
         p.state = "MERGED".into();
-        assert_eq!(refuse(&p, "abc", 0, 2).unwrap(), "is merged");
+        assert_eq!(refuse(&p, pu, q, 0, 2).unwrap(), "is merged");
         for l in HOLD_LABELS {
             let mut p = pr();
             p.labels.push(l.to_string());
-            assert!(refuse(&p, "abc", 0, 2).unwrap().contains(l));
+            assert!(refuse(&p, pu, q, 0, 2).unwrap().contains(l));
         }
         let mut p = pr();
         p.queued = true;
-        assert!(refuse(&p, "abc", 0, 2).is_some());
+        assert!(refuse(&p, pu, q, 0, 2).is_some());
         let mut p = pr();
         p.draft = true;
-        assert!(refuse(&p, "abc", 0, 2).is_some());
+        assert!(refuse(&p, pu, q, 0, 2).is_some());
     }
 }

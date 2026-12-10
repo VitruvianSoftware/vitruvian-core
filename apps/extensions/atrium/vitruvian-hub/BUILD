@@ -205,11 +205,35 @@ py_test(
 )
 
 py_test(
+    name = "vitruvian_cluster_test",
+    size = "small",
+    srcs = ["scripts/vitruvian_cluster_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/vitruvian_cluster_test.py",
+)
+
+py_test(
     name = "vitruvian_dev_focus_test",
     size = "small",
     srcs = ["scripts/vitruvian_dev_focus_test.py"],
     data = [":upstream_files"],
     main = "scripts/vitruvian_dev_focus_test.py",
+)
+
+py_test(
+    name = "vitruvian_github_test",
+    size = "small",
+    srcs = ["scripts/vitruvian_github_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/vitruvian_github_test.py",
+)
+
+py_test(
+    name = "vitruvian_pagerduty_test",
+    size = "small",
+    srcs = ["scripts/vitruvian_pagerduty_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/vitruvian_pagerduty_test.py",
 )
 
 py_test(

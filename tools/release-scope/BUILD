@@ -31,7 +31,6 @@ rust_library(
     crate_name = "release_scope",
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -41,7 +40,6 @@ rust_binary(
     srcs = ["src/main.rs"],
     data = ["aliases.json"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":release_scope_lib"],
 )
@@ -63,7 +61,6 @@ rust_test(
         "//packages/vitruvian-sdk:release-please-config.json",
     ] + glob(["testdata/*.json"]),
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

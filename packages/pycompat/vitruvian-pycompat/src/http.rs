@@ -145,6 +145,24 @@ pub fn config_quote(s: &str) -> String {
     out
 }
 
+/// http.client's `_is_illegal_header_value`: a line break not followed by
+/// folding whitespace.
+pub fn illegal_header_value(v: &str) -> bool {
+    let c: Vec<char> = v.chars().collect();
+    c.iter().enumerate().any(|(i, ch)| match ch {
+        '\n' => !matches!(c.get(i + 1), Some(' ' | '\t')),
+        '\r' => !matches!(c.get(i + 1), Some(' ' | '\t' | '\n')),
+        _ => false,
+    })
+}
+
+/// Split curl's stdout at the last `marker` that a `write-out` line put
+/// after the body: `(body, text after the marker)`, or None with no marker.
+pub fn split_status_marker<'a>(stdout: &'a [u8], marker: &[u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let pos = stdout.windows(marker.len()).rposition(|w| w == marker)?;
+    Some((&stdout[..pos], &stdout[pos + marker.len()..]))
+}
+
 fn has_prefix_ignore_ascii_case(s: &str, prefix: &str) -> bool {
     s.len() >= prefix.len() && s[..prefix.len()].eq_ignore_ascii_case(prefix)
 }
@@ -234,11 +252,10 @@ pub fn send_curl(req: &Request<'_>, timeout: Option<Duration>) -> Result<Respons
         });
     }
 
-    let mark = STATUS_MARKER.as_bytes();
-    let Some(pos) = out.stdout.windows(mark.len()).rposition(|w| w == mark) else {
+    let Some((body, tail)) = split_status_marker(&out.stdout, STATUS_MARKER.as_bytes()) else {
         return Err(TransportError::NoStatus { stderr });
     };
-    let status = std::str::from_utf8(&out.stdout[pos + mark.len()..])
+    let status = std::str::from_utf8(tail)
         .ok()
         .and_then(|s| s.trim().parse::<u16>().ok())
         .filter(|&c| c != 0)
@@ -247,7 +264,7 @@ pub fn send_curl(req: &Request<'_>, timeout: Option<Duration>) -> Result<Respons
     Ok(Response {
         status,
         reason: String::new(),
-        body: out.stdout[..pos].to_vec(),
+        body: body.to_vec(),
     })
 }
 
@@ -439,6 +456,27 @@ mod tests {
     fn config_quote_escapes_special_chars() {
         assert_eq!(config_quote(r#"a"b\c"#), r#""a\"b\\c""#);
         assert_eq!(config_quote("x\ny\rz\tw"), r#""x\ny\rz\tw""#);
+    }
+
+    #[test]
+    fn header_values_are_checked_as_http_client_checks_them() {
+        assert!(illegal_header_value("a\nb"));
+        assert!(illegal_header_value("a\r"));
+        assert!(illegal_header_value("a\r\nb"));
+        assert!(!illegal_header_value("a\r\n b"));
+        assert!(!illegal_header_value("a\n\tb"));
+        assert!(!illegal_header_value("token abc"));
+    }
+
+    #[test]
+    fn status_marker_splits_at_the_last_one() {
+        let m = b"\n@@";
+        assert_eq!(
+            split_status_marker(b"body\n@@x\n@@200", m),
+            Some((&b"body\n@@x"[..], &b"200"[..]))
+        );
+        assert_eq!(split_status_marker(b"\n@@", m), Some((&b""[..], &b""[..])));
+        assert_eq!(split_status_marker(b"no marker", m), None);
     }
 
     #[test]

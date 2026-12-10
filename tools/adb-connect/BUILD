@@ -32,7 +32,6 @@ rust_library(
     ),
     crate_root = "src/lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
 )
@@ -41,7 +40,6 @@ rust_binary(
     name = "adb-connect",
     srcs = ["src/main.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     visibility = ["//visibility:public"],
     deps = [":adb_connect_lib"],
 )
@@ -56,7 +54,6 @@ rust_test(
     name = "adb_connect_lib_test",
     size = "small",
     crate = ":adb_connect_lib",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

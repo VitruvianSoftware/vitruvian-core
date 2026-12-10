@@ -35,7 +35,16 @@ import fs from 'node:fs';
 import { promises as fsp } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  brotliCompress as brotliCompressCb,
+  constants as zlibConstants,
+  gzip as gzipCb,
+} from 'node:zlib';
 import standalone from './server/standalone/vite.config.js';
+
+const brotliCompress = promisify(brotliCompressCb);
+const gzip = promisify(gzipCb);
 
 const CESIUM_TARGETS = [
   'Assets',
@@ -93,8 +102,77 @@ function bazelSafeCesiumPlugin(base) {
           dereference: true,
         });
       }
+      await precompressDist(outDir);
     },
   };
+}
+
+/**
+ * Extensions worth compressing: text, and the binary formats that still shrink
+ * (wasm, glb). Images, fonts and other already-compressed files are left alone.
+ */
+const PRECOMPRESS_EXTENSIONS = new Set([
+  '.js',
+  '.mjs',
+  '.css',
+  '.html',
+  '.json',
+  '.geojson',
+  '.geojsonl',
+  '.svg',
+  '.webmanifest',
+  '.txt',
+  '.wasm',
+  '.glb',
+  '.gltf',
+]);
+const PRECOMPRESS_MIN_BYTES = 1024;
+const PRECOMPRESS_CONCURRENCY = 8;
+
+async function* walkFiles(dir) {
+  for (const entry of await fsp.readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) yield* walkFiles(full);
+    else if (entry.isFile()) yield full;
+  }
+}
+
+/**
+ * Writes `<file>.br` and `<file>.gz` beside every compressible file in `outDir`,
+ * keeping a variant only when it is smaller. server.mjs serves them by
+ * Accept-Encoding, so the ~60 MB of JSON data packs cross the wire at a
+ * fraction of their size. The raw files stay, for clients that send no
+ * Accept-Encoding and for the Node tests. Brotli runs at quality 9: within a
+ * few percent of 11 on these files, at a tenth of the build time.
+ *
+ * Called at the end of the Cesium plugin's closeBundle, once dist/cesium
+ * exists, so the Cesium assets are covered and the plugin list is unchanged.
+ */
+export async function precompressDist(outDir) {
+  const pending = new Set();
+  const compress = async (file) => {
+    const raw = await fsp.readFile(file);
+    if (raw.length < PRECOMPRESS_MIN_BYTES) return;
+    const brotliOptions = {
+      params: {
+        [zlibConstants.BROTLI_PARAM_QUALITY]: 9,
+        [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.length,
+      },
+    };
+    for (const [suffix, packed] of [
+      ['.br', await brotliCompress(raw, brotliOptions)],
+      ['.gz', await gzip(raw, { level: 9 })],
+    ]) {
+      if (packed.length < raw.length) await fsp.writeFile(file + suffix, packed);
+    }
+  };
+  for await (const file of walkFiles(outDir)) {
+    if (!PRECOMPRESS_EXTENSIONS.has(path.extname(file).toLowerCase())) continue;
+    const task = compress(file).finally(() => pending.delete(task));
+    pending.add(task);
+    if (pending.size >= PRECOMPRESS_CONCURRENCY) await Promise.race(pending);
+  }
+  await Promise.all(pending);
 }
 
 export default function config(env) {

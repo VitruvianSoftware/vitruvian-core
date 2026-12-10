@@ -68,7 +68,7 @@ rust_library(
     crate_root = "rust_src/lib.rs",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.6",  # x-release-please-version
+    version = "0.1.7",  # x-release-please-version
     deps = _CRATES,
 )
 
@@ -78,7 +78,7 @@ rust_binary(
     srcs = ["rust_src/main.rs"],
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.6",  # x-release-please-version
+    version = "0.1.7",  # x-release-please-version
     deps = [":vitruvian_pagerduty_mcp_lib"],
 )
 
@@ -87,12 +87,14 @@ rust_binary(
 rust_test(
     name = "vitruvian_pagerduty_mcp_test",
     size = "small",
+    # Read with include_str! by the release-metadata tests in lib.rs.
     compile_data = [
+        ".claude-plugin/marketplace.json",
         "Cargo.toml",
         ":plugin",
     ],
     crate = ":vitruvian_pagerduty_mcp_lib",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
-    version = "0.1.6",  # x-release-please-version
+    version = "0.1.7",  # x-release-please-version
 )

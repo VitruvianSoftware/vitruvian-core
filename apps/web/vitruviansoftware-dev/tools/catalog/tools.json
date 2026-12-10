@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-09T21:25:49Z",
+  "generated": "2026-12-10T01:04:00Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -502,14 +502,14 @@
       "summary": {
         "en": "Build touch dashboards and cast them to Google Nest Hub and Cast displays over your local network (powered by DashHub)."
       },
-      "version": "0.1.11",
+      "version": "0.1.12",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-hub",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.11/VitruvianHub-0.1.11-tool.zip",
-        "sha256": "6d1691570ef0e5e24550624695b8beba4ac321975ae2187f81960de896394312",
-        "size": 5416306
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-hub-v0.1.12/VitruvianHub-0.1.12-tool.zip",
+        "sha256": "16e49f3cf349f8b76bf7a82bfc0b77594f6e7e53b2ce8f5d616eaff495310801",
+        "size": 5417327
       },
       "uses": ["notify", "open", "storage"],
       "commands": [
@@ -643,14 +643,14 @@
       "summary": {
         "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
       },
-      "version": "0.1.5",
+      "version": "0.1.6",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.5/VitruvianPagerDuty-0.1.5-tool.zip",
-        "sha256": "fb47abcc24f6623b7ad1cb12d4b7153e061cc7895d2409be1820b42bb17749e0",
-        "size": 778891
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.6/VitruvianPagerDuty-0.1.6-tool.zip",
+        "sha256": "e41b2e20e0fc0b5b892f6a19455b490ae207102a3c9e98838ffb170bb6cc8cb6",
+        "size": 778894
       },
       "uses": ["notify"],
       "commands": [

@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.12...vitruvian-hub-v0.1.13) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-hub:** add vitruvian_github PRs & CI widget ([#6272](https://github.com/VitruvianSoftware/vitruvian-core/issues/6272)) ([0163e68](https://github.com/VitruvianSoftware/vitruvian-core/commit/0163e6874c8eb52240d82add3dc2ece8d3f66dce))
+
+## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.11...vitruvian-hub-v0.1.12) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** read macOS volume via CoreAudio ctypes instead of polling osascript ([#6258](https://github.com/VitruvianSoftware/vitruvian-core/issues/6258)) ([bf54b87](https://github.com/VitruvianSoftware/vitruvian-core/commit/bf54b87c047b12076adb71e5a313b66f871e5f82))
+
 ## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.10...vitruvian-hub-v0.1.11) (2026-12-09)
 
 

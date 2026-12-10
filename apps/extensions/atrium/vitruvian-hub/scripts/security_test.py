@@ -429,6 +429,53 @@ class SecurityPatchesTest(unittest.TestCase):
             self.assertNotIn("headers", redacted["apis"][0])
             self.assertNotIn("body", redacted["apis"][0])
 
+    def test_view_redaction_reaches_plugins_with_underscored_ids(self):
+        """Patch 009: state from claude_questions, vitruvian_telemetry and vitruvian_pagerduty
+        (ids holding `_`) still goes through that plugin's redact() on a view-only screen."""
+
+        class _Redacting:
+            def __init__(self, pid):
+                self.pid = pid
+
+            def redact(self, key, value):
+                return {"redacted_by": self.pid, "key": key}
+
+        Host = self.routes_web.Host
+        host = object.__new__(Host)
+        host.plugins = {
+            pid: _Redacting(pid)
+            for pid in (
+                "agents",
+                "claude_questions",
+                "vitruvian_telemetry",
+                "vitruvian_pagerduty",
+                "vitruvian",
+            )
+        }
+        state = {
+            "vitruvian_pagerduty": {"incidents": [{"title": "secret"}]},
+            "vitruvian_telemetry": {"providers": []},
+            "claude_questions": {"pending": ["secret"]},
+            "agents_approvals": {"r1": {}},
+            "vitruvian_pagerduty_feed": [],
+            "unowned_key": {"x": 1},
+        }
+        seen = host.visible(state, "view")
+        self.assertEqual(
+            seen["vitruvian_pagerduty"]["redacted_by"], "vitruvian_pagerduty"
+        )
+        self.assertEqual(
+            seen["vitruvian_telemetry"]["redacted_by"], "vitruvian_telemetry"
+        )
+        self.assertEqual(seen["claude_questions"]["redacted_by"], "claude_questions")
+        self.assertEqual(seen["agents_approvals"]["redacted_by"], "agents")
+        self.assertEqual(
+            seen["vitruvian_pagerduty_feed"]["redacted_by"], "vitruvian_pagerduty"
+        )
+        self.assertEqual(seen["unowned_key"], {"x": 1})
+        # control/admin screens get the state untouched.
+        self.assertIs(host.visible(state, "control"), state)
+
 
 if __name__ == "__main__":
     unittest.main()

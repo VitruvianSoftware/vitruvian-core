@@ -29,8 +29,11 @@ import Foundation
 /// Each word (whatever is between spaces, without the brackets and
 /// punctuation around it) is rewritten only when the whole word has one of a
 /// few strict code shapes; anything else, which is almost all writing, is
-/// left exactly as it is. Email addresses are recognised first and never
-/// touched.
+/// left exactly as it is. Email addresses are recognised first and said
+/// as a person says them ("greg at example dot com"), never as a package.
+///
+/// A few marks between words are said too (`sayPhrases`): menu paths and
+/// arrows, keyboard shortcuts, "~30", "and/or" and counts like "19/19".
 public enum SpeakableNames {
     public static func rewrite(_ text: String) -> String {
         // Once rewritten, a word must stay as it is if rewritten again (the
@@ -55,6 +58,7 @@ public enum SpeakableNames {
         // "GHCR / GitHub" is read as "divide"; between words it is a list.
         // Between numbers it may really be division, so that stays.
         s = s.replacingOccurrences(of: "(?<=[A-Za-z]) / (?=[A-Za-z])", with: ", ", options: .regularExpression)
+        s = sayPhrases(s)
         // A Mac disk path with a space in a folder ("…/Application Support/…")
         // is not one word, so it is said by its last part here, first.
         s = shortenMacPaths(s)
@@ -76,6 +80,64 @@ public enum SpeakableNames {
         }
     }
 
+    // Found on 2026-12-09 (flagged clips 832, 866 and 734): the AI voice met
+    // each of the marks below, lost its place, and babbled until its part's
+    // length limit, so the words after it were never said. Said in words,
+    // the same replies read through.
+
+    /// Marks between words: menu paths and arrows, keyboard shortcuts, a
+    /// leading "...", "~30", "and/or" and counts ("19/19").
+    static func sayPhrases(_ text: String) -> String {
+        var s = text
+        // "if ...Signed.pdf is locked": the name, without the dots. A
+        // trailing "..." ("Export as PDF...") and "wait...what" stay.
+        s = s.replacingOccurrences(of: "(?<![^\\s(\\[{\"'“‘])(?:\\.{3}|…)(?=[A-Za-z0-9])", with: "", options: .regularExpression)
+        // "takes ~30 seconds": about 30.
+        s = s.replacingOccurrences(of: "(?<![^\\s(\\[{\"'“‘])~(?=\\d)", with: "about ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\b([Aa]nd)/or\\b", with: "$1 or", options: .regularExpression)
+        // "Atrium -> Settings -> Extensions", "File > Print > Save as PDF":
+        // one step, then the next. Only between spaces, and ">" only from a
+        // capitalised word to another ("count > 5" and "x->y" stay).
+        s = s.replacingOccurrences(of: "\\s+(?:->|→)\\s+", with: ", then ", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\b([A-Z][A-Za-z0-9]*) [>›] (?=[A-Z])", with: "$1, then ", options: .regularExpression)
+        // "Shift + Cmd + A" is "Shift Command A"; "Cmd" alone is "Command".
+        s = map(s, "(?<![\\w+])(?:(?:Cmd|Command|Shift|Opt|Option|Alt|Ctrl|Control|Fn|⌘|⇧|⌥|⌃)\\s*\\+\\s*)+"
+                + "(?:[A-Za-z0-9]|F\\d{1,2}|Esc|Escape|Return|Enter|Space|Tab|Delete)(?![\\w+])") { chord in
+            chord.split(separator: "+").map { key in
+                let key = key.trimmingCharacters(in: .whitespaces)
+                return keyNames[key] ?? key
+            }.joined(separator: " ")
+        }
+        s = s.replacingOccurrences(of: "\\bCmd\\b", with: "Command", options: .regularExpression)
+        s = s.replacingOccurrences(of: "\\bCtrl\\b", with: "Control", options: .regularExpression)
+        return sayCounts(s)
+    }
+
+    private static let keyNames: [String: String] = [
+        "Cmd": "Command", "⌘": "Command", "Opt": "Option", "⌥": "Option",
+        "Ctrl": "Control", "⌃": "Control", "⇧": "Shift",
+    ]
+
+    /// "19/19 post-merge checks" is "19 of 19". A pair of equal numbers is
+    /// always a count; otherwise only out of five or more and followed by a
+    /// plural or a result ("12/40 tests passed"). Dates ("12/04/2026"),
+    /// fractions ("1/2 cup", "3/4 done") and "10/2" stay.
+    private static func sayCounts(_ text: String) -> String {
+        guard text.contains("/"),
+              let regex = try? NSRegularExpression(pattern: "(?<![\\w/.#-])(\\d{1,4})/(\\d{1,4})(?![\\w/]|\\.\\d)") else { return text }
+        var result = text
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).reversed() {
+            guard let whole = Range(match.range, in: text), let a = Range(match.range(at: 1), in: text),
+                  let b = Range(match.range(at: 2), in: text), let x = Int(text[a]), let y = Int(text[b]) else { continue }
+            let after = String(text[whole.upperBound...].prefix(60))
+            let counted = x == y || (x < y && y >= 5
+                && matches(after, "^\\s+(?:[A-Za-z-]+\\s+)?(?:[a-z-]*[a-z]s|passed|passing|green|failed|done|complete)\\b"))
+            guard counted, let range = Range(match.range, in: result) else { continue }
+            result.replaceSubrange(range, with: "\(text[a]) of \(text[b])")
+        }
+        return result
+    }
+
     /// One word, without its brackets and punctuation.
     static func say(_ word: String) -> String {
         // An absolute path is checked first: scratchpad paths run past the
@@ -84,7 +146,34 @@ public enum SpeakableNames {
         // No name is this long; a long run of symbols is left alone, and no
         // pattern below is ever tried on it.
         guard word.count <= 200 else { return word }
-        if matches(word, email) { return word }
+        // "greg@constellationgrc.com" as a person says it: "greg at
+        // constellationgrc dot com". Read as written it garbled, and no
+        // pattern below ever sees an address.
+        if matches(word, email) {
+            return word.replacingOccurrences(of: "@", with: " at ")
+                .replacingOccurrences(of: ".", with: " dot ")
+                .replacingOccurrences(of: "_", with: " underscore ")
+        }
+        // "~/Downloads": "your Downloads folder". Deeper paths keep the rules below.
+        if let folder = captures(word, "^~/([A-Za-z][A-Za-z0-9_-]*)/?$")?.first {
+            return "your \(folder) folder"
+        }
+        // "Abrial_HRS1_Background_Check_UNSIGNED.pdf": the name with spaces.
+        // Three or more parts and only the extension's dot, so
+        // "claude_desktop_config.before-restore.json" keeps its shape.
+        if let parts = captures(word, "^([A-Za-z0-9]+(?:_[A-Za-z0-9]+){2,})(\\.[a-z][a-z0-9]{0,15})$") {
+            return parts[0].replacingOccurrences(of: "_", with: " ") + parts[1]
+        }
+        // "--help" is "help"; a bare "--" is a dash and stays.
+        if let flag = captures(word, "^--([A-Za-z][A-Za-z0-9-]*)$")?.first { return words(flag) }
+        // "SHA-256" is "SHA 256"; "COVID-19" stays.
+        if let parts = captures(word, "^(SHA|AES|RSA|UTF)-(\\d+)$") { return parts[0] + " " + parts[1] }
+        // A bundle ID ("dev.vitruvian.remote", "com.apple.Safari") as words.
+        // A file ("dev.config.json") and a two-part name ("tools.json") stay.
+        if matches(word, "^(?:com|dev|org|io|net|app|ai|co|me)\\.[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)+$"),
+           let last = word.split(separator: ".").last, !fileExtensions.contains(String(last)) {
+            return word.split(separator: ".").map { words(String($0)) }.joined(separator: " ")
+        }
         // "@vitruviansoftware/opencode-vitruvian-orchestrator" is the package
         // "opencode-…". Only a package-shaped name: "@platform/infra" may be a
         // team handle and "@types/node" is left as written.
@@ -415,6 +504,9 @@ public enum SpeakableNames {
         ["mcp", "cli", "sdk", "api"].contains(word) ? word.uppercased() : word
     }
 
+    private static let fileExtensions: Set<String> = [
+        "json", "yaml", "yml", "md", "txt", "js", "ts", "swift", "py", "plist", "sh", "toml", "lock", "log", "zip", "pdf",
+    ]
     private static let email = "^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*\\.[A-Za-z]{2,}$"
     private static let fileName = "^[A-Za-z0-9_-]+(?:\\.[A-Za-z0-9_-]+)*\\.[a-z][a-z0-9]{0,15}$"
     private static let dotFile = "^\\.[a-z0-9][a-z0-9._-]*$"

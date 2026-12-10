@@ -132,6 +132,7 @@ rust_library(
     deps = [
         "//apps/mobile/vitruvian-remote/macagent/metrics",
         "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "//packages/mcp-server:vitruvian_mcp_server",
         "@crates//:rustls",
     ],
 )
@@ -174,6 +175,7 @@ rust_test(
     deps = [
         "//apps/mobile/vitruvian-remote/macagent/metrics",
         "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "//packages/mcp-server:vitruvian_mcp_server",
         "@crates//:rustls",
     ],
 )

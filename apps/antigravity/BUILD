@@ -85,7 +85,6 @@ rust_test(
     srcs = ["hook_json_helper.rs"],
     crate_root = "hook_json_helper.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_library(
@@ -94,14 +93,12 @@ rust_library(
     crate_name = "hooks_gen",
     crate_root = "hooks_gen_lib.rs",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_binary(
     name = "hooks-gen",
     srcs = ["hooks_gen.rs"],
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
     deps = [":hooks_gen_lib"],
 )
 
@@ -122,7 +119,6 @@ rust_test(
         PLUGIN_SUBPACKAGES = " ".join(PLUGIN_SUBPACKAGES),
         UNLISTED_HOOK_FILES = " ".join(["$(rootpaths %s)" % f for f in UNLISTED_HOOK_FILES]),
     ),
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Preserved label that .github/workflows/presubmit.yaml runs (generated from the

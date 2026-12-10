@@ -52,6 +52,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/vitruvian-tabs/revision"
 
 	"github.com/VitruvianSoftware/pulumi-library/go/pkg/cloud_run"
@@ -99,7 +100,7 @@ func main() {
 		// Revision names must be stable + referenceable for blue-green promote;
 		// derive the suffix from the digest's short hash (a digest is not a legal
 		// revision name itself). Shared with the deploy preflight via revision.
-		shortDigest, err := revision.ShortDigest(imageDigest)
+		shortDigest, err := revisionname.ShortDigest(imageDigest)
 		if err != nil {
 			return err
 		}
@@ -116,7 +117,7 @@ func main() {
 		// revisionNameFor. Rendered once here so the name and the deployed
 		// container are hashed from the SAME map and cannot drift.
 		serviceEnv := revision.EnvMap(project, cfg.Get("apiUrl"), cfg.Get("authPostmessageOrigin"), cfg.Get("corsOrigin"), sentryDsn)
-		revisionName := revision.Name(serviceName, shortDigest, serviceEnv)
+		revisionName := revisionname.Name(serviceName, shortDigest, serviceEnv)
 
 		promote := envOrConfigBool("TABULA_PROMOTE", cfg, "promote")
 		stableRevision := envOrConfig("TABULA_STABLE_REVISION", cfg, "stableRevision")
