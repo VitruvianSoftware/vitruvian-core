@@ -69,41 +69,95 @@ public enum SpokenTables {
     /// dropped and a pipe between words is a pause. Run after the lines are
     /// joined.
     public static func rewriteInline(_ text: String) -> String {
-        guard text.contains("|") else { return text }
-        var s = text
-        // One table at a time, from the first separator row.
-        var searchFrom = s.startIndex
-        while let separator = s.range(of: inlineSeparator, options: .regularExpression, range: searchFrom..<s.endIndex) {
-            let columns = separatorCells(String(s[separator]))
-            // The header row just before it, its pipes at both ends. Without
-            // them the header's first cell cannot be told from the prose
-            // before it, so only the separator goes and the header's pipes
-            // become pauses below.
-            guard columns > 0,
-                  let headerStart = s[..<separator.lowerBound].range(
-                      of: "\\|(?:[^|]*\\|){\(columns)}\\s*$", options: .regularExpression)?.lowerBound
-            else {
-                s.replaceSubrange(separator, with: " ")
-                searchFrom = s.startIndex
+        guard text.contains("|"), let regex = try? NSRegularExpression(pattern: inlineSeparator) else { return text }
+        // One pass from left to right: each separator row with its header
+        // just before it and its rows just after, said as one sentence.
+        var out = ""
+        var cursor = text.startIndex
+        for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let separator = Range(match.range, in: text), separator.lowerBound >= cursor else { continue }
+            let columns = separatorCells(String(text[separator]))
+            // Without a header row, its pipes at both ends, the header's
+            // first cell cannot be told from the prose before it, so only
+            // the separator goes and the header's pipes become pauses below.
+            guard columns > 0, let header = headerStart(text, before: separator.lowerBound, after: cursor, columns: columns) else {
+                out += text[cursor..<separator.lowerBound] + " "
+                cursor = separator.upperBound
                 continue
             }
-            var rows: [[String]] = []
-            var end = separator.upperBound
-            let row = "^\\s*\\|(?:[^|]*\\|){\(columns)}"
-            while let next = s[end...].range(of: row, options: .regularExpression), let cells = cells(of: String(s[next])) {
-                rows.append(cells)
-                end = next.upperBound
-            }
-            let said = sentence(rows)
-            s.replaceSubrange(headerStart..<end, with: " " + said + " ")
-            searchFrom = s.startIndex
+            let (rows, end) = inlineRows(text, from: separator.upperBound, columns: columns)
+            out += text[cursor..<header] + " " + sentence(rows) + " "
+            cursor = end
         }
+        out += text[cursor...]
         // A pipe left over: between words it is a pause, at either end nothing.
-        s = s.replacingOccurrences(of: "\\s*\\|+\\s*", with: ", ", options: .regularExpression)
+        var s = out.replacingOccurrences(of: "\\s*\\|+\\s*", with: ", ", options: .regularExpression)
         s = s.replacingOccurrences(of: "(^|[.!?:;,(]\\s*)(?:,\\s*)+", with: "$1", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?:\\s*,)+\\s*($|[.!?:;,)])", with: "$1", options: .regularExpression)
         return s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Where the header row ending just before `end` starts: the pipe
+    /// `columns + 1` pipes back, with only space after the last one. Nil
+    /// when the text before is not a header row, or it runs further back
+    /// than a header could (`headerLimit`), or past `floor`.
+    static func headerStart(_ t: String, before end: String.Index, after floor: String.Index, columns: Int) -> String.Index? {
+        var i = end
+        while i > floor, t[t.index(before: i)].isWhitespace { i = t.index(before: i) }
+        var pipes = 0
+        var steps = 0
+        while i > floor, steps < headerLimit {
+            i = t.index(before: i)
+            steps += 1
+            if t[i] == "|" {
+                pipes += 1
+                if pipes == columns + 1 { return i }
+            } else if pipes == 0 {
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// How far back a header row is looked for, in characters.
+    static let headerLimit = 4000
+
+    /// The rows after a one-line separator: each opens with a pipe and holds
+    /// at least `columns` cells; a row ends where the next opens ("| |") or
+    /// the text ends. A cell past `columns` belongs to the row when a pipe
+    /// closes it; other text after the last row is the prose that follows
+    /// the table. Returns the rows and where they end.
+    static func inlineRows(_ t: String, from start: String.Index, columns: Int) -> ([[String]], String.Index) {
+        func skipSpace(_ from: String.Index) -> String.Index {
+            var k = from
+            while k < t.endIndex, t[k].isWhitespace { k = t.index(after: k) }
+            return k
+        }
+        func opensRow(_ k: String.Index) -> Bool { k == t.endIndex || t[k] == "|" }
+        var rows: [[String]] = []
+        var end = start
+        rowLoop: while true {
+            let open = skipSpace(end)
+            guard open < t.endIndex, t[open] == "|" else { break }
+            var cells: [String] = []
+            var p = t.index(after: open)
+            while true {
+                guard let close = t[p...].firstIndex(of: "|") else { break rowLoop }
+                cells.append(t[p..<close].trimmingCharacters(in: .whitespaces))
+                p = t.index(after: close)
+                guard cells.count >= columns, !opensRow(skipSpace(p)) else {
+                    if cells.count >= columns { break }
+                    continue
+                }
+                // One more cell, closed by a pipe that ends the row?
+                if let next = t[p...].firstIndex(of: "|"), opensRow(skipSpace(t.index(after: next))) { continue }
+                break
+            }
+            rows.append(cells)
+            end = p
+        }
+        return (rows, end)
     }
 
     /// A separator row run inside a line: two or more cells of dashes

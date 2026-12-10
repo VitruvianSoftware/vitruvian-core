@@ -127,18 +127,25 @@ public enum SpeakableNames {
         // every replay ("number 6277", "PR 6277" and "sixty-two seventy-seven"
         // each lost or changed some). After "PR" or "issue" that word stands
         // for "number": "PR #6182" is "PR six one eight two". Not inside a
-        // word or an HTML entity ("C#7", "&#39;").
-        s = map(s, "(?i)(?:\\b(PRs?|pull requests?|issues?|tickets?)\\s+)?(?<![\\w&#/])#\\d{1,7}(?!\\w)") { match in
-            let hash = match.lastIndex(of: "#")!
+        // word or an HTML entity ("C#7", "&#39;"), and not a colour ("color
+        // #333", "#333;").
+        s = map(s, "(?i)(?:\\b(?:PRs?|pull requests?|issues?|tickets?)\\s+)?(?<![\\w&#/])"
+                + "(?<!(?:colou?r|background|fill|stroke|border|hex)[:=]?\\s?)#(?!(?:[0-9]{3}|[0-9]{6});)[0-9]{1,7}(?!\\w)") { match in
+            guard let hash = match.lastIndex(of: "#") else { return match }
             let lead = match[..<hash].trimmingCharacters(in: .whitespaces)
-            let digits = match[match.index(after: hash)...].map { digitNames[Int(String($0))!] }.joined(separator: " ")
-            return (lead.isEmpty ? "number" : lead) + " " + digits
+            let digits = match[match.index(after: hash)...].compactMap { $0.wholeNumberValue.map { digitNames[$0] } }
+            return (lead.isEmpty ? "number" : lead) + " " + digits.joined(separator: " ")
         }
-        // "-34 Go lines" is "minus 34", "+162 lines" "plus 162", only when
-        // the sign starts the word: ranges ("5-10"), dates ("2026-12-09") and
-        // time zones ("UTC-08:00") stay.
-        s = s.replacingOccurrences(of: "(?<![\\w.+\\-/])-(?=\\d)", with: "minus ", options: .regularExpression)
-        s = s.replacingOccurrences(of: "(?<![\\w.+\\-/])\\+(?=\\d)", with: "plus ", options: .regularExpression)
+        // "-34 Go lines" is "minus 34", "+162 lines" "plus 162", where a
+        // figure is listed: at the start, after a bracket or after a comma,
+        // semicolon or colon, or as a percentage. A command's option ("tail
+        // -20"), ranges ("5-10"), dates ("2026-12-09") and time zones
+        // ("UTC-08:00") stay.
+        for (sign, word) in [("-", "minus"), ("\\+", "plus")] {
+            s = s.replacingOccurrences(
+                of: "(?:^|(?<=[(\\[])|(?<=[,;:] ))\(sign)(?=[0-9])|(?<![\\w.+\\-/])\(sign)(?=[0-9]+(?:\\.[0-9]+)?%)",
+                with: word + " ", options: .regularExpression)
+        }
         // "94s/107s" is "94 and 107 seconds".
         s = s.replacingOccurrences(of: "(?<![\\w.])(\\d+(?:\\.\\d+)?)s ?/ ?(\\d+(?:\\.\\d+)?)s\\b", with: "$1 and $2 seconds", options: .regularExpression)
         // "51.4s" and "107s" are seconds, "120ms" milliseconds. A whole ten
@@ -151,20 +158,23 @@ public enum SpeakableNames {
     private static let digitNames = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]
 
     /// How long `text` was as written, for the speech length cap: what
-    /// `sayFigures` makes of "#6277" ("number six two seven seven") counts
-    /// as the five characters it was. Any run of two or more digit words
-    /// counts one character a digit, and a "number " before it one.
+    /// `sayFigures` makes of "#6277" ("number six two seven seven", "PR six
+    /// two seven seven") counts as the characters it was. Only digit words
+    /// after "number" or "PR" count so; other words count as they are.
     public static func writtenLength(_ text: String) -> Int {
         let digit = "(?:zero|one|two|three|four|five|six|seven|eight|nine)"
-        guard let regex = try? NSRegularExpression(pattern: "\\b(number )?\(digit)(?: \(digit)\\b)+") else { return text.count }
+        guard let regex = try? NSRegularExpression(
+            pattern: "(?i)\\b(?:(number)|PRs?|pull requests?|issues?|tickets?) (\(digit)(?: \(digit))*)\\b") else { return text.count }
         var length = text.count
         for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let range = Range(match.range, in: text) else { continue }
-            let run = text[range]
-            let words = run.split(separator: " ")
-            let digits = match.range(at: 1).location == NSNotFound ? words.count : words.count - 1
-            let written = digits + (digits == words.count ? 0 : 1)
-            length -= run.count - written
+            guard let spelled = Range(match.range(at: 2), in: text) else { continue }
+            let run = text[spelled]
+            // "number six two" was "#62": the word and the spaces go, a
+            // "#" comes back. After "PR" only the "#" comes back.
+            let digits = run.split(separator: " ").count
+            var saved = run.count - digits - 1
+            if let word = Range(match.range(at: 1), in: text) { saved += text[word].count + 1 }
+            length -= saved
         }
         return length
     }

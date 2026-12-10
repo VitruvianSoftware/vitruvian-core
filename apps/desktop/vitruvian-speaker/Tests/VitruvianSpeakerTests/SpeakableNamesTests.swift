@@ -484,16 +484,21 @@ import Testing
         // Once listed as left alone; now said digit by digit too.
         #expect(said("Approve PR #5896 on GitHub.") == "Approve PR five eight nine six on GitHub.")
         #expect(said("ranked #1 today") == "ranked number one today")
-        // Not inside a word, an HTML entity or a channel name.
+        // Not inside a word, an HTML entity, a channel name or a colour.
         #expect(said("C#7 and &#39; and #general and #6292abc") == "C#7 and &#39; and #general and #6292abc")
+        #expect(said("set color #333 and background: #000000, fill=#123; issue #333") == "set color #333 and background: #000000, fill=#123; issue three three three")
+        // Digits from other scripts are left as written, never a crash.
+        #expect(said("Fixed in #٣٠١.") == "Fixed in #٣٠١.")
     }
 
     @Test func aSignedFigureIsSaidWithItsSign() {
         #expect(said("(#6271, -34 Go lines), -45 net lines, +162 lines of tests (-1.5%)")
                 == "(number six two seven one, minus 34 Go lines), minus 45 net lines, plus 162 lines of tests (minus 1.5%)")
-        // Ranges, dates, time zones, dashes and options stay.
+        #expect(said("-6 hubs; down -5% and up +2.5%") == "minus 6 hubs; down minus 5% and up plus 2.5%")
+        // Ranges, dates, time zones, dashes and a command's options stay.
         #expect(said("pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
                 == "pages 5-10 on 2026-12-09 at UTC-08:00, 10 -- 12, x-1 and a - 3")
+        #expect(said("run tail -20 app.log or head -n 5, then sort -k2") == "run tail -20 app.log or head -n 5, then sort -k2")
     }
 
     @Test func secondsAreSaidAsSeconds() {
@@ -541,6 +546,9 @@ import Testing
         #expect(once.count > SpeechLength.full.maxCharacters)
         #expect(once.hasSuffix("more words here done."))
         #expect(GoogleHomeClient.cleanForSpeech(once, length: .full) == once)
+        // Ordinary words that happen to be digit names count as they are.
+        let prose = String(repeating: "one two ", count: 400) + "done."
+        #expect(GoogleHomeClient.cleanForSpeech(prose, length: .full).count <= SpeechLength.full.maxCharacters)
     }
 
     @Test func inlineCodeIsSaidInWordsToo() {
