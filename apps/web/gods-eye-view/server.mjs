@@ -151,6 +151,23 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+/** Extensions the build precompresses (keep in step with vite.config.js). */
+const PRECOMPRESSED_EXTENSIONS = new Set([
+  '.js', '.mjs', '.css', '.html', '.json', '.geojson', '.geojsonl', '.svg',
+  '.webmanifest', '.txt', '.wasm', '.glb', '.gltf',
+]);
+
+/** The content codings an Accept-Encoding header allows (q=0 refuses one). */
+function acceptedEncodings(header) {
+  const accepted = new Set();
+  for (const part of String(header || '').split(',')) {
+    const [name, ...params] = part.trim().toLowerCase().split(';');
+    const q = params.map((p) => p.trim()).find((p) => p.startsWith('q='));
+    if (name && !(q && Number(q.slice(2)) === 0)) accepted.add(name.trim());
+  }
+  return accepted;
+}
+
 async function statOrNull(filePath) {
   try {
     return await fs.promises.stat(filePath);
@@ -189,14 +206,36 @@ async function serveStatic(req, res, pathname) {
 
   const ext = path.extname(filePath).toLowerCase();
   const isImmutable = sanitizedPath.startsWith('/assets/') || sanitizedPath.startsWith('/cesium/');
+
+  // The build writes <file>.br and <file>.gz beside each compressible file
+  // (vite.config.js, gev-precompress); serve the one the client accepts.
+  let sendPath = filePath;
+  let sendSize = stat.size;
+  let encoding = null;
+  if (PRECOMPRESSED_EXTENSIONS.has(ext)) {
+    const accepted = acceptedEncodings(req.headers['accept-encoding']);
+    for (const [name, suffix] of [['br', '.br'], ['gzip', '.gz']]) {
+      if (!accepted.has(name)) continue;
+      const packed = await statOrNull(filePath + suffix);
+      if (packed && packed.isFile()) {
+        sendPath = filePath + suffix;
+        sendSize = packed.size;
+        encoding = name;
+        break;
+      }
+    }
+  }
+
   res.writeHead(200, {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-    'Content-Length': stat.size,
+    'Content-Length': sendSize,
+    ...(PRECOMPRESSED_EXTENSIONS.has(ext) ? { Vary: 'Accept-Encoding' } : {}),
+    ...(encoding ? { 'Content-Encoding': encoding } : {}),
     'Cache-Control': isImmutable
       ? 'public, max-age=31536000, immutable'
       : (ext === '.html' ? 'no-cache' : 'public, max-age=86400'),
   });
-  const stream = fs.createReadStream(filePath);
+  const stream = fs.createReadStream(sendPath);
   stream.on('error', (err) => {
     console.warn('[Server] Static file stream error:', err?.message);
     if (!res.headersSent) res.writeHead(500, { 'Content-Type': 'text/plain' });

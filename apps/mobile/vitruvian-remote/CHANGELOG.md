@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.80](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.79...vitruvian-remote-v0.1.80) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** read macOS volume via CoreAudio and watch WindowServer Mach ports ([#6257](https://github.com/VitruvianSoftware/vitruvian-core/issues/6257)) ([6af4b31](https://github.com/VitruvianSoftware/vitruvian-core/commit/6af4b311c91538e97f2a93ec765beff5b1eb9f2f))
+
 ## [0.1.79](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.78...vitruvian-remote-v0.1.79) (2026-12-09)
 
 

@@ -386,6 +386,29 @@ COMPONENTS = [
         "export_only": True,
     },
     {
+        # Export-only mirror of vitruvian-pagerduty-mcp (pdctl Rust CLI, MCP
+        # server, dashboard and agent plugins), exported like vitruvian-tesla-mcp:
+        # the folder becomes the mirror's root, so `cargo install --locked --git`
+        # finds Cargo.toml and Cargo.lock on top, and the mirror's own release.yml
+        # publishes pdctl archives, the .mcpb bundle and the Official MCP
+        # Registry entry. The Atrium tool zip is still released from here by
+        # vitruvian-pagerduty-mcp-release.yaml, so the monorepo's release-please
+        # files stay behind.
+        "name": "vitruvian-pagerduty-mcp",
+        "repo": "vitruvian-pagerduty-mcp",
+        "subtree": "apps/mcp/vitruvian-pagerduty-mcp",
+        "standalone_rev_id": "VITRUVIAN_PAGERDUTY_MCP_REV_ID",
+        "mode": "SQUASH",
+        "standalone_only": [],
+        "origin_only_exclude": [
+            "apps/mcp/vitruvian-pagerduty-mcp/OWNERS",
+            "apps/mcp/vitruvian-pagerduty-mcp/catalog-info.yaml",
+            "apps/mcp/vitruvian-pagerduty-mcp/release-please-config.json",
+            "apps/mcp/vitruvian-pagerduty-mcp/.release-please-manifest.json",
+        ],
+        "export_only": True,
+    },
+    {
         "name": "mcp-slack",
         "repo": "vitruvian-slack-mcp",
         "subtree": "apps/mcp/vitruvian-slack-mcp",

@@ -3,6 +3,7 @@ module github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/in
 go 1.26.10
 
 require (
+	github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname v0.0.0
 	github.com/VitruvianSoftware/pulumi-library/go/pkg/cloud_run v1.0.1
 	github.com/pulumi/pulumi-cloudflare/sdk/v5 v5.49.1
 	github.com/pulumi/pulumi-gcp/sdk/v9 v9.37.7
@@ -121,3 +122,5 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	lukechampine.com/frand v1.4.2 // indirect
 )
+
+replace github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname => ../revisionname
