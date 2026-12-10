@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.4...vitruvian-relay-connector-v0.1.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **vitruvian-relay-connector:** find new releases without GitHub's rate-limited API ([#6368](https://github.com/VitruvianSoftware/vitruvian-core/issues/6368)) ([8668235](https://github.com/VitruvianSoftware/vitruvian-core/commit/8668235911895563a0fc678694cc296c4a210ec4))
+
 ## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.3...vitruvian-relay-connector-v0.1.4) (2026-12-10)
 
 

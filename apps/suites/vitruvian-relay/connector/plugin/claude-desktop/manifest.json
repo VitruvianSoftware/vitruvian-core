@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "vitruvian-desktop-relay-mcp",
   "display_name": "Vitruvian Desktop Relay MCP",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
   "long_description": "Lets Claude Desktop check on and control Vitruvian Desktop Relay on this Mac: the vrelay connector that lets Claude on the web or your phone use this Mac. Tools: status, pause, reload rules, recent calls and updates. It runs the vrelay connector installed at ~/.local/share/vrelay/vrelay, so install that first (see the homepage). It cannot sign in or out, cannot edit the rules and cannot turn remote access back on after a pause (that is `vrelay resume`, in a terminal).",
   "author": {
