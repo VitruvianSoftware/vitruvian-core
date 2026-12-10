@@ -1,0 +1,443 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Reusable Rust server image pipeline (NBO Batch 3, track 5), extracted from
+# vitruvian-relay-image.yaml and vitruvian-slack-mcp-image.yaml, which were
+# 80% identical. Callers own the triggers (`on:`, paths filters), `permissions`
+# (contents: read, packages: write) and `concurrency`; this file owns the steps.
+#
+# Pipeline: build amd64 and --load it -> assert UID 10001 can run it and the
+# revision label is right -> (PR) build both platforms and discard -> (push)
+# log in to GHCR, build and push multi-platform with an SBOM -> verify the
+# pushed index has both platforms -> report the digest -> anonymous-pull check
+# -> scan the SBOM. PR runs never push.
+#
+# The image lives at ghcr.io/vitruviansoftware/<image-name>, so the workflow's own
+# GITHUB_TOKEN publishes it with no new secret. Multi-platform is not optional:
+# the homelab cluster mixes amd64 and arm64 nodes and the charts pin no node
+# class, so a single-platform image dies with `exec format error` on a later
+# reschedule. The binary is expected at /app/<image-name>.
+#
+# This job uses `github.event_name`, which in a called workflow is the CALLER's
+# event, so `pull_request` / push behaviour is decided by the caller's triggers.
+
+name: _rust-server-image
+
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        description: "GHCR package name under ghcr.io/vitruviansoftware/, also the binary name at /app/<image-name>"
+        required: true
+        type: string
+      context:
+        description: "Docker build context directory"
+        required: true
+        type: string
+      dockerfile:
+        description: "Dockerfile path passed with -f. Empty means <context>/Dockerfile."
+        required: false
+        type: string
+        default: ""
+      build-contexts:
+        description: "Space-separated name=path named build contexts"
+        required: false
+        type: string
+        default: "mcpauth=packages/mcp-auth"
+      verify-run-flags:
+        description: "Extra `docker run` flags for the UID 10001 runtime check (rootfs, capabilities, tmpfs)"
+        required: true
+        type: string
+      mcp-server-name:
+        description: "If set, the io.modelcontextprotocol.server.name label every image must carry"
+        required: false
+        type: string
+        default: ""
+      version-file:
+        description: "If set, a file holding X.Y.Z that is also pushed as an image tag"
+        required: false
+        type: string
+        default: ""
+      summary-note:
+        description: "Deploy-pointer line written to the job summary after the digest"
+        required: true
+        type: string
+    outputs:
+      digest:
+        description: "sha256 digest of the pushed multi-platform index (empty on pull_request)"
+        value: ${{ jobs.image.outputs.digest }}
+
+jobs:
+  image:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 50
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    env:
+      NAME: ${{ inputs.image-name }}
+      IMAGE: ghcr.io/vitruviansoftware/${{ inputs.image-name }}
+      PLATFORMS: linux/amd64,linux/arm64
+      CONTEXT: ${{ inputs.context }}
+      DOCKERFILE: ${{ inputs.dockerfile }}
+      BUILD_CONTEXTS: ${{ inputs.build-contexts }}
+      VERIFY_RUN_FLAGS: ${{ inputs.verify-run-flags }}
+      MCP_SERVER_NAME: ${{ inputs.mcp-server-name }}
+      VERSION_FILE: ${{ inputs.version-file }}
+      SUMMARY_NOTE: ${{ inputs.summary-note }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Built on the host architecture via cross-compilation inside the builder
+      # stage and zero-RUN distroless runtime stages, so no QEMU binfmt setup is
+      # needed.
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # Extra buildx args shared by every build below: -f and --build-context.
+      - name: Resolve build arguments
+        run: |
+          set -euo pipefail
+          extra=()
+          if [ -n "${DOCKERFILE}" ]; then
+            extra+=(-f "${DOCKERFILE}")
+          fi
+          for c in ${BUILD_CONTEXTS}; do
+            extra+=(--build-context "$c")
+          done
+          : > "${RUNNER_TEMP}/buildx-extra-args"
+          if [ "${#extra[@]}" -gt 0 ]; then
+            printf '%s\n' "${extra[@]}" > "${RUNNER_TEMP}/buildx-extra-args"
+          fi
+
+      # Native-arch single-platform build, loaded into the local daemon so the
+      # runtime assertions below can actually RUN the image. Multi-platform
+      # output cannot be --load'ed, so this is a separate invocation — it shares
+      # the buildx cache with the multi-platform build, so the amd64 layers are
+      # built once.
+      - name: Build (amd64, loaded for verification)
+        run: |
+          set -euo pipefail
+          mapfile -t extra < "${RUNNER_TEMP}/buildx-extra-args"
+          docker buildx build --load \
+            --build-arg GIT_REVISION="${GITHUB_SHA}" \
+            --platform linux/amd64 \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --tag "${NAME}:verify" \
+            "${extra[@]}" \
+            "${CONTEXT}"
+
+      # ASSERTION 1 — the pod runs as UID/GID 10001 (deployment.yaml
+      # securityContext), a UID that exists in no image layer, under the same
+      # filesystem and capability restrictions the chart imposes (the caller's
+      # verify-run-flags). Require `--version` to exit 0 and print the real binary
+      # banner (catching stub binaries too).
+      #
+      # It deliberately does NOT start the server: that needs real config and
+      # a reachable IdP, and a start attempt failing on config would not
+      # discriminate a permission fault from a missing variable.
+      - name: Verify UID 10001 can read and load the image
+        run: |
+          set -euo pipefail
+          # shellcheck disable=SC2086 # VERIFY_RUN_FLAGS is deliberately word-split
+          out="$(docker run --rm \
+            --user 10001:10001 \
+            ${VERIFY_RUN_FLAGS} \
+            --entrypoint "/app/${NAME}" \
+            "${NAME}:verify" \
+            --version)"
+          echo "$out"
+          case "$out" in
+            "${NAME} "*) ;;
+            *)
+              echo "::error::unexpected --version output: ${out}" >&2
+              exit 1
+              ;;
+          esac
+
+      # ASSERTION 2 — the provenance label. Nothing injects this automatically,
+      # so an absent label would look identical to a correct one until someone
+      # tried to tie a running digest back to a commit. No AR or GHCR repository
+      # in this org sets immutable tags, so a :<sha> tag is not a substitute.
+      - name: Verify the revision label on the built image
+        run: |
+          set -euo pipefail
+          got="$(docker image inspect "${NAME}:verify" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')"
+          if [ "$got" != "${GITHUB_SHA}" ]; then
+            echo "::error::org.opencontainers.image.revision is '${got}', expected '${GITHUB_SHA}'"
+            exit 1
+          fi
+          echo "revision label = ${got}"
+          if [ -n "${MCP_SERVER_NAME}" ]; then
+            mcp_name="$(docker image inspect "${NAME}:verify" \
+              --format '{{index .Config.Labels "io.modelcontextprotocol.server.name"}}')"
+            if [ "$mcp_name" != "${MCP_SERVER_NAME}" ]; then
+              echo "::error::io.modelcontextprotocol.server.name is '${mcp_name}', expected '${MCP_SERVER_NAME}'"
+              exit 1
+            fi
+            echo "mcp server label = ${mcp_name}"
+          fi
+
+      # The two assertions above run against amd64, because that is the only
+      # platform a runner can --load and execute. Without this step a PR would
+      # validate only half of why this workflow is multi-platform: an arm64-only
+      # build failure — an unavailable base image, a dependency with a native
+      # component, a QEMU fault — would first appear on merge to main.
+      #
+      # No --push and no --load: the output is discarded and only the build is
+      # exercised. The amd64 half is a cache hit from the step above, so this
+      # costs roughly one arm64 compile.
+      - name: Build both platforms (PR only, output discarded)
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          mapfile -t extra < "${RUNNER_TEMP}/buildx-extra-args"
+          docker buildx build \
+            --build-arg GIT_REVISION="${GITHUB_SHA}" \
+            --platform "${PLATFORMS}" \
+            --sbom=true \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            "${extra[@]}" \
+            "${CONTEXT}"
+
+      # Everything above runs on pull_request too. Everything below is the
+      # publish half and is skipped there — a PR must never be able to move the
+      # tag an internet-facing workload resolves.
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Build and push (multi-platform)
+        if: github.event_name != 'pull_request'
+        id: publish
+        run: |
+          set -euo pipefail
+          mapfile -t extra < "${RUNNER_TEMP}/buildx-extra-args"
+          # --sbom=true: the SBOM attestation is what the scan step below reads,
+          # so it can see the image's base layer (the reporting arm) and prove
+          # there is no package-installed application tree (APP_TREE=absent).
+          # buildx's default provenance attestation records how the image was
+          # built, not what is in it, so it is no substitute.
+          tags=(--tag "${IMAGE}:${GITHUB_SHA}")
+          if [ -n "${VERSION_FILE}" ]; then
+            VERSION="$(tr -d '[:space:]' < "${VERSION_FILE}")"
+            if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::expected X.Y.Z version in ${VERSION_FILE}, got '${VERSION}'"
+              exit 1
+            fi
+            tags+=(--tag "${IMAGE}:${VERSION}")
+          fi
+          tags+=(--tag "${IMAGE}:main")
+          docker buildx build --push \
+            --build-arg GIT_REVISION="${GITHUB_SHA}" \
+            --platform "${PLATFORMS}" \
+            --sbom=true \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max,image-manifest=true,oci-mediatypes=true,ignore-error=true" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            "${tags[@]}" \
+            "${extra[@]}" \
+            "${CONTEXT}"
+          # Read the digest back FROM THE REGISTRY rather than from buildx's
+          # --metadata-file, whose shape varies by driver. This @sha256 ref is
+          # what the chart pins; the tags above are human conveniences and
+          # are mutable, so nothing should ever deploy by tag.
+          digest="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_SHA}" \
+            --format '{{.Manifest.Digest}}')"
+          if [ -z "$digest" ]; then
+            echo "::error::could not resolve the pushed image digest"
+            exit 1
+          fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      # ASSERTION 3 — re-verify on the PUSHED index, not the local image. The
+      # local checks above prove the build was right; this proves what landed in
+      # the registry is the same thing. Both platforms must be present, or the
+      # mixed-architecture scheduling problem in this file's header is back.
+      - name: Verify the pushed manifest
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          ref="${IMAGE}@${DIGEST}"
+          # `.Image` on a multi-platform ref is a map keyed by platform, so one
+          # read answers both questions: an absent platform is a missing key,
+          # and the label lives on each per-platform image CONFIG rather than on
+          # the index — checking a single platform would leave the other
+          # unverified while reporting green.
+          img="$(docker buildx imagetools inspect "${ref}" --format '{{json .Image}}')"
+          for want in linux/amd64 linux/arm64; do
+            got="$(echo "$img" | jq -r --arg p "$want" \
+              '.[$p].config.Labels["org.opencontainers.image.revision"] // "ABSENT"')"
+            if [ "$got" = "null" ] || [ "$got" = "ABSENT" ]; then
+              echo "::error::pushed index has no ${want} image with a revision label — the cluster has nodes of that architecture"
+              exit 1
+            fi
+            if [ "$got" != "${GITHUB_SHA}" ]; then
+              echo "::error::${want} revision label is '${got}', expected '${GITHUB_SHA}'"
+              exit 1
+            fi
+            if [ -n "${MCP_SERVER_NAME}" ]; then
+              mcp_name="$(echo "$img" | jq -r --arg p "$want" \
+                '.[$p].config.Labels["io.modelcontextprotocol.server.name"] // "ABSENT"')"
+              if [ "$mcp_name" != "${MCP_SERVER_NAME}" ]; then
+                echo "::error::${want} io.modelcontextprotocol.server.name is '${mcp_name}'"
+                exit 1
+              fi
+              echo "${want}: revision=${got} mcp=${mcp_name}"
+            else
+              echo "${want}: revision=${got}"
+            fi
+          done
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+
+      - name: Report the digest
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          {
+            echo "### ${NAME} image published"
+            echo
+            echo '```'
+            echo "${IMAGE}@${DIGEST}"
+            echo '```'
+            echo
+            echo "${SUMMARY_NOTE}"
+            echo "Tie it back to this commit via the \`org.opencontainers.image.revision\` label, never the tag —"
+            echo "no AR or GHCR repository in this org sets immutable tags."
+          } >> "$GITHUB_STEP_SUMMARY"
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+
+      # ASSERTION 4 — the cluster pulls this image with NO credential. The chart
+      # declares no imagePullSecrets and the pod no serviceAccountName, so a
+      # package that is not anonymously pullable is ImagePullBackOff on first
+      # sync, presenting as a broken deploy rather than as a permissions
+      # setting.
+      #
+      # It MEASURES the property with the only instrument that can: an
+      # anonymous request. Authenticated checks cannot answer this — they
+      # succeed on a private package, and our tokens lack `read:packages`
+      # anyway (measured across three sessions; `admin:org` does NOT cover it).
+      #
+      # Retried because a freshly pushed package can take a moment to become
+      # servable, and a race would otherwise fail a correct publish.
+      #
+      # WHAT A GREEN HERE DOES NOT MEAN (issue #1507). On `pull_request` the
+      # step is skipped (PR runs never push, so there is no digest to fetch),
+      # and on `main` the package is expected to come out public, so the fetch
+      # succeeds. The failure branch has no foreseeable execution, but the gate
+      # CAN go red, without making anything private and without a credential:
+      #
+      #   GET https://ghcr.io/token?scope=repository:vitruviansoftware/<pkg>:pull
+      #     vitruviansoftware/charts/whoami           403, empty token, curl -sf exit 56
+      #     vitruviansoftware/vitruvian-slack-mcp     200, token returned, curl -sf exit 0
+      #
+      # A real private package in this org yields a non-zero `curl -sf` exit and
+      # an empty token, so `[ -n "${token}" ]` is false, all three attempts fall
+      # through and the step exits 1.
+      #
+      # BOUND, because "it can fail" and "it fails for the right reason" are
+      # different claims and only the first has evidence: the control above
+      # exercises the TOKEN hop only. The manifest fetch after it is unexercised
+      # in the negative. It can only be stricter than the token it depends on —
+      # the safe direction — but nobody has demonstrated that.
+      #
+      # The first push of a NEW package may start private; fix with a token
+      # carrying write:packages (GITHUB_TOKEN cannot):
+      #   gh api -X PATCH /orgs/vitruviansoftware/packages/container/<image-name> -f visibility=public
+      - name: Verify the image is anonymously pullable
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          ref="${IMAGE}@${DIGEST}"
+          for attempt in 1 2 3; do
+            token="$(curl -sf "https://ghcr.io/token?scope=repository:vitruviansoftware/${NAME}:pull&service=ghcr.io" \
+              | jq -r '.token // empty' || true)"
+            if [ -n "${token}" ] && curl -sf -o /dev/null \
+                 -H "Authorization: Bearer ${token}" \
+                 -H "Accept: application/vnd.oci.image.index.v1+json" \
+                 "https://ghcr.io/v2/vitruviansoftware/${NAME}/manifests/${DIGEST}"; then
+              echo "anonymous pull of ${ref} succeeded — the package is public"
+              exit 0
+            fi
+            echo "attempt ${attempt}: not yet anonymously pullable"
+            sleep 10
+          done
+          echo "::error::${ref} is NOT anonymously pullable. The cluster pulls with no credential"
+          echo "::error::(no imagePullSecrets in the chart), so this would be ImagePullBackOff on sync."
+          echo "::error::Fix with a token carrying write:packages — GITHUB_TOKEN cannot do this:"
+          echo "::error::  gh api -X PATCH /orgs/vitruviansoftware/packages/container/${NAME} -f visibility=public"
+          exit 1
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+
+      # ASSERTION 5 — the image's SBOM, scanned (#1503).
+      #
+      # The server is Rust built with `cargo build --locked` from a committed
+      # lockfile `osv-scan` already scans, so the crates cannot drift from the
+      # scanned set. The blocking arm therefore runs with APP_TREE=absent: it
+      # requires that no package-managed tree has crept back into the image, and
+      # refuses if one has. The reporting arm still lists advisories in the
+      # distroless base.
+      #
+      # #1504 attached the SBOM this reads. Attaching an SBOM is not scanning it.
+      # See tools/ci/src/image_sbom_scan/lib.rs for the two arms.
+      #
+      # BOUND, stated because the green does not carry it: this cannot pre-empt a
+      # merge. PR runs build but never push, so there is no published index and
+      # no attestation to fetch — which is why the step carries the same
+      # `!= 'pull_request'` guard as the publish itself. It reddens the PUBLISH,
+      # after the merge. Making it a PR gate needs the SBOM read out of a local
+      # build rather than the registry, which is a different change.
+      # .github/actions/install-pinned-tool, with the same version pin as
+      # supply-chain.yaml's install step: one scanner version across the repo,
+      # so a finding here and a finding there are the same instrument.
+      - name: Install osv-scanner (pinned + checksum-verified)
+        if: github.event_name != 'pull_request'
+        uses: ./.github/actions/install-pinned-tool
+        with:
+          base-url: https://github.com/google/osv-scanner/releases/download/v2.6.0
+          asset: osv-scanner_linux_amd64
+          bin-name: osv-scanner
+          mode: raw
+
+      - name: Build //tools/ci:image_sbom_scan (no Bazel on this job)
+        if: github.event_name != 'pull_request'
+        id: sbom-scan-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: image_sbom_scan
+
+      - name: Scan the published image's SBOM for known advisories
+        if: github.event_name != 'pull_request'
+        env:
+          IMAGE_SBOM_SCAN: ${{ steps.sbom-scan-bin.outputs.path }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+          # Since #3985 the server is a Rust binary built --locked from a
+          # lockfile osv-scan covers: no /app/node_modules, nothing for the
+          # blocking arm to scan. `absent` makes the scan require that, and refuse if a package
+          # tree ever comes back. See the script header.
+          APP_TREE: absent
+        run: |
+          set -euo pipefail
+          "$IMAGE_SBOM_SCAN"
