@@ -550,13 +550,17 @@ impl Host for Github {
     fn platform(&self) -> (String, String) {
         ("macos".into(), "aarch64".into())
     }
-    fn get(&self, _url: &str) -> std::result::Result<String, NetError> {
-        let items: Vec<String> = self
-            .0
-            .iter()
-            .map(|v| format!(r#"{{"ref":"refs/tags/vitruvian-relay-connector-v{v}"}}"#))
-            .collect();
-        Ok(format!("[{}]", items.join(",")))
+    fn git_upload_pack(&self, _url: &str, _req: &[u8]) -> std::result::Result<Vec<u8>, NetError> {
+        let mut out = Vec::new();
+        for v in self.0 {
+            let line = format!(
+                "{} refs/tags/vitruvian-relay-connector-v{v}\n",
+                "a".repeat(40)
+            );
+            out.extend(crate::update::pkt_line(line.as_bytes()));
+        }
+        out.extend(b"0000");
+        Ok(out)
     }
     fn download(&self, _: &str, _: &Path, _: u64) -> std::result::Result<Fetched, NetError> {
         panic!("a check never downloads");

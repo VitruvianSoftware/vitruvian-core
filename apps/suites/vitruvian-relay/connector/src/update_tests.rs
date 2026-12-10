@@ -38,19 +38,32 @@ fn v(s: &str) -> Version {
     Version::parse(s).unwrap()
 }
 
-fn refs(versions: &[&str]) -> String {
-    let items: Vec<String> = versions
+/// What GitHub's `git-upload-pack` answers to [`ls_refs_request`]: one
+/// pkt-line per ref, then a flush.
+fn answer(names: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (i, n) in names.iter().enumerate() {
+        let oid = format!("{:040x}", i + 1);
+        out.extend(pkt_line(format!("{oid} {n}\n").as_bytes()));
+    }
+    out.extend(b"0000");
+    out
+}
+
+/// [`answer`] for release tags of these versions.
+fn refs(versions: &[&str]) -> Vec<u8> {
+    let names: Vec<String> = versions
         .iter()
-        .map(|t| format!(r#"{{"ref":"refs/tags/{TAG_PREFIX}{t}"}}"#))
+        .map(|t| format!("refs/tags/{TAG_PREFIX}{t}"))
         .collect();
-    format!("[{}]", items.join(","))
+    answer(&names.iter().map(String::as_str).collect::<Vec<_>>())
 }
 
 /// Everything outside the process, scripted. `Mutex`es because the trait
 /// takes `&self`.
 struct Fake {
     platform: (String, String),
-    refs: String,
+    refs: Vec<u8>,
     /// Asset name -> bytes; a name not here is a 404.
     assets: HashMap<String, Vec<u8>>,
     /// The file name (`vrelay`, `install`, or `running`) -> its Team ID.
@@ -70,8 +83,10 @@ struct Fake {
     requirements: Mutex<Vec<(String, String)>>,
     unpack_tops: Mutex<Vec<String>>,
     ran_version: Mutex<u32>,
-    /// What `get` and `download` fail with, when they do.
+    /// What `git_upload_pack` and `download` fail with, when they do.
     get_error: Option<NetError>,
+    /// The bodies `git_upload_pack` was sent.
+    requests: Mutex<Vec<Vec<u8>>>,
     download_error: Option<NetError>,
     /// What `unpack` makes inside the folder it is given.
     layout: fn(&Path, &Version),
@@ -124,6 +139,7 @@ impl Fake {
             unpack_tops: Mutex::new(vec![]),
             ran_version: Mutex::new(0),
             get_error: None,
+            requests: Mutex::new(vec![]),
             download_error: None,
             layout: good_layout,
             urls: Mutex::new(vec![]),
@@ -161,8 +177,9 @@ impl Host for Fake {
     fn platform(&self) -> (String, String) {
         self.platform.clone()
     }
-    fn get(&self, url: &str) -> std::result::Result<String, NetError> {
+    fn git_upload_pack(&self, url: &str, request: &[u8]) -> std::result::Result<Vec<u8>, NetError> {
         self.urls.lock().unwrap().push(url.to_string());
+        self.requests.lock().unwrap().push(request.to_vec());
         if let Some(e) = &self.get_error {
             return Err(e.clone());
         }
@@ -276,7 +293,7 @@ fn opts(name: &str) -> (Options, PathBuf) {
             log_dir: t.join("logs"),
             tmp_root: t.join("tmp"),
             source: Source {
-                api: "https://api.test".into(),
+                git: "https://git.test".into(),
                 download: "https://dl.test".into(),
             },
             node: None,
@@ -311,13 +328,15 @@ fn updates_when_every_check_passes() {
     assert_eq!(
         h.urls(),
         [
-            "https://api.test/repos/VitruvianSoftware/vitruvian-core/git/matching-refs/tags/vitruvian-relay-connector-v",
+            "https://git.test/VitruvianSoftware/vitruvian-core.git/git-upload-pack",
             "https://dl.test/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.2.0/vrelay-0.2.0-darwin-arm64.tar.gz.sha256",
             "https://dl.test/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-relay-connector-v0.2.0/vrelay-0.2.0-darwin-arm64.tar.gz",
         ]
     );
     let installs = h.installs.lock().unwrap();
     assert_eq!(installs.len(), 1);
+    // The tag list was asked for with one ls-refs for the release prefix.
+    assert_eq!(*h.requests.lock().unwrap(), [ls_refs_request()]);
     let (install, from, node) = &installs[0];
     assert!(install.ends_with("vrelay-0.2.0/install"), "{install:?}");
     assert!(from.ends_with("vrelay-0.2.0"), "{from:?}");
@@ -471,7 +490,7 @@ fn a_release_whose_vrelay_is_older_than_its_tag_is_refused() {
 fn the_newest_version_is_chosen_by_number() {
     let json = refs(&["0.9.0", "0.10.0", "0.2.0"]);
     assert_eq!(newest_tag(&json).unwrap(), Some(v("0.10.0")));
-    assert_eq!(newest_tag("[]").unwrap(), None);
+    assert_eq!(newest_tag(b"0000").unwrap(), None);
 }
 
 #[test]
@@ -490,23 +509,106 @@ fn tags_that_are_not_plain_semver_are_never_chosen() {
     h.refs = json;
     refused_with(run(&o, &h, Mode::Update), "will not install");
     assert_eq!(h.urls().len(), 1);
-    // Garbage from the API is not trusted either.
-    assert!(newest_tag("not json").is_err());
-    assert!(newest_tag(r#"{"message":"rate limited"}"#).is_err());
-    assert!(newest_tag(r#"[{"ref":7}]"#).is_err());
+    // Garbage is not trusted either.
+    assert!(newest_tag(b"not a ref list").is_err());
+    assert!(newest_tag(br#"[{"ref":"refs/tags/vitruvian-relay-connector-v9.0.0"}]"#).is_err());
+}
+
+#[test]
+fn the_ls_refs_request_asks_for_the_release_tags_only() {
+    assert_eq!(
+        ls_refs_request(),
+        b"0014command=ls-refs\n0001\
+          0035ref-prefix refs/tags/vitruvian-relay-connector-v\n0000"
+            .to_vec()
+    );
+    assert_eq!(pkt_line(b"a\n"), b"0006a\n");
+}
+
+#[test]
+fn an_ls_refs_answer_is_read_strictly() {
+    let good = answer(&["refs/tags/a", "refs/tags/b"]);
+    assert_eq!(
+        parse_ls_refs(&good).unwrap(),
+        ["refs/tags/a", "refs/tags/b"]
+    );
+    // Attributes after the name (`peeled:`, `symref-target:`) are ignored; a
+    // SHA-256 repository's 64-digit ids are taken; the newline is optional.
+    let mut odd =
+        pkt_line(format!("{} refs/tags/a peeled:{}\n", "b".repeat(40), "c".repeat(40)).as_bytes());
+    odd.extend(pkt_line(
+        format!("{} refs/tags/b", "d".repeat(64)).as_bytes(),
+    ));
+    odd.extend(b"0000");
+    assert_eq!(parse_ls_refs(&odd).unwrap(), ["refs/tags/a", "refs/tags/b"]);
+    assert_eq!(parse_ls_refs(b"0000").unwrap(), Vec::<String>::new());
+    // The length's hex digits may be either case.
+    let upper = format!(
+        "005A{} refs/tags/vitruvian-relay-connector-v10.11.4\n0000",
+        "f".repeat(40)
+    );
+    assert_eq!(upper.len(), 0x5a + 4);
+    assert_eq!(
+        parse_ls_refs(upper.as_bytes()).unwrap(),
+        ["refs/tags/vitruvian-relay-connector-v10.11.4"]
+    );
+
+    let err_line = [
+        pkt_line(b"ERR upload-pack: not our ref\n"),
+        b"0000".to_vec(),
+    ]
+    .concat();
+    for (bad, needle) in [
+        (b"".to_vec(), "ends before"),
+        (good[..good.len() - 4].to_vec(), "ends before"),
+        (good[..10].to_vec(), "runs past the end"),
+        (
+            [good.clone(), b"junk".to_vec()].concat(),
+            "more after its end",
+        ),
+        (b"<!DOCTYPE html><html>".to_vec(), "<!DOCTYPE"),
+        (err_line, "not our ref"),
+        ([b"0001".to_vec(), good.clone()].concat(), "special line"),
+        ([b"0002".to_vec(), good.clone()].concat(), "special line"),
+        ([b"0003".to_vec(), good.clone()].concat(), "special line"),
+        // An empty line (length 4, no payload) names nothing.
+        ([b"0004".to_vec(), good.clone()].concat(), "object id"),
+        (
+            [pkt_line(b"zz refs/tags/a\n"), b"0000".to_vec()].concat(),
+            "object id",
+        ),
+        (
+            [
+                pkt_line(format!("{}\n", "e".repeat(40)).as_bytes()),
+                b"0000".to_vec(),
+            ]
+            .concat(),
+            "names no ref",
+        ),
+    ] {
+        let e = parse_ls_refs(&bad).unwrap_err();
+        assert!(e.contains(needle), "{needle:?} not in {e:?}");
+    }
 }
 
 #[test]
 fn a_tag_of_another_product_is_not_a_vrelay_release() {
-    let json = r#"[{"ref":"refs/tags/vitruvian-speaker-v9.0.0"},{"ref":"refs/tags/vitruvian-relay-connector-v0.2.0"}]"#;
-    assert_eq!(newest_tag(json).unwrap(), Some(v("0.2.0")));
+    // The prefix is asked for, but what comes back is filtered again.
+    let refs = answer(&[
+        "refs/tags/vitruvian-speaker-v9.0.0",
+        "refs/heads/vitruvian-relay-connector-v9.0.0",
+        "refs/tags/vitruvian-relay-connector-v0.2.0",
+    ]);
+    assert_eq!(newest_tag(&refs).unwrap(), Some(v("0.2.0")));
+    let only_others = answer(&["refs/tags/vitruvian-speaker-v9.0.0"]);
+    assert_eq!(newest_tag(&only_others).unwrap(), None);
 }
 
 #[test]
 fn no_release_yet_is_not_an_error() {
     let (o, _t) = opts("none");
     let mut h = Fake::new();
-    h.refs = "[]".into();
+    h.refs = b"0000".to_vec();
     assert_eq!(run(&o, &h, Mode::Update), Ok(Outcome::NoRelease));
 }
 
@@ -707,17 +809,24 @@ fn a_release_without_files_is_not_an_error_yet() {
 }
 
 #[test]
-fn a_rate_limit_is_try_later_not_an_error() {
-    // Asking for the tag list, and downloading, with either status.
+fn a_rate_limit_or_no_network_is_try_later_not_an_error() {
+    // Asking for the tag list, and downloading: rate limited with either
+    // status, or GitHub not reachable at all.
     for (which, code) in [
-        ("get", 403),
-        ("get", 429),
-        ("download", 403),
-        ("download", 429),
+        ("get", "403"),
+        ("get", "429"),
+        ("get", "unreachable"),
+        ("download", "403"),
+        ("download", "429"),
+        ("download", "unreachable"),
     ] {
         let (o, t) = opts("rate-limit");
         let mut h = Fake::new();
-        let limited = NetError::RateLimited(format!("HTTP {code}"));
+        let limited = if code == "unreachable" {
+            NetError::Unreachable("cannot reach GitHub (unreachable)".into())
+        } else {
+            NetError::RateLimited(format!("HTTP {code}"))
+        };
         if which == "get" {
             h.get_error = Some(limited);
         } else {
@@ -725,7 +834,7 @@ fn a_rate_limit_is_try_later_not_an_error() {
         }
         let r = run(&o, &h, Mode::Update);
         match &r {
-            Ok(Outcome::TryLater(why)) => assert!(why.contains(&code.to_string()), "{why}"),
+            Ok(Outcome::TryLater(why)) => assert!(why.contains(code), "{why}"),
             other => panic!("{which} {code}: {other:?}"),
         }
         assert_eq!(h.installed(), 0);
@@ -742,13 +851,13 @@ fn a_rate_limit_is_try_later_not_an_error() {
         // Nothing is left behind.
         assert!(std::fs::read_dir(t.join("tmp")).unwrap().next().is_none());
     }
-    // Any other network failure is still a failure.
+    // Any other network failure (GitHub answering 500, say) is still a failure.
     let (o, _t) = opts("net-failure");
     let mut h = Fake::new();
-    h.get_error = Some(NetError::Failed("cannot reach api.test".into()));
+    h.get_error = Some(NetError::Failed("GitHub answered 500".into()));
     assert_eq!(
         run(&o, &h, Mode::Update),
-        Err(Failure::Failed("cannot reach api.test".into()))
+        Err(Failure::Failed("GitHub answered 500".into()))
     );
 }
 
@@ -887,6 +996,10 @@ fn every_outcome_says_something() {
             "0.1.0 -> 0.2.0",
         ),
         (Err(Failure::Failed("x".into())), "failed: x"),
+        (
+            Ok(Outcome::TryLater("cannot reach GitHub".into())),
+            "skipped: cannot reach GitHub; will try again later",
+        ),
     ] {
         assert!(describe(&r).contains(want), "{r:?}: {}", describe(&r));
     }
@@ -1294,17 +1407,52 @@ mod real {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
+    /// Every request a [`serve`] server was sent, whole (head and body).
+    type Seen = std::sync::Arc<Mutex<Vec<Vec<u8>>>>;
+
     /// Serves `routes` (path -> status and body) on 127.0.0.1 until the
     /// test ends. Returns the base URL.
     fn serve(routes: Vec<(&'static str, u16, Vec<u8>)>) -> String {
+        serve_seen(routes).0
+    }
+
+    /// One whole request: the head, then as much body as it says it has.
+    fn read_request(s: &mut std::net::TcpStream) -> Vec<u8> {
+        let mut req = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = s.read(&mut buf).unwrap_or(0);
+            if n == 0 {
+                return req;
+            }
+            req.extend_from_slice(&buf[..n]);
+            let Some(end) = req.windows(4).position(|w| w == b"\r\n\r\n") else {
+                continue;
+            };
+            let head = String::from_utf8_lossy(&req[..end]).to_ascii_lowercase();
+            let body_len = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length:"))
+                .and_then(|n| n.trim().parse::<usize>().ok())
+                .unwrap_or(0);
+            if req.len() >= end + 4 + body_len {
+                return req;
+            }
+        }
+    }
+
+    /// [`serve`], also keeping every request it was sent.
+    fn serve_seen(routes: Vec<(&'static str, u16, Vec<u8>)>) -> (String, Seen) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen: Seen = Default::default();
+        let log = seen.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(mut s) = stream else { return };
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let raw = read_request(&mut s);
+                log.lock().unwrap().push(raw.clone());
+                let req = String::from_utf8_lossy(&raw).to_string();
                 let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
                 let (status, body) = routes
                     .iter()
@@ -1319,31 +1467,69 @@ mod real {
                 let _ = s.write_all(&body);
             }
         });
-        base
+        (base, seen)
+    }
+
+    /// Where a real run sends its ls-refs, on a [`serve`] server.
+    fn upload_pack_path() -> &'static str {
+        Box::leak(format!("/{REPO}.git/git-upload-pack").into_boxed_str())
+    }
+
+    /// The same place for both, as on GitHub.
+    fn source(base: &str) -> Source {
+        Source {
+            git: base.to_string(),
+            download: base.to_string(),
+        }
     }
 
     #[test]
-    fn get_download_and_the_size_limit() {
-        let base = serve(vec![
-            ("/refs", 200, b"[1,2]".to_vec()),
+    fn ls_refs_download_and_the_size_limit() {
+        let (base, seen) = serve_seen(vec![
+            ("/r.git/git-upload-pack", 200, b"0000".to_vec()),
             ("/file", 200, b"0123456789".to_vec()),
-            (
-                "/limited",
-                403,
-                br#"{"message":"API rate limit exceeded"}"#.to_vec(),
-            ),
+            ("/limited", 429, b"Too many requests".to_vec()),
+            ("/huge", 200, vec![b'0'; 1024 * 1024 + 1]),
         ]);
         let host = SystemHost::new();
-        assert_eq!(host.get(&format!("{base}/refs")).unwrap(), "[1,2]");
-        match host.get(&format!("{base}/limited")).unwrap_err() {
+        let url = format!("{base}/r.git/git-upload-pack");
+        assert_eq!(
+            host.git_upload_pack(&url, &ls_refs_request()).unwrap(),
+            b"0000"
+        );
+        // A git protocol v2 POST: its content type, v2 asked for, and the
+        // request as the body.
+        let req = seen.lock().unwrap()[0].clone();
+        let end = req.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8_lossy(&req[..end]).to_ascii_lowercase();
+        assert!(head.starts_with("post /r.git/git-upload-pack "), "{head}");
+        for h in [
+            "content-type: application/x-git-upload-pack-request",
+            "accept: application/x-git-upload-pack-result",
+            "git-protocol: version=2",
+        ] {
+            assert!(head.lines().any(|l| l == h), "{h:?} not in {head}");
+        }
+        assert_eq!(&req[end + 4..], ls_refs_request().as_slice());
+        match host
+            .git_upload_pack(&format!("{base}/limited"), b"")
+            .unwrap_err()
+        {
             NetError::RateLimited(m) => {
-                assert!(
-                    m.contains("403") && m.contains("API rate limit exceeded"),
-                    "{m}"
-                )
+                assert!(m.contains("429") && m.contains("Too many requests"), "{m}")
             }
             other => panic!("{other:?}"),
         }
+        // An answer past the cap is refused, not read on and on.
+        assert!(matches!(
+            host.git_upload_pack(&format!("{base}/huge"), b""),
+            Err(NetError::Failed(m)) if m.contains("more than")
+        ));
+        // Nothing listening: unreachable, which is "try later".
+        assert!(matches!(
+            host.git_upload_pack("http://127.0.0.1:1/r.git/git-upload-pack", b""),
+            Err(NetError::Unreachable(m)) if m.contains("cannot reach GitHub")
+        ));
 
         let t = test_dir("real-download");
         std::fs::create_dir_all(&t).unwrap();
@@ -1376,24 +1562,80 @@ mod real {
     }
 
     #[test]
+    fn a_real_run_reads_the_newest_release_from_ls_refs() {
+        let (base, seen) = serve_seen(vec![(
+            upload_pack_path(),
+            200,
+            refs(&["0.1.0", "0.3.0", "0.2.0", "0.4.0-rc.1"]),
+        )]);
+        let (mut o, _t) = opts("real-ls-refs");
+        o.source = source(&base);
+        assert_eq!(
+            run(&o, &apple_silicon_host(), Mode::Check),
+            Ok(Outcome::Available {
+                current: v("0.1.0"),
+                latest: v("0.3.0")
+            })
+        );
+        // One request, to the git endpoint.
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_rate_limited_api_is_never_asked() {
+        // The 2026-12-10 failure: the REST API answering every caller from this
+        // address with 403 "API rate limit exceeded", so 0.1.3 could not see
+        // 0.1.4. Served here at the path the old updater asked, with the git
+        // endpoint working: the update is found, and the API is not touched.
+        let api = Box::leak(
+            format!("/repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}").into_boxed_str(),
+        );
+        let (base, seen) = serve_seen(vec![
+            (
+                api,
+                403,
+                br#"{"message":"API rate limit exceeded for 203.0.113.7."}"#.to_vec(),
+            ),
+            (upload_pack_path(), 200, refs(&["0.1.3", "0.1.4"])),
+        ]);
+        let (mut o, _t) = opts("real-no-api");
+        o.current = v("0.1.3");
+        o.source = source(&base);
+        assert_eq!(
+            run(&o, &apple_silicon_host(), Mode::Check),
+            Ok(Outcome::Available {
+                current: v("0.1.3"),
+                latest: v("0.1.4")
+            })
+        );
+        for req in seen.lock().unwrap().iter() {
+            let line = String::from_utf8_lossy(req)
+                .lines()
+                .next()
+                .unwrap_or("")
+                .to_string();
+            assert!(!line.contains("/repos/"), "the API was asked: {line}");
+        }
+        // And on this Mac nothing points at the API host at all.
+        let gh = Source::github();
+        assert!(!format!("{gh:?}").contains("api.github.com"), "{gh:?}");
+        assert_eq!(gh.git, "https://github.com");
+    }
+
+    #[test]
     fn github_saying_403_or_429_ends_a_real_run_as_try_later() {
-        let refs = format!("/repos/{REPO}/git/matching-refs/tags/{TAG_PREFIX}");
-        let refs: &'static str = Box::leak(refs.into_boxed_str());
         for code in [403u16, 429] {
             let base = serve(vec![(
-                refs,
+                upload_pack_path(),
                 code,
-                br#"{"message":"API rate limit exceeded"}"#.to_vec(),
+                b"rate limit exceeded".to_vec(),
             )]);
             let (mut o, _t) = opts("real-rate-limit");
-            o.source = Source {
-                api: base.clone(),
-                download: base,
-            };
+            o.source = source(&base);
             let r = run(&o, &apple_silicon_host(), Mode::Update);
             match &r {
                 Ok(Outcome::TryLater(why)) => assert!(
-                    why.contains(&code.to_string()) && why.contains("API rate limit exceeded"),
+                    why.contains(&code.to_string()) && why.contains("rate limit exceeded"),
                     "{why}"
                 ),
                 other => panic!("{code}: {other:?}"),
@@ -1406,16 +1648,94 @@ mod real {
             assert!(log.contains("try again later"), "{log}");
         }
         // A server error is not "later": it is a failure.
-        let base = serve(vec![(refs, 500, b"oops".to_vec())]);
+        let base = serve(vec![(upload_pack_path(), 500, b"oops".to_vec())]);
         let (mut o, _t) = opts("real-500");
-        o.source = Source {
-            api: base.clone(),
-            download: base,
-        };
+        o.source = source(&base);
         assert!(matches!(
             run(&o, &apple_silicon_host(), Mode::Update),
             Err(Failure::Failed(_))
         ));
+        // Something that is not git (a captive portal's page) is refused.
+        let base = serve(vec![(
+            upload_pack_path(),
+            200,
+            b"<html>Sign in to the Wi-Fi</html>".to_vec(),
+        )]);
+        let (mut o, _t) = opts("real-portal");
+        o.source = source(&base);
+        assert!(matches!(
+            run(&o, &apple_silicon_host(), Mode::Update),
+            Err(Failure::Refused(m)) if m.contains("not a git ref list")
+        ));
+    }
+
+    #[test]
+    fn a_dropped_connection_is_try_later_and_a_tls_fault_is_a_failure() {
+        use std::net::TcpListener;
+        // One connection, answered with `reply` after reading what was sent.
+        fn once(reply: &'static [u8]) -> String {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = l.local_addr().unwrap();
+            std::thread::spawn(move || {
+                if let Ok((mut s, _)) = l.accept() {
+                    let mut buf = [0u8; 4096];
+                    let _ = s.read(&mut buf);
+                    let _ = s.write_all(reply);
+                }
+            });
+            addr.to_string()
+        }
+        let host = SystemHost::new();
+        // The answer says 100 bytes, sends 4 and hangs up: cut off part way.
+        let cut = once(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\nConnection: close\r\n\r\n0000");
+        match host.git_upload_pack(&format!("http://{cut}/r.git/git-upload-pack"), b"") {
+            Err(NetError::Unreachable(m)) => assert!(m.contains("lost the connection"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        // HTTPS to something that does not speak TLS: the handshake fails. That
+        // does not mend itself by waiting, so it must not be "try later".
+        let plain = once(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        match host.git_upload_pack(&format!("https://{plain}/r.git/git-upload-pack"), b"") {
+            Err(NetError::Failed(m)) => assert!(m.contains("cannot use"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        // The same split for any I/O error.
+        use std::io::ErrorKind::*;
+        for k in [
+            TimedOut,
+            ConnectionReset,
+            ConnectionRefused,
+            UnexpectedEof,
+            BrokenPipe,
+        ] {
+            assert!(io_is_transient(k), "{k:?}");
+        }
+        for k in [InvalidData, PermissionDenied, InvalidInput, Other] {
+            assert!(!io_is_transient(k), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn github_out_of_reach_ends_a_real_run_as_try_later() {
+        // Nothing listens on port 1: the connection is refused.
+        let (mut o, _t) = opts("real-unreachable");
+        o.source = source("http://127.0.0.1:1");
+        for mode in [Mode::Update, Mode::Check] {
+            let r = run(&o, &apple_silicon_host(), mode);
+            match &r {
+                Ok(Outcome::TryLater(why)) => {
+                    assert!(why.contains("cannot reach GitHub"), "{why}")
+                }
+                other => panic!("{mode:?}: {other:?}"),
+            }
+            let line = describe(&r);
+            assert!(
+                line.starts_with("skipped: cannot reach GitHub")
+                    && line.ends_with("will try again later"),
+                "{line}"
+            );
+        }
+        assert!(std::fs::read_dir(&o.tmp_root).unwrap().next().is_none());
     }
 
     /// A real host that says it is an Apple silicon Mac, wherever the test
@@ -1435,10 +1755,7 @@ mod real {
             ("linux", "x86_64"),
         ] {
             let (mut o, _t) = opts("real-platform");
-            o.source = Source {
-                api: "http://127.0.0.1:1".into(),
-                download: "http://127.0.0.1:1".into(),
-            };
+            o.source = source("http://127.0.0.1:1");
             let host = SystemHost::new().with_platform(os, arch);
             for mode in [Mode::Update, Mode::Check] {
                 let r = run(&o, &host, mode);
