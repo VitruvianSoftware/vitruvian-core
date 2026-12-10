@@ -1,0 +1,442 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: _zitadel-pulumi-apply
+
+# The one job every Zitadel Pulumi apply runs. Each caller states only what
+# differs: the stack, its directory, the GitHub Environment, whether a missing
+# stack may be created, whether to refresh first, and which report to print.
+#
+# Callers:
+#   _zitadel-apps-apply.yaml           zitadel-apps (oauth-user-inspector
+#                                      promotion chain; GCP auth, app-stack
+#                                      probe, --create, no refresh, no report)
+#   zitadel-apps-mcp-slack-apply.yaml  zitadel-apps-mcp-slack (report-mode
+#                                      mcp-slack)
+#   zitadel-apps-relay-apply.yaml      zitadel-apps-relay (report-mode relay)
+#   zitadel-mcp-viewer-apply.yaml      zitadel-mcp-viewer (report-mode
+#                                      mcp-viewer)
+#
+# No `permissions:` here on purpose: a called workflow runs with the token its
+# caller's job granted, so each caller keeps its own (contents: read, plus
+# id-token: write only where GCP auth runs). A caller passes `secrets: inherit`
+# (Headscale key, Zitadel machine key, Pulumi token).
+#
+# The Zitadel management API is reached over the Headscale mesh (the Envoy
+# gateway NodePort on a cluster node; see zitadel-tunnel-setup), NOT the public
+# Cloudflare edge, whose bot protection (HTTP 1010) blocks the provider's Go
+# client. See infrastructure/pulumi/platform/zitadel-apps/APPLYING-FROM-CI.md.
+#
+# NEVER RUN THE `:import` BAZEL TARGET AGAINST THESE STACKS. Zitadel's provider
+# cannot read a client secret back, so an import plans a REPLACEMENT that
+# deletes the live client (`Errors.App.NotFound`, 2026-06-26). This workflow
+# only ever runs preview / refresh / up.
+
+on:
+  workflow_call:
+    inputs:
+      stack-name:
+        description: "Label for the plan guard, e.g. zitadel-apps-relay"
+        required: true
+        type: string
+      working-directory:
+        description: "The Pulumi project directory"
+        required: true
+        type: string
+      environment:
+        description: "The Pulumi stack (development | nonproduction | production)"
+        required: true
+        type: string
+      gh-environment:
+        description: "The GitHub Environment holding the job's secrets and vars"
+        required: true
+        type: string
+      action:
+        description: "preview | up"
+        required: true
+        type: string
+      stack-create:
+        description: "Create the stack when it is missing (zitadel-apps only)"
+        required: false
+        default: false
+        type: boolean
+      run-refresh:
+        description: "Refresh before an `up`"
+        required: false
+        default: true
+        type: boolean
+      enable-gcp-auth:
+        description: "Authenticate to Google Cloud with keyless WIF first"
+        required: false
+        default: false
+        type: boolean
+      appstack-probe-dir:
+        description: "Pulumi project dir to probe for the env's app stack ('' skips)"
+        required: false
+        default: ""
+        type: string
+      appstack-prefix:
+        description: "Org/project prefix of the probed app stack"
+        required: false
+        default: ""
+        type: string
+      report-mode:
+        description: "none | mcp-slack | relay | mcp-viewer"
+        required: false
+        default: "none"
+        type: string
+
+jobs:
+  apply:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    environment: ${{ inputs.gh-environment }}
+    env:
+      DEPLOY_ENV: ${{ inputs.environment }}
+      # Authenticate Pulumi's github:// plugin downloads (pulumi-resource-zitadel
+      # comes from github://api.github.com/pulumiverse) so the job does not hit
+      # the 60/hr/IP unauthenticated GitHub API rate limit CI runners routinely
+      # exhaust (intermittent 403s); GITHUB_TOKEN raises this to 5000/hr. Same
+      # class of fix as #756 / the identity-apply workflows. Seen live on
+      # delivery run 37446763025 (2026-10-06): "rate limit exceeded: 403".
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up the Zitadel tunnel (Headscale join + TLS terminator prep)
+        uses: ./.github/actions/zitadel-tunnel-setup
+        with:
+          headscale-authkey: ${{ secrets.HEADSCALE_CI_AUTHKEY }}
+
+      # zitadel-apps writes the minted OIDC client id/secret into the env's oss
+      # project's Secret Manager (cred-sync-to-GCP-SM), so it needs GCP
+      # credentials: keyless WIF as the env's per-app deploy SA (its
+      # prefix-conditioned secretmanager.admin covers this app's secrets; the
+      # FIRST per-env apply, secret creation, is a gated sa-terraform-proj
+      # apply, see the deploy-identity stack). The other stacks declare only
+      # zitadel resources, so they skip this.
+      - name: Authenticate to Google Cloud
+        if: ${{ inputs.enable-gcp-auth }}
+        uses: ./.github/actions/gcp-auth
+        with:
+          workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service-account: ${{ vars.GCP_DEPLOY_SERVICE_ACCOUNT }}
+
+      - name: Install Pulumi
+        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+
+      # The env's Cloud Run host exists only after the app stack's first
+      # deploy. Probe for the stack's serviceUrl (from the app project dir:
+      # `pulumi stack output --stack` must run inside a matching project) and
+      # hand it to the program via ZITADEL_APPS_APP_STACK; absent, the program
+      # keeps the committed redirect set (first-deploy guard).
+      - name: Detect the env's app stack (run.app redirect)
+        id: appstack
+        if: ${{ inputs.appstack-probe-dir != '' }}
+        env:
+          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          APPSTACK_PREFIX: ${{ inputs.appstack-prefix }}
+        working-directory: ${{ inputs.appstack-probe-dir }}
+        run: |
+          set -euo pipefail
+          STACK="${APPSTACK_PREFIX}/${DEPLOY_ENV}"
+          if pulumi stack output serviceUrl --stack "$STACK" >/dev/null 2>&1; then
+            echo "app-stack=${STACK}" >> "$GITHUB_OUTPUT"
+            echo "App stack found: ${STACK} — its run.app redirect will be registered."
+          else
+            echo "app-stack=" >> "$GITHUB_OUTPUT"
+            echo "App stack not found yet (first per-env deploy): keeping the committed redirect set."
+          fi
+
+      - name: "Run Pulumi (${{ inputs.action }})"
+        env:
+          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+          # Machine-user JWT profile key, seeded once as a pipeline secret. The
+          # Zitadel provider authenticates with it.
+          ZITADEL_MACHINE_KEY_JSON: ${{ secrets.ZITADEL_MACHINE_KEY_JSON }}
+          ZITADEL_APPS_APP_STACK: ${{ steps.appstack.outputs.app-stack }}
+          ACTION: ${{ inputs.action }}
+          STACK_NAME: ${{ inputs.stack-name }}
+          STACK_CREATE: ${{ inputs.stack-create }}
+          RUN_REFRESH: ${{ inputs.run-refresh }}
+          REPORT_MODE: ${{ inputs.report-mode }}
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+          GOWORK: off
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          set -euo pipefail
+          if [ "$ACTION" != "preview" ] && [ "$ACTION" != "up" ]; then
+            echo "::error::unexpected action '${ACTION}' (want preview or up)" >&2
+            exit 1
+          fi
+          case "$REPORT_MODE" in
+            none | mcp-slack | relay | mcp-viewer) ;;
+            *)
+              echo "::error::unexpected report-mode '${REPORT_MODE}' (want none, mcp-slack, relay or mcp-viewer)" >&2
+              exit 1 ;;
+          esac
+          # The 409 retry helper, //tools/pulumi:retry-concurrent-update. This job
+          # sets up no Bazel and the helper is one std-only file, so the runner's
+          # rustc builds it from the checkout (about a second), before the tunnel.
+          retry="${RUNNER_TEMP}/retry-concurrent-update"
+          rustc --edition 2021 -O "$GITHUB_WORKSPACE/tools/pulumi/src/bin/retry_concurrent_update.rs" -o "$retry"
+          # guarded-up (//tools/pulumi:guarded-up) runs `pulumi preview --json`, the
+          # plan guard, then `pulumi up`, as one unit retried on the 409. The guard
+          # refuses a plan that deletes or replaces anything nobody approved: on
+          # the Zitadel provider a replace of an OIDC app DELETES the live client
+          # and breaks hosted login (2026-06-26).
+          guarded_up="${RUNNER_TEMP}/guarded-up"
+          rustc --edition 2021 -O "$GITHUB_WORKSPACE/tools/pulumi/src/bin/guarded_up.rs" -o "$guarded_up"
+          # The terminator must live inside THIS step: a backgrounded process does
+          # not survive across steps. zitadel-tunnel-setup maps auth.ipv1337.dev to
+          # 127.0.0.1 in /etc/hosts, and socat bound to 127.0.0.1:443 forwards to
+          # the Envoy gateway (Host preserved).
+          #
+          # Target a cluster node's Headscale address on the gateway NodePort
+          # ($ZITADEL_GATEWAY, picked by the zitadel-tunnel-setup action from the
+          # wired nodes that answer), NOT the LB VIP 10.44.86.211. The VIP is a
+          # Cilium eBPF LB address: a packet forwarded to it by the subnet router
+          # is dropped in Cilium's datapath before load-balancing, so conntrack
+          # never sees it. With the gateway service externalTrafficPolicy: Cluster
+          # (see envoyproxy.yaml), any node forwards to the Envoy endpoints.
+          # NOTE: zitadel-apps/APPLYING-FROM-CI.md still documents the VIP form; it
+          # predates that fix and is stale on this point.
+          # :30265 is pinned in gitops/argocd/platform/envoy-gateway/gateway/envoyproxy.yaml
+          # precisely so this hardcoding cannot drift.
+          : "${ZITADEL_GATEWAY:?zitadel-tunnel-setup did not pick a gateway node}"
+          sudo socat OPENSSL-LISTEN:443,bind=127.0.0.1,reuseaddr,fork,cert=/etc/auth-internal-ck.pem,verify=0 \
+            TCP:"${ZITADEL_GATEWAY}" &
+          trap 'sudo pkill -f "OPENSSL-LISTEN:443" 2>/dev/null || true' EXIT
+
+          # Fail loudly on the route rather than letting Pulumi report a confusing
+          # provider error. This is also the positive control that the tunnel works:
+          # if healthz answers, the internal path is up.
+          for _ in $(seq 1 15); do
+            curl -fsS --max-time 5 https://auth.ipv1337.dev/debug/healthz >/dev/null 2>&1 && break
+            sleep 2
+          done
+          curl -fsS --max-time 5 https://auth.ipv1337.dev/debug/healthz >/dev/null
+          echo "internal route to auth.ipv1337.dev is up"
+
+          # plan-guard:begin
+          if [ "${STACK_CREATE:-false}" = "true" ]; then
+            # zitadel-apps only: the first promotion to an environment makes its
+            # stack. A new stack is empty, so its plan can only create, never delete.
+            pulumi stack select "$DEPLOY_ENV" --create
+          else
+            # The other stacks have one stack, development, which exists: a missing
+            # stack is a mistake to stop on, not one to paper over with an empty one.
+            pulumi stack select "$DEPLOY_ENV"
+          fi
+          pulumi config set --secret zitadel:jwtProfileJson "$ZITADEL_MACHINE_KEY_JSON"
+
+          if [ "$ACTION" = "up" ]; then
+            if [ "${RUN_REFRESH:-true}" = "true" ]; then
+              # refresh is a Pulumi Cloud update too, so it waits out the 409.
+              "$retry" pulumi refresh --yes
+            fi
+            # Which deletes and replaces may apply: only ones a reviewed commit named
+            # with an `Allow-destroy: <urn>` line. A push reads the pushed commits; a
+            # release reads the commits since the product's previous release
+            # (tools/pulumi/release_approvals.sh). A manual run approves nothing.
+            allow=()
+            case "${EVENT_NAME:-}" in
+              push)
+                allow=(--allow-destroy-from-event "${GITHUB_EVENT_PATH:?}")
+                ;;
+              release)
+                approvals="${RUNNER_TEMP}/release-approvals.json"
+                "$GITHUB_WORKSPACE/tools/pulumi/release_approvals.sh" "$approvals"
+                allow=(--allow-destroy-from-event "$approvals")
+                ;;
+            esac
+            "$guarded_up" "${STACK_NAME} ${DEPLOY_ENV}" ${allow[@]+"${allow[@]}"}
+          else
+            pulumi preview --diff
+          fi
+          # plan-guard:end
+
+          # ---------------------------------------------------------------
+          # REPORTING LIVES IN THIS STEP, DELIBERATELY, AND IS NOT GATED ON
+          # $ACTION. Both properties are fixes for how the first `up` failed.
+          #
+          # 1. In a separate step it could not work at all: the socat terminator
+          #    above is backgrounded and trapped on EXIT, so it dies when this
+          #    step ends and `refresh` got `dial tcp 127.0.0.1:443: connection
+          #    refused`.
+          #
+          # 2. It used to carry `if: inputs.action == 'up'`, which meant the only
+          #    run that could ever execute it was the irreversible one. Every
+          #    safe rehearsal took the branch that skipped it, so its first
+          #    execution was necessarily the run that creates live resources. A
+          #    code path whose sole test is the dangerous path has no test.
+          #    Running it on `preview` too is the point, not a side effect.
+          # ---------------------------------------------------------------
+          if [ "$REPORT_MODE" = "none" ]; then
+            exit 0
+          fi
+
+          if [ "$REPORT_MODE" = "mcp-slack" ]; then
+            # An empty stack has no outputs, and on `preview` that is not a failure,
+            # it is a first preview. But this probe CANNOT tell "no outputs" from
+            # "the command failed" — network, auth, a drifted `stack select` and a
+            # backend hiccup all exit non-zero too, and `2>&1` discards the reason.
+            # So it is only allowed to skip on `preview`. After an `up` the outputs
+            # exist by construction, which makes a probe failure there a real
+            # failure that must stay red: skipping would jump the refresh, the
+            # print AND the accessTokenType gate below and still `exit 0`, so the
+            # run would go green with nothing evaluated.
+            if [ "$ACTION" != "up" ] && ! pulumi stack output projectId >/dev/null 2>&1; then
+              echo "stack has no outputs yet — nothing applied, skipping the report"
+              exit 0
+            fi
+
+            # refresh BEFORE reading: accessTokenType is under IgnoreChanges, so
+            # without it the output reports what Pulumi last WROTE, not what Zitadel
+            # currently HOLDS. A server-side flip to BEARER would read as JWT forever
+            # while every request is rejected.
+            "$retry" pulumi refresh --yes
+
+            # --show-secrets is REQUIRED here: the provider marks clientId secret, so
+            # the named call alone prints `[secret]`. clientId is a public OIDC
+            # identifier whose destination is a gitops manifest in this repo;
+            # clientSecret is the actual credential and is not in this list.
+            # The flag is only safe because every output is NAMED — a bare
+            # `pulumi stack output --show-secrets` would dump clientSecret too.
+            # It is used in this mode ONLY: mcp-viewer's patToken is a credential.
+            OUTPUTS="projectId clientId sparkScopes accessTokenType projectRoleCheck"
+            case " $OUTPUTS " in
+              *" clientSecret "*)
+                echo "::error::clientSecret is in the printed set while --show-secrets is on" >&2
+                exit 1 ;;
+            esac
+            # Read into a variable BEFORE printing. `printf ... "$(cmd)"` does not
+            # trip `set -e` when the substitution fails — the command substitution
+            # is not the command whose status the shell checks — so a failed read
+            # prints an empty field and the loop carries on. For clientId that is
+            # not cosmetic: a blank is indistinguishable from an empty value, and
+            # it is the string that gets pasted into the gitops manifest.
+            ATT=""
+            for o in $OUTPUTS; do
+              v="$(pulumi stack output "$o" --show-secrets)"
+              if [ -z "$v" ]; then
+                echo "::error::stack output $o read back empty — refusing to report a blank value" >&2
+                exit 1
+              fi
+              printf '%-18s %s\n' "$o" "$v"
+              if [ "$o" = "accessTokenType" ]; then ATT="$v"; fi
+            done
+
+            # Gate on the value that was actually PRINTED, not on a second read, so
+            # the check cannot disagree with the report. Empty means accessTokenType
+            # left $OUTPUTS and the gate never saw a value — fail rather than pass.
+            if [ -z "$ATT" ]; then
+              echo "::error::accessTokenType was never read — it must stay in the printed set" >&2
+              exit 1
+            fi
+            if [ "$ATT" != "OIDC_TOKEN_TYPE_JWT" ]; then
+              echo "::error::accessTokenType is $ATT, not OIDC_TOKEN_TYPE_JWT — mcp-slack's auth model assumes JWT" >&2
+              exit 1
+            fi
+          fi
+
+          if [ "$REPORT_MODE" = "relay" ]; then
+            if [ "$ACTION" != "up" ] && ! pulumi stack output projectId >/dev/null 2>&1; then
+              echo "stack has no outputs yet — nothing applied, skipping the report"
+              exit 0
+            fi
+
+            # Report what is live. Refresh first so ignored fields show Zitadel's
+            # current values, not the last ones Pulumi wrote. Nothing printed here
+            # is secret: client ids are not credentials, and every client is public.
+            "$retry" pulumi refresh --yes
+            for o in projectId projectRoleCheck scopes connectorV2ClientId claudeV2ClientId dashboardClientId appsClientId; do
+              v="$(pulumi stack output "$o")"
+              if [ -z "$v" ]; then
+                echo "::error::stack output $o read back empty — refusing to report a blank value" >&2
+                exit 1
+              fi
+              printf '%-26s %s\n' "$o" "$v"
+            done
+            # Read every output once. Under bash -e a failed read stops the run
+            # here, so a transient Pulumi error can't make a client look absent.
+            outputs="$(pulumi stack output --json)"
+            # has() runs jq inside an `if`, where a parse error would read as
+            # "key absent" and skip a client's check. Prove it's a JSON object first.
+            if ! jq -e 'type == "object"' <<<"$outputs" >/dev/null; then
+              echo "::error::pulumi stack output --json did not return a JSON object" >&2
+              exit 1
+            fi
+            has() { jq -e --arg k "$1" 'has($k)' <<<"$outputs" >/dev/null; }
+            get() { jq -r --arg k "$1" '.[$k]' <<<"$outputs"; }
+            if has chatgptV2ClientId; then
+              printf '%-26s %s\n' chatgptV2ClientId "$(get chatgptV2ClientId)"
+            fi
+            # The relay validates JWTs locally; an opaque token on any client would
+            # fail every request while the stack reports clean.
+            for c in connectorV2 claudeV2 chatgptV2 dashboard apps; do
+              # chatgptV2 exists only when its callbacks are configured. Skip it
+              # only when the stack has no client for it; a configured client with
+              # no token type fails the run.
+              if [ "$c" = chatgptV2 ] && ! has "${c}ClientId"; then
+                continue
+              fi
+              if ! has "${c}AccessTokenType"; then
+                echo "::error::${c} client exists but has no ${c}AccessTokenType output" >&2
+                exit 1
+              fi
+              att="$(get "${c}AccessTokenType")"
+              if [ "$att" != "OIDC_TOKEN_TYPE_JWT" ]; then
+                echo "::error::${c} access token type is '${att}', not OIDC_TOKEN_TYPE_JWT" >&2
+                exit 1
+              fi
+            done
+          fi
+
+          if [ "$REPORT_MODE" = "mcp-viewer" ]; then
+            # Skip only on a preview of a stack with nothing applied yet.
+            if [ "$ACTION" != "up" ] && ! pulumi stack output machineUserId >/dev/null 2>&1; then
+              echo "stack has no outputs yet — nothing applied, skipping the report"
+              exit 0
+            fi
+            "$retry" pulumi refresh --yes
+
+            # NO --show-secrets in this mode. patToken is the credential; James
+            # reads it locally after an apply. The outputs below are not secret.
+            OUTPUTS="machineUserId orgRole patExpiry"
+            ROLE=""
+            for o in $OUTPUTS; do
+              v="$(pulumi stack output "$o")"
+              if [ -z "$v" ]; then
+                echo "::error::stack output $o read back empty — refusing to report a blank value" >&2
+                exit 1
+              fi
+              printf '%-14s %s\n' "$o" "$v"
+              if [ "$o" = "orgRole" ]; then ROLE="$v"; fi
+            done
+            # This identity must stay read-only.
+            if [ "$ROLE" != "ORG_OWNER_VIEWER" ]; then
+              echo "::error::orgRole is '$ROLE', not ORG_OWNER_VIEWER — the MCP identity must stay read-only" >&2
+              exit 1
+            fi
+          fi

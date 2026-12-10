@@ -243,18 +243,18 @@ fn every_socat_listener_in_workflows_binds_loopback() {
     }
 
     assert!(
-        total_listeners >= 5,
-        "expected >= 5 socat listeners across sentry-apply and zitadel workflows, got {total_listeners} ({per_file_counts:?})"
+        total_listeners >= 3,
+        "expected >= 3 socat listeners across sentry-apply and the shared zitadel apply, got {total_listeners} ({per_file_counts:?})"
     );
+    // The Zitadel callers hold no steps of their own: their one listener lives
+    // in the shared _zitadel-pulumi-apply.yaml.
     for (wf, expected) in [
         (".github/workflows/sentry-apply.yaml", 2usize),
-        (".github/workflows/_zitadel-apps-apply.yaml", 1usize),
-        (".github/workflows/zitadel-apps-relay-apply.yaml", 1usize),
-        (
-            ".github/workflows/zitadel-apps-mcp-slack-apply.yaml",
-            1usize,
-        ),
-        (".github/workflows/zitadel-mcp-viewer-apply.yaml", 1usize),
+        (ZITADEL_REUSABLE, 1usize),
+        (ZITADEL_APPS, 0usize),
+        (ZITADEL_RELAY, 0usize),
+        (ZITADEL_SLACK, 0usize),
+        (ZITADEL_VIEWER, 0usize),
     ] {
         assert_eq!(
             per_file_counts.get(wf).copied().unwrap_or(0),
@@ -868,9 +868,14 @@ fn sentry_apply_applies_a_delete_only_when_a_pushed_commit_approves_it() {
 // Zitadel OIDC app deletes the live client (hosted-login outage, 2026-06-26).
 // ---------------------------------------------------------------------------
 
-const ZITADEL_REUSABLE: &str = ".github/workflows/_zitadel-apps-apply.yaml";
+/// The shared job every Zitadel apply runs.
+const ZITADEL_REUSABLE: &str = ".github/workflows/_zitadel-pulumi-apply.yaml";
+/// Its callers.
+const ZITADEL_APPS: &str = ".github/workflows/_zitadel-apps-apply.yaml";
 const ZITADEL_RELAY: &str = ".github/workflows/zitadel-apps-relay-apply.yaml";
 const ZITADEL_SLACK: &str = ".github/workflows/zitadel-apps-mcp-slack-apply.yaml";
+const ZITADEL_VIEWER: &str = ".github/workflows/zitadel-mcp-viewer-apply.yaml";
+const ZITADEL_CALLERS: [&str; 4] = [ZITADEL_APPS, ZITADEL_RELAY, ZITADEL_SLACK, ZITADEL_VIEWER];
 
 /// The OIDC app whose replace deletes the live client.
 fn zitadel_urn(env: &str) -> String {
@@ -891,36 +896,76 @@ fn extract_plan_guard_block(workflow_text: &str, path: &str) -> String {
     lines[start..=end].join("\n")
 }
 
+/// `pulumi up` outside comments, joined across backslash continuations.
+fn bare_pulumi_up(text: &str) -> Vec<(usize, String)> {
+    logical_lines(text)
+        .into_iter()
+        .filter(|(_, l)| {
+            let t = l.trim();
+            !t.starts_with('#') && t.contains("pulumi up")
+        })
+        .collect()
+}
+
+/// The value of `key:` in a caller's `with:` block, comments stripped.
+fn with_value(text: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}:");
+    text.lines()
+        .map(str::trim)
+        .find_map(|l| l.strip_prefix(prefix.as_str()))
+        .map(|v| v.split(" #").next().unwrap_or("").trim().to_string())
+}
+
 #[test]
 fn zitadel_applies_never_run_pulumi_up_outside_the_plan_guard() {
     let root = std::env::current_dir().unwrap();
-    for path in [ZITADEL_REUSABLE, ZITADEL_RELAY, ZITADEL_SLACK] {
+    let text = std::fs::read_to_string(root.join(ZITADEL_REUSABLE)).unwrap();
+    let bare = bare_pulumi_up(&text);
+    assert!(
+        bare.is_empty(),
+        "{ZITADEL_REUSABLE} runs `pulumi up` without the plan guard (use guarded-up):\n{bare:?}"
+    );
+    let block = extract_plan_guard_block(&text, ZITADEL_REUSABLE);
+    assert!(
+        block.contains("\"$guarded_up\""),
+        "{ZITADEL_REUSABLE}: the plan-guard block does not call guarded-up"
+    );
+    // The only `--create` is behind STACK_CREATE; the behaviour of both
+    // branches is pinned by the run_zitadel_case tests below.
+    assert!(
+        block.contains(r#"if [ "${STACK_CREATE:-false}" = "true" ]; then"#),
+        "{ZITADEL_REUSABLE}: `--create` must stay behind STACK_CREATE"
+    );
+
+    for path in ZITADEL_CALLERS {
         let text = std::fs::read_to_string(root.join(path)).unwrap();
-        let bare: Vec<(usize, String)> = logical_lines(&text)
-            .into_iter()
-            .filter(|(_, l)| {
-                let t = l.trim();
-                !t.starts_with('#') && t.contains("pulumi up")
-            })
-            .collect();
+        let bare = bare_pulumi_up(&text);
         assert!(
             bare.is_empty(),
-            "{path} runs `pulumi up` without the plan guard (use guarded-up):\n{bare:?}"
+            "{path} runs `pulumi up` itself; it must call {ZITADEL_REUSABLE}:\n{bare:?}"
         );
-        let block = extract_plan_guard_block(&text, path);
         assert!(
-            block.contains("\"$guarded_up\""),
-            "{path}: the plan-guard block does not call guarded-up"
+            text.contains("uses: ./.github/workflows/_zitadel-pulumi-apply.yaml"),
+            "{path} does not call the shared {ZITADEL_REUSABLE}"
         );
-    }
-    // The manual-only stacks have exactly one stack, development, which exists:
-    // a missing one is a mistake to stop on, not to create empty.
-    for path in [ZITADEL_RELAY, ZITADEL_SLACK] {
-        let text = std::fs::read_to_string(root.join(path)).unwrap();
         let bad = stack_select_violations(&text);
-        assert!(
-            bad.is_empty(),
-            "{path} must not auto-create a missing stack:\n{bad:?}"
+        assert!(bad.is_empty(), "{path} selects a stack itself:\n{bad:?}");
+        // Only zitadel-apps may create a missing stack or skip the refresh: the
+        // manual-only stacks have exactly one stack, development, which exists.
+        let (create, refresh) = if path == ZITADEL_APPS {
+            ("true", "false")
+        } else {
+            ("false", "true")
+        };
+        assert_eq!(
+            with_value(&text, "stack-create").as_deref(),
+            Some(create),
+            "{path}: stack-create"
+        );
+        assert_eq!(
+            with_value(&text, "run-refresh").as_deref(),
+            Some(refresh),
+            "{path}: run-refresh"
         );
     }
 }
@@ -942,10 +987,15 @@ enum Compare {
 
 struct ZitadelCase {
     tag: &'static str,
-    workflow: &'static str,
+    /// The `stack-name` input (the plan guard's label).
+    stack_name: &'static str,
     deploy_env: &'static str,
-    /// ACTION input for the manual-only workflows; None for the reusable one.
-    action: Option<&'static str>,
+    /// The `action` input: always `up` for zitadel-apps.
+    action: &'static str,
+    /// The `stack-create` input: true only for zitadel-apps.
+    stack_create: bool,
+    /// The `run-refresh` input: false only for zitadel-apps.
+    run_refresh: bool,
     event_name: &'static str,
     /// The event payload; for a release, the release object.
     event: String,
@@ -990,8 +1040,8 @@ fn serde_json_string(s: &str) -> String {
 
 fn run_zitadel_case(case: &ZitadelCase) -> ZitadelOutcome {
     let root = std::env::current_dir().unwrap();
-    let wf = std::fs::read_to_string(root.join(case.workflow)).unwrap();
-    let block = extract_plan_guard_block(&wf, case.workflow);
+    let wf = std::fs::read_to_string(root.join(ZITADEL_REUSABLE)).unwrap();
+    let block = extract_plan_guard_block(&wf, ZITADEL_REUSABLE);
 
     let d = tmpdir(case.tag);
     let runner_temp = d.join("runner_temp");
@@ -1137,7 +1187,10 @@ esac
         .env("GITHUB_EVENT_PATH", &event_path)
         .env("EVENT_NAME", case.event_name)
         .env("DEPLOY_ENV", case.deploy_env)
-        .env("ACTION", case.action.unwrap_or(""))
+        .env("ACTION", case.action)
+        .env("STACK_NAME", case.stack_name)
+        .env("STACK_CREATE", case.stack_create.to_string())
+        .env("RUN_REFRESH", case.run_refresh.to_string())
         .env("ZITADEL_MACHINE_KEY_JSON", "{}")
         .env("FIXTURES", &d)
         .env("CALL_LOG", &call_log)
@@ -1174,6 +1227,8 @@ fn applied(o: &ZitadelOutcome) -> bool {
     o.calls.iter().any(|c| c.starts_with("pulumi up"))
 }
 
+/// The shared job as _zitadel-apps-apply.yaml calls it: always `up`, create a
+/// missing stack, no refresh. Also checks those two inputs took effect.
 fn reusable(
     tag: &'static str,
     env: &'static str,
@@ -1182,16 +1237,30 @@ fn reusable(
     destructive: bool,
     compare: Compare,
 ) -> ZitadelOutcome {
-    run_zitadel_case(&ZitadelCase {
+    let o = run_zitadel_case(&ZitadelCase {
         tag,
-        workflow: ZITADEL_REUSABLE,
+        stack_name: "zitadel-apps",
         deploy_env: env,
-        action: None,
+        action: "up",
+        stack_create: true,
+        run_refresh: false,
         event_name,
         event,
         destructive,
         compare,
-    })
+    });
+    let select = format!("pulumi stack select {env} --create");
+    assert!(
+        o.calls.iter().any(|c| *c == select),
+        "{tag}: zitadel-apps must create a missing stack: {:?}",
+        o.calls
+    );
+    assert!(
+        !o.calls.iter().any(|c| c.starts_with("pulumi refresh")),
+        "{tag}: zitadel-apps does not refresh: {:?}",
+        o.calls
+    );
+    o
 }
 
 #[test]
@@ -1254,6 +1323,65 @@ fn zitadel_push_applies_a_replace_only_when_a_pushed_commit_approves_it() {
         applied(&clean),
         "a clean plan must apply: {:?}",
         clean.calls
+    );
+}
+
+#[test]
+fn zitadel_relay_push_applies_a_replace_only_when_a_pushed_commit_approves_it() {
+    // The relay applies on push in the manual/push mode: no --create, refresh
+    // first. The push approval rule is the same as zitadel-apps'.
+    let urn = zitadel_urn("development");
+    let case = |tag: &'static str, msgs: Vec<String>, destructive: bool| ZitadelCase {
+        tag,
+        stack_name: "zitadel-apps-relay",
+        deploy_env: "development",
+        action: "up",
+        stack_create: false,
+        run_refresh: true,
+        event_name: "push",
+        event: push_event(&msgs),
+        destructive,
+        compare: Compare::Fails,
+    };
+    let ok = run_zitadel_case(&case(
+        "zrelay-push-ok",
+        vec![format!("fix: rotate\n\nAllow-destroy: {urn}\n")],
+        true,
+    ));
+    assert_eq!(ok.rc, 0, "{}", ok.stderr);
+    assert!(
+        applied(&ok),
+        "approved replace was not applied: {:?}",
+        ok.calls
+    );
+    assert!(
+        ok.calls
+            .iter()
+            .any(|c| c == "pulumi stack select development"),
+        "must select the existing stack: {:?}",
+        ok.calls
+    );
+    assert!(
+        !ok.calls.iter().any(|c| c.contains("--create")),
+        "STACK_CREATE=false must never pass --create: {:?}",
+        ok.calls
+    );
+    assert!(
+        ok.calls.iter().any(|c| c == "pulumi refresh --yes"),
+        "RUN_REFRESH=true must refresh before up: {:?}",
+        ok.calls
+    );
+
+    let none = run_zitadel_case(&case(
+        "zrelay-push-none",
+        vec!["chore: nothing approved".to_string()],
+        true,
+    ));
+    assert_ne!(none.rc, 0, "an unapproved replace must fail the job");
+    assert!(
+        !applied(&none),
+        "unapproved replace was applied: {:?}",
+        none.calls
     );
 }
 
@@ -1375,12 +1503,20 @@ fn zitadel_manual_runs_never_apply_a_replace() {
         o.calls
     );
 
-    for (tag, wf) in [("zrelay", ZITADEL_RELAY), ("zslack", ZITADEL_SLACK)] {
+    // The manual/push stacks (relay, mcp-slack, mcp-viewer): no --create, and
+    // refresh before the guarded up.
+    for (tag, stack_name) in [
+        ("zrelay", "zitadel-apps-relay"),
+        ("zslack", "zitadel-apps-mcp-slack"),
+        ("zviewer", "zitadel-mcp-viewer"),
+    ] {
         let case = |t: &'static str, action: &'static str, destructive: bool| ZitadelCase {
             tag: t,
-            workflow: wf,
+            stack_name,
             deploy_env: "development",
-            action: Some(action),
+            action,
+            stack_create: false,
+            run_refresh: true,
             event_name: "workflow_dispatch",
             event: "{}".to_string(),
             destructive,
@@ -1402,6 +1538,11 @@ fn zitadel_manual_runs_never_apply_a_replace() {
                 .iter()
                 .any(|c| c == "pulumi stack select development"),
             "{tag}: must select the existing stack without --create: {:?}",
+            refused.calls
+        );
+        assert!(
+            !refused.calls.iter().any(|c| c.contains("--create")),
+            "{tag}: STACK_CREATE=false must never pass --create: {:?}",
             refused.calls
         );
 
@@ -1430,5 +1571,10 @@ fn zitadel_manual_runs_never_apply_a_replace() {
             preview.calls
         );
         assert!(preview.calls.iter().any(|c| c == "pulumi preview --diff"));
+        assert!(
+            !preview.calls.iter().any(|c| c.contains("--create")),
+            "{tag}: STACK_CREATE=false must never pass --create: {:?}",
+            preview.calls
+        );
     }
 }

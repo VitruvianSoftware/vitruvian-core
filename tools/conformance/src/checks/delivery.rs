@@ -39,7 +39,7 @@ const DELIVERY_LEGACY_FLOOR: &[&str] = &[
     ".github/workflows/_oauth-identity-apply.yaml",
     ".github/workflows/_repo-config-apply.yaml",
     ".github/workflows/_vitruvian-tabs-identity-apply.yaml",
-    ".github/workflows/_zitadel-apps-apply.yaml",
+    ".github/workflows/_zitadel-pulumi-apply.yaml",
     ".github/workflows/foundation-app-deploy.yaml",
     ".github/workflows/foundation-env-deploy.yaml",
     ".github/workflows/foundation-net-deploy.yaml",
@@ -48,9 +48,7 @@ const DELIVERY_LEGACY_FLOOR: &[&str] = &[
     ".github/workflows/sentry-apply.yaml",
     ".github/workflows/vitruvian-tabs-data-stack.yaml",
     ".github/workflows/vitruvian-tabs-release.yaml",
-    ".github/workflows/zitadel-apps-mcp-slack-apply.yaml",
     ".github/workflows/zitadel-apps-relay-apply.yaml",
-    ".github/workflows/zitadel-mcp-viewer-apply.yaml",
 ];
 
 /// Regex string for state-mutating invocations (used only in emit text).

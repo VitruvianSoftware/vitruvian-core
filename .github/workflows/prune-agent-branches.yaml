@@ -70,16 +70,12 @@ jobs:
         with:
           tool: prune_agent_branches
 
-      # //tools/landed is standard library only, so two rustc calls build it.
+      # //tools/landed is standard library only; rustc-build.sh builds it.
       - name: Build //tools/landed (no Bazel on this job)
         id: landed
         run: |
           out="$RUNNER_TEMP/landed-build"
-          mkdir -p "$out"
-          rustc --edition 2021 -O --crate-type rlib --crate-name landed \
-            -o "$out/liblanded.rlib" tools/landed/src/lib.rs
-          rustc --edition 2021 -O --extern landed="$out/liblanded.rlib" \
-            -o "$out/landed" tools/landed/src/main.rs
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$out" landed tools/landed/src/lib.rs tools/landed/src/main.rs -O
           echo "path=$out/landed" >> "$GITHUB_OUTPUT"
 
       - name: Delete landed agent branches

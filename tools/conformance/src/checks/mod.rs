@@ -70,6 +70,7 @@ pub fn run_all(ctx: &Context) {
     node_toolcache::check_node_toolcache(ctx);
     ci::check_goproxy_fallback(ctx);
     ci::check_image_workflow_paths(ctx);
+    ci::check_rustc_pycompat(ctx);
     release_dequeue::check_release_dequeue(ctx);
 
     iac::check_zitadel_import(ctx);

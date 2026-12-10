@@ -140,9 +140,8 @@ jobs:
           VERSION: ${{ needs.release-please.outputs.version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          rustc --edition 2021 --crate-name vitruvian_watch_apps_scripts_lib --crate-type lib apps/mobile/vitruvian-watch/apps/scripts/src/lib.rs -o /tmp/libvitruvian_watch_apps_scripts_lib.rlib
-          rustc --edition 2021 apps/mobile/vitruvian-watch/apps/scripts/src/publish_main.rs --extern vitruvian_watch_apps_scripts_lib=/tmp/libvitruvian_watch_apps_scripts_lib.rlib -o /tmp/vitruvian-watch-publish
-          BUILD_WORKSPACE_DIRECTORY="$GITHUB_WORKSPACE" /tmp/vitruvian-watch-publish
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp vitruvian_watch_apps_scripts_lib apps/mobile/vitruvian-watch/apps/scripts/src/lib.rs apps/mobile/vitruvian-watch/apps/scripts/src/publish_main.rs
+          BUILD_WORKSPACE_DIRECTORY="$GITHUB_WORKSPACE" /tmp/vitruvian_watch_apps_scripts_lib
 
   check-release:
     needs: [release-please, publish-package]
