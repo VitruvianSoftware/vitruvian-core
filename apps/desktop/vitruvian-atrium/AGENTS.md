@@ -694,8 +694,9 @@ of it but the protocol.
     and a press made then starts nothing, so that fetch answers it. What
     the press came to is `CatalogueWatch.checked` (done, unreachable,
     not ours), shown under the header as
-    `ExtensionsPageContent.checkStatus` and forgotten when the page opens
-    again. A press puts the daily fetch a day after it.
+    `ExtensionsPageContent.checkStatus`, announced to VoiceOver, and
+    forgotten when the page opens again or a fetch nobody pressed for
+    ends. A press puts the daily fetch a day after it.
   - `CatalogueSource.inUse` is the website's list. Only a by-hand build
     (`--define=vitruvian_sample_tool=true`) can point it at a rehearsal on
     this Mac, from `main.swift`, given `VITRUVIAN_CATALOGUE_URL` and

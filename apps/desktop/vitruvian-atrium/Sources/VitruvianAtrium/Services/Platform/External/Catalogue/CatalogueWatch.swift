@@ -12,10 +12,11 @@ import VitruvianAtriumCore
 /// It fetches when the person opens the catalog or presses Check for Updates
 /// there, and, while at least one tool from the catalog is installed, at
 /// launch and once a day after. With none installed it fetches nothing on
-/// its own. Every one of those is the same fetch (`refresh`), one at a time. Each fetch sends the ETag of
-/// the list it has, so an unchanged list costs one small answer. The last
-/// list that verified is kept in the app's support folder, with its
-/// signature and its ETag, and is verified again whenever it is read.
+/// its own. Every one of those is the same fetch (`refresh`), one at a
+/// time. Each fetch sends the ETag of the list it has, so an unchanged list
+/// costs one small answer. The last list that verified is kept in the app's
+/// support folder, with its signature and its ETag, and is verified again
+/// whenever it is read.
 @MainActor
 package final class CatalogueWatch: ObservableObject {
     package enum State: Equatable, Sendable {
@@ -89,7 +90,8 @@ package final class CatalogueWatch: ObservableObject {
     /// True while a fetch is in flight, whoever started it.
     @Published package private(set) var checking = false
     /// What the last check the person asked for came to, until the page
-    /// opens again; nil before one has finished.
+    /// opens again or a fetch the app makes on its own ends; nil before
+    /// one has finished.
     @Published package private(set) var checked: Checked?
 
     private let parts: Parts
@@ -277,12 +279,12 @@ package final class CatalogueWatch: ObservableObject {
     }
 
     /// The fetch in flight has ended: another may start, and a press it
-    /// answers is told what it came to.
+    /// answers is told what it came to. A fetch nobody pressed for takes
+    /// the last answer away, since the list may no longer match it.
     private func finished(_ outcome: Checked) {
         checking = false
-        guard asked else { return }
+        checked = asked ? outcome : nil
         asked = false
-        checked = outcome
     }
 
     /// The list as it is kept: its bytes and signature in base64, and the

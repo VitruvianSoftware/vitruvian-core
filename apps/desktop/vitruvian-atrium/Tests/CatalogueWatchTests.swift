@@ -21,6 +21,8 @@ enum CatalogueWatchTests {
         aCheckThePersonAsksFor(suite)
         oneCheckAtATime(suite)
         whatACheckCameTo(suite)
+        everyWayAFetchEnds(suite)
+        aLaterFetchClearsTheLine(suite)
         aCheckPutsOffTheDailyOne(suite)
     }
 
@@ -321,6 +323,64 @@ enum CatalogueWatchTests {
         suite.expect(rig.watch.checked == .notOurs, "so does one that fetches a list older than the one kept")
         rig.watch.forgetCheck()
         suite.expect(rig.watch.checked == nil, "what a check came to is forgotten when the page opens again")
+    }
+
+    /// Every way a fetch can end lets the next one start and answers the
+    /// press: the signature out of reach, a signed list the app cannot
+    /// read, and a list too large to take.
+    static func everyWayAFetchEnds(_ suite: TestSuite) {
+        let cases: [(String, (Rig) -> Void)] = [
+            ("its signature cannot be fetched", { rig in
+                rig.serve([CatalogueFixtures.entry()])
+                rig.fetcher.answers[CatalogueFixtures.source.signature] = .failed
+            }),
+            ("the signed list cannot be read", { rig in
+                let list = Data("not a list".utf8)
+                rig.fetcher.answers[CatalogueFixtures.source.list] = .body(list, etag: nil)
+                rig.fetcher.answers[CatalogueFixtures.source.signature] = .body(CatalogueFixtures.signature(list),
+                                                                                etag: nil)
+            }),
+            ("the list is too large", { rig in
+                rig.fetcher.answers[CatalogueFixtures.source.list] = .body(Data(count: Catalogue.mostBytes + 1),
+                                                                           etag: nil)
+            }),
+        ]
+        var wrong: [String] = []
+        for (reason, serve) in cases {
+            let rig = Rig()
+            defer { rig.close() }
+            serve(rig)
+            rig.watch.checkNow()
+            let first = rig.fetcher.asked.count
+            if rig.watch.checking || rig.watch.checked != .unreachable { wrong.append(reason) }
+            rig.watch.checkNow()
+            if rig.fetcher.asked.count == first { wrong.append(reason + ", and no second check starts") }
+        }
+        suite.expect(wrong.isEmpty, "a check whose fetch ends any way says the catalog could not be reached, and "
+                         + "the next press checks again (\(wrong.joined(separator: "; ")))")
+    }
+
+    /// The line answers the person's press. A fetch the app makes later on
+    /// its own, daily or on opening the page, takes it away, so it never
+    /// says something the list no longer shows.
+    static func aLaterFetchClearsTheLine(_ suite: TestSuite) {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.serve([CatalogueFixtures.entry()])
+        rig.watch.checkNow()
+        let done = rig.watch.checked
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-03T10:00:00Z",
+                  signer: Curve25519.Signing.PrivateKey(), etag: "\"b\"")
+        rig.watch.refresh()
+        suite.expect(done == .done && rig.watch.state == .notOurs && rig.watch.checked == nil,
+                     "a later fetch the person did not ask for takes away what the last check came to")
+        rig.fetcher.answers = [:]
+        rig.watch.checkNow()
+        let unreachable = rig.watch.checked
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-04T10:00:00Z", etag: "\"c\"")
+        rig.watch.refresh()
+        suite.expect(unreachable == .unreachable && ready(rig.watch) != nil && rig.watch.checked == nil,
+                     "so a failed check's line goes once a later fetch works")
     }
 
     /// A check the person asked for counts as the day's: the daily fetch

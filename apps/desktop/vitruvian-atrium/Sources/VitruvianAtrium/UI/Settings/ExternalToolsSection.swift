@@ -596,6 +596,13 @@ package enum ExtensionsPageContent {
         }
     }
 
+    /// What VoiceOver is told when the line under the header appears or
+    /// changes: its words. Nothing when it goes, or stays as it was.
+    package static func checkAnnouncement(from before: CheckStatus?, to after: CheckStatus?) -> String? {
+        guard let after, after != before else { return nil }
+        return after.text
+    }
+
     /// How a row's Install or Update button is drawn, while one tool at a
     /// time is fetched from the catalog or added.
     package enum InstallButton: Equatable, Sendable {
@@ -831,6 +838,13 @@ package struct ExtensionsSettings: View {
         .onAppear {
             watch.forgetCheck()
             watch.refresh()
+        }
+        // The line under the header appears after a press, away from the
+        // button, so VoiceOver is told what it says.
+        .onChange(of: checkStatus) { before, after in
+            if let words = ExtensionsPageContent.checkAnnouncement(from: before, to: after) {
+                AccessibilityNotification.Announcement(words).post()
+            }
         }
         // What a fetch came to is shown when it arrives, or when the page
         // is next opened if the person had left it, once no other sheet is up.
