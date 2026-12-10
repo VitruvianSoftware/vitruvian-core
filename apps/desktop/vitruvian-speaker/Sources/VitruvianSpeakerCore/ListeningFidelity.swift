@@ -30,7 +30,9 @@ import Foundation
 /// - **Numbers.** PR and issue numbers, versions, times, commit-like codes
 ///   and long numbers must come back exactly. A measurement ("51.4s",
 ///   "197 s", "2.53 GB") may come back rounded ("about 51 seconds"); a plain
-///   count ("20 checks") may not. Numbers said in words count as numbers.
+///   count ("20 checks") may not. Numbers said in words count as numbers,
+///   and so does a number read out in parts ("nine four nine" is 949,
+///   "sixty-three twenty-one" is 6321). "19/20" may be said "19 of 20".
 ///   A number in the rewrite that no number in the reply explains is made up.
 /// - **Names.** A name in the middle of a sentence (Greg, Nest Wifi Pro), a
 ///   code-shaped name (AnnouncementStylist, sw1, 111b1b28), a file named by a
@@ -40,6 +42,8 @@ import Foundation
 /// - **Outcomes.** Each kind of outcome word in the reply (not, failed,
 ///   passed, merged, blocked) must still be there, and none the reply did not
 ///   use may appear: "the build failed" must not come back as "it passed".
+///   One exception: a whole fraction of checks with nothing failed ("19/19
+///   checks", "17 of 17 tests") may be said as "passed all 19 checks".
 ///
 /// It is deliberately literal: a rewrite it cannot vouch for is read as
 /// written, which is today's behaviour, never something worse.
@@ -85,7 +89,9 @@ public enum ListeningFidelity {
             let inOriginal = family.firstWord(in: o.lowered)
             let inRewrite = family.firstWord(in: r.lowered)
             if let word = inOriginal, inRewrite == nil { report.dropped.append(word) }
-            if let word = inRewrite, inOriginal == nil { report.invented.append(word) }
+            if let word = inRewrite, inOriginal == nil, !(family == .passed && o.allChecksCounted) {
+                report.invented.append(word)
+            }
         }
         return report
     }
@@ -125,6 +131,18 @@ public enum ListeningFidelity {
         var numbers: [Number] = []
         var dates: [DateFact] = []
         var names: [Name] = []
+
+        /// "19/19 post-merge checks", "17 of 17 tests": every check counted,
+        /// none failed, so "passed all 19 checks" says what the reply did.
+        /// Not "19/20", not "19/19 tests skipped", not "19/19 files", and
+        /// not when the reply says anything failed.
+        var allChecksCounted: Bool {
+            guard Outcome.failed.firstWord(in: lowered) == nil else { return false }
+            let noun = "(?:checks?|tests?|jobs?|suites?|cases?|specs?)"
+            let notPassed = "skip|skips|skipped|pending|queued|running|ran|run|started|cancel|cancelled|canceled|timed|flaky|scheduled|left|remaining|retried"
+            let pattern = "\\b(?!0\\b)(\\d+)\\s*(?:/|of|out of)\\s*\\1\\b(?:\\s+[a-z-]+){0,2}?\\s+\(noun)\\b(?![^.;:\\n]{0,40}\\b(?:\(notPassed))\\b)"
+            return lowered.range(of: pattern, options: .regularExpression) != nil
+        }
 
         init(_ raw: String) {
             var text = Self.prepare(raw)
@@ -299,7 +317,10 @@ public enum ListeningFidelity {
         /// Numbers said in words ("twenty-one", "three hundred", "six")
         /// written as digits, each marked so the words are what is reported.
         static func digitsForWords(_ text: String) -> String {
-            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:\(NumberWords.wordPattern)|and(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
+            // "and" joins only after a scale word ("three hundred and five");
+            // "two and three" is two numbers.
+            let scaleAnd = "(?<=(?:hundred|thousand|million)[\\s-]{1,3})and"
+            let pattern = "(?i)\\b(?:\(NumberWords.wordPattern))(?:[\\s-]+(?:\(NumberWords.wordPattern)|\(scaleAnd)(?=[\\s-]+(?:\(NumberWords.wordPattern)))))*\\b"
             guard let re = try? NSRegularExpression(pattern: pattern) else { return text }
             var result = ""
             var last = text.startIndex
@@ -518,11 +539,12 @@ public enum ListeningFidelity {
         static let scales = ["hundred": 100, "thousand": 1_000, "million": 1_000_000]
         static var wordPattern: String { (ones + Array(tens.keys) + Array(scales.keys)).joined(separator: "|") }
 
-        /// "twenty-one" → 21, "three hundred and five" → 305; nil for a
-        /// lone scale word ("hundred").
+        /// "twenty-one" → 21, "three hundred and five" → 305, "nine four
+        /// nine" → 949; nil for a lone scale word ("hundred").
         static func value(of phrase: String) -> Double? {
             let words = phrase.lowercased().split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
                 .filter { $0 != "and" }
+            if let read = readInParts(words) { return read }
             var total = 0.0, current = 0.0
             var sawNumber = false
             for w in words {
@@ -532,6 +554,34 @@ public enum ListeningFidelity {
                 else if let s = scales[w] { total += max(current, 1) * Double(s); current = 0 }
             }
             return sawNumber ? total + current : nil
+        }
+
+        /// A number read out in parts, the way a PR number is said: "nine
+        /// four nine" → 949, "sixty-three twenty-one" → 6321. Each part is
+        /// under a hundred, and a new part starts where the words could not
+        /// go on as one number (a digit after a digit, a tens word after
+        /// anything). Nil for one part, or with a scale word ("hundred").
+        static func readInParts(_ words: [String]) -> Double? {
+            guard words.count >= 2, !words.contains(where: { scales[$0] != nil }) else { return nil }
+            var parts: [Int] = []
+            var openTens = false
+            for w in words {
+                if let i = ones.firstIndex(of: w) {
+                    if openTens, (1...9).contains(i), let last = parts.last {
+                        parts[parts.count - 1] = last + i
+                    } else {
+                        parts.append(i)
+                    }
+                    openTens = false
+                } else if let t = tens[w] {
+                    parts.append(t)
+                    openTens = true
+                } else {
+                    return nil
+                }
+            }
+            guard parts.count >= 2 else { return nil }
+            return Double(parts.map(String.init).joined())
         }
 
         static func format(_ v: Double) -> String {

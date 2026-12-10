@@ -354,4 +354,54 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("Checked at 10:11 PM: no new replies.", "Checked at 10:11 PM. No new replies.").passes)
         #expect(!check("Checked at 10:11 PM: no new replies.", "Checked tonight. No new replies.").passes)
     }
+
+    // False alarms seen on Apple's on-device rewrites of James's replies (the
+    // style lab, 2026-12-10): each made a faithful rewrite read as written.
+    @Test func aNumberReadOutInPartsIsTheSameNumber() {
+        #expect(check("PR #949 is open.", "PR nine four nine is open.").passes)
+        #expect(check("PR six three two one fixed it.", "PR 6321 fixed it.").passes)
+        #expect(check("PR #6321 fixed it.", "PR sixty-three twenty-one fixed it.").passes)
+        #expect(check("It took 949 seconds.", "It took nine hundred forty-nine seconds.").passes)
+    }
+
+    @Test func numbersJoinedByAndAreEachTheirOwn() {
+        #expect(check("PRs two and three landed.", "PRs 2 and 3 landed.").passes)
+        #expect(check("It is three hundred and five lines.", "It is 305 lines.").passes)
+    }
+
+    @Test func aWholeFractionOfChecksMaySayTheyPassed() {
+        #expect(check("The catalog bump is in (PR #6182, 19/19 post-merge checks).",
+                      "The catalog bump is in: PR 6182 passed all 19 post-merge checks.").passes)
+        #expect(check("Bazel: 17 of 17 tests.", "Bazel passed all 17 tests.").passes)
+        #expect(check("CI is 19/19 checks.", "CI is 19 of 19 checks.").passes, "X of Y is X/Y")
+        #expect(check("CI is 19/20 checks.", "CI is 19 of 20 checks.").passes)
+    }
+
+    // What the rules above must still catch.
+    @Test func aNumberReadOutInPartsMustStillBeExact() {
+        #expect(check("PR #949 is open.", "PR nine four eight is open.").dropped == ["949"])
+        #expect(check("PR #949 is open.", "PR nine four eight is open.").invented == ["nine four eight"])
+        #expect(check("PR six three two one fixed it.", "It fixed it.").dropped == ["six three two one"])
+        #expect(!check("PRs 2 and 3 landed.", "PRs two and four landed.").passes)
+        #expect(!check("All 17 checks passed.", "All twenty checks passed.").passes, "a count is not rounded")
+    }
+
+    @Test func aFractionMustStillBeSaidAsItWas() {
+        #expect(check("CI: 19/20 checks.", "CI passed all 20 checks.").dropped == ["19"])
+        #expect(check("CI: 19/20 checks.", "CI passed 19 of 20 checks.").invented == ["passed"],
+                "only a whole fraction says they passed")
+        #expect(check("Shards: 19/19 tests skipped.", "All 19 tests passed.").invented == ["passed"])
+        #expect(check("Uploaded 19/19 files.", "All 19 files passed.").invented == ["passed"])
+        #expect(check("19/19 tests, but the deploy failed.", "All 19 tests passed, and the deploy passed.").dropped == ["failed"])
+        #expect(check("CI: 19/19 checks.", "CI passed all 20 checks.").invented.contains("20"))
+        #expect(!check("CI: 19/19 checks.", "CI passed about 20 checks.").passes, "a count is not rounded")
+    }
+
+    @Test func anOutcomeQuotedButNeverSaidIsStillMadeUp() {
+        // A quote in the rewrite is the rewrite's words unless the reply has
+        // them: the model only ever sees the reply, so a quoted "merged" it
+        // never used is not a quotation.
+        #expect(check("I read Greg's reply.", "Greg replied \"merged\".").invented == ["merged"])
+        #expect(check("Greg wrote \"it merged\" this morning.", "Greg wrote \"it merged\" this morning.").passes)
+    }
 }

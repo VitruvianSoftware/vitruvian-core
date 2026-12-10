@@ -26,11 +26,17 @@
 //   bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- \
 //     --data "<Speaker's data folder>" [--texts <file.jsonl>] [--recent 20] \
 //     [--models apple,gemini] [--runs 1] [--length full] [--prompt <file>] [--out <file.jsonl>]
+//   bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- \
+//     --rescore <earlier --out file.jsonl> [--out <file.jsonl>]
 //
 // The replies are the kept spoken clips' texts (<data>/spoken-clips, the
 // flagged ones and the newest `--recent` coding-agent ones), or `--texts`,
 // a JSON line per reply: {"id": "...", "text": "..."}. The Gemini key is
 // read from <data>/secrets.json, as Speaker reads it, and never printed.
+//
+// `--rescore` asks no model: it runs today's fidelity check over the rewrites
+// an earlier run wrote, so one set of rewrites can be scored by two versions
+// of the check. Each line keeps the earlier verdict as "was_passes".
 
 import Foundation
 import VitruvianSpeakerCore
@@ -44,6 +50,7 @@ struct Options {
     var length = SpeechLength.full
     var prompt: URL?
     var out: URL?
+    var rescore: URL?
 }
 
 func usage(_ why: String) -> Never {
@@ -69,6 +76,7 @@ func parse(_ args: [String]) -> Options {
         case "--length": o.length = SpeechLength(rawValue: value()) ?? .full
         case "--prompt": o.prompt = URL(fileURLWithPath: value())
         case "--out": o.out = URL(fileURLWithPath: value())
+        case "--rescore": o.rescore = URL(fileURLWithPath: value())
         default: usage("unknown argument \(args[i])")
         }
         i += 1
@@ -123,7 +131,35 @@ func json(_ object: [String: Any]) -> String {
     return String(decoding: d, as: UTF8.self)
 }
 
+/// Today's check over an earlier run's rewrites: no model is asked.
+func rescore(_ file: URL, out: URL?) -> Never {
+    guard let s = try? String(contentsOf: file, encoding: .utf8) else { usage("cannot read \(file.path)") }
+    FileManager.default.createFile(atPath: out?.path ?? "/dev/null", contents: nil)
+    let sink = out.flatMap { try? FileHandle(forWritingTo: $0) }
+    var total = 0, was = 0, now = 0
+    for line in s.split(separator: "\n") {
+        guard var j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+              j["ok"] as? Bool == true, let input = j["input"] as? String, let raw = j["raw"] as? String else { continue }
+        let report = ListeningFidelity.check(original: input, rewrite: raw)
+        let before = j["passes"] as? Bool ?? false
+        total += 1
+        was += before ? 1 : 0
+        now += report.passes ? 1 : 0
+        j["was_passes"] = before
+        j["passes"] = report.passes
+        j["dropped"] = report.dropped
+        j["invented"] = report.invented
+        sink?.write(Data((json(j) + "\n").utf8))
+        let id = j["id"] as? String ?? "?", model = j["model"] as? String ?? "?", run = j["run"] as? Int ?? 0
+        let verdict = before == report.passes ? (report.passes ? "PASS" : "FAIL") : (report.passes ? "FAIL->PASS" : "PASS->FAIL")
+        print("\(id) \(model) run \(run)  \(verdict)  dropped \(report.dropped)  invented \(report.invented)")
+    }
+    print("\nrewrites \(total)  passed before \(was)  passed now \(now)")
+    exit(0)
+}
+
 let options = parse(Array(CommandLine.arguments.dropFirst()))
+if let file = options.rescore { rescore(file, out: options.out) }
 guard let data = options.data else { usage("--data <Speaker's data folder> is required") }
 let replies = options.texts.map(textReplies) ?? clipReplies(data, recent: options.recent)
 guard !replies.isEmpty else { usage("no replies to rewrite") }
