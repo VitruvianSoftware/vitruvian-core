@@ -364,7 +364,7 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
     // Reading "PR nine four nine" as 949, or "two three-hour runs" as 2 and
     // 3, was tried and dropped (2026-12-10): every rule for number words side
     // by side let some changed fact through. These pin that none slips in.
-    @Test func aNumberReadOutDigitByDigitIsNotJoined() {
+    @Test func aNumberReadOutDigitByDigitIsDeliberatelyNotJoined() {
         #expect(!check("PR #949 is open.", "PR nine four nine is open.").passes)
         #expect(!check("PR nine four nine is open.", "PR 949 is open.").passes)
         #expect(!check("PR two three tests passed.", "PR 23 tests passed.").passes)
@@ -373,8 +373,11 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(!check("Count #two three.", "Count #23.").passes)
     }
 
-    @Test func aScaleWordJoinsWithAnd() {
+    @Test func andJoinsNumberWordsAsOnMain() {
         #expect(check("It is three hundred and five lines.", "It is 305 lines.").passes)
+        // A known false rejection, kept on purpose: "two and three" reads as
+        // five. Splitting it let "two and one" lose its "one" (2026-12-10).
+        #expect(!check("PRs two and three landed.", "PRs 2 and 3 landed.").passes)
     }
 
     @Test func aFractionMaySayItsSlashAsOf() {
@@ -387,7 +390,7 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
     }
 
     // What the rules above must still catch.
-    @Test func aNumberReadOutInPartsMustStillBeExact() {
+    @Test func aNumberRunsMustStillBeExact() {
         #expect(check("PR #949 is open.", "PR nine four eight is open.").dropped == ["949"])
         #expect(!check("PR six three two one fixed it.", "It fixed it.").passes)
         #expect(!check("PRs 2 and 3 landed.", "PRs two and four landed.").passes)
@@ -431,7 +434,7 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check("A sixty-three-minute build.", "A 63-minute build.").passes)
     }
 
-    @Test func numberWordsSideBySideAreNotRegrouped() {
+    @Test func numberWordsSideBySideAreDeliberatelyNotRegrouped() {
         #expect(!check("We booked two one-hour sessions.", "We booked 2-hour sessions.").passes)
         #expect(!check("It took two three-hour runs.", "It took 3 runs of 2 hours.").passes)
         #expect(!check("PR nine four nine is open.", "PR 4 9 is open.").passes)

@@ -27,7 +27,7 @@
 //     --data "<Speaker's data folder>" [--texts <file.jsonl>] [--recent 20] \
 //     [--models apple,gemini] [--runs 1] [--length full] [--prompt <file>] [--out <file.jsonl>]
 //   bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- \
-//     --rescore <earlier --out file.jsonl> [--out <file.jsonl>]
+//     --rescore <earlier.jsonl> [--out <file.jsonl>]
 //
 // The replies are the kept spoken clips' texts (<data>/spoken-clips, the
 // flagged ones and the newest `--recent` coding-agent ones), or `--texts`,
@@ -36,7 +36,8 @@
 //
 // `--rescore` asks no model: it runs today's fidelity check over the rewrites
 // an earlier run wrote, so one set of rewrites can be scored by two versions
-// of the check. Each line keeps the earlier verdict as "was_passes".
+// of the check. Each line keeps the first run's verdict as "was_passes", also
+// when a rescored file is rescored again.
 
 import Foundation
 import VitruvianSpeakerCore
@@ -137,11 +138,14 @@ func rescore(_ file: URL, out: URL?) -> Never {
     if let out { FileManager.default.createFile(atPath: out.path, contents: nil) }
     let sink = out.flatMap { try? FileHandle(forWritingTo: $0) }
     var total = 0, was = 0, now = 0
-    for line in s.split(separator: "\n") {
+    for (number, line) in s.split(separator: "\n").enumerated() {
         guard var j = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
               j["ok"] as? Bool == true, let input = j["input"] as? String, let raw = j["raw"] as? String else { continue }
+        // The first run's verdict, kept through any number of rescores.
+        guard let before = (j["was_passes"] ?? j["passes"]) as? Bool else {
+            usage("line \(number + 1) of \(file.path) has no verdict (\"passes\")")
+        }
         let report = ListeningFidelity.check(original: input, rewrite: raw)
-        let before = j["passes"] as? Bool ?? false
         total += 1
         was += before ? 1 : 0
         now += report.passes ? 1 : 0
@@ -155,6 +159,7 @@ func rescore(_ file: URL, out: URL?) -> Never {
         print("\(id) \(model) run \(run)  \(verdict)  dropped \(report.dropped)  invented \(report.invented)")
     }
     print("\nrewrites \(total)  passed before \(was)  passed now \(now)")
+    try? sink?.close()
     exit(0)
 }
 
