@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.3...vitruvian-relay-connector-v0.1.4) (2026-12-10)
+
+
+### Features
+
+* **vitruvian-relay-connector:** opt-in ways to skip the Allow dialog (allowlist, session, off) ([#6341](https://github.com/VitruvianSoftware/vitruvian-core/issues/6341)) ([5160b27](https://github.com/VitruvianSoftware/vitruvian-core/commit/5160b2726d66c5ff8d731e88b1023923a2537ff5))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.2...vitruvian-relay-connector-v0.1.3) (2026-12-06)
 
 
