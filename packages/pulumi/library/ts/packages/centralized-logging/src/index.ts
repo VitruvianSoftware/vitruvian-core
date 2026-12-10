@@ -260,9 +260,11 @@ export class CentralizedLogging extends pulumi.ComponentResource {
           retentionPolicy: args.storageOptions.retentionPolicy
             ? {
                 isLocked: args.storageOptions.retentionPolicy.isLocked ?? false,
-                retentionPeriod:
+                // @pulumi/gcp types the retention period (seconds) as a string.
+                retentionPeriod: String(
                   (args.storageOptions.retentionPolicy.retentionPeriodDays ??
                     365) * 86400,
+                ),
               }
             : undefined,
         },
