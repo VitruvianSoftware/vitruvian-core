@@ -19,65 +19,23 @@
 // SOFTWARE.
 
 import AppKit
+import MacTestSupport
 import SwiftUI
 import XCTest
 @testable import VitruvianSpeaker
 @testable import VitruvianSpeakerCore
 
-/// Draws a view to `name`-light.png and `name`-dark.png.
+/// Draws a view to `name`-light.png and `name`-dark.png (MacTestSupport's
+/// AppearanceSnapshot).
 @MainActor
 enum Snapshot {
-    /// Bazel's undeclared outputs for this test, or (outside Bazel) a
-    /// folder under the temporary directory.
-    static var directory: URL {
-        let environment = ProcessInfo.processInfo.environment
-        let base = environment["TEST_UNDECLARED_OUTPUTS_DIR"].map { URL(fileURLWithPath: $0) }
-            ?? FileManager.default.temporaryDirectory.appendingPathComponent("VitruvianSpeakerViewTests")
-        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base
-    }
-
     /// Renders `view` at `width`, as tall as it needs, light and dark, and
     /// returns the two sizes in pixels.
     @discardableResult
     static func render<V: View>(_ name: String, width: CGFloat, @ViewBuilder _ view: () -> V) throws -> [NSSize] {
-        _ = NSApplication.shared
-        var sizes: [NSSize] = []
-        for (suffix, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let content = view()
-                .frame(width: width)
-                .fixedSize(horizontal: false, vertical: true)
-                .background(Color(nsColor: .windowBackgroundColor))
-            let host = NSHostingView(rootView: content)
-            host.appearance = NSAppearance(named: appearance)
-            let size = NSSize(width: width, height: max(host.fittingSize.height, 1))
-            let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless],
-                                  backing: .buffered, defer: false)
-            window.appearance = NSAppearance(named: appearance)
-            window.contentView = host
-            host.frame = NSRect(origin: .zero, size: size)
-            host.layoutSubtreeIfNeeded()
-            window.displayIfNeeded()
-            for _ in 0 ..< 25 {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
-                host.layoutSubtreeIfNeeded()
-            }
-            window.displayIfNeeded()
-            guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
-                throw SnapshotError.noBitmap(name)
-            }
-            host.cacheDisplay(in: host.bounds, to: bitmap)
-            guard let png = bitmap.representation(using: .png, properties: [:]) else { throw SnapshotError.noBitmap(name) }
-            try png.write(to: directory.appendingPathComponent("\(name)-\(suffix).png"))
-            sizes.append(NSSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh))
-            window.contentView = nil
-        }
-        return sizes
+        let directory = AppearanceSnapshot.outputDirectory(fallback: "VitruvianSpeakerViewTests")
+        return try AppearanceSnapshot.render(name, width: width, into: directory, view).map(\.pixels)
     }
-}
-
-enum SnapshotError: Error {
-    case noBitmap(String)
 }
 
 /// Settings › Chats' Beeper and Courier sections, in the states a person

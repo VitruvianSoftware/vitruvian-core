@@ -20,6 +20,7 @@
 
 import Foundation
 @testable import VitruvianCodeCore
+import MacTestSupport
 import XCTest
 
 @MainActor

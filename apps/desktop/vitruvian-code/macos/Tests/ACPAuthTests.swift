@@ -21,6 +21,7 @@
 import Foundation
 @testable import VitruvianCodeCore
 @testable import VitruvianCodeUI
+import MacTestSupport
 import XCTest
 
 /// Signing in from the failure card (`ACPAuth`, design step 5). Every sign-in program here is a

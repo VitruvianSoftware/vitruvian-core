@@ -3,6 +3,7 @@
 
 import AVFoundation
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import VitruvianCourierCore

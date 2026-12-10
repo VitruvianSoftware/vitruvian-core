@@ -477,6 +477,7 @@ jobs:
               - 'apps/mobile/vitruvian-remote/macmenu/**'
               - 'packages/agent-telemetry/**'
               - 'packages/colab-gpu/**'
+              - 'packages/macos-test-support/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/sentry-lite/**'

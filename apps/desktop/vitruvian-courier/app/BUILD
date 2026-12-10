@@ -84,7 +84,10 @@ swift_test(
     ]),
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":VitruvianCourierCore"],
+    deps = [
+        ":VitruvianCourierCore",
+        "//packages/macos-test-support:MacTestSupport",
+    ],
 )
 
 # A render harness, not a test of how anything looks: it draws the views (message bubbles, the poll, the thread
@@ -116,6 +119,7 @@ swift_test(
     deps = [
         ":VitruvianCourierCore",
         ":VitruvianCourierViews",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 

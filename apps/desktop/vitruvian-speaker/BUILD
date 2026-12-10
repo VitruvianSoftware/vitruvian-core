@@ -118,6 +118,7 @@ swift_test(
     deps = [
         ":VitruvianSpeakerCore",
         ":VitruvianSpeakerViews",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 

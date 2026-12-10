@@ -21,6 +21,7 @@
 import Foundation
 @testable import VitruvianCodeCore
 @testable import VitruvianCodeUI
+import MacTestSupport
 import XCTest
 
 @MainActor

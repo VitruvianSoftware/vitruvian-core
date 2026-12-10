@@ -458,16 +458,25 @@ COMPONENTS = [
         "standalone_rev_id": "NEXUS_AGENT_REV_ID",
         "standalone_only": ["package-lock.json", ".github/workflows/sync-to-monorepo.yaml"],
         "is_one_way": True,
-        # The syntax highlighter lives outside the subtree (Vitruvian Courier
-        # uses it too), so the mirror gets its own copy at syntax-highlight/,
-        # beside macos/, and macos/Package.swift's path to it is rewritten to
-        # match. macos/scripts/src/mirror_build_test.rs lays the files out the
-        # same way before it runs `swift build`.
-        "extra_exports": {"packages/syntax-highlight": "syntax-highlight"},
+        # The syntax highlighter and the test helpers live outside the subtree
+        # (Vitruvian Courier uses them too), so the mirror gets its own copy of
+        # each at syntax-highlight/ and macos-test-support/, beside macos/, and
+        # macos/Package.swift's paths to them are rewritten to match.
+        # macos/scripts/src/mirror_build_test.rs lays the files out the same
+        # way before it runs `swift build`.
+        "extra_exports": {
+            "packages/syntax-highlight": "syntax-highlight",
+            "packages/macos-test-support": "macos-test-support",
+        },
         "export_transformations": [
             core.replace(
                 before = 'path: "../../../../packages/syntax-highlight"',
                 after = 'path: "../syntax-highlight"',
+                paths = glob(["macos/Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../../packages/macos-test-support"',
+                after = 'path: "../macos-test-support"',
                 paths = glob(["macos/Package.swift"]),
             ),
         ],
@@ -475,6 +484,11 @@ COMPONENTS = [
             core.replace(
                 before = 'path: "../syntax-highlight"',
                 after = 'path: "../../../../packages/syntax-highlight"',
+                paths = glob(["apps/desktop/vitruvian-code/macos/Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../macos-test-support"',
+                after = 'path: "../../../../packages/macos-test-support"',
                 paths = glob(["apps/desktop/vitruvian-code/macos/Package.swift"]),
             ),
         ],
@@ -784,13 +798,22 @@ COMPONENTS = [
             "apps/desktop/vitruvian-courier/docs/*-acceptance.md",
             "apps/desktop/vitruvian-courier/engine/docs/gchat-by-hand.md",
         ],
-        # The syntax highlighter lives outside the subtree (Vitruvian Code uses it too), so the mirror gets its
-        # own copy at syntax-highlight/, beside app/, and app/Package.swift's path to it is rewritten to match.
-        "extra_exports": {"packages/syntax-highlight": "syntax-highlight"},
+        # The syntax highlighter and the test helpers live outside the subtree (Vitruvian Code uses them too),
+        # so the mirror gets its own copy of each at syntax-highlight/ and macos-test-support/, beside app/, and
+        # app/Package.swift's paths to them are rewritten to match.
+        "extra_exports": {
+            "packages/syntax-highlight": "syntax-highlight",
+            "packages/macos-test-support": "macos-test-support",
+        },
         "export_transformations": [
             core.replace(
                 before = 'path: "../../../../packages/syntax-highlight"',
                 after = 'path: "../syntax-highlight"',
+                paths = glob(["app/Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../../packages/macos-test-support"',
+                after = 'path: "../macos-test-support"',
                 paths = glob(["app/Package.swift"]),
             ),
         ],

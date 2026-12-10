@@ -20,6 +20,7 @@
 
 import AppKit
 import Foundation
+import MacTestSupport
 import os
 import SwiftUI
 @testable import VitruvianCodeCore

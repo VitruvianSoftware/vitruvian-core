@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import AppKit
+import MacTestSupport
 import ObjectiveC
 import SwiftUI
 import VitruvianCourierCore
