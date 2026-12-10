@@ -28,7 +28,8 @@ Lets an AI app (Claude first) run tools on your own Mac from anywhere. The AI
 app talks MCP to a relay server on the homelab; a small agent on the Mac,
 `vrelay`, keeps a WebSocket open to the relay and runs each call through
 [desktop-commander](https://github.com/wonderwhy-er/DesktopCommanderMCP),
-asking you first for anything that is not a read. Design:
+asking you first for anything that is not a read. **[How it works](./ARCHITECTURE.md)**: the pieces, what is ours and what is
+borrowed, one request start to finish, and who decides what. Design:
 [the spec](../../../docs/superpowers/specs/2026-11-07-vitruvian-relay-design.md).
 
 ```

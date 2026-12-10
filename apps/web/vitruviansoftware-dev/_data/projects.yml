@@ -4,6 +4,8 @@
 # status:  released | mirror | in-development | template
 # repo:    the public repository, if the project has its own
 # source:  the path in the vitruvian-core monorepo, if it lives there
+# docs:    the path in the monorepo of a page explaining how it works, shown
+#          on the card as "How it works"
 # install: a one-line install command, shown on the card when present
 #
 # extension: set this on a project that plugs into an AI coding tool, and it
@@ -279,6 +281,7 @@ projects:
       and OpenCode.
     tags: [Rust, MCP, macOS, Claude]
     source: apps/suites/vitruvian-relay
+    docs: apps/suites/vitruvian-relay/ARCHITECTURE.md
     extension:
       kind: plugin
       needs: the vrelay connector installed and signed in on an Apple silicon Mac (see the install section of the connector README, https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/connector/README.md#install-and-remove)

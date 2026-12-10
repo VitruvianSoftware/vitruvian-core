@@ -32,6 +32,13 @@ metadata:
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core
     backstage.io/source-location: url:https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay
+  links:
+    - url: https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/ARCHITECTURE.md
+      title: How it works
+      icon: docs
+    - url: https://github.com/VitruvianSoftware/vitruvian-core/blob/main/apps/suites/vitruvian-relay/README.md
+      title: README
+      icon: docs
 spec:
   type: service
   lifecycle: production
