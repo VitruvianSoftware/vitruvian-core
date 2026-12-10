@@ -24,8 +24,9 @@
 # Its own workspace and its own Cargo.lock, apart from the root one, for the
 # same reason as apps/mcp/vitruvian-roborock-mcp: a standalone mirror receives
 # apps/mcp/vitruvian-pagerduty-mcp alone, and `cargo install --locked` there
-# needs the lock to live in here. Bazel reads the same lock through the
-# @vitruvian_pagerduty_mcp_crates hub (MODULE.bazel). Re-lock with
+# needs the lock to live in here. Bazel builds it from the root @crates hub:
+# tools/crates/hub/Cargo.toml names the same dependencies, so a change here
+# goes there too. Re-lock this one with
 #   bazel run //tools/crates:lock -- --dir apps/mcp/vitruvian-pagerduty-mcp
 #
 # TLS is rustls 0.23 on ring with the webpki-roots trust store (no

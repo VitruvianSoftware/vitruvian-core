@@ -36,8 +36,8 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 
 _DEPS = [
     "//apps/suites/vitruvian-relay/connector:vitruvian_relay_connector",
-    "@vitruvian_relay_crates//:libc",
-    "@vitruvian_relay_crates//:serde_json",
+    "@crates//:libc",
+    "@crates//:serde_json",
 ]
 
 rust_library(

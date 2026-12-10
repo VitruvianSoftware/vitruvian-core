@@ -16,15 +16,15 @@ exports_files([
     "Cargo.toml",
 ])
 
-# The crates come from apps/cli/ostation/Cargo.toml through the
-# @ostation_crates hub (MODULE.bazel).
+# The crates come from the root @crates hub; tools/crates/hub/Cargo.toml repeats
+# apps/cli/ostation/Cargo.toml's dependencies so Bazel and cargo agree.
 _CRATES = [
-    "@ostation_crates//:aes-gcm",
-    "@ostation_crates//:getrandom",
-    "@ostation_crates//:hmac",
-    "@ostation_crates//:sentry",
-    "@ostation_crates//:serde_json",
-    "@ostation_crates//:sha2",
+    "@crates//:aes-gcm",
+    "@crates//:getrandom",
+    "@crates//:hmac",
+    "@crates//:sentry",
+    "@crates//:serde_json",
+    "@crates//:sha2",
 ]
 
 rust_library(
@@ -47,8 +47,8 @@ rust_binary(
     rustc_flags = ["-Copt-level=3"],
     deps = [
         ":ostation_lib",
-        "@ostation_crates//:sentry",
-        "@ostation_crates//:serde_json",
+        "@crates//:sentry",
+        "@crates//:serde_json",
     ],
 )
 

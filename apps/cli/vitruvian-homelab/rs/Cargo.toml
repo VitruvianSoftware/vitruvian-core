@@ -21,8 +21,9 @@
 # Native Rust implementation of the `homelab` k3s cluster operations CLI.
 #
 # Its own workspace and Cargo.lock, apart from the root one, so
-# apps/cli/vitruvian-homelab stays self-contained. Bazel reads this lock
-# through the @vitruvian_homelab_crates hub (MODULE.bazel). Re-lock with:
+# apps/cli/vitruvian-homelab stays self-contained. Bazel builds it from the root
+# @crates hub instead: tools/crates/hub/Cargo.toml names the same dependencies,
+# so a change here goes there too. Re-lock this one with:
 #   bazel run //tools/crates:lock -- --dir apps/cli/vitruvian-homelab/rs
 
 [workspace]

@@ -15,26 +15,26 @@ exports_files([
     "Cargo.toml",
 ])
 
-# The crates come from apps/mcp/vitruvian-roborock-mcp/Cargo.toml through the
-# @vitruvian_roborock_mcp_crates hub (MODULE.bazel), so `cargo install` in the
-# standalone mirror and Bazel here build the same dependency set.
+# The crates come from the root @crates hub; tools/crates/hub/Cargo.toml repeats
+# apps/mcp/vitruvian-roborock-mcp/Cargo.toml's dependencies, so `cargo install`
+# in the standalone mirror and Bazel here build the same dependency set.
 _CRATES = [
-    "@vitruvian_roborock_mcp_crates//:aes",
-    "@vitruvian_roborock_mcp_crates//:aes-gcm",
-    "@vitruvian_roborock_mcp_crates//:base64",
-    "@vitruvian_roborock_mcp_crates//:crc32fast",
-    "@vitruvian_roborock_mcp_crates//:flate2",
-    "@vitruvian_roborock_mcp_crates//:getrandom",
-    "@vitruvian_roborock_mcp_crates//:hmac",
-    "@vitruvian_roborock_mcp_crates//:md-5",
-    "@vitruvian_roborock_mcp_crates//:png",
-    "@vitruvian_roborock_mcp_crates//:rustls",
-    "@vitruvian_roborock_mcp_crates//:sentry",
-    "@vitruvian_roborock_mcp_crates//:serde",
-    "@vitruvian_roborock_mcp_crates//:serde_json",
-    "@vitruvian_roborock_mcp_crates//:sha2",
-    "@vitruvian_roborock_mcp_crates//:ureq",
-    "@vitruvian_roborock_mcp_crates//:webpki-roots",
+    "@crates//:aes",
+    "@crates//:aes-gcm",
+    "@crates//:base64",
+    "@crates//:crc32fast",
+    "@crates//:flate2",
+    "@crates//:getrandom",
+    "@crates//:hmac",
+    "@crates//:md-5",
+    "@crates//:png",
+    "@crates//:rustls",
+    "@crates//:sentry",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:ureq",
+    "@crates//:webpki-roots",
 ]
 
 rust_library(
@@ -60,7 +60,7 @@ rust_binary(
     rustc_flags = ["-Copt-level=3"],
     deps = [
         ":vitruvian_roborock_mcp_lib",
-        "@vitruvian_roborock_mcp_crates//:sentry",
+        "@crates//:sentry",
     ],
 )
 

@@ -21,7 +21,9 @@
 [workspace]
 resolver = "2"
 # The Rust in this repository: the Vitruvian SDK's Rust kit and its samples,
-# and the crates gods-eye-view's Rust tools use.
+# the crates gods-eye-view's Rust tools use, and tools/crates/hub, which names
+# the dependencies of the apps that keep a standalone Cargo workspace (see its
+# Cargo.toml) so Bazel builds them from this one lock too.
 # The crate universe in MODULE.bazel (@crates) is read from this workspace.
 members = [
     "apps/suites/vitruvian-tabs/api/rs",
@@ -29,4 +31,5 @@ members = [
     "packages/vitruvian-sdk/kits/rust",
     "packages/vitruvian-sdk/samples/hello-panel-rust",
     "packages/vitruvian-sdk/samples/hello-rust",
+    "tools/crates/hub",
 ]

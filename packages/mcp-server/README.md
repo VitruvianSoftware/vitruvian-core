@@ -43,7 +43,7 @@ Add `//packages/mcp-server:vitruvian_mcp_server` to the target's `deps` in `BUIL
 
 ## Constraints
 
-- **Standard library only, and no JSON type in the public API.** Each crate hub (`@crates`, `@vitruvian_relay_crates`, `@vitruvian_roborock_mcp_crates`, ...) has its own `serde_json`, and their `Value` types are different Rust types. Passing JSON as text keeps one build of this crate usable from all of them, and from servers with their own parser (the Remote mac agent).
+- **Standard library only, and no JSON type in the public API.** Each crate hub (`@crates`, `@vitruvian_slack_mcp_crates`, `@vitruvian_wand_crates`, ...) has its own `serde_json`, and their `Value` types are different Rust types. Passing JSON as text keeps one build of this crate usable from all of them, and from servers with their own parser (the Remote mac agent).
 - Error messages stay with each server. Clients and tests match on them, so this crate never writes one for you.
 
 ## Who uses it

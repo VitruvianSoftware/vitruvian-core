@@ -33,22 +33,22 @@ package(default_visibility = ["//apps/suites/vitruvian-relay:__subpackages__"])
 _CRATES = [
     "//apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol",
     "//packages/mcp-auth:vitruvian_mcp_auth",
-    "@vitruvian_relay_crates//:base64",
-    "@vitruvian_relay_crates//:futures-util",
-    "@vitruvian_relay_crates//:libc",
-    "@vitruvian_relay_crates//:ring",
-    "@vitruvian_relay_crates//:rustls",
-    "@vitruvian_relay_crates//:serde",
-    "@vitruvian_relay_crates//:serde_json",
-    "@vitruvian_relay_crates//:tokio",
-    "@vitruvian_relay_crates//:tokio-tungstenite",
-    "@vitruvian_relay_crates//:toml",
-    "@vitruvian_relay_crates//:ureq",
+    "@crates//:base64",
+    "@crates//:futures-util",
+    "@crates//:libc",
+    "@crates//:ring",
+    "@crates//:rustls",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+    "@crates//:tokio-tungstenite",
+    "@crates//:toml",
+    "@crates//:ureq",
 ]
 
 # The login Keychain (secrets.rs), on a Mac only; Linux CI keeps secrets in files.
 _MACOS_CRATES = select({
-    "@platforms//os:macos": ["@vitruvian_relay_crates//:security-framework"],
+    "@platforms//os:macos": ["@crates//:security-framework"],
     "//conditions:default": [],
 })
 
@@ -106,8 +106,8 @@ rust_binary(
     edition = "2021",
     deps = [
         ":vitruvian_relay_connector",
-        "@vitruvian_relay_crates//:serde_json",
-        "@vitruvian_relay_crates//:tokio",
+        "@crates//:serde_json",
+        "@crates//:tokio",
     ],
 )
 
@@ -141,7 +141,7 @@ rust_binary(
     srcs = ["testdata/fake_agent.rs"],
     crate_root = "testdata/fake_agent.rs",
     edition = "2021",
-    deps = ["@vitruvian_relay_crates//:serde_json"],
+    deps = ["@crates//:serde_json"],
 )
 
 # A tiny stand-in MCP server for the bridge tests.
@@ -182,7 +182,7 @@ rust_test(
         ":vrelay",
     ],
     edition = "2021",
-    deps = ["@vitruvian_relay_crates//:libc"],
+    deps = ["@crates//:libc"],
 )
 
 # The Keychain store against the real login Keychain, by hand on a Mac

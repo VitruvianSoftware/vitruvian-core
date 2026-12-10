@@ -21,10 +21,9 @@
 # The relay server: MCP over Streamable HTTP for AI apps, device registration,
 # and the /connect WebSocket the Mac connector dials.
 #
-# The hub only gives a short label (@vitruvian_relay_crates//:ureq) to crates
-# that a workspace member names itself, not to a path dependency's own
-# dependencies. packages/mcp-auth/BUILD uses those labels, so the
-# crates it needs are repeated here, at the same versions.
+# packages/mcp-auth's own dependencies are repeated here, at the same
+# versions, so this workspace's lock pins them for the cargo build. Bazel
+# takes them from the root @crates hub (tools/crates/hub/Cargo.toml).
 [package]
 name = "vitruvian-relay"
 version = "0.0.0"

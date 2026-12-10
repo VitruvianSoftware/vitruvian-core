@@ -19,8 +19,10 @@
 # SOFTWARE.
 
 # The Vitruvian Desktop Relay's workspace and lock file. Apart from the repo-root
-# workspace, because the relay's image builds with cargo from this folder. Bazel reads the same lock through the @vitruvian_relay_crates hub
-# (MODULE.bazel). The shared token checker lives in
+# workspace, because the relay's image builds with cargo from this folder.
+# Bazel builds it from the root @crates hub instead: tools/crates/hub/Cargo.toml
+# names the members' dependencies, so a change here goes there too. The shared
+# token checker lives in
 # packages/mcp-auth and comes in as a path dependency.
 # Re-lock: bazel run //tools/crates:lock -- --dir apps/suites/vitruvian-relay
 [workspace]
