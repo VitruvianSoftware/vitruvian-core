@@ -18,16 +18,16 @@
     "@anthropic-ai/claude-agent-sdk": "0.3.330"
   },
   "devDependencies": {
-    "@types/jest": "30.0.0",
-    "@types/node": "26.6.6",
-    "ajv": "8.20.0",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
+    "ajv": "catalog:",
     "ajv-formats": "3.0.1",
     "esbuild": "0.28.2",
     "jest": "catalog:",
-    "jest-cli": "30.4.2",
-    "jest-environment-node": "30.5.2",
-    "jest-junit": "17.0.0",
-    "ts-jest": "29.4.15",
-    "typescript": "6.0.3"
+    "jest-cli": "catalog:",
+    "jest-environment-node": "catalog:",
+    "jest-junit": "catalog:",
+    "ts-jest": "catalog:",
+    "typescript": "catalog:"
   }
 }

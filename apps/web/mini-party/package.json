@@ -14,27 +14,27 @@
     "build:pages": "vite build --mode pages"
   },
   "dependencies": {
-    "@sentry/node": "^11.16.0",
+    "@sentry/node": "catalog:",
     "express": "^5.3.0",
     "socket.io": "^4.8.3"
   },
   "devDependencies": {
-    "@sentry/react": "^11.16.0",
-    "@tailwindcss/vite": "^4.3.5",
+    "@sentry/react": "catalog:",
+    "@tailwindcss/vite": "catalog:",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.6",
-    "@types/react": "^19.2.18",
-    "@types/react-dom": "^19.2.4",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
     "@vitejs/plugin-react": "^6.3.0",
     "esbuild": "^0.28.2",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
+    "react": "catalog:",
+    "react-dom": "catalog:",
     "socket.io-client": "^4.8.3",
-    "tailwindcss": "^4.3.5",
+    "tailwindcss": "catalog:",
     "tsx": "^4.21.0",
-    "typescript": "^6.0.3",
+    "typescript": "catalog:",
     "vite": "^8.3.8",
     "vitest": "catalog:"
   }

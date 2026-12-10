@@ -10,7 +10,7 @@
   "dependencies": {
     "chalk": "^6.0.1",
     "commander": "^15.1.0",
-    "dotenv": "^18.0.10",
+    "dotenv": "catalog:",
     "inquirer": "^14.3.0",
     "ora": "^10.0.0",
     "table": "^6.10.1"
@@ -19,10 +19,10 @@
     "@swc/core": "catalog:",
     "@swc/jest": "catalog:",
     "@types/inquirer": "^10.0.0",
-    "@types/jest": "^30.0.0",
-    "@types/node": "^26.6.6",
+    "@types/jest": "catalog:",
+    "@types/node": "catalog:",
     "jest": "catalog:",
-    "jest-cli": "^30.4.2",
-    "jest-junit": "^17.0.0"
+    "jest-cli": "catalog:",
+    "jest-junit": "catalog:"
   }
 }

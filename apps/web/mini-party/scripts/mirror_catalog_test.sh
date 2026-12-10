@@ -41,8 +41,8 @@ catalog=$(sed -n '/^catalog:/,/^[^ ]/p' "$workspace")
 
 status=0
 for dep in $deps; do
-	want=$(printf '%s\n' "$catalog" | sed -n "s/^  \"\{0,1\}$dep\"\{0,1\}: *\(.*\)$/\1/p" | head -1)
-	got=$(printf '%s\n' "$map" | sed -n "s/^ *\"$dep\": \"\([^\"]*\)\",\{0,1\}$/\1/p" | head -1)
+	want=$(printf '%s\n' "$catalog" | sed -n "s|^  \"\{0,1\}$dep\"\{0,1\}: *\(.*\)$|\1|p" | head -1)
+	got=$(printf '%s\n' "$map" | sed -n "s|^ *\"$dep\": \"\([^\"]*\)\",\{0,1\}$|\1|p" | head -1)
 	if [ -z "$want" ]; then
 		echo "FAIL: $dep is catalog: in package.json but not in the pnpm catalog" >&2
 		status=1
