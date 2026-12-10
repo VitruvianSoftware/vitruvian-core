@@ -21,10 +21,11 @@ filegroup(
 # Compiles every package the way the standalone pulumi-library mirror's
 # release.yml does (`npm run build`: tsc in all packages, network and
 # project-factory first) with the monorepo's pinned TypeScript, then the root
-# `tsc --noEmit` lint. Without it a TypeScript bump can break the mirror's
-# release while every monorepo check stays green (PagerDuty #285: TS 6 rejects
-# moduleResolution=node10). The runner is excluded from the export
-# (tools/copybara/copy.bara.sky, origin_only_exclude), like this BUILD file.
+# `tsc --noEmit` lint. Without it a TypeScript bump or @pulumi/gcp type change
+# can break the mirror's release while every monorepo check stays green
+# (PagerDuty #285: TS 6 rejects moduleResolution=node10 and inferred rootDir).
+# The runner is excluded from the export (tools/copybara/copy.bara.sky,
+# origin_only_exclude), like this BUILD file.
 js_test(
     name = "tsc_all_packages_test",
     size = "medium",
