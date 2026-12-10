@@ -54,6 +54,7 @@ pub fn run_all(ctx: &Context) {
     versions::check_pnpm_pin(ctx);
 
     catalog::check_catalog(ctx);
+    catalog::check_ts6_module_resolution(ctx);
     catalog::check_standalone_workspace_deps(ctx);
     catalog::catalog_orphan_sweep(ctx);
     catalog::advisory_catalog(ctx);
