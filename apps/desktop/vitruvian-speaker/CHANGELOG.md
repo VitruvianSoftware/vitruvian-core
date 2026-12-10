@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.51.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.2...vitruvian-speaker-v1.51.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say the tokens that derailed the AI voice in words ([#6282](https://github.com/VitruvianSoftware/vitruvian-core/issues/6282)) ([4a7f294](https://github.com/VitruvianSoftware/vitruvian-core/commit/4a7f29484b5b8b37e087c9cef16e7565d17b8348))
+
 ## [1.51.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.51.1...vitruvian-speaker-v1.51.2) (2026-12-09)
 
 
