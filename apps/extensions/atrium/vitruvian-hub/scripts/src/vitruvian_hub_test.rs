@@ -176,6 +176,7 @@ fn embedded_lock_sha256() -> String {
 }
 
 fn read_http_request(stream: &mut std::net::TcpStream) -> (String, String, String) {
+    let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut raw = Vec::new();
     let mut chunk = [0u8; 4096];

@@ -4,6 +4,7 @@ Tokens are never refreshed here (a refresh would sign the agent out), an expired
 import base64
 import json
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -56,11 +57,22 @@ def claude(version=""):
     token = oauth.get("accessToken")
     if not token or (oauth.get("expiresAt") or 0) / 1000 < time.time():
         raise Stale()
-    found = _call("https://api.anthropic.com/api/oauth/usage", {
+    found = _call("https://api.anthropic.com/api/oauth/usage?cedar_ember=1&skip_spend=1", {
         "Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
-        "User-Agent": f"claude-cli/{version or '2.1.0'}",
+        "User-Agent": f"claude-cli/{version or '2.1.0'} (external, cli)",
     })
     usage = {key: w for key in ("five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet") if (w := _window(found.get(key)))}
+    for limit in found.get("limits") or []:
+        scope = limit.get("scope") if isinstance(limit, dict) and limit.get("kind") == "weekly_scoped" else None
+        model = ((scope or {}).get("model") or {}).get("display_name")
+        pct = limit.get("percent_precise", limit.get("percent")) if scope else None
+        if isinstance(model, str) and isinstance(pct, (int, float)):
+            usage["seven_day_" + re.sub(r"\W+", "_", model.lower()).strip("_")] = {
+                "pct": round(pct), "resets_at": _epoch(limit.get("resets_at")), "label": model[:40]}
+    banked = found.get("cedar_ember") if isinstance(found.get("cedar_ember"), dict) else {}
+    usage["resets"] = [{"id": str(g.get("id"))[:80], "title": str(g.get("label") or "")[:120], "expires": _epoch(g.get("ends_at")) or None,
+                        "left": int(g.get("resets_left") or 1)}
+                       for g in banked.get("grants") or [] if isinstance(g, dict) and g.get("usable_now") and not g.get("paused")]
     extra = found.get("extra_usage") or {}
     if extra.get("is_enabled") and isinstance(extra.get("utilization"), (int, float)):
         now = datetime.now()

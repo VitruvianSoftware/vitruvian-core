@@ -51,8 +51,9 @@ def gemini_chat(sid, cwd):
     folders = []
     try:
         projects = json.loads((home / "projects.json").read_text("utf-8")).get("projects") or {}
-        if isinstance(projects.get(cwd), str):
-            folders.append(projects[cwd])
+        for name in (cwd, str(cwd).lower()):
+            if isinstance(projects.get(name), str):
+                folders.append(projects[name])
     except (OSError, ValueError, AttributeError):
         pass
     folders.append(hashlib.sha256(str(cwd).encode()).hexdigest())
@@ -63,10 +64,18 @@ def gemini_chat(sid, cwd):
     return None
 
 
-def _text(content):
-    if isinstance(content, list):
-        return " ".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
-    return str(content or "")
+def gemini_text(record):
+    content = record.get("displayContent")
+    if content is None:
+        content = record.get("content")
+    parts = content if isinstance(content, list) else [content]
+    text = []
+    for part in parts:
+        if isinstance(part, str):
+            text.append(part)
+        elif isinstance(part, dict) and not part.get("thought") and isinstance(part.get("text"), str):
+            text.append(part["text"])
+    return "\n".join(text)
 
 
 def gemini_title(path):
@@ -84,5 +93,5 @@ def gemini_title(path):
         records = [data, *(data.get("messages") or [])] if isinstance(data, dict) else []
     records = [r for r in records if isinstance(r, dict)]
     summary = next((r["summary"] for r in reversed(records) if isinstance(r.get("summary"), str) and r["summary"].strip()), "")
-    first = next((first_words(_text(r.get("content"))) for r in records if r.get("type") == "user" and _text(r.get("content")).strip()), "")
+    first = next((text for r in records if r.get("type") == "user" and (text := first_words(gemini_text(r)))), "")
     return first_words(summary, 120) if summary else first

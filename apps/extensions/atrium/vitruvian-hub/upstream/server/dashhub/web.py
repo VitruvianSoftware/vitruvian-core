@@ -13,7 +13,7 @@ from .host import Host
 from .updates import Updates
 from .paths import ICONS, PLUGINS, WEB, free_port, load_settings, local_ip, raw_settings, save_settings
 from .routes import TABLES
-from .routes.base import RESTART, EXT_TYPES, NO_CACHE, CLOCK_SYNC_INTERVAL, access, guard, _host, _widget, _sse, _announce
+from .routes.base import RESTART, EXT_TYPES, NO_CACHE, CLOCK_SYNC_INTERVAL, access, guard, lens, _host, _widget, _sse, _announce
 from .routes.extensions import _extension_updates
 from .routes.preferences import _keepers
 
@@ -42,7 +42,7 @@ async def events(req):
         next_sync = loop.time() + CLOCK_SYNC_INTERVAL
         index = WEB / "index.html"
         await resp.write(_sse("build", index.stat().st_mtime if index.exists() else 0))
-        await resp.write(_sse("deck", _screen_deck(host.deck, req["role"])) + _sse("state", host.visible(host.state, req["role"])))
+        await resp.write(_sse("deck", _screen_deck(host.deck, req["role"], req)) + _sse("state", host.visible(host.state, req["see"], req["commands"])))
         held = None
         while True:
             delay = next_sync - loop.time()
@@ -62,10 +62,16 @@ async def events(req):
                 if held[0] != "state":
                     break
                 data, held = {**data, **held[1]}, None
-            role = "control" if req.get("phone_client") else access(settings, req.remote)
-            if event is None or role == "none":
+            if req.get("phone_client"):
+                see, commands = "control", True
+            else:
+                see, commands = lens(settings, req.remote)
+            if event is None or see == "none":
                 break
-            await resp.write(_sse(event, host.visible(data, role) if event == "state" else _screen_deck(data, role) if event == "deck" else data))
+            visible = (host.visible(data, see, commands) if event == "state" else _screen_deck(data, see, req) if event == "deck"
+                       else host.notice(data, commands) if event == "notify" else data)
+            if visible or event != "state":
+                await resp.write(_sse(event, visible))
     except (ConnectionResetError, asyncio.CancelledError):
         pass
     finally:
@@ -77,11 +83,24 @@ async def events(req):
     return resp
 
 
-def _screen_deck(cfg, role):
+def _activity_shared(req):
+    host = _host(req)
+    plugin = host.plugins.get("activity")
+    return bool(plugin and host.enabled(plugin) and plugin.screen_access(req) == "full")
+
+
+def _screen_deck(cfg, role, req):
     """A screen only needs the result of an API request: its headers and body may hold a key, so only the PC sees them."""
-    if role == "admin" or not cfg.get("apis"):
+    if role == "admin":
         return cfg
-    return {**cfg, "apis": [{k: src[k] for k in ("id", "name", "every", "open", "enabled") if k in src} for src in cfg["apis"]]}
+    out = dict(cfg)
+    if cfg.get("apis"):
+        out["apis"] = [{k: src[k] for k in ("id", "name", "every", "open", "enabled") if k in src} for src in cfg["apis"]]
+    from .profiles import activity_share
+
+    shared = _activity_shared(req)
+    out["pages"] = [{**page, "widgets": [activity_share(w, shared=shared) for w in page["widgets"]]} for page in cfg.get("pages", [])]
+    return out
 
 
 @routes.get("/api/audio")
@@ -119,7 +138,7 @@ async def feeds_open(req):
 
 @routes.post("/api/admin/feeds/test")
 async def feeds_test(req):
-    from .builtin.feeds import shape
+    from .builtin.feeds import explain, shape
 
     feeds, source = _host(req).plugins["api"], await req.json()
     if not isinstance(source, dict) or not str(source.get("url", "")).strip():
@@ -127,11 +146,11 @@ async def feeds_test(req):
     try:
         answer = await feeds.request(source)
     except Exception as e:
-        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+        return web.json_response({"ok": False, "error": explain(e)})
     try:
         value, error = await asyncio.to_thread(shape, answer["data"], source, feeds.limits()), None
     except Exception as e:
-        value, error = None, str(e) or type(e).__name__
+        value, error = None, explain(e)
     return web.json_response({"ok": answer["status"] < 400 and error is None, "status": answer["status"], "ms": answer["ms"],
                               "error": error, "value": value, "data": answer["data"] if answer["size"] <= 400_000 else None,
                               "raw": answer["text"][:20_000], "size": answer["size"], "headers": answer["headers"]})
@@ -139,7 +158,7 @@ async def feeds_test(req):
 
 @routes.post("/api/admin/feeds/shape")
 async def feeds_shape(req):
-    from .builtin.feeds import shape
+    from .builtin.feeds import explain, shape
 
     body = await req.json()
     if not isinstance(body, dict) or not isinstance(body.get("source"), dict):
@@ -148,7 +167,7 @@ async def feeds_shape(req):
         limit = _host(req).plugins["api"].limits()
         return web.json_response({"ok": True, "value": await asyncio.to_thread(shape, body.get("data"), body["source"], limit)})
     except Exception as e:
-        return web.json_response({"ok": False, "error": str(e) or type(e).__name__})
+        return web.json_response({"ok": False, "error": explain(e)})
 
 
 @routes.get("/api/ping")
@@ -300,6 +319,12 @@ async def _close_streams(app):
 
 
 def _on_power(app, loop, event):
+    def notify_activity():
+        plugin = app["host"].plugins.get("activity")
+        if plugin and app["host"].enabled(plugin):
+            plugin.power_changed(event)
+
+    loop.call_soon_threadsafe(notify_activity)
     if event == "sleep":
         loop.call_soon_threadsafe(app["host"].publish, "power", {"state": "sleep"})
     else:
@@ -334,10 +359,14 @@ async def _lifecycle(app):
     await app["automations"].stop()
     for keeper in app["casts"].values():
         keeper.stop()
+    await app["ocr_install"].close()
     await app["host"].stop()
 
 
 def make_app(settings, managed=False):
+    from .vision_packs import OCRInstall
+    from .routes.vision import PREVIEW_STATE, PreviewState
+
     ICONS.mkdir(parents=True, exist_ok=True)
     settings["hub_url"] = f"http://{settings['pc_ip']}:{settings['port']}/"
     app = web.Application(middlewares=[guard(settings)], client_max_size=2_000_000)
@@ -347,6 +376,8 @@ def make_app(settings, managed=False):
     app["shown"] = {}
     app["managed"] = managed
     app["host"] = Host(settings)
+    app["ocr_install"] = OCRInstall(app["host"].data)
+    app[PREVIEW_STATE] = PreviewState()
 
     app["updates"] = Updates(managed, lambda version: app["host"].notify(
         "DashHub", i18n.t("core.dashhub_version_is_ready", version=version), i18n.t("core.restart_dashhub_to_install_it")))

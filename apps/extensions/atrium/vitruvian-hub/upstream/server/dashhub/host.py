@@ -12,6 +12,7 @@ import aiohttp
 from . import deck, i18n, market
 from .api import Plugin
 from .audio import AudioFeatures
+from .vision import VisionService
 from .logic import OPS
 from .paths import DATA, PLUGINS, USER_PLUGINS, raw_settings, read_json, save_disabled, write_json
 
@@ -32,9 +33,12 @@ class Host:
         self.state = {"vars": _dict(read_json(VARS, {})), "states": _dict(read_json(STATES, {}))}
         self.clients = set()
         self.plugins = {}
+        self.extension_errors = {}
         self.actions = {}
         self.controls = {}
         self.tasks = {}
+        self.state_observers = {}
+        self.private_state_ids = set()
         self.kicks = {}
         self.disabled = set(settings.get("disabled", []))
         self.opted = set(settings.get("opted", []))  # opt-in extensions the owner turned on
@@ -43,6 +47,7 @@ class Host:
         self.taps = OrderedDict()
         self.chimes = set()
         self.audio = AudioFeatures(self._audio_track)
+        self.vision = VisionService()
 
     def _audio_track(self):
         media = self.state.get("media") or {}
@@ -64,12 +69,18 @@ class Host:
                 module = importlib.util.module_from_spec(spec)
                 sys.modules[name] = module
                 spec.loader.exec_module(module)
-                for cls in vars(module).values():
-                    if isinstance(cls, type) and issubclass(cls, Plugin) and cls.__module__ == name:
-                        self._add(cls, folder)
-            except ImportError as e:
-                print(f"Extension {folder.name} is not available on this system: {e}", flush=True)
-            except Exception:
+                classes = [cls for cls in vars(module).values()
+                           if isinstance(cls, type) and issubclass(cls, Plugin) and cls.__module__ == name]
+                if folder.parent == USER_PLUGINS:
+                    classes = [cls for cls in classes if cls.id == folder.name]
+                    if len(classes) != 1 or folder.name in self.plugins:
+                        raise ValueError(f"Expected one extension with ID {folder.name}")
+                for cls in classes:
+                    self._add(cls, folder)
+            except Exception as e:
+                sys.modules.pop(name, None)
+                if folder.parent == USER_PLUGINS:
+                    self.extension_errors[folder.name] = str(e) or type(e).__name__
                 print(f"Extension {folder.name} failed to load:\n{traceback.format_exc()}", flush=True)
 
     def _add(self, cls, folder):
@@ -78,6 +89,8 @@ class Host:
         plugin.config = {f["key"]: f.get("default") for f in cls.settings}
         plugin.config.update(read_json(DATA / "plugins" / f"{cls.id}.json", {}))
         self.plugins[cls.id] = plugin
+        if plugin.private_state:
+            self.private_state_ids.add(cls.id)
 
     def enabled(self, plugin):
         if plugin.opt_in:
@@ -98,6 +111,7 @@ class Host:
     async def stop(self):
         for plugin in list(self.plugins.values()):
             await self._stop(plugin)
+        await self.vision.close()
         await self.http.close()
 
     async def _start(self, plugin):
@@ -128,7 +142,8 @@ class Host:
             pass
         for key in [k for k in self.state if k == plugin.id or k.startswith(plugin.id + "_")]:
             del self.state[key]
-            self.publish("state", {key: None})
+            self._state_observed(key, None)
+            self._publish_state(key, None)
 
     async def _poll(self, plugin):
         kick = self.kicks[plugin.id]
@@ -165,6 +180,15 @@ class Host:
         self.opted.add(plugin_id)
         self.disabled.discard(plugin_id)
         save_disabled(self.disabled, self.opted)
+
+    async def remove_extension(self, plugin_id):
+        plugin = self.plugins.pop(plugin_id, None)
+        if plugin and self.enabled(plugin):
+            await self._stop(plugin)
+        self.kicks.pop(plugin_id, None)
+        self.extension_errors.pop(plugin_id, None)
+        self.set_state("extension_updates", [u for u in self.state.get("extension_updates") or [] if u["slug"] != plugin_id])
+        self.publish("manifest", {})
 
     async def set_enabled(self, plugin_id, on):
         plugin = self.plugins[plugin_id]
@@ -230,42 +254,88 @@ class Host:
                 "credits": [{"name": name, "url": url} for name, url in p.credits],
                 "adds": {
                     "widgets": len(p.widgets),
-                    "presets": len(self._presets(p)),
+                    "presets": sum(not x.get("hidden") for x in self._presets(p)),
                     "actions": sum(not m.get("hidden") for m, _ in p.declared("action").values()),
                     "controls": len(p.declared("control")),
                 },
             }
             if admin:
+                entry["removable"] = p.folder is not None and p.folder.parent == USER_PLUGINS
                 entry["settings"] = [i18n.translate_field(f, loc) for f in p.settings]
                 entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in p.settings}
                 entry["secrets_set"] = [f["key"] for f in p.settings if f["kind"] == "secret" and p.config.get(f["key"])]
             out.append(entry)
+        if admin:
+            for pid, error in self.extension_errors.items():
+                out.append({"id": pid, "name": pid, "icon": "puzzle", "description": "", "category": pid,
+                            "builtin": False, "enabled": False, "status": None, "load_error": error, "removable": True,
+                            "actions": [], "controls": [], "widgets": [], "presets": [], "script": None, "style": None,
+                            "adds": {"widgets": 0, "presets": 0, "actions": 0, "controls": 0}})
         shared = sorted(f"/ext/_shared/{f.name}" for f in i18n.SHARED.parent.glob("*") if f.suffix in (".js", ".css"))
         return {"plugins": out, "ops": OPS, "lang": i18n.current(), "languages": i18n.LANGUAGES, "keyboard": raw_settings()["keyboard"],
                 "strings": i18n.catalog(i18n.SHARED), "shared": shared}
 
 
-    def visible(self, data, role):
-        """State as a screen with this role may see it: view-only screens get what each plugin's redact() leaves."""
-        if role != "view":
+    def visible(self, data, role, commands=True):
+        """State as a screen may see it: view-only screens get what each plugin's redact() leaves,
+        and a screen without commands also gets what hide_commands() leaves."""
+        private = getattr(self, "private_state_ids", ())
+        if role == "admin" or (role != "view" and commands
+                               and not any(k == p or k.startswith(p + "_") for p in private for k in data)):
             return data
         out = {}
         for key, value in data.items():
             # The longest extension id that owns this key (an id may itself contain "_").
             pid = max((p for p in self.plugins if key == p or key.startswith(p + "_")), key=len, default=None)
+            if (pid or key.partition("_")[0]) in private:
+                continue
             plugin = self.plugins.get(pid) if pid else None
-            out[key] = plugin.redact(key, value) if plugin and value is not None else value
+            if plugin and value is not None:
+                value = plugin.redact(key, value) if role == "view" else value
+                value = value if commands else plugin.hide_commands(key, value)
+            out[key] = value
         return out
+
+    @staticmethod
+    def notice(item, commands=True):
+        """A banner as a screen may see it: a banner with a `safe` text shows it instead of its body to a screen without commands."""
+        item = dict(item)
+        safe = item.pop("safe", None)
+        return {**item, "body": safe} if safe is not None and not commands else item
 
     def publish(self, event, data, ips=None):
         for queue in self.clients:
             if ips is None or getattr(queue, "ip", None) in ips:
                 queue.put_nowait((event, data))
 
+    def observe_state(self, key, callback):
+        callbacks = self.state_observers.setdefault(key, set())
+        callbacks.add(callback)
+
+        def unsubscribe():
+            callbacks.discard(callback)
+            if not callbacks and self.state_observers.get(key) is callbacks:
+                self.state_observers.pop(key, None)
+
+        return unsubscribe
+
+    def _state_observed(self, key, value):
+        for callback in tuple(self.state_observers.get(key, ())):
+            try:
+                callback(value, time.time())
+            except Exception:
+                print(f"State observer failed: {key}", flush=True)
+
     def set_state(self, key, value):
         if self.state.get(key) != value:
             self.state[key] = value
-            self.publish("state", {key: value})
+            if key in self.state_observers:
+                self._state_observed(key, value)
+            self._publish_state(key, value)
+
+    def _publish_state(self, key, value):
+        local = {"127.0.0.1", "::1"} if key.partition("_")[0] in self.private_state_ids else None
+        self.publish("state", {key: value}, ips=local)
 
     def set_var(self, name, value):
         self.set_state("vars", {**self.state["vars"], name: value})
@@ -284,9 +354,11 @@ class Host:
             self.taps.popitem(last=False)
         item["tap"] = True
 
-    def notify(self, app, title, body="", sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None):
+    def notify(self, app, title, body="", sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None, safe=None):
         now = time.time()
         item = {"id": f"x{now}", "app": app, "title": title, "body": body, "time": now, "sticky": sticky}
+        if safe is not None:
+            item["safe"] = safe
         if approval_id:
             item["approval_id"] = approval_id
         if until:

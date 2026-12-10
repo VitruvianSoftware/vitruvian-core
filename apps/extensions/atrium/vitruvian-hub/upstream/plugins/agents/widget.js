@@ -1,4 +1,4 @@
-const { html, hooks, state, editing, registerWidget, registerOpener, Icon, openSheet, closeSheet, Approval, t, locale, Empty } = window.DashHub;
+const { html, hooks, state, editing, registerWidget, registerOpener, Icon, openSheet, closeSheet, Approval, Markdown, t, locale, Empty } = window.DashHub;
 
 const STATUS = {
   approval: "agents.who_is_waiting_for_permission",
@@ -128,6 +128,8 @@ function EmptyPane({ s }) {
 }
 
 const kilo = (n) => n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${n}`;
+const minutes = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, "0")}` : `${Math.round(m)} min`);
+const TESTS_TEXT = { pass: "agents.tests_passed", fail: "agents.tests_failed", stale: "agents.tests_out_of_date", none: "agents.tests_not_run" };
 const money = (n) => new Intl.NumberFormat(locale(), { style: "currency", currency: "USD" }).format(n);
 const GIT_TEXT = { modified: "agents.still_changed", clean: "agents.committed_or_undone" };
 
@@ -196,20 +198,27 @@ function SessionSheet({ agent, id }) {
           <span class=${`as-dot ${s.status}`} />${status(s)}
           ${s.title && html`<span class="as-project"><${Icon} name="folder" size=${14} />${s.project}</span>`}
           ${s.branch && html`<span class="as-project"><${Icon} name="branch" size=${14} />${s.branch}</span>`}
+          ${s.relay && html`<span class="as-project"><${Icon} name="bot" size=${14} />${t("agents.started_by", { who: s.relay })}</span>`}
           ${s.tokens && html`<span class="as-ctx">${t("agents.context_used", { used: kilo(s.tokens.used), size: kilo(s.tokens.size), pct: s.tokens.pct })}</span>`}
           ${s.cost > 0 && html`<span class="as-ctx">${money(s.cost)}</span>`}
+          ${s.ponytail && html`
+            <span class=${`as-ctx as-tests ${s.ponytail.tests.state}`}>${t(s.ponytail.tests.state === "pass" && !s.ponytail.tests.n ? "agents.tests_ok" : TESTS_TEXT[s.ponytail.tests.state], { n: s.ponytail.tests.n })}</span>
+            ${s.ponytail.minutes > 0 && html`<span class="as-ctx">${t("agents.agent_time", { time: minutes(s.ponytail.minutes) })}</span>`}
+            ${s.ponytail.tokens > 0 && html`<span class="as-ctx">${t("agents.tokens_used", { total: kilo(s.ponytail.tokens), out: kilo(s.ponytail.out) })}</span>`}`}
           ${s.premium > 0 && html`<span class="as-ctx">${t(s.premium > 1 ? "agents.n_premium_requests" : "agents.n_premium_request", { n: s.premium })}</span>`}
           ${files.length > 0 && html`<span class="as-total">${t(files.length > 1 ? "agents.n_files" : "agents.n_file", { n: files.length })} <${Counts} add=${added} del=${removed} /></span>`}
         </p>
       </header>
       <${SubAgents} subs=${s.subagents} open=${talk} onOpen=${(sub) => setTalk(talk === sub ? null : sub)} />
+      ${(files.length > 0 || s.talk) && html`
+        <div class="as-tabs" role="tablist">
+          <button role="tab" aria-selected=${view === "steps"} onClick=${() => setView("steps")}>${t("agents.steps")}</button>
+          ${files.length > 0 && html`<button role="tab" aria-selected=${view === "files"} onClick=${() => setView("files")}>${t("agents.by_file")}</button>`}
+          ${s.talk && html`<button role="tab" aria-selected=${view === "talk"} onClick=${() => setView("talk")}>${t("agents.conversation")}</button>`}
+        </div>`}
+      ${view === "talk" && s.talk ? html`<div class="as-body one"><${Conversation} s=${s} /></div>` : html`
       <div class="as-body">
         <div class="as-left">
-        ${files.length > 0 && html`
-          <div class="as-tabs" role="tablist">
-            <button role="tab" aria-selected=${view === "steps"} onClick=${() => setView("steps")}>${t("agents.steps")}</button>
-            <button role="tab" aria-selected=${view === "files"} onClick=${() => setView("files")}>${t("agents.by_file")}</button>
-          </div>`}
         ${view === "files" && files.length ? html`<${FileList} s=${s} files=${files} shown=${!talk && shown} onPick=${pick} />` : html`
         <ol class="as-log" aria-label=${t("agents.latest_steps")}>
           ${log.length ? log.map((e, i) => e.diff ? html`
@@ -235,30 +244,24 @@ function SessionSheet({ agent, id }) {
             <button class="as-back" onClick=${() => { setPicked(null); setTalk(null); }}>
               <${Icon} name=${askIcon(s)} size=${20} /><span>${t(askTitle(s))}</span><span class="as-back-go">${t("agents.view")}</span>
             </button>`}
-          ${talk && s.subagents?.[talk] ? html`<${SubTalk} s=${s} sub=${talk} onClose=${() => setTalk(null)} />`
+          ${talk && s.subagents?.[talk] ? html`<${SubTalk} key=${talk} s=${s} sub=${talk} onClose=${() => setTalk(null)} />`
             : shown ? html`<${DiffView} entry=${shown} />` : asking ? html`<${AskPane} s=${s} />` : html`<${EmptyPane} s=${s} />`}
         </div>
-      </div>
+      </div>`}
     </div>`;
 }
 
 function SubTalk({ s, sub, onClose }) {
   const x = s.subagents[sub];
   const [talk, setTalk] = hooks.useState(undefined);
-  const end = hooks.useRef(null);
-  const follow = hooks.useRef(true);
   hooks.useEffect(() => {
     let live = true;
-    setTalk(undefined);
-    follow.current = true;
     const load = () => fetch(`/p/agents/subagent?${new URLSearchParams({ agent: s.agent, id: s.id, sub })}`)
       .then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => live && setTalk(d));
     load();
     const timer = x.status === "working" ? setInterval(load, 3000) : null;
     return () => { live = false; if (timer) clearInterval(timer); };
   }, [sub, x.status]);
-  hooks.useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: "end" }); }, [talk]);
-  const scroll = (e) => { const el = e.currentTarget; follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40; };
   return html`
     <section class="as-talk" aria-label=${t("agents.conversation_of_name", { name: x.name || x.type })}>
       <header class="as-diff-head">
@@ -269,30 +272,103 @@ function SubTalk({ s, sub, onClose }) {
       </header>
       ${talk === undefined ? html`<p class="as-diff-note">${t("agents.loading")}</p>`
         : !talk?.messages?.length ? html`<p class="as-diff-note">${t("agents.nothing_to_read_in_this_conversation")}</p>`
-        : html`<ol class="as-talk-list" onScroll=${scroll}>
-            ${talk.cut && html`<li class="as-talk-cut">${t("agents.the_start_of_this_conversation_is")}</li>`}
-            ${talk.messages.map((m, i) => m.role === "tool" ? html`
-              <li key=${i} class=${`tool ${m.state || "done"}`}>
-                <details>
-                  <summary>
-                    <span class=${`as-dot ${CALL_DOT[m.state] || "done"}`} aria-label=${t(CALL_TEXT[m.state] || CALL_TEXT.done)} />
-                    ${m.icon && html`<${Icon} name=${m.icon} size=${14} />`}
-                    <span class="as-talk-tool">${m.text}</span>
-                    ${m.sub && html`<span class="as-talk-arg">${m.sub}</span>`}
-                  </summary>
-                  <p class="as-talk-out">${m.result || (m.state === "running" ? t("agents.running") : t("agents.no_output"))}</p>
-                </details>
-              </li>`
-              : m.role === "result" ? html`<li key=${i} class=${`result${m.error ? " error" : ""}`}>${m.text || t("agents.no_output")}</li>`
-              : m.role === "thinking" ? html`
-                <li key=${i} class="thinking"><details><summary>${t("agents.thinking")}</summary><p>${m.text}</p></details></li>`
-              : html`<li key=${i} class=${m.role}>${m.text}</li>`)}
-            <li ref=${end} class="as-talk-end" aria-hidden="true" />
-          </ol>`}
+        : html`<${Messages} talk=${talk} />`}
     </section>`;
 }
 
-const running = (s) => Object.values(s.subagents ?? {}).filter((x) => x.status === "working").length;
+const given = (m, q, o) => {
+  const a = m.answers?.[q.question];
+  return typeof a === "string" && (a === o.label || a.split(", ").includes(o.label));
+};
+
+function Ask({ m }) {
+  return html`
+    <li class="ask">
+      ${m.questions.map((q) => {
+        const a = m.answers?.[q.question];
+        const known = q.options.some((o) => given(m, q, o));
+        return html`
+          <div key=${q.question} class="ask-q">
+            <p class="ask-title">${q.header && html`<b>${q.header}</b>`}${q.question}</p>
+            <ul>${q.options.map((o) => html`
+              <li key=${o.label} class=${given(m, q, o) ? "on" : ""}><span>${o.label}</span>${o.description && html`<small>${o.description}</small>`}</li>`)}</ul>
+            <p class="ask-answer">${m.answers === null ? t("agents.waiting_for_your_answer_here")
+              : a === null || a === undefined ? t("agents.not_answered")
+              : known ? "" : t("agents.you_answered", { answer: a })}</p>
+          </div>`;
+      })}
+    </li>`;
+}
+
+const prose = (text) => Markdown ? html`<${Markdown} text=${text || ""} links />` : text;
+
+function Messages({ talk }) {
+  const list = hooks.useRef(null);
+  const follow = hooks.useRef(true);
+  hooks.useLayoutEffect(() => {
+    if (follow.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [talk]);
+  const onScroll = (e) => {
+    const el = e.currentTarget;
+    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+  };
+  return html`
+    <ol class="as-talk-list" ref=${list} tabindex="0" aria-label=${t("agents.conversation")} onScroll=${onScroll}>
+      ${talk.cut && html`<li class="as-talk-cut">${t("agents.the_start_of_this_conversation_is")}</li>`}
+      ${talk.messages.map((m, i) => m.role === "tool" ? html`
+        <li key=${i} class=${`tool ${m.state || "done"}`}>
+          <details>
+            <summary>
+              <span class=${`as-dot ${CALL_DOT[m.state] || "done"}`} aria-label=${t(CALL_TEXT[m.state] || CALL_TEXT.done)} />
+              ${m.icon && html`<${Icon} name=${m.icon} size=${14} />`}
+              <span class="as-talk-tool">${m.text}</span>
+              ${m.sub && html`<span class="as-talk-arg">${m.sub}</span>`}
+            </summary>
+            <p class="as-talk-out">${m.result || (m.state === "running" ? t("agents.running") : t("agents.no_output"))}</p>
+          </details>
+        </li>`
+        : m.role === "result" ? html`<li key=${i} class=${`result${m.error ? " error" : ""}`}>${m.text || t("agents.no_output")}</li>`
+        : m.role === "thinking" ? html`
+          <li key=${i} class="thinking"><details><summary>${t("agents.thinking")}</summary>${prose(m.text)}</details></li>`
+        : m.role === "actions" ? html`
+          <li key=${i} class=${`actions${m.failed ? " error" : ""}`}>
+            <details>
+              <summary>${t(m.n > 1 ? "agents.n_actions" : "agents.n_action", { n: m.n })}${m.failed > 0 && html` · ${t("agents.n_failed", { n: m.failed })}`}</summary>
+              <ul>${m.items.map((x, j) => html`<li key=${j}>${x.icon && html`<${Icon} name=${x.icon} size=${14} />`}<span>${x.text}</span>${x.sub && html`<small>${x.sub}</small>`}</li>`)}
+                ${m.n > m.items.length && html`<li class="more">${t("agents.and_n_more", { n: m.n - m.items.length })}</li>`}</ul>
+            </details>
+          </li>`
+        : m.role === "compact" ? html`
+          <li key=${i} class="compact"><span>${t(m.trigger === "manual" ? "agents.compacted_manual" : "agents.compacted_auto", { before: kilo(m.before), after: kilo(m.after) })}</span></li>`
+        : m.role === "ask" ? html`<${Ask} key=${i} m=${m} />`
+        : m.role === "plan" ? html`
+          <li key=${i} class="plan"><details open=${i === talk.messages.length - 1}><summary>${t("agents.plan")}</summary>${prose(m.text)}</details></li>`
+        : html`<li key=${i} class=${`${m.role}${m.role === "assistant" ? (m.final ? " as-talk-final" : " as-talk-note") : ""}`}>
+            ${m.relay && html`<span class="relay"><${Icon} name="bot" size=${13} />${t("agents.started_by", { who: m.relay })}</span>`}${prose(m.text)}</li>`)}
+    </ol>`;
+}
+
+function Conversation({ s }) {
+  const [talk, setTalk] = hooks.useState(undefined);
+  hooks.useEffect(() => {
+    let live = true;
+    const load = () => fetch(`/p/agents/conversation?${new URLSearchParams({ agent: s.agent, id: s.id })}`)
+      .then((r) => (r.ok ? r.json() : null)).catch(() => null).then((d) => live && setTalk(d));
+    load();
+    const timer = s.status === "working" ? setInterval(load, 3000) : null;
+    return () => { live = false; if (timer) clearInterval(timer); };
+  }, [s.agent, s.id, s.status]);
+  return html`
+    <section class="as-talk as-convo" aria-label=${t("agents.conversation")}>
+      ${talk === undefined ? html`<p class="as-diff-note">${t("agents.loading")}</p>`
+        : !talk?.messages?.length ? html`<p class="as-diff-note">${t("agents.nothing_to_read_in_this_conversation")}</p>`
+        : html`<${Messages} talk=${talk} />`}
+      ${s.compacting && html`<p class="as-compacting" role="status"><span class="as-dot working" />${t(s.compacting.trigger === "manual" ? "agents.compacting_manual" : "agents.compacting_auto")}</p>`}
+    </section>`;
+}
+
+const shown = (x) => Boolean(x.name || x.conv || x.calls?.length);
+const running = (s) => Object.values(s.subagents ?? {}).filter((x) => x.status === "working" && shown(x)).length;
 const CALL_DOT = { running: "working", done: "done", error: "error" };
 const CALL_TEXT = { running: "agents.running", done: "agents.done", error: "agents.failed" };
 
@@ -300,15 +376,17 @@ function Calls({ calls }) {
   if (!calls?.length) return null;
   return html`<ul class="as-calls">
     ${calls.map((c, i) => html`<li key=${i} class=${c.state}>
-      <span class=${`as-dot ${CALL_DOT[c.state]}`} aria-label=${t(CALL_TEXT[c.state])} /><span>${c.text}</span>
+      <span class=${`as-dot ${CALL_DOT[c.state]}`} aria-label=${t(CALL_TEXT[c.state])} /><span>${c.text || t("agents.command_hidden")}</span>
     </li>`)}
   </ul>`;
 }
 
 function SubAgents({ subs, open, onOpen }) {
-  const list = Object.entries(subs ?? {})
+  const all = Object.entries(subs ?? {});
+  const hidden = all.filter(([, x]) => !shown(x)).length;
+  const list = all.filter(([, x]) => shown(x))
     .sort(([, a], [, b]) => (a.status === "working" ? 0 : 1) - (b.status === "working" ? 0 : 1) || b.since - a.since);
-  if (!list.length) return null;
+  if (!list.length) return hidden ? html`<p class="as-subs-head as-sub-info"><${Icon} name="bot" size=${16} /><span>${t("agents.n_background_tasks", { n: hidden })}</span></p>` : null;
   const busy = list.filter(([, x]) => x.status === "working").length;
   return html`
     <section class="as-subs" aria-label=${t("agents.subagents")}>
@@ -333,6 +411,7 @@ function SubAgents({ subs, open, onOpen }) {
             </button>
           </li>`)}
       </ul>
+      ${hidden > 0 && html`<p class="as-sub-info">${t("agents.n_background_tasks", { n: hidden })}</p>`}
     </section>`;
 }
 
@@ -353,11 +432,11 @@ function dismiss(s) {
 
 function SessionRow({ s, w }) {
   const [dx, setDx] = hooks.useState(0);
-  const [leaving, setLeaving] = hooks.useState(false);
+  const [leaving, setLeaving] = hooks.useState(0);
   const drag = hooks.useRef(null);
-  const remove = () => {
+  const remove = (side) => {
     if (editing.value) return;
-    setLeaving(true);
+    setLeaving(side);
     setTimeout(() => dismiss(s), 200);
   };
   const down = (e) => { if (!editing.value) drag.current = { x: e.clientX, y: e.clientY, on: false, dx: 0 }; };
@@ -367,23 +446,24 @@ function SessionRow({ s, w }) {
     const x = e.clientX - d.x, y = e.clientY - d.y;
     if (!d.on) {
       if (Math.abs(y) > 12 && Math.abs(y) > Math.abs(x)) drag.current = null;
-      if (x > -10 || Math.abs(x) < Math.abs(y) * 1.5) return;
+      if (Math.abs(x) < 10 || Math.abs(x) < Math.abs(y) * 1.5) return;
       d.on = true;
       try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
     }
     e.stopPropagation();
-    d.dx = Math.min(0, x);
-    setDx(d.dx);
+    d.dx = x;
+    setDx(x);
   };
   const up = () => {
     const d = drag.current;
     drag.current = null;
     if (!d?.on) return;
-    if (d.dx < -90) remove();
-    else setDx(0);
+    if (Math.abs(d.dx) > 90) remove(Math.sign(d.dx));
+    setDx(0);
   };
   return html`
-    <li class=${`${s.status}${leaving ? " leaving" : ""}${dx ? " dragging" : ""}`} style=${dx ? { transform: `translateX(${dx}px)` } : undefined}
+    <li class=${`${s.status}${leaving ? " leaving" : dx ? " dragging" : ""}`} data-noswipe
+      style=${leaving ? { transform: `translateX(${leaving * 100}%)` } : dx ? { transform: `translateX(${dx}px)` } : undefined}
       onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${() => { drag.current = null; setDx(0); }}>
       <button class=${`ag-item ${s.status}`} disabled=${w.expand === false}
         onClick=${() => !editing.value && !dx && openSheet(SessionSheet, { agent: s.agent, id: s.id })}>
@@ -393,7 +473,7 @@ function SessionRow({ s, w }) {
           <span class="ag-status">${s.title ? `${s.project} · ` : ""}${status(s)}${s.detail ? `, ${s.detail}` : ""}</span>
         </span>
       </button>
-      <button class="ag-x" aria-label=${t("agents.remove_project_from_the_list", { project: s.title || s.project })} onClick=${remove}>
+      <button class="ag-x" aria-label=${t("agents.remove_project_from_the_list", { project: s.title || s.project })} onClick=${() => remove(-1)}>
         <${Icon} name="x" size=${18} />
       </button>
       ${s.approvals?.map((id) => html`<${Approval} key=${id} id=${id} />`)}
@@ -407,6 +487,24 @@ function when(resetsAt, now) {
   return t("agents.resets_in_n_d", { n: Math.round(minutes / 1440) });
 }
 
+const SPANS = { five_hour: 5 * 3600, seven_day: 7 * 86400 };
+
+// When a window fills up at the pace it has kept since it opened, or null when its reset comes first.
+function fullAt(key, w, now) {
+  const span = SPANS[key] ?? (key.startsWith("seven_day") ? SPANS.seven_day : 0);
+  const left = w.resets_at - now / 1000, spent = span - left;
+  if (!span || left <= 0 || spent < span / 10 || !(w.pct > 0 && w.pct < 100)) return null;
+  const more = spent * (100 - w.pct) / w.pct;
+  return more < left ? now + more * 1000 : null;
+}
+
+function fullIn(at, now) {
+  const minutes = Math.max(1, Math.round((at - now) / 60000));
+  if (minutes < 120) return t("agents.runs_out_in_n_min", { n: minutes });
+  if (minutes < 48 * 60) return t("agents.runs_out_in_n_h", { n: Math.round(minutes / 60) });
+  return t("agents.runs_out_in_n_d", { n: Math.round(minutes / 1440) });
+}
+
 function Usage() {
   const a = state.value.agents ?? {};
   const [now, setNow] = hooks.useState(Date.now());
@@ -418,8 +516,11 @@ function Usage() {
   for (const agent of ["claude", "codex"]) {
     for (const [key, label] of [["five_hour", t("agents.5_h")], ["seven_day", t("agents.7_d")]]) {
       const w = a[agent]?.[key];
-      if (w) rows.push({ label: `${NAMES[agent]}, ${label}`, pct: w.pct, note: when(w.resets_at, now) });
+      if (w) rows.push({ label: `${NAMES[agent]}, ${label}`, pct: w.pct, note: when(w.resets_at, now), full: fullAt(key, w, now) });
     }
+  }
+  for (const [key, x] of windowsOf(a.claude).filter(([, x]) => x.label)) {
+    rows.push({ label: `${NAMES.claude}, ${t("agents.7_d")} ${x.label}`, pct: x.pct, note: when(x.resets_at, now), full: fullAt(key, x, now) });
   }
   const gemini = windowsOf(a.gemini).sort(([, x], [, y]) => y.pct - x.pct)[0];
   if (gemini) rows.push({ label: `Gemini, ${gemini[0]}`, pct: gemini[1].pct, note: when(gemini[1].resets_at, now) });
@@ -427,8 +528,9 @@ function Usage() {
     return html`<${Empty} icon="battery" title=${t("agents.usage_not_known_yet")} hint=${t("agents.it_will_show_up_after_your")} />`;
   }
   const top = rows.reduce((a, b) => (b.pct > a.pct ? b : a));
-  const resets = a.codex?.resets?.length ?? 0;
-  const soon = expiring(a.codex?.resets, now)[0];
+  const stored = [...(a.codex?.resets ?? []).map((c) => ({ ...c, who: "Codex" })), ...(a.claude?.resets ?? []).map((c) => ({ ...c, who: "Claude" }))];
+  const resets = stored.length;
+  const soon = expiring(stored, now)[0];
   const open = () => !editing.value && openSheet(UsageSheet);
   return html`
     <div class="au" role="button" tabIndex="0" aria-label=${t("agents.open_agent_usage")} onClick=${open}
@@ -441,12 +543,12 @@ function Usage() {
           <span class="au-label">${r.label}</span>
           <span class="au-pct">${r.pct} %</span>
           <span class="au-track"><span class="au-fill" style=${{ width: `${Math.min(100, r.pct)}%` }} /></span>
-          <span class="au-note">${r.note}</span>
+          <span class=${`au-note${r.full ? " soon" : ""}`}>${r.full ? fullIn(r.full, now) : r.note}</span>
         </div>`)}
       ${soon ? html`
-        <span class="au-resets soon" role="status"><${Icon} name="alert" size=${16} /><span class="long">${t("agents.a_codex_reset_expires", { when: within(soon.expires, now) })}</span><span class="short">${t("agents.expires_when", { when: within(soon.expires, now) })}</span></span>`
+        <span class="au-resets soon" role="status"><${Icon} name="alert" size=${16} /><span class="long">${t("agents.a_reset_expires", { who: soon.who, when: within(soon.expires, now) })}</span><span class="short">${t("agents.expires_when", { when: within(soon.expires, now) })}</span></span>`
       : resets > 0 && html`
-        <span class="au-resets"><${Icon} name="repeat" size=${16} /><span class="long">${t(resets > 1 ? "agents.n_codex_resets_stored" : "agents.n_codex_reset_stored", { n: resets })}</span><span class="short">${t(resets > 1 ? "agents.n_resets" : "agents.n_reset", { n: resets })}</span></span>`}
+        <span class="au-resets"><${Icon} name="repeat" size=${16} /><span class="long">${t(resets > 1 ? "agents.n_resets_stored" : "agents.n_reset_stored", { n: resets })}</span><span class="short">${t(resets > 1 ? "agents.n_resets" : "agents.n_reset", { n: resets })}</span></span>`}
     </div>`;
 }
 
@@ -531,15 +633,30 @@ function UsageCard({ agent, usage, now, reading, failed }) {
       </header>
       ${usage.stale && html`<p class="us-quiet">${t("agents.usage_not_up_to_date", { who: name })}</p>`}
       <div class="us-windows">
-        ${windowsOf(usage).map(([key, w]) => html`
+        ${windowsOf(usage).map(([key, w]) => [key, w, fullAt(key, w, now)]).map(([key, w, full]) => html`
           <div key=${key} class=${`us-window${w.pct >= 80 ? " high" : ""}`}>
-            <span class="us-label">${t(WINDOW_NAMES[key] ?? key.replace(/_/g, " "))}</span>
+            <span class="us-label">${w.label ? t("agents.7_days_model", { model: w.label }) : t(WINDOW_NAMES[key] ?? key.replace(/_/g, " "))}</span>
             <span class="us-pct">${w.pct}<small> %</small></span>
             <span class="us-track"><span class="us-fill" style=${{ width: `${Math.min(100, w.pct)}%` }} /></span>
             <span class="us-reset">${when(w.resets_at, now)}<span class="us-at">${t("agents.at_time", { time: at(w.resets_at) })}</span></span>
+            ${full && html`<span class="us-reset us-full">${t("agents.at_this_pace")}<span class="us-at">${fullIn(full, now)}, ${t("agents.at_time", { time: at(full / 1000) })}</span></span>`}
           </div>`)}
       </div>
       ${credits && html`<p class="us-credits"><span>${t("agents.credits")}</span><b>${credits.unlimited ? t("agents.unlimited") : credits.balance}</b></p>`}
+      ${agent === "claude" && usage.resets?.length > 0 && html`
+        <div class="us-resets">
+          <p class="us-resets-head"><${Icon} name="repeat" size=${18} /><span>${t("agents.stored_resets")}</span><b>${usage.resets.length}</b></p>
+          ${usage.resets.map((c) => html`
+            <div key=${c.id} class=${`us-credit${expiring([c], now).length ? " soon" : ""}`}>
+              <span class="us-credit-main">
+                <span class="us-credit-title">${c.title || t("agents.full_reset")}</span>
+                ${c.expires && (expiring([c], now).length
+                  ? html`<span class="us-soon"><${Icon} name="alert" size=${14} />${t("agents.expires_when_on_date", { when: within(c.expires, now), date: day(c.expires) })}</span>`
+                  : html`<span class="us-quiet">${t("agents.expires_date", { date: day(c.expires) })}</span>`)}
+              </span>
+            </div>`)}
+          <p class="us-quiet">${t("agents.use_it_on_claude_ai")}</p>
+        </div>`}
       ${agent === "codex" && html`<${Resets} resets=${usage.resets ?? (reading || failed ? null : [])} reading=${reading} failed=${failed} now=${now} />`}
     </section>`;
 }
@@ -554,7 +671,7 @@ function UsageSheet() {
     fetch("/p/agents/codex-limits").then((r) => setFailed(!r.ok), () => setFailed(true)).finally(() => setReading(false));
     return () => clearInterval(id);
   }, []);
-  const agents = ["claude", "codex", "gemini"].filter((agent) => windowsOf(a[agent]).length || (agent === "codex" && a.codex?.resets));
+  const agents = ["claude", "codex", "gemini"].filter((agent) => windowsOf(a[agent]).length || a[agent]?.resets);
   return html`
     <div class="sheet-body us">
       <h2 class="sheet-title">${t("agents.agent_usage")}</h2>

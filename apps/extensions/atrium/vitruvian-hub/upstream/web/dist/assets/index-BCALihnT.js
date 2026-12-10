@@ -1,1 +1,0 @@
-import{$ as e,A as t,At as n,G as r,N as i,V as a,_t as o,nt as s,w as c,x as l,xt as u}from"./logo-BXYUu7Xt.js";import{t as d}from"./Deck-BPCHGSnK.js";await a().catch(console.error),t(!0),s(),u(()=>{let t=e.value[r.value];t&&l.value!==`view`&&i.value?.apis?.some(e=>e.open)&&c(`POST`,`/api/feeds/open`,{page:t.id}).catch(()=>{})}),n(o(d,{}),document.getElementById(`app`));

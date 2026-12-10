@@ -59,7 +59,8 @@ class Storage:
         try:
             out = fn(db)
         except BaseException:
-            db.execute("ROLLBACK")
+            if db.in_transaction:
+                db.execute("ROLLBACK")
             raise
         db.execute("COMMIT")
         return out
@@ -88,6 +89,31 @@ class Storage:
 
     async def transaction(self, fn):
         return await self._run(self._transaction, fn)
+
+    async def read(self, fn):
+        return await self._run(lambda: fn(self._open()))
+
+    def _maintain(self, erase):
+        db = self._open()
+        db.set_authorizer(None)
+        try:
+            if erase:
+                db.execute("VACUUM")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        finally:
+            db.set_authorizer(_authorize)
+
+    async def maintain(self, *, erase=False):
+        await self._run(self._maintain, erase)
+
+    def _close(self):
+        if self._db is not None:
+            self._db.close()
+            self._db = None
+
+    async def close(self):
+        await self._run(self._close)
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
     def of(self, plugin_id):
         other = self._peer(plugin_id)

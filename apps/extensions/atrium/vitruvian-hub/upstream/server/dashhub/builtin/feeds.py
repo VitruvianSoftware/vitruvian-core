@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import ssl
 import time
 from datetime import date, timedelta
 
@@ -21,6 +22,31 @@ SETTLE = 1.5
 # Settings > API: default, lowest and highest value of each limit.
 LIMITS = {"timeout": (15, 1, 300), "answer_mb": (4, 1, 200), "value_kb": (150, 10, 10_000), "script_seconds": (1, 0.1, 60),
           "script_mb": (64, 8, 2048), "min_every": (5, 1, 3600), "open_gap": (10, 0, 3600)}
+
+
+class Safe(ValueError):
+    """An error whose text is written here, so it can go to a screen as it is."""
+
+
+def explain(error):
+    """A short message for any failure of a request. Never the address, the headers or the body, which may hold a key."""
+    if isinstance(error, Safe):
+        return str(error)
+    if isinstance(error, aiohttp.InvalidURL):
+        key = "core.api_url_invalid"
+    elif isinstance(error, (asyncio.TimeoutError, aiohttp.ServerTimeoutError)):
+        key = "core.api_timeout"
+    elif isinstance(error, (aiohttp.ClientSSLError, ssl.SSLError)):
+        key = "core.api_tls"
+    elif isinstance(error, aiohttp.TooManyRedirects):
+        key = "core.api_redirects"
+    elif isinstance(error, (aiohttp.ClientConnectionError, OSError)):
+        key = "core.api_unreachable"
+    elif isinstance(error, aiohttp.ClientError):
+        key = "core.api_request_failed"
+    else:
+        key = "core.api_failed"
+    return i18n.t(key)
 
 
 def limits(raw=None):
@@ -60,7 +86,7 @@ def _get(node, key):
 def _match(item, cond):
     m = COND.match(cond)
     if not m:
-        raise ValueError(i18n.t("core.api_bad_filter", filter=cond))
+        raise Safe(i18n.t("core.api_bad_filter", filter=cond))
     key, op, want = m.groups()
     have = extract(item, key)
     if op in ("~", "!~"):
@@ -138,7 +164,8 @@ def script(data, code, limit=None):
         return json.loads(fn(json.dumps(data, ensure_ascii=False)))
     except quickjs.JSException as e:
         text = str(e).splitlines()[0]
-        raise ValueError(i18n.t("core.api_script_timeout", seconds=_n(limit["script_seconds"])) if "interrupted" in text else i18n.t("core.api_script_error", error=text))
+        raise Safe(i18n.t("core.api_script_timeout", seconds=_n(limit["script_seconds"])) if "interrupted" in text
+                   else i18n.t("core.api_script_error", error=re.sub(r"\S+://\S+", "...", text)[:120]))
 
 
 def shape(data, source, limit=None):
@@ -183,9 +210,9 @@ class Feeds(Plugin):
         try:
             headers = json.loads(fill(source.get("headers"), state) or "{}")
         except ValueError:
-            raise ValueError(self.t("core.api_headers_json"))
+            raise Safe(self.t("core.api_headers_json"))
         if not isinstance(headers, dict):
-            raise ValueError(self.t("core.api_headers_json"))
+            raise Safe(self.t("core.api_headers_json"))
         method = source.get("method") if source.get("method") in METHODS else "GET"
         body = fill(source.get("body"), state) if method != "GET" else ""
         started, limit = time.monotonic(), self.limits()
@@ -195,7 +222,7 @@ class Feeds(Plugin):
             async for chunk in r.content.iter_chunked(65536):
                 raw += chunk
                 if len(raw) > limit["answer_mb"] * 1_000_000:
-                    raise ValueError(self.t("core.api_answer_too_large", size=_n(limit["answer_mb"])))
+                    raise Safe(self.t("core.api_answer_too_large", size=_n(limit["answer_mb"])))
         text = raw.decode("utf-8", "replace")
         try:
             data = json.loads(text)
@@ -211,15 +238,15 @@ class Feeds(Plugin):
             answer = await self.request(source)
             status = answer["status"]
             if status >= 400:
-                raise RuntimeError(self.t("core.api_status", status=answer["status"]))
+                raise Safe(self.t("core.api_status", status=answer["status"]))
             limit = self.limits()
             value = await asyncio.to_thread(shape, answer["data"], source, limit)
             if len(json.dumps(value, ensure_ascii=False)) > limit["value_kb"] * 1000:
-                raise ValueError(self.t("core.api_value_too_large", size=_n(limit["value_kb"])))
+                raise Safe(self.t("core.api_value_too_large", size=_n(limit["value_kb"])))
             self.values[name] = value
             self.health[name] = {"ok": True, "at": time.time(), "ms": answer["ms"], "status": status}
         except Exception as e:
-            self.health[name] = {"ok": False, "at": time.time(), "status": status, "error": str(e) or type(e).__name__}
+            self.health[name] = {"ok": False, "at": time.time(), "status": status, "error": explain(e)}
         finally:
             self.busy.discard(sid)
         self.publish(dict(self.values))

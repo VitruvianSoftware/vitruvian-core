@@ -32,7 +32,7 @@ def app_version(updates_state):
 
 
 def check_slug(slug):
-    if not isinstance(slug, str) or not SLUG.match(slug):
+    if not isinstance(slug, str) or not SLUG.fullmatch(slug):
         raise Refused("bad_name")
     if (PLUGINS / slug).exists():
         raise Refused("builtin")
@@ -93,9 +93,15 @@ def install(files, slug, root=USER_PLUGINS, tag=None):
             target.write_bytes(content)
         final, old = root / slug, root / f".{slug}-old"
         shutil.rmtree(old, ignore_errors=True)
-        if final.exists():
+        replaced = final.exists()
+        if replaced:
             final.rename(old)
-        temp.rename(final)
+        try:
+            temp.rename(final)
+        except OSError:
+            if replaced:
+                old.rename(final)
+            raise
         shutil.rmtree(old, ignore_errors=True)
     finally:
         shutil.rmtree(temp, ignore_errors=True)
