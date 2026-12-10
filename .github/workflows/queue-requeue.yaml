@@ -51,8 +51,12 @@ on:
 permissions:
   contents: read
 
-# One judge per queued PR head at a time: CI and Presubmit failing for the same
-# entry both trigger this, and the second sees the PR already queued.
+# One judge per queue entry at a time. The branch is
+# gh-readonly-queue/main/pr-<n>-<sha>, where <sha> is the commit on main the
+# trial sits on, not the PR's head. CI and Presubmit failing for the same entry
+# both trigger this; the second waits, then sees the PR already queued. Runs for
+# other entries of the same PR are not serialized here: the tool re-counts its
+# re-queues after commenting and stops past the limit.
 concurrency:
   group: queue-requeue-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
