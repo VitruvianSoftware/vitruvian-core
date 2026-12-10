@@ -31,7 +31,7 @@ image:
   # behind ghcr.io/vitruviansoftware/vitruvian-relay:main
   # (argocd-image-updater/resources/imageupdater-relay.yaml). It opens a PR that
   # merges itself on green CI; Argo CD rolls the new image out on merge.
-  digest: "main@sha256:f619a6a246c7df41361a5309cc5e9c595ca3f4361460992780954e5d33dcf4d6"
+  digest: "main@sha256:a8a3f836764437331a7f5cc1006d36fcee717ebb6a87c1224e6869d8ee27c26d"
   # Must match the ImageUpdater's imageName: the updater watching any other
   # name never sees a new build.
   repository: ghcr.io/vitruviansoftware/vitruvian-relay
