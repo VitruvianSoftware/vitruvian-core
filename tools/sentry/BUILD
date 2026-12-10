@@ -44,6 +44,7 @@ rust_library(
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     deps = [
+        "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
