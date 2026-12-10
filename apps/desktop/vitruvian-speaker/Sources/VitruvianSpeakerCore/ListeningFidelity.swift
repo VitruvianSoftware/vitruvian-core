@@ -31,11 +31,9 @@ import Foundation
 ///   and long numbers must come back exactly. A measurement ("51.4s",
 ///   "197 s", "2.53 GB") may come back rounded ("about 51 seconds"); a plain
 ///   count ("20 checks") may not. Numbers said in words count as numbers,
-///   and so does a PR or issue number read out digit by digit ("PR nine
-///   four nine" is 949; only single digits right after a singular PR,
-///   issue or "#"). Anywhere else, number words side by side are separate
-///   numbers: "two three-hour runs" is 2 and 3, never 23. "19/20" may be
-///   said "19 of 20".
+///   but number words side by side are separate numbers: "two three-hour
+///   runs" is 2 and 3, never 23, and "PR nine four nine" is not 949.
+///   "19/20" may be said "19 of 20".
 ///   A number in the rewrite that no number in the reply explains is made up.
 /// - **Names.** A name in the middle of a sentence (Greg, Nest Wifi Pro), a
 ///   code-shaped name (AnnouncementStylist, sw1, 111b1b28), a file named by a
@@ -322,21 +320,12 @@ public enum ListeningFidelity {
                 let parts = NumberWords.parts(of: phrase)
                 if parts.count >= 2 {
                     result += text[last..<r.lowerBound]
-                    // "PR nine four nine" is 949: single digits right after a
-                    // singular PR, issue or "#", and not "PR one two-minute
-                    // deploy". "two three-hour runs" is 2 and 3.
-                    let identifier = text[..<r.lowerBound].range(
-                        of: "(?i)(?:\\bpr|\\bissue|#)\\s*$", options: .regularExpression) != nil
-                    let digitsOnly = parts.allSatisfy { $0.value <= 9 }
-                    let ownsNextWord = text[r.upperBound...].range(of: "^-[A-Za-z]", options: .regularExpression) != nil
-                    if identifier, digitsOnly, !ownsNextWord, let joined = Double(parts.map { String($0.value) }.joined()) {
-                        result += mark(phrase, joined)
-                    } else {
-                        var from = r.lowerBound
-                        for part in parts {
-                            result += text[from..<part.range.lowerBound] + mark(text[part.range], Double(part.value))
-                            from = part.range.upperBound
-                        }
+                    // "two three-hour runs" is 2 and 3, never 23 or 5. Not even
+                    // "PR nine four nine": no rule that joins those was safe.
+                    var from = r.lowerBound
+                    for part in parts {
+                        result += text[from..<part.range.lowerBound] + mark(text[part.range], Double(part.value))
+                        from = part.range.upperBound
                     }
                     last = r.upperBound
                     continue
