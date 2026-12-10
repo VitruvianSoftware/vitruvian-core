@@ -258,10 +258,9 @@ jobs:
           set -euo pipefail
           version="${TAG#vitruvian-wand-v}"
           src=apps/suites/vitruvian-wand/build/release/src
-          # The publisher is std-only Rust, so plain rustc builds it without Bazel.
-          rustc --edition=2021 --crate-type=lib --crate-name=vitruvian_wand_release_lib "${src}/lib.rs" -o /tmp/libvitruvian_wand_release_lib.rlib
-          rustc --edition=2021 "${src}/main.rs" -L /tmp --extern vitruvian_wand_release_lib=/tmp/libvitruvian_wand_release_lib.rlib -o /tmp/vitruvian-wand-publish
-          expected="$(/tmp/vitruvian-wand-publish unused expected-assets "${version}")"
+          # The publisher is std-only Rust, so rustc-build.sh builds it without Bazel.
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp vitruvian_wand_release_lib "${src}/lib.rs" "${src}/main.rs"
+          expected="$(/tmp/vitruvian_wand_release_lib unused expected-assets "${version}")"
           listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
             --jq '.assets[] | "\(.name)\t\(.size)"')"
           printf '%s\n' "${listing}"

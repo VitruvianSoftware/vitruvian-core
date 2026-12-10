@@ -149,9 +149,8 @@ jobs:
           VITRUVIAN_SPEAKER_GOOGLE_CLIENT_ID: ${{ secrets.HOMESPEAKER_GOOGLE_CLIENT_ID }}
           VITRUVIAN_SPEAKER_GOOGLE_CLIENT_SECRET: ${{ secrets.HOMESPEAKER_GOOGLE_CLIENT_SECRET }}
         run: |
-          rustc --edition 2021 --crate-type lib --crate-name publish_lib apps/desktop/vitruvian-speaker/scripts/src/publish/lib.rs -o "$RUNNER_TEMP/libpublish_lib.rlib"
-          rustc --edition 2021 apps/desktop/vitruvian-speaker/scripts/src/publish/main.rs -L "$RUNNER_TEMP" --extern publish_lib="$RUNNER_TEMP/libpublish_lib.rlib" -o "$RUNNER_TEMP/vitruvian-speaker-publish"
-          "$RUNNER_TEMP/vitruvian-speaker-publish"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" publish_lib apps/desktop/vitruvian-speaker/scripts/src/publish/lib.rs apps/desktop/vitruvian-speaker/scripts/src/publish/main.rs
+          "$RUNNER_TEMP/publish_lib"
 
       # The job's last word, and not the publishing script's: ask GitHub what
       # the release holds. 1.12.0 and 1.13.0 were published with no files while
@@ -164,9 +163,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${TAG#vitruvian-speaker-v}"
-          rustc --edition 2021 --crate-type lib --crate-name package_desktop tools/desktop-package/src/lib.rs -o "$RUNNER_TEMP/libpackage_desktop.rlib"
-          rustc --edition 2021 tools/desktop-package/src/main.rs -L "$RUNNER_TEMP" --extern package_desktop="$RUNNER_TEMP/libpackage_desktop.rlib" -o "$RUNNER_TEMP/package-desktop"
-          "$RUNNER_TEMP/package-desktop" --verify-only \
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" package_desktop tools/desktop-package/src/lib.rs tools/desktop-package/src/main.rs
+          "$RUNNER_TEMP/package_desktop" --verify-only \
             --app-name "Vitruvian Speaker" --version "${version}" --tag "${TAG}" \
             --require-asset "VitruvianSpeaker-${version}-tool.zip"
           gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \

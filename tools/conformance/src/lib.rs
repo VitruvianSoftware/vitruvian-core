@@ -335,6 +335,7 @@ impl Context {
             ("NODETOOLCACHE", "Node toolcache (actions/setup-node preceded by node-toolcache, version == .nvmrc, main-only save, node-toolcache-v1)"),
             ("GOPROXY", "CI Go module fetches (#4187: GOPROXY falls through on a proxy.golang.org timeout)"),
             ("IMGPATHS", "Container image triggers (*-image.yaml push/PR paths match and ignore BUILD/docs/charts)"),
+            ("RUSTC_PYCOMPAT", "Bare rustc builds (#284: a workflow tool that uses vitruvian_pycompat or vitruvian_jq builds through rustc-build.sh)"),
             ("RELEASEDEQ", "Release PR dequeue (every release-please job takes a stale queued release PR out of the merge queue first, and puts it back after)"),
             ("IAC", "IaC destructive-import guard (zitadel-apps must create, never import)"),
             ("PULUMI", "Pulumi program identity (unique project names · customDomain under its zone)"),

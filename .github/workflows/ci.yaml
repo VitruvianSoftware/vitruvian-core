@@ -731,8 +731,8 @@ jobs:
       - name: Self-test the license verifier
         run: |
           set -euo pipefail
-          rustc --test --edition 2021 --crate-name license_verify tools/license/src/lib.rs -o "$RUNNER_TEMP/license_verify_test"
-          "$RUNNER_TEMP/license_verify_test"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" license_verify tools/license/src/lib.rs
+          "$RUNNER_TEMP/license_verify-test"
       # This was the last heavy Bazel lane with NO changed-paths gate, so a
       # docs-only PR still paid the full ~3min LLVM toolchain fetch here after
       # build-test/tidy-check/conformance-check had all already short-circuited.
@@ -1443,8 +1443,8 @@ jobs:
       - name: rustc test (homelab)
         run: |
           set -euo pipefail
-          rustc --edition 2021 --test apps/cli/vitruvian-homelab/rs/src/lib.rs -o "$RUNNER_TEMP/homelab_test"
-          (cd apps/cli/vitruvian-homelab && "$RUNNER_TEMP/homelab_test")
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" homelab apps/cli/vitruvian-homelab/rs/src/lib.rs
+          (cd apps/cli/vitruvian-homelab && "$RUNNER_TEMP/homelab-test")
 
   go-test-infra:
     # Go tests for the IaC programs (infrastructure/pulumi/** and apps/<category>/<app>/infra/**).

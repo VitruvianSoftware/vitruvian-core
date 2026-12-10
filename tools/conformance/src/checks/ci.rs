@@ -3317,6 +3317,340 @@ pub fn check_image_workflow_paths(ctx: &Context) {
 }
 
 // ---------------------------------------------------------------------------
+// CHECK: bare rustc must not build a tool that links vitruvian-pycompat/-jq
+// ---------------------------------------------------------------------------
+//
+// Incident #284: a workflow built a tool with plain `rustc` after the tool
+// started using vitruvian_pycompat. Bare rustc does not know where that crate
+// is, so the build failed only when the (rarely run) workflow next ran.
+// packages/pycompat/vitruvian-pycompat/rustc-build.sh builds and links those
+// crates; this check fails any raw `rustc` line in a workflow whose sources
+// (the entry file and the modules it pulls in with `mod` / `#[path]`) use
+// either crate.
+
+/// The shared crates a bare rustc cannot resolve.
+const PYCOMPAT_CRATES: &[&str] = &["vitruvian_pycompat", "vitruvian_jq"];
+
+/// How deep and how wide the `mod` walk goes before giving up.
+const MOD_WALK_MAX_DEPTH: usize = 32;
+const MOD_WALK_MAX_FILES: usize = 512;
+
+/// A shell line with its trailing `# comment` removed. A `#` only starts a
+/// comment at the start of a word and outside quotes, as in bash.
+fn strip_shell_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let (mut single, mut double) = (false, false);
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'\'' if !double => single = !single,
+            b'"' if !single => double = !double,
+            b'#' if !single && !double && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
+                return &line[..i];
+            }
+            _ => {}
+        }
+    }
+    line
+}
+
+/// The `.rs` sources one shell line compiles with a raw `rustc`, in order.
+/// Empty when the line runs no rustc compile: `rustc --version`,
+/// `command -v rustc`, `echo ... rustc ...`, or a rustc-build.sh call.
+fn raw_rustc_sources(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if line.contains("rustc-build.sh") {
+        return out;
+    }
+    // Split into simple commands on the shell's list and pipe operators.
+    let normalized = line
+        .replace("&&", ";")
+        .replace("||", ";")
+        .replace(['|', '&', '(', ')'], ";");
+    for segment in normalized.split(';') {
+        let mut words = segment.split_whitespace().peekable();
+        // Leading YAML (`- run:`) and shell prefixes (`FOO=bar`, `exec`, ...).
+        while let Some(w) = words.peek() {
+            let is_assignment = w.split_once('=').is_some_and(|(k, _)| {
+                !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+            if *w == "-"
+                || *w == "run:"
+                || *w == "exec"
+                || *w == "time"
+                || *w == "env"
+                || is_assignment
+            {
+                words.next();
+            } else {
+                break;
+            }
+        }
+        let Some(cmd) = words.next() else { continue };
+        let cmd = unquote(cmd);
+        if cmd != "rustc" && !cmd.ends_with("/rustc") {
+            continue;
+        }
+        let mut prev = "";
+        for w in words {
+            let w = unquote(w);
+            if w.ends_with(".rs") && prev != "-o" {
+                let p = w
+                    .strip_prefix("$GITHUB_WORKSPACE/")
+                    .or_else(|| w.strip_prefix("${GITHUB_WORKSPACE}/"))
+                    .or_else(|| w.strip_prefix("./"))
+                    .unwrap_or(w);
+                out.push(p.to_string());
+            }
+            prev = w;
+        }
+    }
+    out
+}
+
+/// Every raw rustc compile in a workflow: (1-based line, `.rs` source).
+/// Comment lines are skipped and `\` continuations joined, so the line is
+/// where the command starts.
+fn workflow_raw_rustc_sources(content: &str) -> Vec<(usize, String)> {
+    let mut out = Vec::new();
+    let mut buf = String::new();
+    let mut start = 0;
+    for (i, raw) in content.lines().enumerate() {
+        let line = raw.trim_end_matches('\r');
+        if buf.is_empty() {
+            start = i + 1;
+            if line.trim_start().starts_with('#') {
+                continue;
+            }
+        }
+        let line = strip_shell_comment(line);
+        if let Some(body) = line.trim_end().strip_suffix('\\') {
+            buf.push_str(body);
+            buf.push(' ');
+            continue;
+        }
+        buf.push_str(line);
+        for src in raw_rustc_sources(&buf) {
+            out.push((start, src));
+        }
+        buf.clear();
+    }
+    if !buf.is_empty() {
+        for src in raw_rustc_sources(&buf) {
+            out.push((start, src));
+        }
+    }
+    out
+}
+
+/// Rust source with `//` comments (line, doc) removed, outside string literals.
+fn strip_rust_line_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' if in_str => i += 1,
+            b'"' => in_str = !in_str,
+            b'/' if !in_str && bytes.get(i + 1) == Some(&b'/') => return &line[..i],
+            _ => {}
+        }
+        i += 1;
+    }
+    line
+}
+
+/// Whether `code` (comment-stripped) names one of PYCOMPAT_CRATES as a crate:
+/// `use x`, `x::`, or `extern crate x`. Returns the crate it found.
+fn uses_pycompat_crate(code: &str) -> Option<&'static str> {
+    for &krate in PYCOMPAT_CRATES {
+        let mut from = 0;
+        while let Some(pos) = code[from..].find(krate) {
+            let at = from + pos;
+            let end = at + krate.len();
+            from = end;
+            let before = code[..at].chars().next_back();
+            let after = code[end..].chars().next();
+            let is_ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+            if before.is_some_and(is_ident) || after.is_some_and(is_ident) {
+                continue;
+            }
+            let head = code[..at].trim_end();
+            if code[end..].starts_with("::")
+                || head.ends_with("use")
+                || head.ends_with("extern crate")
+                || head.ends_with("use ::")
+            {
+                return Some(krate);
+            }
+        }
+    }
+    None
+}
+
+/// The out-of-line modules `content` declares: (name, `#[path]` value).
+/// `mod x { ... }` is inline and pulls in no file.
+fn declared_modules(content: &str) -> Vec<(String, Option<String>)> {
+    let mut out = Vec::new();
+    let mut pending_path: Option<String> = None;
+    for raw in content.lines() {
+        let line = strip_rust_line_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut rest = line;
+        // Attributes, possibly several on one line before the `mod`.
+        while rest.starts_with("#[") {
+            let Some(close) = rest.find(']') else { break };
+            let attr = &rest[2..close];
+            if let Some(v) = attr.trim().strip_prefix("path") {
+                let v = v.trim_start();
+                if let Some(v) = v.strip_prefix('=') {
+                    pending_path = Some(v.trim().trim_matches('"').to_string());
+                }
+            }
+            rest = rest[close + 1..].trim_start();
+        }
+        if rest.is_empty() {
+            continue;
+        }
+        let decl = rest
+            .strip_prefix("pub(crate) ")
+            .or_else(|| rest.strip_prefix("pub(super) "))
+            .or_else(|| rest.strip_prefix("pub "))
+            .unwrap_or(rest);
+        if let Some(m) = decl.strip_prefix("mod ") {
+            let m = m.trim();
+            if let Some(name) = m.strip_suffix(';') {
+                let name = name.trim();
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.push((name.to_string(), pending_path.take()));
+                    continue;
+                }
+            }
+        }
+        pending_path = None;
+    }
+    out
+}
+
+/// `path` with `.` and `dir/..` folded away, without touching the disk.
+fn lexical_normalize(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut out = std::path::PathBuf::new();
+    for c in path.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir
+                if matches!(out.components().next_back(), Some(Component::Normal(_))) =>
+            {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The first file, from `entry` and the modules it pulls in, that uses a
+/// PYCOMPAT_CRATES crate: (repo-relative file, crate). Only files the crate
+/// actually compiles are read, never the whole directory: a std-only binary
+/// in src/bin/ is clean even when the sibling lib.rs uses pycompat.
+fn traced_pycompat_use(root: &str, entry: &str) -> Option<(String, &'static str)> {
+    use std::path::PathBuf;
+    // (file, directory its child modules resolve from, depth)
+    let entry_path = Path::new(root).join(entry);
+    let entry_dir = entry_path
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_default();
+    let mut stack: Vec<(PathBuf, PathBuf, usize)> = vec![(entry_path, entry_dir, 0)];
+    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
+    while let Some((file, child_dir, depth)) = stack.pop() {
+        if depth > MOD_WALK_MAX_DEPTH || seen.len() >= MOD_WALK_MAX_FILES {
+            continue;
+        }
+        let key = fs::canonicalize(&file).unwrap_or_else(|_| file.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&file) else {
+            continue;
+        };
+        let code: String = content
+            .lines()
+            .map(strip_rust_line_comment)
+            .collect::<Vec<_>>()
+            .join("\n");
+        if let Some(krate) = uses_pycompat_crate(&code) {
+            let rel = file
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().to_string())
+                .unwrap_or_else(|_| file.to_string_lossy().to_string());
+            return Some((rel, krate));
+        }
+        let file_dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
+        for (name, path_attr) in declared_modules(&content) {
+            if let Some(p) = path_attr {
+                // #[path] is relative to the declaring file's directory, and
+                // the loaded file's own children resolve from its directory.
+                let target = lexical_normalize(&file_dir.join(p));
+                let dir = target.parent().map(Path::to_path_buf).unwrap_or_default();
+                stack.push((target, dir, depth + 1));
+                continue;
+            }
+            let flat = child_dir.join(format!("{name}.rs"));
+            if flat.is_file() {
+                stack.push((flat, child_dir.join(&name), depth + 1));
+            } else {
+                let nested = child_dir.join(&name).join("mod.rs");
+                stack.push((nested, child_dir.join(&name), depth + 1));
+            }
+        }
+    }
+    None
+}
+
+pub fn check_rustc_pycompat(ctx: &Context) {
+    let mut compiles = 0;
+    let mut bad = 0;
+    for wf in list_workflows(&ctx.workflows_dir) {
+        let Ok(content) = fs::read_to_string(&wf) else {
+            continue;
+        };
+        let wf_rel = crate::discover::rel(&ctx.root, &wf);
+        for (line, src) in workflow_raw_rustc_sources(&content) {
+            compiles += 1;
+            // An unexpanded variable (${src}/lib.rs) cannot be resolved here.
+            if src.contains('$') {
+                continue;
+            }
+            if let Some((file, krate)) = traced_pycompat_use(&ctx.root, &src) {
+                bad += 1;
+                ctx.emit_fail(
+                    "rustc_pycompat",
+                    &format!("{wf_rel}:{line}"),
+                    &format!("bare rustc {src}"),
+                    "rustc-build.sh",
+                    &format!(
+                        "{file} uses {krate}, which a bare rustc cannot link (incident #284)"
+                    ),
+                    "build it with `bash packages/pycompat/vitruvian-pycompat/rustc-build.sh <out> <crate> <lib.rs> <main.rs>`",
+                );
+            }
+        }
+    }
+    if bad == 0 {
+        ctx.emit_ok(
+            "rustc_pycompat",
+            ".github/workflows",
+            &format!("{compiles} raw rustc source(s)"),
+            "std-only",
+            "no bare rustc builds a tool that uses vitruvian_pycompat or vitruvian_jq",
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -4457,5 +4791,156 @@ jobs:
         );
         let probs_drift = macos_warm_coverage_problems(presubmit, ci, &drifted);
         assert!(!probs_drift.is_empty());
+    }
+
+    /// A temp repo for the rustc_pycompat tests: `files` are (path, content).
+    fn rustc_pycompat_tree(name: &str, files: &[(&str, &str)]) -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("conformance_{name}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (path, content) in files {
+            let p = root.join(path);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, content).unwrap();
+        }
+        std::fs::create_dir_all(root.join(".github/workflows")).unwrap();
+        root
+    }
+
+    /// A tool whose lib.rs reaches vitruvian_pycompat only through a `mod`
+    /// and a `#[path]` module, plus a std-only bin next to a pycompat lib.rs
+    /// (the tools/pulumi/src/bin/guarded_up.rs shape).
+    const RUSTC_PYCOMPAT_SOURCES: &[(&str, &str)] = &[
+        (
+            "tools/tool/src/lib.rs",
+            "// vitruvian_pycompat:: in a comment does not count\nmod helpers;\n",
+        ),
+        (
+            "tools/tool/src/helpers.rs",
+            "#[path = \"../shared/deep.rs\"]\nmod deep;\npub fn h() {}\n",
+        ),
+        (
+            "tools/tool/shared/deep.rs",
+            "use vitruvian_pycompat::pystr;\n",
+        ),
+        ("tools/tool/src/main.rs", "fn main() { tool::run(); }\n"),
+        ("tools/jqtool/src/lib.rs", "pub mod q;\n"),
+        (
+            "tools/jqtool/src/q/mod.rs",
+            "pub fn f() { let _ = vitruvian_jq::run; }\n",
+        ),
+        ("tools/pulumi/src/lib.rs", "use vitruvian_pycompat::json;\n"),
+        ("tools/pulumi/src/guarded_up.rs", "pub fn run() {}\n"),
+        (
+            "tools/pulumi/src/bin/guarded_up.rs",
+            "#[path = \"../guarded_up.rs\"]\nmod guarded_up;\nfn main() {}\n",
+        ),
+    ];
+
+    #[test]
+    fn raw_rustc_sources_ignores_non_compiles() {
+        assert!(raw_rustc_sources("rustc --version").is_empty());
+        assert!(raw_rustc_sources("rustc -vV").is_empty());
+        assert!(raw_rustc_sources("if ! command -v rustc >/dev/null 2>&1; then").is_empty());
+        assert!(raw_rustc_sources("echo \"::error::no rustc on this runner\"").is_empty());
+        assert!(raw_rustc_sources(
+            "bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp t a/lib.rs a/main.rs"
+        )
+        .is_empty());
+        assert_eq!(
+            raw_rustc_sources(
+                "rustc --edition 2021 -O \"$GITHUB_WORKSPACE/tools/a/src/bin/x.rs\" -o \"$out/x.rs\" && echo ok"
+            ),
+            vec!["tools/a/src/bin/x.rs".to_string()]
+        );
+        assert_eq!(
+            raw_rustc_sources("- run: rustc ${GITHUB_WORKSPACE}/tools/b/src/lib.rs"),
+            vec!["tools/b/src/lib.rs".to_string()]
+        );
+    }
+
+    #[test]
+    fn workflow_raw_rustc_sources_joins_continuations_and_skips_comments() {
+        let wf = "\
+jobs:
+  b:
+    steps:
+      - run: |
+          # rustc --edition 2021 tools/commented/src/lib.rs
+          rustc --edition 2021 -O \\
+            \"$GITHUB_WORKSPACE/tools/tool/src/lib.rs\" \\
+            -o out # rustc tools/inline/src/lib.rs
+";
+        assert_eq!(
+            workflow_raw_rustc_sources(wf),
+            vec![(6, "tools/tool/src/lib.rs".to_string())]
+        );
+    }
+
+    #[test]
+    fn declared_modules_reads_path_attributes_and_skips_inline() {
+        let src = "#[allow(dead_code)]\n#[path = \"../a.rs\"]\nmod a;\npub mod b;\nmod tests {\n}\n// mod c;\n";
+        assert_eq!(
+            declared_modules(src),
+            vec![
+                ("a".to_string(), Some("../a.rs".to_string())),
+                ("b".to_string(), None)
+            ]
+        );
+    }
+
+    #[test]
+    fn check_rustc_pycompat_rejects_bare_rustc_on_pycompat_tool() {
+        let root = rustc_pycompat_tree("rustc_pycompat_bad", RUSTC_PYCOMPAT_SOURCES);
+        std::fs::write(
+            root.join(".github/workflows/bad.yaml"),
+            "jobs:\n  b:\n    steps:\n      - run: |\n          rustc --edition 2021 --crate-type lib --crate-name tool \\\n            tools/tool/src/lib.rs -o /tmp/libtool.rlib\n          rustc --edition 2021 \"$GITHUB_WORKSPACE/tools/jqtool/src/lib.rs\" -o /tmp/j\n",
+        )
+        .unwrap();
+        let ctx = Context::for_root(root.to_str().unwrap());
+        check_rustc_pycompat(&ctx);
+        let rows = ctx.rows.get("RUSTC_PYCOMPAT");
+        assert!(ctx.overall_fail.get(), "{rows}");
+        assert!(rows.contains(".github/workflows/bad.yaml:5"), "{rows}");
+        assert!(
+            rows.contains("tools/tool/shared/deep.rs uses vitruvian_pycompat"),
+            "{rows}"
+        );
+        assert!(rows.contains(".github/workflows/bad.yaml:7"), "{rows}");
+        assert!(
+            rows.contains("tools/jqtool/src/q/mod.rs uses vitruvian_jq"),
+            "{rows}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn check_rustc_pycompat_allows_rustc_build_sh_and_std_only_tools() {
+        let root = rustc_pycompat_tree("rustc_pycompat_good", RUSTC_PYCOMPAT_SOURCES);
+        std::fs::write(
+            root.join(".github/workflows/good.yaml"),
+            "\
+jobs:
+  b:
+    steps:
+      - run: |
+          # rustc --edition 2021 tools/tool/src/lib.rs
+          rustc --version
+          if ! command -v rustc >/dev/null 2>&1; then
+            echo \"::error::no rustc for tools/tool/src/lib.rs\"
+          fi
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh \"$RUNNER_TEMP\" tool \\
+            tools/tool/src/lib.rs tools/tool/src/main.rs
+          rustc --edition 2021 -O \\
+            \"$GITHUB_WORKSPACE/tools/pulumi/src/bin/guarded_up.rs\" \\
+            -o \"$RUNNER_TEMP/guarded-up\"
+",
+        )
+        .unwrap();
+        let ctx = Context::for_root(root.to_str().unwrap());
+        check_rustc_pycompat(&ctx);
+        let rows = ctx.rows.get("RUSTC_PYCOMPAT");
+        assert!(!ctx.overall_fail.get(), "{rows}");
+        assert!(rows.contains("1 raw rustc source(s)"), "{rows}");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
