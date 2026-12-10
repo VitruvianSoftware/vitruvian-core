@@ -18,19 +18,19 @@ exports_files([
     "release-please-config.json",
 ])
 
-# The crates come from apps/mcp/vitruvian-pagerduty-mcp/Cargo.toml through the
-# @vitruvian_pagerduty_mcp_crates hub (MODULE.bazel), so `cargo install` in a
-# standalone mirror and Bazel here build the same dependency set.
+# The crates come from the root @crates hub; tools/crates/hub/Cargo.toml repeats
+# apps/mcp/vitruvian-pagerduty-mcp/Cargo.toml's dependencies, so `cargo install`
+# in a standalone mirror and Bazel here build the same dependency set.
 _CRATES = [
-    "@vitruvian_pagerduty_mcp_crates//:base64",
-    "@vitruvian_pagerduty_mcp_crates//:getrandom",
-    "@vitruvian_pagerduty_mcp_crates//:regex",
-    "@vitruvian_pagerduty_mcp_crates//:rustls",
-    "@vitruvian_pagerduty_mcp_crates//:serde",
-    "@vitruvian_pagerduty_mcp_crates//:serde_json",
-    "@vitruvian_pagerduty_mcp_crates//:sha2",
-    "@vitruvian_pagerduty_mcp_crates//:ureq",
-    "@vitruvian_pagerduty_mcp_crates//:webpki-roots",
+    "@crates//:base64",
+    "@crates//:getrandom",
+    "@crates//:regex",
+    "@crates//:rustls",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:sha2",
+    "@crates//:ureq",
+    "@crates//:webpki-roots",
 ]
 
 # The plugin manifests, skills and the sidecar panel, for anything that

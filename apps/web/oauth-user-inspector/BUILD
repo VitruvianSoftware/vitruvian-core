@@ -60,9 +60,9 @@ rust_library(
     crate_name = "oauth_server_lib",
     edition = "2021",
     deps = [
-        "@oauth_user_inspector_server_crates//:sentry",
-        "@oauth_user_inspector_server_crates//:serde",
-        "@oauth_user_inspector_server_crates//:serde_json",
+        "@crates//:sentry",
+        "@crates//:serde",
+        "@crates//:serde_json",
     ],
 )
 
@@ -72,7 +72,7 @@ rust_binary(
     edition = "2021",
     deps = [
         ":oauth_server_lib",
-        "@oauth_user_inspector_server_crates//:sentry",
+        "@crates//:sentry",
     ],
 )
 

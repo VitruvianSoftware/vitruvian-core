@@ -19,8 +19,8 @@
 # SOFTWARE.
 
 # The installer for vrelay: `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`
-# (and `:uninstall`). A workspace member so its crates come from the
-# @vitruvian_relay_crates hub, which only labels crates a member names itself.
+# (and `:uninstall`). Bazel takes its crates from the root @crates hub, where
+# tools/crates/hub/Cargo.toml names the same ones.
 [package]
 name = "vitruvian-relay-install"
 version = "0.0.0"

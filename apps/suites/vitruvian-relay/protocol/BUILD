@@ -27,8 +27,8 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 package(default_visibility = ["//apps/suites/vitruvian-relay:__subpackages__"])
 
 _CRATES = [
-    "@vitruvian_relay_crates//:serde",
-    "@vitruvian_relay_crates//:serde_json",
+    "@crates//:serde",
+    "@crates//:serde_json",
 ]
 
 rust_library(

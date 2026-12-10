@@ -23,8 +23,9 @@
 # Its own workspace and its own Cargo.lock, apart from the root one, for the
 # same reason as apps/mcp/vitruvian-slack-mcp/rs: the standalone mirror (vitruvian-roborock-mcp)
 # receives apps/mcp/vitruvian-roborock-mcp alone, and `cargo install --locked` there needs
-# the lock to live in here. Bazel reads the same lock through the
-# @vitruvian_roborock_mcp_crates hub (MODULE.bazel). Re-lock with
+# the lock to live in here. Bazel builds it from the root @crates hub:
+# tools/crates/hub/Cargo.toml names the same dependencies, so a change here
+# goes there too. Re-lock this one with
 #   bazel run //tools/crates:lock -- --dir apps/mcp/vitruvian-roborock-mcp
 #
 # Network and crypto are vetted crates, never hand-rolled primitives: rustls
@@ -62,7 +63,7 @@ hmac = "0.12"
 md-5 = "0.10"
 png = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
-sentry = { version = "0.34", default-features = false, features = ["backtrace", "contexts", "panic", "ureq"] }
+sentry = { version = "0.35", default-features = false, features = ["backtrace", "contexts", "panic", "ureq"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"

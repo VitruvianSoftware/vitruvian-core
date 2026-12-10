@@ -75,7 +75,7 @@ rust_binary(
     visibility = ["//apps/cli/vitruvian-homelab:__subpackages__"],
     deps = [
         ":homelab_lib",
-        "@vitruvian_homelab_crates//:sentry",
+        "@crates//:sentry",
     ],
 )
 

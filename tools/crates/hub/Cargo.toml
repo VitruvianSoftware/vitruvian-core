@@ -1,0 +1,78 @@
+# Copyright (c) 2026 VitruvianSoftware
+# SPDX-License-Identifier: MIT
+
+# The third-party crates that apps with their own standalone Cargo workspace
+# build against under Bazel.
+#
+# rules_rs gives the @crates hub a label only for crates a member of the root
+# workspace names itself. These apps keep their own Cargo.toml and Cargo.lock
+# for cargo builds outside Bazel (the relay's Docker image, the roborock and
+# pagerduty mirrors' `cargo install --locked`), and a package with its own
+# [workspace] table cannot also be a root member. So this one package names
+# their direct dependencies, with the same version requirements and features,
+# and their BUILD files use @crates. Each crate then resolves and compiles once
+# for the whole repository instead of once per app hub.
+#
+# Covered: apps/suites/vitruvian-relay (relay, protocol, connector,
+# connector/scripts), packages/mcp-auth, apps/mcp/vitruvian-roborock-mcp,
+# apps/mcp/vitruvian-pagerduty-mcp, apps/cli/ostation,
+# apps/cli/vitruvian-homelab/rs and apps/web/oauth-user-inspector/server.
+#
+# When one of those apps adds or changes a dependency: change its own
+# Cargo.toml (and re-lock it with --dir), then mirror the change here and run
+# `bazel run //tools/crates:lock`. Keep requirements and features identical so
+# the Bazel build and the standalone cargo build agree.
+#
+# Not here, with the reason in MODULE.bazel: Vitruvian Slack MCP (serde_json's
+# preserve_order would change key order for every @crates user), libsignal,
+# gchat and Vitruvian Wand.
+
+[package]
+name = "bazel-crate-hub"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.98"
+license = "MIT"
+publish = false
+
+[lib]
+path = "hub.rs"
+
+[dependencies]
+aes = "0.8"
+aes-gcm = "0.10"
+async-trait = "0.1"
+base64 = "0.22"
+bytes = "1"
+crc32fast = "1"
+deadpool-postgres = { version = "0.14", default-features = false, features = ["rt_tokio_1"] }
+flate2 = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+getrandom = "0.2"
+hmac = "0.12"
+http = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+libc = "0.2"
+md-5 = "0.10"
+png = "0.17"
+regex = "1"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls-native-certs = "0.8"
+sentry = { version = "0.35", default-features = false, features = ["backtrace", "contexts", "panic", "ureq"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-postgres = "0.7"
+tokio-postgres-rustls = "0.13"
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["__rustls-tls", "connect", "handshake"] }
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+webpki-roots = "0.26"
+
+# The relay connector (vrelay) builds its Keychain support on macOS only.
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = "3"

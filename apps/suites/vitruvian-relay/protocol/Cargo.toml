@@ -19,7 +19,7 @@
 # SOFTWARE.
 
 # Frames shared by the relay server and the vrelay connector on the Mac.
-# serde and serde_json are named here so the @vitruvian_relay_crates hub exposes them.
+# Bazel takes serde and serde_json from the root @crates hub.
 [package]
 name = "vitruvian-relay-protocol"
 version = "0.0.0"

@@ -36,7 +36,7 @@ Who gets in is either a list of subjects (`verifier`, `allowed_subjects`: the Sl
 
 ## Depend on it
 
-- `//packages/mcp-auth:vitruvian_mcp_auth` (for consumers on `@vitruvian_relay_crates`)
+- `//packages/mcp-auth:vitruvian_mcp_auth` (for consumers on the root `@crates` hub, such as the relay)
 - `//packages/mcp-auth:vitruvian_mcp_auth_slack_mcp_hub` (for `vitruvian-slack-mcp` on `@vitruvian_slack_mcp_crates`)
 
 ## Constraints

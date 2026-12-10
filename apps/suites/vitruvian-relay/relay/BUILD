@@ -39,24 +39,24 @@ exports_files(
 _CRATES = [
     "//apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol",
     "//packages/mcp-auth:vitruvian_mcp_auth",
-    "@vitruvian_relay_crates//:base64",
-    "@vitruvian_relay_crates//:bytes",
-    "@vitruvian_relay_crates//:deadpool-postgres",
-    "@vitruvian_relay_crates//:futures-util",
-    "@vitruvian_relay_crates//:http",
-    "@vitruvian_relay_crates//:http-body-util",
-    "@vitruvian_relay_crates//:hyper",
-    "@vitruvian_relay_crates//:hyper-util",
-    "@vitruvian_relay_crates//:ring",
-    "@vitruvian_relay_crates//:rustls",
-    "@vitruvian_relay_crates//:rustls-native-certs",
-    "@vitruvian_relay_crates//:serde",
-    "@vitruvian_relay_crates//:serde_json",
-    "@vitruvian_relay_crates//:tokio",
-    "@vitruvian_relay_crates//:tokio-postgres",
-    "@vitruvian_relay_crates//:tokio-postgres-rustls",
-    "@vitruvian_relay_crates//:tokio-tungstenite",
-    "@vitruvian_relay_crates//:ureq",
+    "@crates//:base64",
+    "@crates//:bytes",
+    "@crates//:deadpool-postgres",
+    "@crates//:futures-util",
+    "@crates//:http",
+    "@crates//:http-body-util",
+    "@crates//:hyper",
+    "@crates//:hyper-util",
+    "@crates//:ring",
+    "@crates//:rustls",
+    "@crates//:rustls-native-certs",
+    "@crates//:serde",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+    "@crates//:tokio-postgres",
+    "@crates//:tokio-postgres-rustls",
+    "@crates//:tokio-tungstenite",
+    "@crates//:ureq",
 ]
 
 _LIB_SRCS = [
@@ -105,7 +105,7 @@ rust_library(
     crate_name = "vitruvian_relay",
     crate_root = "src/lib.rs",
     edition = "2021",
-    proc_macro_deps = ["@vitruvian_relay_crates//:async-trait"],
+    proc_macro_deps = ["@crates//:async-trait"],
     # `relay_broken_ownership` (App::owned_device) and
     # `relay_broken_request_ownership` (Mcp::owned_request) are the canaries'
     # cfgs and are never set here; naming them keeps rustc from calling them
@@ -131,7 +131,7 @@ rust_library(
     crate_name = "vitruvian_relay",
     crate_root = "src/lib.rs",
     edition = "2021",
-    proc_macro_deps = ["@vitruvian_relay_crates//:async-trait"],
+    proc_macro_deps = ["@crates//:async-trait"],
     rustc_flags = ["--cfg=relay_broken_ownership"],
     tags = ["manual"],
     visibility = ["//visibility:private"],
@@ -148,7 +148,7 @@ rust_library(
     crate_name = "vitruvian_relay",
     crate_root = "src/lib.rs",
     edition = "2021",
-    proc_macro_deps = ["@vitruvian_relay_crates//:async-trait"],
+    proc_macro_deps = ["@crates//:async-trait"],
     rustc_flags = ["--cfg=relay_broken_request_ownership"],
     tags = ["manual"],
     visibility = ["//visibility:private"],
@@ -165,8 +165,8 @@ rust_binary(
     deps = [
         ":vitruvian_relay",
         "//packages/mcp-auth:vitruvian_mcp_auth",
-        "@vitruvian_relay_crates//:serde_json",
-        "@vitruvian_relay_crates//:tokio",
+        "@crates//:serde_json",
+        "@crates//:tokio",
     ],
 )
 
@@ -203,9 +203,9 @@ itest_service(
 
 _PG_TEST_DEPS = [
     ":vitruvian_relay",
-    "@vitruvian_relay_crates//:serde_json",
-    "@vitruvian_relay_crates//:tokio",
-    "@vitruvian_relay_crates//:tokio-postgres",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+    "@crates//:tokio-postgres",
 ]
 
 # What the tests that run the whole relay over HTTP (tests/relay_support.rs)
@@ -213,15 +213,15 @@ _PG_TEST_DEPS = [
 _RELAY_OVER_HTTP_TEST_DEPS = [
     "//apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol",
     "//packages/mcp-auth:vitruvian_mcp_auth",
-    "@vitruvian_relay_crates//:base64",
-    "@vitruvian_relay_crates//:bytes",
-    "@vitruvian_relay_crates//:futures-util",
-    "@vitruvian_relay_crates//:http",
-    "@vitruvian_relay_crates//:http-body-util",
-    "@vitruvian_relay_crates//:hyper",
-    "@vitruvian_relay_crates//:hyper-util",
-    "@vitruvian_relay_crates//:ring",
-    "@vitruvian_relay_crates//:tokio-tungstenite",
+    "@crates//:base64",
+    "@crates//:bytes",
+    "@crates//:futures-util",
+    "@crates//:http",
+    "@crates//:http-body-util",
+    "@crates//:hyper",
+    "@crates//:hyper-util",
+    "@crates//:ring",
+    "@crates//:tokio-tungstenite",
 ]
 
 # The store contract on PostgreSQL (the same checks the unit test runs on the
@@ -430,15 +430,15 @@ rust_test(
         "//apps/suites/vitruvian-relay/connector:vitruvian_relay_connector",
         "//apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol",
         "//packages/mcp-auth:vitruvian_mcp_auth",
-        "@vitruvian_relay_crates//:base64",
-        "@vitruvian_relay_crates//:bytes",
-        "@vitruvian_relay_crates//:http",
-        "@vitruvian_relay_crates//:http-body-util",
-        "@vitruvian_relay_crates//:hyper",
-        "@vitruvian_relay_crates//:hyper-util",
-        "@vitruvian_relay_crates//:ring",
-        "@vitruvian_relay_crates//:serde_json",
-        "@vitruvian_relay_crates//:tokio",
+        "@crates//:base64",
+        "@crates//:bytes",
+        "@crates//:http",
+        "@crates//:http-body-util",
+        "@crates//:hyper",
+        "@crates//:hyper-util",
+        "@crates//:ring",
+        "@crates//:serde_json",
+        "@crates//:tokio",
     ],
 )
 
