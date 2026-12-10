@@ -34,7 +34,8 @@ RUN npm install -g pnpm@10.20.0
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web/gods-eye-view/package.json ./apps/web/gods-eye-view/
-RUN pnpm install --frozen-lockfile --filter=gods-eye-view
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter=gods-eye-view
 
 COPY apps/web/gods-eye-view/ ./apps/web/gods-eye-view/
 RUN pnpm --filter=gods-eye-view build
@@ -50,7 +51,8 @@ RUN npm install -g pnpm@10.20.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc ./
 COPY apps/web/gods-eye-view/package.json ./apps/web/gods-eye-view/
 
-RUN set -eu; \
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    set -eu; \
     case "$TARGETARCH" in \
       amd64) PNPM_CPU=x64; ELF_EM=3e00 ;; \
       arm64) PNPM_CPU=arm64; ELF_EM=b700 ;; \

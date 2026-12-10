@@ -50,7 +50,10 @@ WORKDIR /app/server
 # apps/web/oauth-user-inspector/server), so the image builds the versions that
 # lock pins: --locked fails rather than resolving fresh ones.
 COPY server/ ./
-RUN cargo build --release --locked \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=oauth-user-inspector-target,target=/app/server/target \
+    cargo build --release --locked \
     && mkdir -p /app/dist-server \
     && cp target/release/oauth-user-inspector-server /app/dist-server/oauth-user-inspector-server
 WORKDIR /app
@@ -74,7 +77,8 @@ COPY frontend/ ./frontend/
 # concrete version before install. These are dev-only deps (jest) the build never
 # runs, so the exact version is immaterial — only that pnpm can resolve it.
 RUN sed -i 's/"catalog:"/"^29.7.0"/g' package.json
-RUN pnpm install --no-frozen-lockfile
+RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
+    pnpm install --no-frozen-lockfile
 RUN pnpm run build:frontend
 
 # --- Runtime stage: Debian with only what the native server uses at run time.
@@ -87,9 +91,11 @@ FROM debian:bookworm-slim AS runtime
 WORKDIR /app
 ENV NODE_ENV=production \
     PORT=8080
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl
 COPY --from=build /app/dist ./dist
 COPY --from=server-build /app/dist-server ./dist-server
 # /app stays owned by root and read-only to the runtime user: the server writes

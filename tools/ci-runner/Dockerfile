@@ -1,3 +1,5 @@
+# syntax=docker/dockerfile:1
+#
 # Copyright (c) 2026 VitruvianSoftware
 #
 # Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -41,12 +43,17 @@ ENV DEBIAN_FRONTEND=noninteractive \
 # for Bazel's toolchains and the repo's scripts; shellcheck (ci.yaml's actionlint job
 # relies on it being preinstalled), node and npm (migration-safety runs npx)
 # and gh; the rest for checkout, setup-* actions and the archives they unpack.
-RUN apt-get update \
+#
+# The apt cache mounts keep downloaded .debs and list metadata between builds.
+# docker-clean is removed so apt does not delete the .debs after installing.
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+ && apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential ca-certificates curl gh git git-lfs gnupg jq lsb-release \
       nodejs npm python3 python3-pip python3-venv shellcheck sudo tzdata \
-      unzip xz-utils zip zstd \
- && rm -rf /var/lib/apt/lists/*
+      unzip xz-utils zip zstd
 
 # libxml2.so.2: LLVM 19.1.7's prebuilt ld.lld links against libxml2.so.2, which
 # Ubuntu 26.04 replaced with libxml2.so.16. Pre-installing noble's libxml2
@@ -154,13 +161,15 @@ WORKDIR /home/runner
 # ~/.cache is made here, owned by runner, because the scale set mounts the
 # cache PVC beneath it (~/.cache/bazel-repo, ~/.cache/bazelisk): left out, the
 # container runtime creates it root-owned and Bazel cannot write ~/.cache/bazel.
-RUN curl -fsSL -o runner.tar.gz \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    rm -f /etc/apt/apt.conf.d/docker-clean \
+ && curl -fsSL -o runner.tar.gz \
       "https://github.com/actions/runner/releases/download/v${RUNNER_VERSION}/actions-runner-linux-x64-${RUNNER_VERSION}.tar.gz" \
  && echo "${RUNNER_SHA256}  runner.tar.gz" | sha256sum -c - \
  && tar -xzf runner.tar.gz \
  && rm runner.tar.gz \
  && ./bin/installdependencies.sh \
- && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /home/runner/.cache \
  && chown -R runner:runner /home/runner
 

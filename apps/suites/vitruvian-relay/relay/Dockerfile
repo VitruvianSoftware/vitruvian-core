@@ -45,7 +45,9 @@ FROM --platform=$BUILDPLATFORM rust:1.98.1-slim-bookworm AS build
 ARG TARGETARCH
 ARG BUILDARCH
 
-RUN set -eu; \
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    set -eu; \
     : > /tmp/cross.env; \
     case "$TARGETARCH" in \
       amd64) RUST_TARGET=x86_64-unknown-linux-gnu; APT_PKGS="gcc-x86-64-linux-gnu libc6-dev-amd64-cross"; TRIPLET=x86_64-linux-gnu; ENV_SLUG=x86_64_unknown_linux_gnu; LINKER_SLUG=X86_64_UNKNOWN_LINUX_GNU; ELF_EM=3e00 ;; \
@@ -56,7 +58,8 @@ RUN set -eu; \
     echo "ELF_EM=$ELF_EM" >> /tmp/cross.env; \
     if [ "$TARGETARCH" != "$BUILDARCH" ]; then \
       rustup target add "$RUST_TARGET"; \
-      apt-get update && apt-get install -y --no-install-recommends $APT_PKGS && rm -rf /var/lib/apt/lists/*; \
+      rm -f /etc/apt/apt.conf.d/docker-clean; \
+      apt-get update && apt-get install -y --no-install-recommends $APT_PKGS; \
       echo "export CC_${ENV_SLUG}=${TRIPLET}-gcc" >> /tmp/cross.env; \
       echo "export AR_${ENV_SLUG}=${TRIPLET}-ar" >> /tmp/cross.env; \
       echo "export CARGO_TARGET_${LINKER_SLUG}_LINKER=${TRIPLET}-gcc" >> /tmp/cross.env; \
@@ -71,7 +74,10 @@ COPY relay/Cargo.toml relay/
 COPY protocol/Cargo.toml protocol/
 COPY connector/Cargo.toml connector/
 COPY connector/scripts/Cargo.toml connector/scripts/
-RUN set -eu; \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=vitruvian-relay-target-${TARGETARCH},target=/src/apps/suites/vitruvian-relay/target \
+    set -eu; \
     . /tmp/cross.env; \
     mkdir -p relay/src protocol/src connector/src connector/scripts/src && \
     printf '// stub for dependency prebuild\n' > relay/src/lib.rs && \
@@ -88,7 +94,10 @@ COPY relay/src relay/src
 # The schema is compiled in (include_str! in relay/src/store.rs).
 COPY relay/migrations relay/migrations
 COPY protocol/src protocol/src
-RUN set -eu; \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=vitruvian-relay-target-${TARGETARCH},target=/src/apps/suites/vitruvian-relay/target \
+    set -eu; \
     . /tmp/cross.env; \
     find /src/packages/mcp-auth/src relay/src protocol/src -type f -name '*.rs' -exec touch {} + && \
     rm -rf target/"$RUST_TARGET"/release/vitruvian-relay* \
