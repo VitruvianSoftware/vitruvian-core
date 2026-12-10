@@ -34,6 +34,9 @@ private final class ListeningModel: StyleRewriting, @unchecked Sendable {
     private let behaviour: Behaviour
     private var _calls: [(text: String, instructions: String, maxOutputTokens: Int?)] = []
     var calls: [(text: String, instructions: String, maxOutputTokens: Int?)] { lock.withLock { _calls } }
+    private var _gaveUp = false
+    /// A stalled call was cancelled: the stylist gave up on it.
+    var gaveUp: Bool { lock.withLock { _gaveUp } }
 
     init(_ behaviour: Behaviour) { self.behaviour = behaviour }
 
@@ -47,7 +50,12 @@ private final class ListeningModel: StyleRewriting, @unchecked Sendable {
         case .answer(let out): return out
         case .fail: throw StyleRewriteError.unavailable("no model")
         case .stall:
-            try await Task.sleep(for: .seconds(3600))
+            // Stalls until cancelled; a stylist that never gives up hangs
+            // here, and the test target's own timeout fails it.
+            do { try await Task.sleep(for: .seconds(3600)) } catch {
+                lock.withLock { _gaveUp = true }
+                throw error
+            }
             return "too late"
         }
     }
@@ -200,12 +208,16 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(out == GoogleHomeClient.cleanForSpeech(faithfulRewrite, length: .full))
     }
 
+    /// No wall-clock bound (a busy CI runner took 17 s, and #5749 learned
+    /// the same): the stalled call must be cancelled, or this hangs and the
+    /// target's own timeout fails it.
     @Test func aModelThatStallsIsGivenUpOnAtTheListeningLimit() async {
-        let started = Date()
-        let out = await stylist(apple: ListeningModel(.stall), listeningTimeout: 0.2)
-            .style(tableReply, config: listening())
+        let gemini = ListeningModel(.stall), apple = ListeningModel(.stall)
+        let out = await stylist(apple: apple, gemini: gemini, key: "k", listeningTimeout: 0.2)
+            .style(tableReply, config: listening(model: .gemini))
         #expect(out == GoogleHomeClient.cleanForSpeech(tableReply, length: .full))
-        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(gemini.calls.count == 1 && gemini.gaveUp, "Gemini was asked, then given up on")
+        #expect(apple.calls.count == 1 && apple.gaveUp, "Apple was asked, then given up on")
     }
 
     @Test func noModelReadsTheReplyAsWritten() async {
