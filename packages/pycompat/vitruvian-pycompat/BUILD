@@ -6,8 +6,14 @@
 No third-party crates, so any tool can link it whatever crate hub it uses.
 """
 
+# Hand-written: gazelle cannot resolve the generator's test importing its
+# script from this dash-named directory.
+# gazelle:ignore
+
+load("@aspect_rules_py//py:defs.bzl", "py_binary", "py_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("//tools/pytest:defs.bzl", "py_test")
 
 rust_library(
     name = "vitruvian_pycompat",
@@ -55,4 +61,26 @@ sh_test(
         "@rules_rust//rust/toolchain:current_rustc_lib_files",
     ],
     env = {"REAL_RUSTC": "$(rootpath @rules_rust//rust/toolchain:current_rustc_files)"},
+)
+
+# src/unicode_tables.rs, from the pinned Python 3.12 (Unicode 15.0.0):
+#   bazel run //packages/pycompat/vitruvian-pycompat:gen_unicode_tables
+py_library(
+    name = "gen_unicode_tables_lib",
+    srcs = ["gen_unicode_tables.py"],
+    data = ["src/unicode_tables.rs"],
+    imports = ["."],
+)
+
+py_binary(
+    name = "gen_unicode_tables",
+    srcs = ["gen_unicode_tables.py"],
+    main = "gen_unicode_tables.py",
+)
+
+py_test(
+    name = "unicode_tables_current_test",
+    size = "small",
+    srcs = ["gen_unicode_tables_test.py"],
+    deps = [":gen_unicode_tables_lib"],
 )

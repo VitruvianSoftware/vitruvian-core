@@ -209,6 +209,73 @@ pub fn in_ranges(ranges: &[(u32, u32)], cp: u32) -> bool {
         .is_ok()
 }
 
+/// One character's full case mapping in Python 3.12: one character (itself
+/// when the mapping leaves it alone) or several, like `"ß".upper() == "SS"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaseMapped {
+    One(char),
+    Many(&'static str),
+}
+
+impl CaseMapped {
+    /// Appends the mapped characters to `out`.
+    pub fn push_to(self, out: &mut String) {
+        match self {
+            CaseMapped::One(c) => out.push(c),
+            CaseMapped::Many(s) => out.push_str(s),
+        }
+    }
+}
+
+impl std::fmt::Display for CaseMapped {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match *self {
+            CaseMapped::One(c) => write!(f, "{c}"),
+            CaseMapped::Many(s) => f.write_str(s),
+        }
+    }
+}
+
+/// A case map from crate::unicode_tables: the several-character list first,
+/// then the one run whose span can hold `c`.
+fn case_map(
+    runs: &[(u32, u32, u32, i32)],
+    many: &'static [(u32, &'static str)],
+    c: char,
+) -> CaseMapped {
+    let cp = c as u32;
+    if let Ok(i) = many.binary_search_by_key(&cp, |&(k, _)| k) {
+        return CaseMapped::Many(many[i].1);
+    }
+    let i = runs.partition_point(|&(start, ..)| start <= cp);
+    if i > 0 {
+        let (start, end, step, delta) = runs[i - 1];
+        if cp <= end && (cp - start) % step == 0 {
+            let mapped = cp.wrapping_add_signed(delta);
+            return CaseMapped::One(char::from_u32(mapped).expect("case maps to a scalar value"));
+        }
+    }
+    CaseMapped::One(c)
+}
+
+/// `c.lower()` for one character (the final-sigma rule needs its neighbours).
+pub fn lower_full(c: char) -> CaseMapped {
+    use crate::unicode_tables::{LOWER_MANY, LOWER_RUNS};
+    case_map(LOWER_RUNS, LOWER_MANY, c)
+}
+
+/// `c.upper()` for one character.
+pub fn upper_full(c: char) -> CaseMapped {
+    use crate::unicode_tables::{UPPER_MANY, UPPER_RUNS};
+    case_map(UPPER_RUNS, UPPER_MANY, c)
+}
+
+/// `c.title()` for one character: what `capitalize()` makes the first one.
+pub fn title_full(c: char) -> CaseMapped {
+    use crate::unicode_tables::{TITLE_MANY, TITLE_RUNS};
+    case_map(TITLE_RUNS, TITLE_MANY, c)
+}
+
 /// `\xNN`, `\uNNNN` or `\UNNNNNNNN`, as `repr()` and `backslashreplace` write a
 /// non-printable code point or lone surrogate.
 pub fn escape_cp(cp: u32) -> String {
@@ -658,6 +725,83 @@ mod tests {
         }
         // Unassigned characters like U+0378 must be escaped as Python does.
         assert_eq!(repr_str("\u{0378}"), "'\\u0378'");
+    }
+
+    /// FNV-1a 64 over little-endian u32s, as gen_unicode_tables.py hashes.
+    struct Fnv(u64);
+
+    impl Fnv {
+        fn word(&mut self, w: u32) {
+            for b in w.to_le_bytes() {
+                self.0 = (self.0 ^ b as u64).wrapping_mul(0x100000001B3);
+            }
+        }
+    }
+
+    fn fingerprint(name: &str) -> u64 {
+        let found = crate::unicode_tables::FINGERPRINTS
+            .iter()
+            .find(|&&(n, _)| n == name);
+        found
+            .unwrap_or_else(|| panic!("no fingerprint for {name}"))
+            .1
+    }
+
+    /// Every compacted table, read through the lookups the tools use, gives
+    /// Python 3.12's answer for every code point 0..=0x10FFFF: the hashes were
+    /// taken from Python's str methods, not from the tables.
+    #[test]
+    fn every_table_matches_python_for_every_code_point() {
+        use crate::unicode_tables as t;
+        let properties: [(&str, &[(u32, u32)]); 12] = [
+            ("SPACE", t::SPACE),
+            ("DECIMAL", t::DECIMAL),
+            ("DIGIT", t::DIGIT),
+            ("WORD", t::WORD),
+            ("PRINTABLE", t::PRINTABLE),
+            ("CASE_IGNORABLE", t::CASE_IGNORABLE),
+            ("LETTER", t::LETTER),
+            ("UPPER", t::UPPER),
+            ("LOWER", t::LOWER),
+            ("CASED", t::CASED),
+            ("XID_START", t::XID_START),
+            ("XID_CONTINUE", t::XID_CONTINUE),
+        ];
+        for (name, table) in properties {
+            assert!(table.windows(2).all(|w| w[0].1 < w[1].0), "{name} unsorted");
+            let mut h = Fnv(0xCBF29CE484222325);
+            for cp in (0u32..=0x10FFFF).filter(|&cp| in_ranges(table, cp)) {
+                h.word(cp);
+            }
+            assert_eq!(h.0, fingerprint(name), "{name} differs from Python 3.12");
+        }
+        let maps: [(&str, fn(char) -> CaseMapped); 3] = [
+            ("LOWER_MAP", lower_full),
+            ("UPPER_MAP", upper_full),
+            ("TITLE_MAP", title_full),
+        ];
+        for (name, map) in maps {
+            let mut h = Fnv(0xCBF29CE484222325);
+            for c in (0u32..=0x10FFFF).filter_map(char::from_u32) {
+                let mapped = map(c);
+                if mapped != CaseMapped::One(c) {
+                    h.word(c as u32);
+                    mapped.to_string().chars().for_each(|m| h.word(m as u32));
+                    h.word(0xFFFF_FFFF);
+                }
+            }
+            assert_eq!(h.0, fingerprint(name), "{name} differs from Python 3.12");
+        }
+        for runs in [t::LOWER_RUNS, t::UPPER_RUNS, t::TITLE_RUNS] {
+            assert!(runs.windows(2).all(|w| w[0].1 < w[1].0), "overlapping runs");
+        }
+        // Spot checks a reader can verify by eye.
+        assert_eq!(upper_full('\u{DF}'), CaseMapped::Many("SS"));
+        assert_eq!(lower_full('\u{130}'), CaseMapped::Many("i\u{307}"));
+        assert_eq!(title_full('\u{1C6}'), CaseMapped::One('\u{1C5}'));
+        assert_eq!(upper_full('\u{101}'), CaseMapped::One('\u{100}'));
+        assert_eq!(upper_full('\u{100}'), CaseMapped::One('\u{100}'));
+        assert_eq!(lower_full('Z'), CaseMapped::One('z'));
     }
 
     /// The printable table is Python's own (`str.isprintable()`), not an
