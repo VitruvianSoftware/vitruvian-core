@@ -101,7 +101,6 @@ pub fn int(n: i128) -> Value {
 pub trait ValueExt {
     fn as_dict(&self) -> Option<&Dict>;
     fn as_list(&self) -> Option<&Vec<Value>>;
-    fn is_null(&self) -> bool;
     fn py_get(&self, key: &str) -> Res<Option<&Value>>;
     fn get_or(&self, key: &str, default: Value) -> Res<Value>;
     fn get_v(&self, key: &str) -> Res<Value>;
@@ -128,10 +127,6 @@ impl ValueExt for Value {
             Value::Arr(l) => Some(l),
             _ => None,
         }
-    }
-
-    fn is_null(&self) -> bool {
-        matches!(self, Value::Null)
     }
 
     /// `value.get(key)`: None when absent; AttributeError when `value` is
@@ -240,16 +235,8 @@ impl ValueExt for Value {
 // --- reading -----------------------------------------------------------------
 
 fn json_error_to_crash(err: pyjson::JsonError) -> Crash {
-    match err.kind() {
-        pyjson::JsonErrorKind::Recursion => Crash::new(
-            "RecursionError",
-            err.recursion_message().unwrap_or(&err.msg),
-        ),
-        pyjson::JsonErrorKind::IntDigitLimit => Crash::new("ValueError", err.msg),
-        pyjson::JsonErrorKind::Decode => {
-            Crash::new("json.decoder.JSONDecodeError", err.python_str())
-        }
-    }
+    let (class, message) = err.python_exception();
+    Crash::new(class, message)
 }
 
 /// Maximum JSON/plist nesting depth accepted by `catalog`.
@@ -434,7 +421,7 @@ pub fn float_json(f: f64) -> String {
 
 /// A JSON string, escaped as `json.dumps` escapes it.
 pub fn quote(s: &str, ascii: bool) -> String {
-    dumps(&Value::Str(s.to_string()), None, ascii)
+    pyjson::quote(s, ascii)
 }
 
 // --- Python's comparisons ----------------------------------------------------
