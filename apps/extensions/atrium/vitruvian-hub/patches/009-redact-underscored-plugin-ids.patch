@@ -1,0 +1,26 @@
+diff --git a/server/dashhub/host.py b/server/dashhub/host.py
+index f7099eb2e..13b881bb5 100644
+--- a/server/dashhub/host.py
++++ b/server/dashhub/host.py
+@@ -251,10 +251,20 @@ class Host:
+             return data
+         out = {}
+         for key, value in data.items():
+-            plugin = self.plugins.get(key.split("_")[0])
++            plugin = self._state_owner(key)
+             out[key] = plugin.redact(key, value) if plugin and value is not None else value
+         return out
+ 
++    def _state_owner(self, key):
++        """The plugin that published state `key`: `<id>` or `<id>_<part>`, longest id first, so an id that
++        holds an underscore (claude_questions, vitruvian_telemetry) still finds its own redact()."""
++        if key in self.plugins:
++            return self.plugins[key]
++        for pid in sorted(self.plugins, key=len, reverse=True):
++            if key.startswith(pid + "_"):
++                return self.plugins[pid]
++        return None
++
+     def publish(self, event, data, ips=None):
+         for queue in self.clients:
+             if ips is None or getattr(queue, "ip", None) in ips:

@@ -20,6 +20,7 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 - DashHub's marketplace installer and AI agent auto-hook rewriter remain disabled unless explicitly enabled (`VITRUVIAN_HUB_MARKETPLACE=1`, `VITRUVIAN_HUB_AUTO_HOOKS=1`).
 - `/api/admin/*` and `/edit`, `/setup`, `/app` require the per-launch `VITRUVIAN_HUB_ADMIN_TOKEN`.
 - The **Claude questions** widget (`upstream/plugins/claude_questions/`, off until turned on) only answers Claude from this Mac or a screen the owner paired: the screen shows a six-digit code and the owner allows it on the phone (Remote helper v1.20) or in Atrium's Vitruvian Hub panel. A Cast display is known by its address plus its display key (`upstream/server/dashhub/screen_key.py`, carried in the address Hub casts), any other screen by a random key kept in its browser. An address alone never counts: not DashHub's blanket "every other device" setting, not a client set to control. It never installs a Claude Code hook; it reads the Vitruvian Remote helper's questions. See [docs/claude-questions.md](./docs/claude-questions.md).
+- The **PagerDuty** widget (`upstream/plugins/vitruvian_pagerduty/`, off until turned on) reads and acknowledges incidents only through `pdctl`, run with an argument list (never a shell); an incident id is checked (letters, digits, `_`, `-`, not starting with `-`) before it is passed. Refresh and Acknowledge need a control or admin screen and a same-host `Origin`; view-only screens see incident counts and urgency, never titles, services, links, who is on call or error text. A missing `pdctl`, PagerDuty not set up, or a failed or slow run shows as a message in the widget, never as a Hub error.
 - The **AI Telemetry** widget (`upstream/plugins/vitruvian_telemetry/`) delegates quota probing and schema handling to `//packages/agent-telemetry` (`bin/vitruvian-telemetry`), reading Vitruvian Atrium's live snapshot when fresh and falling back to live Swift quota readers otherwise; it redacts account identifiers on view-only screens.
 
 ## Side Effects
@@ -27,6 +28,7 @@ A Protocol 2 Vitruvian Atrium extension that supervises [DashHub](https://github
 - Downloads pinned `uv` and Python 3.12 wheels into `ToolData/dev.vitruvian.hub/runtime/` on first live launch.
 - Starts `python -m dashhub --managed` listening on the local network (`0.0.0.0:<port>`) so configured Cast displays can load `/`.
 - With the Claude questions widget on: reads the Remote helper's pairing token (`ToolData/dev.vitruvian.remote/config/token`, else `~/.config/vitruvian-remote-agent/token`) and calls the helper on `127.0.0.1` every 2 seconds while a screen is open (all the time when "Announce on a Google display" is set). With that setting it runs Vitruvian Speaker's installed tool (`Tools/dev.vitruvian.speaker/bin/tool`) once per new question.
+- With the PagerDuty widget on: runs `pdctl snapshot --json` every 30 seconds while a screen is open (pdctl answers from its own cache when fresh), and `pdctl action ack <id> --json` when someone taps Ack. Each acknowledge is recorded in pdctl's audit log.
 
 ## Verification
 
