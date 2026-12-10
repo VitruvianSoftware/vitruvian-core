@@ -738,10 +738,33 @@ private final class DesignServer: AIVoiceHTTP, @unchecked Sendable {
         #expect(args.contains("mlx-community/Qwen3-TTS-12Hz-1.7B-VoiceDesign-4bit=5c390979e4b93af5f2932f90742ca99c7dd04687"))
         #expect(AIVoiceLauncher.script.contains("get_model_path(name, revision=revision)"))
         #expect(AIVoiceLauncher.script.contains("is not a model Vitruvian Speaker uses"))
+        // The listen-back check: pinned too, named as the check, and loaded
+        // by the speech-to-text loader (a snapshot path carries no model name).
+        #expect(args[2] == "mlx-community/parakeet-tdt-0.6b-v3")
+        #expect(args.contains("mlx-community/parakeet-tdt-0.6b-v3=ed2b7e8c15f9aaa0b5772e2efb986255eaef7e15"))
+        #expect(AIVoiceLauncher.script.contains(#"load_stt(path, model_type="parakeet")"#))
+        #expect(AIVoiceLauncher.script.contains("model.set_dtype(mx.bfloat16)"))
     }
 }
 
 // MARK: - Processes
+
+@Suite struct AIVoiceProcessRunnerTests {
+    /// A run cancelled before its process starts never starts it (the
+    /// listen-back check's download is run so, and a stop can come first).
+    @Test func aRunCancelledFirstNeverStartsItsProcess() async throws {
+        let root = try scratch()
+        let marker = root.appendingPathComponent("ran")
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await SystemProcessRunner().run(URL(fileURLWithPath: "/usr/bin/touch"), [marker.path], environment: [:],
+                                                       workingDirectory: nil, log: nil, timeout: 30)
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+    }
+}
 
 @Suite struct AIVoiceProcessTests {
     @Test func theServerWatchesItsSupervisor() {

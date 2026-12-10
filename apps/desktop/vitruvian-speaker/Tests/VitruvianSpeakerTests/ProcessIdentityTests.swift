@@ -226,7 +226,7 @@ private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [
             var options = AIVoiceSupervisor.Options(folder: root, model: .stock, owner: getpid())
             options.ownerStarted = started
             return AIVoiceSupervisor(options: options, doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
-                                     watchesSignals: false, log: { _ in }).ownerAlive
+                                     watchesSignals: false, listenBack: false, log: { _ in }).ownerAlive
         }
         #expect(try alive(started: me.started) == true)
         #expect(try alive(started: me.started - 60) == false, "the id, taken by another program")
@@ -234,7 +234,7 @@ private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [
         let root = try scratch()
         #expect(AIVoiceSupervisor(options: .init(folder: root, model: .stock),
                                   doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
-                                  watchesSignals: false, log: { _ in }).ownerAlive == nil, "no owner")
+                                  watchesSignals: false, listenBack: false, log: { _ in }).ownerAlive == nil, "no owner")
     }
 
     @Test func aStartWithoutAnOwnerIsRefused() {
@@ -261,7 +261,7 @@ private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [
         let layout = AIVoiceLayout(root: root)
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
-            watchesSignals: false, log: { _ in })
+            watchesSignals: false, listenBack: false, log: { _ in })
         let server = try sleeper()
         defer { server.terminate() }
         let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])
@@ -287,7 +287,7 @@ private func reading(_ process: Process, as arguments: [String]) -> (Int32) -> [
         let layout = AIVoiceLayout(root: root)
         let supervisor = AIVoiceSupervisor(
             options: .init(folder: root, model: .stock), doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")),
-            watchesSignals: false, log: { _ in })
+            watchesSignals: false, listenBack: false, log: { _ in })
         let server = try sleeper()
         defer { server.terminate() }
         let arguments = reading(server, as: [layout.launcherFile.path, layout.socketFolder.path])

@@ -1,0 +1,864 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import AVFoundation
+import Darwin
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// The listen-back check (`AIVoiceListenBack`, `AIVoiceSpeaker.checked`): the
+// score against real transcripts of the production model's audio, and how an
+// announcement plays when a part passes, fails once, fails twice, or cannot
+// be checked. Nothing plays or reaches a server: the server, the listener,
+// the Mac voice and the player are fakes.
+
+// MARK: - Real transcripts
+
+/// A part the production model made (scratchpad replays of the flagged
+/// clips, 2026-12-09), what Parakeet heard in it, and what the Python
+/// prototype the limits were tuned with scored it.
+struct ListenBackCase: Sendable {
+    let text: String
+    let seconds: Double
+    let errorRate: Double
+    let longestMiss: Int
+    let unexplained: Double
+    let heard: [AIVoiceListenBack.HeardWord]
+}
+
+private func w(_ text: String, _ start: Double, _ end: Double) -> AIVoiceListenBack.HeardWord {
+    AIVoiceListenBack.HeardWord(text, start: start, end: end)
+}
+
+private typealias Case = ListenBackCase
+
+private enum Heard {
+    /// 832-r1-p1: 14.72 s; prototype: error rate 0.121, longest miss 3, unexplained 0.0 s.
+    static let goodPart = Case(
+        text: "Antigravity: Sent your heads-up reply to Greg (greg@constellationgrc.com, CC'ing louis@abrial.ai, with Nathan removed) and reset the background email watcher back to its 3-hour quiet cadence.",
+        seconds: 14.72, errorRate: 0.121, longestMiss: 3, unexplained: 0.0,
+        heard: [w("Anti-Gravity", 0.56, 1.68), w("Sent", 1.84, 2.16), w("your", 2.16, 2.32), w("heads", 2.32, 2.64), w("up", 2.72, 2.80), w("reply", 2.88, 3.12), w("to", 3.12, 3.36), w("Greg", 3.36, 3.60), w("Greg", 3.84, 4.08), w("ConstellationGRT.com,", 4.32, 6.40), w("ccing,", 6.40, 7.04), w("Louisabriel.ai", 7.12, 8.56), w("with", 8.88, 9.04), w("Nathan", 9.04, 9.52), w("removed,", 9.52, 10.16), w("and", 10.16, 10.40), w("reset", 10.40, 10.96), w("the", 10.96, 11.04), w("background", 11.04, 11.60), w("email", 11.60, 11.84), w("watcher", 12.00, 12.48), w("back", 12.48, 12.64), w("to", 12.64, 12.80), w("its", 12.80, 12.96), w("three", 12.96, 13.20), w("hour", 13.28, 13.60), w("quiet", 13.60, 14.00), w("cadence.", 14.00, 14.72)])
+
+    /// 866-r1-p5: 33.28 s; prototype: error rate 0.372, longest miss 13, unexplained 20.98 s.
+    static let ranOnPart = Case(
+        text: "Save with Cmd + S (or File > Export as PDF... to flatten it into a final file). Once saved, just let me know the filename (or that it is in ~/Downloads) and I will verify it and send the full packet to Greg.",
+        seconds: 33.28, errorRate: 0.372, longestMiss: 13, unexplained: 20.98,
+        heard: [w("Save", 0.16, 0.64), w("with", 0.64, 0.88), w("command", 0.88, 1.36), w("plus", 1.52, 1.68), w("s", 2.00, 2.24), w("or", 2.40, 2.64), w("file", 2.64, 3.04), w("greater", 3.04, 3.44), w("than", 3.44, 3.68), w("export", 3.68, 4.16), w("as", 4.32, 4.56), w("PDF", 4.56, 5.12), w("to", 5.12, 5.28), w("flatten", 5.28, 5.68), w("it", 5.68, 5.84), w("into", 5.84, 6.08), w("a", 6.08, 6.24), w("final", 6.24, 6.56), w("file.", 6.56, 7.12), w("Once", 7.12, 7.60), w("saved,", 7.60, 8.16), w("just", 8.16, 8.40), w("let", 8.40, 8.56), w("me", 8.56, 8.72), w("know", 8.72, 8.88), w("the", 8.88, 9.12), w("file", 9.12, 9.44), w("name,", 9.44, 9.92), w("or", 9.92, 10.08), w("that", 10.08, 10.32), w("it", 10.32, 10.40), w("is", 10.40, 10.56), w("in", 10.56, 10.80), w("pure", 10.80, 11.20), w("bl", 11.20, 11.36), w("uh", 11.68, 11.76), w("wek.", 12.16, 12.96), w("Oh", 29.28, 29.36), w("you", 29.76, 29.84), w("wrap", 30.08, 30.40), w("up.", 31.60, 33.20)])
+
+    /// rm-whole-sentence-r3-p5: 22.48 s; prototype: error rate 0.211, longest miss 8, unexplained 1.94 s.
+    static let droppedEnding = Case(
+        text: "Next step on your Mac: Open Vitruvian Atrium -> Settings -> Extensions and update Vitruvian Remote from 0.1.75 to 0.1.77; starting the updated extension will automatically install Send File via Vitruvian Remote.workflow into Services for Finder right-click sharing.",
+        seconds: 22.48, errorRate: 0.211, longestMiss: 8, unexplained: 1.94,
+        heard: [w("Next", 0.32, 0.80), w("step", 0.80, 1.12), w("on", 1.12, 1.36), w("your", 1.36, 1.60), w("Mac,", 1.60, 2.16), w("open", 2.16, 2.48), w("Vitruvian", 2.48, 3.44), w("Atrium", 3.44, 4.16), w("Settings", 4.16, 4.72), w("Extensions", 4.72, 5.60), w("and", 5.76, 5.92), w("update", 5.92, 6.32), w("Vitruvian", 6.32, 7.36), w("Remote", 7.36, 8.00), w("from", 8.00, 8.32), w("0.1.75", 8.32, 10.32), w("to", 10.64, 10.96), w("0.1.77.", 10.96, 13.52), w("Starting", 13.52, 14.00), w("the", 14.00, 14.16), w("updated", 14.16, 14.80), w("extension", 14.80, 15.36), w("will", 15.36, 15.60), w("automatically", 15.60, 16.16), w("install", 16.16, 16.64), w("send", 16.64, 17.04), w("file", 17.04, 17.36), w("via", 17.36, 17.60), w("Vitruvian", 17.60, 18.48), w("Remote.", 18.48, 19.04)])
+
+    /// tok-8bit-raw-832-r3-p2: 26.16 s; prototype: error rate 0.688, longest miss 18, unexplained 18.2 s.
+    static let droppedAndBabbled = Case(
+        text: "Whenever you and/or Louis have signed Abrial_HRS1_Background_Check_Management_Representation_UNSIGNED.pdf, let me know and I will send the complete evidence packet as attachments on the thread.",
+        seconds: 26.16, errorRate: 0.688, longestMiss: 18, unexplained: 18.2,
+        heard: [w("Whenever", 0.40, 0.88), w("you", 0.88, 1.12), w("and", 1.12, 1.28), w("or", 1.36, 1.60), w("Louis", 1.60, 2.08), w("have", 2.08, 2.24), w("signed", 2.24, 2.48), w("Abreel", 2.56, 3.20), w("H", 3.36, 3.52), w("R", 3.68, 3.84), w("S", 3.84, 4.00), w("one", 4.16, 4.24), w("background", 4.48, 4.88), w("check", 4.96, 5.28), w("management", 5.28, 5.76), w("representation.", 5.84, 6.64)])
+
+    /// 940-r1-p4: 48.16 s; prototype: error rate 0.541, longest miss 10, unexplained 10.76 s.
+    static let garbledTable = Case(
+        text: "5,301 build inputs | -53.9% wire transfer (-63.9% on JSON packs), -205 build inputs (dist/ on disk grows to 173.5 MB) | | Desktop Swift test helpers | #6294 (CI green, needs approval) | 6 duplicate copies (541 lines) across Code, Courier, Speaker | 1 shared MacTestSupport (192 shared + 193 wrapper lines; +162 new test lines) | -45% duplicated code (348 to 192...",
+        seconds: 48.16, errorRate: 0.541, longestMiss: 10, unexplained: 10.76,
+        heard: [w("5331", 0.32, 2.32), w("build", 2.32, 2.72), w("inputs.", 2.72, 3.28), w("The", 3.28, 3.44), w("vagolid", 3.44, 4.00), w("vagolid", 4.08, 4.56), w("vagulid", 4.64, 5.12), w("Viddy", 5.28, 5.60), w("53.9%", 5.84, 7.28), w("wire", 7.52, 8.00), w("transfer.", 8.00, 8.88), w("Minus", 8.88, 9.28), w("63.9%", 9.28, 10.64), w("on", 10.96, 11.20), w("JSON", 11.20, 11.76), w("packs.", 11.92, 12.72), w("Minus", 12.72, 13.20), w("205", 13.20, 13.92), w("build", 14.16, 14.56), w("inputs.", 14.56, 15.44), w("Dist", 15.44, 15.76), w("on", 16.08, 16.32), w("disc", 16.32, 16.48), w("grows", 16.88, 17.36), w("to", 17.36, 17.60), w("173.5", 17.60, 18.96), w("megabytes.", 19.12, 19.84), w("The", 19.84, 20.00), w("agolid", 20.00, 20.48), w("vagolet", 20.56, 20.96), w("vagolid", 21.04, 21.36), w("vagolet", 21.44, 21.76), w("vagolid", 21.84, 22.16), w("vagolid", 22.24, 22.56), w("vagolad", 22.64, 22.96), w("vag.", 23.04, 24.08), w("Let", 24.08, 24.24), w("it", 24.32, 24.40), w("vagolid", 24.56, 25.04), w("vagolit", 25.12, 25.52), w("vagol", 25.60, 25.92), w("vagad", 26.08, 26.40), w("vag.", 26.48, 27.04), w("Sick", 28.48, 28.72), w("duplicate", 28.88, 29.44), w("copies,", 29.44, 30.24), w("five", 30.24, 30.56), w("hundred", 30.56, 30.72), w("and", 30.80, 30.96), w("forty-one", 30.96, 31.36), w("lines,", 31.52, 32.16), w("across", 32.16, 32.48), w("code", 32.64, 32.88), w("courier", 32.96, 33.52), w("speaker,", 33.60, 33.92), w("one", 33.92, 34.00), w("shared", 34.16, 34.32), w("MAC", 34.40, 34.64), w("test", 34.72, 34.80), w("support,", 34.96, 35.20), w("minus", 35.20, 35.36), w("Monmar", 35.52, 35.92), w("92,", 36.08, 36.48), w("shared", 36.48, 36.72), w("plus", 36.80, 36.88), w("one", 37.04, 37.12), w("hundred", 37.20, 37.36), w("and", 37.36, 37.44), w("ninety-three", 37.44, 37.84), w("wrapper", 37.92, 38.40), w("lines,", 38.40, 39.20), w("mine", 39.20, 39.36), w("hundred", 39.52, 39.68), w("sixteen", 39.84, 40.16), w("do", 40.48, 40.64), w("new", 40.88, 41.20), w("test", 41.20, 41.44), w("lines,", 41.68, 42.48), w("minus", 42.48, 42.88), w("forty-five", 42.88, 43.44), w("percent", 43.44, 43.68), w("duplicated", 43.84, 44.56), w("code,", 44.56, 45.12), w("three", 45.12, 45.44), w("hundred", 45.44, 45.60), w("and", 45.68, 45.76), w("forty-eight", 45.76, 46.40), w("to", 46.56, 46.80), w("one", 46.80, 46.88), w("hundred", 46.96, 47.12), w("and", 47.20, 47.28), w("ninety-two.", 47.28, 48.16)])
+
+}
+
+@Suite struct AIVoiceListenBackScoreTests {
+    @Test func numbersAreOneSpellingWhetherWrittenOrSaid() {
+        func same(_ a: String, _ b: String) -> Bool {
+            AIVoiceListenBack.normalize(text: a).map(\.word) == AIVoiceListenBack.normalize(text: b).map(\.word)
+        }
+        #expect(same("PR 6277", "PR sixty-two seventy-seven"))
+        #expect(same("PR 6153", "PR six one five three"))
+        #expect(same("Release 0.1.76", "release zero point one point seventy six"))
+        #expect(same("Release 0.1.76", "release 0.176"), "Parakeet writes a version with its dots moved")
+        #expect(same("19/19 checks", "nineteen of nineteen checks"))
+        #expect(same("1,313 entries", "one thousand three hundred thirteen entries"))
+        #expect(same("in 2026", "in twenty twenty six"))
+        #expect(same("541 lines, 173.5 MB", "five hundred and forty-one lines, one hundred and seventy three point five megabytes"))
+        #expect(same("rock and roll", "rock and roll"), "an and outside a number stays a word")
+        #expect(same("took 94s, 105.3 MB", "took 94 seconds, 105.3 megabytes"))
+        #expect(same("Louis's Worktrees, end-to-end", "louis worktree end to end"))
+        #expect(same("SHA-256", "sha 256"))
+        #expect(!same("PR 6277", "PR 6278"), "a different number is a different word")
+        #expect(AIVoiceListenBack.normalize(text: "the one before").map(\.word) == ["the", "1", "before"],
+                "the same on both sides, which is all the comparison needs")
+    }
+
+    @Test func fillersAndRunTogetherWordsCostNothing() {
+        let score = AIVoiceListenBack.score(
+            text: "PR #6153 cleaned the worktrees up",
+            heard: [w("PR", 0, 0.3), w("number", 0.3, 0.6), w("6153", 0.6, 1.5), w("cleaned", 1.5, 2),
+                    w("the", 2, 2.1), w("work", 2.1, 2.4), w("trees", 2.4, 2.8), w("up", 2.8, 3)],
+            seconds: 3.2)
+        #expect(score.errorRate == 0)
+        #expect(score.passed)
+    }
+
+    @Test func theAnswerIsReadIntoWordsWithTimes() throws {
+        let line = #"{"text": " Anti Gravity sent", "sentences": [{"text": " Anti Gravity sent", "start": 0.24, "end": 1.6, "duration": 1.36, "tokens": [{"id": 1, "text": " An", "start": 0.24, "duration": 0.24, "end": 0.48}, {"id": 2, "text": "ti", "start": 0.48, "duration": 0.16, "end": 0.64}, {"id": 3, "text": " Grav", "start": 0.8, "duration": 0.2, "end": 1.0}, {"id": 4, "text": "ity", "start": 1.0, "duration": 0.1, "end": 1.1}, {"id": 5, "text": " sent", "start": 1.2, "duration": 0.4, "end": 1.6}]}]}"#
+        let words = try #require(AIVoiceListenBack.heardWords(fromTranscription: Data("\n\(line)\n".utf8)))
+        #expect(words == [w("Anti", 0.24, 0.64), w("Gravity", 0.8, 1.1), w("sent", 1.2, 1.6)])
+        #expect(AIVoiceListenBack.heardWords(fromTranscription: Data("not json".utf8)) == nil)
+        #expect(AIVoiceListenBack.heardWords(fromTranscription: Data(#"{"text": "hi"}"#.utf8)) == nil)
+    }
+
+    @Test func theRequestIsAWAVInAMultipartForm() throws {
+        let pcm = Data(repeating: 1, count: 480)
+        let request = AIVoiceListenBack.transcriptionRequest(base: URL(string: "http://localhost/")!, pcm: pcm,
+                                                              timeout: 15, boundary: "B")
+        #expect(request.url?.absoluteString == "http://localhost/v1/audio/transcriptions")
+        #expect(request.httpMethod == "POST")
+        #expect(request.value(forHTTPHeaderField: "Content-Type") == "multipart/form-data; boundary=B")
+        let body = String(decoding: try #require(request.httpBody), as: UTF8.self)
+        #expect(body.contains("name=\"model\"\r\n\r\nmlx-community/parakeet-tdt-0.6b-v3\r\n"))
+        #expect(body.contains("name=\"response_format\"\r\n\r\nndjson\r\n"))
+        #expect(body.contains("filename=\"part.wav\""))
+        #expect(request.httpBody!.range(of: SpokenClipStore.wav(pcm)) != nil, "the audio, as a WAV")
+        #expect(body.hasSuffix("\r\n--B--\r\n"))
+    }
+
+    /// The Swift score is the prototype's, on real parts, and each part is
+    /// judged as it should be.
+    @Test(arguments: [
+        ("good part", Heard.goodPart, true),
+        ("ran on", Heard.ranOnPart, false),
+        ("dropped its ending", Heard.droppedEnding, false),
+        ("dropped a phrase and babbled", Heard.droppedAndBabbled, false),
+        ("garbled table", Heard.garbledTable, false),
+    ])
+    fileprivate func realPartsScoreAsThePrototypeDid(name: String, part: ListenBackCase, passes: Bool) {
+        let score = AIVoiceListenBack.score(text: part.text, heard: part.heard, seconds: part.seconds)
+        #expect(abs(score.errorRate - part.errorRate) < 0.001, "\(name): \(score)")
+        #expect(score.longestMiss == part.longestMiss, "\(name): \(score)")
+        #expect(abs(score.unexplainedSeconds - part.unexplained) < 0.011, "\(name): \(score)")
+        #expect(score.passed == passes, "\(name): \(score.failure ?? "passed")")
+    }
+
+    @Test func eachLimitFailsAPartOnItsOwn() {
+        let words = "one two three four five six seven eight nine ten eleven twelve".components(separatedBy: " ")
+        let text = words.joined(separator: " ") + "."
+        func heard(_ list: [String], gapAfter: Int? = nil, gap: Double = 0) -> [AIVoiceListenBack.HeardWord] {
+            var at = 0.2
+            return list.enumerated().map { i, word in
+                defer { at += 0.4 + (i == gapAfter ? gap : 0) }
+                return w(word, at, at + 0.3)
+            }
+        }
+        // Words, not numbers: keep them apart.
+        let letters = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet",
+                       "kilo", "lima"]
+        let textLetters = letters.joined(separator: " ")
+        #expect(AIVoiceListenBack.score(text: textLetters, heard: heard(letters), seconds: 5.5).passed)
+        let pause = AIVoiceListenBack.score(text: textLetters, heard: heard(letters, gapAfter: 5, gap: 6), seconds: 11.5)
+        #expect(pause.unexplainedSeconds > AIVoiceListenBack.maximumUnexplainedSeconds)
+        #expect(pause.failure?.contains("not the words") == true)
+        let tail = AIVoiceListenBack.score(text: textLetters, heard: heard(letters), seconds: 11)
+        #expect(!tail.passed, "babble after the last word: \(tail)")
+        var dropped = letters
+        dropped.removeSubrange(3..<9)
+        let drop = AIVoiceListenBack.score(text: textLetters, heard: heard(dropped), seconds: 3)
+        #expect(drop.longestMiss == 6)
+        #expect(drop.failure?.contains("6 words in a row") == true)
+        let five = letters.enumerated().filter { !(3..<8).contains($0.offset) }.map(\.element)
+        #expect(AIVoiceListenBack.score(text: textLetters, heard: heard(five), seconds: 3).failure?.contains("%") == true,
+                "five missing of twelve is under the run limit but over the error limit")
+        let silence = AIVoiceListenBack.score(text: text, heard: [], seconds: 6)
+        #expect(!silence.passed)
+        #expect(silence.unexplainedSeconds == 6)
+    }
+
+    /// Re-runs the measurement in the pull request: every part of the
+    /// labelled set (exported by the tuning scripts) scored by this code.
+    /// Skipped unless `LISTEN_BACK_DATASET` names the export, as with
+    /// `bazel test --test_env=LISTEN_BACK_DATASET=/path/dataset.json`.
+    @Test func theLabelledSetScoresAsMeasured() throws {
+        guard let path = ProcessInfo.processInfo.environment["LISTEN_BACK_DATASET"] else { return }
+        let rows = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path))) as? [[String: Any]])
+        var counts: [String: (total: Int, failed: Int)] = [:]
+        var disagreements: [String] = []
+        for row in rows {
+            let words = try #require(AIVoiceListenBack.heardWords(fromTranscription: Data((row["transcription"] as! String).utf8)))
+            let score = AIVoiceListenBack.score(text: row["text"] as! String, heard: words, seconds: row["seconds"] as! Double)
+            if abs(score.errorRate - (row["error_rate"] as! Double)) > 0.001 || score.longestMiss != row["longest_miss"] as! Int
+                || abs(score.unexplainedSeconds - (row["unexplained"] as! Double)) > 0.011 {
+                disagreements.append("\(row["id"]!): swift \(score.errorRate) \(score.longestMiss) \(score.unexplainedSeconds)"
+                                     + " python \(row["error_rate"]!) \(row["longest_miss"]!) \(row["unexplained"]!)")
+            }
+            let label = row["label"] as! String
+            counts[label, default: (0, 0)].total += 1
+            if !score.passed { counts[label, default: (0, 0)].failed += 1 }
+        }
+        print("listen-back labelled set:", counts.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value.failed)/\($0.value.total) failed" })
+        #expect(disagreements.isEmpty, "\(disagreements.count) parts score differently: \(disagreements.prefix(5))")
+    }
+}
+
+// MARK: - Against a real server
+
+@Suite struct AIVoiceListenBackServerTests {
+    /// The request as sent to a real server: a private copy of the AI voice
+    /// server (the launcher's own script) with the check loaded, on its own
+    /// socket. Skipped unless `LISTEN_BACK_SOCKET_FOLDER` names its socket
+    /// folder, `LISTEN_BACK_WAV` a 16-bit mono 24 kHz WAV of a part and
+    /// `LISTEN_BACK_TEXT` the part's words; run it with
+    /// `--strategy=TestRunner=local` so the test may reach the socket.
+    @Test func aRealServerHearsAPart() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["LISTEN_BACK_SOCKET_FOLDER"], let wav = env["LISTEN_BACK_WAV"],
+              let text = env["LISTEN_BACK_TEXT"] else { return }
+        let listener = ServerListening(http: UnixSocketHTTP(folder: URL(fileURLWithPath: folder, isDirectory: true)))
+        #expect(await listener.isReady(base: AIVoiceServerRecord.baseURL))
+        let pcm = Data(try Data(contentsOf: URL(fileURLWithPath: wav)).dropFirst(44))
+        let began = Date()
+        let words = try await listener.transcribe(pcm, base: AIVoiceServerRecord.baseURL)
+        let took = Date().timeIntervalSince(began)
+        let score = AIVoiceListenBack.score(text: text, heard: words, seconds: AIVoiceAudio.seconds(ofPCMBytes: pcm.count))
+        print(String(format: "listen-back against the real server: %d words heard in %.2f s; %@", words.count, took,
+                     score.failure ?? "passed"))
+        #expect(!words.isEmpty)
+        #expect(score.passed, "\(score)")
+    }
+}
+
+extension AIVoiceListenBackServerTests {
+    /// Measures the checked stream end to end against a real server (as
+    /// above, with the voice model loaded too): each announcement in the
+    /// JSON array of strings at `LISTEN_BACK_TEXTS`, spoken in the saved
+    /// voice at `LISTEN_BACK_VOICE` (its folder), with nothing played. It
+    /// prints when the first audio was ready, what became of each part, and
+    /// how late any piece came against a clock that plays the audio as soon
+    /// as it may (a gap a listener would hear).
+    @Test func aRealServerSpeaksCheckedParts() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let folder = env["LISTEN_BACK_SOCKET_FOLDER"], let textsPath = env["LISTEN_BACK_TEXTS"],
+              let voicePath = env["LISTEN_BACK_VOICE"] else { return }
+        let http = UnixSocketHTTP(folder: URL(fileURLWithPath: folder, isDirectory: true))
+        let base = AIVoiceServerRecord.baseURL
+        let voice = URL(fileURLWithPath: voicePath, isDirectory: true)
+        let transcript = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: voice.appendingPathComponent("voice.json"))) as? [String: Any])["transcript"] as! String
+        let texts = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: textsPath))) as? [String])
+        let setup = AIVoiceListenBackSetup(listener: ServerListening(http: http), base: base, renderer: SystemMacVoiceRenderer(),
+                                           macVoice: "", wordsPerSecond: 2.58 * AIVoiceSpeed.safety)
+        for (n, text) in texts.enumerated() {
+            let pieces = AIVoiceTextParts.checkedParts(of: text)
+            let parts = try pieces.map { piece in
+                let allowance = AIVoiceSpeed.allowance(for: piece, measuredWordsPerSecond: 2.58)
+                let body = AIVoiceRequest.clone(piece, referenceAudio: voice.appendingPathComponent("reference.wav"),
+                                                referenceText: transcript, maxTokens: allowance.tokens)
+                return AIVoiceSpeechPart(request: try AIVoiceRequest.urlRequest(base: base, body: body, timeout: 300),
+                                         allowance: allowance.seconds)
+            }
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("lb-real-\(UUID().uuidString.prefix(6))")
+            let recorder = SpokenClipStore(root: root, log: { _ in }).begin(text: text, voiceID: "real", source: nil)
+            let began = Date()
+            var first: Double?
+            var playedUntil = 0.0  // when what was handed on so far ends, playing as soon as it may
+            var worstGap = 0.0
+            for try await piece in AIVoiceSpeaker.checked(parts, texts: pieces, setup: setup, streamer: http,
+                                                          progress: AudioProgress(), clock: .system, log: { print("    \($0)") },
+                                                          recorder: recorder) {
+                let now = Date().timeIntervalSince(began)
+                if first == nil { first = now; playedUntil = now }
+                if now > playedUntil { worstGap = max(worstGap, now - playedUntil); playedUntil = now }
+                playedUntil += AIVoiceAudio.seconds(ofPCMBytes: piece.count)
+            }
+            recorder.finish(.finished)
+            let clip = try #require(SpokenClipStore(root: root, log: { _ in }).list().first)
+            let outcomes = (clip.listenBack ?? []).map { "\($0.part):\($0.outcome.rawValue)" }.joined(separator: " ")
+            print(String(format: "announcement %d: %d parts (first %d chars); first audio after %.2f s; worst gap %.2f s; %@",
+                         n + 1, pieces.count, pieces[0].count, first ?? -1, worstGap, outcomes))
+        }
+    }
+}
+
+// MARK: - Playing checked parts
+
+/// What happened, in order.
+private final class Log: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _all: [String] = []
+    var all: [String] { lock.withLock { _all } }
+    func add(_ event: String) { lock.withLock { _all.append(event) } }
+}
+
+/// A fake server: answers request `n` with `seconds(n)` seconds of audio
+/// (4 unless told otherwise, so each part's deadline leaves seconds to spare
+/// on a busy machine), every byte `n`, so what played can be traced to the
+/// request it came from.
+private final class MarkedServer: AIVoiceStreaming, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _inputs: [String] = []
+    let log: Log
+    let seconds: @Sendable (Int) -> Double
+    /// How long each 0.2 s piece of request `n` takes to come (0: at once).
+    let pieceDelay: @Sendable (Int) -> TimeInterval
+    init(log: Log, seconds: @escaping @Sendable (Int) -> Double = { _ in 4 },
+         pieceDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0 }) {
+        self.log = log
+        self.seconds = seconds
+        self.pieceDelay = pieceDelay
+    }
+    private var _closedEarly: Set<Int> = []
+    var inputs: [String] { lock.withLock { _inputs } }
+    func input(_ number: Int) -> String { lock.withLock { _inputs[number - 1] } }
+    /// Requests whose audio was hung up on before it all came.
+    var closedEarly: Set<Int> { lock.withLock { _closedEarly } }
+    fileprivate func closeEarly(_ number: Int) { lock.withLock { _ = _closedEarly.insert(number) } }
+
+    func stream(_ request: URLRequest) -> AIVoiceAudioStream {
+        let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+        let number: Int = lock.withLock {
+            _inputs.append(body["input"] as? String ?? "")
+            return _inputs.count
+        }
+        log.add("request \(number)")
+        let bytes = Int(seconds(number) * Double(AIVoiceAudio.sampleRate)) * AIVoiceAudio.bytesPerSample
+        let audio = Data(repeating: UInt8(number), count: bytes)
+        let delay = pieceDelay(number)
+        guard delay > 0 else {
+            return AIVoiceAudioStream(AsyncThrowingStream { c in
+                var at = 0
+                while at < audio.count {
+                    c.yield(audio.subdata(in: at..<min(audio.count, at + 9_600)))
+                    at += 9_600
+                }
+                c.finish()
+            })
+        }
+        let done = StillOpen()
+        return AIVoiceAudioStream.make { c in
+            let open = StillOpen()
+            c.onTermination = { [self] _ in
+                open.lower()
+                if done.raised { closeEarly(number) }
+            }
+            Thread {
+                var at = 0
+                while at < audio.count, open.raised {
+                    usleep(useconds_t(delay * 1_000_000))
+                    c.yield(audio.subdata(in: at..<min(audio.count, at + 9_600)))
+                    at += 9_600
+                }
+                done.lower()
+                c.finish()
+            }.start()
+        }
+    }
+}
+
+private final class StillOpen: @unchecked Sendable {
+    private let lock = NSLock()
+    private var up = true
+    var raised: Bool { lock.withLock { up } }
+    func lower() { lock.withLock { up = false } }
+}
+
+/// Hears request `n`'s audio (its bytes are `n`) as that request's words,
+/// spaced to fill the audio, or as junk for the requests in `junk`; throws
+/// for the requests in `broken`.
+private final class FakeListener: AIVoiceListening, @unchecked Sendable {
+    let server: MarkedServer
+    let ready: Bool
+    let junk: Set<Int>
+    let broken: Set<Int>
+    let delay: TimeInterval
+    private let lock = NSLock()
+    private var _heard: [Int] = []
+    init(server: MarkedServer, ready: Bool = true, junk: Set<Int> = [], broken: Set<Int> = [], delay: TimeInterval = 0) {
+        self.server = server
+        self.ready = ready
+        self.junk = junk
+        self.broken = broken
+        self.delay = delay
+    }
+    var heard: [Int] { lock.withLock { _heard } }
+
+    func isReady(base: URL) async -> Bool { ready }
+
+    func transcribe(_ pcm: Data, base: URL) async throws -> [AIVoiceListenBack.HeardWord] {
+        let number = Int(pcm.first ?? 0)
+        lock.withLock { _heard.append(number) }
+        if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+        server.log.add("checked \(number)")
+        if broken.contains(number) { throw AIVoiceError.server("the listen-back check answered HTTP 500") }
+        let seconds = AIVoiceAudio.seconds(ofPCMBytes: pcm.count)
+        let words = junk.contains(number)
+            ? ["vagolid", "vagolid", "mick", "mick", "look"]
+            : server.input(number).split(separator: " ").map(String.init)
+        let step = seconds / Double(max(1, words.count))
+        return words.enumerated().map { i, word in
+            AIVoiceListenBack.HeardWord(word, start: Double(i) * step, end: Double(i) * step + step * 0.8)
+        }
+    }
+}
+
+/// Renders the Mac voice as four seconds of 0xEE bytes, or fails.
+private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _said: [(String, String)] = []
+    private var _cancelled = false
+    let fails: Bool
+    let delay: TimeInterval
+    init(fails: Bool = false, delay: TimeInterval = 0) {
+        self.fails = fails
+        self.delay = delay
+    }
+    var said: [(text: String, voice: String)] { lock.withLock { _said.map { (text: $0.0, voice: $0.1) } } }
+    /// Whether a rendering was given up on before it finished.
+    var cancelled: Bool { lock.withLock { _cancelled } }
+    func render(_ text: String, voiceID: String) async throws -> Data {
+        lock.withLock { _said.append((text, voiceID)) }
+        if delay > 0 {
+            do { try await Task.sleep(for: .seconds(delay)) } catch {
+                lock.withLock { _cancelled = true }
+                throw error
+            }
+        }
+        if fails { throw AIVoiceError.noAudio }
+        return macVoiceAudio
+    }
+}
+
+private let oneSecond = AIVoiceAudio.sampleRate * AIVoiceAudio.bytesPerSample
+private let macVoiceAudio = Data(repeating: 0xEE, count: 4 * oneSecond)
+
+/// Takes the audio at once and keeps it, in order.
+private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _audio = Data()
+    private var _worstGap = 0.0
+    private var playedUntil: Date?
+    let log: Log
+    let fails: Bool
+    init(log: Log, fails: Bool = false) {
+        self.log = log
+        self.fails = fails
+    }
+    /// The longest a listener would have heard nothing, the audio played as
+    /// soon as it was handed over (a piece that came late starts then).
+    var worstGap: Double { lock.withLock { _worstGap } }
+    var audio: Data { lock.withLock { _audio } }
+    /// Which request (or 0xEE, the Mac voice) each second of what played came from.
+    var sources: [UInt8] {
+        let audio = self.audio
+        var out: [UInt8] = []
+        for byte in audio where out.last != byte { out.append(byte) }
+        return out
+    }
+    func enqueue(_ pcm: Data) throws {
+        if fails { throw AIVoiceError.noAudio }
+        let now = Date()
+        lock.withLock {
+            let until = playedUntil ?? now
+            if now > until { _worstGap = max(_worstGap, now.timeIntervalSince(until)) }
+            playedUntil = max(until, now).addingTimeInterval(AIVoiceAudio.seconds(ofPCMBytes: pcm.count))
+            _audio.append(pcm)
+        }
+    }
+    func finish() async throws { log.add("heard") }
+    func stop() {}
+}
+
+private struct ServerWithModel: AIVoiceHTTP {
+    func send(_ request: URLRequest) async throws -> (Data, Int) {
+        (try JSONSerialization.data(withJSONObject: ["object": "list", "data": [["id": AIVoiceModel.stock.id]]]), 200)
+    }
+}
+
+private final class NeverLaunches: AIVoiceLaunching, @unchecked Sendable {
+    func launchSupervisor(arguments: [String]) throws {}
+}
+
+/// Five sentences: as checked parts, a short first part and more after it.
+private let fiveSentences = [
+    "Merged pull request 6050 for Vitruvian Remote.",
+    "The package now ships as version 0.1.77, the build whose digest plutil checked this morning.",
+    "All 17 of 17 post-merge checks passed on main, and the release workflow published the signed bundle.",
+    "Worktree hygiene removed three stale branches that had already landed, and kept the two still open.",
+    "Nothing needs your attention right now; the overnight sweep will report anything that turns red.",
+].joined(separator: " ")
+
+@Suite struct AIVoiceCheckedPlaybackTests {
+    fileprivate struct Rig {
+        let root: URL
+        let held: LiveLock
+        let log = Log()
+        let clips: SpokenClipStore
+        let player: KeepingPlayer
+        let server: MarkedServer
+        let listener: FakeListener
+        let renderer: FakeRenderer
+        let speaker: AIVoiceSpeaker
+
+        init(ready: Bool = true, junk: Set<Int> = [], broken: Set<Int> = [], renderFails: Bool = false,
+             renderDelay: TimeInterval = 0, playerFails: Bool = false,
+             seconds: @escaping @Sendable (Int) -> Double = { _ in 4 },
+             pieceDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0 },
+             listenDelay: TimeInterval = 0, firstPartWait: TimeInterval = AIVoiceListenBack.firstPartWait) throws {
+            root = FileManager.default.temporaryDirectory.appendingPathComponent("listen-\(UUID().uuidString.prefix(8))", isDirectory: true)
+            let layout = AIVoiceLayout(root: root.appendingPathComponent("rt"))
+            try FileManager.default.createDirectory(at: layout.root, withIntermediateDirectories: true)
+            held = try LiveLock.hold(at: layout.supervisorLock)
+            try AIVoiceRuntime.encoder.encode(AIVoiceServerRecord(supervisorPID: getpid(), pythonPID: getpid(), started: Date()))
+                .write(to: layout.serverFile)
+            let runtime = AIVoiceRuntime(layout: layout, supported: true, http: ServerWithModel(),
+                                         launcher: NeverLaunches(), home: root, environment: [:])
+            clips = SpokenClipStore(root: root.appendingPathComponent("spoken-clips"), log: { _ in })
+            let player = KeepingPlayer(log: log, fails: playerFails)
+            self.player = player
+            server = MarkedServer(log: log, seconds: seconds, pieceDelay: pieceDelay)
+            listener = FakeListener(server: server, ready: ready, junk: junk, broken: broken, delay: listenDelay)
+            renderer = FakeRenderer(fails: renderFails, delay: renderDelay)
+            speaker = AIVoiceSpeaker(
+                runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
+                streamer: server, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in }, clips: clips,
+                listener: listener, renderer: renderer, firstPartWait: firstPartWait)
+        }
+
+        func speak(_ text: String = fiveSentences) async throws {
+            try await SpokenClipContext.$keep.withValue(true) {
+                try await AIVoiceFallbackContext.$macVoice.withValue("com.apple.voice.premium.en-US.Ava") {
+                    try await speaker.speak(text, voiceID: "aiden") { _ in }
+                }
+            }
+        }
+
+        var clip: SpokenClipRecord? { clips.list().first }
+    }
+
+    @Test func checkedPartsStartShortAndEveryPartIsCheckedBeforeItPlays() async throws {
+        let rig = try Rig()
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(parts.count >= 3)
+        #expect(parts[0] == "Merged pull request 6050 for Vitruvian Remote.", "the first part is the opening sentence")
+        #expect(rig.server.inputs == parts, "one request per part, none made again")
+        #expect(rig.listener.heard == Array(1...parts.count), "each part checked once")
+        #expect(rig.player.sources == (1...parts.count).map { UInt8($0) }, "every part played, in order")
+        // Each part is checked before the next is asked for, and all before
+        // any of it is heard: the next part is made while the one before plays.
+        #expect(rig.log.all == (1...parts.count).flatMap { ["request \($0)", "checked \($0)"] } + ["heard"], "\(rig.log.all)")
+        let clip = try #require(rig.clip)
+        #expect(clip.outcome == .finished)
+        let checks = try #require(clip.listenBack)
+        #expect(checks.map(\.outcome) == Array(repeating: .passed, count: parts.count))
+        #expect(checks.map(\.part) == Array(1...parts.count))
+        #expect(checks.allSatisfy { $0.attempts.count == 1 && $0.attempts[0].errorRate == 0 && $0.attempts[0].failure == nil })
+        #expect(rig.renderer.said.isEmpty)
+    }
+
+    @Test func aPartThatFailsIsMadeAgainAndTheSecondTakePlays() async throws {
+        let rig = try Rig(junk: [2])
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.server.inputs == [parts[0], parts[1], parts[1]] + parts.dropFirst(2), "part 2 asked for twice")
+        #expect(!rig.player.sources.contains(2), "the failed take never played")
+        #expect(rig.player.sources == [1] + (3...parts.count + 1).map { UInt8($0) })
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .retried)
+        #expect(checks[1].attempts.count == 2)
+        #expect(checks[1].attempts[0].failure != nil)
+        #expect(checks[1].attempts[0].heard == "vagolid vagolid mick mick look")
+        #expect(checks[1].attempts[1].failure == nil)
+        #expect(rig.clip?.outcome == .finished)
+    }
+
+    @Test func aPartThatFailsTwiceIsSaidInTheMacVoice() async throws {
+        let rig = try Rig(junk: [2, 3])
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.server.inputs == [parts[0], parts[1], parts[1]] + parts.dropFirst(2))
+        #expect(rig.renderer.said.map(\.text) == [parts[1]])
+        #expect(rig.renderer.said.map(\.voice) == ["com.apple.voice.premium.en-US.Ava"], "the person's Mac voice")
+        #expect(rig.player.sources == [1, 0xEE] + (4...parts.count + 1).map { UInt8($0) },
+                "the Mac voice in part 2's place; the rest in the AI voice")
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .macVoice)
+        #expect(checks[1].attempts.count == 2)
+        #expect(checks[1].attempts.allSatisfy { $0.failure != nil })
+        #expect(rig.clip?.receivedSeconds == Double(parts.count) * 4, "what played, the Mac voice's included")
+    }
+
+    @Test func whenTheMacVoiceCannotSayItTheCloserTakePlays() async throws {
+        // Take 2 is junk all through; take 3 is junk too, but the
+        // closer of the two plays either way: here they tie, and the first wins.
+        let rig = try Rig(junk: [2, 3], renderFails: true)
+        defer { rig.held.release() }
+        try await rig.speak()
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .closestAttempt)
+        #expect(rig.player.sources.count == AIVoiceTextParts.checkedParts(of: fiveSentences).count, "every part played once")
+        #expect(rig.player.sources[1] == 2 || rig.player.sources[1] == 3)
+    }
+
+    /// A Mac voice slower than the part's deadline is not waited for: the
+    /// closer take plays in time, and no gap is heard.
+    @Test func aSlowMacVoiceLeavesNoGap() async throws {
+        let rig = try Rig(junk: [2, 3], renderDelay: 300)
+        defer { rig.held.release() }
+        try await rig.speak()
+        // Given up on at the deadline, not waited out (no clock is read here:
+        // a busy test machine runs timers late).
+        #expect(rig.renderer.cancelled, "the slow rendering was given up on")
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .closestAttempt)
+        #expect(rig.player.worstGap < 0.5, "a listener heard nothing for \(rig.player.worstGap) s")
+    }
+
+    /// A player that fails hangs up on the part being read: the server
+    /// stops making audio nobody will hear.
+    @Test func aFailingPlayerHangsUpOnTheServer() async throws {
+        let rig = try Rig(playerFails: true, pieceDelay: { $0 == 1 ? 0.05 : 0 }, firstPartWait: 0.3)
+        defer { rig.held.release() }
+        await #expect(throws: (any Error).self) { try await rig.speak() }
+        await until { rig.server.closedEarly.contains(1) }
+        #expect(rig.server.closedEarly.contains(1), "request 1 was still being made")
+        #expect(rig.server.inputs.count == 1, "no part after it was asked for")
+    }
+
+    @Test func whenTheCheckCannotRunThePartPlaysUnchecked() async throws {
+        let rig = try Rig(broken: [2])
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.server.inputs == parts, "nothing made again for a check that could not run")
+        #expect(rig.player.sources == (1...parts.count).map { UInt8($0) })
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .unchecked)
+        #expect(checks[1].attempts.first?.error?.contains("HTTP 500") == true)
+        #expect(checks[1].attempts.first?.errorRate == nil)
+    }
+
+    /// A first part not made within the first part's wait (here 3 s of
+    /// audio over 0.6 s, past a 0.3 s wait) is not waited for: it plays as
+    /// it arrives, unchecked, as it would have without the check, and the
+    /// parts after it, made while it plays, are still checked.
+    @Test func aFirstPartNotMadeInTimePlaysAsItArrives() async throws {
+        let rig = try Rig(seconds: { $0 == 1 ? 3 : 4 }, pieceDelay: { $0 == 1 ? 0.04 : 0 }, firstPartWait: 0.3)
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.server.inputs == parts, "nothing made again")
+        #expect(!rig.listener.heard.contains(1), "the first part was not checked")
+        #expect(rig.listener.heard == Array(2...parts.count), "the rest were")
+        #expect(rig.player.sources == (1...parts.count).map { UInt8($0) })
+        #expect(rig.player.audio.count == (3 + 4 * (parts.count - 1)) * oneSecond, "all of the first part played")
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[0].outcome == .notInTime)
+        #expect(checks[0].attempts.first?.error == "not made in time to check")
+        #expect(checks.dropFirst().allSatisfy { $0.outcome == .passed })
+    }
+
+    /// A check slower than the part's deadline is not waited for either:
+    /// the part plays as made, unchecked.
+    @Test func aCheckThatIsNotInTimeLetsThePartPlay() async throws {
+        let rig = try Rig(listenDelay: 6, firstPartWait: 1.5)
+        defer { rig.held.release() }
+        try await rig.speak("Done. All green.")
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks.first?.outcome == .notInTime)
+        #expect(checks.first?.attempts.first?.error == "not checked in time")
+        #expect(rig.player.sources.first == 1, "the first part played as made")
+    }
+
+    /// Without the check loaded, an announcement plays exactly as before:
+    /// the usual parts, streamed, no check, no clip record of one.
+    @Test func withoutTheCheckNothingChanges() async throws {
+        let rig = try Rig(ready: false)
+        defer { rig.held.release() }
+        try await rig.speak()
+        #expect(rig.server.inputs == AIVoiceTextParts.parts(of: fiveSentences))
+        #expect(rig.listener.heard.isEmpty)
+        #expect(rig.clip?.listenBack == nil)
+        #expect(rig.clip?.outcome == .finished)
+    }
+
+    /// A take that ran on past its allowance and failed is not what played:
+    /// the clip is not marked as having run on.
+    @Test func aRunOnTakeThatWasReplacedDoesNotMarkTheClip() async throws {
+        let rig = try Rig(junk: [2], seconds: { $0 == 2 ? 400 : 4 })
+        defer { rig.held.release() }
+        try await rig.speak()
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].attempts[0].ranOn)
+        #expect(checks[1].outcome == .retried)
+        #expect(rig.clip?.outcome == .finished)
+    }
+
+    /// The same, when the take that ran on is the one that played (here the
+    /// check cannot run on it): the clip says so.
+    @Test func aRunOnTakeThatPlayedMarksTheClip() async throws {
+        let rig = try Rig(broken: [2], seconds: { $0 == 2 ? 400 : 4 })
+        defer { rig.held.release() }
+        try await rig.speak()
+        #expect(rig.clip?.outcome == .ranOn)
+    }
+
+    @Test func theRecordSavesUnderSnakeCaseKeys() throws {
+        let part = SpokenClipRecord.ListenBackPart(
+            part: 2, text: "Hi.", attempts: [.init(seconds: 1, ranOn: false, errorRate: 0.5, longestMiss: 6,
+                                                    unexplainedSeconds: 0, heard: "x", failure: "f", checkSeconds: 0.2, error: nil)],
+            outcome: .macVoice)
+        let json = String(decoding: try JSONEncoder().encode(part), as: UTF8.self)
+        for key in ["\"outcome\":\"mac_voice\"", "\"error_rate\":0.5", "\"longest_miss\":6", "\"unexplained_seconds\":0",
+                    "\"check_seconds\":0.2", "\"ran_on\":false"] {
+            #expect(json.contains(key), "\(key) in \(json)")
+        }
+        #expect(try JSONDecoder().decode(SpokenClipRecord.ListenBackPart.self, from: Data(json.utf8)) == part)
+    }
+}
+
+// MARK: - Shorter parts first
+
+@Suite struct AIVoiceCheckedTextPartsTests {
+    @Test func theFirstPartIsShortTheSecondMediumAndNothingIsLost() {
+        let parts = AIVoiceTextParts.checkedParts(of: longAnnouncement)
+        #expect(parts.joined(separator: " ") == longAnnouncement)
+        // Its first sentence is just over the first part's size: it is the
+        // first part alone, whole.
+        #expect(parts[0] == "Merged pull request 6050 for Vitruvian Remote, which adds the Hub WebView module, a cast notification and a LAN fallback.")
+        let short = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(short[0].count <= AIVoiceTextParts.firstCheckedCharacters)
+        #expect(short[1].count <= AIVoiceTextParts.secondCheckedCharacters)
+        #expect(parts[1].count <= AIVoiceTextParts.secondCheckedCharacters)
+        #expect(parts.dropFirst(2).allSatisfy { $0.count <= AIVoiceTextParts.maximumCharacters })
+        #expect(parts.count > AIVoiceTextParts.parts(of: longAnnouncement).count)
+    }
+
+    @Test func aLongFirstSentenceStaysWholeAndOneSentenceIsSentAsBefore() {
+        let long = String(repeating: "word ", count: 40).trimmingCharacters(in: .whitespaces) + "."
+        #expect(long.count > AIVoiceTextParts.firstCheckedCharacters)
+        let parts = AIVoiceTextParts.checkedParts(of: long + " Then a short one. And another.")
+        #expect(parts.first == long, "never started mid-sentence")
+        #expect(AIVoiceTextParts.checkedParts(of: "Done.") == ["Done."])
+        #expect(AIVoiceTextParts.checkedParts(of: "  Hello there.\n") == ["  Hello there.\n"])
+    }
+}
+
+// MARK: - The Mac voice, rendered
+
+/// A stand-in synthesizer: hands over `buffers` (then the empty last one)
+/// on a thread of its own, as the system's comes on the main run loop, and
+/// records whether it was asked to start or stop.
+private final class StandInSynthesizer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _started = false
+    private var _stopped = false
+    let buffers: [AVAudioPCMBuffer]
+    let holdBeforeEnd: Bool
+    init(buffers: [AVAudioPCMBuffer], holdBeforeEnd: Bool = false) {
+        self.buffers = buffers
+        self.holdBeforeEnd = holdBeforeEnd
+    }
+    var started: Bool { lock.withLock { _started } }
+    var stopped: Bool { lock.withLock { _stopped } }
+
+    func job() -> RenderJob {
+        RenderJob(synthesize: { [self] _, _, onBuffer in
+            lock.withLock { _started = true }
+            Thread {
+                for buffer in self.buffers { onBuffer(buffer) }
+                if self.holdBeforeEnd { while !self.stopped { usleep(1_000) } }
+                // More after a stop is dropped; the end comes regardless.
+                for buffer in self.buffers { onBuffer(buffer) }
+                onBuffer(AVAudioPCMBuffer(pcmFormat: self.buffers[0].format, frameCapacity: 1)!)
+            }.start()
+        }, stop: { [self] in lock.withLock { _stopped = true } })
+    }
+}
+
+private func floatBuffer(_ values: [Float], rate: Double = 22_050) -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(values.count))!
+    buffer.frameLength = AVAudioFrameCount(values.count)
+    for (i, v) in values.enumerated() { buffer.floatChannelData![0][i] = v }
+    return buffer
+}
+
+private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCMBuffer {
+    let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: false)!
+    let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(values.count))!
+    buffer.frameLength = AVAudioFrameCount(values.count)
+    for (i, v) in values.enumerated() { buffer.int16ChannelData![0][i] = v }
+    return buffer
+}
+
+@Suite struct RenderJobTests {
+    @Test func theBuffersAreCollectedUntilTheEmptyLastOne() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1, 0.2]), floatBuffer([0.3])])
+        let (samples, rate) = try await synth.job().run(text: "Hi.", voiceID: nil)
+        // The stand-in hands its buffers over twice; the second time is the
+        // same sound again, all of it before the empty last buffer.
+        #expect(samples == [0.1, 0.2, 0.3, 0.1, 0.2, 0.3])
+        #expect(rate == 22_050)
+    }
+
+    @Test func sixteenBitBuffersAreReadToo() async throws {
+        let synth = StandInSynthesizer(buffers: [int16Buffer([16_384, -16_384])])
+        let (samples, rate) = try await synth.job().run(text: "Hi.", voiceID: nil)
+        #expect(samples.prefix(2) == [0.5, -0.5])
+        #expect(rate == 16_000)
+    }
+
+    @Test func aCancelBeforeItStartsSynthesizesNothing() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])])
+        let job = synth.job()
+        let task = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await job.run(text: "Hi.", voiceID: nil)
+        }
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        #expect(!synth.started)
+    }
+
+    @Test func aCancelWhileItSpeaksStopsItAndResumesOnce() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])], holdBeforeEnd: true)
+        let job = synth.job()
+        let task = Task { try await job.run(text: "Hi.", voiceID: nil) }
+        await until { synth.started }
+        task.cancel()
+        await #expect(throws: CancellationError.self) { _ = try await task.value }
+        await until { synth.stopped }
+        #expect(synth.stopped, "the synthesizer was told to stop")
+        // The buffers and the end that come after the stop resume nothing again.
+        try await Task.sleep(for: .milliseconds(50))
+    }
+}
+
+@Suite struct MacVoiceRenderingTests {
+    @Test func samplesAreConvertedToTheVoicesFormat() throws {
+        let rate = 22_050.0
+        let samples = (0..<Int(rate)).map { Float(sin(Double($0) * 2 * .pi * 440 / rate)) * 0.5 }
+        let pcm = try SystemMacVoiceRenderer.pcm16(samples, rate: rate)
+        let frames = pcm.count / AIVoiceAudio.bytesPerSample
+        #expect(abs(frames - AIVoiceAudio.sampleRate) < 600, "one second at 24 kHz: \(frames)")
+        let peak = pcm.withUnsafeBytes { raw in
+            (0..<frames).map { abs(Int(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)))) }.max() ?? 0
+        }
+        #expect(peak > 14_000 && peak < 18_000, "half scale, kept: \(peak)")
+    }
+}

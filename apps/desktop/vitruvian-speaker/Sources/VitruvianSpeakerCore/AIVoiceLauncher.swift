@@ -25,7 +25,8 @@ import Foundation
 // (`launcher.py`). It serves mlx-audio 0.6.8's FastAPI `app` (the module
 // object `mlx_audio.server.app`, which mlx-audio's own CLI hands to
 // uvicorn) on a Unix socket instead of a TCP port, with no CORS layer,
-// loads only the three pinned model revisions, and exits as soon as the
+// loads only the pinned model revisions (the three voice models and the
+// listen-back check, `AIVoiceListenBack`), and exits as soon as the
 // supervisor that started it is gone, so it is never left running.
 
 public enum AIVoiceLauncher {
@@ -33,7 +34,7 @@ public enum AIVoiceLauncher {
     # Vitruvian Speaker's AI voice server. Written by Vitruvian Speaker at
     # each start; edits are overwritten.
     #
-    # usage: python -I launcher.py <socket folder> <supervisor pid> <repo>=<revision>...
+    # usage: python -I launcher.py <socket folder> <supervisor pid> <checker repo> <repo>=<revision>...
     import gc
     import os
     import sys
@@ -50,8 +51,8 @@ public enum AIVoiceLauncher {
 
 
     def main():
-        socket_folder, parent = sys.argv[1], int(sys.argv[2])
-        pins = dict(arg.split("=", 1) for arg in sys.argv[3:])
+        socket_folder, parent, checker = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+        pins = dict(arg.split("=", 1) for arg in sys.argv[4:])
         threading.Thread(target=watch_parent, args=(parent,), daemon=True).start()
         if os.getppid() != parent:
             os._exit(0)
@@ -71,7 +72,21 @@ public enum AIVoiceLauncher {
             revision = pins.get(name)
             if revision is None:
                 raise ValueError(f"{name} is not a model Vitruvian Speaker uses")
-            return load_unpinned(str(get_model_path(name, revision=revision)))
+            path = str(get_model_path(name, revision=revision))
+            if name != checker:
+                return load_unpinned(path)
+            # The listen-back check (Parakeet). mlx-audio tells a model's kind
+            # from its name, which a snapshot folder does not carry, so the
+            # speech-to-text loader is called with it. Its weights are 32-bit;
+            # held in bfloat16 they take half the memory and hear the same.
+            from mlx_audio.stt.utils import load_model as load_stt
+
+            model = load_stt(path, model_type="parakeet")
+            model.set_dtype(mx.bfloat16)
+            mx.eval(model.parameters())
+            gc.collect()
+            mx.clear_cache()
+            return model
 
         server.load_model = load_pinned
         remove_unwrapped = server.model_provider.remove_model
@@ -112,8 +127,12 @@ public enum AIVoiceLauncher {
     main()
     """#
 
-    /// The launcher's arguments after the script's path.
+    /// The launcher's arguments after the script's path: the socket
+    /// folder, the supervisor, which model is the listen-back check, and
+    /// every model it may load at its pinned revision.
     public static func arguments(socketFolder: URL, parent: Int32) -> [String] {
-        [socketFolder.path, String(parent)] + AIVoiceModel.allCases.map { "\($0.id)=\($0.revision)" }
+        [socketFolder.path, String(parent), AIVoiceListenBack.modelID]
+            + AIVoiceModel.allCases.map { "\($0.id)=\($0.revision)" }
+            + ["\(AIVoiceListenBack.modelID)=\(AIVoiceListenBack.revision)"]
     }
 }
