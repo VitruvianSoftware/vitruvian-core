@@ -69,7 +69,7 @@ on:
       - '!packages/mcp-auth/**/OWNERS'
       - '!packages/mcp-auth/**/*.md'
       - '.github/workflows/vitruvian-relay-image.yaml'
-      - '.github/workflows/_rust-server-image.yaml'
+      - '.github/workflows/_rust-image-build.yaml'
   # PR runs BUILD AND VERIFY BUT DO NOT PUSH. This is the only place the image
   # is exercised before it can reach a cluster, and it is deliberately not just
   # a compile: it asserts the two properties that pass a build and fail a first
@@ -112,7 +112,7 @@ on:
       - '!packages/mcp-auth/**/OWNERS'
       - '!packages/mcp-auth/**/*.md'
       - '.github/workflows/vitruvian-relay-image.yaml'
-      - '.github/workflows/_rust-server-image.yaml'
+      - '.github/workflows/_rust-image-build.yaml'
 
 permissions:
   contents: read
@@ -128,7 +128,7 @@ concurrency:
 
 jobs:
   image:
-    uses: ./.github/workflows/_rust-server-image.yaml
+    uses: ./.github/workflows/_rust-image-build.yaml
     with:
       image-name: vitruvian-relay
       context: apps/suites/vitruvian-relay
