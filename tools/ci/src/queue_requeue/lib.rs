@@ -536,8 +536,12 @@ pub fn run() -> i32 {
     }
     // Two judges for one PR can run at once: the workflow's concurrency group
     // is the queue branch, which names main's commit, not the PR. Count again
-    // after commenting; if another judge's comment pushed it past the cap,
-    // that judge re-queues and this one stops.
+    // after commenting, and stop if the comments now pass the cap. That keeps
+    // the cap, but it does not promise that one judge goes ahead: if both
+    // comment before either re-counts, both see the cap passed and both stop,
+    // so the PR stays out of the queue until someone queues it by hand. When
+    // both comments stay within the cap, both re-queue and the drop uses up
+    // two attempts.
     match gh(&[
         "api",
         "--paginate",
@@ -547,7 +551,8 @@ pub fn run() -> i32 {
     ]) {
         Ok(t) if count_marked(&t, pr_head) > max => {
             notice(&format!(
-                "#{pr}: another run re-queued it at the same time; the limit is {max}, so this one stops."
+                "#{pr}: another run commented at the same time and the limit of {max} is passed, so this one stops. \
+                 If the PR is not back in the queue, queue it by hand."
             ));
             return 0;
         }
