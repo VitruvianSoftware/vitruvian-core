@@ -29,6 +29,9 @@ import Foundation
 public final class SignalHandler {
     public let signalNumber: Int32
     private var source: (any DispatchSourceSignal)?
+    /// Counts `start`s, so a registration that lands after a later `start`
+    /// or a `stop` changes nothing.
+    private var generation = 0
 
     public init(signal signalNumber: Int32 = SIGTERM) {
         self.signalNumber = signalNumber
@@ -37,14 +40,33 @@ public final class SignalHandler {
     /// Whether the handler is installed.
     public var isHandling: Bool { source != nil }
 
+    /// Whether the signal reaches the handler now: the source is registered
+    /// with the kernel and the default action is off. Until then the signal
+    /// keeps its default action.
+    public private(set) var isCatching = false
+
     /// Calls `handler` on the main queue each time the signal arrives. The
-    /// default action is turned off first, so it can't end the process before
-    /// the handler runs. A second `start` replaces the handler.
+    /// default action is turned off only once the source is registered (on
+    /// the main queue, soon after this returns): the kernel drops a signal
+    /// that is ignored when it is sent, so turning it off first would lose
+    /// one sent in between. A signal sent before then has its default action
+    /// (for SIGTERM, the process ends), as before `start`. The source records
+    /// signals whether or not they are ignored. A second `start` replaces the
+    /// handler.
     public func start(_ handler: @escaping @MainActor @Sendable () -> Void) {
         stop()
-        signal(signalNumber, SIG_IGN)
+        generation += 1
+        let started = generation
+        let signalNumber = signalNumber
         let source = DispatchSource.makeSignalSource(signal: signalNumber, queue: .main)
         source.setEventHandler { MainActor.assumeIsolated { handler() } }
+        source.setRegistrationHandler { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.generation == started, self.source != nil else { return }
+                signal(signalNumber, SIG_IGN)
+                self.isCatching = true
+            }
+        }
         source.resume()
         self.source = source
     }
@@ -52,8 +74,10 @@ public final class SignalHandler {
     /// Stops handling the signal and gives it back its default action.
     public func stop() {
         guard let source else { return }
+        generation += 1
         source.cancel()
         self.source = nil
+        isCatching = false
         signal(signalNumber, SIG_DFL)
     }
 }
