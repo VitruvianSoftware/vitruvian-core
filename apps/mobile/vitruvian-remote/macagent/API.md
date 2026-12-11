@@ -1,4 +1,4 @@
-# vitruvian-remote-agent · HTTP API (v1.30 contract)
+# vitruvian-remote-agent · HTTP API (v1.31 contract)
 
 Both halves of Vitruvian Remote are built against this document: the Rust agent
 (`macagent/`) serves it, the Android app (`state/AgentClient.kt`) consumes it.
@@ -1424,4 +1424,24 @@ All outbound KDE Connect LAN endpoints require `act`-tier Bearer auth (plus LAN 
 
 - `phone.keyboard.input` (`act` tier on Phone Bridge) accepts `{"text"?:string,"key"?:"enter"|"backspace"|"forward_delete"|"tab"|"space"|"escape"|"up"|"down"|"left"|"right"|"home"|"end","clear"?:bool}` and commits text/key events directly via `RemoteKeyboardService` (`currentInputConnection`) when enabled & selected, falling back cleanly to `BridgeAccessibilityService` (`ACTION_SET_TEXT`) and then `ClipboardManager` paste fallback.
 
+---
 
+# v1.31: the agent's own macOS permissions, for the menu app
+
+`GET /v1/permissions` (this Mac only) — the privacy permissions macOS has given the agent process, so the Vitruvian Remote menu app can show them in its **Permissions…** window. A menu app can't read another process's permissions, so the agent reads its own. Nothing here makes macOS ask.
+
+- **Who may ask:** loopback callers only, with no token. Any other caller gets `403` (checked before the method, so a LAN or tailnet caller learns nothing, paired or not), and so does a request whose `Host` header names anything but this Mac (a web page that rebinds its name to `127.0.0.1` still sends that name). `GET`/`HEAD` only; anything else is `405`.
+- **Response** (`200`, `Cache-Control: no-store`), the JSON the `MacPermissions` package's `HelperPermissionReport` decodes:
+
+  ```json
+  {"services":[
+     {"service":"full_disk_access","status":"denied"},
+     {"service":"screen_recording","status":"granted"},
+     {"service":"accessibility","status":"not_determined"},
+     {"service":"automation","status":"unknown"},
+     {"service":"local_network","status":"unknown"}],
+   "responsible_path":"/Users/me/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app/Contents/MacOS/vitruvian-remote-agent"}
+  ```
+
+- `status` is `granted`, `denied`, `not_determined` or `unknown` ("can't be checked from here"). The checks: `full_disk_access` through `TCCAccessPreflight(kTCCServiceSystemPolicyAllFiles)`; `screen_recording` through `CGPreflightScreenCaptureAccess` and `accessibility` through `AXIsProcessTrusted` (both only say yes or no, so no reads `not_determined`); `automation` of System Events through `AEDeterminePermissionToAutomateTarget` with asking off (`unknown` while System Events isn't running); `local_network` is always `unknown` (no API reads it without making macOS ask). Off macOS every status is `unknown`.
+- `responsible_path` is the executable of the process macOS holds responsible for the agent, the app whose name System Settings shows: the agent's own app under launchd, the menu app (or Atrium) when the agent runs as its child. Left out when it can't be found.

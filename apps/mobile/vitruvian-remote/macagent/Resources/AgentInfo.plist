@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Copyright (c) 2026 VitruvianSoftware
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+-->
+<!--
+  The Info.plist of Vitruvian Remote Agent.app, the bundle the developer
+  install (`bazel run //apps/mobile/vitruvian-remote/macagent:install`) wraps
+  around the agent binary, so macOS shows "Vitruvian Remote Agent" with
+  Remote's icon in Privacy & Security and asks with the reasons below.
+
+  The agent itself sends Apple Events, uses the local network and saves what
+  the phone shares in Downloads. The other strings are for commands a paired
+  phone runs through /v1/exec: macOS asks on the agent's behalf, so they say
+  who wants it, honestly. The menu app's Info.plist carries the same strings
+  for when it runs the agent as its child (RemotePermissionsTests checks).
+-->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Vitruvian Remote Agent</string>
+	<key>CFBundleExecutable</key>
+	<string>vitruvian-remote-agent</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.vitruviansoftware.remote.agent</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Vitruvian Remote Agent</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Vitruvian Remote presses keys through System Events and plays or pauses Music, Spotify, QuickTime and VLC when your paired phone asks it to. Commands your phone runs through it may script other apps too.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use the camera. Vitruvian Remote does not use the camera itself.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use files on your Desktop. Vitruvian Remote does not open your Desktop itself.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use files in Documents. Vitruvian Remote does not open your Documents itself.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Vitruvian Remote saves the files your paired phone sends into Downloads. Commands your phone runs through it may use files there too.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Vitruvian Remote talks to your paired phone over your local network, and to KDE Connect devices when you turn that on. Commands your phone runs through it may use the network too.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use the microphone. Vitruvian Remote does not use the microphone itself.</string>
+</dict>
+</plist>

@@ -44,6 +44,8 @@ pipeline_unit(
 rust_library(
     name = "macagent_scripts_lib",
     srcs = ["scripts/src/lib.rs"],
+    # The bundle's Info.plist, built into the installer.
+    compile_data = ["Resources/AgentInfo.plist"],
     crate_name = "macagent_scripts_lib",
     edition = "2021",
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
@@ -51,14 +53,18 @@ rust_library(
 
 # `bazel run //apps/mobile/vitruvian-remote/macagent:install` -- install the agent
 # the repo just built as a login item for the current user. No sudo; it is a
-# user LaunchAgent because nothing it reads needs root. The script proves the
-# agent answers before it reports success.
+# user LaunchAgent because nothing it reads needs root. It wraps the binary in
+# "Vitruvian Remote Agent.app" under ~/Library/Application Support, links
+# ~/.local/bin/vitruvian-remote-agent to it, and proves the agent answers
+# before it reports success.
 rust_binary(
     name = "install",
     srcs = ["scripts/src/install_main.rs"],
     data = [
         "com.vitruvian.remote-agent.plist",
         ":macagent",
+        # Remote's icon, for the agent's app bundle.
+        "//apps/mobile/vitruvian-remote/macmenu:Resources/AppIcon.icns",
     ],
     edition = "2021",
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
@@ -81,6 +87,7 @@ rust_binary(
 rust_test(
     name = "macagent_scripts_lib_test",
     size = "small",
+    compile_data = ["com.vitruvian.remote-agent.plist"],
     crate = ":macagent_scripts_lib",
     edition = "2021",
 )
@@ -112,6 +119,7 @@ rust_library(
         "rs/src/pair.rs",
         "rs/src/pairpage.rs",
         "rs/src/permission.rs",
+        "rs/src/permissions.rs",
         "rs/src/phone.rs",
         "rs/src/phone_files.rs",
         "rs/src/presenter.rs",
@@ -132,6 +140,7 @@ rust_library(
     deps = [
         "//apps/mobile/vitruvian-remote/macagent/metrics",
         "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "//packages/macos-permissions/rust:macos_permissions",
         "//packages/mcp-server:vitruvian_mcp_server",
         "@crates//:rustls",
     ],
@@ -175,6 +184,7 @@ rust_test(
     deps = [
         "//apps/mobile/vitruvian-remote/macagent/metrics",
         "//packages/kdeconnect-protocol:kdeconnect_protocol",
+        "//packages/macos-permissions/rust:macos_permissions",
         "//packages/mcp-server:vitruvian_mcp_server",
         "@crates//:rustls",
     ],

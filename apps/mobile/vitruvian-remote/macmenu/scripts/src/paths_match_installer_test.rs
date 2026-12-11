@@ -40,6 +40,14 @@ pub fn expected_swift_needles() -> Vec<(&'static str, String)> {
         ("log", format!("\"{}\"", macagent_scripts_lib::LOG_REL_PATH)),
         ("log dir", format!("{}/", macagent_scripts_lib::LOG_REL_DIR)),
         ("port", format!("\"{}\"", macagent_scripts_lib::BASE_URL)),
+        (
+            "agent app",
+            format!("\"{}\"", macagent_scripts_lib::AGENT_APP_REL_PATH),
+        ),
+        (
+            "binary in the agent app",
+            format!("\"{}\"", macagent_scripts_lib::AGENT_APP_BIN_REL),
+        ),
     ]
 }
 
@@ -110,6 +118,14 @@ fn rust_macagent_installer_lib_matches_swift_paths() {
             "/Users/tester/{}/{}.plist",
             macagent_scripts_lib::PLIST_REL_DIR,
             macagent_scripts_lib::LABEL
+        ))
+    );
+    assert_eq!(
+        paths.app_bin,
+        PathBuf::from(format!(
+            "/Users/tester/{}/{}",
+            macagent_scripts_lib::AGENT_APP_REL_PATH,
+            macagent_scripts_lib::AGENT_APP_BIN_REL
         ))
     );
 }

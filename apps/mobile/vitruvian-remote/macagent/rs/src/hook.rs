@@ -299,11 +299,31 @@ pub fn hook_command_line() -> Result<String, String> {
     hook_command_line_for_dir("")
 }
 
+/// Where the developer install links its command: `~/.local/bin`, pointing
+/// into `Vitruvian Remote Agent.app`.
+pub const LOCAL_BIN_LINK: &str = "~/.local/bin/vitruvian-remote-agent";
+
+/// The path the hook command names for the binary at `real` (canonical):
+/// `link` when that link resolves to this very binary, otherwise `real`.
+///
+/// The developer install runs the agent from inside its app bundle and
+/// links `~/.local/bin/vitruvian-remote-agent` to it. Naming the link keeps
+/// the hook's text what a bare-binary install wrote before the bundle, so an
+/// upgraded install still counts as "ours, exactly" (and gets repaired), and
+/// the command stays short and unquoted.
+pub fn hook_exe_path(real: &Path, link: &Path) -> PathBuf {
+    match std::fs::canonicalize(link) {
+        Ok(target) if target == real => link.to_path_buf(),
+        _ => real.to_path_buf(),
+    }
+}
+
 pub fn hook_command_line_for_dir(config_dir: &str) -> Result<String, String> {
     let exe =
         std::env::current_exe().map_err(|e| format!("cannot find this binary's path: {e}"))?;
     let real = std::fs::canonicalize(&exe).unwrap_or(exe);
-    Ok(format_hook_command(&real.to_string_lossy(), config_dir))
+    let shown = hook_exe_path(&real, &expand_home(LOCAL_BIN_LINK));
+    Ok(format_hook_command(&shown.to_string_lossy(), config_dir))
 }
 
 pub fn format_hook_command(exe: &str, config_dir: &str) -> String {
@@ -1128,6 +1148,42 @@ mod tests {
         for (c, want) in cases {
             assert_eq!(is_our_hook(c, TEST_HOOK_COMMAND), want, "{c}");
         }
+    }
+
+    #[test]
+    fn test_hook_runs_the_bundled_agent_through_its_local_bin_link() {
+        let dir = temp_dir();
+        let bundled = dir
+            .join("Vitruvian Remote Agent.app/Contents/MacOS")
+            .join(HOOK_BINARY_NAME);
+        std::fs::create_dir_all(bundled.parent().unwrap()).unwrap();
+        std::fs::write(&bundled, b"agent").unwrap();
+        let bundled = std::fs::canonicalize(&bundled).unwrap();
+        let link = dir.join(".local/bin").join(HOOK_BINARY_NAME);
+        std::fs::create_dir_all(link.parent().unwrap()).unwrap();
+
+        // No link: the binary's own path.
+        assert_eq!(hook_exe_path(&bundled, &link), bundled);
+
+        // The installer's link to this very binary: the hook names the link,
+        // so its text is the one a bare-binary install wrote before.
+        std::os::unix::fs::symlink(&bundled, &link).unwrap();
+        assert_eq!(hook_exe_path(&bundled, &link), link);
+
+        // A link to some other copy (the Atrium tool's agent is running): its own path.
+        let other = dir.join("other").join(HOOK_BINARY_NAME);
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(&other, b"agent").unwrap();
+        let other = std::fs::canonicalize(&other).unwrap();
+        assert_eq!(hook_exe_path(&other, &link), other);
+
+        // The old bare-binary install, where the link path is the binary itself.
+        let bare = dir.join("bare").join(HOOK_BINARY_NAME);
+        std::fs::create_dir_all(bare.parent().unwrap()).unwrap();
+        std::fs::write(&bare, b"agent").unwrap();
+        let bare = std::fs::canonicalize(&bare).unwrap();
+        assert_eq!(hook_exe_path(&bare, &bare), bare);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

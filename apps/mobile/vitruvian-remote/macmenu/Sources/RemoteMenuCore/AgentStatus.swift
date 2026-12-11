@@ -438,12 +438,18 @@ public enum PairCode {
     }
 }
 
-/// Where the agent's install script puts things. Fixed paths, mirrored from
-/// macagent/install.sh; paths_match_installer_test fails if the two drift.
+/// Where the agent's installer (`macagent:install`) puts things. Fixed paths,
+/// mirrored from macagent/scripts/src/lib.rs; paths_match_installer_test fails
+/// if the two drift.
 public struct AgentPaths: Sendable {
     public static let label = "com.vitruvian.remote-agent"
     public static let baseURL = URL(string: "http://127.0.0.1:7411")!
     public static let installCommand = "bazel run //apps/mobile/vitruvian-remote/macagent:install"
+    /// The app bundle the installer wraps the agent in, under the home folder.
+    public static let agentAppRelativePath =
+        "Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app"
+    /// The agent binary inside that bundle; launchd starts this one.
+    public static let agentAppBinaryRelativePath = "Contents/MacOS/vitruvian-remote-agent"
 
     public var home: URL
 
@@ -451,7 +457,11 @@ public struct AgentPaths: Sendable {
         self.home = home
     }
 
+    /// A link to `agentAppBinary` since the agent became an app; a copy of
+    /// the binary on installs from before that.
     public var binary: URL { home.appendingPathComponent(".local/bin/vitruvian-remote-agent") }
+    public var agentApp: URL { home.appendingPathComponent(Self.agentAppRelativePath, isDirectory: true) }
+    public var agentAppBinary: URL { agentApp.appendingPathComponent(Self.agentAppBinaryRelativePath) }
     public var log: URL { home.appendingPathComponent("Library/Logs/vitruvian-remote-agent.log") }
 
     /// `launchctl kickstart -k` restarts the job in place, keeping its plist

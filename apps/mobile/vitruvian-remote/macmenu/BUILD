@@ -164,7 +164,11 @@ rust_test(
 )
 
 exports_files(
-    ["atrium-extension/vitruvian-tool.json"],
+    [
+        # The agent's app bundle (../macagent:install) wears Remote's icon too.
+        "Resources/AppIcon.icns",
+        "atrium-extension/vitruvian-tool.json",
+    ],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
 )
 
