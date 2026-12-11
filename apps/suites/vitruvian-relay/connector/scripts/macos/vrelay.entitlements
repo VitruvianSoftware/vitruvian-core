@@ -23,8 +23,9 @@
 -->
 <!--
   The hardened-runtime entitlements Vitruvian Desktop Relay.app and the
-  top-level vrelay are signed with (bundle.rs `ENTITLEMENTS`, passed to
-  `codesign --entitlements`). Under hardened runtime (needed to notarize), a
+  top-level vrelay are signed with (bundle.rs `ENTITLEMENTS`, which codesign
+  reads as its entitlements file). No double hyphen may appear inside these
+  comments: codesign's XML reader rejects it. Under hardened runtime (needed to notarize), a
   protected resource whose dialog the app, or a program it is responsible for
   (desktop-commander's osascript), may trigger needs its entitlement, or macOS
   refuses silently ("Prompting policy for hardened runtime ... requires

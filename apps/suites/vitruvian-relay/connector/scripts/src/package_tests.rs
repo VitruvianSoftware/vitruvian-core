@@ -1146,6 +1146,25 @@ fn the_entitlements_are_hardened_runtime_resource_access_only() {
     assert_eq!(e.matches("<true/>").count(), 7, "{e}");
 }
 
+/// `codesign` parses entitlements with a strict XML reader that rejects
+/// `--` inside a comment ("AMFIUnserializeXML: syntax error"), although
+/// `plutil -lint` accepts it. A comment mentioning `codesign --entitlements`
+/// broke the first real signed build this way.
+#[test]
+fn the_entitlements_comments_hold_no_double_hyphen() {
+    let mut rest = crate::bundle::ENTITLEMENTS;
+    while let Some(start) = rest.find("<!--") {
+        let body = &rest[start + 4..];
+        let end = body.find("-->").expect("an unclosed comment");
+        assert!(
+            !body[..end].contains("--"),
+            "`--` inside a comment: {}",
+            &body[..end]
+        );
+        rest = &body[end + 3..];
+    }
+}
+
 #[test]
 fn sign_app_tries_three_times_then_gives_up() {
     let t = test_dir("pkg-sign-app-retry");
