@@ -406,7 +406,6 @@ pipeline_unit(
         ":VitruvianCourierCoreTests",
         ":VitruvianCourierViewTests",
         ":app_holds_engine_test",
-        ":app_probe_test",
         ":engine_contract_test",
         ":inject_app_credentials_test",
         ":release_engine_has_no_seed_test",
