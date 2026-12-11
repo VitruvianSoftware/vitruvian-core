@@ -96,12 +96,17 @@ them is once, at setup, not in the middle of a remote call.
 On the Mac's own screen it opens the **setup window** (the app **Vitruvian
 Desktop Relay Setup**, inside the vrelay app) and prints "Opened the setup
 window. To do it here instead: vrelay permissions --terminal". Over SSH (when
-`SSH_CONNECTION` or `SSH_TTY` is set), with `--terminal`, with a release that
-ships without the setup app, or if opening it fails, it asks in the terminal
+`SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` is set), with `--terminal`, with a
+release that ships without the setup app, or if opening it fails, it asks in the terminal
 instead, as described below. That needs a terminal on the Mac, with vrelay
 running. Opening Vitruvian Desktop Relay itself (a double-click, or `open`)
-also opens the setup window; `vrelay` with no arguments in a terminal prints its
-usage as before. (The installer ends by suggesting `vrelay permissions`, and
+also opens the setup window: `vrelay` with no arguments opens it only when it is
+opened as an app (no terminal, and not over SSH); in a terminal, or from a script
+or over SSH, it prints its usage as before. If opening the window fails, it says
+so on stderr and asks in the terminal instead. Vrelay tells SSH by `SSH_CONNECTION`,
+`SSH_CLIENT` and `SSH_TTY`, so a tmux pane started at the Mac and used later over
+SSH may still count as a screen session: use `vrelay permissions --terminal`
+there. (The installer ends by suggesting `vrelay permissions`, and
 `vrelay login` offers to run it.) If a dialog is still open
 on the Mac, answer it first: vrelay asks one thing at a time. It asks, one
 question at a time:

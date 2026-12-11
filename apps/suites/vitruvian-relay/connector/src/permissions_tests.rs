@@ -2798,9 +2798,24 @@ impl Scene {
         })
     }
     fn permissions(&self, terminal: bool) -> (bool, String) {
-        let mut out = Vec::new();
-        let opened = self.window(|w| w.open_for_permissions(terminal, &mut out));
-        (opened, String::from_utf8(out).unwrap())
+        let (opened, out, _) = self.permissions_err(terminal);
+        (opened, out)
+    }
+    /// Also what went to stderr.
+    fn permissions_err(&self, terminal: bool) -> (bool, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let opened = self.window(|w| w.open_for_permissions(terminal, &mut out, &mut err));
+        (
+            opened,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+    /// The no-arguments decision, and what it said on stderr.
+    fn as_app(&self, terminals: [bool; 3]) -> (bool, String) {
+        let mut err = Vec::new();
+        let opened = self.window(|w| w.open_when_launched_as_app(terminals, &mut err));
+        (opened, String::from_utf8(err).unwrap())
     }
     fn opened(&self) -> Vec<String> {
         self.launcher
@@ -2889,12 +2904,17 @@ fn a_screen_session_has_neither_ssh_variable() {
     assert!(with(&[]));
     assert!(!with(&[("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")]));
     assert!(!with(&[("SSH_TTY", "/dev/ttys003")]));
+    assert!(!with(&[("SSH_CLIENT", "1.2.3.4 5 22")]));
     assert!(!with(&[
         ("SSH_CONNECTION", "a b c d"),
         ("SSH_TTY", "/dev/ttys003")
     ]));
     // Set but empty is not a session.
-    assert!(with(&[("SSH_CONNECTION", ""), ("SSH_TTY", "")]));
+    assert!(with(&[
+        ("SSH_CONNECTION", ""),
+        ("SSH_CLIENT", ""),
+        ("SSH_TTY", "")
+    ]));
     // Other variables do not matter.
     assert!(with(&[("TERM", "xterm"), ("SSH_AUTH_SOCK", "/tmp/agent")]));
 }
@@ -2922,7 +2942,7 @@ fn permissions_runs_the_terminal_flow_when_it_should() {
     assert_eq!(scene.permissions(true), (false, String::new()));
     assert!(scene.opened().is_empty());
     // Over SSH, either variable.
-    for var in ["SSH_CONNECTION", "SSH_TTY"] {
+    for var in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
         let scene = Scene::new(&[OWN_SETUP]).with_env(var, "x");
         assert_eq!(scene.permissions(false), (false, String::new()), "{var}");
         assert!(scene.opened().is_empty(), "{var}");
@@ -2936,16 +2956,41 @@ fn permissions_runs_the_terminal_flow_when_it_should() {
     scene.launcher = FakeLauncher::new(false);
     assert_eq!(scene.permissions(false), (false, String::new()));
     assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    let (_, _, err) = scene.permissions_err(false);
+    assert_eq!(
+        err,
+        "Couldn't open the setup window; asking in the terminal instead.\n"
+    );
+    // Nothing on stderr when it simply is not offered, or when it worked.
+    assert_eq!(Scene::new(&[]).permissions_err(false).2, "");
+    assert_eq!(Scene::new(&[OWN_SETUP]).permissions_err(true).2, "");
+    assert_eq!(Scene::new(&[OWN_SETUP]).permissions_err(false).2, "");
 }
 
 #[test]
 fn started_with_no_arguments_and_no_terminal_it_opens_the_setup_window() {
     let scene = Scene::new(&[OWN_SETUP]);
-    assert!(scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert_eq!(scene.as_app([false, false, false]), (true, String::new()));
     assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
-    // The SSH variables do not matter here: LaunchServices is the test.
-    let scene = Scene::new(&[OWN_SETUP]).with_env("SSH_CONNECTION", "x");
-    assert!(scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    // An empty SSH variable is not a session.
+    let scene = Scene::new(&[OWN_SETUP])
+        .with_env("SSH_CONNECTION", "")
+        .with_env("SSH_TTY", "");
+    assert!(scene.as_app([false, false, false]).0);
+}
+
+#[test]
+fn started_with_no_arguments_over_ssh_it_prints_usage_instead() {
+    // `ssh mac vrelay` with no tty, a cron job or a script: not the screen.
+    for var in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+        let scene = Scene::new(&[OWN_SETUP]).with_env(var, "x");
+        assert_eq!(
+            scene.as_app([false, false, false]),
+            (false, String::new()),
+            "{var}"
+        );
+        assert!(scene.opened().is_empty(), "{var}");
+    }
 }
 
 #[test]
@@ -2957,10 +3002,7 @@ fn started_with_no_arguments_on_any_terminal_it_prints_usage_instead() {
         [true, true, true],
     ] {
         let scene = Scene::new(&[OWN_SETUP]);
-        assert!(
-            !scene.window(|w| w.open_when_launched_as_app(terminals)),
-            "{terminals:?}"
-        );
+        assert!(!scene.as_app(terminals).0, "{terminals:?}");
         assert!(scene.opened().is_empty(), "{terminals:?}");
     }
 }
@@ -2968,10 +3010,13 @@ fn started_with_no_arguments_on_any_terminal_it_prints_usage_instead() {
 #[test]
 fn started_with_no_arguments_without_the_app_or_with_open_failing_it_prints_usage() {
     let scene = Scene::new(&[]);
-    assert!(!scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert_eq!(scene.as_app([false, false, false]), (false, String::new()));
     assert!(scene.opened().is_empty());
     let mut scene = Scene::new(&[OWN_SETUP]);
     scene.launcher = FakeLauncher::new(false);
-    assert!(!scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert_eq!(
+        scene.as_app([false, false, false]),
+        (false, "Couldn't open the setup window.\n".to_string())
+    );
     assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
 }

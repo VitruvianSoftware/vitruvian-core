@@ -92,7 +92,7 @@ fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
     // `permissions::SetupWindow`); over SSH, with `--terminal`, or without the
     // setup app, the questions below are asked here.
     if with_setup_window(cfg, |w| {
-        w.open_for_permissions(terminal, &mut std::io::stdout())
+        w.open_for_permissions(terminal, &mut std::io::stdout(), &mut std::io::stderr())
     }) {
         return Ok(());
     }
@@ -564,11 +564,14 @@ fn main() {
         // arguments and no terminal. launchd always passes `run`, the update
         // agent `update` and agent configs `mcp`, so none of those get here.
         None if with_setup_window(&cfg, |w| {
-            w.open_when_launched_as_app([
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-                std::io::stderr().is_terminal(),
-            ])
+            w.open_when_launched_as_app(
+                [
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                    std::io::stderr().is_terminal(),
+                ],
+                &mut std::io::stderr(),
+            )
         }) =>
         {
             Ok(())

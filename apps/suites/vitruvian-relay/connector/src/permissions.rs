@@ -418,6 +418,9 @@ impl Opener for SystemOpener {
 pub const SETUP_APP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
 const HELPERS: &str = "Contents/Helpers";
 
+/// What is said on stderr when `open` fails, before the fallback.
+pub const COULDNT_OPEN: &str = "Couldn't open the setup window";
+
 /// What `vrelay permissions` prints once the setup window is open.
 pub const OPENED_WINDOW: &str =
     "Opened the setup window. To do it here instead: vrelay permissions --terminal";
@@ -454,10 +457,11 @@ pub fn setup_app_path(
     own.into_iter().chain([installed]).find(|p| exists(p))
 }
 
-/// Whether someone can be at the Mac's screen: not an SSH session (neither
-/// `SSH_CONNECTION` nor `SSH_TTY`, an empty one counting as unset).
+/// Whether someone can be at the Mac's screen: not an SSH session (none of
+/// `SSH_CONNECTION`, `SSH_CLIENT` and `SSH_TTY`, an empty one counting as
+/// unset).
 pub fn screen_session(env: &dyn Fn(&str) -> Option<String>) -> bool {
-    ["SSH_CONNECTION", "SSH_TTY"]
+    ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
         .iter()
         .all(|k| env(k).is_none_or(|v| v.is_empty()))
 }
@@ -482,7 +486,12 @@ impl SetupWindow<'_> {
     /// setup window and says so, when there is a screen session, the setup
     /// app exists and `terminal` (`--terminal`) is not given. False means
     /// run the terminal flow: any of those fails, or `open` did.
-    pub fn open_for_permissions(&self, terminal: bool, out: &mut dyn Write) -> bool {
+    pub fn open_for_permissions(
+        &self,
+        terminal: bool,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> bool {
         if terminal || !screen_session(self.env) {
             return false;
         }
@@ -490,6 +499,7 @@ impl SetupWindow<'_> {
             return false;
         };
         if !self.launcher.open_app(&app) {
+            let _ = writeln!(err, "{COULDNT_OPEN}; asking in the terminal instead.");
             return false;
         }
         let _ = writeln!(out, "{OPENED_WINDOW}");
@@ -498,14 +508,24 @@ impl SetupWindow<'_> {
     }
 
     /// `vrelay` with no arguments: it was opened as an app (LaunchServices
-    /// passes none) when stdin, stdout and stderr are all not terminals.
-    /// Then it opens the setup window; true if it did. Otherwise (a
-    /// terminal, no setup app, or `open` failing) the caller prints usage.
-    pub fn open_when_launched_as_app(&self, terminals: [bool; 3]) -> bool {
-        if terminals.iter().any(|t| *t) {
+    /// passes none, and launchd's environment, so no SSH variables) when
+    /// stdin, stdout and stderr are all not terminals and this is a screen
+    /// session. A script or cron job, or `ssh mac vrelay` without a tty, is
+    /// not. Then it opens the setup window; true if it did. Otherwise (a
+    /// terminal, SSH, no setup app, or `open` failing, which is said on
+    /// `err`) the caller prints usage.
+    pub fn open_when_launched_as_app(&self, terminals: [bool; 3], err: &mut dyn Write) -> bool {
+        if terminals.iter().any(|t| *t) || !screen_session(self.env) {
             return false;
         }
-        self.app().is_some_and(|app| self.launcher.open_app(&app))
+        let Some(app) = self.app() else {
+            return false;
+        };
+        if self.launcher.open_app(&app) {
+            return true;
+        }
+        let _ = writeln!(err, "{COULDNT_OPEN}.");
+        false
     }
 }
 
