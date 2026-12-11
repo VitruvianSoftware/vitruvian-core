@@ -60,6 +60,22 @@ oidc:
   # The apps client's id (appsClientId output), used only when appSignin.enabled
   # is true. It must also be listed in mcpClientIds.
   appsClientId: ""
+  # The waitlist (a public page where people ask to be invited). Off while
+  # waitlistClientId is empty. The three ids come from the zitadel-apps-relay
+  # stack's outputs (waitlistClientId, waitlistProjectId, waitlistOrgId) and are
+  # set together or not at all: the chart refuses to render with only some, and
+  # the relay refuses to start. waitlistClientId must not also be in
+  # mcpClientIds, connectorClientId, dashboardClientId or appsClientId. Turning
+  # it on makes the relay get WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID and
+  # WAITLIST_ORG_ID, and the HTTPRoute also publishes /waitlist and /admin/.
+  waitlistClientId: ""
+  waitlistProjectId: ""
+  waitlistOrgId: ""
+
+# Who may open the waitlist's admin page (/admin/waitlist): comma-separated
+# Zitadel user ids (the token's subject), passed as ADMIN_SUBJECTS. Optional;
+# empty means nobody can open it. Only used while the waitlist is on.
+adminSubjects: ""
 
 # App sign-in: the relay acts as an OAuth server for AI apps that register
 # themselves (Gemini). Off by default. When on, it needs oidc.appsClientId, the

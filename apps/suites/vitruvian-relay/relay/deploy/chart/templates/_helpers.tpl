@@ -71,6 +71,26 @@ refused here, at render time, rather than as a crash loop.
 {{- end -}}
 
 {{/*
+The waitlist's three ids, checked as a set: all three or none, the same rule the
+relay applies at start (WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID and
+WAITLIST_ORG_ID), so a half-set waitlist is refused here, at render time, rather
+than as a crash loop. Renders nothing; the deployment includes it only to run the
+check.
+*/}}
+{{- define "vitruvian-relay.waitlistCheck" -}}
+{{- $o := .Values.oidc -}}
+{{- if or $o.waitlistClientId $o.waitlistProjectId $o.waitlistOrgId -}}
+{{- $missing := list -}}
+{{- if not $o.waitlistClientId -}}{{- $missing = append $missing "oidc.waitlistClientId" -}}{{- end -}}
+{{- if not $o.waitlistProjectId -}}{{- $missing = append $missing "oidc.waitlistProjectId" -}}{{- end -}}
+{{- if not $o.waitlistOrgId -}}{{- $missing = append $missing "oidc.waitlistOrgId" -}}{{- end -}}
+{{- if $missing -}}
+{{- fail (printf "oidc.waitlistClientId, oidc.waitlistProjectId and oidc.waitlistOrgId must be set together (zitadel-apps-relay outputs waitlistClientId, waitlistProjectId, waitlistOrgId); missing: %s" (join ", " $missing)) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 MCP_CLIENT_LABELS: the mcpClientLabels map as Label=<client id>, comma
 separated, in label order (so the render is stable).
 */}}

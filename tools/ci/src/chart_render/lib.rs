@@ -114,6 +114,34 @@ pub const VALUE_CONTROLS: &[ValueControl] = &[
         good_with: &[],
         expect: "value: \"{v}\"",
     },
+    // The waitlist (waitlist ids in the CI values) is all or nothing: the relay
+    // refuses to start with only some of WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID
+    // and WAITLIST_ORG_ID, so the chart refuses an empty one of the three while
+    // the others are set (_helpers.tpl waitlistCheck). Each renders as its env var.
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistClientId",
+        bad: &[""],
+        good: &["400000000000000002", "400000000000000099"],
+        good_with: &[],
+        expect: "value: \"{v}\"",
+    },
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistProjectId",
+        bad: &[""],
+        good: &["400000000000000003", "400000000000000099"],
+        good_with: &[],
+        expect: "value: \"{v}\"",
+    },
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistOrgId",
+        bad: &[""],
+        good: &["400000000000000004", "400000000000000099"],
+        good_with: &[],
+        expect: "value: \"{v}\"",
+    },
 ];
 
 /// Extract every `required "<message>" .Values.<path>` from a chart's

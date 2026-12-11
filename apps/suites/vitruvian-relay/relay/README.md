@@ -32,6 +32,8 @@ names, sizes and outcomes are logged, as JSON lines on stdout.
 | `GET /connect` | `vrelay run` | The device's WebSocket |
 | `GET /.well-known/oauth-protected-resource[/mcp/d/{device}]` | anyone | Where to sign in |
 | `GET /`, `/auth/login`, `/auth/callback`, `POST /auth/logout`, `GET /devices`, `/devices/{id}`, `POST /devices/{id}/rename`, `POST /devices/{id}/remove`, `GET /activity?device={id}`, `GET /static/relay.css` | a signed-in browser | [The dashboard](#the-dashboard) |
+| `GET /waitlist`, `/waitlist/callback`, `POST /waitlist`, `POST /waitlist/remove` | anyone with a sign-in account | [The waitlist](#the-waitlist) (404 unless switched on) |
+| `GET /admin/waitlist` | an admin's signed-in browser | The waitlist's list of people (404 unless switched on, and for anyone not in `ADMIN_SUBJECTS`) |
 | `GET /healthz` | the cluster | Liveness |
 
 Settings come from the environment (`src/config.rs`): `PUBLIC_URL`,
@@ -45,7 +47,11 @@ not start),
 `REQUIRED_ROLE` (default `relay-user`), `DATABASE_URL` (Postgres; the
 connection is TLS checked against `DATABASE_CA_FILE`, or the system's
 certificates, unless the URL says `sslmode=disable`, which is for tests),
-`PORT`. It stops on SIGTERM.
+`PORT`. The waitlist adds `WAITLIST_CLIENT_ID`, `WAITLIST_PROJECT_ID` and
+`WAITLIST_ORG_ID` (all three or none: the relay refuses to start with only
+some, or if the client id is also one of the other client ids) and
+`ADMIN_SUBJECTS` (optional, comma-separated Zitadel user ids). It stops on
+SIGTERM.
 
 Access is invite-only: being able to sign in is not enough, the token must
 carry the Zitadel project role `REQUIRED_ROLE`
@@ -75,6 +81,38 @@ account (`prompt=select_account`), and at most 8 code exchanges run at once
 and the duration, never arguments: the relay keeps none. To look at the pages
 without a database or an identity service, run
 `DASHBOARD_PAGES_DIR=<dir> <relay test binary> --ignored write_pages_for_a_look`.
+
+## The waitlist
+
+A public page where anyone with a sign-in account asks to be invited to
+Vitruvian Desktop Relay. They sign in at `/waitlist` (their own Zitadel client,
+project and organisation, so signing up grants no access to the relay), say
+which AI app they use most (Claude, ChatGPT, Gemini or Other) and, in up to 500
+characters, what they would use it for, and can take themselves off the list
+again. Both answers are optional, are shown back only to the person who gave
+them (escaped) and the admin page, and are never logged: logs carry codes and
+counts only. Entries not updated for 365 days are deleted.
+
+It is **off until `WAITLIST_CLIENT_ID`, `WAITLIST_PROJECT_ID` and
+`WAITLIST_ORG_ID` are set** (the chart: `oidc.waitlistClientId`,
+`oidc.waitlistProjectId`, `oidc.waitlistOrgId`; see
+[deploying](deploy/README.md#the-waitlist-off-until-switched-on)). While it is
+off, every waitlist and admin route answers like a path that does not exist.
+Its sign-in uses its own cookies (`vr_waitlist`, `vr_waitlist_auth`, both
+`Path=/waitlist`) and its own in-memory session store, so a flood of sign-ups
+cannot push a dashboard session out. A waitlist token is refused everywhere
+else, and no other client's token is accepted here. Every `POST` needs the
+session's CSRF token and an `Origin` equal to `PUBLIC_URL`, or it gets a 403.
+
+**To see who is waiting,** sign in to the dashboard as a person listed in
+`ADMIN_SUBJECTS` (their Zitadel user id) and open `/admin/waitlist`: it lists
+each person's sign-in id, when they joined, the AI app, whether they have added
+a computer, and what they wrote. An empty `ADMIN_SUBJECTS` means nobody can open
+it. Anyone else gets a 404.
+
+**To invite someone,** add their sign-in id (shown on that page) to
+`inviteUserIds` in `infrastructure/pulumi/platform/zitadel-apps-relay` and merge;
+CI grants them the `relay-user` role. There is no invite button: roles are code.
 
 It closes an HTTP connection idle for 75 s (the first request's headers must
 arrive within 10 s). A proxy in front must drop its idle upstream

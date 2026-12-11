@@ -95,6 +95,21 @@ spec:
             - name: DASHBOARD_CLIENT_ID
               value: {{ . | quote }}
             {{- end }}
+            {{- include "vitruvian-relay.waitlistCheck" . }}
+            {{- if .Values.oidc.waitlistClientId }}
+            {{- /* The waitlist: its own Zitadel client, project and organisation. */}}
+            - name: WAITLIST_CLIENT_ID
+              value: {{ .Values.oidc.waitlistClientId | quote }}
+            - name: WAITLIST_PROJECT_ID
+              value: {{ .Values.oidc.waitlistProjectId | quote }}
+            - name: WAITLIST_ORG_ID
+              value: {{ .Values.oidc.waitlistOrgId | quote }}
+            {{- with .Values.adminSubjects }}
+            # Who may open /admin/waitlist (Zitadel user ids, comma separated).
+            - name: ADMIN_SUBJECTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.mcpClientLabels }}
             {{- /* What the dashboard calls each AI app: Label=<client id>, in label order. */}}
             - name: MCP_CLIENT_LABELS

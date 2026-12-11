@@ -87,6 +87,17 @@ spec:
             type: Exact
             value: "/activity"
         {{- end }}
+        {{- if .Values.oidc.waitlistClientId }}
+        # The waitlist, only when it is on (oidc.waitlistClientId): the sign-up
+        # page, its sign-in callback and its forms (/waitlist, /waitlist/...),
+        # and the admin page (/admin/waitlist, under /admin/).
+        - path:
+            type: PathPrefix
+            value: "/waitlist"
+        - path:
+            type: PathPrefix
+            value: "/admin/"
+        {{- end }}
       backendRefs:
         - group: ""
           kind: Service
