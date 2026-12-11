@@ -167,6 +167,14 @@ Nothing from the relay can change your rules. A relay that was broken into
 still could not widen what your Mac allows. A full copy of each call,
 arguments included, is kept only on your Mac, in `~/Library/Logs/vrelay/calls.log`.
 
+On the Mac, vrelay runs inside an app called Vitruvian Desktop Relay. macOS permissions
+(your folders, AppleScript, the screen) are asked up front during setup, with
+`vrelay permissions`, and the dialogs name that app. On the Mac's screen that
+opens a small setup window (an app inside the vrelay app, also opened by
+opening Vitruvian Desktop Relay itself); over SSH, or with `--terminal`, it asks in
+the terminal. Anything skipped is asked
+the first time a call needs it.
+
 ### Limits worth knowing
 
 - **Asking is a default, not a guarantee.** `prompts = "off"`,

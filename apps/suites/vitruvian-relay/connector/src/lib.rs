@@ -33,6 +33,8 @@ pub mod jsonc;
 pub mod keys;
 pub mod link;
 pub mod mcp;
+pub mod permissions;
+pub mod privacy;
 pub mod proc;
 pub mod prompt;
 pub mod relaunch;
@@ -51,6 +53,10 @@ mod agents_tests;
 mod jsonc_tests;
 #[cfg(test)]
 mod mcp_tests;
+#[cfg(test)]
+mod permissions_tests;
+#[cfg(test)]
+mod privacy_tests;
 #[cfg(test)]
 mod tarcheck_tests;
 #[cfg(test)]

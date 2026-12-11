@@ -26,6 +26,11 @@
 //! `--expect-version <v>` fails unless this build is that version (the
 //! release workflow passes the tag's, so a release PR that did not move
 //! `src/version.rs` cannot ship a tarball named for another version).
+//! `--setup-app <zip or .app>` puts the setup window, built by `bazel build
+//! --config=macos-app //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup`
+//! (a zip under `bazel-bin`), inside the app, signed before it. Only a stored
+//! zip is read: an optimised (`-c opt`) build's zip is compressed, so the
+//! release workflow unpacks it with `ditto -x -k` and passes the `.app`.
 //! `--allow-any-platform` is for tests: a release is built on an Apple
 //! silicon Mac, because the bundled `rg` and node modules are for the Mac
 //! that builds them.
@@ -36,17 +41,31 @@ use std::time::Duration;
 use vitruvian_relay_connector::version::Version;
 use vitruvian_relay_connector::Result;
 use vrelay_install::mcpb;
-use vrelay_install::package::{assemble, pack, seal_and_sign, PackageInputs, Signing};
+use vrelay_install::package::{assemble, check_arm64, pack, seal_and_sign, PackageInputs, Signing};
 use vrelay_install::Tools;
 
 const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:package -- \\
-                     --out <dir> [--sign] [--expect-version <x.y.z>]";
+                     --out <dir> [--sign] [--expect-version <x.y.z>] [--setup-app <zip or .app>]";
 
 struct Args {
     out: PathBuf,
     sign: bool,
     expect: Option<Version>,
     any_platform: bool,
+    setup_app: Option<PathBuf>,
+}
+
+/// A relative path means relative to where the person ran this: under `bazel
+/// run` the working folder is the runfiles tree.
+fn from_where_run(p: PathBuf) -> PathBuf {
+    if p.is_absolute() {
+        p
+    } else {
+        std::env::var_os("BUILD_WORKING_DIRECTORY")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join(p)
+    }
 }
 
 fn parse(args: &[String]) -> Result<Args> {
@@ -54,6 +73,7 @@ fn parse(args: &[String]) -> Result<Args> {
     let mut sign = false;
     let mut expect = None;
     let mut any_platform = false;
+    let mut setup_app = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -63,25 +83,21 @@ fn parse(args: &[String]) -> Result<Args> {
                 expect = Some(Version::parse(it.next().ok_or(USAGE)?)?);
             }
             "--allow-any-platform" => any_platform = true,
+            "--setup-app" => {
+                setup_app = Some(from_where_run(PathBuf::from(it.next().ok_or(USAGE)?)))
+            }
             _ => return Err(USAGE.into()),
         }
     }
     let out = out.ok_or(USAGE)?;
-    // Under `bazel run` the working folder is the runfiles tree: a relative
-    // --out means relative to where the person ran it.
-    let out = if out.is_absolute() {
-        out
-    } else {
-        std::env::var_os("BUILD_WORKING_DIRECTORY")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join(out)
-    };
+    // A relative --out means relative to where the person ran it.
+    let out = from_where_run(out);
     Ok(Args {
         out,
         sign,
         expect,
         any_platform,
+        setup_app,
     })
 }
 
@@ -113,30 +129,22 @@ fn run(args: &[String]) -> Result<()> {
         d.push(".runfiles");
         runfiles.push(PathBuf::from(d));
     }
-    let inputs = PackageInputs::from_runfiles(&runfiles)?;
+    let mut inputs = PackageInputs::from_runfiles(&runfiles)?;
+    // The setup window comes from a macOS-only Bazel target, so it is named
+    // here rather than being a dependency of this program.
+    inputs.setup_app = a.setup_app.clone();
     // The stage is beside the output so a rename or copy never crosses disks,
     // and it goes when this does.
     let stage = a.out.join(format!(".stage-{}", std::process::id()));
     std::fs::create_dir_all(&stage).map_err(|e| format!("create {}: {e}", stage.display()))?;
     let done = (|| {
         let folder = assemble(&inputs, &version, &stage)?;
-        // A release is for Apple silicon: both binaries are, by their headers.
+        // A release is for Apple silicon: the binaries are, by their headers.
         if !a.any_platform {
-            for name in ["vrelay", "install"] {
-                let mut head = [0u8; 8];
-                std::io::Read::read_exact(
-                    &mut std::fs::File::open(folder.join(name))
-                        .map_err(|e| format!("read {name}: {e}"))?,
-                    &mut head,
-                )
-                .map_err(|e| format!("read {name}: {e}"))?;
-                let arch = vitruvian_relay_connector::update::macho_arch(&head);
-                if arch != "arm64" {
-                    return Err(format!("{name} is built for {arch}, not arm64"));
-                }
-            }
+            check_arm64(&folder)?;
         }
-        // vrelay is signed first, then sealed into install, then install is signed.
+        // vrelay and the app are signed first, then sealed into install, then
+        // install is signed.
         let tools = Tools::system();
         let signing = if a.sign {
             Signing::DeveloperId {
@@ -151,16 +159,21 @@ fn run(args: &[String]) -> Result<()> {
         let sealed = seal_and_sign(&folder, signing)?;
         let e = &sealed.expected;
         println!(
-            "sealed install with node_modules {}{} and vrelay {}",
+            "sealed install with node_modules {}{}, vrelay {} and {} {}",
             e.node_modules,
             e.plugin
                 .as_ref()
                 .map(|p| format!(", plugin {p}"))
                 .unwrap_or_else(|| " (no plugin folder)".into()),
-            e.vrelay
+            e.vrelay,
+            vrelay_install::bundle::APP_NAME,
+            e.app
         );
+        if inputs.setup_app.is_some() {
+            println!("the app holds {}", vrelay_install::bundle::SETUP_APP_NAME);
+        }
         match &sealed.signer {
-            Some(who) => println!("signed vrelay and install with {who}"),
+            Some(who) => println!("signed vrelay, the app and install with {who}"),
             None => println!("not signed (no --sign)"),
         }
         // The installer in the folder agrees with the folder, as `--from` will see it.

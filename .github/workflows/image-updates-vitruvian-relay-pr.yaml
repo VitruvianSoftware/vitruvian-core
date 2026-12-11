@@ -57,6 +57,7 @@ jobs:
         --shared-path apps/suites/vitruvian-relay/Cargo.lock
         --shared-path apps/suites/vitruvian-relay/connector/Cargo.toml
         --shared-path apps/suites/vitruvian-relay/connector/scripts/Cargo.toml
+        --shared-path packages/macos-permissions/rust/Cargo.toml
         --shared-path .github/workflows/vitruvian-relay-image.yaml
       body-detail: |-
         The image is built from this repository, so this digest is the most recent `main` build of the Vitruvian Desktop Relay server in `apps/suites/vitruvian-relay/`. Review the resolved digest in `gitops/argocd/platform/relay/values.yaml`, it merges itself through the queue on green CI (image-update-pr-automerge.yaml; label it do-not-automerge to hold) -- ArgoCD rolls the new image out on merge.

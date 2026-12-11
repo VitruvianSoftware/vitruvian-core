@@ -48,6 +48,11 @@ public struct PermissionRequirement: Identifiable, Sendable {
     public let automationTargets: [AutomationTarget]
     public let bonjourServiceType: String?
     public let origin: StatusOrigin
+    /// For a helper's row: whether the helper can show the permission's dialog
+    /// itself (`PermissionAsker.askHelper`). When true, a row that hasn't been
+    /// asked yet offers "Allow…" instead of only "Open Settings". Ignored for
+    /// this app's own rows.
+    public let helperCanAsk: Bool
 
     /// `id` defaults to the permission's wire name. Pass one when an app lists
     /// the same permission twice for different reasons.
@@ -58,6 +63,7 @@ public struct PermissionRequirement: Identifiable, Sendable {
         automationTargets: [AutomationTarget] = [],
         bonjourServiceType: String? = nil,
         origin: StatusOrigin = .local,
+        helperCanAsk: Bool = false,
         id: String? = nil
     ) {
         self.id = id ?? permission.rawValue
@@ -67,5 +73,6 @@ public struct PermissionRequirement: Identifiable, Sendable {
         self.automationTargets = automationTargets
         self.bonjourServiceType = bonjourServiceType
         self.origin = origin
+        self.helperCanAsk = helperCanAsk
     }
 }

@@ -139,6 +139,23 @@ public enum MacPermission: String, Codable, CaseIterable, Sendable {
         }
     }
 
+    /// Whether the status is a synchronous read with no side effects. Inside an
+    /// app bundle macOS caches these answers for the life of the process, so a
+    /// change made in System Settings never shows; a short-lived child process
+    /// can read them fresh (see `PermissionProbe`). False for Automation (an
+    /// Apple Event check per target app), Local Network (a Bonjour browse) and
+    /// notifications (an async request): those reach the system on every read.
+    public var hasPlainCheck: Bool {
+        switch self {
+        case .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder, .accessibility, .screenRecording,
+            .contacts, .calendars, .reminders, .photos, .microphone, .camera, .speechRecognition, .bluetooth,
+            .inputMonitoring:
+            true
+        case .automation, .localNetwork, .notifications:
+            false
+        }
+    }
+
     /// The TCC service name, only where a status read through it is reliable
     /// (the file-access permissions). Nil for everything else.
     public var tccService: String? {

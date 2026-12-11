@@ -23,7 +23,11 @@
 //!
 //! ```text
 //! vrelay-<v>-darwin-arm64.tar.gz       one folder, vrelay-<v>/:
-//!   vrelay                               the connector
+//!   vrelay                               the connector, a plain file (updaters
+//!                                        up to 0.1.5 check and run this one)
+//!   Vitruvian Desktop Relay.app/                 the app vrelay runs from (crate::bundle),
+//!                                        with the setup window in Contents/Helpers/
+//!                                        when `--setup-app` is given
 //!   install                              the installer (`install --from .`)
 //!   com.vitruvian.vrelay.plist           the agent's plist template
 //!   com.vitruvian.vrelay.update.plist    the update agent's template
@@ -32,15 +36,26 @@
 //! vrelay-<v>-darwin-arm64.tar.gz.sha256  `<sha256>  <tarball name>`
 //! ```
 //!
-//! Before anything is signed the release is sealed ([`crate::payload`]): the
-//! hashes of `node_modules/` and `plugin/` go into `install`, so that
-//! `install --from` can refuse a release whose unsigned files were swapped.
+//! Before `install` is signed the release is sealed ([`crate::payload`]): the
+//! hashes of `node_modules/`, `plugin/`, the signed `vrelay` and the signed
+//! app go into `install`, so that `install --from` can refuse a release whose
+//! files were swapped.
 //!
-//! With `--sign` the two binaries are signed with the Developer ID identity in
-//! the keychain (hardened runtime, secure timestamp), as the installer signs
-//! a local build. Without it nothing is signed, which is what the tests use.
-//! The workflow signs, then notarizes the signed binaries; notarizing is not
-//! done here because it needs the Apple credentials.
+//! With `--sign`, `vrelay`, the app and `install` are signed with the
+//! Developer ID identity in the keychain (hardened runtime, secure
+//! timestamp), as the installer signs a local build. Without it they are
+//! signed ad hoc on a Mac (the app and `install`) or not at all, which is what
+//! the tests use. The workflow signs, then notarizes; notarizing is not done
+//! here because it needs the Apple credentials.
+//!
+//! The setup window (`Vitruvian Desktop Relay Setup.app`, built by Bazel from
+//! `connector/setup`, a macOS-only target) is an optional input
+//! (`--setup-app <its zip, or the unpacked .app>`): it is not a Bazel
+//! dependency of this program, which also builds off a Mac. Without it the
+//! package is what it was before. With it, it is signed before the app that
+//! holds it (hardened runtime and no entitlements, under its own identifier;
+//! ad hoc when the package is unsigned), so the app's seal, and the payload
+//! hash, cover the signed helper.
 //!
 //! To add the agent plugins, put the folder at `connector/plugin/`: it goes
 //! into the tarball as it is, with no change here (the BUILD file's
@@ -75,6 +90,9 @@ pub struct PackageInputs {
     pub node_modules: PathBuf,
     /// `connector/plugin/`, when it exists.
     pub plugin: Option<PathBuf>,
+    /// The setup window: the zip of the `macos_application`, or an unpacked
+    /// `.app`. Not in the runfiles; the caller names it (`--setup-app`).
+    pub setup_app: Option<PathBuf>,
 }
 
 impl PackageInputs {
@@ -88,6 +106,7 @@ impl PackageInputs {
                     update_plist: d.join(crate::RUNFILES_UPDATE_PLIST),
                     node_modules: d.join(crate::RUNFILES_NODE_MODULES),
                     plugin: Some(d.join(RUNFILES_PLUGIN)).filter(|p| p.is_dir()),
+                    setup_app: None,
                 };
                 (i.vrelay.is_file()
                     && i.install.is_file()
@@ -125,6 +144,12 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
             .map_err(|e| format!("chmod {}: {e}", to.display()))
     };
     put(&i.vrelay, "vrelay", 0o755)?;
+    // The app, around its own copy of the same vrelay: both are signed
+    // separately, and the bare one stays for updaters up to 0.1.5.
+    let app = crate::bundle::assemble_app(&folder, &i.vrelay, &version.to_string())?;
+    if let Some(setup) = &i.setup_app {
+        crate::bundle::place_setup_app(&app, setup)?;
+    }
     put(&i.install, "install", 0o755)?;
     put(&i.plist, "com.vitruvian.vrelay.plist", 0o644)?;
     put(&i.update_plist, "com.vitruvian.vrelay.update.plist", 0o644)?;
@@ -257,10 +282,12 @@ pub fn shorten_store_links(nm: &Path) -> Result<usize> {
     Err("too many store folders needed shortening".into())
 }
 
-/// Gives `install` an ad hoc signature (`codesign --force --sign -`). Filling
-/// its payload slot ([`crate::payload::seal`]) breaks the one the linker put
-/// on it, and an arm64 Mac kills a binary whose signature is broken. For an
-/// unsigned package only (tests and checks); a release is signed properly.
+/// Gives `install`, or the app, an ad hoc signature (`codesign --force --sign
+/// -`). Filling `install`'s payload slot ([`crate::payload::seal`]) breaks the
+/// one the linker put on it, and an arm64 Mac kills a binary whose signature
+/// is broken; the app, freshly assembled, has none that covers the bundle.
+/// For an unsigned package (tests and checks) and the app of an
+/// `install --unsigned` only; a release is signed properly.
 pub fn resign_ad_hoc(tools: &Tools, binary: &Path) -> Result<()> {
     let out = Command::new(&tools.codesign)
         .args(["--force", "--sign", "-"])
@@ -288,9 +315,55 @@ pub fn sign_vrelay(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
         &id,
         &folder.join("vrelay"),
         crate::IDENTIFIER,
+        crate::Entitlements::Vrelay,
         backoff,
     )?;
     Ok(id.name)
+}
+
+/// Signs `Vitruvian Desktop Relay.app` in `folder` with the keychain's Developer ID
+/// identity: the bundle as a whole, its executable included, under the
+/// identifier its Info.plist names ([`crate::bundle::BUNDLE_ID`]). Returns who
+/// signed. Like [`sign_vrelay`] it comes before [`crate::payload::seal`],
+/// which pins the signed app's tree hash, and after the bundle is complete.
+pub fn sign_app(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
+    let id = crate::find_identity(tools)?;
+    crate::sign_path(
+        tools,
+        &id,
+        &folder.join(crate::bundle::APP_NAME),
+        None,
+        crate::Entitlements::Vrelay,
+        backoff,
+    )?;
+    Ok(id.name)
+}
+
+/// Signs the setup app nested in `Vitruvian Desktop Relay.app` in `folder`, if
+/// there is one: hardened runtime and a timestamp like the rest, no
+/// entitlements (it asks macOS for nothing itself), under its own identifier
+/// ([`crate::bundle::SETUP_BUNDLE_ID`]). It comes before [`sign_app`]: the
+/// app's signature seals the nested app as it is signed. Returns who signed,
+/// or `None` when there is no setup app.
+pub fn sign_setup_app(
+    tools: &Tools,
+    folder: &Path,
+    backoff: std::time::Duration,
+) -> Result<Option<String>> {
+    let app = folder.join(crate::bundle::APP_NAME);
+    if !crate::bundle::has_setup_app(&app) {
+        return Ok(None);
+    }
+    let id = crate::find_identity(tools)?;
+    crate::sign_path(
+        tools,
+        &id,
+        &crate::bundle::setup_app_path(&app),
+        Some(crate::bundle::SETUP_BUNDLE_ID),
+        crate::Entitlements::None,
+        backoff,
+    )?;
+    Ok(Some(id.name))
 }
 
 /// Signs `install` the same way. This comes after the seal, which writes into
@@ -302,20 +375,23 @@ pub fn sign_install(tools: &Tools, folder: &Path, backoff: std::time::Duration) 
         &id,
         &folder.join("install"),
         INSTALL_IDENTIFIER,
+        crate::Entitlements::None,
         backoff,
     )?;
     Ok(id.name)
 }
 
-/// What happens to the two binaries around the seal.
+/// What happens to the binaries and the app around the seal.
 pub enum Signing<'a> {
-    /// A release: sign `vrelay`, seal, then sign `install`.
+    /// A release: sign `vrelay`, then the setup app (if the app holds one),
+    /// then the app, seal, then sign `install`.
     DeveloperId {
         tools: &'a Tools,
         backoff: std::time::Duration,
     },
-    /// An unsigned package on a Mac (tests, checks): sealing breaks the
-    /// linker's signature on `install`, so it gets an ad hoc one.
+    /// An unsigned package on a Mac (tests, checks): the app is signed ad hoc
+    /// before the seal, and sealing breaks the linker's signature on
+    /// `install`, so it gets an ad hoc one after.
     AdHoc(&'a Tools),
     /// An unsigned package elsewhere: nothing.
     Leave,
@@ -329,14 +405,27 @@ pub struct Sealed {
     pub signer: Option<String>,
 }
 
-/// The one order that works: `vrelay` is signed first, because its hash, as
-/// signed, goes into `install`'s payload slot with the hashes of what is
+/// The one order that works: `vrelay` and then the app (the setup app inside
+/// it, if there is one, before it) are signed first, because their hashes, as
+/// signed, go into `install`'s payload slot with the hashes of what is
 /// unsigned; `install` is signed after, because the seal writes into it and
 /// the signature must cover what it wrote.
 pub fn seal_and_sign(folder: &Path, signing: Signing<'_>) -> Result<Sealed> {
     let mut signer = None;
-    if let Signing::DeveloperId { tools, backoff } = &signing {
-        signer = Some(sign_vrelay(tools, folder, *backoff)?);
+    match &signing {
+        Signing::DeveloperId { tools, backoff } => {
+            signer = Some(sign_vrelay(tools, folder, *backoff)?);
+            sign_setup_app(tools, folder, *backoff)?;
+            sign_app(tools, folder, *backoff)?;
+        }
+        Signing::AdHoc(tools) => {
+            let app = folder.join(crate::bundle::APP_NAME);
+            if crate::bundle::has_setup_app(&app) {
+                resign_ad_hoc(tools, &crate::bundle::setup_app_path(&app))?;
+            }
+            resign_ad_hoc(tools, &app)?
+        }
+        Signing::Leave => {}
     }
     let expected = crate::payload::seal(folder)?;
     match &signing {
@@ -347,6 +436,46 @@ pub fn seal_and_sign(folder: &Path, signing: Signing<'_>) -> Result<Sealed> {
         Signing::Leave => {}
     }
     Ok(Sealed { expected, signer })
+}
+
+/// A release is for Apple silicon: the binaries are, by their headers. These
+/// are `vrelay`, the app's executable, `install`, and the setup app's
+/// executable when the app holds one.
+pub fn check_arm64(folder: &Path) -> Result<()> {
+    let app = folder.join(crate::bundle::APP_NAME);
+    let mut binaries = vec![
+        ("vrelay".to_string(), folder.join("vrelay")),
+        (
+            format!("{}/Contents/MacOS/vrelay", crate::bundle::APP_NAME),
+            crate::bundle::app_executable(&app),
+        ),
+        ("install".to_string(), folder.join("install")),
+    ];
+    if crate::bundle::has_setup_app(&app) {
+        binaries.push((
+            format!(
+                "{}/{}/{}/Contents/MacOS/{}",
+                crate::bundle::APP_NAME,
+                crate::bundle::HELPERS,
+                crate::bundle::SETUP_APP_NAME,
+                crate::bundle::SETUP_EXECUTABLE
+            ),
+            crate::bundle::setup_executable(&app),
+        ));
+    }
+    for (name, path) in binaries {
+        let mut head = [0u8; 8];
+        std::io::Read::read_exact(
+            &mut std::fs::File::open(&path).map_err(|e| format!("read {name}: {e}"))?,
+            &mut head,
+        )
+        .map_err(|e| format!("read {name}: {e}"))?;
+        let arch = vitruvian_relay_connector::update::macho_arch(&head);
+        if arch != "arm64" {
+            return Err(format!("{name} is built for {arch}, not arm64"));
+        }
+    }
+    Ok(())
 }
 
 /// The tarball and its checksum, written to `out`.
