@@ -206,8 +206,10 @@ can use. Both are optional, and nothing is asked until you click a row.
 | Local Network | Finds your Google Home and Nest speakers on this network. Only used when "Use selected voice on Home speakers" is on. | Optional |
 
 To look at them again, or to turn one on later, open Settings > Permissions.
-The step only appears when the app is the side in use; if you chose the Atrium
-extension instead, the app stays quiet.
+The step only appears when the app is the side in use. If Speaker is asking
+which copy to run (the app or the Atrium extension) at launch, the permissions
+step waits until the next launch. When the Atrium extension is the chosen side,
+the step never shows in the app; Atrium's own Permissions settings cover it then.
 
 ## Speaker volume
 
