@@ -44,17 +44,23 @@ final class LocalStatusSourceTests: XCTestCase {
     private let beta = AutomationTarget(bundleID: "com.example.beta", name: "Beta")
     private let gamma = AutomationTarget(bundleID: "com.example.gamma", name: "Gamma")
 
+    /// A source whose Info.plist declares every usage key, so no read adds a
+    /// "missing key" note.
+    private func source(_ checks: FakeChecks, info: [String: Any] = infoWithEveryUsageKey()) -> LocalStatusSource {
+        LocalStatusSource(checks: checks, defaults: defaults, infoDictionary: info)
+    }
+
     private func automationStatus(
         _ checks: FakeChecks, targets: [AutomationTarget]
     ) async -> RequirementStatus {
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
         return await source.status(for: PermissionRequirement(.automation, reason: "r", automationTargets: targets))
     }
 
     func testLocalNetworkNeverAskedDoesNotProbe() async {
         let checks = FakeChecks()
         checks.localNetworkResult = .granted
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
 
         let status = await source.status(
             for: PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_googlecast._tcp"))
@@ -68,7 +74,7 @@ final class LocalStatusSourceTests: XCTestCase {
         XCTAssertTrue(defaults.bool(forKey: "MacPermissions.localNetworkAsked"))
         let checks = FakeChecks()
         checks.localNetworkResult = .denied
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
 
         let status = await source.status(
             for: PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_googlecast._tcp"))
@@ -93,11 +99,10 @@ final class LocalStatusSourceTests: XCTestCase {
     }
 
     func testLocalNetworkWithoutServiceTypeCantBeChecked() async {
-        // The test runner declares no Bonjour services, so only the requirement could name one.
-        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices"))
+        // The Info.plist declares no Bonjour services, so only the requirement could name one.
         let checks = FakeChecks()
         checks.localNetworkResult = .denied
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
         let requirement = PermissionRequirement(.localNetwork, reason: "r")
         let cantCheck = RequirementStatus(overall: .unknown, targets: [:], note: "Can't check from here")
 
@@ -108,6 +113,62 @@ final class LocalStatusSourceTests: XCTestCase {
         XCTAssertEqual(neverAsked, cantCheck)
         XCTAssertEqual(asked, cantCheck)
         XCTAssertEqual(checks.calls, [])
+    }
+
+    /// The Bonjour type to browse for comes from the same Info.plist as the usage keys.
+    func testLocalNetworkBrowsesForTheTypeTheInfoPlistDeclares() async {
+        LocalStatusSource.markLocalNetworkAsked(in: defaults)
+        let checks = FakeChecks()
+        checks.localNetworkResult = .granted
+        var info = infoWithEveryUsageKey()
+        info["NSBonjourServices"] = ["_airplay._tcp"]
+
+        let status = await source(checks, info: info).status(for: PermissionRequirement(.localNetwork, reason: "r"))
+
+        XCTAssertEqual(status, RequirementStatus(overall: .granted))
+        XCTAssertEqual(checks.calls, ["localNetworkProbe(_airplay._tcp)"])
+    }
+
+    /// Without its usage string macOS kills the app when it asks, so the row
+    /// names the missing key for the app's developer.
+    func testAMissingUsageKeyIsNamedInTheNote() async {
+        let checks = FakeChecks()
+        checks.cameraResult = .notDetermined
+        checks.accessibilityResult = .granted
+        let camera = PermissionRequirement(.camera, reason: "r")
+
+        let missing = await source(checks, info: [:]).status(for: camera)
+        let declared = await source(checks, info: ["NSCameraUsageDescription": "To see you."]).status(for: camera)
+        let empty = await source(checks, info: ["NSCameraUsageDescription": ""]).status(for: camera)
+        let accessibility = PermissionRequirement(.accessibility, reason: "r")
+        let noKeyNeeded = await source(checks, info: [:]).status(for: accessibility)
+
+        let note = "This app's Info.plist is missing NSCameraUsageDescription"
+        XCTAssertEqual(missing, RequirementStatus(overall: .notDetermined, note: note))
+        XCTAssertEqual(declared, RequirementStatus(overall: .notDetermined))
+        XCTAssertEqual(empty, RequirementStatus(overall: .notDetermined, note: note), "an empty string is missing too")
+        XCTAssertEqual(noKeyNeeded, RequirementStatus(overall: .granted))
+    }
+
+    func testByDefaultTheKeysComeFromThisAppsInfoPlist() async {
+        // The test runner's Info.plist declares no usage strings.
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription"))
+        let source = LocalStatusSource(checks: FakeChecks(), defaults: defaults)
+
+        let status = await source.status(for: PermissionRequirement(.microphone, reason: "r"))
+
+        XCTAssertEqual(status.note, "This app's Info.plist is missing NSMicrophoneUsageDescription")
+    }
+
+    func testAMissingKeyNoteComesBeforeTheRowsOwnNote() async {
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+
+        let status = await source(checks, info: [:]).status(
+            for: PermissionRequirement(.automation, reason: "r", automationTargets: [alpha]))
+
+        XCTAssertEqual(
+            status.note, "This app's Info.plist is missing NSAppleEventsUsageDescription\nOpen Alpha to check")
     }
 
     func testAutomationHidesUninstalledAndUnknownWhenNotRunning() async {
@@ -170,7 +231,7 @@ final class LocalStatusSourceTests: XCTestCase {
     func testFoldersUseTCCService() async {
         let checks = FakeChecks()
         checks.tccResults = ["kTCCServiceSystemPolicyDownloadsFolder": .denied]
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
 
         let status = await source.status(for: PermissionRequirement(.downloadsFolder, reason: "r"))
 
@@ -209,7 +270,7 @@ final class LocalStatusSourceTests: XCTestCase {
         let checks = FakeChecks()
         checks.installed = [alpha.bundleID]
         checks.running = [alpha.bundleID]
-        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let source = self.source(checks)
 
         for permission in MacPermission.allCases {
             let requirement = PermissionRequirement(

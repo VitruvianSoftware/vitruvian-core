@@ -21,25 +21,30 @@
 import SwiftUI
 
 /// One permission: its icon, name and the app's reason, a live status pill, and
-/// at most one button.
+/// at most one button. While the row's ask runs, a spinner shows beside the
+/// button and the button is disabled.
 public struct PermissionRow: View {
     static let dragHint =
         "Click + below the list in System Settings, then drag the icon above into the window that opens."
 
     private let requirement: PermissionRequirement
     private let status: RequirementStatus?
+    private let isAsking: Bool
     private let onAllow: () -> Void
     private let onOpenSettings: () -> Void
 
-    /// A nil `status` means the first check hasn't finished yet.
+    /// A nil `status` means the first check hasn't finished yet. `isAsking` is
+    /// true while the row's ask runs (`PermissionCenter.asking`).
     public init(
         requirement: PermissionRequirement,
         status: RequirementStatus?,
+        isAsking: Bool = false,
         onAllow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.requirement = requirement
         self.status = status
+        self.isAsking = isAsking
         self.onAllow = onAllow
         self.onOpenSettings = onOpenSettings
     }
@@ -84,10 +89,18 @@ public struct PermissionRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let action = RowAction(status: status, origin: requirement.origin) {
-                Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
-                    .fixedSize()
-                    .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
+            HStack(spacing: 8) {
+                if isAsking {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityLabel("Asking for \(requirement.permission.title)")
+                }
+                if let action = RowAction(requirement: requirement, status: status) {
+                    Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
+                        .fixedSize()
+                        .disabled(isAsking)
+                        .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
+                }
             }
         }
         .padding(.vertical, 6)
@@ -182,6 +195,41 @@ enum RowAction: Equatable {
         }
     }
 
+    /// The button for one row: the rule above, with two exceptions for rows
+    /// this app asks about itself.
+    ///
+    /// - Automation: a target that isn't running can't be read, and the
+    ///   Automation pane lists no app that never asked, so Settings would be a
+    ///   dead end. "Allow…" (which launches each target hidden and asks) while
+    ///   no installed target is switched off and at least one isn't known to be
+    ///   on; "Open Settings" once one is off, since macOS won't ask again;
+    ///   nothing when none is installed or all are on.
+    /// - Full Disk Access: macOS never asks, so "Open Settings", where the
+    ///   person drags the app in.
+    init?(requirement: PermissionRequirement, status: RequirementStatus?) {
+        guard case .local = requirement.origin, let status else {
+            self.init(status: status, origin: requirement.origin)
+            return
+        }
+        switch requirement.permission {
+        case .automation:
+            // `targets` holds the installed targets only.
+            let installed = Array(status.targets.values)
+            if installed.contains(.denied) {
+                self = .openSettings
+            } else if installed.contains(where: { $0 != .granted }) {
+                self = .allow
+            } else {
+                return nil
+            }
+        case .fullDiskAccess:
+            guard status.overall != .granted else { return nil }
+            self = .openSettings
+        default:
+            self.init(status: status, origin: requirement.origin)
+        }
+    }
+
     var title: String {
         switch self {
         case .allow: "Allow…"
@@ -250,13 +298,20 @@ extension PermissionRequirement {
         }
     }
 
-    /// The helper app to offer for dragging into System Settings, when the row
-    /// should show it: a helper with a known location, a list that takes dragged
-    /// apps, and a check that says the permission is not on.
-    func draggableAppURL(for status: RequirementStatus?) -> URL? {
-        guard case .helper(let appURL?) = origin, permission.acceptsDraggedApps,
-              let status, status.overall != .granted
-        else { return nil }
-        return appURL
+    /// The app to offer for dragging into System Settings, when the row should
+    /// show it: a check that says the permission is not on, and either a helper
+    /// with a known location whose list takes dragged apps, or this app's own
+    /// Full Disk Access row (`localAppURL`), since macOS never asks for that one.
+    /// Other local rows need no icon: their ask adds the app to the list.
+    func draggableAppURL(for status: RequirementStatus?, localAppURL: URL = Bundle.main.bundleURL) -> URL? {
+        guard let status, status.overall != .granted else { return nil }
+        switch origin {
+        case .helper(let appURL?) where permission.acceptsDraggedApps:
+            return appURL
+        case .local where permission == .fullDiskAccess:
+            return localAppURL
+        default:
+            return nil
+        }
     }
 }

@@ -24,7 +24,7 @@ SOFTWARE.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build `packages/macos-permissions/swift`, the Swift module `MacPermissions`: the permission model, status checks that never prompt, helper-reported status, and the SwiftUI rows, first-run step, Settings view and window that every Mac app will reuse.
+**Goal:** Build `packages/macos-permissions`, the Swift module `MacPermissions`: the permission model, status checks that never prompt, helper-reported status, and the SwiftUI rows, first-run step, Settings view and window that every Mac app will reuse.
 
 **Architecture:** A pure model layer (permissions, statuses, requirements, the helper report) sits under two system seams: `PermissionChecks` (read-only; no method on it can prompt) and `PermissionAsker` (the only way to make macOS ask). `LocalStatusSource` and `HelperStatusSource` turn checks into statuses; `PermissionCenter` (`@MainActor ObservableObject`) owns live statuses and drives the views. Tests use fakes of both seams.
 
@@ -37,7 +37,7 @@ SOFTWARE.
 - License: MIT (VitruvianSoftware header on every file, as `packages/syntax-highlight`). Write everything fresh: copy nothing from Atrium (GPL-3) or Courier (AGPL-3).
 - macOS 14+, Swift 6 language mode (`features = ["swift.enable_v6"]`), Apple frameworks only, no third-party deps.
 - `Package.swift` MUST mirror `BUILD` (same targets, same sources); Code and Courier mirrors build with SwiftPM.
-- Public Bazel target: `//packages/macos-permissions/swift:MacPermissions`; every other target private.
+- Public Bazel target: `//packages/macos-permissions:MacPermissions`; every other target private.
 - No app-specific assumptions: no Vitruvian bundle IDs, product names or features in the package.
 - Reading status never prompts. Only `PermissionAsker` methods may, and only from a user click.
 - `TCCAccessPreflight` mapping: 0 → `.granted`, 1 → `.denied`, 2 → `.notDetermined`, anything else (or symbol missing) → `.unknown`. Use it only for `fullDiskAccess`, `desktopFolder`, `documentsFolder`, `downloadsFolder`.
@@ -61,36 +61,35 @@ SOFTWARE.
 packages/macos-permissions/
   README.md                 package docs (Decision 3 sections)
   catalog-info.yaml         Backstage library entry
-  swift/
-    BUILD                   swift_library MacPermissions (public), swift_test MacPermissionsTests, mirror_files
-    Package.swift           mirrors BUILD
-    Sources/MacPermissions/
-      Model/MacPermission.swift          enum + metadata (title, symbol, pane URL, plist keys, TCC service)
-      Model/PermissionStatus.swift       enum + preflight mapping + RequirementStatus
-      Model/PermissionRequirement.swift  struct + AutomationTarget + StatusOrigin
-      Model/HelperPermissionReport.swift Codable wire type
-      System/PermissionChecks.swift      protocol (read-only) + LivePermissionChecks
-      System/PermissionAsker.swift       protocol (may prompt) + LivePermissionAsker
-      System/TCCPreflight.swift          dlopen TCCAccessPreflight + responsible process path
-      System/LocalNetworkProbe.swift     Bonjour browse with timeout
-      Sources/LocalStatusSource.swift
-      Sources/HelperStatusSource.swift
-      PermissionCenter.swift
-      PermissionsOnboarding.swift        first-run rule
-      Views/PermissionRow.swift
-      Views/DraggableAppIcon.swift
-      Views/PermissionsList.swift
-      Views/PermissionsOnboardingView.swift
-      Views/PermissionsSettingsView.swift
-      Views/PermissionsWindowController.swift
-    Tests/MacPermissionsTests/
-      Fakes.swift
-      ModelTests.swift
-      HelperReportTests.swift
-      LocalStatusSourceTests.swift
-      PermissionCenterTests.swift
-      OnboardingRuleTests.swift
-      ViewSnapshotTests.swift
+  BUILD                     swift_library MacPermissions (public), swift_test MacPermissionsTests, mirror_files
+  Package.swift             mirrors BUILD
+  Sources/MacPermissions/
+    Model/MacPermission.swift          enum + metadata (title, symbol, pane URL, plist keys, TCC service)
+    Model/PermissionStatus.swift       enum + preflight mapping + RequirementStatus
+    Model/PermissionRequirement.swift  struct + AutomationTarget + StatusOrigin
+    Model/HelperPermissionReport.swift Codable wire type
+    System/PermissionChecks.swift      protocol (read-only) + LivePermissionChecks
+    System/PermissionAsker.swift       protocol (may prompt) + LivePermissionAsker
+    System/TCCPreflight.swift          dlopen TCCAccessPreflight + responsible process path
+    System/LocalNetworkProbe.swift     Bonjour browse with timeout
+    Sources/LocalStatusSource.swift
+    Sources/HelperStatusSource.swift
+    PermissionCenter.swift
+    PermissionsOnboarding.swift        first-run rule
+    Views/PermissionRow.swift
+    Views/DraggableAppIcon.swift
+    Views/PermissionsList.swift
+    Views/PermissionsOnboardingView.swift
+    Views/PermissionsSettingsView.swift
+    Views/PermissionsWindowController.swift
+  Tests/MacPermissionsTests/
+    Fakes.swift
+    ModelTests.swift
+    HelperReportTests.swift
+    LocalStatusSourceTests.swift
+    PermissionCenterTests.swift
+    OnboardingRuleTests.swift
+    ViewSnapshotTests.swift
 ```
 
 ---
@@ -98,7 +97,7 @@ packages/macos-permissions/
 ### Task 1: Package skeleton and model
 
 **Files:**
-- Create: `packages/macos-permissions/{README.md,catalog-info.yaml}`, `packages/macos-permissions/swift/{BUILD,Package.swift}`
+- Create: `packages/macos-permissions/{README.md,catalog-info.yaml}`, `packages/macos-permissions/{BUILD,Package.swift}`
 - Create: `Sources/MacPermissions/Model/{MacPermission,PermissionStatus,PermissionRequirement}.swift`
 - Test: `Tests/MacPermissionsTests/ModelTests.swift`
 - Modify: `packages/README.md` (regenerate with `bazel run //tools/packages-index -- --write`)
@@ -123,10 +122,10 @@ packages/macos-permissions/
 
 - [ ] **Step 2: Run them to see them fail**
 
-Run: `bazel test --config=macos-app //packages/macos-permissions/swift:MacPermissionsTests`
+Run: `bazel test --config=macos-app //packages/macos-permissions:MacPermissionsTests`
 Expected: build failure (types not defined).
 
-- [ ] **Step 3: Write the skeleton and the model.** `BUILD` copies `packages/syntax-highlight/BUILD` (swift_library `MacPermissions`, `features = ["swift.enable_v6"]`, `APPLE_TOOLCHAIN_ONLY`, public; `swift_test` `MacPermissionsTests` depending only on `:MacPermissions` (no `MacTestSupport`: the Code, Courier and Speaker mirrors copy this folder beside the app, where a path to `macos-test-support` would not resolve); `filegroup mirror_files` with visibility for `//apps/desktop/vitruvian-code/macos:__pkg__` and `//apps/desktop/vitruvian-courier/app:__pkg__`). `Package.swift` mirrors it (product `MacPermissions`; no package dependencies at all). README sections: what it gives you, when to use it, when not to (Atrium keeps its own system), example, depend on it, constraints (incl. "status reads never prompt" and the private `TCCAccessPreflight` note). `catalog-info.yaml` like `packages/syntax-highlight` with name `macos-permissions`, tags `swift, macos, permissions, tcc, swiftui`, `vitruvian.dev/bazel-target: //packages/macos-permissions/swift:MacPermissions`.
+- [ ] **Step 3: Write the skeleton and the model.** `BUILD` copies `packages/syntax-highlight/BUILD` (swift_library `MacPermissions`, `features = ["swift.enable_v6"]`, `APPLE_TOOLCHAIN_ONLY`, public; `swift_test` `MacPermissionsTests` depending only on `:MacPermissions` (no `MacTestSupport`: the Code, Courier and Speaker mirrors copy this folder beside the app, where a path to `macos-test-support` would not resolve); `filegroup mirror_files` with visibility for `//apps/desktop/vitruvian-code/macos:__pkg__` and `//apps/desktop/vitruvian-courier/app:__pkg__`). `Package.swift` mirrors it (product `MacPermissions`; no package dependencies at all). README sections: what it gives you, when to use it, when not to (Atrium keeps its own system), example, depend on it, constraints (incl. "status reads never prompt" and the private `TCCAccessPreflight` note). `catalog-info.yaml` like `packages/syntax-highlight` with name `macos-permissions`, tags `swift, macos, permissions, tcc, swiftui`, `vitruvian.dev/bazel-target: //packages/macos-permissions:MacPermissions`.
 
 - [ ] **Step 4: Run the tests** — same command; Expected: PASS. Then `bazel run //tools/packages-index -- --write` and confirm `packages/README.md` gains a `macos-permissions` row.
 
@@ -155,7 +154,7 @@ Expected: build failure (types not defined).
   - `testHelperDownReadsUnknownWithNote`: `HelperStatusSource(fetch: { throw URLError(.cannotConnectToHost) })` → `status(for: PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: nil)))` is `RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't running")`.
   - `testPreflightOfBogusServiceIsNotGranted`: `TCCPreflight.status(service: "kTCCServiceBogusForTest") != .granted` (live call; never prompts).
 
-- [ ] **Step 2: Run to see them fail** — `bazel test --config=macos-app //packages/macos-permissions/swift:MacPermissionsTests` → FAIL (types missing).
+- [ ] **Step 2: Run to see them fail** — `bazel test --config=macos-app //packages/macos-permissions:MacPermissionsTests` → FAIL (types missing).
 - [ ] **Step 3: Implement** the four files per the Interfaces block. `HelperPermissionReport` uses a custom `init(from:)` with `decodeIfPresent` for `services`.
 - [ ] **Step 4: Run tests** → PASS.
 - [ ] **Step 5: Commit** — `bazel run //tools/git:commit -- --agent wren -m "feat(macos-permissions): read TCC status and helper reports" packages/macos-permissions`
@@ -235,7 +234,7 @@ Expected: build failure (types not defined).
 - [ ] **Step 1: Failing render test.** `ViewSnapshotTests.testRowsRenderEveryState` (`@MainActor`): build a `PermissionCenter` with a `FakeSource` giving one requirement per status (granted camera, denied microphone, notDetermined contacts, unknown automation with two targets and a note, helper-origin screen recording with `appURL: URL(fileURLWithPath: "/System/Applications/Calculator.app")`), `await center.refresh()`, host `PermissionsOnboardingView` and `PermissionsSettingsView` in an `NSHostingView` 560 wide under both `.aqua` and `.darkAqua`, `layoutSubtreeIfNeeded()`, and assert `fittingSize.height > 200`; write a PNG of each to `$TEST_UNDECLARED_OUTPUTS_DIR` (via `bitmapImageRepForCachingDisplay` + `cacheDisplay`) for eyeballing. No `MacTestSupport` (see Task 1).
 - [ ] **Step 2: Run to see it fail** → FAIL.
 - [ ] **Step 3: Implement the views.** Follow system styling (no custom palette); SF Symbols from `MacPermission.symbolName`.
-- [ ] **Step 4: Run tests** → PASS; open the PNGs from the test outputs (`bazel-testlogs/packages/macos-permissions/swift/MacPermissionsTests/test.outputs/outputs.zip`) and look at them: every state readable in light and dark.
+- [ ] **Step 4: Run tests** → PASS; open the PNGs from the test outputs (`bazel-testlogs/packages/macos-permissions/MacPermissionsTests/test.outputs/outputs.zip`) and look at them: every state readable in light and dark.
 - [ ] **Step 5: Commit** — `-m "feat(macos-permissions): onboarding step, settings view and window"`
 
 ---
