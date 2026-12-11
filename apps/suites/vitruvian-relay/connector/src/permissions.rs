@@ -36,7 +36,11 @@
 //! no remote call and no `vrelay mcp` tool can, and a request names services
 //! (`desktop`, `applescript`, …), never paths. Full Disk Access is never in
 //! one: macOS has no dialog for it, so this command opens System Settings
-//! and shows the app in the Finder instead.
+//! and shows the app in the Finder instead. Accessibility and Screen
+//! Recording can only be finished there too (macOS adds the app to the list
+//! switched off, or shows nothing from a background program), so when either
+//! is chosen and still not allowed after the wait, this command opens its
+//! pane and shows the app in the Finder as well.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -69,9 +73,7 @@ const NOT_A_TERMINAL: &str = "Run this in a terminal on the Mac to set them up."
 const TIMED_OUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
-const TURN_ON_IN_SETTINGS: &str =
-    "If you clicked Open System Settings, turn on Vitruvian Desktop Relay \
-                                   there; vrelay sees the change within a minute.";
+const NO_APPLESCRIPT_QUESTION: &str = "macOS didn't show the AppleScript question.";
 
 /// Where the installer puts the app (scripts `Paths.app`), under `home`.
 pub fn app_path(home: &Path) -> PathBuf {
@@ -384,25 +386,56 @@ const OPTIONAL: [(Service, &str); 4] = [
     ),
 ];
 
-/// What to say after the wait about what was chosen and is not allowed
-/// yet: AppleScript still unknown means macOS could not ask at all;
-/// Accessibility and Screen Recording are switched on in System Settings,
-/// after the asking is over.
+/// What the pane is called in System Settings, for the line that says where
+/// to switch it on.
+fn pane_name(s: Service) -> &'static str {
+    match s {
+        Service::ScreenRecording => "Screen & System Audio Recording",
+        _ => "Accessibility",
+    }
+}
+
+/// What to say after the wait about what was chosen and is not allowed yet.
+///
+/// AppleScript still unknown means macOS could not ask at all; still not
+/// asked means it showed nothing. Accessibility and Screen Recording cannot
+/// be finished from a dialog (macOS only adds the app to the list switched
+/// off, or shows nothing from a background program), so for each of them
+/// not allowed this opens its pane in System Settings and, once for both,
+/// shows the app in the Finder (as for Full Disk Access) so it can be
+/// dragged in if it is not listed; the line says what to do there.
 /// (`answered`: the last report came after the asking was done.)
-fn follow_ups(chosen: &[Service], last: Option<&Report>, answered: bool) -> Vec<&'static str> {
+fn follow_ups(
+    chosen: &[Service],
+    last: Option<&Report>,
+    answered: bool,
+    opener: &dyn Opener,
+    app: &Path,
+) -> Vec<String> {
     let st = |s| last.map_or(State::Unknown, |r| state_of(r, s));
     let mut out = Vec::new();
-    if answered
-        && chosen.contains(&Service::AppleScript)
-        && st(Service::AppleScript) == State::Unknown
-    {
-        out.push(NO_SYSTEM_EVENTS);
+    if answered && chosen.contains(&Service::AppleScript) {
+        match st(Service::AppleScript) {
+            State::Unknown => out.push(NO_SYSTEM_EVENTS.to_string()),
+            State::NotAsked => out.push(NO_APPLESCRIPT_QUESTION.to_string()),
+            State::Allowed | State::NotAllowed => {}
+        }
     }
-    if [Service::Accessibility, Service::ScreenRecording]
-        .into_iter()
-        .any(|s| chosen.contains(&s) && st(s) != State::Allowed)
-    {
-        out.push(TURN_ON_IN_SETTINGS);
+    let mut revealed = false;
+    for s in [Service::Accessibility, Service::ScreenRecording] {
+        if !chosen.contains(&s) || st(s) == State::Allowed {
+            continue;
+        }
+        opener.open_url(&s.settings_url());
+        if !revealed {
+            opener.reveal(app);
+            revealed = true;
+        }
+        out.push(format!(
+            "Switch on Vitruvian Desktop Relay under {} in System Settings. If it isn't listed, \
+             click + and drag it in from the Finder window.",
+            pane_name(s)
+        ));
     }
     out
 }
@@ -531,7 +564,13 @@ pub fn run_with(
     if let Some(r) = &last {
         w(out, &privacy::render(r))?;
     }
-    for line in follow_ups(&chosen, last.as_ref(), answered) {
+    for line in follow_ups(
+        &chosen,
+        last.as_ref(),
+        answered,
+        opener,
+        &app_path(&cfg.home),
+    ) {
         w(out, &format!("{line}\n"))?;
     }
     if !answered {

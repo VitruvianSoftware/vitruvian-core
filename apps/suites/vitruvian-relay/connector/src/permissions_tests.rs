@@ -830,72 +830,158 @@ fn a_report_from_the_same_second_is_not_an_answer() {
     assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
 }
 
-const TURN_ON: &str =
-    "If you clicked Open System Settings, turn on Vitruvian Desktop Relay there; \
-                       vrelay sees the change within a minute.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
+const NO_QUESTION: &str = "macOS didn't show the AppleScript question.";
+const ACCESSIBILITY_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
+const SCREEN_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 
-#[test]
-fn accessibility_or_screen_recording_not_on_yet_says_where_to_turn_it_on() {
-    let (_root, cfg) = setup("turn-on", &[]);
-    // Asked about, but switched on only in System Settings: still not
-    // allowed when the asking is done.
-    for (input, chosen) in [
-        ("y\nn\nn\n", "accessibility"),
-        ("n\ny\nn\n", "screen_recording"),
-    ] {
-        let agent = FakeAgent::new(|now| {
-            Some(report_with(now, |s| {
-                if s == Service::AppleScript {
-                    State::Allowed
-                } else {
-                    State::Unknown
-                }
-            }))
-        })
-        .answering(&cfg.dir, 1);
-        let clock = Clock::at(1000);
-        let mut input = Cursor::new(input);
-        let (r, out) = run_flow(
-            &cfg,
-            true,
-            &mut input,
-            &agent,
-            &FakeOpener::default(),
-            &clock,
-        );
-        r.unwrap();
-        assert_eq!(request_items(&cfg.dir), vec![chosen]);
-        assert!(out.ends_with(&format!("{TURN_ON}\n")), "{chosen}: {out}");
-        assert!(!out.contains(TIMEOUT), "{out}");
-    }
-    // Allowed by then: nothing more to say.
-    let agent = FakeAgent::new(|now| {
+fn turn_on(pane: &str) -> String {
+    format!(
+        "Switch on Vitruvian Desktop Relay under {pane} in System Settings. If it isn't listed, \
+         click + and drag it in from the Finder window."
+    )
+}
+
+/// Runs the flow with an agent that finishes asking after a second and then
+/// reports `after` for each service (everything allowed except what `after`
+/// says), the questions answered by `answers` (in the order: folders if
+/// offered, AppleScript, Accessibility, Screen Recording, Full Disk Access).
+fn flow_after(
+    name: &str,
+    answers: &str,
+    after: impl Fn(Service) -> State + 'static,
+) -> (Config, FakeOpener, String) {
+    let (_root, cfg) = setup(name, &[]);
+    let agent = FakeAgent::new(move |now| {
         Some(report_with(now, |s| {
-            if now > 1000 || s == Service::AppleScript {
-                State::Allowed
+            if now > 1000 {
+                after(s)
             } else {
                 State::Unknown
             }
         }))
     })
     .answering(&cfg.dir, 1);
+    let opener = FakeOpener::default();
     let clock = Clock::at(1000);
-    let mut input = Cursor::new("y\ny\nn\n");
-    let (r, out) = run_flow(
-        &cfg,
-        true,
-        &mut input,
-        &agent,
-        &FakeOpener::default(),
-        &clock,
-    );
+    let mut input = Cursor::new(answers.to_string());
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
     r.unwrap();
-    assert!(!out.contains(TURN_ON), "{out}");
-    // Nor when only AppleScript was chosen.
-    let agent =
-        FakeAgent::new(|now| Some(report_with(now, |_| State::Unknown))).answering(&cfg.dir, 1);
+    (cfg, opener, out)
+}
+
+#[test]
+fn accessibility_or_screen_recording_not_on_yet_opens_its_pane_and_says_what_to_do() {
+    // Asked about, but switched on only in System Settings: still not
+    // allowed when the asking is done (or never even listed).
+    for (answers, chosen, url, pane) in [
+        (
+            "n\ny\nn\nn\n",
+            "accessibility",
+            ACCESSIBILITY_URL,
+            "Accessibility",
+        ),
+        (
+            "n\nn\ny\nn\n",
+            "screen_recording",
+            SCREEN_URL,
+            "Screen & System Audio Recording",
+        ),
+    ] {
+        for stuck in [State::NotAllowed, State::NotAsked, State::Unknown] {
+            let (cfg, opener, out) = flow_after("turn-on", answers, move |s| match s {
+                Service::Accessibility | Service::ScreenRecording => stuck,
+                _ => State::Allowed,
+            });
+            assert_eq!(request_items(&cfg.dir), vec![chosen]);
+            assert!(
+                out.ends_with(&format!("{}\n", turn_on(pane))),
+                "{chosen} {stuck:?}: {out}"
+            );
+            assert!(!out.contains(TIMEOUT), "{out}");
+            assert_eq!(*opener.urls.borrow(), vec![url.to_string()], "{chosen}");
+            assert_eq!(
+                *opener.revealed.borrow(),
+                vec![app_path(&cfg.home)],
+                "{chosen}"
+            );
+        }
+    }
+}
+
+#[test]
+fn both_not_on_yet_open_both_panes_and_show_the_app_once() {
+    let (cfg, opener, out) = flow_after("turn-on-both", "n\ny\ny\nn\n", |s| match s {
+        Service::Accessibility | Service::ScreenRecording => State::NotAllowed,
+        _ => State::Allowed,
+    });
+    assert_eq!(
+        *opener.urls.borrow(),
+        vec![ACCESSIBILITY_URL.to_string(), SCREEN_URL.to_string()]
+    );
+    assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
+    assert!(
+        out.ends_with(&format!(
+            "{}\n{}\n",
+            turn_on("Accessibility"),
+            turn_on("Screen & System Audio Recording")
+        )),
+        "{out}"
+    );
+    // Only the one still off is opened.
+    let (cfg, opener, out) = flow_after("turn-on-one-of-two", "n\ny\ny\nn\n", |s| match s {
+        Service::ScreenRecording => State::NotAllowed,
+        _ => State::Allowed,
+    });
+    assert_eq!(*opener.urls.borrow(), vec![SCREEN_URL.to_string()]);
+    assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
+    assert!(!out.contains(&turn_on("Accessibility")), "{out}");
+}
+
+#[test]
+fn nothing_opens_when_they_are_allowed_or_were_not_chosen() {
+    // Allowed by then.
+    let (_, opener, out) = flow_after("on-already", "n\ny\ny\nn\n", |_| State::Allowed);
+    assert!(opener.urls.borrow().is_empty(), "{:?}", opener.urls);
+    assert!(opener.revealed.borrow().is_empty());
+    assert!(!out.contains("Switch on"), "{out}");
+    // Only AppleScript chosen (answered, whatever the others read).
+    let (_, opener, out) = flow_after("applescript-only", "y\nn\nn\nn\n", |s| match s {
+        Service::AppleScript => State::Allowed,
+        _ => State::NotAllowed,
+    });
+    assert!(opener.urls.borrow().is_empty(), "{:?}", opener.urls);
+    assert!(opener.revealed.borrow().is_empty());
+    assert!(!out.contains("Switch on"), "{out}");
+}
+
+#[test]
+fn applescript_not_asked_after_asking_says_macos_showed_nothing() {
+    let (_, opener, out) = flow_after("no-question", "y\nn\nn\nn\n", |s| match s {
+        Service::AppleScript => State::NotAsked,
+        _ => State::Allowed,
+    });
+    assert!(out.ends_with(&format!("{NO_QUESTION}\n")), "{out}");
+    assert!(opener.urls.borrow().is_empty());
+    // Answered either way: no such line.
+    for answer in [State::Allowed, State::NotAllowed] {
+        let (_, _, out) = flow_after("question-answered", "y\nn\nn\nn\n", move |s| match s {
+            Service::AppleScript => answer,
+            _ => State::Allowed,
+        });
+        assert!(!out.contains(NO_QUESTION), "{answer:?}: {out}");
+    }
+    // Before the asking is done it proves nothing.
+    let (_root, cfg) = setup("no-question-unanswered", &[]);
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| match s {
+            Service::AppleScript => State::NotAsked,
+            _ => State::Allowed,
+        }))
+    });
     let mut input = Cursor::new("y\nn\nn\nn\n");
     let (_, out) = run_flow(
         &cfg,
@@ -903,9 +989,10 @@ fn accessibility_or_screen_recording_not_on_yet_says_where_to_turn_it_on() {
         &mut input,
         &agent,
         &FakeOpener::default(),
-        &clock,
+        &Clock::at(1000),
     );
-    assert!(!out.contains(TURN_ON), "{out}");
+    assert!(!out.contains(NO_QUESTION), "{out}");
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
 }
 
 #[test]

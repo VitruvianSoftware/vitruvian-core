@@ -101,10 +101,14 @@ question at a time:
   - AppleScript: lets remote calls control other apps. Risk: it can drive
     anything you could.
   - Accessibility: lets remote calls press keys and click. Risk: it also lets
-    them read what apps show.
+    them read what apps show. macOS only adds the app to the list switched
+    off, so vrelay opens the pane in System Settings and shows Vitruvian
+    Desktop Relay in Finder. Switch it on there, or click + and drag the app
+    in if it isn't listed.
   - Screen Recording (its pane is called Screen & System Audio Recording):
     lets remote calls see your screen. Risk: they can see
-    everything on it.
+    everything on it. macOS often shows no dialog for it, so it is finished
+    the same way as Accessibility, in System Settings.
   - Full Disk Access: reaches everything, including Mail, Messages and other
     apps' data. Most people should say no. macOS has no dialog for this one,
     so vrelay opens System Settings and shows Vitruvian Desktop Relay in Finder. Click
@@ -123,7 +127,12 @@ trying; if this stays, restart vrelay." If vrelay isn't running, or is an older 
 "Permissions: not known (vrelay is not running, or is older than this
 version)." While dialogs are open it adds "Waiting for an answer on
 the Mac". If nothing has been asked yet it points at `vrelay permissions`. The
-block is refreshed every minute, so it can lag a change by that long.
+block is refreshed every minute, so it can lag a change by that long. Each
+check runs in a short-lived process of its own (the hidden
+`vrelay permissions --probe`), because macOS answers one long-running process
+with what it said the first time, whatever you change later. If that process
+fails or takes more than 30 seconds, every item reads "unknown" and
+the log says why, never an older answer.
 
 **A blocked call can say how to fix it.** The result gets one added line:
 where to turn the switch on (System Settings → Privacy & Security → the right
