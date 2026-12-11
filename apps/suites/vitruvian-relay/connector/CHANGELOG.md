@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.5...vitruvian-relay-connector-v0.1.6) (2026-12-11)
+
+
+### Features
+
+* **vrelay:** a setup window that walks people through macOS permissions ([#6413](https://github.com/VitruvianSoftware/vitruvian-core/issues/6413)) ([692983a](https://github.com/VitruvianSoftware/vitruvian-core/commit/692983a3c840e19ab5bef2f859e5db8a390f396d))
+* **vrelay:** run as Vitruvian Desktop Relay.app and set up macOS permissions up front ([#6397](https://github.com/VitruvianSoftware/vitruvian-core/issues/6397)) ([d6125b9](https://github.com/VitruvianSoftware/vitruvian-core/commit/d6125b9b390f3641c735e90069d67a49f2fa04d5))
+
 ## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.4...vitruvian-relay-connector-v0.1.5) (2026-12-10)
 
 
