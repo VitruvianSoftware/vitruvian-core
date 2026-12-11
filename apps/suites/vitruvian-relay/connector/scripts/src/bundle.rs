@@ -40,6 +40,54 @@ pub const BUNDLE_ID: &str = "dev.vitruvian.vrelay";
 const INFO_PLIST_IN: &str = include_str!("../macos/Info.plist.in");
 const ICON: &[u8] = include_bytes!("../macos/AppIcon.icns");
 
+/// The hardened-runtime entitlements the app and the top-level `vrelay` are
+/// signed with (`codesign --entitlements`). Without them macOS refuses, with
+/// no dialog, the prompts a hardened program may trigger (AppleScript, the
+/// camera, contacts, ...), for the app and for the programs it runs.
+pub const ENTITLEMENTS: &str = include_str!("../macos/vrelay.entitlements");
+
+/// [`ENTITLEMENTS`] written to a file of its own, for `codesign` to read.
+/// The folder holding it is private to this process and removed when this
+/// is dropped.
+pub struct EntitlementsFile {
+    dir: PathBuf,
+    pub path: PathBuf,
+}
+
+impl EntitlementsFile {
+    pub fn write() -> Result<EntitlementsFile, String> {
+        use std::os::unix::fs::DirBuilderExt;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        for n in 0..100u32 {
+            let dir = std::env::temp_dir().join(format!(
+                "vrelay-entitlements-{}-{nanos:x}-{n}",
+                std::process::id()
+            ));
+            match std::fs::DirBuilder::new().mode(0o700).create(&dir) {
+                Ok(()) => {
+                    let path = dir.join("vrelay.entitlements");
+                    let file = EntitlementsFile { dir, path };
+                    // On failure the drop removes the folder.
+                    std::fs::write(&file.path, ENTITLEMENTS)
+                        .map_err(|e| format!("write {}: {e}", file.path.display()))?;
+                    return Ok(file);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("create {}: {e}", dir.display())),
+            }
+        }
+        Err("could not make a folder for the entitlements file".into())
+    }
+}
+
+impl Drop for EntitlementsFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// Every privacy usage key in the Info.plist, with the phrase that ends its
 /// sentence: "A program that an AI app runs on this Mac through Vitruvian
 /// Desktop Relay wants to `<phrase>`. Vitruvian Desktop Relay does not do this by

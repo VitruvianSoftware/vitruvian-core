@@ -1001,7 +1001,14 @@ fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
     // Signed under its own name, then moved: the signature covers what is
     // inside the bundle, not its folder's name.
     match &prep.identity {
-        Some(id) => sign_path(&i.tools, id, &built, None, i.timing.sign_backoff)?,
+        Some(id) => sign_path(
+            &i.tools,
+            id,
+            &built,
+            None,
+            Entitlements::Vrelay,
+            i.timing.sign_backoff,
+        )?,
         None => package::resign_ad_hoc(&i.tools, &built)?,
     }
     std::fs::rename(&built, &prep.app)
@@ -1353,6 +1360,15 @@ pub(crate) fn find_identity(tools: &Tools) -> Result<Identity> {
     })
 }
 
+/// Whether a signature carries [`bundle::ENTITLEMENTS`]. Everything that
+/// runs vrelay (the app, the top-level `vrelay`) does; the `install` helper
+/// never triggers a prompt, so it does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entitlements {
+    None,
+    Vrelay,
+}
+
 /// Signs as the Mac apps are signed (`codesign_with_timestamp_retry` in
 /// apps/desktop/vitruvian-atrium/build.sh: `--strip-disallowed-xattrs`,
 /// hardened runtime, secure timestamp, 3 tries with a growing wait), then
@@ -1362,9 +1378,10 @@ pub(crate) fn sign(
     id: &Identity,
     bin: &Path,
     identifier: &str,
+    entitlements: Entitlements,
     backoff: Duration,
 ) -> Result<()> {
-    sign_path(tools, id, bin, Some(identifier), backoff)
+    sign_path(tools, id, bin, Some(identifier), entitlements, backoff)
 }
 
 /// [`sign`], for a binary or a bundle. `identifier: None` leaves the
@@ -1375,8 +1392,14 @@ pub(crate) fn sign_path(
     id: &Identity,
     bin: &Path,
     identifier: Option<&str>,
+    entitlements: Entitlements,
     backoff: Duration,
 ) -> Result<()> {
+    // Written once for all the tries, and removed when this returns.
+    let file = match entitlements {
+        Entitlements::Vrelay => Some(bundle::EntitlementsFile::write()?),
+        Entitlements::None => None,
+    };
     let mut last = String::new();
     for attempt in 1..=SIGN_ATTEMPTS {
         let mut cmd = Command::new(&tools.codesign);
@@ -1385,6 +1408,9 @@ pub(crate) fn sign_path(
             "runtime",
             "--timestamp",
         ]);
+        if let Some(f) = &file {
+            cmd.arg("--entitlements").arg(&f.path);
+        }
         if let Some(identifier) = identifier {
             cmd.args(["--identifier", identifier]);
         }

@@ -297,6 +297,7 @@ pub fn sign_vrelay(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
         &id,
         &folder.join("vrelay"),
         crate::IDENTIFIER,
+        crate::Entitlements::Vrelay,
         backoff,
     )?;
     Ok(id.name)
@@ -314,6 +315,7 @@ pub fn sign_app(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> R
         &id,
         &folder.join(crate::bundle::APP_NAME),
         None,
+        crate::Entitlements::Vrelay,
         backoff,
     )?;
     Ok(id.name)
@@ -328,6 +330,7 @@ pub fn sign_install(tools: &Tools, folder: &Path, backoff: std::time::Duration) 
         &id,
         &folder.join("install"),
         INSTALL_IDENTIFIER,
+        crate::Entitlements::None,
         backoff,
     )?;
     Ok(id.name)

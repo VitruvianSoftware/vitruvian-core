@@ -64,6 +64,7 @@ rust_library(
         "com.vitruvian.vrelay.update.plist",
         "macos/AppIcon.icns",
         "macos/Info.plist.in",
+        "macos/vrelay.entitlements",
         "src/search_probe.mjs",
     ],
     crate_name = "vrelay_install",

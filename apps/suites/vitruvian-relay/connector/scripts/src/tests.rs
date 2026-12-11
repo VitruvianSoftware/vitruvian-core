@@ -419,6 +419,7 @@ fn install_signs_and_loads_in_order() {
             && lines[sign].contains("--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98")
             && lines[sign].contains("--options runtime")
             && lines[sign].contains("--timestamp")
+            && lines[sign].contains(" --entitlements ")
             && lines[sign].contains("--strip-disallowed-xattrs"),
         "{}",
         lines[sign]
@@ -2115,13 +2116,18 @@ fn install_lays_out_app_and_link() {
         .share
         .join("Vitruvian Desktop Relay.app.build")
         .join("Vitruvian Desktop Relay.app");
+    // (With the entitlements, from a temporary file whose path is cut out.)
     let sign = calls
-        .find(&format!(
-            "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
-             --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}\n",
-            built.display()
-        ))
+        .find("codesign --force --strip-disallowed-xattrs --options runtime --timestamp --entitlements ")
         .unwrap_or_else(|| panic!("{calls}"));
+    let line = calls[sign..].lines().next().unwrap();
+    assert!(
+        line.ends_with(&format!(
+            "/vrelay.entitlements --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            built.display()
+        )),
+        "{line}"
+    );
     assert!(sign < calls.find("launchctl bootout").unwrap(), "{calls}");
     // A second install replaces it the same way.
     w.run().0.unwrap();
@@ -2145,6 +2151,8 @@ fn unsigned_install_signs_the_app_ad_hoc() {
         "{calls}"
     );
     assert!(!calls.contains("--timestamp"), "{calls}");
+    // Ad hoc signing carries no entitlements.
+    assert!(!calls.contains("--entitlements"), "{calls}");
     assert!(!calls.contains("security"), "{calls}");
 }
 

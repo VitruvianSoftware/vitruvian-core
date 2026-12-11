@@ -286,7 +286,24 @@ fn fake_codesign(t: &Path) -> Tools {
     let log = t.join("calls.log");
     Tools {
         launchctl: bin.join("launchctl"),
-        codesign: write("codesign", format!("echo \"codesign $*\" >> {}", log.display())),
+        // Records its arguments, and keeps a copy of the file given to
+        // `--entitlements` as `ent-<last argument's name>` beside the log (the
+        // real file is removed once codesign is done with it).
+        codesign: write(
+            "codesign",
+            format!(
+                "echo \"codesign $*\" >> {log}\n\
+                 prev=''; ent=''; last=''\n\
+                 for a in \"$@\"; do\n\
+                   if [ \"$prev\" = --entitlements ]; then ent=\"$a\"; fi\n\
+                   prev=\"$a\"; last=\"$a\"\n\
+                 done\n\
+                 if [ -n \"$ent\" ]; then cp \"$ent\" \"{dir}/ent-$(basename \"$last\")\"; fi\n\
+                 true",
+                log = log.display(),
+                dir = t.display()
+            ),
+        ),
         security: write(
             "security",
             "echo '  1) FEDCBA9876543210FEDCBA9876543210FEDCBA98 \"Developer ID Application: Some One (TEAM123456)\"'".into(),
@@ -374,6 +391,20 @@ fn signing_covers_both_binaries_with_hardened_runtime() {
         2,
         "{calls}"
     );
+    // vrelay carries the entitlements; install, which never triggers a
+    // prompt, does not.
+    assert!(signs[0].contains(" --entitlements "), "{}", signs[0]);
+    assert!(!signs[1].contains("--entitlements"), "{}", signs[1]);
+    let given = std::fs::read_to_string(t.join("ent-vrelay")).unwrap();
+    assert_eq!(given, crate::bundle::ENTITLEMENTS);
+    assert!(!t.join("ent-install").exists());
+    // The temporary file is gone once signing is done.
+    let path = signs[0]
+        .split(" --entitlements ")
+        .nth(1)
+        .and_then(|r| r.split(' ').next())
+        .unwrap();
+    assert!(!Path::new(path).exists(), "{path} was left behind");
 }
 
 #[test]
@@ -1060,13 +1091,26 @@ fn sign_app_signs_the_bundle_with_hardened_runtime_and_verifies_it() {
     let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
     let lines: Vec<&str> = calls.lines().collect();
     assert_eq!(lines.len(), 2, "{calls}");
+    // The entitlements file is a temporary one, so its path is cut out.
+    let (before, after) = lines[0]
+        .split_once(" --entitlements ")
+        .unwrap_or_else(|| panic!("no --entitlements: {}", lines[0]));
     assert_eq!(
-        lines[0],
+        before,
+        "codesign --force --strip-disallowed-xattrs --options runtime --timestamp"
+    );
+    let (ent_path, rest) = after.split_once(' ').unwrap();
+    assert!(ent_path.ends_with("/vrelay.entitlements"), "{ent_path}");
+    assert_eq!(
+        rest,
         format!(
-            "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
-             --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            "--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
             folder.join("Vitruvian Desktop Relay.app").display()
         )
+    );
+    assert_eq!(
+        std::fs::read_to_string(t.join("ent-Vitruvian Desktop Relay.app")).unwrap(),
+        crate::bundle::ENTITLEMENTS
     );
     assert_eq!(
         lines[1],
@@ -1075,6 +1119,31 @@ fn sign_app_signs_the_bundle_with_hardened_runtime_and_verifies_it() {
             folder.join("Vitruvian Desktop Relay.app").display()
         )
     );
+}
+
+#[test]
+fn the_entitlements_are_hardened_runtime_resource_access_only() {
+    let e = crate::bundle::ENTITLEMENTS;
+    for key in [
+        "com.apple.security.automation.apple-events",
+        "com.apple.security.device.camera",
+        "com.apple.security.device.audio-input",
+        "com.apple.security.personal-information.addressbook",
+        "com.apple.security.personal-information.calendars",
+        "com.apple.security.personal-information.location",
+        "com.apple.security.personal-information.photos-library",
+    ] {
+        let after = e
+            .split(&format!("<key>{key}</key>"))
+            .nth(1)
+            .unwrap_or_else(|| panic!("no {key}"));
+        assert!(after.trim_start().starts_with("<true/>"), "{key}");
+    }
+    // Nothing else: no sandbox, and no code-signing exceptions.
+    assert!(!e.contains("com.apple.security.app-sandbox"));
+    assert!(!e.contains("com.apple.security.cs."));
+    assert_eq!(e.matches("<key>").count(), 7, "{e}");
+    assert_eq!(e.matches("<true/>").count(), 7, "{e}");
 }
 
 #[test]
