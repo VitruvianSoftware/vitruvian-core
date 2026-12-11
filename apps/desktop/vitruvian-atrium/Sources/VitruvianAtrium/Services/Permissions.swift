@@ -546,11 +546,23 @@ package final class Permissions: ObservableObject {
         guard !checkingLocalNetwork, !askingLocalNetwork else { return }
         checkingLocalNetwork = true
         Task { @MainActor [weak self] in
-            let state = await Self.readLocalNetwork()
+            let read = await Self.readLocalNetwork()
             guard let self else { return }
             self.checkingLocalNetwork = false
+            // A request may have started while this read was out.
+            let state = Self.localNetworkAfterRefresh(read, current: self.localNetwork,
+                                                      asking: self.askingLocalNetwork)
             if self.localNetwork != state { self.localNetwork = state }
         }
+    }
+
+    /// What a refresh's read leaves the row at. A read that comes back while
+    /// a request is waiting for its answer is dropped: it was taken before
+    /// the ask, so it would put back not checked over checking.
+    nonisolated package static func localNetworkAfterRefresh(_ read: LocalNetworkPermissionState,
+                                                              current: LocalNetworkPermissionState,
+                                                              asking: Bool) -> LocalNetworkPermissionState {
+        asking ? current : read
     }
 
     /// Browses once, which makes macOS ask if nobody asked before (a tool may

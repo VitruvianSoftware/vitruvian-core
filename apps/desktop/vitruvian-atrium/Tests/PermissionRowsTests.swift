@@ -119,6 +119,11 @@ enum PermissionRowsTests {
                         && Permissions.localNetworkAnswer(after: .unknown, waited: .seconds(29)) == nil
                         && Permissions.localNetworkAnswer(after: .denied, waited: wait) == .denied,
                      "allowed settles a request at once; refused or unknown only once the wait is over")
+        // A refresh read that was already out when Request was pressed comes
+        // back after the row reads checking; it must not put not checked back.
+        suite.expect(Permissions.localNetworkAfterRefresh(.notChecked, current: .checking, asking: true) == .checking
+                        && Permissions.localNetworkAfterRefresh(.granted, current: .notChecked, asking: false) == .granted,
+                     "a refresh read landing during a request is dropped; otherwise it is shown")
     }
 
     /// macOS shows these prompts in the language the person chose, from that
