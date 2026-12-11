@@ -161,6 +161,46 @@ private final class SlowSource: PermissionStatusSource, @unchecked Sendable {
     func responsiblePath() async -> String? { nil }
 }
 
+/// Counts reads: each `statuses(for:)` call is one batch (one child process
+/// with fresh reads on), each `status(for:)` one single read. Answers granted,
+/// except that a batch leaves out the rows in `omitted`. A single read of a
+/// row in `slow` waits 2 seconds first, like the Local Network browse. Says
+/// it reads plain rows together when `together` is set.
+private final class BatchCountingSource: PermissionStatusSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var batchLog: [[String]] = []
+    private var singleLog: [String] = []
+    private let omitted: Set<String>
+    private let slow: Set<String>
+    let readsPlainRowsTogether: Bool
+
+    init(together: Bool, omitting omitted: Set<String> = [], slow: Set<String> = []) {
+        self.readsPlainRowsTogether = together
+        self.omitted = omitted
+        self.slow = slow
+    }
+
+    /// The row IDs of each batch, in order.
+    var batches: [[String]] { lock.withLock { batchLog } }
+    /// The row IDs read one at a time, in the order they started.
+    var singles: [String] { lock.withLock { singleLog } }
+
+    func status(for requirement: PermissionRequirement) async -> RequirementStatus {
+        lock.withLock { singleLog.append(requirement.id) }
+        if slow.contains(requirement.id) { try? await Task.sleep(for: .seconds(2)) }
+        return RequirementStatus(overall: .granted)
+    }
+
+    func statuses(for requirements: [PermissionRequirement]) async -> StatusReport {
+        lock.withLock { batchLog.append(requirements.map(\.id)) }
+        let answered = requirements.filter { !omitted.contains($0.id) }
+        let granted = answered.map { ($0.id, RequirementStatus(overall: .granted)) }
+        return StatusReport(statuses: Dictionary(granted, uniquingKeysWith: { first, _ in first }))
+    }
+
+    func responsiblePath() async -> String? { nil }
+}
+
 @MainActor
 final class PermissionCenterTests: XCTestCase {
     private let camera = PermissionRequirement(.camera, reason: "r")
@@ -658,6 +698,86 @@ final class PermissionCenterTests: XCTestCase {
         XCTAssertEqual(center.asking, [])
         XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
         XCTAssertNil(center.statuses["local_network"], "an ask reads only its own row")
+    }
+
+    // MARK: One read for the plain rows
+
+    private let contacts = PermissionRequirement(.contacts, reason: "r")
+    private let automation = PermissionRequirement(
+        .automation, reason: "r", automationTargets: [AutomationTarget(bundleID: "com.example.music", name: "Music")])
+
+    /// With fresh reads on, every plain row comes from one child per refresh;
+    /// Automation, which has no plain check, is read on its own.
+    func testTheLocalPlainRowsAreReadInOneBatch() async {
+        let source = BatchCountingSource(together: true)
+        let center = PermissionCenter(
+            requirements: [camera, microphone, automation, contacts], local: source, asker: FakeAsker(),
+            pollInterval: 60)
+
+        await center.refresh()
+
+        XCTAssertEqual(source.batches, [["camera", "microphone", "contacts"]])
+        XCTAssertEqual(source.singles, ["automation"])
+        for id in ["camera", "microphone", "contacts", "automation"] {
+            XCTAssertEqual(center.statuses[id]?.overall, .granted, id)
+        }
+    }
+
+    /// A source that doesn't read plain rows together gets one read per row,
+    /// so a fast row still doesn't wait for a slow one.
+    func testPlainRowsAreReadOneByOneUnlessTheSourceReadsThemTogether() async {
+        let source = BatchCountingSource(together: false)
+        let center = PermissionCenter(
+            requirements: [camera, microphone, automation, contacts], local: source, asker: FakeAsker(),
+            pollInterval: 60)
+
+        await center.refresh()
+
+        XCTAssertEqual(source.batches, [])
+        XCTAssertEqual(Set(source.singles), ["camera", "microphone", "contacts", "automation"])
+        XCTAssertEqual(source.singles.count, 4)
+        for id in ["camera", "microphone", "contacts", "automation"] {
+            XCTAssertEqual(center.statuses[id]?.overall, .granted, id)
+        }
+
+        await center.request("camera")
+        XCTAssertEqual(source.batches, [], "an ask reads its row on its own too")
+    }
+
+    /// The plain rows count as read once their batch lands, not when the
+    /// refresh ends, so while a slow row is still being read the next tick
+    /// reads them again, even a row the batch didn't answer.
+    func testPollingRereadsThePlainRowsAfterEachBatch() async throws {
+        let localNetwork = PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_example._tcp")
+        let source = BatchCountingSource(together: true, omitting: ["contacts"], slow: ["local_network"])
+        let center = PermissionCenter(
+            requirements: [camera, contacts, localNetwork], local: source, asker: FakeAsker(), pollInterval: 0.05)
+        let token = UUID()
+        center.beginLiveUpdates(token)
+        defer { center.endLiveUpdates(token) }
+
+        let start = ContinuousClock.now
+        try await waitUntil { source.batches.count >= 3 }
+
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "re-read while the slow row is still being read")
+        XCTAssertGreaterThanOrEqual(source.batches.count, 3)
+        XCTAssertTrue(source.batches.allSatisfy { $0 == ["camera", "contacts"] }, "\(source.batches)")
+        XCTAssertEqual(source.singles, ["local_network"], "the slow row isn't read again while in flight")
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertNil(center.statuses["contacts"], "a row the batch left out keeps what it showed")
+    }
+
+    /// After an ask the one plain row is read through the same batch route.
+    func testAnAskRereadsAPlainRowAsABatchOfOne() async {
+        let source = BatchCountingSource(together: true)
+        let center = PermissionCenter(
+            requirements: [camera, contacts], local: source, asker: FakeAsker(), pollInterval: 60)
+
+        await center.request("camera")
+
+        XCTAssertEqual(source.batches, [["camera"]])
+        XCTAssertEqual(source.singles, [])
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
     }
 
     // MARK: Remembered Automation answers
