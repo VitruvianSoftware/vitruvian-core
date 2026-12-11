@@ -98,7 +98,14 @@ final class DropGuide: ObservableObject {
     /// Looking for the drop target for the ghost drag.
     private(set) var isTracking = false
     /// The drop target as last found; nil when none was.
-    @Published private(set) var target: DropTarget?
+    private(set) var target: DropTarget?
+    /// Sends `target` each time it changes, after it is stored. Not
+    /// `@Published`: that sends before the store, so a subscriber that makes
+    /// the guide forget the target would have its nil overwritten by the
+    /// value being stored.
+    let targetChanges = PassthroughSubject<DropTarget?, Never>()
+    /// Runs after every poll while it looks, so the ghost can check whether the icon moved.
+    var onPoll: (@MainActor () -> Void)?
     /// The hole as last shown; nil while none is.
     private(set) var hole: DropTarget?
     private weak var panel: (any DragLiftedPanel)?
@@ -130,7 +137,10 @@ final class DropGuide: ObservableObject {
     /// for the Open panel; nil when it doesn't look at all.
     var pollInterval: TimeInterval? {
         if isDragging { return GuideConstants.dropTargetInterval }
-        return isWatching || isTracking ? GuideConstants.openPanelWatchInterval : nil
+        guard isWatching || isTracking else { return nil }
+        // System Settings isn't running: nothing to find soon, so look less often.
+        if target == nil, pids.isEmpty { return GuideConstants.idleLookupInterval }
+        return GuideConstants.openPanelWatchInterval
     }
 
     /// Whether anything needs the drop target looked for.
@@ -217,7 +227,10 @@ final class DropGuide: ObservableObject {
         let found = DropTarget.find(
             in: snapshot, pids: pids, primaryHeight: screens.first?.frame.height ?? 0,
             openPanelLayer: environment.openPanelLayer, usesOpenPanel: usesOpenPanel)
-        if target != found { target = found }
+        // Nothing found: System Settings may have quit, or be starting. Read
+        // its process ids again, so the lookups back off or speed up to match.
+        if found == nil, !isDragging { pids = environment.settingsPIDs() }
+        defer { finishPoll(found) }
         let visible = usesOpenPanel && found != nil
         if openPanelVisible != visible { openPanelVisible = visible }
         // A new Open panel starts over: nothing has been dropped into it.
@@ -232,6 +245,21 @@ final class DropGuide: ObservableObject {
         }
     }
 
+    /// The end of a poll. The target is stored last, and published once it is
+    /// stored: what its subscribers do (the ghost may stop, and the guide may
+    /// forget the target) comes after everything else this poll did.
+    private func finishPoll(_ found: DropTarget?) {
+        setTarget(found)
+        if isLooking { onPoll?() }
+        synchronize()
+    }
+
+    private func setTarget(_ newValue: DropTarget?) {
+        guard target != newValue else { return }
+        target = newValue
+        targetChanges.send(newValue)
+    }
+
     private func showHole(_ target: DropTarget, on screens: [ScreenGeometry]) {
         spotlight.show(hole: target.frame, cornerRadius: target.cornerRadius, on: screens)
         hole = target
@@ -240,7 +268,7 @@ final class DropGuide: ObservableObject {
 
     /// Nothing is watched or dragged any more: forget what was seen.
     private func forget() {
-        if target != nil { target = nil }
+        setTarget(nil)
         if openPanelVisible { openPanelVisible = false }
         if droppedIntoOpenPanel { droppedIntoOpenPanel = false }
     }
@@ -306,12 +334,14 @@ final class DragGuideModel: ObservableObject {
         ghost.onWantsTarget = { [weak dropGuide] wants in
             if wants { dropGuide?.startTracking() } else { dropGuide?.stopTracking() }
         }
-        dropGuide.$target
-            .removeDuplicates()
+        dropGuide.targetChanges
             .sink { [weak ghost] target in
                 MainActor.assumeIsolated { ghost?.targetChanged(target) }
             }
             .store(in: &subscriptions)
+        // Each poll, look again where the icon is: SwiftUI can move it by
+        // moving a view above it, which the icon's own view doesn't hear about.
+        dropGuide.onPoll = { [weak ghost] in ghost?.recheck() }
         // All of these publish on the main actor.
         dropGuide.$openPanelVisible
             .removeDuplicates()
@@ -344,11 +374,17 @@ final class DragGuideModel: ObservableObject {
         ghost.dragBegan()
     }
 
-    func dragEnded(dropped: Bool = false) { dropGuide.dragEnded(dropped: dropped) }
+    /// The real drag ended. If the row isn't on by then, the ghost comes back
+    /// a little later (`GhostDragGuide.dragEnded`).
+    func dragEnded(dropped: Bool = false) {
+        dropGuide.dragEnded(dropped: dropped)
+        ghost.dragEnded()
+    }
 
     /// The panel is closing: end any drag guidance and stop looking.
     func tearDown() {
         ghost.tearDown()
+        dropGuide.onPoll = nil
         dropGuide.stopTracking()
         dropGuide.dragEnded()
         dropGuide.stopWatching()

@@ -392,6 +392,39 @@ final class GhostDragTests: XCTestCase {
 
     private let iconCentre = CGPoint(x: 134, y: 244)
 
+    /// Work a guide scheduled for later, run when the test says.
+    @MainActor
+    private final class Later {
+        var pending: [(delay: TimeInterval, work: @MainActor @Sendable () -> Void)] = []
+
+        /// Runs everything scheduled so far.
+        func runAll() {
+            let due = pending
+            pending = []
+            for item in due { item.work() }
+        }
+    }
+
+    private func later(_ guide: GhostDragGuide) -> Later {
+        let later = Later()
+        guide.schedule = { delay, work in later.pending.append((delay, work)) }
+        return later
+    }
+
+    /// A guide over fakes, running its ghost from the icon to the list.
+    private func runningGuide(
+        _ panel: FakePanel, _ ghost: FakeGhost
+    ) -> (GhostDragGuide, Later, NSWindow) {
+        let guide = GhostDragGuide(panel: panel, ghost: ghost, osVersion: macOS27_2_1)
+        let later = later(guide)
+        let (window, icon) = iconInAWindow()
+        guide.anchor.view = icon
+        guide.show(section())
+        guide.targetChanged(DropTarget(frame: list, cornerRadius: 12))
+        XCTAssertTrue(guide.isRunning)
+        return (guide, later, window)
+    }
+
     private func section(_ row: String = "screen_recording") -> DragSectionState {
         DragSectionState(rowID: row, permission: .screenRecording, status: .notDetermined, appURL: relay)
     }
@@ -432,13 +465,13 @@ final class GhostDragTests: XCTestCase {
 
         // The panel was covered: it stops, and stops asking for the target.
         panel.showsToThePerson = false
-        guide.panelChanged()
+        guide.recheck()
         XCTAssertFalse(guide.isRunning)
         XCTAssertEqual(ghost.log.last, .stop)
         XCTAssertEqual(wants, [true, false])
         // Uncovered: back.
         panel.showsToThePerson = true
-        guide.panelChanged()
+        guide.recheck()
         XCTAssertTrue(guide.isRunning)
         XCTAssertEqual(wants, [true, false, true])
 
@@ -458,32 +491,106 @@ final class GhostDragTests: XCTestCase {
         window.close()
     }
 
-    func testItStopsOnARealDragAndStaysOffForThatRow() {
+    func testItStopsAtOnceOnARealDragAndStaysOffWhileItRuns() {
         let panel = FakePanel()
         let ghost = FakeGhost()
-        let guide = GhostDragGuide(panel: panel, ghost: ghost, osVersion: macOS27_2_1)
-        let (window, icon) = iconInAWindow()
-        guide.anchor.view = icon
-        guide.show(section())
-        guide.targetChanged(DropTarget(frame: list, cornerRadius: 12))
-        XCTAssertTrue(guide.isRunning)
+        let (guide, later, window) = runningGuide(panel, ghost)
 
         guide.dragBegan()
         XCTAssertFalse(guide.isRunning, "stops at once")
         XCTAssertEqual(ghost.log.last, .stop)
         XCTAssertFalse(guide.wantsTarget)
 
-        // The person has the idea: nothing brings it back for this row.
-        guide.panelChanged()
+        // Nothing brings it back while the person drags.
+        guide.recheck()
         guide.targetChanged(DropTarget(frame: list.offsetBy(dx: 10, dy: 0), cornerRadius: 12))
+        guide.show(section("full_disk_access"))
         guide.show(section())
         XCTAssertFalse(guide.isRunning)
         XCTAssertEqual(ghost.log.count, 2)
+        XCTAssertTrue(later.pending.isEmpty, "nothing scheduled until the drag ends")
+        window.close()
+    }
 
-        // Another row's pane opened: it teaches that one.
+    /// The person tried and missed: 2 s after the drag ends, the ghost comes back.
+    func testACancelledDragBringsTheGhostBackTwoSecondsLater() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, later, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.dragEnded()
+        XCTAssertFalse(guide.isRunning, "not at once")
+        XCTAssertFalse(guide.wantsTarget)
+        XCTAssertEqual(later.pending.map(\.delay), [2])
+        XCTAssertEqual(GuideConstants.ghostRearmDelay, 2)
+
+        later.runAll()
+        XCTAssertTrue(guide.isRunning, "back")
+        XCTAssertTrue(guide.wantsTarget)
+        XCTAssertEqual(ghost.log.last, .start(iconCentre, CGPoint(x: 816, y: 786), relay))
+        window.close()
+    }
+
+    /// A re-arm from an earlier drag does nothing once a later drag began.
+    func testALaterDragCancelsAnEarlierReArm() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, later, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.dragEnded()
+        guide.dragBegan()
+        later.runAll()
+        XCTAssertFalse(guide.isRunning, "still dragging")
+        guide.dragEnded()
+        XCTAssertFalse(guide.isRunning)
+        later.runAll()
+        XCTAssertTrue(guide.isRunning, "the later drag's own re-arm")
+        window.close()
+    }
+
+    /// The drop took and the row turned on: no section, so no ghost comes back.
+    func testAGrantedRowGetsNoGhostAfterTheDrag() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, later, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.dragEnded()
+        guide.show(nil)
+        later.runAll()
+        XCTAssertFalse(guide.isRunning)
+        XCTAssertFalse(guide.wantsTarget)
+        XCTAssertEqual(ghost.log.count, 2, "one start, one stop")
+        window.close()
+    }
+
+    /// The section going away and coming back mid-drag (a status read in
+    /// flight, say) doesn't bring the ghost back while the drag runs.
+    func testTheSectionGoingAndComingBackMidDragDoesNotReArm() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, later, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.show(nil)
+        guide.show(section())
+        guide.recheck()
+        XCTAssertFalse(guide.isRunning)
+        XCTAssertFalse(guide.wantsTarget)
+        XCTAssertTrue(later.pending.isEmpty)
+        window.close()
+    }
+
+    /// Within the 2 s, another row's pane is a fresh start: it teaches that row at once.
+    func testAnotherRowIsTaughtAtOnceAfterADrag() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, _, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.dragEnded()
         guide.show(section("full_disk_access"))
         XCTAssertTrue(guide.isRunning)
-        XCTAssertEqual(ghost.log.count, 3)
+        // Back to the row just tried: it waits out the 2 s.
+        guide.show(section())
+        XCTAssertFalse(guide.isRunning)
         window.close()
     }
 
@@ -497,7 +604,7 @@ final class GhostDragTests: XCTestCase {
         guide.targetChanged(DropTarget(frame: list, cornerRadius: 12))
         XCTAssertEqual(ghost.log.count, 1)
         // Nothing moved: no new start.
-        guide.panelChanged()
+        guide.recheck()
         XCTAssertEqual(ghost.log.count, 1)
 
         // System Settings moved.
@@ -505,7 +612,7 @@ final class GhostDragTests: XCTestCase {
         XCTAssertEqual(ghost.log.last, .start(iconCentre, CGPoint(x: 716, y: 786), relay))
         // The panel moved.
         window.setFrameOrigin(CGPoint(x: 150, y: 200))
-        guide.panelChanged()
+        guide.recheck()
         XCTAssertEqual(ghost.log.last, .start(CGPoint(x: 184, y: 244), CGPoint(x: 716, y: 786), relay))
         XCTAssertEqual(ghost.log.count, 3)
         XCTAssertFalse(ghost.log.contains(.stop), "moved, not restarted")
@@ -634,12 +741,197 @@ final class GhostDragTests: XCTestCase {
         XCTAssertEqual(ghost.log.last, .stop, "the ghost goes as the real drag starts")
         XCTAssertFalse(guide.dropGuide.isTracking)
         XCTAssertEqual(spotlight.log, [.show(list, cornerRadius: 12, screens: 1)], "the list is lit at once")
+        let later = later(guide.ghost)
         guide.dragEnded(dropped: false)
-        XCTAssertEqual(ghost.log.count, 2, "it doesn't come back for this row")
-        XCTAssertNil(guide.dropGuide.pollInterval, "nothing to look for")
+        XCTAssertEqual(ghost.log.count, 2, "not back at once")
+        XCTAssertNil(guide.dropGuide.pollInterval, "nothing to look for yet")
+
+        // 2 s on, the row still isn't on: the ghost asks for the list again and flies.
+        later.runAll()
+        XCTAssertTrue(guide.dropGuide.isTracking)
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertTrue(guide.ghost.isRunning)
+        XCTAssertEqual(ghost.log.last, .start(iconCentre, CGPoint(x: 816, y: 786), relay))
 
         controller.window?.close()
         window.close()
+    }
+
+    /// The drop took: once the row reads as on, nothing comes back.
+    func testInThePanelADropThatGrantsTheRowBringsNoGhostBack() async throws {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (controller, center, helper) = await openedPanel(
+            macOS27_2_1, panel: panel, ghost: ghost, spotlight: FakeSpotlight())
+        let guide = controller.guide
+        let later = later(guide.ghost)
+        let (window, icon) = iconInAWindow()
+        guide.ghost.anchor.view = icon
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertTrue(guide.ghost.isRunning)
+        guide.dragBegan()
+        guide.dragEnded(dropped: true)
+        helper.set(center.requirements[0].id, RequirementStatus(overall: .granted))
+        await center.refresh()
+        later.runAll()
+        XCTAssertFalse(guide.ghost.isRunning)
+        XCTAssertFalse(guide.dropGuide.isTracking)
+        XCTAssertEqual(ghost.log.count, 2, "one start, one stop")
+        controller.window?.close()
+        window.close()
+    }
+
+    /// The panel was covered just before a poll found the list; the poll's
+    /// subscribers made the guide forget it while it was being stored.
+    /// Uncovered, the ghost must still come back.
+    func testATargetFoundAsThePanelIsCoveredStillShowsOnceUncovered() async throws {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (controller, _, _) = await openedPanel(macOS27_2_1, panel: panel, ghost: ghost, spotlight: FakeSpotlight())
+        let guide = controller.guide
+        let (window, icon) = iconInAWindow()
+        guide.ghost.anchor.view = icon
+        XCTAssertTrue(guide.dropGuide.isTracking)
+
+        // Covered; the occlusion notification hasn't arrived when the poll lands.
+        panel.showsToThePerson = false
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertFalse(guide.ghost.isRunning)
+        XCTAssertFalse(guide.dropGuide.isTracking, "the ghost stopped asking")
+        XCTAssertNil(guide.dropGuide.target, "forgotten, not overwritten by the poll")
+        XCTAssertNil(guide.ghost.target, "the guide and the ghost agree")
+
+        panel.showsToThePerson = true
+        guide.ghost.recheck()
+        XCTAssertTrue(guide.dropGuide.isTracking)
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertTrue(guide.ghost.isRunning, "back once uncovered")
+        XCTAssertEqual(ghost.log.last, .start(iconCentre, CGPoint(x: 816, y: 786), relay))
+        controller.window?.close()
+        window.close()
+    }
+
+    /// SwiftUI can move the icon by moving a view above it: the icon's own view
+    /// hears nothing, but the next poll sees where it is now.
+    func testAnIconMovedByAViewAboveItIsFollowedOnTheNextPoll() async throws {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (controller, _, _) = await openedPanel(macOS27_2_1, panel: panel, ghost: ghost, spotlight: FakeSpotlight())
+        let guide = controller.guide
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 200, width: 300, height: 300), styleMask: [.borderless],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let container = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let icon = NSView(frame: CGRect(x: 10, y: 20, width: 48, height: 48))
+        container.addSubview(icon)
+        window.contentView?.addSubview(container)
+        guide.ghost.anchor.view = icon
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertEqual(ghost.log.last, .start(iconCentre, CGPoint(x: 816, y: 786), relay))
+
+        container.setFrameOrigin(CGPoint(x: 0, y: 30))
+        XCTAssertEqual(ghost.log.count, 1, "nothing heard yet")
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertEqual(ghost.log.last, .start(CGPoint(x: 134, y: 274), CGPoint(x: 816, y: 786), relay))
+        controller.window?.close()
+        window.close()
+    }
+
+    /// A SwiftUI update of the icon makes the ghost look again where it is.
+    func testASwiftUIUpdateOfTheIconRechecksTheStartPoint() async throws {
+        let ghost = FakeGhost()
+        // Held here: the guide holds its panel weakly.
+        let panel = FakePanel()
+        let guide = GhostDragGuide(panel: panel, ghost: ghost, osVersion: macOS27_2_1)
+        guide.show(section())
+        guide.targetChanged(DropTarget(frame: list, cornerRadius: 12))
+        let hosting = NSHostingView(
+            rootView: DraggableAppIcon(appURL: relay, destination: "the list", anchor: guide.anchor))
+        hosting.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
+        let window = NSWindow(
+            contentRect: CGRect(x: 100, y: 200, width: 48, height: 48), styleMask: [.borderless],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        try await waitUntil { !ghost.log.isEmpty }
+        XCTAssertEqual(ghost.log, [.start(CGPoint(x: 124, y: 224), CGPoint(x: 816, y: 786), relay)])
+
+        // Moved with no word to the icon's view (no panel notifications here)…
+        window.setFrameOrigin(CGPoint(x: 140, y: 200))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(ghost.log.count, 1, "nothing heard yet")
+        // …then SwiftUI updates the icon.
+        hosting.rootView = DraggableAppIcon(appURL: relay, destination: "the list, again", anchor: guide.anchor)
+        hosting.layoutSubtreeIfNeeded()
+        try await waitUntil { ghost.log.count >= 2 }
+        XCTAssertEqual(ghost.log.last, .start(CGPoint(x: 164, y: 224), CGPoint(x: 816, y: 786), relay))
+        window.close()
+    }
+
+    // MARK: Looking for the target
+
+    private final class LiftedPanel: DragLiftedPanel {
+        var level: NSWindow.Level = .floating
+    }
+
+    /// System Settings' process ids, as a test changes them.
+    @MainActor
+    private final class PIDs {
+        var current: Set<pid_t> = []
+    }
+
+    private func dropGuide(_ version: OperatingSystemVersion, pids: PIDs, panel: LiftedPanel) -> DropGuide {
+        var environment = dropEnvironment(version)
+        environment.settingsPIDs = { pids.current }
+        return DropGuide(panel: panel, spotlight: FakeSpotlight(), environment: environment)
+    }
+
+    /// With System Settings not running, the lookups back off to once a
+    /// second; once it runs again, they go back to ten a second.
+    func testLookupsBackOffWhileSystemSettingsIsNotRunning() {
+        let pids = PIDs()
+        let panel = LiftedPanel()
+        let guide = dropGuide(macOS27_2_1, pids: pids, panel: panel)
+        guide.startTracking()
+        XCTAssertEqual(guide.pollInterval, 1)
+        XCTAssertEqual(GuideConstants.idleLookupInterval, 1)
+        guide.apply(snapshot: [])
+        XCTAssertEqual(guide.pollInterval, 1, "still not running")
+
+        pids.current = [100]
+        guide.apply(snapshot: [])
+        XCTAssertEqual(guide.pollInterval, 0.1, "running, its window not up yet")
+        guide.apply(snapshot: [settingsWindow])
+        XCTAssertEqual(guide.target?.frame, list)
+        XCTAssertEqual(guide.pollInterval, 0.1)
+
+        // Quit: the next poll finds nothing, reads the ids again and backs off.
+        pids.current = []
+        guide.apply(snapshot: [])
+        XCTAssertNil(guide.target)
+        XCTAssertEqual(guide.pollInterval, 1)
+
+        // A drag keeps its own fast rate.
+        guide.dragBegan()
+        XCTAssertEqual(guide.pollInterval, GuideConstants.dropTargetInterval)
+        guide.dragEnded()
+        guide.stopTracking()
+        XCTAssertNil(guide.pollInterval)
+    }
+
+    /// The 27.3 steps' Open-panel watch backs off the same way.
+    func testTheOpenPanelWatchBacksOffToo() {
+        let pids = PIDs()
+        let panel = LiftedPanel()
+        let guide = dropGuide(macOS27_3, pids: pids, panel: panel)
+        guide.startWatching()
+        XCTAssertEqual(guide.pollInterval, 1)
+        pids.current = [100]
+        guide.apply(snapshot: [settingsWindow])
+        XCTAssertEqual(guide.pollInterval, 0.1, "running, Open panel not up: keep looking quickly")
+        guide.stopWatching()
     }
 
     func testInThePanelTheGhostStopsWhenTheRowTurnsOnOrThePanelCloses() async throws {
@@ -671,7 +963,7 @@ final class GhostDragTests: XCTestCase {
         XCTAssertNil(guide.ghost.section)
         XCTAssertFalse(guide.ghost.wantsTarget)
         guide.ghost.targetChanged(DropTarget(frame: list, cornerRadius: 12))
-        guide.ghost.panelChanged()
+        guide.ghost.recheck()
         XCTAssertFalse(guide.ghost.isRunning)
         window.close()
     }

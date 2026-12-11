@@ -97,8 +97,11 @@ private struct AppIconDragRepresentable: NSViewRepresentable {
         view.toolTip = help
         view.onDragBegan = onDragBegan
         view.onDragEnded = onDragEnded
-        if let anchor, anchor.view !== view {
-            anchor.view = view
+        if let anchor {
+            if anchor.view !== view { anchor.view = view }
+            // SwiftUI updates the icon when a view above it changes, and may
+            // move it by moving that view rather than this one, so look again
+            // each time (once per run-loop turn). The drop guide's polls look too.
             anchor.changed()
         }
         view.onPlacementChanged = { [weak anchor, weak view] in

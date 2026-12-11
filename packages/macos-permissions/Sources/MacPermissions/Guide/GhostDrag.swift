@@ -269,9 +269,15 @@ extension PermissionsPanel: GhostHostPanel {
 }
 
 /// Decides when the ghost runs. It runs while the drag section offers its
-/// icon, no real drag has started for that row, a drop target exists, and the
-/// panel shows. It stops as soon as any of these fails, and looks again when
-/// the panel moves or is covered or uncovered.
+/// icon, the person isn't dragging it and hasn't just tried, a drop target
+/// exists, and the panel shows. It stops as soon as any of these fails, and
+/// looks again when the panel moves or is covered or uncovered.
+///
+/// A real drag stops it at once. If the drag ends with the row still not on
+/// (cancelled, or dropped where it didn't take), the ghost comes back 2 s
+/// later: a person who tried and missed sees it again. A row that turned on
+/// has no section, so nothing comes back for it. Nothing else brings it back
+/// mid-drag, not even the section going away and returning.
 @MainActor
 final class GhostDragGuide {
     let anchor = GhostAnchor()
@@ -279,21 +285,33 @@ final class GhostDragGuide {
     let osVersion: OperatingSystemVersion
     /// Told whether the guide wants the drop target looked for: while all but the target hold.
     var onWantsTarget: ((Bool) -> Void)?
+    /// Runs `work` after `delay` seconds on the main actor. Tests replace it to run it by hand.
+    var schedule: @MainActor (_ delay: TimeInterval, _ work: @escaping @MainActor @Sendable () -> Void) -> Void = {
+        delay, work in
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(delay))
+            work()
+        }
+    }
     /// The section offering its icon; nil while none does.
     private(set) var section: DragSectionState?
-    /// A real drag began for this section's row. It stays set until another row's section shows.
-    private(set) var dragStarted = false
+    /// A real drag of the icon is under way.
+    private(set) var isDragging = false
+    /// The row whose ghost waits after a drag, until the re-arm delay passes.
+    private(set) var restingRow: String?
     private(set) var target: DropTarget?
     private(set) var isRunning = false
     private(set) var wantsTarget = false
     /// The ends of the flight shown now.
     private(set) var shown: (start: CGPoint, end: CGPoint)?
     private weak var panel: (any GhostHostPanel)?
+    /// Counts drags, so a re-arm scheduled before a later drag does nothing.
+    private var drags = 0
     // Read in deinit to tear down; otherwise only on the main actor.
     nonisolated(unsafe) private var observers: [any NSObjectProtocol] = []
 
     /// `window` is the panel's window, watched for moves and occlusion
-    /// changes; tests pass none and call `panelChanged()` by hand.
+    /// changes; tests pass none and call `recheck()` by hand.
     init(
         panel: any GhostHostPanel, window: NSWindow? = nil, ghost: any GhostPresenting,
         osVersion: OperatingSystemVersion
@@ -309,6 +327,12 @@ final class GhostDragGuide {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
+    /// Whether the ghost waits on the person: they are dragging, or have
+    /// just tried with this row and the re-arm delay hasn't passed.
+    var dragStarted: Bool {
+        isDragging || (restingRow != nil && restingRow == section?.rowID)
+    }
+
     /// Whether the ghost runs, given each condition.
     static func shouldRun(offersDrag: Bool, dragStarted: Bool, hasTarget: Bool, panelShows: Bool) -> Bool {
         offersDrag && !dragStarted && hasTarget && panelShows
@@ -316,14 +340,29 @@ final class GhostDragGuide {
 
     /// The drag section that offers its icon now, or nil.
     func show(_ section: DragSectionState?) {
-        if section?.rowID != self.section?.rowID { dragStarted = false }
         self.section = section
         evaluate()
     }
 
-    /// A real drag of the icon started: the ghost goes and stays gone for this row.
+    /// A real drag of the icon started: the ghost goes at once.
     func dragBegan() {
-        dragStarted = true
+        drags += 1
+        isDragging = true
+        restingRow = section?.rowID
+        evaluate()
+    }
+
+    /// The real drag ended. The ghost stays away for 2 s, then comes back if
+    /// the row still offers its icon.
+    func dragEnded() {
+        guard isDragging else { return }
+        isDragging = false
+        let drag = drags
+        schedule(GuideConstants.ghostRearmDelay) { [weak self] in
+            guard let self, drag == drags else { return }
+            restingRow = nil
+            evaluate()
+        }
         evaluate()
     }
 
@@ -333,8 +372,9 @@ final class GhostDragGuide {
         evaluate()
     }
 
-    /// The panel moved, resized, changed screen or was covered or uncovered.
-    func panelChanged() {
+    /// Something may have moved: the panel (moved, resized, changed screen,
+    /// covered or uncovered), the screens, or the icon within the panel.
+    func recheck() {
         evaluate()
     }
 
@@ -342,6 +382,8 @@ final class GhostDragGuide {
     func tearDown() {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
+        // A re-arm still waiting does nothing now.
+        drags += 1
         section = nil
         evaluate()
         onWantsTarget = nil
@@ -387,7 +429,7 @@ final class GhostDragGuide {
         for name in names {
             observers.append(
                 center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.panelChanged() }
+                    MainActor.assumeIsolated { self?.recheck() }
                 })
         }
         // The visible frame's top, which caps the arc, moves with the screens.
@@ -395,7 +437,7 @@ final class GhostDragGuide {
             center.addObserver(
                 forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
             ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.panelChanged() }
+                MainActor.assumeIsolated { self?.recheck() }
             })
     }
 }

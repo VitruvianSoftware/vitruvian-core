@@ -111,6 +111,9 @@ enum GuideConstants {
     /// How often to look for the Open panel while the 27.3 steps show and no
     /// drag runs, and for the drop target while the ghost drag wants one.
     static let openPanelWatchInterval: TimeInterval = 0.1
+    /// How often to look instead while System Settings isn't running and there is no target:
+    /// nothing will turn up soon, so the lookups back off.
+    static let idleLookupInterval: TimeInterval = 1
 
     // MARK: The ghost drag
 
@@ -155,4 +158,7 @@ enum GuideConstants {
     /// The pick-up spring: its duration and bounce.
     static let ghostPickUpSpringDuration: TimeInterval = 0.5
     static let ghostPickUpSpringBounce: Double = 0.15
+    /// A drag that ends with the row still not on (cancelled, or dropped where
+    /// it didn't take) brings the ghost back this long after it ends.
+    static let ghostRearmDelay: TimeInterval = 2
 }
