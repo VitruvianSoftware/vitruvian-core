@@ -129,6 +129,68 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(missingUsageDescriptionKeys(for: [], infoDictionary: nil), [])
     }
 
+    /// An app signed with the hardened runtime needs an entitlement for each usage string.
+    func testMissingHardenedRuntimeEntitlements() {
+        let table: [(entitlement: String, keys: [String])] = [
+            ("com.apple.security.automation.apple-events", ["NSAppleEventsUsageDescription"]),
+            ("com.apple.security.device.camera", ["NSCameraUsageDescription"]),
+            ("com.apple.security.device.audio-input", ["NSMicrophoneUsageDescription"]),
+            ("com.apple.security.personal-information.addressbook", ["NSContactsUsageDescription"]),
+            (
+                "com.apple.security.personal-information.calendars",
+                [
+                    "NSCalendarsUsageDescription", "NSCalendarsFullAccessUsageDescription",
+                    "NSCalendarsWriteOnlyAccessUsageDescription", "NSRemindersUsageDescription",
+                    "NSRemindersFullAccessUsageDescription",
+                ]
+            ),
+            (
+                "com.apple.security.personal-information.location",
+                [
+                    "NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription",
+                    "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription",
+                ]
+            ),
+            (
+                "com.apple.security.personal-information.photos-library",
+                ["NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"]
+            ),
+        ]
+        var info: [String: Any] = [:]
+        var granted: [String: Any] = [:]
+        for row in table {
+            granted[row.entitlement] = true
+            for key in row.keys { info[key] = "A reason." }
+        }
+        XCTAssertEqual(missingHardenedRuntimeEntitlements(infoDictionary: info, entitlements: granted), [])
+        XCTAssertEqual(
+            missingHardenedRuntimeEntitlements(
+                infoDictionary: ["NSAppleEventsUsageDescription": "To pause music."], entitlements: [:]),
+            ["com.apple.security.automation.apple-events"])
+        XCTAssertEqual(
+            missingHardenedRuntimeEntitlements(
+                infoDictionary: [
+                    "NSCalendarsFullAccessUsageDescription": "A.", "NSRemindersUsageDescription": "B.",
+                ], entitlements: [:]),
+            ["com.apple.security.personal-information.calendars"], "two keys, one entitlement, reported once")
+        XCTAssertEqual(
+            missingHardenedRuntimeEntitlements(
+                infoDictionary: ["NSCameraUsageDescription": "To see you."],
+                entitlements: ["com.apple.security.device.camera": false]),
+            ["com.apple.security.device.camera"], "false is not granted")
+        XCTAssertEqual(
+            missingHardenedRuntimeEntitlements(
+                infoDictionary: ["NSMicrophoneUsageDescription": ""], entitlements: [:]),
+            [], "an empty string is no usage string")
+        XCTAssertEqual(
+            missingHardenedRuntimeEntitlements(
+                infoDictionary: [
+                    "NSBluetoothAlwaysUsageDescription": "A.", "NSSpeechRecognitionUsageDescription": "B.",
+                    "NSLocalNetworkUsageDescription": "C.", "NSDesktopFolderUsageDescription": "D.",
+                ], entitlements: [:]),
+            [], "these prompts need no entitlement")
+    }
+
     func testWireValuesAreSnakeCase() {
         XCTAssertEqual(MacPermission.screenRecording.rawValue, "screen_recording")
         XCTAssertEqual(PermissionStatus.notDetermined.rawValue, "not_determined")
