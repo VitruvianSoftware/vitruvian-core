@@ -221,6 +221,56 @@ public func missingUsageDescriptionKeys(
     return missing
 }
 
+/// The hardened-runtime entitlements that the app's usage strings need and its
+/// signature lacks, sorted, each once.
+///
+/// Under the hardened runtime, macOS refuses some prompts silently when the
+/// signature has no matching entitlement. tccd logs "Prompting policy for
+/// hardened runtime; service: kTCCServiceAppleEvents requires entitlement
+/// com.apple.security.automation.apple-events but it is missing", then "Policy
+/// disallows prompt". No dialog appears; the app just fails. This matters only
+/// for apps signed with the hardened runtime. A usage string counts only when
+/// it is a non-empty string; an entitlement counts only when it is `true`.
+public func missingHardenedRuntimeEntitlements(
+    infoDictionary: [String: Any],
+    entitlements: [String: Any]
+) -> [String] {
+    let needed: [(entitlement: String, usageKeys: [String])] = [
+        ("com.apple.security.automation.apple-events", ["NSAppleEventsUsageDescription"]),
+        ("com.apple.security.device.camera", ["NSCameraUsageDescription"]),
+        ("com.apple.security.device.audio-input", ["NSMicrophoneUsageDescription"]),
+        ("com.apple.security.personal-information.addressbook", ["NSContactsUsageDescription"]),
+        (
+            "com.apple.security.personal-information.calendars",
+            [
+                "NSCalendarsUsageDescription", "NSCalendarsFullAccessUsageDescription",
+                "NSCalendarsWriteOnlyAccessUsageDescription", "NSRemindersUsageDescription",
+                "NSRemindersFullAccessUsageDescription",
+            ]
+        ),
+        (
+            "com.apple.security.personal-information.location",
+            [
+                "NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription",
+                "NSLocationAlwaysAndWhenInUseUsageDescription", "NSLocationAlwaysUsageDescription",
+            ]
+        ),
+        (
+            "com.apple.security.personal-information.photos-library",
+            ["NSPhotoLibraryUsageDescription", "NSPhotoLibraryAddUsageDescription"]
+        ),
+    ]
+    var missing: Set<String> = []
+    for (entitlement, usageKeys) in needed {
+        let used = usageKeys.contains { key in
+            if let value = infoDictionary[key] as? String { return !value.isEmpty }
+            return false
+        }
+        if used, (entitlements[entitlement] as? Bool) != true { missing.insert(entitlement) }
+    }
+    return missing.sorted()
+}
+
 /// The Bonjour service type to browse for Local Network: the requirement's
 /// own, else the first one the app declares in `NSBonjourServices`. Nil if
 /// neither names one: macOS only lets an app browse for types it declares, so
