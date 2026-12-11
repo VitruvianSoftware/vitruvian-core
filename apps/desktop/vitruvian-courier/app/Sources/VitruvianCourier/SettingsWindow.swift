@@ -451,7 +451,8 @@ extension SettingsTileColor {
         case .pink: .pink
         case .mint: .mint
         case .cyan: .cyan
-        case .yellow: .yellow
+        // A fixed dark grey (not the lighter system gray the General row has), so the white symbol reads in both modes.
+        case .graphite: Color(nsColor: .darkGray)
         }
     }
 }

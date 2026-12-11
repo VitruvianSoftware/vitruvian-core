@@ -482,7 +482,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .receive(on: DispatchQueue.main)
             .sink { [weak self] accounts, readAt, screen, isLocked in
                 guard let self, !self.permissionsStepOffered else { return }
-                guard readAt != nil, !accounts.isEmpty, screen == .closed, !isLocked else { return }
+                guard CourierPermissions.shouldOfferStep(
+                    accountsLoaded: readAt != nil, accountCount: accounts.count,
+                    loginIsClosed: screen == .closed, isLocked: isLocked) else { return }
                 self.permissionsStepOffered = true
                 PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Courier", center: self.permissionCenter)
             }

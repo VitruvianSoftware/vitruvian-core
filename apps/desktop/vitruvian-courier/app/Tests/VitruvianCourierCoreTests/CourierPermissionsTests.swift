@@ -23,6 +23,18 @@ final class CourierPermissionsTests: XCTestCase {
         XCTAssertTrue(downloads?.reason.contains("attachments") == true)
     }
 
+    func testFirstRunStepIsOfferedOnlyWhenEverythingIsReady() {
+        func offer(_ loaded: Bool = true, _ count: Int = 1, _ closed: Bool = true, _ locked: Bool = false) -> Bool {
+            CourierPermissions.shouldOfferStep(
+                accountsLoaded: loaded, accountCount: count, loginIsClosed: closed, isLocked: locked)
+        }
+        XCTAssertTrue(offer())
+        XCTAssertFalse(offer(false), "engine has not answered yet")
+        XCTAssertFalse(offer(true, 0), "no account yet")
+        XCTAssertFalse(offer(true, 1, false), "a sign-in sheet is open")
+        XCTAssertFalse(offer(true, 1, true, true), "app is locked")
+    }
+
     /// The Info.plist carries the usage text macOS shows for every permission the step lists; without it the
     /// request would crash or never show.
     func testInfoPlistCarriesUsageKeysForEveryListedPermission() throws {

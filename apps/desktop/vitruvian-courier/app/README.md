@@ -200,11 +200,11 @@ A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vit
 
 ## Permissions
 
-After you link your first chat account, Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. Courier only looks at the status; macOS asks when you click a row, or the first time a feature needs it. Skipping the window loses nothing: each feature still asks at the moment you use it.
+After you link your first chat account, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. Vitruvian Courier only looks at the status; macOS asks when you click a row, or the first time a feature needs it. Skipping the window loses nothing: each feature still asks at the moment you use it.
 
 | Permission | Why | Optional |
 |---|---|---|
-| Notifications | Tells you about new messages, even when Courier is in the background. | No |
+| Notifications | Tells you about new messages, even when Vitruvian Courier is in the background. | No |
 | Contacts | Shows names and photos from your contacts in chats, and lets you send a contact card. | Yes |
 | Calendars | Shows your schedule in the calendar pane and adds events from dates in your messages. | Yes |
 | Microphone | Records voice notes and lets you talk to type. | Yes |

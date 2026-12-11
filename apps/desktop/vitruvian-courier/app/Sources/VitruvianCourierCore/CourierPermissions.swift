@@ -8,11 +8,17 @@ import MacPermissions
 /// Settings ▸ Permissions. Only Notifications is required; every other row is something a feature asks for later
 /// when it is first used, listed here so a person can switch it on ahead of time.
 public enum CourierPermissions {
+    /// Whether the first-run step may open now: the engine has answered, there is an account, no sign-in sheet is open
+    /// (it must never cover a sheet that needs an answer), and the app is not locked.
+    public static func shouldOfferStep(accountsLoaded: Bool, accountCount: Int, loginIsClosed: Bool, isLocked: Bool) -> Bool {
+        accountsLoaded && accountCount > 0 && loginIsClosed && !isLocked
+    }
+
     public static func requirements() -> [PermissionRequirement] {
         [
             PermissionRequirement(
                 .notifications,
-                reason: String(localized: "Tells you about new messages, even when Courier is in the background.")),
+                reason: String(localized: "Tells you about new messages, even when Vitruvian Courier is in the background.")),
             PermissionRequirement(
                 .contacts,
                 reason: String(localized: "Shows names and photos from your contacts in chats, and lets you send a contact card."),
