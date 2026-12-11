@@ -83,9 +83,10 @@ struct DropGuideEnvironment {
 /// icon, lifts the permissions panel above the spotlight and keeps the
 /// spotlight's hole on the target until the drag ends.
 ///
-/// One lookup serves both jobs: from macOS 27.3, while the steps show
+/// One lookup serves every job: from macOS 27.3, while the steps show
 /// (`startWatching`), it also says whether the Open panel is up, so the steps
-/// follow the screen whether or not the panel is docked.
+/// follow the screen whether or not the panel is docked. While the ghost drag
+/// wants somewhere to fly to (`startTracking`), it finds the drop target on any version.
 @MainActor
 final class DropGuide: ObservableObject {
     /// The Open panel "+" shows is on screen (macOS 27.3 and later).
@@ -94,8 +95,10 @@ final class DropGuide: ObservableObject {
     @Published private(set) var droppedIntoOpenPanel = false
     private(set) var isDragging = false
     private(set) var isWatching = false
+    /// Looking for the drop target for the ghost drag.
+    private(set) var isTracking = false
     /// The drop target as last found; nil when none was.
-    private(set) var target: DropTarget?
+    @Published private(set) var target: DropTarget?
     /// The hole as last shown; nil while none is.
     private(set) var hole: DropTarget?
     private weak var panel: (any DragLiftedPanel)?
@@ -127,8 +130,11 @@ final class DropGuide: ObservableObject {
     /// for the Open panel; nil when it doesn't look at all.
     var pollInterval: TimeInterval? {
         if isDragging { return GuideConstants.dropTargetInterval }
-        return isWatching ? GuideConstants.openPanelWatchInterval : nil
+        return isWatching || isTracking ? GuideConstants.openPanelWatchInterval : nil
     }
+
+    /// Whether anything needs the drop target looked for.
+    private var isLooking: Bool { isDragging || isWatching || isTracking }
 
     /// The level a panel at `level` goes to while a drag runs.
     static func liftedLevel(_ level: NSWindow.Level) -> NSWindow.Level {
@@ -149,7 +155,24 @@ final class DropGuide: ObservableObject {
     func stopWatching() {
         guard isWatching else { return }
         isWatching = false
-        if !isDragging { forget() }
+        if !isLooking { forget() }
+        synchronize()
+    }
+
+    /// Starts looking for the drop target for the ghost drag, on any macOS version.
+    func startTracking() {
+        guard !isTracking else { return }
+        isTracking = true
+        pids = environment.settingsPIDs()
+        synchronize()
+        tick()
+    }
+
+    /// Stops looking for the ghost drag; what was seen is forgotten unless something else still looks.
+    func stopTracking() {
+        guard isTracking else { return }
+        isTracking = false
+        if !isLooking { forget() }
         synchronize()
     }
 
@@ -180,21 +203,21 @@ final class DropGuide: ObservableObject {
         shownOn = []
         if let panel, let restingLevel { panel.level = restingLevel }
         restingLevel = nil
-        if !isWatching { forget() }
+        if !isLooking { forget() }
         synchronize()
     }
 
     /// One poll with `snapshot`, the window list read just now. The timer
     /// calls it; tests call it directly.
     func apply(snapshot: [WindowInfo]) {
-        guard isDragging || isWatching else { return }
+        guard isLooking else { return }
         // System Settings may still have been launching when the guide started.
         if pids.isEmpty { pids = environment.settingsPIDs() }
         let screens = environment.screens()
         let found = DropTarget.find(
             in: snapshot, pids: pids, primaryHeight: screens.first?.frame.height ?? 0,
             openPanelLayer: environment.openPanelLayer, usesOpenPanel: usesOpenPanel)
-        target = found
+        if target != found { target = found }
         let visible = usesOpenPanel && found != nil
         if openPanelVisible != visible { openPanelVisible = visible }
         // A new Open panel starts over: nothing has been dropped into it.
@@ -217,14 +240,14 @@ final class DropGuide: ObservableObject {
 
     /// Nothing is watched or dragged any more: forget what was seen.
     private func forget() {
-        target = nil
+        if target != nil { target = nil }
         if openPanelVisible { openPanelVisible = false }
         if droppedIntoOpenPanel { droppedIntoOpenPanel = false }
     }
 
     /// Reads the window list off the main thread, then applies it here.
     private func tick() {
-        guard environment.schedulesPolls, isDragging || isWatching, !lookupInFlight else { return }
+        guard environment.schedulesPolls, isLooking, !lookupInFlight else { return }
         lookupInFlight = true
         let source = environment.windows
         lookups.async { [weak self] in
@@ -255,7 +278,8 @@ final class DropGuide: ObservableObject {
 }
 
 /// The drag section's state for the docked panel: which row it is for, where
-/// the steps are, and the drop guide its icon drives.
+/// the steps are, the drop guide its icon drives, and the ghost drag that
+/// shows where to drop it.
 @MainActor
 final class DragGuideModel: ObservableObject {
     /// The section to show; nil when none.
@@ -267,15 +291,27 @@ final class DragGuideModel: ObservableObject {
     @Published private(set) var droppedIntoOpenPanel = false
     let osVersion: OperatingSystemVersion
     let dropGuide: DropGuide
+    let ghost: GhostDragGuide
     private var subscriptions: Set<AnyCancellable> = []
 
     init(
-        center: PermissionCenter, dropGuide: DropGuide, osVersion: OperatingSystemVersion,
+        center: PermissionCenter, dropGuide: DropGuide, ghost: GhostDragGuide, osVersion: OperatingSystemVersion,
         localAppURL: URL = Bundle.main.bundleURL
     ) {
         self.dropGuide = dropGuide
+        self.ghost = ghost
         self.osVersion = osVersion
         let requirements = center.requirements
+        // The ghost needs somewhere to fly to: the drop guide finds it.
+        ghost.onWantsTarget = { [weak dropGuide] wants in
+            if wants { dropGuide?.startTracking() } else { dropGuide?.stopTracking() }
+        }
+        dropGuide.$target
+            .removeDuplicates()
+            .sink { [weak ghost] target in
+                MainActor.assumeIsolated { ghost?.targetChanged(target) }
+            }
+            .store(in: &subscriptions)
         // All of these publish on the main actor.
         dropGuide.$openPanelVisible
             .removeDuplicates()
@@ -301,11 +337,19 @@ final class DragGuideModel: ObservableObject {
             .store(in: &subscriptions)
     }
 
-    func dragBegan() { dropGuide.dragBegan() }
+    /// A real drag began: the spotlight takes over from the ghost. The drop
+    /// guide goes first, so the target the ghost was tracking is lit at once.
+    func dragBegan() {
+        dropGuide.dragBegan()
+        ghost.dragBegan()
+    }
+
     func dragEnded(dropped: Bool = false) { dropGuide.dragEnded(dropped: dropped) }
 
     /// The panel is closing: end any drag guidance and stop looking.
     func tearDown() {
+        ghost.tearDown()
+        dropGuide.stopTracking()
         dropGuide.dragEnded()
         dropGuide.stopWatching()
         subscriptions.removeAll()
@@ -329,5 +373,6 @@ final class DragGuideModel: ObservableObject {
         } else {
             dropGuide.stopWatching()
         }
+        ghost.show(wantsDrag(section) ? section : nil)
     }
 }

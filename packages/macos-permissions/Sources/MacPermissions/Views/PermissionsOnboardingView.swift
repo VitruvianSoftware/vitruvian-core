@@ -90,7 +90,7 @@ private struct DragSectionSlot: View {
                 permission: section.permission, status: section.status, appURL: section.appURL,
                 openPanelVisible: guide.openPanelVisible, droppedIntoOpenPanel: guide.droppedIntoOpenPanel,
                 osVersion: guide.osVersion, onDragBegan: { guide.dragBegan() },
-                onDragEnded: { guide.dragEnded(dropped: $0) })
+                onDragEnded: { guide.dragEnded(dropped: $0) }, anchor: guide.ghost.anchor)
             Divider()
         }
     }

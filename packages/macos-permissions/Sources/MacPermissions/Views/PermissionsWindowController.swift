@@ -59,11 +59,13 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
     }
 
-    /// Tests pass a `sidecar` environment that reads fake windows, and a drop
-    /// guide environment and spotlight that never touch the screen.
+    /// Tests pass a `sidecar` environment that reads fake windows, a drop
+    /// guide environment, spotlight and ghost that never touch the screen,
+    /// and a `ghostPanel` that says whether the panel shows.
     init(
         appName: String, center: PermissionCenter, sidecar environment: SidecarEnvironment,
         dropGuide: DropGuideEnvironment = .live, spotlight: (any SpotlightPresenting)? = nil,
+        ghost: (any GhostPresenting)? = nil, ghostPanel: (any GhostHostPanel)? = nil,
         onClose: (() -> Void)?
     ) {
         let window = PermissionsPanel(width: Self.width)
@@ -72,6 +74,9 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         guide = DragGuideModel(
             center: center,
             dropGuide: DropGuide(panel: window, spotlight: spotlight ?? SpotlightPanel(), environment: dropGuide),
+            ghost: GhostDragGuide(
+                panel: ghostPanel ?? window, window: window, ghost: ghost ?? GhostDrag(),
+                osVersion: dropGuide.osVersion),
             osVersion: dropGuide.osVersion)
         super.init(window: window)
 
