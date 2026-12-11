@@ -18,8 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import Foundation
 import AppKit
+import Foundation
 import MacPermissions
 import XCTest
 
@@ -181,7 +181,12 @@ final class PermissionCenterTests: XCTestCase {
         while !source.firstReadIsWaiting, Date() < deadline {
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertTrue(source.firstReadIsWaiting)
+        guard source.firstReadIsWaiting else {
+            source.release()
+            await old.value
+            XCTFail("The first read never started")
+            return
+        }
 
         // A newer one starts and finishes with the fresh answer.
         await center.refresh()
