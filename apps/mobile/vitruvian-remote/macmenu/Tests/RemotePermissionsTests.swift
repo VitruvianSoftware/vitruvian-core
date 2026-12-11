@@ -27,8 +27,8 @@ final class RemotePermissionsTests: XCTestCase {
     let agentApp = URL(
         fileURLWithPath: "/Users/x/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app")
 
-    // Written by //packages/macos-permissions/rust's Report::to_json, whose
-    // exact output that crate's tests pin, in the order the agent lists them.
+    // Written by the agent's PermissionsReport::to_json (macagent/rs/src/permissions.rs),
+    // whose exact output its tests pin, in the order the agent lists them.
     let agentReport = #"{"services":[{"service":"full_disk_access","status":"denied"},{"service":"screen_recording","status":"granted"},{"service":"accessibility","status":"not_determined"},{"service":"automation","status":"unknown"},{"service":"local_network","status":"unknown"}],"responsible_path":"/Users/x/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app/Contents/MacOS/vitruvian-remote-agent"}"#
 
     @MainActor
