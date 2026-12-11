@@ -28,8 +28,9 @@
 //! `src/version.rs` cannot ship a tarball named for another version).
 //! `--setup-app <zip or .app>` puts the setup window, built by `bazel build
 //! --config=macos-app //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup`
-//! (a zip under `bazel-bin`), inside the app, signed before it. The release
-//! workflow does not pass it yet, so a release ships without it until it does.
+//! (a zip under `bazel-bin`), inside the app, signed before it. Only a stored
+//! zip is read: an optimised (`-c opt`) build's zip is compressed, so the
+//! release workflow unpacks it with `ditto -x -k` and passes the `.app`.
 //! `--allow-any-platform` is for tests: a release is built on an Apple
 //! silicon Mac, because the bundled `rg` and node modules are for the Mac
 //! that builds them.
