@@ -16,6 +16,7 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 import Darwin
 import Foundation
@@ -38,7 +39,7 @@ public enum TCCPreflight {
     }()
 
     private static let responsible: ResponsibleFunction? = {
-        // RTLD_DEFAULT is (void *)-2 and is not exported to Swift.
+        // (void *)-2 is Darwin's RTLD_DEFAULT; Swift doesn't export it, and the value isn't portable.
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid")
         else { return nil }
         return unsafeBitCast(symbol, to: ResponsibleFunction.self)
