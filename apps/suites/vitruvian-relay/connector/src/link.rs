@@ -126,6 +126,10 @@ pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the comp
 pub const EVICTED: &str =
     "This call already ran; its result is no longer kept, and it is not run again.";
 const TIMED_OUT: &str = "No answer on the computer in time; not run.";
+/// A tool's text longer than this is not a refusal message: no hint is added
+/// to it (see `Shared::explain_blocked`).
+const BLOCKED_TEXT_MAX_BYTES: usize = 4096;
+
 const CANCELLED: &str = "Cancelled before it was allowed; not run.";
 const CANCELLED_EARLY: &str = "Cancelled before it started; not run.";
 const DROPPED: &str =
@@ -1145,9 +1149,12 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     /// Adds [`crate::privacy::blocked_hint`] to the last text item of a
     /// tool's result when macOS refused the call. Only text changes: never
     /// `is_error`, and never more than one hint. A report too old to trust
-    /// (`status::PERMISSIONS_STALE_SECS`) counts as none.
-    fn explain_blocked(&self, tool: &str, args: &Value, content: &mut Value) {
-        let Some(items) = content.as_array_mut() else {
+    /// (`status::PERMISSIONS_STALE_SECS`) counts as none. Long text
+    /// ([`BLOCKED_TEXT_MAX_BYTES`]) is not a refusal message and is left
+    /// alone, and so is a result the hint would push over the frame limit
+    /// (the bridge fitted it without the hint).
+    fn explain_blocked(&self, tool: &str, args: &Value, r: &mut CallResult) {
+        let Some(items) = r.content.as_array_mut() else {
             return;
         };
         let text: String = items
@@ -1155,6 +1162,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .filter_map(|i| i.get("text").and_then(Value::as_str))
             .collect::<Vec<_>>()
             .join("\n");
+        if text.len() > BLOCKED_TEXT_MAX_BYTES {
+            return;
+        }
         let now = (self.clock)();
         let report = self
             .permissions
@@ -1168,12 +1178,21 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         else {
             return;
         };
-        let last = items
-            .iter_mut()
-            .rev()
-            .find(|i| i.get("text").is_some_and(Value::is_string));
-        if let Some(Value::String(t)) = last.and_then(|i| i.get_mut("text")) {
-            t.push_str(&hint);
+        let Some(at) = items
+            .iter()
+            .rposition(|i| i.get("text").is_some_and(Value::is_string))
+        else {
+            return;
+        };
+        let Some(Value::String(t)) = items[at].get_mut("text") else {
+            return;
+        };
+        let before = t.len();
+        t.push_str(&hint);
+        if encode(&ToRelay::Result(r.clone())).is_err() {
+            if let Some(Value::String(t)) = r.content[at].get_mut("text") {
+                t.truncate(before);
+            }
         }
     }
 
@@ -1902,14 +1921,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 return;
             }
         };
-        let mut content = output.content;
-        self.explain_blocked(&tool, &args, &mut content);
-        let r = CallResult {
+        let mut r = CallResult {
             call_id: call_id.clone(),
-            content,
+            content: output.content,
             is_error: output.is_error,
             truncated: output.truncated,
         };
+        self.explain_blocked(&tool, &args, &mut r);
         let cancelled = {
             let mut calls = self.calls.lock().unwrap();
             let c = matches!(

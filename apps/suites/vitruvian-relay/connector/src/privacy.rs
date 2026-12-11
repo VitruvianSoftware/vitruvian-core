@@ -444,8 +444,27 @@ pub fn act_on_request(items: &[Service], home: &std::path::Path, asker: &dyn Ask
     }
 }
 
-/// The words in a tool's text that mean macOS refused it.
-const BLOCKED_MARKERS: [&str; 2] = ["Operation not permitted", "EPERM"];
+/// How much of the start of a tool's text is looked at for a refusal.
+/// desktop-commander's is `Error: EPERM: operation not permitted, open '…'`
+/// and a shell's leads with it, so a refusal is near the start; the same
+/// words deeper in (a source file, a long listing) are not one.
+pub const BLOCKED_LOOK_BYTES: usize = 512;
+
+/// Whether `head` says macOS refused the call: `operation not permitted`
+/// in any case, or `EPERM` as a word of its own (not `XEPERM`, `EPERMX`).
+fn says_blocked(head: &str) -> bool {
+    if head
+        .to_ascii_lowercase()
+        .contains("operation not permitted")
+    {
+        return true;
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    head.match_indices("EPERM").any(|(i, m)| {
+        !head[..i].chars().next_back().is_some_and(word)
+            && !head[i + m.len()..].chars().next().is_some_and(word)
+    })
+}
 
 /// The arguments that name a path, in the order they are looked at.
 const PATH_ARGS: [&str; 4] = ["path", "source", "destination", "directory"];
@@ -507,7 +526,8 @@ fn blamed(args: &serde_json::Value, home: &std::path::Path) -> Service {
 /// What to add to a tool's text when macOS refused it (`Operation not
 /// permitted`, `EPERM`) and the switch it needs is not on (or there is no
 /// report to say): where in System Settings to turn it on. `None` for any
-/// other text, for a switch that is on, and for text that already says it.
+/// other text (only the first [`BLOCKED_LOOK_BYTES`] bytes are read), for a
+/// switch that is on, and for text that already says it.
 /// The caller appends it to the text only, never changing `is_error`.
 pub fn blocked_hint(
     _tool: &str,
@@ -516,7 +536,11 @@ pub fn blocked_hint(
     report: Option<&Report>,
     home: &std::path::Path,
 ) -> Option<String> {
-    if !BLOCKED_MARKERS.iter().any(|m| text.contains(m)) {
+    let mut end = text.len().min(BLOCKED_LOOK_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    if !says_blocked(&text[..end]) {
         return None;
     }
     let service = blamed(args, home);
@@ -530,6 +554,8 @@ pub fn blocked_hint(
         Service::Desktop | Service::Documents | Service::Downloads => "Files & Folders",
         Service::AppleScript => "Automation",
         Service::ScreenRecording => "Screen & System Audio Recording",
+        // `Accessibility` cannot come out of `blamed` (nothing a call is given
+        // points at it); it shares the last pane only to keep the match whole.
         Service::FullDiskAccess | Service::Accessibility => "Full Disk Access",
     };
     let hint = format!(

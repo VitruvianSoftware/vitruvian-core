@@ -377,6 +377,8 @@ struct FakeTools {
     restart: Mutex<Option<Gate>>,
     /// If set, each call answers with this text (as an error if `.1`).
     reply: Mutex<Option<(String, bool)>>,
+    /// If not 0, each answer also holds an image item of this many bytes.
+    pad_image: Mutex<usize>,
 }
 
 impl FakeTools {
@@ -446,10 +448,17 @@ impl FakeTools {
             .clone()
             .unwrap_or_else(|| (format!("{tool} ran with {args}"), false));
         let sleep = args.get("sleep_ms").and_then(Value::as_u64).unwrap_or(0);
+        let pad = *self.pad_image.lock().unwrap();
         async move {
             tokio::time::sleep(Duration::from_millis(sleep)).await;
+            let mut content = json!([{"type": "text", "text": text}]);
+            if pad > 0 {
+                content.as_array_mut().unwrap().push(
+                    json!({"type": "image", "mimeType": "image/png", "data": "A".repeat(pad)}),
+                );
+            }
             BridgeOutput {
-                content: json!([{"type": "text", "text": text}]),
+                content,
                 is_error,
                 truncated: false,
             }
@@ -4499,4 +4508,68 @@ async fn an_allowed_switch_or_an_ordinary_result_gets_no_hint() {
     *tools.reply.lock().unwrap() = Some(("no such file".into(), true));
     c.call("c2", "read_file", json!({"path": "/Users/me/Desktop/b"}));
     assert_eq!(text(&c.result().await), "no such file");
+}
+
+/// Long output that holds the words (a listing, a file) is not a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_output_with_the_words_in_it_gets_no_hint() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-long");
+    let p = parts();
+    let long = format!(
+        "Operation not permitted\n{}",
+        "line of output\n".repeat(400)
+    );
+    assert!(long.len() > 5 * 1024);
+    *p.tools.reply.lock().unwrap() = Some((long.clone(), false));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    assert_eq!(text(&c.result().await), long);
+}
+
+/// The bridge fits a result to the frame without the hint. When the hint
+/// would take it over, it is left off and the call is still delivered, not
+/// swapped for TOO_BIG.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hint_that_would_not_fit_the_frame_is_left_off() {
+    use vitruvian_relay_protocol::{encode, MAX_FRAME_BYTES};
+    let id = "i".repeat(200);
+    let refusal = "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'";
+    let frame_with = |pad: usize| {
+        encode(&ToRelay::Result(CallResult {
+            call_id: id.clone(),
+            content: json!([
+                {"type": "text", "text": refusal},
+                {"type": "image", "mimeType": "image/png", "data": "A".repeat(pad)},
+            ]),
+            is_error: false,
+            truncated: false,
+        }))
+        .map(|s| s.len())
+    };
+    // Fill the frame to 40 bytes under the cap: it fits, the hint (about
+    // 180 bytes) would not.
+    let pad = MAX_FRAME_BYTES - 40 - frame_with(0).unwrap();
+    assert_eq!(frame_with(pad).unwrap(), MAX_FRAME_BYTES - 40);
+    for (name, pad) in [("small", 0), ("near-cap", pad)] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-frame-{name}"));
+        let p = parts();
+        *p.tools.reply.lock().unwrap() = Some((refusal.into(), false));
+        *p.tools.pad_image.lock().unwrap() = pad;
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        c.call(&id, "read_file", json!({"path": "/Users/me/Desktop/a"}));
+        let r = c.result().await;
+        assert_eq!(r.call_id, id);
+        assert!(!r.is_error, "{name}: swapped for an error");
+        let t = text(&r);
+        assert_ne!(t, TOO_BIG, "{name}");
+        if pad == 0 {
+            assert_eq!(t, format!("{refusal}{BLOCKED_HINT}"), "{name}");
+        } else {
+            assert_eq!(t, refusal, "{name}: the hint stayed on");
+        }
+    }
 }

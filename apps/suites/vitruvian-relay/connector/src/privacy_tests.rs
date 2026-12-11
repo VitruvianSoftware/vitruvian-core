@@ -630,3 +630,76 @@ fn fixed_with(s: Service, st: State) -> Report {
     }
     r
 }
+
+#[test]
+fn hint_for_the_real_desktop_commander_refusal() {
+    let text = "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a.txt'";
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a.txt"}),
+            text,
+            None
+        ),
+        Some(hint("Files & Folders"))
+    );
+    // A shell's refusal leads with the command's name.
+    assert_eq!(
+        blocked(
+            "start_process",
+            json!({"command": "ls ~/Library/Mail"}),
+            "ls: /Users/me/Library/Mail: Operation not permitted\n",
+            None
+        ),
+        Some(hint("Full Disk Access"))
+    );
+}
+
+#[test]
+fn no_hint_for_the_words_deep_in_a_long_text() {
+    // A source file that mentions EPERM, far from its start.
+    let body = format!(
+        "{}\nif (e.code === 'EPERM') {{ retry(); }}\n",
+        "x".repeat(600)
+    );
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a.js"}),
+            &body,
+            None
+        ),
+        None
+    );
+    // Just inside the window still counts; just outside does not.
+    let inside = format!("{} EPERM", "x".repeat(BLOCKED_LOOK_BYTES - 6));
+    let outside = format!("{} EPERM", "x".repeat(BLOCKED_LOOK_BYTES));
+    assert!(blocked("x", json!({}), &inside, None).is_some());
+    assert_eq!(blocked("x", json!({}), &outside, None), None);
+    // A multi-byte character across the window's edge does not panic.
+    let wide = format!("{}日本語 EPERM", "é".repeat(BLOCKED_LOOK_BYTES / 2 - 1));
+    let _ = blocked("x", json!({}), &wide, None);
+}
+
+#[test]
+fn eperm_counts_only_as_a_whole_word() {
+    for text in [
+        "XEPERM",
+        "EPERMX",
+        "EPERM_X",
+        "9EPERM",
+        "NOEPERMISSION",
+        "PERMITTEDX",
+    ] {
+        assert_eq!(blocked("x", json!({}), text, None), None, "{text}");
+    }
+    for text in [
+        "EPERM",
+        "(EPERM)",
+        "Error: EPERM: no",
+        "code=EPERM,",
+        "EPERM\n",
+    ] {
+        assert!(blocked("x", json!({}), text, None).is_some(), "{text}");
+    }
+}
