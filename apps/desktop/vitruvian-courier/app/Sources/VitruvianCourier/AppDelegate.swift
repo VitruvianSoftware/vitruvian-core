@@ -3,6 +3,7 @@
 
 import AppKit
 import Combine
+import MacPermissions
 #if canImport(SentryLite)
 import SentryLite
 #endif
@@ -145,6 +146,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dockBadge: DockBadge?
     private var statusItem: NSStatusItem?
     private var statusItemSubscriptions = Set<AnyCancellable>()
+    /// The permissions Courier uses, for the first-run step and Settings ▸ Permissions: one center, so both show the
+    /// same live statuses. Reading a status never asks; only a click on a row does.
+    let permissionCenter = PermissionCenter(requirements: CourierPermissions.requirements())
+    private var permissionsSubscriptions = Set<AnyCancellable>()
+    /// True once this run has offered the permissions step (or found nothing to offer), so it opens at most once.
+    private var permissionsStepOffered = false
     /// Held for as long as Vitruvian Courier runs: without it, App Nap slows a Vitruvian Courier whose window is closed or hidden, and
     /// the engine's messages, and so notifications, come late. It still lets the Mac sleep when idle.
     private var appNapActivity: NSObjectProtocol?
@@ -459,9 +466,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         inbox.onSnoozeEnded = { [weak coordinator] row in coordinator?.announceSnoozeEnded(row) }
         coordinator.start()
         model.start()
+        presentPermissionsStepAfterSetup()
         if lifecycle.shouldHideMainWindowOnLaunch {
             DispatchQueue.main.async { NSApp.hide(nil) }
         }
+    }
+
+    /// Courier has no sign-in of its own: the first thing a person does is link a chat account, through the sign-in
+    /// sheet. The permissions step opens once an account is there and the sheet is closed (and not before, so it never
+    /// covers a sheet that needs an answer), unless the app is locked. For someone who already has accounts it opens
+    /// on the first launch after this step shipped. `presentIfNeeded` remembers what it showed, so it comes back only
+    /// when a new permission is added to the list.
+    private func presentPermissionsStepAfterSetup() {
+        Publishers.CombineLatest4(model.$accounts, model.$accountsReadAt, login.$screen, lifecycle.$isLocked)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] accounts, readAt, screen, isLocked in
+                guard let self, !self.permissionsStepOffered else { return }
+                guard readAt != nil, !accounts.isEmpty, screen == .closed, !isLocked else { return }
+                self.permissionsStepOffered = true
+                PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Courier", center: self.permissionCenter)
+            }
+            .store(in: &permissionsSubscriptions)
     }
 
     func minimizeToMenuBar() {

@@ -38,6 +38,7 @@ struct CourierApp: App {
                           hotkeys: delegate.hotkeys,
                           hotkeyDispatcher: delegate.hotkeyDispatcher,
                           updates: delegate.updates,
+                    permissionCenter: delegate.permissionCenter,
                           windowOpener: delegate.windowOpener)
             ConversationCommands(conversation: delegate.conversation, chatComposer: delegate.conversation.composer,
                                  paneComposer: delegate.conversation.thread.composer,

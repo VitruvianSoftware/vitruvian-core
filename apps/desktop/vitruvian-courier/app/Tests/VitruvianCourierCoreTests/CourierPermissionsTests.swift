@@ -1,0 +1,51 @@
+// Copyright 2026 VitruvianSoftware
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import MacPermissions
+import XCTest
+
+@testable import VitruvianCourierCore
+
+final class CourierPermissionsTests: XCTestCase {
+    func testRequirements() {
+        let requirements = CourierPermissions.requirements()
+        XCTAssertEqual(
+            requirements.map(\.permission),
+            [.notifications, .contacts, .calendars, .microphone, .speechRecognition, .downloadsFolder])
+        XCTAssertEqual(requirements.map(\.isOptional), [false, true, true, true, true, true])
+        for requirement in requirements {
+            XCTAssertFalse(requirement.reason.isEmpty, "\(requirement.permission) needs a reason")
+            XCTAssertLessThanOrEqual(requirement.reason.count, 120, "\(requirement.permission)'s reason is too long")
+        }
+        let microphone = requirements.first { $0.permission == .microphone }
+        XCTAssertTrue(microphone?.reason.contains("voice notes") == true)
+        let downloads = requirements.first { $0.permission == .downloadsFolder }
+        XCTAssertTrue(downloads?.reason.contains("attachments") == true)
+    }
+
+    /// The Info.plist carries the usage text macOS shows for every permission the step lists; without it the
+    /// request would crash or never show.
+    func testInfoPlistCarriesUsageKeysForEveryListedPermission() throws {
+        let plist = try XCTUnwrap(NSDictionary(contentsOfFile: Self.infoPlistPath()) as? [String: Any])
+        for requirement in CourierPermissions.requirements() {
+            for key in requirement.permission.usageDescriptionKeys {
+                XCTAssertNotNil(plist[key], "Info.plist lacks \(key) for \(requirement.permission)")
+            }
+        }
+    }
+
+    private static func infoPlistPath() -> String {
+        // Bazel runs the test in its runfiles; SwiftPM from the source tree.
+        let candidates: [URL] = [
+            ProcessInfo.processInfo.environment["TEST_SRCDIR"].map {
+                URL(fileURLWithPath: $0).appendingPathComponent("_main/apps/desktop/vitruvian-courier/app/Resources/Info.plist")
+            },
+            URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent()  // VitruvianCourierCoreTests
+                .deletingLastPathComponent()  // Tests
+                .deletingLastPathComponent()  // app
+                .appendingPathComponent("Resources/Info.plist"),
+        ].compactMap { $0 }
+        return (candidates.first { FileManager.default.fileExists(atPath: $0.path) } ?? candidates[0]).path
+    }
+}

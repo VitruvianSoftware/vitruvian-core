@@ -198,6 +198,21 @@ Out of scope for now: a saved pair that Telegram itself later rejects shows as a
 
 A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vitruvian Courier ▸ Check for Updates…). It checks when it opens and once a day, unless that is turned off there. The check lists the `vitruvian-courier-v*` tags the way `git ls-remote` does, not through GitHub's rate-limited API, and offers the newest plain release newer than the one running. Installing downloads the universal DMG and refuses it unless it matches the `.sha256` the release publishes beside it, the DMG and the app inside carry Vitruvian Courier's Developer ID (bundle ID `com.vitruviansoftware.courier`, team `Q5MH753M3F`), Gatekeeper accepts the app as notarized, and its version is the tag's. The new app is copied beside the old one; a small script waits for Vitruvian Courier to quit, swaps them (putting the old one back if that fails) and opens Vitruvian Courier again. `Sources/VitruvianCourierCore/Updates.swift` has the details; its tests answer from a fake, so none reaches the network. A Vitruvian Courier in a folder the user can't write to says so and points at the release page instead.
 
+## Permissions
+
+After you link your first chat account, Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. Courier only looks at the status; macOS asks when you click a row, or the first time a feature needs it. Skipping the window loses nothing: each feature still asks at the moment you use it.
+
+| Permission | Why | Optional |
+|---|---|---|
+| Notifications | Tells you about new messages, even when Courier is in the background. | No |
+| Contacts | Shows names and photos from your contacts in chats, and lets you send a contact card. | Yes |
+| Calendars | Shows your schedule in the calendar pane and adds events from dates in your messages. | Yes |
+| Microphone | Records voice notes and lets you talk to type. | Yes |
+| Speech Recognition | Turns your speech into text on this Mac for Talk to Type and voice-note transcripts. | Yes |
+| Downloads folder | Saves the attachments you download to your Downloads folder. | Yes |
+
+The rows live in `Sources/VitruvianCourierCore/CourierPermissions.swift`; the step itself is the shared `//packages/macos-permissions/swift` package. The window opens again only if a later version adds a permission to the list.
+
 ## Using Vitruvian Courier
 
 Short notes on what you can do. Longer ones are in [`docs/`](../docs): [times, snoozing and label hours](../docs/time-and-reminders.md), [calls, people and contact cards](../docs/calls-and-people.md) and [keyboard shortcuts](../docs/keyboard-shortcuts.md).

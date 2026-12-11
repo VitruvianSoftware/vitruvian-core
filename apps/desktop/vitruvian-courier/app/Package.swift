@@ -18,6 +18,9 @@ let package = Package(
         // The colours of a message's fenced code blocks, shared with Vitruvian Code (BUILD's
         // //packages/syntax-highlight:SyntaxHighlight).
         .package(path: "../../../../packages/syntax-highlight"),
+        // The first-run permissions step and Settings ▸ Permissions, shared with the other Mac apps (BUILD's
+        // //packages/macos-permissions/swift:MacPermissions).
+        .package(path: "../../../../packages/macos-permissions/swift"),
         // The tests' scratch UserDefaults suites and light and dark snapshots, shared with Vitruvian Code and
         // Speaker (BUILD's //packages/macos-test-support:MacTestSupport).
         .package(path: "../../../../packages/macos-test-support"),
@@ -25,12 +28,16 @@ let package = Package(
     targets: [
         .target(
             name: "VitruvianCourierCore",
+            dependencies: [
+                .product(name: "MacPermissions", package: "swift"),
+            ],
             path: "Sources/VitruvianCourierCore"
         ),
         .executableTarget(
             name: "VitruvianCourier",
             dependencies: [
                 "VitruvianCourierCore",
+                .product(name: "MacPermissions", package: "swift"),
                 .product(name: "SyntaxHighlight", package: "syntax-highlight"),
             ],
             path: "Sources/VitruvianCourier"
@@ -39,6 +46,7 @@ let package = Package(
             name: "VitruvianCourierCoreTests",
             dependencies: [
                 "VitruvianCourierCore",
+                .product(name: "MacPermissions", package: "swift"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests/VitruvianCourierCoreTests"
@@ -48,6 +56,7 @@ let package = Package(
             dependencies: [
                 "VitruvianCourier",
                 "VitruvianCourierCore",
+                .product(name: "MacPermissions", package: "swift"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests/VitruvianCourierViewTests"

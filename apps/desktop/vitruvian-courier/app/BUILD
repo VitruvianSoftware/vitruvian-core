@@ -27,6 +27,10 @@ swift_library(
     srcs = glob(["Sources/VitruvianCourierCore/**/*.swift"]),
     module_name = "VitruvianCourierCore",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        # The permissions step's rows (CourierPermissions), shared with the other Mac apps.
+        "//packages/macos-permissions/swift:MacPermissions",
+    ],
 )
 
 swift_library(
@@ -36,6 +40,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions/swift:MacPermissions",
         "//packages/sentry-lite:SentryLite",
         # The colours of a message's fenced code blocks (shared with Vitruvian Code).
         "//packages/syntax-highlight:SyntaxHighlight",
@@ -57,6 +62,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions/swift:MacPermissions",
         "//packages/syntax-highlight:SyntaxHighlight",
     ],
 )
@@ -86,6 +92,7 @@ swift_test(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions/swift:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )

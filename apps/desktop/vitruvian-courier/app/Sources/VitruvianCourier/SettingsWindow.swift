@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import AppKit
+import MacPermissions
 import VitruvianCourierCore
 import SwiftUI
 
@@ -33,6 +34,8 @@ struct SettingsWindow: View {
     var updates: UpdateModel = UpdateModel(
         currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
         appURL: Bundle.main.bundleURL, environment: SystemUpdateEnvironment(), quit: {})
+    /// Settings ▸ Permissions. The app passes the one it also shows on first run.
+    var permissionCenter: PermissionCenter = PermissionCenter(requirements: CourierPermissions.requirements())
     var onOpenSystemNotificationSettings: () -> Void = {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
             NSWorkspace.shared.open(url)
@@ -394,6 +397,8 @@ struct SettingsWindow: View {
                 model: integrations,
                 highlightedSettingID: navigation.highlightedSettingID
             )
+        case .permissions:
+            PermissionsSettingsPane(center: permissionCenter)
         case .about:
             AboutSettingsPane(
                 lifecycle: lifecycle,
@@ -446,6 +451,7 @@ extension SettingsTileColor {
         case .pink: .pink
         case .mint: .mint
         case .cyan: .cyan
+        case .yellow: .yellow
         }
     }
 }
