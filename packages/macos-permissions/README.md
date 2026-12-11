@@ -5,7 +5,7 @@
 A shared way for a macOS app to say which privacy permissions it needs and why, and to show whether each one is on right now. Reading the status never pops a system dialog: the package looks, it does not ask. Asking happens only when the person clicks a row's "Allow…" button.
 
 - **Model.** `MacPermission` (the 18 permissions, each with the name people see, an SF Symbol, the System Settings pane, and the Info.plist usage keys it needs), `PermissionStatus` (granted, denied, not asked yet, unknown) and `PermissionRequirement` (one permission an app needs, with the reason to show).
-- **Live status.** `PermissionCenter` holds the rows and their statuses. It re-checks every 2 seconds while a permissions view is on screen and when the app comes to the front. Each row updates as soon as its own check answers, so a slow one (the Local Network check can take 2 seconds) never holds up the rest.
+- **Live status.** `PermissionCenter` holds the rows and their statuses. It re-checks every 2 seconds while a permissions view is on screen and when the app comes to the front. Each row updates as soon as its own check answers, so a slow one (the Local Network check can take 2 seconds) never holds up the rest. An app should turn on fresh readings (below), or a permission switched on after the first check won't show.
 - **Automation answers are remembered.** macOS can only check Automation for a target app that is running. So each answer seen (a check while the target runs, or the result of asking) is kept in the app's `UserDefaults` under `MacPermissions.automation.<bundle ID>`, and a target that isn't running shows its last answer with its age ("Music: allowed as of 2 days ago"). Asking skips a target last known to be allowed, so it isn't opened again. A remembered answer can go stale: if the person changes it in System Settings while the target is closed, the row shows the old answer until the target runs again. So when one of your own Apple Events fails with -1743 (`errAEEventNotPermitted`), call `LocalStatusSource.recordAutomationAnswer(.denied, for: bundleID, in: defaults)`.
 - **Two places a status comes from.** `LocalStatusSource` checks this app's own permissions. `HelperStatusSource` reads them from a helper process that holds its own (a background agent): one fetch per refresh, given up after 2 seconds so a stuck helper can't freeze the rows.
 - **Views.** A first-run window (`PermissionsWindowController`), a Settings section (`PermissionsSettingsView`), and the rows they share. Each row has at most one button: "Allow…" when macOS can still ask, "Open Settings" when only System Settings can change it. Automation rows offer "Allow…" even when the target apps aren't running (it opens each one hidden, asks, and quits it). Full Disk Access rows show the app's icon to drag into the Settings list, since macOS never asks for that one.
@@ -81,6 +81,30 @@ func testInfoPlistCoversEveryPermissionRow() throws {
 ```
 
 Apps signed with the hardened runtime also need an entitlement for some usage strings (Automation, camera, microphone, contacts, calendars, location, photos). Without it macOS refuses the prompt silently. `missingHardenedRuntimeEntitlements(infoDictionary:entitlements:)` returns the ones your signature lacks; assert it is empty in the same test, with your `.entitlements` file loaded as a dictionary.
+
+## Fresh readings
+
+Inside a process launched as an app, macOS answers most status reads from a cache it fills on the first read. Measured on macOS 27.2: in five reads from an app, only the first reached macOS's permission service (tccd); a bare command-line tool reached it all five times. Even a grant made through the app's own prompt doesn't clear it, so the row stays grey until the app restarts. A new process has no cache, and macOS still counts the app as responsible for it, so it gets the app's current answers. With fresh readings on, each refresh starts one short-lived copy of the app's own executable, which reads the plain rows (`MacPermission.hasPlainCheck`: all but Automation, Local Network and notifications, which reach the system every time), prints them and exits. If a child fails, prints anything else, or is killed for taking over 5 seconds, those rows are read in the app for that refresh; the window keeps showing the last status while it waits, so a slow child only delays an update. Five seconds leaves room for the first launch of a large app just installed or updated, while macOS scans it. After two failed child reads in a row (a good one resets the count) the app stops starting children until it restarts, and logs why once.
+
+Two steps, in this order:
+
+```swift
+// 1. First thing in main, before any UI. In a probe launch it prints and exits.
+@main
+enum Main {
+    static func main() {
+        PermissionProbe.runIfRequested()
+        ExampleApp.main()  // your App, without its own @main
+    }
+}
+
+// 2. Then read through it.
+let permissions = PermissionCenter(
+    requirements: AppPermissions.all, local: LocalStatusSource(freshReads: .thisApp),
+    helper: AppPermissions.helper)
+```
+
+Don't do step 2 without step 1. The first two refreshes would each start a second copy of the whole app, killed after 5 seconds; then the app logs that `PermissionProbe.runIfRequested()` likely isn't called first in `main`, and from then on statuses are read in the app and stop updating live. The child's environment carries `PermissionProbe.environmentVariable` (`MACPERMISSIONS_PROBE`) set to `"1"`, for code that runs before `runIfRequested`. A process with it set never starts a child of its own, so a copy can't start further copies.
 
 ## Depend on it
 
