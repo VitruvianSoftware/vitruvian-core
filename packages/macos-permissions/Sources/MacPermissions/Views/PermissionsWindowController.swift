@@ -154,9 +154,13 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
     required init?(coder: NSCoder) { nil }
 
-    /// A controller freed with its window never closed still lets go of its hold.
-    isolated deinit {
-        releaseTerminationHold()
+    /// A controller freed with its window never closed still lets go of its
+    /// hold. A plain deinit, not `isolated deinit`: that needs Swift 6.2, and
+    /// the Vitruvian Code mirror builds this package with Swift 6.1. It only
+    /// reads the hold (Sendable, and its `end` is safe on any thread), and
+    /// `windowWillClose` clears it when it lets go first, so it ends once.
+    deinit {
+        heldTermination?.end()
     }
 
     /// Shows the permissions step, or brings it to the front if it is open.
@@ -235,9 +239,11 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
 /// Holds off the app's automatic and sudden termination while a permissions
 /// panel exists. `ProcessInfo` counts both, so each `begin` needs one `end`.
+/// Not tied to the main actor: the `ProcessInfo` calls are thread-safe, and
+/// `end` may run from the controller's deinit, which can run on any thread.
 struct TerminationHold: Sendable {
-    var begin: @MainActor @Sendable () -> Void
-    var end: @MainActor @Sendable () -> Void
+    var begin: @Sendable () -> Void
+    var end: @Sendable () -> Void
 
     /// Why automatic termination is off, as `ProcessInfo` records it.
     static let reason = "A permissions panel is open"

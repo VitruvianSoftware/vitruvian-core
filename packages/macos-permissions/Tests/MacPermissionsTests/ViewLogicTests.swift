@@ -389,11 +389,16 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(closes.count, 1, "a second close must not run it again")
     }
 
-    /// Counts the termination holds a panel takes and lets go.
-    @MainActor
-    private final class HoldCounter {
-        var begins = 0
-        var ends = 0
+    /// Counts the termination holds a panel takes and lets go. Locked: the
+    /// hold's calls aren't tied to the main actor (the deinit may end it).
+    private final class HoldCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _begins = 0
+        private var _ends = 0
+        var begins: Int { lock.withLock { _begins } }
+        var ends: Int { lock.withLock { _ends } }
+        func begin() { lock.withLock { _begins += 1 } }
+        func end() { lock.withLock { _ends += 1 } }
     }
 
     /// Swaps in a counting termination hold until the returned closure runs.
@@ -401,7 +406,7 @@ final class ViewLogicTests: XCTestCase {
         let counter = HoldCounter()
         let saved = PermissionsWindowController.terminationHold
         PermissionsWindowController.terminationHold = TerminationHold(
-            begin: { counter.begins += 1 }, end: { counter.ends += 1 })
+            begin: { counter.begin() }, end: { counter.end() })
         return (counter, { PermissionsWindowController.terminationHold = saved })
     }
 
