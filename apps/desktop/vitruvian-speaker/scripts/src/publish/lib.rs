@@ -432,7 +432,9 @@ pub fn bundle_app(
     );
     let bundle_str = app_bundle.to_str().ok_or("invalid bundle path")?;
     let entitlements_src = app_dir.join("Resources/VitruvianSpeaker.entitlements");
-    let entitlements_str = entitlements_src.to_str().ok_or("invalid entitlements path")?;
+    let entitlements_str = entitlements_src
+        .to_str()
+        .ok_or("invalid entitlements path")?;
     let sign_args = codesign_args(entitlements_str, bundle_str);
     let sign_refs: Vec<&str> = sign_args.iter().map(String::as_str).collect();
     run_command_in("codesign", &sign_refs, None)?;
