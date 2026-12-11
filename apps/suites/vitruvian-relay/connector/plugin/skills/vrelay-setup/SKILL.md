@@ -71,7 +71,7 @@ connected.
 
 The first time a remote call opens a protected folder or drives another app,
 macOS shows a dialog on the Mac. The call waits for an answer, and fails if
-nobody answers within 90 seconds. Tell the person to expect these two, and to
+nobody answers in time (90 seconds at most). Tell the person to expect these two, and to
 click Allow if they want remote calls to do that:
 
 - "vrelay" would like to access files in your Desktop folder. Documents,

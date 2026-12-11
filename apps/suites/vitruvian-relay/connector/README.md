@@ -79,7 +79,7 @@ command a remote call runs is started by vrelay, so macOS asks about vrelay:
 "vrelay" would like to ... The dialog appears on the Mac the first time a
 remote call needs it.
 
-**The call waits until someone answers.** A call gets 90 seconds in all
+**The call waits until someone answers.** A call gets at most 90 seconds
 (`CALL_BUDGET_SECS`). If nobody is at the Mac to click, it fails.
 
 The two you are most likely to see:
@@ -105,8 +105,8 @@ Good to know:
   on in the pane named above.
 - **Other apps' data may be refused with no dialog.** When vrelay tried to read
   another app's data on a Mac running macOS 27, macOS refused it without asking.
-  Full Disk Access (Privacy & Security → Full Disk Access) is the one switch that
-  covers it. vrelay never asks for that; turn it on only if you want remote
+  Full Disk Access (Privacy & Security → Full Disk Access) is the switch macOS
+  provides for that. vrelay never asks for that; turn it on only if you want remote
   calls to reach everything on the Mac.
 - **Updates keep your answers.** macOS recognises vrelay by where it is
   installed and by our signature, and every release keeps both. A copy signed
