@@ -65,9 +65,10 @@ oidc:
   # stack's outputs (waitlistClientId, waitlistProjectId, waitlistOrgId) and are
   # set together or not at all: the chart refuses to render with only some, and
   # the relay refuses to start. waitlistClientId must not also be in
-  # mcpClientIds, connectorClientId, dashboardClientId or appsClientId. Turning
+  # mcpClientIds, connectorClientId, dashboardClientId or appsClientId (the chart
+  # refuses to render if it is). Turning
   # it on makes the relay get WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID and
-  # WAITLIST_ORG_ID, and the HTTPRoute also publishes /waitlist and /admin/.
+  # WAITLIST_ORG_ID, and the HTTPRoute also publishes /waitlist and /admin/waitlist.
   waitlistClientId: ""
   waitlistProjectId: ""
   waitlistOrgId: ""

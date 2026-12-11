@@ -150,12 +150,12 @@ bazel run //infrastructure/pulumi/platform/zitadel-apps-relay:stack
 ```
 
 The three are set together or not at all: the chart refuses to render with only
-some of them (the relay would refuse to start). `oidc.waitlistClientId` must not
-also appear in `oidc.mcpClientIds` or be the connector's, dashboard's or apps
-client id; the relay refuses to start if it does. With the ids set, the pod gets
-the three `WAITLIST_*` variables (and `ADMIN_SUBJECTS` when `adminSubjects` is
-not empty) and the HTTPRoute also publishes `/waitlist` (the page, its sign-in
-callback and its forms) and `/admin/`. No network policy changes: the waitlist
+some of them (the relay would refuse to start). It also refuses if
+`oidc.waitlistClientId` appears in `oidc.mcpClientIds` or is the connector's,
+dashboard's or apps client id (the relay refuses to start then too). With the
+ids set, the pod gets the three `WAITLIST_*` variables (and `ADMIN_SUBJECTS` when
+`adminSubjects` is not empty) and the HTTPRoute also publishes `/waitlist` (the
+page, its sign-in callback and its forms) and exactly `/admin/waitlist`. No network policy changes: the waitlist
 reaches Zitadel for its code exchange over the same port 443 egress the
 dashboard uses, and the new paths arrive through the same Service.
 

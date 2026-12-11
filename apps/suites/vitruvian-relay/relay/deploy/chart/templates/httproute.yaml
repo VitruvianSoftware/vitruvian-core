@@ -90,13 +90,14 @@ spec:
         {{- if .Values.oidc.waitlistClientId }}
         # The waitlist, only when it is on (oidc.waitlistClientId): the sign-up
         # page, its sign-in callback and its forms (/waitlist, /waitlist/...),
-        # and the admin page (/admin/waitlist, under /admin/).
+        # and the admin page. Exact, not /admin/: a future /admin route must
+        # not be published by accident.
         - path:
             type: PathPrefix
             value: "/waitlist"
         - path:
-            type: PathPrefix
-            value: "/admin/"
+            type: Exact
+            value: "/admin/waitlist"
         {{- end }}
       backendRefs:
         - group: ""

@@ -82,6 +82,16 @@ and the duration, never arguments: the relay keeps none. To look at the pages
 without a database or an identity service, run
 `DASHBOARD_PAGES_DIR=<dir> <relay test binary> --ignored write_pages_for_a_look`.
 
+It closes an HTTP connection idle for 75 s (the first request's headers must
+arrive within 10 s). A proxy in front must drop its idle upstream
+connections sooner, or it will now and then reuse one the relay just closed
+(a 503): set the gateway's upstream idle timeout to 60 s.
+
+```
+bazel test //apps/suites/vitruvian-relay/relay:unit_tests
+bazel run //apps/suites/vitruvian-relay/relay:vitruvian-relay -- --version
+```
+
 ## The waitlist
 
 A public page where anyone with a sign-in account asks to be invited to
@@ -113,16 +123,6 @@ it. Anyone else gets a 404.
 **To invite someone,** add their sign-in id (shown on that page) to
 `inviteUserIds` in `infrastructure/pulumi/platform/zitadel-apps-relay` and merge;
 CI grants them the `relay-user` role. There is no invite button: roles are code.
-
-It closes an HTTP connection idle for 75 s (the first request's headers must
-arrive within 10 s). A proxy in front must drop its idle upstream
-connections sooner, or it will now and then reuse one the relay just closed
-(a 503): set the gateway's upstream idle timeout to 60 s.
-
-```
-bazel test //apps/suites/vitruvian-relay/relay:unit_tests
-bazel run //apps/suites/vitruvian-relay/relay:vitruvian-relay -- --version
-```
 
 ## Tenant isolation, and its canaries
 
