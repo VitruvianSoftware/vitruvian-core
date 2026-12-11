@@ -477,6 +477,7 @@ jobs:
               - 'apps/mobile/vitruvian-remote/macmenu/**'
               - 'packages/agent-telemetry/**'
               - 'packages/colab-gpu/**'
+              - 'packages/macos-permissions/**'
               - 'packages/macos-test-support/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
@@ -659,6 +660,12 @@ jobs:
           # build would first run on release day. Uses the job's BuildBuddy
           # key itself, like the release.
           bazel run "${cache[@]}" //apps/mobile/vitruvian-remote/macmenu:publish-tool -- --dry-run
+
+          # The shared up-front permissions step (packages/macos-permissions),
+          # used by Speaker, Code, Courier, Remote and Atrium. Its Swift tests
+          # need macOS and XCTest, so they run here by label; naming it here
+          # also puts the package in detect-macos's path filter.
+          bazel test "${cache[@]}" --config=macos-app //packages/macos-permissions:MacPermissionsTests
 
           # Vitruvian desktop app (GPL fork, apps/desktop/vitruvian-atrium): build only.
           # Changes to the app itself are built AND tested by the generated
