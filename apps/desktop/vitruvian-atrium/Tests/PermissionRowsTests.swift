@@ -173,6 +173,14 @@ enum PermissionRowsTests {
         suite.expect(missing.isEmpty, "Info.plist carries a usage string for every row that needs one, missing \(missing)")
         suite.expect(missingUsageDescriptionKeys(for: requirements, infoDictionary: [:]).count == shown.count,
                      "the check finds each key when Info.plist has none")
+        // Under the hardened runtime, a usage string also needs its entitlement,
+        // or macOS refuses the prompt silently.
+        let entitlements = ShippedResource.dictionary("Resources/VitruvianAtrium.entitlements")
+        suite.expect(entitlements != nil, "VitruvianAtrium.entitlements reads back from the app directory")
+        let missingEntitlements = missingHardenedRuntimeEntitlements(
+            infoDictionary: info ?? [:], entitlements: entitlements ?? [:])
+        suite.expect(missingEntitlements.isEmpty,
+                     "the entitlements cover every usage string, missing \(missingEntitlements)")
         #else
         suite.expect(true, "the usage string check needs the permissions package (Bazel builds only)")
         #endif
