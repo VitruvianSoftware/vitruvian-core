@@ -135,6 +135,67 @@ final class ViewSnapshotTests: XCTestCase {
         try writePNG(of: row, named: "row-automation-remembered-light.png")
     }
 
+    /// The drag section in each of its forms: the list drag before macOS 27.3,
+    /// the steps from 27.3 before and after "+", and a denied row, which still offers the icon.
+    func testDragSectionRendersEachForm() throws {
+        let relay = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+        let before = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        let from = OperatingSystemVersion(majorVersion: 27, minorVersion: 3, patchVersion: 0)
+        let forms: [(String, PermissionStatus, OperatingSystemVersion, Bool)] = [
+            ("list", .notDetermined, before, false),
+            ("steps", .notDetermined, from, false),
+            ("steps-panel-up", .notDetermined, from, true),
+            ("denied", .denied, before, false),
+            ("denied-steps", .denied, from, false),
+        ]
+        for (name, status, version, panelUp) in forms {
+            let view = host(
+                DragSection(
+                    permission: .screenRecording, status: status, appURL: relay, openPanelVisible: panelUp,
+                    osVersion: version),
+                appearance: .aqua)
+            XCTAssertGreaterThan(view.fittingSize.height, 40, name)
+            try writePNG(of: view, named: "drag-section-\(name)-light.png")
+        }
+    }
+
+    /// In the docked panel, the row whose pane is open leaves its icon to the
+    /// drag section above the list.
+    func testPanelWithTheDragSectionRenders() async throws {
+        let center = await everyStateCenter()
+        let controller = PermissionsWindowController(
+            appName: "Example", center: center, sidecar: quietSidecar(), dropGuide: quietDropGuide(),
+            spotlight: FakeSpotlight(), onClose: nil)
+        let before = host(
+            PermissionsOnboardingView(appName: "Example", center: center, guide: controller.guide, onFinish: {}),
+            appearance: .aqua)
+        center.openSettings("screen_recording")
+        XCTAssertNotNil(controller.guide.section)
+        let after = host(
+            PermissionsOnboardingView(appName: "Example", center: center, guide: controller.guide, onFinish: {}),
+            appearance: .aqua)
+        XCTAssertGreaterThan(after.fittingSize.height, before.fittingSize.height, "the section shows")
+        try writePNG(of: after, named: "onboarding-drag-section-light.png")
+        controller.window?.close()
+    }
+
+    private func quietSidecar() -> SidecarEnvironment {
+        var environment = SidecarEnvironment()
+        environment.windows = FakeWindowList()
+        environment.settingsPIDs = { [] }
+        environment.schedulesPolls = false
+        return environment
+    }
+
+    private func quietDropGuide() -> DropGuideEnvironment {
+        var environment = DropGuideEnvironment()
+        environment.windows = FakeWindowList()
+        environment.settingsPIDs = { [] }
+        environment.osVersion = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
+        environment.schedulesPolls = false
+        return environment
+    }
+
     /// Puts the view in a window 560 points wide, the onboarding window's width,
     /// and sizes it to fit its content. The window's own background is drawn
     /// behind it, as in a real window, so the PNG shows what a person sees.

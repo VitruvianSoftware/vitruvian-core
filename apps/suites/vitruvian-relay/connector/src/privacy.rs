@@ -31,6 +31,23 @@
 //! short-lived child ([`ChildProbe`]).
 
 pub use macos_permissions::State;
+
+/// A state as the setup window's wire format spells it.
+pub trait StateWire {
+    /// `granted`, `denied`, `not_determined` or `unknown`.
+    fn wire(self) -> &'static str;
+}
+
+impl StateWire for State {
+    fn wire(self) -> &'static str {
+        match self {
+            State::Allowed => "granted",
+            State::NotAllowed => "denied",
+            State::NotAsked => "not_determined",
+            State::Unknown => "unknown",
+        }
+    }
+}
 pub use macos_permissions::{
     state_from_ae_code as state_from_ae, state_from_preflight_code as state_from_preflight,
 };
@@ -79,6 +96,26 @@ impl Service {
 
     pub fn from_key(key: &str) -> Option<Service> {
         ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// The name the setup window (its `MacPermission`) knows it by: the
+    /// folders, and AppleScript as `automation`; the rest as in [`Service::key`].
+    pub fn mac_permission_key(self) -> &'static str {
+        match self {
+            Service::Desktop => "desktop_folder",
+            Service::Documents => "documents_folder",
+            Service::Downloads => "downloads_folder",
+            Service::AppleScript => "automation",
+            Service::FullDiskAccess | Service::Accessibility | Service::ScreenRecording => {
+                self.key()
+            }
+        }
+    }
+
+    /// The reverse of [`Service::mac_permission_key`]: `None` for a name
+    /// that is not one of the seven.
+    pub fn from_mac_permission_key(key: &str) -> Option<Service> {
+        ALL.into_iter().find(|s| s.mac_permission_key() == key)
     }
 
     /// What a person reads.
@@ -548,13 +585,27 @@ pub struct Report {
     /// The id of the last request the agent finished asking about before
     /// this read began, so the read has its answers.
     pub handled: Option<String>,
+    /// The ids of the last [`HANDLED_KEPT`] requests it finished (oldest
+    /// first, the last one is `handled`), so a waiter whose request was
+    /// finished between two of its reads still finds it. Empty from an older
+    /// agent, which writes only `handled`.
+    pub handled_recent: Vec<String>,
     /// AppleScript's state is the last one seen while System Events was
     /// running, not a reading (System Events is not running now), so it may
     /// be out of date.
     pub applescript_remembered: bool,
 }
 
+/// How many finished requests the agent remembers.
+pub const HANDLED_KEPT: usize = 8;
+
 impl Report {
+    /// Whether the agent has finished asking about request `id`, by
+    /// `handled_recent` or (an older agent) `handled`.
+    pub fn was_handled(&self, id: &str) -> bool {
+        self.handled.as_deref() == Some(id) || self.handled_recent.iter().any(|h| h == id)
+    }
+
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
     /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
     /// "since": N}` while a request is being asked about, `"handled": "<id>"`
@@ -581,6 +632,12 @@ impl Report {
             }
             if let Some(id) = &self.handled {
                 o.insert("handled".into(), serde_json::json!(id));
+            }
+            if !self.handled_recent.is_empty() {
+                o.insert(
+                    "handled_recent".into(),
+                    serde_json::json!(self.handled_recent),
+                );
             }
             if self.applescript_remembered {
                 o.insert("applescript_remembered".into(), serde_json::json!(true));
@@ -620,6 +677,21 @@ impl Report {
                 .get("handled")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
+            handled_recent: v
+                .get("handled_recent")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .rev()
+                        .take(HANDLED_KEPT)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect()
+                })
+                .unwrap_or_default(),
             applescript_remembered: v
                 .get("applescript_remembered")
                 .and_then(serde_json::Value::as_bool)
@@ -652,6 +724,7 @@ pub fn report(probe: &dyn Probe, now: u64) -> Report {
         items,
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
         applescript_remembered: remembered,
     }
 }

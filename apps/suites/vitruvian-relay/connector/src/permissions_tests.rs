@@ -84,6 +84,7 @@ fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
         items: ALL.into_iter().map(|s| (s, f(s))).collect(),
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
         applescript_remembered: false,
     }
 }
@@ -100,6 +101,11 @@ struct FakeAgent {
     dir: Option<PathBuf>,
     answer_after: Option<u64>,
     pending: RefCell<Option<(String, u64)>>,
+    /// Names the request only in `handled_recent`, with another id in
+    /// `handled` (a later request finished first).
+    recent_only: bool,
+    /// The agent is running but cannot be signalled (it stopped just now).
+    nudge_fails: bool,
 }
 
 impl FakeAgent {
@@ -112,6 +118,8 @@ impl FakeAgent {
             dir: None,
             answer_after: None,
             pending: RefCell::new(None),
+            recent_only: false,
+            nudge_fails: false,
         }
     }
 
@@ -136,14 +144,19 @@ impl AgentStatus for FakeAgent {
                 *self.pending.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), now));
             }
         }
-        self.running
+        self.running && !self.nudge_fails
     }
     fn permissions(&self, now: u64) -> Option<Report> {
         self.polls.set(self.polls.get() + 1);
         let mut r = (self.report)(now)?;
         if let (Some((id, at)), Some(after)) = (&*self.pending.borrow(), self.answer_after) {
             if now >= at + after {
-                r.handled = Some(id.clone());
+                if self.recent_only {
+                    r.handled = Some("ffffffffffffffff".into());
+                    r.handled_recent = vec![id.clone(), "ffffffffffffffff".into()];
+                } else {
+                    r.handled = Some(id.clone());
+                }
             }
         }
         Some(r)
@@ -245,6 +258,42 @@ impl Clock {
     }
 }
 
+thread_local! {
+    /// The items of the request as the agent last saw it (at its nudge), for
+    /// [`request_items`]: the flow takes an unanswered request back.
+    static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Passes everything to the agent, noting the request in the file when it is
+/// nudged.
+struct Recording<'a> {
+    inner: &'a dyn AgentStatus,
+    dir: &'a Path,
+}
+
+impl AgentStatus for Recording<'_> {
+    fn running(&self, now: u64) -> bool {
+        self.inner.running(now)
+    }
+    fn nudge(&self, now: u64) -> bool {
+        if let Ok(bytes) = std::fs::read(self.dir.join(REQUEST_FILE)) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                let items = v["items"].as_array().cloned().unwrap_or_default();
+                SEEN.with(|s| {
+                    *s.borrow_mut() = items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect();
+                });
+            }
+        }
+        self.inner.nudge(now)
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        self.inner.permissions(now)
+    }
+}
+
 /// Runs the flow with this agent, input and opener; returns the result and
 /// what it printed.
 fn run_flow(
@@ -255,23 +304,54 @@ fn run_flow(
     opener: &dyn Opener,
     clock: &Clock,
 ) -> (crate::Result<()>, String) {
+    run_flow_stop(
+        cfg,
+        interactive,
+        input,
+        agent,
+        opener,
+        clock,
+        &Stop::never(),
+    )
+}
+
+/// [`run_flow`] with a [`Stop`] given.
+fn run_flow_stop(
+    cfg: &Config,
+    interactive: bool,
+    input: &mut dyn BufRead,
+    agent: &dyn AgentStatus,
+    opener: &dyn Opener,
+    clock: &Clock,
+    stop: &Stop,
+) -> (crate::Result<()>, String) {
     let mut out = Vec::new();
+    let agent = Recording {
+        inner: agent,
+        dir: &cfg.dir,
+    };
     let r = run_with(
         cfg,
         interactive,
         input,
         &mut out,
         opener,
-        agent,
+        &agent,
         &|| clock.now(),
         &|| clock.mono(),
         &|d| clock.sleep(d),
+        stop,
     );
     (r, String::from_utf8(out).unwrap())
 }
 
+/// The items of the request: from the file, or (it was taken back, or taken
+/// by the agent) as the agent last saw it.
 fn request_items(dir: &Path) -> Vec<String> {
-    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    let Ok(bytes) = std::fs::read(dir.join(REQUEST_FILE)) else {
+        return SEEN.with(|s| s.borrow().clone());
+    };
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
     v["items"]
         .as_array()
         .unwrap()
@@ -619,6 +699,7 @@ fn no_agent_is_an_error() {
         &|| 1000,
         &|| Duration::ZERO,
         &|_| panic!("slept"),
+        &Stop::never(),
     )
     .unwrap_err();
     assert_eq!(err, NOT_RUNNING);
@@ -857,7 +938,9 @@ fn a_report_from_the_same_second_is_not_an_answer() {
         "stopped before the request was handled"
     );
     assert!(!out.contains(TIMEOUT), "{out}");
-    // A report that never names it is never an answer.
+    // A report that never names it is never an answer. (The agent took the
+    // first request off the disk.)
+    std::fs::remove_file(cfg.dir.join(REQUEST_FILE)).unwrap();
     let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Unknown)));
     let mut input = Cursor::new("y\nn\nn\nn\n");
     let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
@@ -1481,8 +1564,9 @@ fn applescript_still_unknown_after_asking_is_not_an_answer() {
     );
     r.unwrap();
     assert!(out.ends_with(&format!("{NO_SYSTEM_EVENTS}\n")), "{out}");
-    // Answered: no such line.
+    // Answered: no such line. (The agent took the request off the disk.)
     for answer in [State::Allowed, State::NotAllowed] {
+        let _ = std::fs::remove_file(cfg.dir.join(REQUEST_FILE));
         let agent = FakeAgent::new(move |now| {
             Some(report_with(now, |s| match s {
                 Service::AppleScript if now > 1000 => answer,
@@ -1503,6 +1587,8 @@ fn applescript_still_unknown_after_asking_is_not_an_answer() {
         );
         r.unwrap();
         assert!(!out.contains(NO_SYSTEM_EVENTS), "{answer:?}: {out}");
+        // (The agent takes the request off the disk.)
+        let _ = std::fs::remove_file(cfg.dir.join(REQUEST_FILE));
     }
 }
 
@@ -1681,4 +1767,1425 @@ fn mcp_has_no_permission_tool() {
         .collect();
     assert!(!names.is_empty());
     assert!(names.iter().all(|n| !n.contains("permission")), "{names:?}");
+}
+
+// ---- `--report` and `--ask`, for the setup window ----
+
+fn lines(v: &Value) -> Vec<(String, String)> {
+    v["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["service"].as_str().unwrap().to_string(),
+                e["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+const WINDOW_KEYS: [&str; 7] = [
+    "full_disk_access",
+    "desktop_folder",
+    "documents_folder",
+    "downloads_folder",
+    "automation",
+    "accessibility",
+    "screen_recording",
+];
+
+#[test]
+fn report_maps_every_service_and_state_and_nudges_once() {
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now - 3, |s| match s {
+            Service::FullDiskAccess => State::Allowed,
+            Service::Desktop => State::NotAllowed,
+            Service::Documents => State::NotAsked,
+            Service::Downloads => State::Unknown,
+            Service::AppleScript => State::Allowed,
+            Service::Accessibility => State::NotAllowed,
+            Service::ScreenRecording => State::NotAsked,
+        }))
+    });
+    let line = report_json(&agent, &|| 5000).unwrap();
+    assert!(!line.contains('\n'), "{line}");
+    let v: Value = serde_json::from_str(&line).unwrap();
+    let got = lines(&v);
+    let want: Vec<(String, String)> = [
+        ("full_disk_access", "granted"),
+        ("desktop_folder", "denied"),
+        ("documents_folder", "not_determined"),
+        ("downloads_folder", "unknown"),
+        ("automation", "granted"),
+        ("accessibility", "denied"),
+        ("screen_recording", "not_determined"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(got, want);
+    assert_eq!(
+        v["responsible_path"],
+        "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"
+    );
+    assert_eq!(agent.nudges.get(), 1);
+}
+
+#[test]
+fn report_is_all_unknown_when_stale_or_missing() {
+    // Ten seconds old still counts; eleven does not.
+    for (age, fresh) in [(0, true), (10, true), (11, false), (170, false)] {
+        let agent = FakeAgent::new(move |now| Some(report_with(now - age, |_| State::Allowed)));
+        let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+        let want = if fresh { "granted" } else { "unknown" };
+        let got = lines(&v);
+        assert_eq!(got.len(), 7, "{age}");
+        assert!(got.iter().all(|(_, st)| st == want), "{age}: {got:?}");
+        // The path stays: only the statuses are in doubt.
+        assert!(v.get("responsible_path").is_some(), "{age}");
+    }
+    // None at all: every key is still there.
+    let agent = FakeAgent::new(|_| None);
+    let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+    let got = lines(&v);
+    assert_eq!(
+        got.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        WINDOW_KEYS
+    );
+    assert!(got.iter().all(|(_, st)| st == "unknown"));
+    assert!(v.get("responsible_path").is_none());
+    // A report from the future is not stale.
+    let agent = FakeAgent::new(|now| Some(report_with(now + 2, |_| State::NotAsked)));
+    let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+    assert!(lines(&v).iter().all(|(_, st)| st == "not_determined"));
+}
+
+#[test]
+fn report_does_not_wait_for_the_new_read() {
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let clock = Clock::at(5000);
+    report_json(&agent, &|| clock.now()).unwrap();
+    // Nothing slept, and the report was read once, right after the nudge.
+    assert_eq!(clock.mono(), Duration::from_secs(5000));
+    assert_eq!(agent.polls.get(), 1);
+}
+
+#[test]
+fn report_and_ask_exit_1_when_the_agent_is_not_running() {
+    let mut agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    agent.running = false;
+    let f = report_json(&agent, &|| 5000).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert_eq!(agent.nudges.get(), 0);
+
+    let (_root, cfg) = setup("ask-not-running", &["~"]);
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "automation",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &|| None,
+    )
+    .unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+}
+
+#[test]
+fn ask_writes_one_item_and_returns_when_handled() {
+    for (key, item) in [
+        ("desktop_folder", "desktop"),
+        ("documents_folder", "documents"),
+        ("downloads_folder", "downloads"),
+        ("automation", "applescript"),
+        ("accessibility", "accessibility"),
+    ] {
+        let (_root, cfg) = setup(&format!("ask-{key}"), &["~"]);
+        let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)))
+            .answering(&cfg.dir, 3);
+        let clock = Clock::at(5000);
+        ask_one(
+            &cfg.dir,
+            &agent,
+            key,
+            &|| clock.now(),
+            &|| clock.mono(),
+            &|d| clock.sleep(d),
+            &|| None,
+        )
+        .unwrap();
+        // Exactly the one item was asked, with one nudge.
+        assert_eq!(request_items(&cfg.dir), vec![item.to_string()], "{key}");
+        assert_eq!(agent.nudges.get(), 1, "{key}");
+        // It returned once the report named the request, not before.
+        assert_eq!(clock.mono(), Duration::from_secs(5003), "{key}");
+    }
+}
+
+#[test]
+fn ask_times_out_after_120_seconds_with_exit_2() {
+    let (_root, cfg) = setup("ask-timeout", &["~"]);
+    // An agent that never says it handled the request.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "documents_folder",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &|| None,
+    )
+    .unwrap_err();
+    assert_eq!(f.code, 2);
+    assert_eq!(f.message, "vrelay didn't take the request in time");
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + WAIT_SECS));
+    // The request was withdrawn: nothing is left for the agent to ask later.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // A report that names some other request is not the answer.
+    let (_root, cfg) = setup("ask-other-id", &["~"]);
+    let agent = FakeAgent::new(|now| {
+        let mut r = report_with(now, |_| State::Allowed);
+        r.handled = Some("0000000000000000".into());
+        Some(r)
+    });
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "automation",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &|| None,
+    )
+    .unwrap_err();
+    assert_eq!(f.code, 2);
+}
+
+#[test]
+fn ask_refuses_unknown_and_unaskable_keys_with_exit_64() {
+    let (_root, cfg) = setup("ask-bad-key", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(5000);
+    for key in [
+        "full_disk_access",
+        "screen_recording",
+        "desktop",
+        "applescript",
+        "camera",
+        "",
+        "desktop_folder,automation",
+    ] {
+        let f = ask_one(
+            &cfg.dir,
+            &agent,
+            key,
+            &|| clock.now(),
+            &|| clock.mono(),
+            &|d| clock.sleep(d),
+            &|| None,
+        )
+        .unwrap_err();
+        assert_eq!(f.code, 64, "{key:?}");
+        assert!(!f.message.contains('\n'), "{key:?}");
+    }
+    // Nothing was written, nobody was nudged, no time passed.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert_eq!(agent.nudges.get(), 0);
+    assert_eq!(clock.mono(), Duration::from_secs(5000));
+}
+
+/// Through the real signal path: `--report` sends the permissions-only
+/// read-again signal (`SIGUSR1`) to an agent that handles it, and never
+/// `SIGHUP` (which also reloads the rules) to one that does.
+#[test]
+fn report_sends_sigusr1_not_sighup() {
+    use crate::state::{now_unix, write_private};
+    let root = test_dir("perm-report-signal");
+    let dir = root.join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sig = dir.join("sig");
+    let script = format!(
+        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
+         echo ready > {r}; while :; do sleep 0.05; done",
+        p = sig.display(),
+        r = dir.join("ready").display()
+    );
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !dir.join("ready").exists() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = child.id();
+    let now = now_unix();
+    let r = report_with(now, |_| State::Allowed);
+    let body = serde_json::json!({
+        "state": "connected", "updated_unix": now, "pid": pid,
+        "pid_start": crate::proc::process_start(pid as i32).unwrap(),
+        "sigusr1_reads_permissions": true,
+        "permissions": r.to_json(),
+    });
+    write_private(
+        &crate::state::status_path(&dir),
+        body.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let line = report_json(&SystemStatus { dir: &dir }, &now_unix).unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert!(lines(&v).iter().all(|(_, st)| st == "granted"), "{line}");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen = String::new();
+    while seen.is_empty() && std::time::Instant::now() < end {
+        seen = std::fs::read_to_string(&sig).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(seen.trim(), "usr1");
+}
+
+/// An agent that takes the request (removes the file) at `take_at`, is asking
+/// about it from `visible_from` (a report shows it only from then) until
+/// `handled_at` (never, if `None`), and then names the request in
+/// `handled_recent` (and not in `handled`, which says another one). It stops
+/// running at `die_at`. A `stranger` takes the request off the disk but
+/// reports another dialog (Documents, or `since` as set).
+struct ScriptedAgent {
+    dir: PathBuf,
+    take_at: u64,
+    visible_from: u64,
+    handled_at: Option<u64>,
+    die_at: Option<u64>,
+    stranger: bool,
+    since: Option<u64>,
+    taken: RefCell<Option<(String, Vec<Service>)>>,
+    nudges: Cell<u32>,
+}
+
+impl ScriptedAgent {
+    fn new(dir: &Path, take_at: u64, handled_at: Option<u64>) -> ScriptedAgent {
+        ScriptedAgent {
+            dir: dir.to_path_buf(),
+            take_at,
+            visible_from: take_at,
+            handled_at,
+            die_at: None,
+            stranger: false,
+            since: None,
+            taken: RefCell::new(None),
+            nudges: Cell::new(0),
+        }
+    }
+}
+
+impl AgentStatus for ScriptedAgent {
+    fn running(&self, now: u64) -> bool {
+        self.die_at.is_none_or(|d| now < d)
+    }
+    fn nudge(&self, _now: u64) -> bool {
+        self.nudges.set(self.nudges.get() + 1);
+        true
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        let mut r = report_with(now, |_| State::NotAsked);
+        if now >= self.take_at && self.taken.borrow().is_none() {
+            if let Ok(bytes) = std::fs::read(self.dir.join(REQUEST_FILE)) {
+                let v: Value = serde_json::from_slice(&bytes).unwrap();
+                let items = v["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(|k| Service::from_key(k.as_str().unwrap()))
+                    .collect();
+                *self.taken.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), items));
+                std::fs::remove_file(self.dir.join(REQUEST_FILE)).unwrap();
+            }
+        }
+        if let Some((id, items)) = &*self.taken.borrow() {
+            if self.handled_at.is_some_and(|h| now >= h) {
+                r.handled = Some("ffffffffffffffff".into());
+                r.handled_recent = vec![id.clone(), "ffffffffffffffff".into()];
+            } else if now >= self.visible_from {
+                r.asking = Some(privacy::AskingNow {
+                    items: if self.stranger {
+                        vec![Service::Documents]
+                    } else {
+                        items.clone()
+                    },
+                    since: self.since.unwrap_or(self.take_at),
+                });
+            }
+        }
+        Some(r)
+    }
+}
+
+fn ask_with(
+    cfg: &Config,
+    agent: &dyn AgentStatus,
+    key: &str,
+    clock: &Clock,
+) -> Result<(), crate::permissions::Failure> {
+    ask_one(
+        &cfg.dir,
+        agent,
+        key,
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &|| None,
+    )
+}
+
+#[test]
+fn ask_withdraws_a_request_nobody_took_and_only_ours() {
+    let (_root, cfg) = setup("ask-withdraw", &["~"]);
+    // Another dialog keeps the agent busy for ever: nothing takes it.
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 2);
+    assert_eq!(f.message, "vrelay didn't take the request in time");
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + WAIT_SECS));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists(), "left for the agent");
+
+    // The withdrawal only removes a file that holds this id.
+    let mine = write_request(&cfg.dir, &[Service::Desktop], 6000).unwrap();
+    assert!(!withdraw_request(&cfg.dir, "0000000000000000"));
+    assert!(cfg.dir.join(REQUEST_FILE).exists());
+    assert!(withdraw_request(&cfg.dir, &mine));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert!(!withdraw_request(&cfg.dir, &mine));
+}
+
+#[test]
+fn ask_waits_on_while_the_agent_is_asking() {
+    // Taken after 100 s, answered after 300 s: past the 120 s a request that
+    // nobody took gets.
+    let (_root, cfg) = setup("ask-asking", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, 5100, Some(5300));
+    let clock = Clock::at(5000);
+    ask_with(&cfg, &agent, "automation", &clock).unwrap();
+    assert_eq!(clock.mono(), Duration::from_secs(5300));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // The id was found in the recent list although `handled` names another.
+    assert_eq!(agent.nudges.get(), 1);
+}
+
+#[test]
+fn ask_gives_up_on_an_unanswered_dialog_after_600_seconds() {
+    let (_root, cfg) = setup("ask-cap", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, 5010, None);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "accessibility", &clock).unwrap_err();
+    assert_eq!(f.code, 2);
+    assert_eq!(f.message, "the macOS question wasn't answered");
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + ASKING_CAP_SECS));
+}
+
+#[test]
+fn ask_exits_1_when_the_agent_stops_while_waiting() {
+    let (_root, cfg) = setup("ask-dies", &["~"]);
+    let mut agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    agent.die_at = Some(5005);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "documents_folder", &clock).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert_eq!(clock.mono(), Duration::from_secs(5005));
+    // And it took its request back.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // The same while it is asking.
+    let mut agent = ScriptedAgent::new(&cfg.dir, 5001, None);
+    agent.die_at = Some(5010);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "documents_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 1);
+}
+
+#[test]
+fn ask_leaves_a_waiting_request_alone_with_exit_75() {
+    let (_root, cfg) = setup("ask-busy", &["~"]);
+    let other = write_request(&cfg.dir, &[Service::AppleScript], 5000).unwrap();
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(5100);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(
+        (f.code, f.message.as_str()),
+        (75, "another permission request is waiting")
+    );
+    assert_eq!(agent.nudges.get(), 0);
+    assert_eq!(clock.mono(), Duration::from_secs(5100));
+    assert_eq!(request_items(&cfg.dir), vec!["applescript".to_string()]);
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    assert_eq!(v["id"], other.as_str());
+
+    // One the agent would drop unread (older than 300 s) is replaced, as is
+    // a damaged file.
+    let clock = Clock::at(5301);
+    let agent = ScriptedAgent::new(&cfg.dir, 5302, Some(5303));
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+    std::fs::write(cfg.dir.join(REQUEST_FILE), b"{not json").unwrap();
+    let clock = Clock::at(6000);
+    let agent = ScriptedAgent::new(&cfg.dir, 6001, Some(6002));
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+}
+
+#[test]
+fn ask_exits_74_when_the_request_cannot_be_written() {
+    let (_root, cfg) = setup("ask-unwritable", &["~"]);
+    // A folder where the file goes: the rename cannot replace it.
+    std::fs::create_dir(cfg.dir.join(REQUEST_FILE)).unwrap();
+    std::fs::write(cfg.dir.join(REQUEST_FILE).join("x"), b"x").unwrap();
+    let agent = ScriptedAgent::new(&cfg.dir, 0, Some(0));
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 74);
+    assert!(
+        f.message.starts_with("couldn't write the request: ") && !f.message.contains('\n'),
+        "{}",
+        f.message
+    );
+    assert_eq!(agent.nudges.get(), 0);
+}
+
+#[test]
+fn the_terminal_flow_finds_its_id_among_the_recent_ones() {
+    let (_root, cfg) = setup("recent-terminal", &["~"]);
+    let mut agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if s == Service::FullDiskAccess {
+                State::NotAsked
+            } else {
+                State::Allowed
+            }
+        }))
+    })
+    .answering(&cfg.dir, 3);
+    agent.recent_only = true;
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    // It saw the answer after three seconds, and did not wait out the 120.
+    assert!(!out.contains(TIMEOUT), "{out}");
+    assert!(clock.mono() < Duration::from_secs(1000 + WAIT_SECS));
+}
+
+#[test]
+fn was_handled_reads_the_recent_list_and_an_older_agents_single_id() {
+    let mut r = report_with(1, |_| State::Allowed);
+    r.handled = Some("b".into());
+    r.handled_recent = vec!["a".into(), "b".into()];
+    assert!(r.was_handled("a") && r.was_handled("b") && !r.was_handled("c"));
+    // An older agent writes only `handled`.
+    r.handled_recent.clear();
+    assert!(r.was_handled("b") && !r.was_handled("a"));
+}
+
+#[test]
+fn the_agent_remembers_the_last_eight_requests() {
+    let (_root, cfg) = setup("recent-eight", &["~"]);
+    let (asker, _release) = BlockingAsker::new();
+    let asking = Arc::new(Asking::default());
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let mut ids = Vec::new();
+    for i in 0..10u64 {
+        ids.push(write_request(&cfg.dir, &[Service::Desktop], 1000 + i).unwrap());
+        read_at(&asking, &cfg, &asker, 1000 + i, &done_tx);
+        done.recv_timeout(Duration::from_secs(5)).expect("done");
+    }
+    let r = read_at(&asking, &cfg, &asker, 1100, &done_tx);
+    assert_eq!(r.handled_recent, ids[2..].to_vec());
+    assert_eq!(r.handled.as_deref(), ids.last().map(String::as_str));
+    // It goes through status.json's format and back.
+    assert_eq!(privacy::Report::from_json(&r.to_json()), Some(r));
+}
+
+#[test]
+fn ask_taken_at_the_last_moment_is_waited_for_not_given_up_on() {
+    // The agent took it at 5100 but no report shows it asking until 5150, past
+    // the 120 s a request nobody took gets: the withdrawal finds the file gone,
+    // so the wait goes on, and the answer at 5300 is the result.
+    let (_root, cfg) = setup("ask-late", &["~"]);
+    let mut agent = ScriptedAgent::new(&cfg.dir, 5100, Some(5300));
+    agent.visible_from = 5150;
+    let clock = Clock::at(5000);
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+    assert_eq!(clock.mono(), Duration::from_secs(5300));
+    // The 600 s cap still applies to a dialog that is never answered, whether
+    // or not a report ever showed it.
+    for (name, visible_from) in [("ask-late-seen", 5150), ("ask-late-unseen", u64::MAX)] {
+        let (_root, cfg) = setup(name, &["~"]);
+        let mut agent = ScriptedAgent::new(&cfg.dir, 5100, None);
+        agent.visible_from = visible_from;
+        let clock = Clock::at(5000);
+        let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+        assert_eq!(f.code, 2, "{name}");
+        assert_eq!(f.message, "the macOS question wasn't answered", "{name}");
+        assert_eq!(
+            clock.mono(),
+            Duration::from_secs(5000 + ASKING_CAP_SECS),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn another_dialog_does_not_hold_ask_for_600_seconds() {
+    // Our request is gone from the file (dropped), and the dialog on screen is
+    // for another service, or for the same one begun before this request.
+    for (name, stranger, since) in [
+        ("ask-stranger", true, None),
+        ("ask-older", false, Some(4000)),
+    ] {
+        let (_root, cfg) = setup(name, &["~"]);
+        let mut agent = ScriptedAgent::new(&cfg.dir, 5010, None);
+        agent.stranger = stranger;
+        agent.since = since;
+        let clock = Clock::at(5000);
+        let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+        assert_eq!(f.code, 2, "{name}");
+        assert_eq!(
+            f.message, "vrelay didn't take the request in time",
+            "{name}"
+        );
+        assert_eq!(
+            clock.mono(),
+            Duration::from_secs(5000 + TAKE_SECS),
+            "{name}"
+        );
+    }
+    // Our own dialog, whichever report first shows it, is recognised.
+    let (_root, cfg) = setup("ask-own", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, 5010, Some(5200));
+    let clock = Clock::at(5000);
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+}
+
+#[test]
+fn creating_a_request_never_replaces_a_waiting_one() {
+    let (_root, cfg) = setup("create", &["~"]);
+    let dir = &cfg.dir;
+    // Eight at once: one wins, the rest are told it is busy.
+    let barrier = Arc::new(std::sync::Barrier::new(8));
+    let handles: Vec<_> = (0..8)
+        .map(|_| {
+            let (dir, barrier) = (dir.clone(), barrier.clone());
+            std::thread::spawn(move || {
+                barrier.wait();
+                create_request(&dir, &[Service::Desktop], 5000)
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    let winners: Vec<&String> = results.iter().filter_map(|r| r.as_ref().ok()).collect();
+    assert_eq!(winners.len(), 1, "{results:?}");
+    assert_eq!(
+        results
+            .iter()
+            .filter(|r| **r == Err(CreateError::Busy))
+            .count(),
+        7,
+        "{results:?}"
+    );
+    // The file is the winner's, mode 0600, and no temporary file is left.
+    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    assert_eq!(v["id"], winners[0].as_str());
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(dir.join(REQUEST_FILE))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
+    // Still busy a little later, but not once it is old enough to be dropped.
+    assert_eq!(
+        create_request(dir, &[Service::Documents], 5000 + REQUEST_MAX_AGE_SECS),
+        Err(CreateError::Busy)
+    );
+    let fresh = create_request(dir, &[Service::Documents], 5001 + REQUEST_MAX_AGE_SECS).unwrap();
+    assert_ne!(&fresh, winners[0]);
+    assert_eq!(request_items(dir), vec!["documents".to_string()]);
+    // A damaged file is replaced too.
+    std::fs::write(dir.join(REQUEST_FILE), b"{not json").unwrap();
+    create_request(dir, &[Service::Downloads], 6000).unwrap();
+    assert_eq!(request_items(dir), vec!["downloads".to_string()]);
+    // And a folder in its place cannot be: that is a failure, not "busy".
+    std::fs::remove_file(dir.join(REQUEST_FILE)).unwrap();
+    std::fs::create_dir(dir.join(REQUEST_FILE)).unwrap();
+    std::fs::write(dir.join(REQUEST_FILE).join("x"), b"x").unwrap();
+    assert!(matches!(
+        create_request(dir, &[Service::Desktop], 7000),
+        Err(CreateError::Failed(_))
+    ));
+}
+
+#[test]
+fn the_terminal_flow_will_not_replace_a_waiting_request() {
+    let (_root, cfg) = setup("terminal-busy", &["~"]);
+    let other = write_request(&cfg.dir, &[Service::AppleScript], 1000).unwrap();
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1001);
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, _out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    let err = r.unwrap_err();
+    assert!(
+        err.starts_with("another permission request is waiting"),
+        "{err}"
+    );
+    assert_eq!(agent.nudges.get(), 0);
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    assert_eq!(v["id"], other.as_str());
+}
+
+#[test]
+fn ask_taken_back_when_stopped() {
+    for (code, name) in [(130, "ask-int"), (143, "ask-term"), (129, "ask-hup")] {
+        let (_root, cfg) = setup(name, &["~"]);
+        let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+        let clock = Clock::at(5000);
+        let f = ask_one(
+            &cfg.dir,
+            &agent,
+            "documents_folder",
+            &|| clock.now(),
+            &|| clock.mono(),
+            &|d| clock.sleep(d),
+            &|| (clock.mono() >= Duration::from_secs(5003)).then_some(code),
+        )
+        .unwrap_err();
+        assert_eq!(f.code, code);
+        assert_eq!(clock.mono(), Duration::from_secs(5003));
+        assert!(!cfg.dir.join(REQUEST_FILE).exists(), "left for the agent");
+    }
+    // Another command's request, written after ours was taken, is not touched.
+    let (_root, cfg) = setup("ask-stopped-other", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(5000);
+    let dir = cfg.dir.clone();
+    let other = RefCell::new(None);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "documents_folder",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &|| {
+            (clock.mono() >= Duration::from_secs(5002)).then(|| {
+                // Ours is replaced by another command's before the stop.
+                *other.borrow_mut() = Some(write_request(&dir, &[Service::Desktop], 5002).unwrap());
+                143
+            })
+        },
+    )
+    .unwrap_err();
+    assert_eq!(f.code, 143);
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    assert_eq!(v["id"], other.borrow().as_ref().unwrap().as_str());
+}
+
+/// The real signal path: `SIGTERM` after `catch_stop_signals` sets the flag
+/// the command reads (143), and does not end the process.
+#[test]
+fn a_stop_signal_sets_the_exit_code_instead_of_ending_the_process() {
+    assert_eq!(stop_exit_code(), None);
+    catch_stop_signals();
+    // SAFETY: a signal to this process, which now has a handler for it.
+    unsafe {
+        libc::raise(libc::SIGTERM);
+    }
+    assert_eq!(stop_exit_code(), Some(143));
+    reset_stop_signals();
+    assert_eq!(stop_exit_code(), None);
+}
+
+// ---- the terminal flow takes its request back ----
+
+/// Input that says yes to the folders and no to the rest.
+const FOLDERS_ONLY: &str = "\nn\nn\nn\nn\n";
+
+fn no_request(cfg: &Config) {
+    assert!(
+        !cfg.dir.join(REQUEST_FILE).exists(),
+        "the request was left for the agent"
+    );
+}
+
+/// A writer that fails once the text contains `marker`.
+struct FailsAt {
+    marker: &'static str,
+    seen: String,
+}
+
+impl Write for FailsAt {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.seen.push_str(&String::from_utf8_lossy(b));
+        if self.seen.contains(self.marker) {
+            return Err(std::io::Error::other("closed"));
+        }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+use std::io::Write;
+
+#[test]
+fn a_failed_nudge_takes_the_request_back() {
+    let (_root, cfg) = setup("flow-nudge", &["~"]);
+    let mut agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    agent.nudge_fails = true;
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, _) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    assert_eq!(r.unwrap_err(), NOT_RUNNING);
+    no_request(&cfg);
+    // So the retry is not told another request is waiting.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+}
+
+#[test]
+fn a_failed_write_to_the_terminal_takes_the_request_back() {
+    let (_root, cfg) = setup("flow-write", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(1000);
+    let mut out = FailsAt {
+        marker: "Answer the questions",
+        seen: String::new(),
+    };
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let r = run_with(
+        &cfg,
+        true,
+        &mut input,
+        &mut out,
+        &FakeOpener::default(),
+        &agent,
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &Stop::never(),
+    );
+    assert!(r.unwrap_err().starts_with("write to the terminal"));
+    no_request(&cfg);
+}
+
+#[test]
+fn a_request_nobody_took_is_taken_back_when_the_wait_ends() {
+    let (_root, cfg) = setup("flow-untaken", &["~"]);
+    // Busy with another dialog: nothing takes it in the 120 s.
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+    no_request(&cfg);
+}
+
+/// The agent takes the request, another command then writes its own, and
+/// nobody answers (or the person stops this): ours is the agent's, theirs
+/// is not ours.
+#[test]
+fn a_request_the_agent_took_is_left_alone() {
+    struct TakesThenAnother {
+        inner: ScriptedAgent,
+        other: RefCell<Option<String>>,
+    }
+    impl AgentStatus for TakesThenAnother {
+        fn running(&self, now: u64) -> bool {
+            self.inner.running(now)
+        }
+        fn nudge(&self, now: u64) -> bool {
+            self.inner.nudge(now)
+        }
+        fn permissions(&self, now: u64) -> Option<Report> {
+            let r = self.inner.permissions(now);
+            if self.inner.taken.borrow().is_some() && self.other.borrow().is_none() {
+                let id = write_request(&self.inner.dir, &[Service::AppleScript], now).unwrap();
+                *self.other.borrow_mut() = Some(id);
+            }
+            r
+        }
+    }
+    let on_disk = |cfg: &Config| -> String {
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+        v["id"].as_str().unwrap().to_string()
+    };
+    // Unanswered to the end of the wait, and stopped part of the way.
+    for (name, stop_at) in [
+        ("flow-taken-timeout", None),
+        ("flow-taken-stopped", Some(1010)),
+    ] {
+        let (_root, cfg) = setup(name, &["~"]);
+        let agent = TakesThenAnother {
+            inner: ScriptedAgent::new(&cfg.dir, 1001, None),
+            other: RefCell::new(None),
+        };
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new(FOLDERS_ONLY);
+        let code =
+            |c: &Clock| stop_at.and_then(|t| (c.mono() >= Duration::from_secs(t)).then_some(143));
+        let stop = Stop {
+            catch: &|| {},
+            code: &|| code(&clock),
+        };
+        let (r, _) = run_flow_stop(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+            &stop,
+        );
+        assert_eq!(r.is_err(), stop_at.is_some(), "{name}: {r:?}");
+        let other = agent.other.borrow().clone().unwrap();
+        assert_eq!(
+            on_disk(&cfg),
+            other,
+            "{name}: the other request was touched"
+        );
+    }
+}
+
+#[test]
+fn a_stop_takes_the_request_back_and_ends_the_flow() {
+    for code in [130, 143, 129] {
+        let (_root, cfg) = setup(&format!("flow-stop-{code}"), &["~"]);
+        let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new(FOLDERS_ONLY);
+        let stop = Stop {
+            catch: &|| {},
+            code: &|| (clock.mono() >= Duration::from_secs(1004)).then_some(code),
+        };
+        let (r, _) = run_flow_stop(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+            &stop,
+        );
+        assert_eq!(r.unwrap_err(), "interrupted");
+        assert_eq!(clock.mono(), Duration::from_secs(1004));
+        no_request(&cfg);
+    }
+}
+
+#[test]
+fn a_stop_ends_the_settings_walk_too() {
+    let (_root, cfg) = setup("flow-stop-walk", &[]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAllowed)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    // Only Full Disk Access: straight to the walk, no request.
+    let mut input = Cursor::new("n\nn\nn\ny\n");
+    let stop = Stop {
+        catch: &|| {},
+        code: &|| (clock.mono() >= Duration::from_secs(1006)).then_some(130),
+    };
+    let (r, _) = run_flow_stop(&cfg, true, &mut input, &agent, &opener, &clock, &stop);
+    assert_eq!(r.unwrap_err(), "interrupted");
+    assert!(clock.mono() < Duration::from_secs(1000 + WALK_ITEM_SECS));
+    assert_eq!(opener.urls.borrow().len(), 1);
+}
+
+#[test]
+fn stop_signals_are_only_caught_after_the_questions() {
+    use std::cell::Cell;
+    let catches = Cell::new(0);
+    let stop = Stop {
+        catch: &|| catches.set(catches.get() + 1),
+        code: &|| None,
+    };
+    let clock = Clock::at(1000);
+    // Nothing to set up: the questions are never reached.
+    let (_root, cfg) = setup("flow-catch-none", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let (r, out) = run_flow_stop(
+        &cfg,
+        true,
+        &mut NoInput,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert!(out.ends_with("Nothing left to set up.\n"), "{out}");
+    assert_eq!(catches.get(), 0);
+    // Not on a terminal: no questions either.
+    let (r, _) = run_flow_stop(
+        &cfg,
+        false,
+        &mut NoInput,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert_eq!(catches.get(), 0);
+    // After the questions are answered, once.
+    let (_root, cfg) = setup("flow-catch-once", &["~"]);
+    let agent =
+        FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked))).answering(&cfg.dir, 1);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, _) = run_flow_stop(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert_eq!(catches.get(), 1);
+}
+
+// ---- the setup window: where it opens ----
+
+const SETUP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
+const OWN_EXE: &str = "/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay";
+const OWN_SETUP: &str =
+    "/Apps/Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+const HOME: &str = "/Users/x";
+const INSTALLED_SETUP: &str = "/Users/x/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+
+/// Records the apps it was asked to open; `ok` is whether it says it did.
+struct FakeLauncher {
+    ok: bool,
+    opened: RefCell<Vec<PathBuf>>,
+}
+
+impl FakeLauncher {
+    fn new(ok: bool) -> Self {
+        FakeLauncher {
+            ok,
+            opened: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl AppLauncher for FakeLauncher {
+    fn open_app(&self, app: &Path) -> bool {
+        self.opened.borrow_mut().push(app.to_path_buf());
+        self.ok
+    }
+}
+
+/// What a test's `SetupWindow` stands on: an environment, the files that
+/// exist, and this program's path.
+struct Scene {
+    env: Vec<(&'static str, &'static str)>,
+    files: Vec<&'static str>,
+    exe: Option<&'static str>,
+    launcher: FakeLauncher,
+}
+
+impl Scene {
+    fn new(files: &[&'static str]) -> Self {
+        Scene {
+            env: Vec::new(),
+            files: files.to_vec(),
+            exe: Some(OWN_EXE),
+            launcher: FakeLauncher::new(true),
+        }
+    }
+    fn with_env(mut self, k: &'static str, v: &'static str) -> Self {
+        self.env.push((k, v));
+        self
+    }
+    fn window<T>(&self, f: impl FnOnce(&SetupWindow) -> T) -> T {
+        let env = |k: &str| {
+            self.env
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        };
+        let exists = |p: &Path| self.files.iter().any(|f| Path::new(f) == p);
+        f(&SetupWindow {
+            env: &env,
+            exe: self.exe.map(PathBuf::from),
+            home: Path::new(HOME),
+            exists: &exists,
+            launcher: &self.launcher,
+        })
+    }
+    fn permissions(&self, terminal: bool) -> (bool, String) {
+        let (opened, out, _) = self.permissions_err(terminal);
+        (opened, out)
+    }
+    /// Also what went to stderr.
+    fn permissions_err(&self, terminal: bool) -> (bool, String, String) {
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let opened = self.window(|w| w.open_for_permissions(terminal, &mut out, &mut err));
+        (
+            opened,
+            String::from_utf8(out).unwrap(),
+            String::from_utf8(err).unwrap(),
+        )
+    }
+    /// The no-arguments decision, and what it said on stderr.
+    fn as_app(&self, terminals: [bool; 3]) -> (bool, String) {
+        let mut err = Vec::new();
+        let opened = self.window(|w| w.open_when_launched_as_app(terminals, &mut err));
+        (opened, String::from_utf8(err).unwrap())
+    }
+    fn opened(&self) -> Vec<String> {
+        self.launcher
+            .opened
+            .borrow()
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn the_setup_app_is_next_to_this_program_or_in_the_installed_app() {
+    let home = Path::new(HOME);
+    let own = Path::new(OWN_EXE);
+    let has =
+        |files: &'static [&'static str]| move |p: &Path| files.iter().any(|f| Path::new(f) == p);
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[OWN_SETUP])),
+        Some(PathBuf::from(OWN_SETUP))
+    );
+    // Both exist: this program's own app wins.
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[OWN_SETUP, INSTALLED_SETUP])),
+        Some(PathBuf::from(OWN_SETUP))
+    );
+    // Not beside it (a release without the app, or a copy run from elsewhere):
+    // the installed one.
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    // Not where it lives: only the installed one is looked for.
+    let elsewhere = Path::new("/tmp/build/vrelay");
+    assert_eq!(
+        setup_app_path(Some(elsewhere), home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    assert_eq!(setup_app_path(Some(elsewhere), home, &has(&[])), None);
+    assert_eq!(
+        setup_app_path(
+            Some(elsewhere),
+            home,
+            &has(&["/tmp/Contents/Helpers/Vitruvian Desktop Relay Setup.app"])
+        ),
+        None
+    );
+    // No path to itself.
+    assert_eq!(
+        setup_app_path(None, home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    assert_eq!(setup_app_path(None, home, &has(&[])), None);
+    assert!(SETUP_NAME == SETUP_APP_NAME && OWN_SETUP.ends_with(SETUP_NAME));
+}
+
+#[test]
+fn the_setup_app_is_found_through_the_link_from_the_state_folder() {
+    // A real symlink, as the installer makes (`~/.local/share/vrelay/vrelay`
+    // pointing into the app), resolved the way `main` resolves it.
+    let root = test_dir("setup-link");
+    let app = root.join("Vitruvian Desktop Relay.app/Contents");
+    std::fs::create_dir_all(app.join("MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("Helpers").join(SETUP_NAME)).unwrap();
+    std::fs::write(app.join("MacOS/vrelay"), b"").unwrap();
+    let share = root.join("share");
+    std::fs::create_dir_all(&share).unwrap();
+    std::os::unix::fs::symlink(app.join("MacOS/vrelay"), share.join("vrelay")).unwrap();
+    let resolved = std::fs::canonicalize(share.join("vrelay")).unwrap();
+    let found = setup_app_path(Some(&resolved), &root.join("home"), &|p| p.exists());
+    assert_eq!(
+        found.map(|p| std::fs::canonicalize(p).unwrap()),
+        Some(std::fs::canonicalize(app.join("Helpers").join(SETUP_NAME)).unwrap())
+    );
+}
+
+#[test]
+fn a_screen_session_has_neither_ssh_variable() {
+    let with = |vars: &'static [(&'static str, &'static str)]| {
+        screen_session(&|k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        })
+    };
+    assert!(with(&[]));
+    assert!(!with(&[("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")]));
+    assert!(!with(&[("SSH_TTY", "/dev/ttys003")]));
+    assert!(!with(&[("SSH_CLIENT", "1.2.3.4 5 22")]));
+    assert!(!with(&[
+        ("SSH_CONNECTION", "a b c d"),
+        ("SSH_TTY", "/dev/ttys003")
+    ]));
+    // Set but empty is not a session.
+    assert!(with(&[
+        ("SSH_CONNECTION", ""),
+        ("SSH_CLIENT", ""),
+        ("SSH_TTY", "")
+    ]));
+    // Other variables do not matter.
+    assert!(with(&[("TERM", "xterm"), ("SSH_AUTH_SOCK", "/tmp/agent")]));
+}
+
+#[test]
+fn permissions_opens_the_setup_window_on_a_screen_session() {
+    let scene = Scene::new(&[OWN_SETUP]);
+    let (opened, out) = scene.permissions(false);
+    assert!(opened);
+    assert_eq!(
+        out,
+        "Opened the setup window. To do it here instead: vrelay permissions --terminal\n"
+    );
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    // The installed app, when it is not beside this program.
+    let scene = Scene::new(&[INSTALLED_SETUP]);
+    assert!(scene.permissions(false).0);
+    assert_eq!(scene.opened(), vec![INSTALLED_SETUP.to_string()]);
+}
+
+#[test]
+fn permissions_runs_the_terminal_flow_when_it_should() {
+    // --terminal.
+    let scene = Scene::new(&[OWN_SETUP]);
+    assert_eq!(scene.permissions(true), (false, String::new()));
+    assert!(scene.opened().is_empty());
+    // Over SSH, either variable.
+    for var in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+        let scene = Scene::new(&[OWN_SETUP]).with_env(var, "x");
+        assert_eq!(scene.permissions(false), (false, String::new()), "{var}");
+        assert!(scene.opened().is_empty(), "{var}");
+    }
+    // No setup app (a release without it): no error, nothing printed, no open.
+    let scene = Scene::new(&[]);
+    assert_eq!(scene.permissions(false), (false, String::new()));
+    assert!(scene.opened().is_empty());
+    // `open` fails: it was tried once, nothing is printed, the flow runs.
+    let mut scene = Scene::new(&[OWN_SETUP]);
+    scene.launcher = FakeLauncher::new(false);
+    assert_eq!(scene.permissions(false), (false, String::new()));
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    let (_, _, err) = scene.permissions_err(false);
+    assert_eq!(
+        err,
+        "Couldn't open the setup window; asking in the terminal instead.\n"
+    );
+    // Nothing on stderr when it simply is not offered, or when it worked.
+    assert_eq!(Scene::new(&[]).permissions_err(false).2, "");
+    assert_eq!(Scene::new(&[OWN_SETUP]).permissions_err(true).2, "");
+    assert_eq!(Scene::new(&[OWN_SETUP]).permissions_err(false).2, "");
+}
+
+#[test]
+fn started_with_no_arguments_and_no_terminal_it_opens_the_setup_window() {
+    let scene = Scene::new(&[OWN_SETUP]);
+    assert_eq!(scene.as_app([false, false, false]), (true, String::new()));
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    // An empty SSH variable is not a session.
+    let scene = Scene::new(&[OWN_SETUP])
+        .with_env("SSH_CONNECTION", "")
+        .with_env("SSH_TTY", "");
+    assert!(scene.as_app([false, false, false]).0);
+}
+
+#[test]
+fn started_with_no_arguments_over_ssh_it_prints_usage_instead() {
+    // `ssh mac vrelay` with no tty, a cron job or a script: not the screen.
+    for var in ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"] {
+        let scene = Scene::new(&[OWN_SETUP]).with_env(var, "x");
+        assert_eq!(
+            scene.as_app([false, false, false]),
+            (false, String::new()),
+            "{var}"
+        );
+        assert!(scene.opened().is_empty(), "{var}");
+    }
+}
+
+#[test]
+fn started_with_no_arguments_on_any_terminal_it_prints_usage_instead() {
+    for terminals in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+        [true, true, true],
+    ] {
+        let scene = Scene::new(&[OWN_SETUP]);
+        assert!(!scene.as_app(terminals).0, "{terminals:?}");
+        assert!(scene.opened().is_empty(), "{terminals:?}");
+    }
+}
+
+#[test]
+fn started_with_no_arguments_without_the_app_or_with_open_failing_it_prints_usage() {
+    let scene = Scene::new(&[]);
+    assert_eq!(scene.as_app([false, false, false]), (false, String::new()));
+    assert!(scene.opened().is_empty());
+    let mut scene = Scene::new(&[OWN_SETUP]);
+    scene.launcher = FakeLauncher::new(false);
+    assert_eq!(
+        scene.as_app([false, false, false]),
+        (false, "Couldn't open the setup window.\n".to_string())
+    );
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+}
+
+fn args(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn each_mode_is_read_from_its_arguments() {
+    assert_eq!(parse_mode(&[]), Ok(Mode::Window));
+    assert_eq!(parse_mode(&args(&["--terminal"])), Ok(Mode::Terminal));
+    assert_eq!(parse_mode(&args(&["--probe"])), Ok(Mode::Probe));
+    assert_eq!(parse_mode(&args(&["--report"])), Ok(Mode::Report));
+    assert_eq!(
+        parse_mode(&args(&["--ask", "desktop_folder"])),
+        Ok(Mode::Ask("desktop_folder".into()))
+    );
+}
+
+#[test]
+fn an_extra_or_missing_argument_is_a_usage_error_with_exit_64() {
+    assert_eq!(EXIT_USAGE, 64);
+    for bad in [
+        &["--report", "x"][..],
+        &["--terminal", "x"],
+        &["--probe", "x"],
+        &["--ask"],
+        &["--ask", "desktop_folder", "x"],
+    ] {
+        let f = parse_mode(&args(bad)).unwrap_err();
+        assert_eq!(f.code, EXIT_USAGE, "{bad:?}");
+        assert!(
+            f.message.starts_with("usage: vrelay permissions"),
+            "{bad:?}: {}",
+            f.message
+        );
+    }
+    // An argument it doesn't know is the usual usage mistake, exit 1.
+    let f = parse_mode(&args(&["--bogus"])).unwrap_err();
+    assert_eq!(
+        (f.code, f.message.as_str()),
+        (1, "usage: vrelay permissions [--terminal]")
+    );
+}
+
+/// A writer whose reader has gone: every write fails, as with a closed pipe.
+struct GonePipe;
+
+impl std::io::Write for GonePipe {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn the_report_goes_out_as_one_line_and_a_gone_reader_is_no_panic() {
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let mut out = Vec::new();
+    print_report(&agent, &|| 5000, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches('\n').count(), 1, "{text}");
+    assert_eq!(text.trim_end(), report_json(&agent, &|| 5000).unwrap());
+    // The setup window gave up and closed the pipe: no panic (exit 101).
+    assert_eq!(print_report(&agent, &|| 5000, &mut GonePipe), Ok(()));
+    // The agent not running still fails as before.
+    let mut stopped = FakeAgent::new(|_| None);
+    stopped.running = false;
+    assert_eq!(
+        print_report(&stopped, &|| 5000, &mut Vec::new())
+            .unwrap_err()
+            .code,
+        EXIT_NOT_RUNNING
+    );
+}
+
+#[test]
+fn creating_a_request_clears_temporary_files_a_killed_command_left() {
+    let (_root, cfg) = setup("stale-tmp", &["~"]);
+    let dir = &cfg.dir;
+    let old = dir.join(format!(".{REQUEST_FILE}.111.0.5.tmp"));
+    let recent = dir.join(format!(".{REQUEST_FILE}.222.0.6.tmp"));
+    let unrelated = dir.join("other.tmp");
+    for p in [&old, &recent, &unrelated] {
+        std::fs::write(p, b"{}").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(STALE_TEMPORARY_SECS + 30);
+    for p in [&old, &unrelated] {
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+    create_request(dir, &[Service::Desktop], 5000).unwrap();
+    assert!(!old.exists(), "a leftover over a minute old is removed");
+    assert!(recent.exists(), "one being written now is left alone");
+    assert!(unrelated.exists(), "only the request's own temporary files");
+    assert_eq!(STALE_TEMPORARY_SECS, 60);
 }

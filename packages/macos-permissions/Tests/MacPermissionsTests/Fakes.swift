@@ -146,14 +146,38 @@ final class FakeAsker: PermissionAsker, @unchecked Sendable {
     private let lock = NSLock()
     private var askedIDs: [String] = []
     private var openedPermissions: [MacPermission] = []
+    private var askedHelperIDs: [String] = []
+    private var askHelperResult = false
+    private var onAskHelper: (@Sendable () async -> Void)?
 
     /// The IDs of the requirements asked for, in order.
     var asked: [String] { lock.withLock { askedIDs } }
     /// The permissions whose Settings pane was opened, in order.
     var opened: [MacPermission] { lock.withLock { openedPermissions } }
 
+    /// The IDs the helper was asked for, in order.
+    var askedHelper: [String] { lock.withLock { askedHelperIDs } }
+
+    /// What `askHelper` returns (false by default, like the protocol's default),
+    /// and what runs while it waits, so a test can look at the center mid-ask.
+    func answerHelper(_ result: Bool, during: (@Sendable () async -> Void)? = nil) {
+        lock.withLock {
+            askHelperResult = result
+            onAskHelper = during
+        }
+    }
+
     func ask(_ requirement: PermissionRequirement) async {
         lock.withLock { askedIDs.append(requirement.id) }
+    }
+
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool {
+        let (result, during) = lock.withLock { () -> (Bool, (@Sendable () async -> Void)?) in
+            askedHelperIDs.append(requirement.id)
+            return (askHelperResult, onAskHelper)
+        }
+        await during?()
+        return result
     }
 
     func openSettings(_ permission: MacPermission) {

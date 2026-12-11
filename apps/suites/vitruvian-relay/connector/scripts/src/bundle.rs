@@ -36,6 +36,16 @@ pub const APP_NAME: &str = "Vitruvian Desktop Relay.app";
 /// ([`crate::IDENTIFIER`]), so a grant follows the signed app.
 pub const BUNDLE_ID: &str = "dev.vitruvian.vrelay";
 
+/// The setup window's bundle folder name (what the Bazel `macos_application`
+/// in `connector/setup` zips, and what it is called inside [`APP_NAME`]), and
+/// where nested apps go, relative to the app. Defined once, in the connector,
+/// which finds the setup app at run time by the same names.
+pub use vitruvian_relay_connector::permissions::{HELPERS, SETUP_APP_NAME};
+/// The setup app's `CFBundleIdentifier`, and the identifier it is signed with.
+pub const SETUP_BUNDLE_ID: &str = "dev.vitruvian.vrelay.setup";
+/// Its executable, in `Contents/MacOS/` (`CFBundleExecutable`).
+pub const SETUP_EXECUTABLE: &str = "VitruvianDesktopRelaySetup";
+
 /// The Info.plist template; `@VERSION@` appears twice.
 const INFO_PLIST_IN: &str = include_str!("../macos/Info.plist.in");
 const ICON: &[u8] = include_bytes!("../macos/AppIcon.icns");
@@ -199,6 +209,118 @@ fn lay_out(app: &Path, vrelay: &Path, version: &str) -> Result<(), String> {
     ];
     for (path, bytes) in files {
         std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
+    }
+    Ok(())
+}
+
+/// Where the setup app is inside the app at `app`.
+pub fn setup_app_path(app: &Path) -> PathBuf {
+    app.join(HELPERS).join(SETUP_APP_NAME)
+}
+
+/// The setup app's executable inside the app at `app`.
+pub fn setup_executable(app: &Path) -> PathBuf {
+    setup_app_path(app)
+        .join("Contents/MacOS")
+        .join(SETUP_EXECUTABLE)
+}
+
+/// Whether the app at `app` carries the setup app.
+pub fn has_setup_app(app: &Path) -> bool {
+    std::fs::symlink_metadata(setup_app_path(app)).is_ok()
+}
+
+/// Puts the setup app at `app/Contents/Helpers/Vitruvian Desktop Relay Setup.app`.
+/// `source` is what Bazel built, the `macos_application`'s zip (holding
+/// `Vitruvian Desktop Relay Setup.app/`, files stored, not compressed: what
+/// rules_apple writes), or an unpacked `.app`. Returns the nested app's path.
+/// Refuses a source without the executable, and leaves nothing behind when it
+/// fails. Signing is [`crate::package`]'s: the nested app first, then `app`.
+pub fn place_setup_app(app: &Path, source: &Path) -> Result<PathBuf, String> {
+    let to = setup_app_path(app);
+    if std::fs::symlink_metadata(&to).is_ok() {
+        return Err(format!("{} already exists", to.display()));
+    }
+    let helpers = app.join(HELPERS);
+    let made = !helpers.exists();
+    let put = || -> Result<(), String> {
+        std::fs::create_dir_all(&helpers)
+            .map_err(|e| format!("create {}: {e}", helpers.display()))?;
+        let meta = std::fs::metadata(source)
+            .map_err(|e| format!("read the setup app {}: {e}", source.display()))?;
+        if meta.is_dir() {
+            crate::layout::copy_tree(source, &to)?;
+        } else {
+            unzip_setup_app(source, &to)?;
+        }
+        let is_file =
+            |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file());
+        let exe = setup_executable(app);
+        if !is_file(&exe) {
+            return Err(format!(
+                "{} is not the setup app: it has no Contents/MacOS/{SETUP_EXECUTABLE}",
+                source.display()
+            ));
+        }
+        if !is_file(&to.join("Contents/Info.plist")) {
+            return Err(format!(
+                "{} is not the setup app: it has no Contents/Info.plist, so macOS would not \
+                 take it for an app",
+                source.display()
+            ));
+        }
+        // Whatever the source said (a zip with no Unix modes gives 0644), the
+        // executable must run: every other check would pass without this.
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod {}: {e}", exe.display()))?;
+        Ok(())
+    };
+    if let Err(e) = put() {
+        let _ = std::fs::remove_dir_all(&to);
+        if made {
+            let _ = std::fs::remove_dir_all(&helpers);
+        }
+        return Err(e);
+    }
+    Ok(to)
+}
+
+/// Writes the files of the zip at `zip` (one folder, [`SETUP_APP_NAME`]) to
+/// the new folder `to`.
+fn unzip_setup_app(zip: &Path, to: &Path) -> Result<(), String> {
+    use std::os::unix::fs::DirBuilderExt;
+    let bytes = std::fs::read(zip).map_err(|e| format!("read {}: {e}", zip.display()))?;
+    let entries = crate::mcpb::unzip_tree(&bytes).map_err(|e| {
+        format!(
+            "{}: {e}. Pass the unpacked {SETUP_APP_NAME} (unzip it first) instead",
+            zip.display()
+        )
+    })?;
+    let prefix = format!("{SETUP_APP_NAME}/");
+    if entries.is_empty() {
+        return Err(format!("{} holds no files", zip.display()));
+    }
+    for e in &entries {
+        let Some(rel) = e.path.strip_prefix(&prefix) else {
+            return Err(format!(
+                "{} holds {}, but only a {SETUP_APP_NAME} is expected in it",
+                zip.display(),
+                e.path
+            ));
+        };
+        let path = to.join(rel);
+        let dir = path.parent().expect("under the app");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o755)
+            .create(dir)
+            .map_err(|e| format!("create {}: {e}", dir.display()))?;
+        std::fs::write(&path, &e.data).map_err(|e| format!("write {}: {e}", path.display()))?;
+        // The mode in the zip (0644 if it names none), plus write for the
+        // owner so the copy can be replaced, as `layout::copy_tree` does.
+        let mode = if e.mode == 0 { 0o644 } else { e.mode };
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o200))
+            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
     }
     Ok(())
 }

@@ -68,6 +68,7 @@ fn inputs(t: &Path, with_plugin: bool) -> PackageInputs {
         update_plist: put("update.plist", "<update/>"),
         node_modules: nm,
         plugin,
+        setup_app: None,
     }
 }
 
@@ -327,7 +328,7 @@ fn fake_codesign_that_marks(t: &Path) -> Tools {
            cp -R \"$last\" \"{snap}/$(basename \"$last\").when-signed\"; \
            mkdir -p \"$last/Contents/_CodeSignature\"; \
            printf SIGNED > \"$last/Contents/_CodeSignature/CodeResources\"; \
-           printf SIGNED >> \"$last/Contents/MacOS/vrelay\"; \
+           for exe in \"$last\"/Contents/MacOS/*; do printf SIGNED >> \"$exe\"; done; \
          else \
            cp \"$last\" {snap}/$(basename \"$last\").when-signed; printf SIGNED >> \"$last\"; \
          fi ;; esac\n",
@@ -1207,4 +1208,396 @@ fn vrelay_permissions_looks_for_the_app_where_the_installer_puts_it() {
             home.display()
         );
     }
+}
+
+// ---- The setup app inside the app --------------------------------------------------
+
+/// `release_folder`, with the setup app (an arm64 one) in the app.
+fn release_folder_with_setup(t: &Path) -> PathBuf {
+    let mut i = inputs(t, false);
+    i.setup_app = Some(layout::fake_setup_app(&t.join("setup-src"), "arm64"));
+    let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+    for (name, text) in [
+        ("com.vitruvian.vrelay.plist", crate::payload::EMBEDDED_PLIST),
+        (
+            "com.vitruvian.vrelay.update.plist",
+            crate::payload::EMBEDDED_UPDATE_PLIST,
+        ),
+    ] {
+        std::fs::write(folder.join(name), text).unwrap();
+    }
+    folder
+}
+
+const NESTED: &str =
+    "Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+
+#[test]
+fn assemble_puts_the_setup_app_in_the_app_from_a_folder_or_a_zip() {
+    for (name, zip) in [("pkg-setup-dir", false), ("pkg-setup-zip", true)] {
+        let t = test_dir(name);
+        let mut i = inputs(&t, false);
+        i.setup_app = Some(if zip {
+            crate::bundle_tests::fake_setup_zip(&t.join("setup-src"), "arm64")
+        } else {
+            layout::fake_setup_app(&t.join("setup-src"), "arm64")
+        });
+        let folder = assemble(&i, &v(), &t.join("stage")).unwrap();
+        let exe = folder
+            .join(NESTED)
+            .join("Contents/MacOS/VitruvianDesktopRelaySetup");
+        assert!(exe.is_file(), "{name}: {}", exe.display());
+        assert_eq!(
+            std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        // The rest of the folder is what it was.
+        for f in ["vrelay", "install"] {
+            assert!(folder.join(f).is_file(), "{f}");
+        }
+        assert_eq!(
+            std::fs::read(folder.join("Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"))
+                .unwrap(),
+            std::fs::read(&i.vrelay).unwrap()
+        );
+    }
+}
+
+#[test]
+fn the_tarball_holds_the_setup_app_when_given_and_is_otherwise_unchanged() {
+    let t = test_dir("pkg-setup-tarball");
+    // Without it: the same listing as before this existed.
+    let (_, without) = build(&t.join("without"), false);
+    let before = listing(&without.tarball);
+    assert!(!before.iter().any(|n| n.contains("Helpers")), "{before:#?}");
+    // With it: the same entries, plus the nested app's, and nothing else.
+    let with_t = t.join("with");
+    let mut i = inputs(&with_t, false);
+    i.setup_app = Some(layout::fake_setup_app(&with_t.join("setup-src"), "arm64"));
+    let folder = assemble(&i, &v(), &with_t.join("stage")).unwrap();
+    let with = pack(&folder, &v(), &with_t.join("out"), Path::new("tar")).unwrap();
+    let after = listing(&with.tarball);
+    let extra: Vec<&String> = after.iter().filter(|n| !before.contains(n)).collect();
+    let base = format!("vrelay-0.3.1/{NESTED}");
+    let mut want: Vec<String> = [
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/Helpers".to_string(),
+        base.clone(),
+        format!("{base}/Contents"),
+        format!("{base}/Contents/Info.plist"),
+        format!("{base}/Contents/MacOS"),
+        format!("{base}/Contents/MacOS/VitruvianDesktopRelaySetup"),
+        format!("{base}/Contents/Resources"),
+        format!("{base}/Contents/Resources/AppIcon.icns"),
+    ]
+    .into();
+    want.sort();
+    let mut extra: Vec<String> = extra.into_iter().cloned().collect();
+    extra.sort();
+    assert_eq!(extra, want);
+    assert!(
+        before.iter().all(|n| after.contains(n)),
+        "an entry went missing"
+    );
+    // What the updater requires of an unpacked release, both find (pack
+    // already read the tarball with the updater's own reader).
+    for (tarball, name) in [(&without.tarball, "without"), (&with.tarball, "with")] {
+        let unpacked = t.join(format!("unpacked-{name}"));
+        std::fs::create_dir_all(&unpacked).unwrap();
+        assert!(Command::new("tar")
+            .arg("-xzf")
+            .arg(tarball)
+            .arg("-C")
+            .arg(&unpacked)
+            .status()
+            .unwrap()
+            .success());
+        let folder = check_unpacked(&unpacked, &v()).unwrap();
+        let inputs = Inputs::from_release_dir(&folder).unwrap();
+        assert!(inputs.vrelay.is_file(), "{name}");
+        assert_eq!(
+            folder.join(NESTED).is_dir(),
+            name == "with",
+            "{name}: {}",
+            folder.display()
+        );
+    }
+}
+
+#[test]
+fn the_setup_app_is_signed_before_the_app_and_the_app_before_the_seal() {
+    let t = test_dir("pkg-setup-order");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign_that_marks(&t);
+    let sealed = seal_and_sign(
+        &folder,
+        Signing::DeveloperId {
+            tools: &tools,
+            backoff: Duration::from_millis(1),
+        },
+    )
+    .unwrap();
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let forced: Vec<&str> = calls.lines().filter(|l| l.contains("--force")).collect();
+    assert_eq!(forced.len(), 4, "{calls}");
+    let nested = folder.join(NESTED);
+    assert!(forced[0].ends_with("/vrelay"), "{calls}");
+    assert!(
+        forced[1].ends_with(&nested.display().to_string()),
+        "the setup app is not second: {calls}"
+    );
+    assert!(
+        forced[2].ends_with("/Vitruvian Desktop Relay.app"),
+        "{calls}"
+    );
+    assert!(forced[3].ends_with("/install"), "{calls}");
+    // Hardened runtime and a timestamp, its own identifier, and no
+    // entitlements (the app and vrelay carry them, this one asks for nothing).
+    for flag in [
+        "--options runtime",
+        "--timestamp",
+        "--identifier dev.vitruvian.vrelay.setup ",
+        "--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98",
+    ] {
+        assert!(forced[1].contains(flag), "{flag}: {}", forced[1]);
+    }
+    assert!(!forced[1].contains("--entitlements"), "{}", forced[1]);
+    assert!(forced[2].contains(" --entitlements "), "{}", forced[2]);
+    // The app is sealed as a bundle under its own Info.plist identifier.
+    assert!(!forced[2].contains("--identifier"), "{}", forced[2]);
+    assert!(!t.join("ent-Vitruvian Desktop Relay Setup.app").exists());
+    // The nested app is verified right after it is signed, before the app.
+    let at = |needle: &str| {
+        calls
+            .find(needle)
+            .unwrap_or_else(|| panic!("{needle}: {calls}"))
+    };
+    let verify_nested = at(&format!("codesign --verify --strict {}", nested.display()));
+    assert!(
+        at(forced[1]) < verify_nested && verify_nested < at(forced[2]),
+        "{calls}"
+    );
+    // The app was signed with the nested app already signed inside it ...
+    assert_eq!(
+        std::fs::read(
+            t.join("snapshots/Vitruvian Desktop Relay.app.when-signed")
+                .join("Contents/Helpers/Vitruvian Desktop Relay Setup.app/Contents/_CodeSignature/CodeResources")
+        )
+        .unwrap(),
+        b"SIGNED",
+        "the setup app was not signed when the app was"
+    );
+    // ... and the nested app was signed before the app's own signature existed.
+    assert!(!t
+        .join("snapshots/Vitruvian Desktop Relay Setup.app.when-signed/Contents/Helpers")
+        .exists());
+    // The seal's hash of the app covers the signed nested app.
+    let app = folder.join(crate::bundle::APP_NAME);
+    assert_eq!(
+        sealed.expected.app,
+        crate::payload::tree_hash(&app).unwrap()
+    );
+    assert!(std::fs::read(crate::bundle::setup_executable(&app))
+        .unwrap()
+        .ends_with(b"SIGNED"));
+    crate::payload::verify(&folder, &sealed.expected).unwrap();
+    // A byte of the nested app changes after sealing: the seal refuses it.
+    let exe = crate::bundle::setup_executable(&app);
+    let mut bytes = std::fs::read(&exe).unwrap();
+    bytes[0] ^= 1;
+    std::fs::write(&exe, bytes).unwrap();
+    assert!(crate::payload::verify(&folder, &sealed.expected).is_err());
+}
+
+#[test]
+fn sign_setup_app_signs_only_the_nested_app_and_does_nothing_without_one() {
+    let t = test_dir("pkg-sign-setup");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign(&t);
+    let who = sign_setup_app(&tools, &folder, Duration::from_millis(1)).unwrap();
+    assert_eq!(
+        who.as_deref(),
+        Some("Developer ID Application: Some One (TEAM123456)")
+    );
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines.len(), 2, "{calls}");
+    assert_eq!(
+        lines[0],
+        format!(
+            "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
+             --identifier dev.vitruvian.vrelay.setup \
+             --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            folder.join(NESTED).display()
+        )
+    );
+    assert_eq!(
+        lines[1],
+        format!(
+            "codesign --verify --strict {}",
+            folder.join(NESTED).display()
+        )
+    );
+    // A package without the setup app: nothing to sign, nothing asked of the keychain.
+    let t2 = test_dir("pkg-sign-setup-none");
+    let plain = release_folder(&t2);
+    let tools2 = fake_codesign(&t2);
+    assert_eq!(
+        sign_setup_app(&tools2, &plain, Duration::from_millis(1)).unwrap(),
+        None
+    );
+    assert!(!t2.join("calls.log").exists());
+}
+
+#[test]
+fn an_unsigned_package_with_the_setup_app_signs_it_ad_hoc_first() {
+    let t = test_dir("pkg-setup-adhoc");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign_that_marks(&t);
+    let sealed = seal_and_sign(&folder, Signing::AdHoc(&tools)).unwrap();
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let lines: Vec<&str> = calls.lines().collect();
+    assert_eq!(lines.len(), 3, "{calls}");
+    for (line, end) in [
+        (lines[0], "/Vitruvian Desktop Relay Setup.app"),
+        (lines[1], "/Vitruvian Desktop Relay.app"),
+        (lines[2], "/install"),
+    ] {
+        assert!(
+            line.contains("--force --sign - ") && line.ends_with(end),
+            "{end}: {calls}"
+        );
+    }
+    let app = folder.join(crate::bundle::APP_NAME);
+    assert_eq!(
+        sealed.expected.app,
+        crate::payload::tree_hash(&app).unwrap()
+    );
+    assert!(crate::bundle::setup_app_path(&app)
+        .join("Contents/_CodeSignature/CodeResources")
+        .is_file());
+}
+
+#[test]
+fn leaving_a_package_unsigned_leaves_the_setup_app_alone_too() {
+    let t = test_dir("pkg-setup-leave");
+    let folder = release_folder_with_setup(&t);
+    let before = crate::payload::tree_hash(&folder.join(crate::bundle::APP_NAME)).unwrap();
+    let sealed = seal_and_sign(&folder, Signing::Leave).unwrap();
+    // The seal covers the nested app as it came.
+    assert_eq!(sealed.expected.app, before);
+    crate::payload::verify(&folder, &sealed.expected).unwrap();
+}
+
+#[test]
+fn the_arm64_check_covers_the_setup_executable() {
+    let t = test_dir("pkg-arm64");
+    let folder = release_folder_with_setup(&t);
+    let put = |p: PathBuf, cpu: &str| std::fs::write(p, layout::macho(cpu)).unwrap();
+    let app = folder.join(crate::bundle::APP_NAME);
+    let all_arm64 = || {
+        put(folder.join("vrelay"), "arm64");
+        put(folder.join("install"), "arm64");
+        put(crate::bundle::app_executable(&app), "arm64");
+        put(crate::bundle::setup_executable(&app), "arm64");
+    };
+    all_arm64();
+    check_arm64(&folder).unwrap();
+    // Each one, wrong in turn, is named.
+    for (what, path) in [
+        ("vrelay", folder.join("vrelay")),
+        ("install", folder.join("install")),
+        (
+            "Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
+            crate::bundle::app_executable(&app),
+        ),
+        (
+            "Vitruvian Desktop Relay Setup.app/Contents/MacOS/VitruvianDesktopRelaySetup",
+            crate::bundle::setup_executable(&app),
+        ),
+    ] {
+        all_arm64();
+        put(path, "x86_64");
+        let err = check_arm64(&folder).unwrap_err();
+        assert!(
+            err.contains(what) && err.contains("x86_64, not arm64"),
+            "{what}: {err}"
+        );
+    }
+    // Without the setup app, its executable is not asked for.
+    all_arm64();
+    std::fs::remove_dir_all(app.join("Contents/Helpers")).unwrap();
+    check_arm64(&folder).unwrap();
+}
+
+#[test]
+fn the_installer_checks_the_setup_app_inside_a_release_like_the_app() {
+    let t = test_dir("pkg-verify-setup");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign(&t);
+    let app = folder.join(crate::bundle::APP_NAME);
+    crate::verify_prebuilt_app(&tools, &app, "TEAM123456").unwrap();
+    let calls = std::fs::read_to_string(t.join("calls.log")).unwrap();
+    let requirement =
+        vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
+    for checked in [app.clone(), crate::bundle::setup_app_path(&app)] {
+        assert!(
+            calls.contains(&format!(
+                "codesign --verify --strict -R={requirement} {}\n",
+                checked.display()
+            )),
+            "{calls}"
+        );
+    }
+    // Without one, only the app is checked, as before.
+    let t2 = test_dir("pkg-verify-nosetup");
+    let plain = release_folder(&t2);
+    let tools2 = fake_codesign(&t2);
+    crate::verify_prebuilt_app(&tools2, &plain.join(crate::bundle::APP_NAME), "TEAM123456")
+        .unwrap();
+    let calls = std::fs::read_to_string(t2.join("calls.log")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+}
+
+#[test]
+fn a_release_with_the_setup_app_passes_vrelay_015s_updater_checks() {
+    // 0.1.5's updater reads the tarball with the tar rules the updater has
+    // today (src/tarcheck.rs is unchanged since the 0.1.5 release commit,
+    // 12c74231e), runs its own `check_unpacked`, and verifies only the bare
+    // `vrelay` and `install`: the nested app is just more entries to it.
+    let t = test_dir("pkg-old-updater-setup");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign_that_marks(&t);
+    seal_and_sign(
+        &folder,
+        Signing::DeveloperId {
+            tools: &tools,
+            backoff: Duration::from_millis(1),
+        },
+    )
+    .unwrap();
+    let p = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap();
+    let top = vitruvian_relay_connector::update::folder_name(&v());
+    let unpacked = t.join("unpacked");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let said = vitruvian_relay_connector::tarcheck::unpack_file(
+        &p.tarball,
+        &unpacked,
+        &vitruvian_relay_connector::tarcheck::LIMITS,
+        &top,
+    )
+    .unwrap();
+    assert_eq!(said.entries as usize, listing(&p.tarball).len());
+    let old = check_unpacked_v015(&unpacked, &v()).unwrap();
+    assert!(old.join(NESTED).is_dir());
+    assert!(std::fs::read(old.join("vrelay"))
+        .unwrap()
+        .ends_with(b"SIGNED"));
+    // The deepest path is far inside the updater's limits.
+    let deepest = listing(&p.tarball)
+        .iter()
+        .filter(|n| n.contains("Relay Setup.app"))
+        .map(|n| (n.split('/').count(), n.len()))
+        .max()
+        .unwrap();
+    assert!(deepest.0 <= 10 && deepest.1 < 256, "{deepest:?}");
 }

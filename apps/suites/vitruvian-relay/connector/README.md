@@ -72,7 +72,11 @@ bazel run //apps/suites/vitruvian-relay/connector/scripts:install    # -- --unsi
 bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
 ```
 
-This installer signs the binary with your Developer ID. Either way it copies
+This installer signs the binary with your Developer ID. To put the setup
+window in the app too, build it (`bazel build --config=macos-app
+//apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup`) and
+add `--setup-app bazel-bin/apps/suites/vitruvian-relay/connector/setup/VitruvianDesktopRelaySetup.zip`
+(`scripts:package` takes the same flag). Either way it copies
 desktop-commander next to the binary, checks that search works, and only then
 replaces a running agent. If loading the new copy fails it puts the old one
 back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
@@ -89,8 +93,24 @@ them is once, at setup, not in the middle of a remote call.
 ~/.local/share/vrelay/vrelay permissions
 ```
 
-Run it in a terminal on the Mac, with vrelay running. (The installer ends by
-suggesting it, and `vrelay login` offers to run it.) If a dialog is still open
+On the Mac's own screen it opens the **setup window** (the app **Vitruvian
+Desktop Relay Setup**, inside the vrelay app) and prints "Opened the setup
+window. To do it here instead: vrelay permissions --terminal". Over SSH (when
+`SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` is set), with `--terminal`, with a
+release that ships without the setup app, or if opening it fails, it asks in the terminal
+instead, as described below. That needs a terminal on the Mac, with vrelay
+running. Opening Vitruvian Desktop Relay itself (a double-click, or `open`)
+also opens the setup window: `vrelay` with no arguments opens it only when it is
+opened as an app (no terminal, and not over SSH); in a terminal, or from a script
+or over SSH, it prints its usage as before. If `vrelay permissions` can't open the
+window, it says so on stderr and asks in the terminal instead. `vrelay` with no
+arguments has no terminal to fall back to: if it can't open the window, it prints
+"Couldn't open the setup window." and its usage on stderr and exits 1, so a failed
+double-click shows nothing at all. Vrelay tells SSH by `SSH_CONNECTION`,
+`SSH_CLIENT` and `SSH_TTY`, so a tmux pane started at the Mac and used later over
+SSH may still count as a screen session: use `vrelay permissions --terminal`
+there. (The installer ends by suggesting `vrelay permissions`, and
+`vrelay login` offers to run it.) If a dialog is still open
 on the Mac, answer it first: vrelay asks one thing at a time. It asks, one
 question at a time:
 
@@ -417,7 +437,7 @@ and restarts it if it stops.
 |---|---|
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
 | `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, which rules are in use, and what macOS allows vrelay to reach (folders, Full Disk Access, AppleScript, Accessibility, Screen Recording) |
-| `vrelay permissions` | Sets up the macOS permissions in advance: asks about your folders, then offers AppleScript, Accessibility, Screen Recording and Full Disk Access (see macOS permissions). Run it in a terminal on the Mac, with vrelay running |
+| `vrelay permissions [--terminal]` | Sets up the macOS permissions in advance. On the Mac's screen it opens the setup window; over SSH, with `--terminal`, or without the setup app, it asks in the terminal: your folders, then AppleScript, Accessibility, Screen Recording and Full Disk Access (see macOS permissions). The terminal flow needs vrelay running |
 | `vrelay pause` | No tools visible, every call refused, at once |
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |

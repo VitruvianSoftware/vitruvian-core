@@ -73,6 +73,7 @@ fn fixed() -> Report {
         ],
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
         applescript_remembered: false,
     }
 }
@@ -316,11 +317,32 @@ fn json_carries_what_is_being_asked_and_the_last_request_handled() {
         json!({"items": ["desktop", "applescript"], "since": 1_765_399_990u64})
     );
     assert_eq!(v["handled"], "0a1b2c3d4e5f6071");
-    assert_eq!(Report::from_json(&v), Some(r));
+    assert_eq!(Report::from_json(&v), Some(r.clone()));
+    // The recent list (oldest first) rides along, and an older agent's file
+    // (no list) still reads.
+    r.handled_recent = vec!["aa".into(), "0a1b2c3d4e5f6071".into()];
+    let v = r.to_json();
+    assert_eq!(v["handled_recent"], json!(["aa", "0a1b2c3d4e5f6071"]));
+    assert_eq!(Report::from_json(&v), Some(r.clone()));
+    let mut old = v.clone();
+    old.as_object_mut().unwrap().remove("handled_recent");
+    assert_eq!(
+        Report::from_json(&old).unwrap().handled_recent,
+        Vec::<String>::new()
+    );
+    // Never more than eight, the newest ones.
+    r.handled_recent = (0..12).map(|i| format!("{i:02}")).collect();
+    let back = Report::from_json(&r.to_json()).unwrap();
+    assert_eq!(
+        back.handled_recent,
+        (4..12).map(|i| format!("{i:02}")).collect::<Vec<_>>()
+    );
     // Neither key when there is nothing to say.
     let v = fixed().to_json();
     assert!(
-        v.get("asking").is_none() && v.get("handled").is_none(),
+        v.get("asking").is_none()
+            && v.get("handled").is_none()
+            && v.get("handled_recent").is_none(),
         "{v}"
     );
 }
@@ -1345,4 +1367,42 @@ fn hint_for_the_real_applescript_refusal() {
         Some(hint("Automation"))
     );
     assert_eq!(blocked("x", json!({}), &outside, None), None);
+}
+
+/// The setup window's names for the services and the states.
+#[test]
+fn the_setup_window_names_every_service_and_state() {
+    let want = [
+        (Service::FullDiskAccess, "full_disk_access"),
+        (Service::Desktop, "desktop_folder"),
+        (Service::Documents, "documents_folder"),
+        (Service::Downloads, "downloads_folder"),
+        (Service::AppleScript, "automation"),
+        (Service::Accessibility, "accessibility"),
+        (Service::ScreenRecording, "screen_recording"),
+    ];
+    assert_eq!(want.len(), ALL.len());
+    for (s, key) in want {
+        assert_eq!(s.mac_permission_key(), key);
+        assert_eq!(Service::from_mac_permission_key(key), Some(s));
+    }
+    // The agent's own names are not the window's.
+    for k in [
+        "desktop",
+        "documents",
+        "downloads",
+        "applescript",
+        "",
+        "Desktop",
+    ] {
+        assert_eq!(Service::from_mac_permission_key(k), None, "{k}");
+    }
+    for (st, w) in [
+        (State::Allowed, "granted"),
+        (State::NotAllowed, "denied"),
+        (State::NotAsked, "not_determined"),
+        (State::Unknown, "unknown"),
+    ] {
+        assert_eq!(st.wire(), w);
+    }
 }

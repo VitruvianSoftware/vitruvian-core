@@ -285,6 +285,10 @@ pub struct Inputs {
     /// The unpacked release folder, for `--from`: what the payload hashes are
     /// checked against ([`payload`]). `None` under Bazel.
     pub release_dir: Option<PathBuf>,
+    /// The setup window to put in the app a checkout install assembles
+    /// (`--setup-app`): the zip of `connector/setup`'s `macos_application`, or
+    /// an unpacked `.app`. `None` unless named; a release's app has its own.
+    pub setup_app: Option<PathBuf>,
 }
 
 impl Inputs {
@@ -297,6 +301,7 @@ impl Inputs {
                 plist_template: d.join(RUNFILES_PLIST),
                 update_plist_template: d.join(RUNFILES_UPDATE_PLIST),
                 release_dir: None,
+                setup_app: None,
             })
             .find(|i| {
                 i.vrelay.is_file()
@@ -331,6 +336,7 @@ impl Inputs {
             plist_template: dir.join("com.vitruvian.vrelay.plist"),
             update_plist_template: dir.join("com.vitruvian.vrelay.update.plist"),
             release_dir: Some(dir.to_path_buf()),
+            setup_app: None,
         };
         for (what, path, is_dir) in [
             ("vrelay", &i.vrelay, false),
@@ -971,11 +977,30 @@ pub fn verify_prebuilt_app(tools: &Tools, app: &Path, team: &str) -> Result<()> 
             String::from_utf8_lossy(&verify.stderr).trim()
         ));
     }
+    // The setup window inside it, when there is one, is held to the same
+    // requirement: the app's seal covers it, but it is what runs on its own.
+    let setup = bundle::setup_app_path(app);
+    if std::fs::symlink_metadata(&setup).is_ok() {
+        let verify = run(Command::new(&tools.codesign)
+            .args(["--verify", "--strict"])
+            .arg(format!("-R={requirement}"))
+            .arg(&setup))?;
+        if !verify.status.success() {
+            return Err(format!(
+                "{} is not signed with a Developer ID Application certificate of team {team}, \
+                 the team that signed its vrelay ({}), so --from will not install it",
+                setup.display(),
+                String::from_utf8_lossy(&verify.stderr).trim()
+            ));
+        }
+    }
     Ok(())
 }
 
 /// The new app at [`Prepared::app`]. A checkout install assembles it around
-/// the runfiles' `vrelay` and signs it (ad hoc under `--unsigned`); `--from`
+/// the runfiles' `vrelay` (with the setup window in `Contents/Helpers/` when
+/// `--setup-app` named one) and signs it, the setup window first, since the
+/// app's signature seals it (ad hoc under `--unsigned`); `--from`
 /// copies the release's, already checked, and holds the copy to the hash this
 /// installer was sealed with, so what is installed is what was checked.
 fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
@@ -998,6 +1023,20 @@ fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
         &i.inputs.vrelay,
         vitruvian_relay_connector::version::VERSION,
     )?;
+    if let Some(setup) = &i.inputs.setup_app {
+        let nested = bundle::place_setup_app(&built, setup)?;
+        match &prep.identity {
+            Some(id) => sign_path(
+                &i.tools,
+                id,
+                &nested,
+                Some(bundle::SETUP_BUNDLE_ID),
+                Entitlements::None,
+                i.timing.sign_backoff,
+            )?,
+            None => package::resign_ad_hoc(&i.tools, &nested)?,
+        }
+    }
     // Signed under its own name, then moved: the signature covers what is
     // inside the bundle, not its folder's name.
     match &prep.identity {
@@ -1579,7 +1618,7 @@ fn run(cmd: &mut Command) -> Result<Output> {
 }
 
 pub const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:install \
-                         [-- [--unsigned] [--node /absolute/path/to/node]]\n       \
+                         [-- [--unsigned] [--node /absolute/path/to/node] [--setup-app <zip or .app>]]\n       \
                          install --from <unpacked release folder> [--node /absolute/path/to/node]\n       \
                          install --verify-payload <unpacked release folder>\n       \
                          install --uninstall";
@@ -1631,10 +1670,12 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
     let mut unsigned = false;
     let mut node = None;
     let mut from = None;
+    let mut setup_app = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--unsigned" => unsigned = true,
+            "--setup-app" => setup_app = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             "--node" => node = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             "--from" => from = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             // Only the check `--from` starts with; nothing is installed.
@@ -1661,9 +1702,15 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
              Developer ID signature it was built with.\n{USAGE}"
         ));
     }
+    if from.is_some() && setup_app.is_some() {
+        return Err(format!(
+            "--from and --setup-app cannot go together: a release's app already holds \
+             what it holds, signed.\n{USAGE}"
+        ));
+    }
     let uid = (e.uid)()?;
     let home = e.home()?;
-    let inputs = match &from {
+    let mut inputs = match &from {
         Some(dir) => Inputs::from_release_dir(dir)?,
         None => {
             let mut runfiles = Vec::new();
@@ -1678,6 +1725,17 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
             Inputs::from_runfiles(&runfiles)?
         }
     };
+    // Under `bazel run` the working folder is the runfiles tree: a relative
+    // path means relative to where the person ran it.
+    inputs.setup_app = setup_app.map(|p| {
+        if p.is_absolute() {
+            p
+        } else {
+            e.var("BUILD_WORKING_DIRECTORY")
+                .map_or_else(|| PathBuf::from("."), PathBuf::from)
+                .join(p)
+        }
+    });
     // Under `bazel run`, the checkout: a node from in there would not last.
     let workspace = (e.env)("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
     let path = e.var("PATH");

@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: vrelay <login [--name <name>]|run|status|permissions|logout|pause|resume|reload|\
+    "usage: vrelay <login [--name <name>]|run|status|permissions [--terminal]|logout|pause|resume|reload|\
                      tools [--raw]|\
                      version|update [--check|--disable|--enable]|mcp|\
                      agents <install|uninstall> [--agents <list>] [--command <path>]>";
@@ -69,15 +69,37 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Runs `f` with the real environment, files and `open`.
+fn with_setup_window<T>(cfg: &Config, f: impl FnOnce(&permissions::SetupWindow) -> T) -> T {
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+    f(&permissions::SetupWindow {
+        env: &|k| std::env::var(k).ok(),
+        exe,
+        home: &cfg.home,
+        exists: &|p| p.exists(),
+        launcher: &permissions::SystemOpener,
+    })
+}
+
 /// `vrelay permissions`: asks the running agent to have macOS ask about
 /// the permissions remote calls need (see
 /// `vitruvian_relay_connector::permissions`). It works over SSH too: the
 /// agent asks, so the dialogs appear on the Mac's screen.
-fn cmd_permissions(cfg: &Config) -> Result<()> {
+fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
+    // On the Mac's own screen, the setup window does it (see
+    // `permissions::SetupWindow`); over SSH, with `--terminal`, or without the
+    // setup app, the questions below are asked here.
+    if with_setup_window(cfg, |w| {
+        w.open_for_permissions(terminal, &mut std::io::stdout(), &mut std::io::stderr())
+    }) {
+        return Ok(());
+    }
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     let started = std::time::Instant::now();
-    permissions::run(
+    let result = permissions::run(
         cfg,
         interactive,
         &mut stdin.lock(),
@@ -86,7 +108,15 @@ fn cmd_permissions(cfg: &Config) -> Result<()> {
         &now_unix,
         &|| started.elapsed(),
         &std::thread::sleep,
-    )
+        &permissions::Stop::system(),
+    );
+    // Stopped (Ctrl-C, `kill`) after the questions: the request was taken back
+    // by `run`; end the way a stopped command does.
+    if let Some(code) = permissions::stop_exit_code() {
+        eprintln!("vrelay: interrupted");
+        std::process::exit(code);
+    }
+    result
 }
 
 /// `vrelay permissions --probe` (not in the usage text): reads macOS once,
@@ -102,13 +132,43 @@ fn cmd_permissions_probe() -> Result<()> {
     Ok(())
 }
 
+/// `vrelay permissions --ask <key>` (not in the usage text): see
+/// [`permissions::ask_one`].
+fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permissions::Failure> {
+    let started = std::time::Instant::now();
+    // The setup window may stop this on its own timeout: take the request
+    // back first (see `permissions::ask_one`).
+    permissions::catch_stop_signals();
+    permissions::ask_one(
+        &cfg.dir,
+        &permissions::SystemStatus { dir: &cfg.dir },
+        key,
+        &now_unix,
+        &|| started.elapsed(),
+        &std::thread::sleep,
+        &permissions::stop_exit_code,
+    )
+}
+
+/// Ends the hidden `--report` / `--ask` modes: a failure prints one short
+/// line on stderr and exits with its own code; success exits 0.
+fn finish(r: std::result::Result<(), permissions::Failure>) -> ! {
+    match r {
+        Ok(()) => std::process::exit(0),
+        Err(f) => {
+            eprintln!("vrelay: {}", f.message);
+            std::process::exit(f.code)
+        }
+    }
+}
+
 /// After a successful `vrelay login`, on a terminal: offers to set up the
 /// permissions now. Its failure is printed, not a failed sign-in.
 fn offer_permissions(cfg: &Config) {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     if permissions::offer_after_login(interactive, &mut stdin.lock(), &mut std::io::stdout()) {
-        if let Err(e) = cmd_permissions(cfg) {
+        if let Err(e) = cmd_permissions(cfg, false) {
             eprintln!("vrelay: {e}");
         }
     }
@@ -424,6 +484,27 @@ fn permission_check(
     }
 }
 
+/// The hidden modes of `vrelay permissions`, for the setup window (not in
+/// the usage text):
+///
+/// - `--probe`: reads macOS once and prints a line of JSON, for the agent.
+/// - `--report`: nudges the agent and prints its latest report as one line
+///   of JSON at once.
+/// - `--ask <key>`: has the agent make macOS ask for one permission, and
+///   waits until it has.
+///
+/// Exit codes of `--report` and `--ask` (one short line on stderr for each
+/// failure):
+///
+/// | code | meaning |
+/// |---|---|
+/// | 0 | done: the report was printed, or the request was handled |
+/// | 1 | vrelay is not running (or stopped while waiting) |
+/// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
+/// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument (after `--terminal` and `--probe` too) |
+/// | 74 | the request could not be written |
+/// | 75 | "another permission request is waiting": one that has not expired is already in the file |
+/// | 129, 130, 143 | `--ask` was stopped by SIGHUP, SIGINT or SIGTERM and took its request back (SIGKILL cannot be caught) |
 fn main() {
     let cfg = Config::from_env();
     let result = match std::env::args().nth(1).as_deref() {
@@ -434,11 +515,21 @@ fn main() {
                 .map(|()| offer_permissions(&cfg))
         }
         Some("status") => cmd_status(&cfg),
-        Some("permissions") => match std::env::args().nth(2) {
-            None => cmd_permissions(&cfg),
-            Some(a) if a == "--probe" && std::env::args().len() == 3 => cmd_permissions_probe(),
-            Some(_) => Err("usage: vrelay permissions (takes no arguments)".into()),
-        },
+        Some("permissions") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            match permissions::parse_mode(&rest) {
+                Ok(permissions::Mode::Window) => cmd_permissions(&cfg, false),
+                Ok(permissions::Mode::Terminal) => cmd_permissions(&cfg, true),
+                Ok(permissions::Mode::Probe) => cmd_permissions_probe(),
+                Ok(permissions::Mode::Report) => finish(permissions::print_report(
+                    &permissions::SystemStatus { dir: &cfg.dir },
+                    &now_unix,
+                    &mut std::io::stdout(),
+                )),
+                Ok(permissions::Mode::Ask(key)) => finish(cmd_permissions_ask(&cfg, &key)),
+                Err(f) => finish(Err(f)),
+            }
+        }
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
         Some("pause") => cmd_pause(&cfg, true),
         Some("resume") => cmd_pause(&cfg, false),
@@ -465,6 +556,22 @@ fn main() {
             Some("--raw") => cmd_tools(&cfg, true),
             Some(_) => Err(USAGE.to_string()),
         },
+        // Opened as an app (`open`, a double-click): LaunchServices passes no
+        // arguments and no terminal. launchd always passes `run`, the update
+        // agent `update` and agent configs `mcp`, so none of those get here.
+        None if with_setup_window(&cfg, |w| {
+            w.open_when_launched_as_app(
+                [
+                    std::io::stdin().is_terminal(),
+                    std::io::stdout().is_terminal(),
+                    std::io::stderr().is_terminal(),
+                ],
+                &mut std::io::stderr(),
+            )
+        }) =>
+        {
+            Ok(())
+        }
         _ => Err(USAGE.to_string()),
     };
     if let Err(e) = result {

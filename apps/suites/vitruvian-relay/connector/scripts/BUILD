@@ -34,6 +34,12 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 #   bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir> [--sign]
 # and `:publish` attaches what it wrote to the release.
 
+# The app icon, used by label by the setup app (../setup) so it is not copied.
+exports_files(
+    ["macos/AppIcon.icns"],
+    visibility = ["//apps/suites/vitruvian-relay:__subpackages__"],
+)
+
 _DEPS = [
     "//apps/suites/vitruvian-relay/connector:vitruvian_relay_connector",
     "@crates//:libc",
