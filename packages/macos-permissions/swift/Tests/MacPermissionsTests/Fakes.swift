@@ -160,3 +160,27 @@ final class FakeAsker: PermissionAsker, @unchecked Sendable {
         lock.withLock { openedPermissions.append(permission) }
     }
 }
+
+/// A `PermissionStatusSource` that returns canned statuses by requirement ID and
+/// records which IDs it was asked about.
+final class FakeSource: PermissionStatusSource, @unchecked Sendable {
+    private let canned: [String: RequirementStatus]
+    private let path: String?
+    private let lock = NSLock()
+    private var log: [String] = []
+
+    init(_ canned: [String: RequirementStatus] = [:], responsiblePath: String? = nil) {
+        self.canned = canned
+        self.path = responsiblePath
+    }
+
+    /// The requirement IDs asked about, in order.
+    var calls: [String] { lock.withLock { log } }
+
+    func status(for requirement: PermissionRequirement) async -> RequirementStatus {
+        lock.withLock { log.append(requirement.id) }
+        return canned[requirement.id] ?? RequirementStatus(overall: .unknown, targets: [:], note: nil)
+    }
+
+    func responsiblePath() async -> String? { path }
+}
