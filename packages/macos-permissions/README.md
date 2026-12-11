@@ -14,7 +14,7 @@ A shared way for a macOS app to say which privacy permissions it needs and why, 
 
 - A macOS app that needs one or more privacy permissions and wants to show people a checklist up front, with live status and the right button for each.
 - Vitruvian Speaker, Courier, Code and the Remote menu app use all of it.
-- Vitruvian Atrium uses part of it: it keeps its own localized permissions screens and borrows only the Local Network and Bluetooth checks.
+- Vitruvian Atrium uses part of it: it keeps its own localized permissions screens and borrows only the Local Network check and ask (`LocalStatusSource`, `LivePermissionAsker`).
 
 ## When not to use it
 
