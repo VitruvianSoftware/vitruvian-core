@@ -21,10 +21,17 @@
 import AppKit
 import Combine
 import Foundation
+import notify
 
 /// What the permission views observe: the requirements, their live statuses, and
 /// the clicks. It reads status without prompting; only `request` can prompt, and
 /// only because the person clicked.
+///
+/// The rows are read again when macOS says a permission changed (the
+/// `com.apple.tcc.access.changed` notification), when the app comes to the
+/// front, and every second while a view holds live updates. A row still being
+/// read isn't read twice at once: a tick skips it, and a change or activation
+/// marks it to be read once more when its read ends.
 @MainActor
 public final class PermissionCenter: ObservableObject {
     public let requirements: [PermissionRequirement]
@@ -60,12 +67,21 @@ public final class PermissionCenter: ObservableObject {
     let local: any PermissionStatusSource
     let helper: (any PermissionStatusSource)?
     let asker: any PermissionAsker
-    private let pollInterval: TimeInterval
+    /// What the window shows around a dialog macOS puts up for a row: the
+    /// notifications prompt guide. Set by `PermissionsWindowController`.
+    weak var askPresenter: (any AskPresenting)?
+    /// How often the rows are read while a view holds live updates.
+    let pollInterval: TimeInterval
     private var liveTokens: Set<UUID> = []
     /// How many reads of each row are running now. A tick skips a row that is
     /// still being read (the Local Network browse can take 2 seconds) and reads
     /// the rest, so a slow row never holds up the others.
     private var readsInFlight: [String: Int] = [:]
+    /// Rows that a change or an activation found being read. That read may
+    /// have started before the change, so each is read once more when it
+    /// ends: however many triggers came meanwhile, once (one child, with
+    /// fresh reads on).
+    private var pendingRereads: Set<String> = []
     /// Each refresh takes a number when it starts. A result is published only
     /// if it is newer than the one showing, so a slow old read can't overwrite
     /// a newer one. Kept per row, per path and for the time stamp.
@@ -77,6 +93,11 @@ public final class PermissionCenter: ObservableObject {
     private var timer: Timer?
     // Only read in deinit, to remove the observer.
     nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
+    // Set once in init; read in deinit to cancel the registration.
+    nonisolated(unsafe) private var accessChangedToken: Int32?
+
+    /// The Darwin notification macOS posts when any app's privacy permission changes.
+    static let accessChangedNotification = "com.apple.tcc.access.changed"
 
     /// `local` and `asker` default to the live ones, both built on `defaults`,
     /// so the Local Network "asked" flag the asker writes is the one the
@@ -84,13 +105,33 @@ public final class PermissionCenter: ObservableObject {
     ///
     /// Every requirement needs its own ID: two with the same ID stop the app
     /// here (pass `id:` to tell them apart).
-    public init(
+    ///
+    /// `pollInterval` is how often the rows are read while a view holds live
+    /// updates. With fresh reads on, each read of the plain rows starts one
+    /// short-lived child, so this is at most one child per interval.
+    public convenience init(
         requirements: [PermissionRequirement],
         local: (any PermissionStatusSource)? = nil,
         helper: (any PermissionStatusSource)? = nil,
         asker: (any PermissionAsker)? = nil,
-        pollInterval: TimeInterval = 2,
+        pollInterval: TimeInterval = 1,
         defaults: UserDefaults = .standard
+    ) {
+        self.init(
+            requirements: requirements, local: local, helper: helper, asker: asker, pollInterval: pollInterval,
+            defaults: defaults, accessChangedNotification: Self.accessChangedNotification)
+    }
+
+    /// Tests pass a notification name of their own for `accessChangedNotification`,
+    /// so posting it reaches only their center, not every app on the Mac.
+    init(
+        requirements: [PermissionRequirement],
+        local: (any PermissionStatusSource)?,
+        helper: (any PermissionStatusSource)?,
+        asker: (any PermissionAsker)?,
+        pollInterval: TimeInterval,
+        defaults: UserDefaults,
+        accessChangedNotification: String
     ) {
         let duplicates = Self.duplicateIDs(in: requirements)
         precondition(
@@ -105,14 +146,21 @@ public final class PermissionCenter: ObservableObject {
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            Task { @MainActor in await self?.refreshIfIdle() }
+            Task { @MainActor in self?.trigger(.becameActive) }
         }
+        var token: Int32 = 0
+        let registered = notify_register_dispatch(accessChangedNotification, &token, .main) { [weak self] _ in
+            Task { @MainActor in self?.trigger(.accessChanged) }
+        }
+        // Without it the rows still update on activation and while live.
+        if registered == NOTIFY_STATUS_OK { accessChangedToken = token }
     }
 
     deinit {
         // A leftover timer needs no teardown here: its closure holds `self` weakly
         // and invalidates the timer on its next tick once `self` is gone.
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        if let accessChangedToken { notify_cancel(accessChangedToken) }
     }
 
     /// The IDs used by more than one requirement, each once, in the order they
@@ -171,7 +219,15 @@ public final class PermissionCenter: ObservableObject {
             // slow other row (the Local Network browse) must not keep the
             // spinner going after the answer is in.
             defer { asking.remove(id) }
+            // macOS shows the notifications prompt as a banner; the window
+            // points at it while the ask runs. Not once the person has
+            // answered: macOS doesn't ask again, so nothing would show.
+            let guided = requirement.permission == .notifications
+                && [nil, .notDetermined].contains(statuses[id]?.overall)
+            let presenter = guided ? askPresenter : nil
+            presenter?.willAsk(requirement)
             await asker.ask(requirement)
+            presenter?.didAsk(requirement)
             if Self.askEndsInSettings.contains(requirement.permission) { notePaneOpened(requirement) }
             await refresh([requirement])
         }
@@ -195,9 +251,9 @@ public final class PermissionCenter: ObservableObject {
         paneOpened.send(requirement.permission)
     }
 
-    /// Starts polling for as long as at least one view holds a token. Polling
-    /// stops soon after the last token ends: a tick already queued may still
-    /// run one more refresh.
+    /// Starts polling, every `pollInterval`, for as long as at least one view
+    /// holds a token. Polling stops soon after the last token ends: a tick
+    /// already queued may still run one more refresh.
     public func beginLiveUpdates(_ token: UUID) {
         liveTokens.insert(token)
         guard timer == nil else { return }
@@ -206,12 +262,15 @@ public final class PermissionCenter: ObservableObject {
                 timer.invalidate()
                 return
             }
-            Task { @MainActor in await self.refreshIfIdle() }
+            Task { @MainActor in self.trigger(.tick) }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
-        Task { await refreshIfIdle() }
+        trigger(.tick)
     }
+
+    /// Whether the polling timer runs.
+    var isPolling: Bool { timer != nil }
 
     /// Ends one view's hold on polling. See `beginLiveUpdates`.
     public func endLiveUpdates(_ token: UUID) {
@@ -221,12 +280,47 @@ public final class PermissionCenter: ObservableObject {
         timer = nil
     }
 
-    /// A timer tick or app activation: read the rows that aren't being read
-    /// already. A row still being read gets its answer from that read.
-    private func refreshIfIdle() async {
-        let idle = requirements.filter { readsInFlight[$0.id] == nil }
-        guard !idle.isEmpty else { return }
-        await refresh(idle)
+    /// What makes the center read the rows again by itself.
+    enum RefreshTrigger: Sendable {
+        /// macOS posted `com.apple.tcc.access.changed`.
+        case accessChanged
+        /// The app came to the front.
+        case becameActive
+        /// The live-updates timer.
+        case tick
+    }
+
+    /// Reads, now, the rows that aren't being read already, and returns
+    /// without waiting. A row still being read gets its answer from that read.
+    /// After a tick that is all: the next tick comes soon. After a change or
+    /// an activation the read under way may predate it, so the row is marked
+    /// to be read once more when that read ends. Marking it again changes
+    /// nothing, so a burst costs one extra read of a row at most.
+    func trigger(_ trigger: RefreshTrigger) {
+        if trigger != .tick {
+            for requirement in requirements where readsInFlight[requirement.id] != nil {
+                pendingRereads.insert(requirement.id)
+            }
+        }
+        startRefresh(requirements.filter { readsInFlight[$0.id] == nil })
+    }
+
+    /// Marks `rows` as being read and reads them, without waiting.
+    private func startRefresh(_ rows: [PermissionRequirement]) {
+        guard !rows.isEmpty else { return }
+        // Marked here, not when the task starts, so a trigger right behind
+        // this one sees the rows as being read.
+        let generation = beginReads(rows)
+        Task { await read(rows, generation: generation) }
+    }
+
+    /// Starts the re-reads of marked rows whose read has ended, all in one refresh.
+    private func startPendingRereads() {
+        guard !pendingRereads.isEmpty else { return }
+        let due = requirements.filter { pendingRereads.contains($0.id) && readsInFlight[$0.id] == nil }
+        guard !due.isEmpty else { return }
+        pendingRereads.subtract(due.map(\.id))
+        startRefresh(due)
     }
 
     /// One result of a refresh, published as soon as it arrives.
@@ -241,18 +335,31 @@ public final class PermissionCenter: ObservableObject {
     }
 
     private func refresh(_ rows: [PermissionRequirement]) async {
+        await read(rows, generation: beginReads(rows))
+    }
+
+    /// Takes a number for a refresh of `rows` and counts them as being read.
+    private func beginReads(_ rows: [PermissionRequirement]) -> Int {
         let generation = nextGeneration
         nextGeneration += 1
+        for id in Set(rows.map(\.id)) { readsInFlight[id, default: 0] += 1 }
+        return generation
+    }
+
+    /// Reads `rows`, which `beginReads` counted as being read under `generation`.
+    private func read(_ rows: [PermissionRequirement], generation: Int) async {
         // A row counts as being read until its own answer arrives, not until
         // the whole refresh ends, so the next tick reads it again on time.
         var unanswered = Set(rows.map(\.id))
-        for id in unanswered { readsInFlight[id, default: 0] += 1 }
         func answered(_ id: String) {
             guard unanswered.remove(id) != nil else { return }
             let left = (readsInFlight[id] ?? 1) - 1
             readsInFlight[id] = left > 0 ? left : nil
         }
-        defer { for id in Array(unanswered) { answered(id) } }
+        defer {
+            for id in Array(unanswered) { answered(id) }
+            startPendingRereads()
+        }
         let local = local
         let helper = helper
         let localRows = rows.filter { if case .local = $0.origin { true } else { false } }
@@ -288,6 +395,9 @@ public final class PermissionCenter: ObservableObject {
                 case .helper: helperRows.forEach { answered($0.id) }
                 case .responsiblePath: break
                 }
+                // A marked row is read again as soon as its own read ends,
+                // not after the slowest row of this refresh.
+                startPendingRereads()
             }
         }
         // An older refresh finishing after a newer one leaves the stamp alone.

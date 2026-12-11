@@ -53,25 +53,46 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     let sidecar: Sidecar
     /// The drag section, and the spotlight while its icon is dragged.
     let guide: DragGuideModel
+    /// Points at the notifications banner while macOS asks.
+    let promptGuide: PromptGuide
+    private let center: PermissionCenter
     private var paneOpened: AnyCancellable?
 
     convenience init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
     }
 
-    /// Tests pass a `sidecar` environment that reads fake windows, and a drop
-    /// guide environment and spotlight that never touch the screen.
+    /// Tests pass a `sidecar` environment that reads fake windows, a drop
+    /// guide environment, spotlight and ghost that never touch the screen,
+    /// a `ghostPanel` that says whether the panel shows, and a prompt guide
+    /// environment and spotlight that neither activate the app nor draw.
     init(
         appName: String, center: PermissionCenter, sidecar environment: SidecarEnvironment,
         dropGuide: DropGuideEnvironment = .live, spotlight: (any SpotlightPresenting)? = nil,
+        ghost: (any GhostPresenting)? = nil, ghostPanel: (any GhostHostPanel)? = nil,
+        promptGuide promptEnvironment: PromptGuideEnvironment = .live,
+        promptSpotlight: (any PromptSpotlightPresenting)? = nil,
         onClose: (() -> Void)?
     ) {
         let window = PermissionsPanel(width: Self.width)
         self.onClose = onClose
+        self.center = center
+        // Before the prompt shows: the app comes forward, so macOS credits the
+        // prompt to it, and the panel with it.
+        var promptEnvironment = promptEnvironment
+        let activateApp = promptEnvironment.activateApp
+        promptEnvironment.activateApp = { [weak window] in
+            activateApp()
+            if let window { Self.bringToFront(window) }
+        }
+        promptGuide = PromptGuide(spotlight: promptSpotlight ?? SpotlightPanel(), environment: promptEnvironment)
         sidecar = Sidecar(panel: window, environment: environment)
         guide = DragGuideModel(
             center: center,
             dropGuide: DropGuide(panel: window, spotlight: spotlight ?? SpotlightPanel(), environment: dropGuide),
+            ghost: GhostDragGuide(
+                panel: ghostPanel ?? window, window: window, ghost: ghost ?? GhostDrag(),
+                osVersion: dropGuide.osVersion),
             osVersion: dropGuide.osVersion)
         super.init(window: window)
 
@@ -98,6 +119,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         paneOpened = center.settingsPaneOpened.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.sidecar.join(target: .settings) }
         }
+        center.askPresenter = promptGuide
     }
 
     required init?(coder: NSCoder) { nil }
@@ -144,6 +166,8 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         paneOpened = nil
         sidecar.stop()
         guide.tearDown()
+        promptGuide.dismiss()
+        if center.askPresenter === promptGuide { center.askPresenter = nil }
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {

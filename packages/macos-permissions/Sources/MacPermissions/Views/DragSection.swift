@@ -109,12 +109,15 @@ struct DragSection: View {
     let onDragBegan: () -> Void
     /// Says whether the icon was dropped somewhere that took it.
     let onDragEnded: (_ dropped: Bool) -> Void
+    /// Told where the icon is, for the ghost drag; nil outside the docked panel.
+    let anchor: GhostAnchor?
 
     init(
         permission: MacPermission, status: PermissionStatus, appURL: URL, openPanelVisible: Bool,
         droppedIntoOpenPanel: Bool = false,
         osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
-        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in }
+        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in },
+        anchor: GhostAnchor? = nil
     ) {
         self.permission = permission
         self.status = status
@@ -124,6 +127,7 @@ struct DragSection: View {
         self.osVersion = osVersion
         self.onDragBegan = onDragBegan
         self.onDragEnded = onDragEnded
+        self.anchor = anchor
     }
 
     /// Whether `permission`'s row gets the section: a drag permission, checked
@@ -173,7 +177,7 @@ struct DragSection: View {
                 if instructions.wantsDrag {
                     DraggableAppIcon(
                         appURL: appURL, destination: instructions.destination, onDragBegan: onDragBegan,
-                        onDragEnded: onDragEnded)
+                        onDragEnded: onDragEnded, anchor: anchor)
                 }
                 Text(instructions.caption)
                     .font(.callout.weight(.semibold))

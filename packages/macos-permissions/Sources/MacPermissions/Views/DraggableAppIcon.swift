@@ -31,6 +31,7 @@ public struct DraggableAppIcon: View {
     private let size: CGFloat
     private let onDragBegan: () -> Void
     private let onDragEnded: (_ dropped: Bool) -> Void
+    private let anchor: GhostAnchor?
 
     public init(appURL: URL) {
         self.init(appURL: appURL, destination: "the list in System Settings")
@@ -38,22 +39,26 @@ public struct DraggableAppIcon: View {
 
     /// `destination` says where to drag it, for VoiceOver and the tooltip.
     /// `onDragBegan` and `onDragEnded` run as a real drag starts and ends;
-    /// `onDragEnded` says whether the drop was taken.
+    /// `onDragEnded` says whether the drop was taken. `anchor` is told where
+    /// the icon is, for the ghost drag that starts from it.
     init(
         appURL: URL, destination: String, size: CGFloat = GuideConstants.dragIconSize,
-        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in }
+        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in },
+        anchor: GhostAnchor? = nil
     ) {
         self.appURL = appURL
         self.destination = destination
         self.size = size
         self.onDragBegan = onDragBegan
         self.onDragEnded = onDragEnded
+        self.anchor = anchor
     }
 
     public var body: some View {
         AppIconDragRepresentable(
             appURL: appURL, label: Self.accessibilityLabel(appURL: appURL, destination: destination),
-            help: Self.help(destination: destination), onDragBegan: onDragBegan, onDragEnded: onDragEnded)
+            help: Self.help(destination: destination), onDragBegan: onDragBegan, onDragEnded: onDragEnded,
+            anchor: anchor)
             .frame(width: size, height: size)
     }
 
@@ -73,6 +78,7 @@ private struct AppIconDragRepresentable: NSViewRepresentable {
     let help: String
     let onDragBegan: () -> Void
     let onDragEnded: (_ dropped: Bool) -> Void
+    let anchor: GhostAnchor?
 
     func makeNSView(context: Context) -> AppIconDragSource {
         let view = AppIconDragSource(appURL: appURL)
@@ -91,6 +97,16 @@ private struct AppIconDragRepresentable: NSViewRepresentable {
         view.toolTip = help
         view.onDragBegan = onDragBegan
         view.onDragEnded = onDragEnded
+        if let anchor {
+            if anchor.view !== view { anchor.view = view }
+            // SwiftUI updates the icon when a view above it changes, and may
+            // move it by moving that view rather than this one, so look again
+            // each time (once per run-loop turn). The drop guide's polls look too.
+            anchor.changed()
+        }
+        view.onPlacementChanged = { [weak anchor, weak view] in
+            if let view, anchor?.view === view { anchor?.changed() }
+        }
     }
 }
 
@@ -111,6 +127,8 @@ final class AppIconDragSource: NSImageView, NSDraggingSource {
     var onDragBegan: () -> Void = {}
     /// Whether the drop was taken: false when it was cancelled or refused.
     var onDragEnded: (_ dropped: Bool) -> Void = { _ in }
+    /// Runs when the icon goes into a window or moves in it, so the ghost drag can start from where it is now.
+    var onPlacementChanged: () -> Void = {}
     /// Where the button went down, in this view's coordinates; nil when it isn't down.
     private var pressedAt: CGPoint?
     private(set) var isDragging = false
@@ -136,6 +154,21 @@ final class AppIconDragSource: NSImageView, NSDraggingSource {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     // The panel moves by its background; pressing the icon must not move it.
     override var mouseDownCanMoveWindow: Bool { false }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        onPlacementChanged()
+    }
+
+    override func setFrameOrigin(_ newOrigin: NSPoint) {
+        super.setFrameOrigin(newOrigin)
+        onPlacementChanged()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        onPlacementChanged()
+    }
 
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .openHand)
