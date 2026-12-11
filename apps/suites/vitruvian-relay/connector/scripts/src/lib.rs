@@ -749,6 +749,14 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
     for w in rules::file_warnings(&state.dir) {
         say(out, &format!("warning: {w}"));
     }
+    // A new install's next step. An update has nobody at a terminal, and
+    // the permissions it had carry over.
+    if !i.updating {
+        say(
+            out,
+            "Next: run ~/.local/share/vrelay/vrelay permissions to set up macOS permissions.",
+        );
+    }
     Ok(())
 }
 

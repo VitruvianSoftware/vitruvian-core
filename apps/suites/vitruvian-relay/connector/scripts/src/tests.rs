@@ -1829,6 +1829,22 @@ fn an_install_waits_for_a_short_update_and_goes_ahead() {
 }
 
 #[test]
+fn a_new_install_says_to_set_up_permissions_next_and_an_update_does_not() {
+    const NEXT: &str =
+        "Next: run ~/.local/share/vrelay/vrelay permissions to set up macOS permissions.\n";
+    let w = ok_world("next-permissions");
+    let (r, out) = w.run();
+    r.unwrap();
+    assert!(out.ends_with(NEXT), "{out}");
+    assert_eq!(out.matches("Next: ").count(), 1, "{out}");
+    let mut w = ok_world("next-permissions-update");
+    w.install.updating = true;
+    let (r, out) = w.run();
+    r.unwrap();
+    assert!(!out.contains("Next: "), "{out}");
+}
+
+#[test]
 fn the_install_an_update_runs_does_not_wait_for_the_lock_its_parent_holds() {
     let mut w = ok_world("lock-parent");
     let _held = hold_lock(&w);

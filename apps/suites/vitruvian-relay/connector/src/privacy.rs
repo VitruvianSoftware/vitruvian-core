@@ -268,3 +268,57 @@ pub fn render(r: &Report) -> String {
     }
     out
 }
+
+/// What asks macOS on vrelay's behalf: [`SystemAsker`], or a test's fake.
+/// Each call may show one of macOS's own dialogs, so only the running
+/// agent (`vrelay run`) uses it, and only for a request the person made at
+/// this Mac's terminal (`vrelay permissions`): macOS then asks for
+/// Vitruvian Relay, not for the terminal.
+pub trait Asker {
+    /// Opens a protected folder, which makes macOS ask about it once.
+    fn list_folder(&self, path: &std::path::Path);
+    /// Asks to control System Events (Automation). Blocks until answered.
+    fn ask_applescript(&self);
+    /// Shows macOS's prompt that points at Accessibility in System Settings.
+    fn ask_accessibility(&self);
+    /// Shows macOS's prompt for Screen Recording.
+    fn ask_screen_recording(&self);
+}
+
+/// macOS itself, through the `macos_permissions` crate. Off a Mac those
+/// calls do nothing, and listing a folder never asks anything.
+pub struct SystemAsker;
+
+impl Asker for SystemAsker {
+    fn list_folder(&self, path: &std::path::Path) {
+        // Opening it is what asks; what is in it does not matter.
+        let _ = std::fs::read_dir(path);
+    }
+    fn ask_applescript(&self) {
+        let _ = macos_permissions::request_automation(APPLESCRIPT_TARGET);
+    }
+    fn ask_accessibility(&self) {
+        let _ = macos_permissions::request_accessibility();
+    }
+    fn ask_screen_recording(&self) {
+        let _ = macos_permissions::request_screen_capture();
+    }
+}
+
+/// Asks about each of `items` once, folders first, in [`ALL`]'s order. A
+/// folder is always `home/Desktop`, `home/Documents` or `home/Downloads`:
+/// a request names services, never paths. Full Disk Access has no dialog
+/// (it is switched on by hand in System Settings), so it is skipped.
+pub fn act_on_request(items: &[Service], home: &std::path::Path, asker: &dyn Asker) {
+    for s in ALL.into_iter().filter(|s| items.contains(s)) {
+        match s {
+            Service::Desktop => asker.list_folder(&home.join("Desktop")),
+            Service::Documents => asker.list_folder(&home.join("Documents")),
+            Service::Downloads => asker.list_folder(&home.join("Downloads")),
+            Service::AppleScript => asker.ask_applescript(),
+            Service::Accessibility => asker.ask_accessibility(),
+            Service::ScreenRecording => asker.ask_screen_recording(),
+            Service::FullDiskAccess => {}
+        }
+    }
+}

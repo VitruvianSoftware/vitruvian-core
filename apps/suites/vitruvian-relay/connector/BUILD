@@ -73,6 +73,8 @@ rust_library(
         "src/link_tests.rs",
         "src/mcp.rs",
         "src/mcp_tests.rs",
+        "src/permissions.rs",
+        "src/permissions_tests.rs",
         "src/privacy.rs",
         "src/privacy_tests.rs",
         "src/proc.rs",
