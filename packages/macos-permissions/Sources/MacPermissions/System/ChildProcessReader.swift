@@ -76,25 +76,27 @@ struct ChildProcessReader: Sendable {
     /// Each permission's status as the child read it, or nil if there was no
     /// usable answer. A permission the child left out is missing.
     func read(_ permissions: [MacPermission]) async -> [MacPermission: PermissionStatus]? {
-        guard !insideProbe, !breaker.isTripped else { return nil }
+        guard !insideProbe, breaker.readStarted() else { return nil }
         let arguments = [PermissionProbe.argument] + permissions.map(\.rawValue)
         switch await launchWithinLimit(arguments) {
         case .cancelled:
             // The caller gave up; that says nothing about the child.
+            breaker.readEnded(.cancelled)
             return nil
         case .timedOut:
-            breaker.recordFailure("the child took longer than \(timeLimit)")
+            breaker.readEnded(.failed("the child took longer than \(timeLimit)"))
             return nil
         case .output(let output):
             guard let output else {
-                breaker.recordFailure("the child couldn't start or didn't exit cleanly")
+                breaker.readEnded(
+                    .failed("the child couldn't start, didn't exit cleanly, or printed more than 64 KiB"))
                 return nil
             }
             guard let statuses = Self.parse(output) else {
-                breaker.recordFailure("the child exited without printing the probe's answer")
+                breaker.readEnded(.failed("the child exited without printing the probe's answer"))
                 return nil
             }
-            breaker.recordSuccess()
+            breaker.readEnded(.answered)
             return statuses
         }
     }
@@ -192,6 +194,10 @@ struct ChildProcessReader: Sendable {
 /// whole app and never answers), and logs that once. A good read starts the
 /// count again, so one slow start, such as the first launch after an install
 /// or update while macOS scans the app, doesn't turn them off.
+///
+/// Reads that overlap in time (an Allow click re-reads its row while a
+/// refresh's read is still running) share one stretch, and its failures count
+/// once: two children slowed by the same first launch are one slow start.
 final class ChildReadBreaker: Sendable {
     /// The one every live reader in the process shares.
     static let shared = ChildReadBreaker()
@@ -202,9 +208,23 @@ final class ChildReadBreaker: Sendable {
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "MacPermissions", category: "MacPermissions")
 
+    /// How one child read ended.
+    enum ReadEnd: Sendable {
+        /// The child printed the probe's answer.
+        case answered
+        /// It failed: why, for the log.
+        case failed(String)
+        /// The caller gave up first; it counts neither way.
+        case cancelled
+    }
+
     private struct State {
         var failuresInARow = 0
         var tripped = false
+        /// Child reads running now. While any runs, the reads share one stretch.
+        var running = 0
+        /// Whether the current stretch's failure is already counted.
+        var stretchFailureCounted = false
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -217,26 +237,46 @@ final class ChildReadBreaker: Sendable {
 
     var isTripped: Bool { state.withLock { $0.tripped } }
 
-    /// A child read that gave a usable answer: the count starts again.
-    func recordSuccess() {
-        state.withLock { $0.failuresInARow = 0 }
-    }
-
-    /// A child read that failed. The one that makes `failuresToTrip` in a row
-    /// turns child reads off and logs why.
-    func recordFailure(_ reason: String) {
-        let tripsNow = state.withLock { state -> Bool in
+    /// A child read is about to start. False once child reads are off: start
+    /// nothing. Every true is followed by one `readEnded`.
+    func readStarted() -> Bool {
+        state.withLock { state in
             guard !state.tripped else { return false }
-            state.failuresInARow += 1
-            guard state.failuresInARow >= Self.failuresToTrip else { return false }
-            state.tripped = true
+            if state.running == 0 { state.stretchFailureCounted = false }
+            state.running += 1
             return true
         }
-        guard tripsNow else { return }
-        log(
-            "MacPermissions: \(Self.failuresToTrip) status reads in a row in a child process failed (the last: "
-                + "\(reason)), so statuses are read in this process from now on and may not update until the app "
-                + "restarts. Likely cause: PermissionProbe.runIfRequested() isn't called first in main.")
+    }
+
+    /// A child read ended. A good one starts the count again. A failure
+    /// counts once per stretch of overlapping reads; the one that makes
+    /// `failuresToTrip` in a row turns child reads off and logs why.
+    func readEnded(_ end: ReadEnd) {
+        let message = state.withLock { state -> String? in
+            state.running = max(0, state.running - 1)
+            switch end {
+            case .cancelled:
+                return nil
+            case .answered:
+                state.failuresInARow = 0
+                state.stretchFailureCounted = false
+                return nil
+            case .failed(let reason):
+                guard !state.tripped, !state.stretchFailureCounted else { return nil }
+                state.stretchFailureCounted = true
+                state.failuresInARow += 1
+                guard state.failuresInARow >= Self.failuresToTrip else { return nil }
+                state.tripped = true
+                return Self.message(lastReason: reason)
+            }
+        }
+        if let message { log(message) }
+    }
+
+    private static func message(lastReason reason: String) -> String {
+        "MacPermissions: \(failuresToTrip) status reads in a row in a child process failed (the last: \(reason)), "
+            + "so statuses are read in this process from now on and may not update until the app restarts. "
+            + "Likely cause: PermissionProbe.runIfRequested() isn't called first in main."
     }
 }
 
@@ -244,8 +284,12 @@ final class ChildReadBreaker: Sendable {
 /// read without blocking as it arrives, and once the child exits whatever is
 /// left is read and the pipe closed, even if a process the child started
 /// still holds it open. Cancelling kills the child outright: a probe holds
-/// nothing to clean up.
+/// nothing to clean up. So does printing more than `outputLimit`.
 final class ProbeChild: @unchecked Sendable {
+    /// The most of a child's output kept. A probe prints well under 1 KiB;
+    /// a child past this is killed and gives nil.
+    static let outputLimit = 64 * 1_024
+
     private let process = Process()
     private let standardOutput = Pipe()
     /// Guards `started`, `exited` and `stopped`, so the kill never races the
@@ -257,6 +301,7 @@ final class ProbeChild: @unchecked Sendable {
     /// Runs every reading step one at a time; it alone touches the fields below.
     private let queue = DispatchQueue(label: "MacPermissions.ProbeChild")
     private var output = Data()
+    private var overflowed = false
     private var source: (any DispatchSourceRead)?
     private var caller: CheckedContinuation<Data?, Never>?
 
@@ -314,8 +359,8 @@ final class ProbeChild: @unchecked Sendable {
         source.resume()
     }
 
-    /// Reads what is there without waiting. Stops reading at end of file or
-    /// on an error.
+    /// Reads what is there without waiting. Stops reading at end of file, on
+    /// an error, or past `outputLimit` (and then kills the child).
     private func readAvailable() {
         guard let source else { return }
         let descriptor = Int32(source.handle)
@@ -326,6 +371,12 @@ final class ProbeChild: @unchecked Sendable {
                 return (count, errno)
             }
             if count > 0 {
+                guard output.count + count <= Self.outputLimit else {
+                    overflowed = true
+                    stopReading()
+                    lock.withLock { killIfRunning() }
+                    return
+                }
                 output.append(contentsOf: buffer[..<count])
             } else if count < 0, error == EINTR {
                 continue
@@ -348,7 +399,7 @@ final class ProbeChild: @unchecked Sendable {
         process.terminationHandler = nil
         readAvailable()
         stopReading()
-        let succeeded = process.terminationReason == .exit && process.terminationStatus == 0
+        let succeeded = !overflowed && process.terminationReason == .exit && process.terminationStatus == 0
         resume(succeeded ? output : nil)
     }
 
@@ -360,8 +411,13 @@ final class ProbeChild: @unchecked Sendable {
     private func stop() {
         lock.withLock {
             stopped = true
-            let pid = process.processIdentifier
-            if started, !exited, pid > 0 { kill(pid, SIGKILL) }
+            killIfRunning()
         }
+    }
+
+    /// Kills the child only while it is known to be running. Call with `lock` held.
+    private func killIfRunning() {
+        let pid = process.processIdentifier
+        if started, !exited, pid > 0 { kill(pid, SIGKILL) }
     }
 }

@@ -411,6 +411,44 @@ final class FreshReadsTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
     }
 
+    // MARK: Output cap
+
+    /// A child that floods its output is killed at the cap, well before the
+    /// time limit, and the read fails.
+    func testAChildThatFloodsItsOutputIsKilledAtTheCap() async throws {
+        let url = try script(#"""
+            echo $$ > "$(dirname "$0")/pid.new" && mv "$(dirname "$0")/pid.new" "$(dirname "$0")/pid"
+            exec yes '{"camera":"granted"}'
+            """#)
+        let reader = ChildProcessReader(executableURL: url, timeLimit: .seconds(5), breaker: ChildReadBreaker())
+
+        let start = ContinuousClock.now
+        let statuses = await reader.read([.camera])
+
+        XCTAssertNil(statuses)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(2), "stopped at the cap, not the time limit")
+        let gone = try await isGone(try pid(in: url, named: "pid"))
+        XCTAssertTrue(gone, "the child was killed")
+    }
+
+    /// Up to the cap is kept whole; one byte more fails, even from a child
+    /// that exits cleanly.
+    func testOutputUpToTheCapIsKeptAndOneByteMoreFails() async throws {
+        let answer = #"{"camera":"granted"}"#
+        let limit = ProbeChild.outputLimit
+        XCTAssertEqual(limit, 65_536)
+        for (padding, expected) in [(limit - answer.utf8.count, true), (limit - answer.utf8.count + 1, false)] {
+            let url = try script(#"""
+                printf '%s' '\#(answer)'
+                head -c \#(padding) /dev/zero | tr '\0' ' '
+                """#)
+            let reader = ChildProcessReader(executableURL: url, breaker: ChildReadBreaker())
+            let statuses = await reader.read([.camera])
+            let wanted: [MacPermission: PermissionStatus]? = expected ? [.camera: .granted] : nil
+            XCTAssertEqual(statuses, wanted, "\(answer.utf8.count + padding) bytes")
+        }
+    }
+
     // MARK: Cancelling the caller
 
     /// The caller giving up kills the child at once, and isn't held against it.
@@ -500,6 +538,15 @@ final class FreshReadsTests: XCTestCase {
 
     private let likelyCause = "PermissionProbe.runIfRequested() isn't called first in main"
 
+    /// One child read on its own, start to end. False if the breaker refused
+    /// to start it.
+    @discardableResult
+    private func separateRead(_ breaker: ChildReadBreaker, _ end: ChildReadBreaker.ReadEnd) -> Bool {
+        guard breaker.readStarted() else { return false }
+        breaker.readEnded(end)
+        return true
+    }
+
     func testTheTimeLimitLeavesRoomForAFirstLaunchAfterAnUpdate() {
         XCTAssertEqual(ChildProcessReader.defaultTimeLimit, .seconds(5))
         XCTAssertEqual(ChildReadBreaker.failuresToTrip, 2)
@@ -508,7 +555,7 @@ final class FreshReadsTests: XCTestCase {
     func testOneFailureDoesNotTurnChildReadsOff() {
         let messages = StringLog()
         let breaker = ChildReadBreaker(log: { messages.append($0) })
-        breaker.recordFailure("slow")
+        separateRead(breaker, .failed("slow"))
         XCTAssertFalse(breaker.isTripped)
         XCTAssertEqual(messages.all, [])
     }
@@ -516,11 +563,10 @@ final class FreshReadsTests: XCTestCase {
     func testTwoFailuresInARowTurnChildReadsOffAndLogOnce() {
         let messages = StringLog()
         let breaker = ChildReadBreaker(log: { messages.append($0) })
-        breaker.recordFailure("slow")
-        breaker.recordFailure("garbage")
-        breaker.recordFailure("again")
-        breaker.recordSuccess()
-        XCTAssertTrue(breaker.isTripped, "off for good, even after a later good read")
+        separateRead(breaker, .failed("slow"))
+        separateRead(breaker, .failed("garbage"))
+        XCTAssertTrue(breaker.isTripped)
+        XCTAssertFalse(breaker.readStarted(), "off for good: no read starts")
         XCTAssertEqual(messages.all.count, 1)
         XCTAssertTrue(messages.all.first?.contains("(the last: garbage)") == true, "\(messages.all)")
         XCTAssertTrue(messages.all.first?.contains(likelyCause) == true, "\(messages.all)")
@@ -528,12 +574,73 @@ final class FreshReadsTests: XCTestCase {
 
     func testAGoodReadBetweenFailuresStartsTheCountAgain() {
         let breaker = ChildReadBreaker(log: { _ in })
-        breaker.recordFailure("slow")
-        breaker.recordSuccess()
-        breaker.recordFailure("slow")
+        separateRead(breaker, .failed("slow"))
+        separateRead(breaker, .answered)
+        separateRead(breaker, .failed("slow"))
         XCTAssertFalse(breaker.isTripped, "failure, success, failure")
-        breaker.recordFailure("slow")
+        separateRead(breaker, .failed("slow"))
         XCTAssertTrue(breaker.isTripped, "the second in a row")
+    }
+
+    func testACancelledReadCountsNeitherWay() {
+        let breaker = ChildReadBreaker(log: { _ in })
+        separateRead(breaker, .failed("slow"))
+        separateRead(breaker, .cancelled)
+        XCTAssertFalse(breaker.isTripped)
+        separateRead(breaker, .failed("slow"))
+        XCTAssertTrue(breaker.isTripped, "the cancel didn't reset the count")
+    }
+
+    /// An Allow click re-reads its row while a refresh's read is still
+    /// running: both children slowed by one first launch are one failure.
+    func testFailuresOfOverlappingReadsCountOnce() {
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+
+        XCTAssertTrue(breaker.readStarted())
+        XCTAssertTrue(breaker.readStarted())
+        breaker.readEnded(.failed("slow"))
+        breaker.readEnded(.failed("slow"))
+        XCTAssertFalse(breaker.isTripped, "two overlapping failures count once")
+        XCTAssertEqual(messages.all, [])
+
+        separateRead(breaker, .failed("slow again"))
+        XCTAssertTrue(breaker.isTripped, "a later, separate failure is the second")
+        XCTAssertEqual(messages.all.count, 1)
+    }
+
+    /// Reads that only chain through a third one share its stretch too.
+    func testAReadStartedAfterAnOverlappingOneEndedStillSharesTheStretch() {
+        let breaker = ChildReadBreaker(log: { _ in })
+        XCTAssertTrue(breaker.readStarted())  // A
+        XCTAssertTrue(breaker.readStarted())  // B, overlaps A
+        breaker.readEnded(.failed("A"))
+        XCTAssertTrue(breaker.readStarted())  // C, overlaps B only
+        breaker.readEnded(.failed("B"))
+        breaker.readEnded(.failed("C"))
+        XCTAssertFalse(breaker.isTripped)
+    }
+
+    /// The same through the reader: two children that time out together
+    /// don't turn child reads off; the next, separate timeout does.
+    func testTwoOverlappingTimedOutReadsCountOnce() async {
+        let stuck = StuckLaunch()
+        defer { stuck.releaseAll() }
+        let breaker = ChildReadBreaker(log: { _ in })
+        let reader = ChildProcessReader(
+            timeLimit: .milliseconds(200), breaker: breaker, launch: { await stuck.launch($0) })
+
+        async let refresh = reader.read([.camera, .microphone])
+        async let afterAllow = reader.read([.camera])
+        let (first, second) = await (refresh, afterAllow)
+
+        XCTAssertNil(first)
+        XCTAssertNil(second)
+        XCTAssertEqual(stuck.cancelled, 2, "both children were stopped")
+        XCTAssertFalse(breaker.isTripped, "one slow start, not two")
+
+        _ = await reader.read([.camera])
+        XCTAssertTrue(breaker.isTripped)
     }
 
     /// Through the reader: each kind of failed read counts, and the second in
