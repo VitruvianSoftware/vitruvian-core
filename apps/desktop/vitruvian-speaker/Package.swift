@@ -37,18 +37,23 @@ let package = Package(
         // (`atrium-extension/src/version_test.rs` holds this line to all three).
         .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),
         .package(path: "../../../packages/colab-gpu"),
+        .package(path: "../../../packages/macos-permissions/swift"),
     ],
     targets: [
         .target(
             name: "VitruvianSpeakerCore",
             dependencies: [
                 .product(name: "ColabGPU", package: "colab-gpu"),
+                .product(name: "MacPermissions", package: "swift"),
             ],
             path: "Sources/VitruvianSpeakerCore"
         ),
         .executableTarget(
             name: "VitruvianSpeaker",
-            dependencies: ["VitruvianSpeakerCore"],
+            dependencies: [
+                "VitruvianSpeakerCore",
+                .product(name: "MacPermissions", package: "swift"),
+            ],
             path: "Sources/VitruvianSpeaker"
         ),
         // The Speaker tool for the Vitruvian app: its core, its
@@ -83,6 +88,7 @@ let package = Package(
                 "VitruvianSpeakerCore",
                 "VitruvianSpeakerTestSupport",
                 .product(name: "ColabGPU", package: "colab-gpu"),
+                .product(name: "MacPermissions", package: "swift"),
             ],
             path: "Tests/VitruvianSpeakerTests"
         ),

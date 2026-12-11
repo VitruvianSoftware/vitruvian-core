@@ -850,11 +850,26 @@ COMPONENTS = [
             "apps/desktop/vitruvian-speaker/.release-please-manifest.json",
             "apps/desktop/vitruvian-speaker/scripts/src/sync_secrets/**",
         ],
-        "extra_exports": {"packages/colab-gpu": "colab-gpu"},
+        "extra_exports": {
+            "packages/colab-gpu": "colab-gpu",
+            "packages/macos-permissions/swift": "macos-permissions",
+        },
         "export_transformations": [
             core.replace(
                 before = 'path: "../../../packages/colab-gpu"',
                 after = 'path: "colab-gpu"',
+                paths = glob(["Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../packages/macos-permissions/swift"',
+                after = 'path: "macos-permissions"',
+                paths = glob(["Package.swift"]),
+            ),
+            # SwiftPM names a path package by its folder: `swift` here, and
+            # `macos-permissions` once Copybara has copied it beside the app.
+            core.replace(
+                before = 'package: "swift")',
+                after = 'package: "macos-permissions")',
                 paths = glob(["Package.swift"]),
             ),
         ],

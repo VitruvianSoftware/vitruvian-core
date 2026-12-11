@@ -1,0 +1,43 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import MacPermissions
+import Testing
+@testable import VitruvianSpeakerCore
+
+@Suite struct SpeakerPermissionsTests {
+    @Test func testRequirements() throws {
+        let all = SpeakerPermissions.requirements()
+        #expect(all.count == 2)
+
+        let automation = try #require(all.first { $0.permission == .automation })
+        #expect(automation.isOptional)
+        #expect(automation.automationTargets.map(\.bundleID) == MediaPlayer.allCases.map(\.bundleID))
+        #expect(automation.automationTargets.map(\.name) == MediaPlayer.allCases.map(\.rawValue))
+        #expect(automation.reason.contains("Pause media while announcing"))
+
+        let network = try #require(all.first { $0.permission == .localNetwork })
+        #expect(network.isOptional)
+        #expect(network.bonjourServiceType == "_googlecast._tcp")
+        #expect(network.bonjourServiceType == BonjourCastDiscovery.serviceType)
+        #expect(network.reason.contains("Use selected voice on Home speakers"))
+    }
+}

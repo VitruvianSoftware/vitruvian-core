@@ -195,6 +195,20 @@ and audio endpoint for Vitruvian Speaker through the paired Mac agent
 
 ---
 
+## Permissions
+
+The first time the app runs, a short step lists the macOS permissions Speaker
+can use. Both are optional, and nothing is asked until you click a row.
+
+| Permission | Why | Needed? |
+| --- | --- | --- |
+| Automation | Pauses what is playing while your speaker talks, then resumes it. Only used when "Pause media while announcing" is on. | Optional |
+| Local Network | Finds your Google Home and Nest speakers on this network. Only used when "Use selected voice on Home speakers" is on. | Optional |
+
+To look at them again, or to turn one on later, open Settings > Permissions.
+The step only appears when the app is the side in use; if you chose the Atrium
+extension instead, the app stays quiet.
+
 ## Speaker volume
 
 The menu bar shows the selected speaker's volume, with a slider and a mute

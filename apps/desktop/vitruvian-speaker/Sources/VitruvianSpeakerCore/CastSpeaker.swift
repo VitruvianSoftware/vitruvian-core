@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import MacPermissions
 import Network
 import os
 
@@ -330,6 +331,10 @@ public struct BonjourCastDiscovery: CastDiscovering {
     public init() {}
 
     public func find(_ target: SpeakerDevice, timeout: Double) async throws -> CastDevice {
+        // Browsing is what asks macOS for Local Network access, so from here on
+        // the permissions step reads it live, not "Not asked yet" (an existing
+        // Cast user upgrading has browsed before).
+        LocalStatusSource.markLocalNetworkAsked(in: .standard)
         let browser = NWBrowser(for: .bonjourWithTXTRecord(type: Self.serviceType, domain: "local."), using: .tcp)
         defer { browser.cancel() }
         let queue = DispatchQueue(label: "com.vitruviansoftware.speaker.cast-browse")
