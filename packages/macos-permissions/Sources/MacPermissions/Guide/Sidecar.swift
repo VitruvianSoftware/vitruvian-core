@@ -36,14 +36,25 @@ enum DockMove: Sendable, Equatable {
     case dockIn
     /// Keeping up with a window that moved: 0.25 s, ease out.
     case follow
+    /// Going back to where it was before the first dock: 0.35 s, ease in and out.
+    case home
     /// No animation: while the mouse button is down, and when coming back from hidden.
     case jump
 
     var duration: TimeInterval {
         switch self {
-        case .dockIn: 0.35
+        case .dockIn, .home: 0.35
         case .follow: 0.25
         case .jump: 0
+        }
+    }
+
+    /// The animation's curve.
+    var timing: CAMediaTimingFunctionName {
+        switch self {
+        case .dockIn, .home: .easeInEaseOut
+        case .follow: .easeOut
+        case .jump: .linear
         }
     }
 }
@@ -51,7 +62,7 @@ enum DockMove: Sendable, Equatable {
 /// What the sidecar asks of the panel.
 enum SidecarAction: Sendable, Equatable {
     case move(CGRect, DockMove)
-    /// Take it off screen (System Settings is covered, or gone).
+    /// Take it off screen while other apps' windows cover System Settings.
     case hide
     /// Put it back on screen without taking focus.
     case show
@@ -89,9 +100,16 @@ struct SettleDetector: Sendable, Equatable {
 /// Join, follow, hide and leave, as a pure state machine: each poll goes in
 /// with the window list, the screens, the panel's frame and the time, and the
 /// moves come out. No AppKit, no timers, so all of it is tested with fakes.
+///
+/// The panel never ends up invisible: when System Settings closes, or a
+/// re-join gives up, it goes back home (where it was before its first dock)
+/// and stays on screen. While System Settings is minimised or on another
+/// Space, the panel waits at home and docks again when it comes back.
 struct SidecarEngine: Sendable {
     /// How often to poll while following.
     static let followInterval: TimeInterval = 1.0 / 30
+    /// How often to look for System Settings coming back while it is off screen.
+    static let parkedInterval: TimeInterval = 0.1
     /// After each of our own moves, how long the panel's frame isn't taken as
     /// the person's doing (our animations are still running).
     static let grace: TimeInterval = 2
@@ -100,7 +118,9 @@ struct SidecarEngine: Sendable {
 
     /// One poll's view of the world.
     struct Inputs: Sendable {
-        /// On-screen windows, front to back, Quartz coordinates.
+        /// Windows front to back, Quartz coordinates. The on-screen ones, plus
+        /// System Settings' off-screen ones (minimised, on another Space) when
+        /// its main window isn't on screen.
         var windows: [WindowInfo]
         var settingsPIDs: Set<pid_t>
         /// This app's process, whose windows never count as covering System Settings.
@@ -117,6 +137,8 @@ struct SidecarEngine: Sendable {
         case idle
         case joining(SidecarTarget, SettleDetector)
         case following(SidecarTarget, windowNumber: Int)
+        /// System Settings is open but off screen; the panel waits at home.
+        case parked
     }
 
     /// The Open panel's window layer.
@@ -129,7 +151,10 @@ struct SidecarEngine: Sendable {
     private(set) var isHiddenByCover = false
     /// The target's frame in Cocoa coordinates, while following.
     private(set) var targetFrame: CGRect?
-    /// The last frame we gave the panel, and when.
+    /// The panel's frame before its first dock, where it goes back to.
+    private(set) var home: CGRect?
+    /// The last frame we gave the panel, and when. Nil skips the check for
+    /// the person moving the panel, and makes the next poll place it again.
     private var placed: (frame: CGRect, at: TimeInterval)?
     private var preferRight = true
 
@@ -138,12 +163,12 @@ struct SidecarEngine: Sendable {
         self.openPanelSupported = openPanelSupported
     }
 
-    /// Joining or following.
+    /// Joining, following, or waiting for System Settings to come back on screen.
     var isEngaged: Bool { phase != .idle }
 
     var target: SidecarTarget? {
         switch phase {
-        case .idle: nil
+        case .idle, .parked: nil
         case .joining(let target, _), .following(let target, _): target
         }
     }
@@ -154,11 +179,12 @@ struct SidecarEngine: Sendable {
         case .idle: nil
         case .joining: SettleDetector.pollInterval
         case .following: Self.followInterval
+        case .parked: Self.parkedInterval
         }
     }
 
     /// Starts (or restarts) waiting for `target` to settle. The panel stays
-    /// where it is until it does.
+    /// where it is until it does. Home is kept across re-joins.
     mutating func join(_ target: SidecarTarget, now: TimeInterval) {
         phase = .joining(target, SettleDetector(startedAt: now))
         targetFrame = nil
@@ -169,6 +195,13 @@ struct SidecarEngine: Sendable {
         phase = .idle
         isHiddenByCover = false
         targetFrame = nil
+        placed = nil
+        home = nil
+    }
+
+    /// The screens changed: macOS may have moved the panel itself. That isn't
+    /// the person moving it, so skip that check and place it again next poll.
+    mutating func screensChanged() {
         placed = nil
     }
 
@@ -184,35 +217,48 @@ struct SidecarEngine: Sendable {
                 phase = .joining(target, detector)
                 return []
             case .gaveUp:
-                // Quietly: the panel stays where it is.
-                stop()
-                return []
+                // Quietly. After an earlier dock the panel goes back home;
+                // before one it never moved.
+                return goHome(inputs, thenPark: false)
             case .settled(let window):
-                let frame = cocoa(window.bounds, inputs)
-                // The first dock is on the right; docking to the Open panel
-                // keeps the side the panel is already on.
-                preferRight = target == .settings ? true : DockGeometry.isRight(panel: inputs.panelFrame, of: frame)
-                guard let docked = place(inputs.panelFrame.size, beside: frame, inputs) else {
-                    stop()
-                    return []
-                }
-                phase = .following(target, windowNumber: window.number)
-                isHiddenByCover = false
-                targetFrame = frame
-                placed = (docked, inputs.now)
-                return [.move(docked, .dockIn), .show]
+                return dock(target, beside: window, inputs)
             }
         case .following(let target, let number):
+            if movedByPerson(inputs) { return leave() }
             return follow(target, number: number, inputs)
-        }
-    }
-
-    private mutating func follow(_ target: SidecarTarget, number: Int, _ inputs: Inputs) -> [SidecarAction] {
-        if movedByPerson(inputs) {
-            // Leave it where they put it.
+        case .parked:
+            if movedByPerson(inputs) { return leave() }
+            if find(.settings, in: inputs, knownNumber: nil) != nil {
+                join(.settings, now: inputs.now)
+                return []
+            }
+            if settingsIsOffScreen(inputs) { return [] }
+            // Its process ended or the window closed: the panel is home already.
             stop()
             return []
         }
+    }
+
+    private mutating func dock(
+        _ target: SidecarTarget, beside window: WindowInfo, _ inputs: Inputs
+    ) -> [SidecarAction] {
+        let frame = cocoa(window.bounds, inputs)
+        // The first dock is on the right; docking to the Open panel keeps the
+        // side the panel is already on.
+        preferRight = target == .settings ? true : DockGeometry.isRight(panel: inputs.panelFrame, of: frame)
+        guard let docked = place(inputs.panelFrame.size, beside: frame, inputs) else {
+            stop()
+            return []
+        }
+        if home == nil { home = inputs.panelFrame }
+        phase = .following(target, windowNumber: window.number)
+        isHiddenByCover = false
+        targetFrame = frame
+        placed = (docked, inputs.now)
+        return [.move(docked, .dockIn), .show]
+    }
+
+    private mutating func follow(_ target: SidecarTarget, number: Int, _ inputs: Inputs) -> [SidecarAction] {
         if target == .settings, openPanelSupported, find(.openPanel, in: inputs, knownNumber: nil) != nil {
             join(.openPanel, now: inputs.now)
             return []
@@ -222,14 +268,15 @@ struct SidecarEngine: Sendable {
                 join(.settings, now: inputs.now)
                 return []
             }
-            stop()
-            return [.hide]
+            // Minimised or on another Space: wait at home. Closed: go home and stop.
+            return goHome(inputs, thenPark: settingsIsOffScreen(inputs))
         }
         let frame = cocoa(window.bounds, inputs)
         targetFrame = frame
         if target == .settings {
+            let onScreen = inputs.windows.filter(\.isOnScreen)
             let above = Coverage.windowsAbove(
-                window, in: inputs.windows, ignoring: inputs.settingsPIDs.union([inputs.ownPID]))
+                window, in: onScreen, ignoring: inputs.settingsPIDs.union([inputs.ownPID]))
             if Coverage.isHidden(Coverage.fraction(target: window.bounds, above: above)) {
                 guard !isHiddenByCover else { return [] }
                 isHiddenByCover = true
@@ -245,6 +292,39 @@ struct SidecarEngine: Sendable {
         if let placed, Self.same(placed.frame, docked) { return [] }
         placed = (docked, inputs.now)
         return [.move(docked, inputs.mouseDown ? .jump : .follow)]
+    }
+
+    /// The panel back where it was before its first dock, clamped onto a
+    /// screen, and on screen. Then either waits there (`thenPark`) or stops.
+    /// With no earlier dock there is nowhere to go back to: it just stops.
+    private mutating func goHome(_ inputs: Inputs, thenPark: Bool) -> [SidecarAction] {
+        guard let home else {
+            stop()
+            return []
+        }
+        var actions: [SidecarAction] = []
+        if let screen = DockGeometry.screen(for: home, in: inputs.screens) {
+            let frame = DockGeometry.clamp(
+                CGRect(origin: home.origin, size: inputs.panelFrame.size), into: screen.visibleFrame)
+            actions = isHiddenByCover ? [.move(frame, .jump), .show] : [.move(frame, .home)]
+            placed = (frame, inputs.now)
+        } else if isHiddenByCover {
+            actions = [.show]
+        }
+        if thenPark {
+            phase = .parked
+            isHiddenByCover = false
+            targetFrame = nil
+        } else {
+            stop()
+        }
+        return actions
+    }
+
+    /// The person moved the panel: leave it where they put it.
+    private mutating func leave() -> [SidecarAction] {
+        stop()
+        return []
     }
 
     /// The person dragged the panel: past the grace after our last move, its
@@ -264,10 +344,19 @@ struct SidecarEngine: Sendable {
         return sameSize && moved
     }
 
+    /// The target on screen now.
     private func find(_ target: SidecarTarget, in inputs: Inputs, knownNumber: Int?) -> WindowInfo? {
         let layer = target == .settings ? SettingsWindowLocator.mainLayer : openPanelLayer
         return SettingsWindowLocator.find(
-            in: inputs.windows, pids: inputs.settingsPIDs, layer: layer, knownNumber: knownNumber)
+            in: inputs.windows.filter(\.isOnScreen), pids: inputs.settingsPIDs, layer: layer,
+            knownNumber: knownNumber)
+    }
+
+    /// System Settings has a main window, but not on screen: minimised, or on another Space.
+    private func settingsIsOffScreen(_ inputs: Inputs) -> Bool {
+        SettingsWindowLocator.find(
+            in: inputs.windows.filter { !$0.isOnScreen }, pids: inputs.settingsPIDs,
+            layer: SettingsWindowLocator.mainLayer) != nil
     }
 
     private func cocoa(_ quartz: CGRect, _ inputs: Inputs) -> CGRect {
@@ -323,14 +412,30 @@ struct SidecarEnvironment {
     static var live: SidecarEnvironment { SidecarEnvironment() }
 }
 
+/// The display link's target. It holds the sidecar weakly: a display link
+/// keeps its target alive, and the sidecar must be free to go away.
+@MainActor
+private final class DisplayLinkTarget: NSObject {
+    weak var sidecar: Sidecar?
+
+    init(_ sidecar: Sidecar) {
+        self.sidecar = sidecar
+    }
+
+    @objc func fired(_ link: CADisplayLink) {
+        sidecar?.displayLinkFired()
+    }
+}
+
 /// Docks the permissions panel beside System Settings and keeps it there, so
 /// a person can drag the app's icon into System Settings with the panel in
 /// view. The decisions are `SidecarEngine`'s; this runs the timers, reads the
 /// window list off the main thread and moves the panel.
 @MainActor
 final class Sidecar: NSObject, ObservableObject {
-    /// True from `join` until the sidecar stops: it gave up, the person moved
-    /// the panel, the target went away, or `stop`.
+    /// True from `join` until the sidecar stops: the person moved the panel,
+    /// System Settings closed, a join gave up, or `stop`. Stays true while
+    /// System Settings is minimised or on another Space.
     @Published private(set) var isFollowing = false
     /// What it is joining or following.
     @Published private(set) var target: SidecarTarget?
@@ -340,15 +445,20 @@ final class Sidecar: NSObject, ObservableObject {
     private weak var panel: (any DockablePanel)?
     private let environment: SidecarEnvironment
     private var engine: SidecarEngine
-    private var timer: Timer?
     private var timerInterval: TimeInterval?
-    private var displayLink: CADisplayLink?
     /// A window-list read is running on `lookups`; ticks meanwhile are skipped
     /// so reads never queue up.
     private var lookupInFlight = false
     private let lookups = DispatchQueue(label: "MacPermissions.Sidecar", qos: .userInteractive)
-    // Only read in deinit, to remove the observer.
-    nonisolated(unsafe) private var screenObserver: (any NSObjectProtocol)?
+    /// System Settings' process ids, read once per join rather than every
+    /// poll. Read again while empty (System Settings still launching) and
+    /// after any app launches or quits.
+    private var cachedPIDs: Set<pid_t> = []
+    private var pidsStale = true
+    // Read in deinit to tear down; otherwise only on the main actor.
+    nonisolated(unsafe) private var timer: Timer?
+    nonisolated(unsafe) private var displayLink: CADisplayLink?
+    nonisolated(unsafe) private var observers: [(NotificationCenter, any NSObjectProtocol)] = []
 
     init(panel: any DockablePanel, environment: SidecarEnvironment = .live) {
         self.panel = panel
@@ -359,11 +469,14 @@ final class Sidecar: NSObject, ObservableObject {
     }
 
     deinit {
-        if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
+        timer?.invalidate()
+        displayLink?.invalidate()
+        for (center, observer) in observers { center.removeObserver(observer) }
     }
 
     /// Waits for `target` to finish opening, then docks beside it and follows it.
     func join(target: SidecarTarget) {
+        pidsStale = true
         engine.join(target, now: environment.now())
         synchronize()
         tick()
@@ -384,7 +497,7 @@ final class Sidecar: NSObject, ObservableObject {
         }
         let mouseDown = environment.isMouseDown()
         let inputs = SidecarEngine.Inputs(
-            windows: snapshot, settingsPIDs: environment.settingsPIDs(), ownPID: environment.ownPID,
+            windows: snapshot, settingsPIDs: settingsPIDs(), ownPID: environment.ownPID,
             screens: environment.screens(), panelFrame: panel.frame, panelVisible: panel.isVisible,
             mouseDown: mouseDown, now: environment.now())
         for action in engine.update(inputs) {
@@ -397,33 +510,70 @@ final class Sidecar: NSObject, ObservableObject {
         synchronize(mouseDown: mouseDown)
     }
 
-    /// Reads the window list off the main thread, then applies it here.
+    /// The screens were added, removed or rearranged: place the panel again,
+    /// without taking a move macOS made for the person's.
+    func screensChanged() {
+        engine.screensChanged()
+        tick()
+    }
+
+    /// An app launched or quit: read System Settings' process ids again.
+    func processesChanged() {
+        pidsStale = true
+    }
+
+    private func receive(_ snapshot: [WindowInfo]) {
+        lookupInFlight = false
+        apply(snapshot: snapshot)
+    }
+
+    fileprivate func displayLinkFired() {
+        tick()
+    }
+
+    private func settingsPIDs() -> Set<pid_t> {
+        if pidsStale || cachedPIDs.isEmpty {
+            cachedPIDs = environment.settingsPIDs()
+            pidsStale = false
+        }
+        return cachedPIDs
+    }
+
+    /// Reads the window list off the main thread, then applies it here. When
+    /// System Settings' main window isn't on screen, its off-screen windows
+    /// are read too, to tell minimised or on another Space from closed.
     private func tick() {
         guard environment.schedulesPolls, engine.isEngaged, !lookupInFlight else { return }
         lookupInFlight = true
         let source = environment.windows
+        let pids = settingsPIDs()
         lookups.async { [weak self] in
-            let snapshot = source.snapshot()
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                lookupInFlight = false
-                apply(snapshot: snapshot)
+            var snapshot = source.snapshot()
+            if !pids.isEmpty,
+                SettingsWindowLocator.find(in: snapshot, pids: pids, layer: SettingsWindowLocator.mainLayer) == nil
+            {
+                snapshot += source.offScreenWindows(of: pids)
             }
+            let window = snapshot
+            Task { @MainActor in self?.receive(window) }
         }
     }
 
-    /// Publishes the engine's state and sets the timers to match it.
+    /// Publishes the engine's state and sets the timers and observers to match it.
     private func synchronize(mouseDown: Bool = false) {
         if isFollowing != engine.isEngaged { isFollowing = engine.isEngaged }
         if target != engine.target { target = engine.target }
         if targetFrame != engine.targetFrame { targetFrame = engine.targetFrame }
+        observe(engine.isEngaged)
         guard environment.schedulesPolls else { return }
         schedule(every: engine.pollInterval)
         // While the button is down the person may be dragging System
         // Settings: follow on every screen refresh too, not just 30 times a second.
-        let wantsDisplayLink = mouseDown && engine.phase != .idle && engine.pollInterval == SidecarEngine.followInterval
-        if wantsDisplayLink, displayLink == nil, let link = panel?.sidecarDisplayLink(
-            target: self, selector: #selector(displayLinkFired(_:)))
+        let following = if case .following = engine.phase { true } else { false }
+        let wantsDisplayLink = mouseDown && following
+        if wantsDisplayLink, displayLink == nil,
+            let link = panel?.sidecarDisplayLink(
+                target: DisplayLinkTarget(self), selector: #selector(DisplayLinkTarget.fired(_:)))
         {
             link.add(to: .main, forMode: .common)
             displayLink = link
@@ -431,7 +581,6 @@ final class Sidecar: NSObject, ObservableObject {
             link.invalidate()
             displayLink = nil
         }
-        observeScreens(engine.isEngaged)
     }
 
     private func schedule(every interval: TimeInterval?) {
@@ -447,21 +596,33 @@ final class Sidecar: NSObject, ObservableObject {
         self.timer = timer
     }
 
-    /// Screens added, removed or rearranged: place the panel again now.
-    private func observeScreens(_ on: Bool) {
-        if on, screenObserver == nil {
-            screenObserver = NotificationCenter.default.addObserver(
-                forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.tick() }
+    /// Screen changes, and apps launching or quitting, while engaged.
+    private func observe(_ on: Bool) {
+        if on, observers.isEmpty {
+            let app = NotificationCenter.default
+            let workspace = NSWorkspace.shared.notificationCenter
+            observers = [
+                (
+                    app,
+                    app.addObserver(
+                        forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+                    ) { [weak self] _ in
+                        Task { @MainActor [weak self] in self?.screensChanged() }
+                    }
+                ),
+            ]
+            let launchedOrQuit = [
+                NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+            ]
+            for name in launchedOrQuit {
+                let observer = workspace.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.processesChanged() }
+                }
+                observers.append((workspace, observer))
             }
-        } else if !on, let observer = screenObserver {
-            NotificationCenter.default.removeObserver(observer)
-            screenObserver = nil
+        } else if !on, !observers.isEmpty {
+            for (center, observer) in observers { center.removeObserver(observer) }
+            observers = []
         }
-    }
-
-    @objc private func displayLinkFired(_ link: CADisplayLink) {
-        tick()
     }
 }

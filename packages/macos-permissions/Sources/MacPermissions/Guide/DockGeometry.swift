@@ -50,10 +50,16 @@ enum DockGeometry {
         }
         let x = right ? target.maxX + gap : target.minX - gap - panel.width
         let y = target.maxY - panel.height
-        return CGRect(
-            x: max(visible.minX, min(x, visible.maxX - panel.width)),
-            y: min(visible.maxY - panel.height, max(y, visible.minY)),
-            width: panel.width, height: panel.height)
+        return clamp(CGRect(x: x, y: y, width: panel.width, height: panel.height), into: visible)
+    }
+
+    /// `frame` moved (not resized) to lie inside `visible`. A frame wider or
+    /// taller than `visible` keeps its left and top edges in.
+    static func clamp(_ frame: CGRect, into visible: CGRect) -> CGRect {
+        CGRect(
+            x: max(visible.minX, min(frame.minX, visible.maxX - frame.width)),
+            y: min(visible.maxY - frame.height, max(frame.minY, visible.minY)),
+            width: frame.width, height: frame.height)
     }
 
     /// The screen that overlaps `target` most. The first screen (the primary

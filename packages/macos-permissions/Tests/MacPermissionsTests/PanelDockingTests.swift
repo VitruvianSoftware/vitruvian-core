@@ -161,4 +161,14 @@ final class PanelDockingTests: XCTestCase {
         XCTAssertEqual(opened.permissions, [.screenRecording])
         XCTAssertEqual(PermissionCenter.askEndsInSettings, [.accessibility, .screenRecording, .fullDiskAccess])
     }
+
+    /// Of every permission's ask, exactly the three that open a pane say so.
+    func testOnlyAsksThatOpenAPaneSayAPaneOpened() async {
+        let rows = MacPermission.allCases.map { PermissionRequirement($0, reason: "r") }
+        let center = center(rows, asker: FakeAsker())
+        let opened = record(center)
+        for row in rows { await center.request(row.id) }
+        XCTAssertEqual(Set(opened.permissions), [.accessibility, .screenRecording, .fullDiskAccess])
+        XCTAssertEqual(opened.permissions.count, 3, "once each")
+    }
 }

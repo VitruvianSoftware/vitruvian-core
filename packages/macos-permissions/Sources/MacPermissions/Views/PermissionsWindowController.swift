@@ -179,7 +179,7 @@ extension PermissionsPanel: DockablePanel {
         }
         NSAnimationContext.runAnimationGroup { context in
             context.duration = move.duration
-            context.timingFunction = CAMediaTimingFunction(name: move == .dockIn ? .easeInEaseOut : .easeOut)
+            context.timingFunction = CAMediaTimingFunction(name: move.timing)
             animator().setFrame(frame, display: true)
         }
     }

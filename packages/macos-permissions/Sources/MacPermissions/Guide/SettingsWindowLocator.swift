@@ -62,16 +62,34 @@ struct WindowInfo: Sendable, Equatable {
 protocol WindowListSource: Sendable {
     /// The windows on screen now, front to back.
     func snapshot() -> [WindowInfo]
+    /// `pids`' windows that aren't on screen: minimised, or on another Space.
+    /// Read only when System Settings' main window isn't on screen, since the
+    /// full list is much longer.
+    func offScreenWindows(of pids: Set<pid_t>) -> [WindowInfo]
 }
 
-/// The window server's list: on-screen windows only, no desktop elements.
-/// Needs no permission: it reads only `WindowInfo`'s fields.
+extension WindowListSource {
+    func offScreenWindows(of pids: Set<pid_t>) -> [WindowInfo] { [] }
+}
+
+/// The window server's list, with no desktop elements. Needs no permission:
+/// it reads only `WindowInfo`'s fields.
 struct LiveWindowListSource: WindowListSource {
     func snapshot() -> [WindowInfo] {
-        guard
-            let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-                as? [[String: Any]]
-        else { return [] }
+        // Every window in this list is on screen, whether or not its entry says so.
+        Self.list([.optionOnScreenOnly, .excludeDesktopElements]).map {
+            var window = $0
+            window.isOnScreen = true
+            return window
+        }
+    }
+
+    func offScreenWindows(of pids: Set<pid_t>) -> [WindowInfo] {
+        Self.list([.optionAll, .excludeDesktopElements]).filter { pids.contains($0.pid) && !$0.isOnScreen }
+    }
+
+    private static func list(_ options: CGWindowListOption) -> [WindowInfo] {
+        guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return [] }
         return list.compactMap(WindowInfo.init(entry:))
     }
 }

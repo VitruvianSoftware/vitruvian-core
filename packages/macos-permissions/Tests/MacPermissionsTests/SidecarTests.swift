@@ -51,11 +51,18 @@ final class SidecarTests: XCTestCase {
 
     private func inputs(
         _ windows: [WindowInfo], panel: CGRect? = nil, visible: Bool = true, mouseDown: Bool = false,
-        at now: TimeInterval
+        pids: Set<pid_t>? = nil, screens: [ScreenGeometry]? = nil, at now: TimeInterval
     ) -> SidecarEngine.Inputs {
         SidecarEngine.Inputs(
-            windows: windows, settingsPIDs: [settingsPID], ownPID: ownPID, screens: screens,
+            windows: windows, settingsPIDs: pids ?? [settingsPID], ownPID: ownPID, screens: screens ?? self.screens,
             panelFrame: panel ?? start, panelVisible: visible, mouseDown: mouseDown, now: now)
+    }
+
+    /// System Settings' main window, minimised or on another Space.
+    private func offScreen(_ window: WindowInfo) -> WindowInfo {
+        var window = window
+        window.isOnScreen = false
+        return window
     }
 
     /// An engine following System Settings, docked at `docked` at time 0.1.
@@ -120,8 +127,49 @@ final class SidecarTests: XCTestCase {
         XCTAssertEqual(
             engine.update(inputs([settings(x: 500)], panel: moved, mouseDown: true, at: 0.6)),
             [.move(docked.offsetBy(dx: 200, dy: 0), .jump)])
+    }
+
+    func testMoveDurationsAndCurves() {
         XCTAssertEqual(DockMove.dockIn.duration, 0.35)
+        XCTAssertEqual(DockMove.dockIn.timing, .easeInEaseOut)
         XCTAssertEqual(DockMove.follow.duration, 0.25)
+        XCTAssertEqual(DockMove.follow.timing, .easeOut)
+        XCTAssertEqual(DockMove.home.duration, 0.35)
+        XCTAssertEqual(DockMove.home.timing, .easeInEaseOut)
+        XCTAssertEqual(DockMove.jump.duration, 0)
+    }
+
+    /// A secondary screen above the primary, and one beside it reaching
+    /// higher: Quartz y is negative there, and the flip must use the primary
+    /// screen's height, not the window's own screen.
+    func testDocksOnSecondaryScreensAboveAndBesideThePrimary() {
+        let primary = screens[0]
+        let above = ScreenGeometry(
+            frame: CGRect(x: 0, y: 1080, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 0, y: 1080, width: 1440, height: 875))
+        let beside = ScreenGeometry(
+            frame: CGRect(x: 1920, y: 300, width: 1440, height: 900),
+            visibleFrame: CGRect(x: 1920, y: 300, width: 1440, height: 875))
+        let layout = [primary, above, beside]
+
+        // Cocoa (100, 1200, 700 × 600) on the screen above: Quartz y = 1080 − 1800 = −720.
+        let up = WindowInfo(number: 7, pid: settingsPID, bounds: CGRect(x: 100, y: -720, width: 700, height: 600))
+        var engine = engine()
+        engine.join(.settings, now: 0)
+        _ = engine.update(inputs([up], screens: layout, at: 0))
+        XCTAssertEqual(
+            engine.update(inputs([up], screens: layout, at: 0.1)),
+            [.move(CGRect(x: 816, y: 1400, width: 500, height: 400), .dockIn), .show])
+        XCTAssertEqual(engine.targetFrame, CGRect(x: 100, y: 1200, width: 700, height: 600))
+
+        // Cocoa (2000, 500, 700 × 600) on the screen beside: Quartz y = 1080 − 1100 = −20.
+        let side = WindowInfo(number: 8, pid: settingsPID, bounds: CGRect(x: 2000, y: -20, width: 700, height: 600))
+        var other = self.engine()
+        other.join(.settings, now: 0)
+        _ = other.update(inputs([side], screens: layout, at: 0))
+        XCTAssertEqual(
+            other.update(inputs([side], screens: layout, at: 0.1)),
+            [.move(CGRect(x: 2716, y: 700, width: 500, height: 400), .dockIn), .show])
     }
 
     // MARK: Leaving
@@ -135,6 +183,45 @@ final class SidecarTests: XCTestCase {
         XCTAssertTrue(engine.isEngaged, "1.9 s after our move is still within the grace")
         XCTAssertEqual(engine.update(inputs([settings()], panel: theirs, at: 2.2)), [], "left where they put it")
         XCTAssertFalse(engine.isEngaged)
+    }
+
+    /// Docked at exactly 1.0 s, so the grace ends at exactly 3.0 s.
+    func testGraceIsExactlyTwoSecondsAndMovesWithinAPointDoNotCount() {
+        XCTAssertEqual(SidecarEngine.grace, 2)
+        XCTAssertEqual(SidecarEngine.tolerance, 1)
+        func dockedAtOne() -> SidecarEngine {
+            var engine = self.engine()
+            engine.join(.settings, now: 0.5)
+            _ = engine.update(inputs([settings()], at: 0.5))
+            XCTAssertEqual(engine.update(inputs([settings()], at: 1)), [.move(docked, .dockIn), .show])
+            return engine
+        }
+        var engine = dockedAtOne()
+        let theirs = docked.offsetBy(dx: 64, dy: 0)
+        _ = engine.update(inputs([settings()], panel: theirs, at: 2.75))
+        XCTAssertTrue(engine.isEngaged, "1.75 s after our move")
+        _ = engine.update(inputs([settings()], panel: theirs, at: 3))
+        XCTAssertFalse(engine.isEngaged, "2.0 s after our move: theirs")
+
+        var nudged = dockedAtOne()
+        _ = nudged.update(inputs([settings()], panel: docked.offsetBy(dx: 1, dy: -1), at: 5))
+        XCTAssertTrue(nudged.isEngaged, "1 pt is a rounding, not a move")
+        _ = nudged.update(inputs([settings()], panel: docked.offsetBy(dx: 1.5, dy: 0), at: 5))
+        XCTAssertFalse(nudged.isEngaged, "1.5 pt is a move")
+    }
+
+    /// macOS moves windows itself when screens change. That must not read as
+    /// the person moving the panel: it is placed again and keeps following.
+    func testScreenChangeIsNotThePersonMovingThePanel() {
+        var engine = following()
+        let shifted = docked.offsetBy(dx: -200, dy: -100)
+        engine.screensChanged()
+        XCTAssertEqual(engine.update(inputs([settings()], panel: shifted, at: 5)), [.move(docked, .follow)])
+        XCTAssertTrue(engine.isEngaged)
+        // Without the screen change, the same frame past the grace is the person's.
+        var other = following()
+        _ = other.update(inputs([settings()], panel: shifted, at: 5))
+        XCTAssertFalse(other.isEngaged)
     }
 
     func testStaysWhenThePanelIsWhereWePutItAfterTheGrace() {
@@ -161,17 +248,102 @@ final class SidecarTests: XCTestCase {
         XCTAssertTrue(engine.isEngaged)
     }
 
-    func testSettingsGoneHidesAndStops() {
+    // MARK: Going home
+
+    func testSettingsClosedSendsThePanelHomeAndStops() {
         var engine = following()
-        XCTAssertEqual(engine.update(inputs([], panel: docked, at: 1)), [.hide])
+        XCTAssertEqual(engine.home, start, "where it was before the first dock")
+        XCTAssertEqual(engine.update(inputs([], panel: docked, at: 1)), [.move(start, .home)], "visible, not hidden")
         XCTAssertFalse(engine.isEngaged)
         XCTAssertNil(engine.targetFrame)
+        XCTAssertNil(engine.home)
     }
 
-    func testANewSettingsWindowCountsAsTheOldOneGone() {
+    func testANewSettingsWindowCountsAsTheOldOneClosed() {
         var engine = following()
-        XCTAssertEqual(engine.update(inputs([settings(number: 8)], panel: docked, at: 1)), [.hide])
+        XCTAssertEqual(engine.update(inputs([settings(number: 8)], panel: docked, at: 1)), [.move(start, .home)])
         XCTAssertFalse(engine.isEngaged)
+    }
+
+    func testSettingsProcessEndedSendsThePanelHome() {
+        var engine = following()
+        XCTAssertEqual(engine.update(inputs([settings()], panel: docked, pids: [], at: 1)), [.move(start, .home)])
+        XCTAssertFalse(engine.isEngaged)
+    }
+
+    func testClosedWhileCoveredComesBackHomeAndShows() {
+        var engine = following()
+        let cover = WindowInfo(number: 50, pid: 300, bounds: settings().bounds)
+        XCTAssertEqual(engine.update(inputs([cover, settings()], panel: docked, at: 1)), [.hide])
+        XCTAssertEqual(
+            engine.update(inputs([cover], panel: docked, visible: false, at: 2)), [.move(start, .jump), .show])
+        XCTAssertFalse(engine.isEngaged)
+    }
+
+    func testHomeOffScreenIsClampedOntoAScreen() {
+        let away = CGRect(x: -900, y: 2000, width: 500, height: 400)
+        var engine = engine()
+        engine.join(.settings, now: 0)
+        _ = engine.update(inputs([settings()], panel: away, at: 0))
+        _ = engine.update(inputs([settings()], panel: away, at: 0.1))
+        XCTAssertEqual(engine.home, away)
+        XCTAssertEqual(
+            engine.update(inputs([], panel: docked, at: 1)),
+            [.move(CGRect(x: 0, y: 655, width: 500, height: 400), .home)], "top left of the primary's visible frame")
+    }
+
+    func testRejoinThatGivesUpSendsThePanelHome() {
+        var engine = following(openPanel: true)
+        _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1))
+        _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1.1))
+        _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1.2))
+        XCTAssertEqual(engine.update(inputs([settings()], panel: docked, at: 2)), [], "re-joining System Settings")
+        // System Settings never stops moving.
+        var x: CGFloat = 300
+        var time: TimeInterval = 2.1
+        while time < 7.95 {
+            XCTAssertEqual(engine.update(inputs([settings(x: x)], panel: docked, at: time)), [])
+            x += 5
+            time += 0.1
+        }
+        XCTAssertEqual(engine.update(inputs([settings(x: x)], panel: docked, at: 8)), [.move(start, .home)])
+        XCTAssertFalse(engine.isEngaged)
+    }
+
+    // MARK: Minimised, or on another Space
+
+    func testSettingsOffScreenParksThePanelHomeAndDocksAgainWhenItIsBack() {
+        var engine = following()
+        XCTAssertEqual(
+            engine.update(inputs([offScreen(settings())], panel: docked, at: 1)), [.move(start, .home)])
+        XCTAssertEqual(engine.phase, .parked)
+        XCTAssertTrue(engine.isEngaged, "still watching")
+        XCTAssertNil(engine.target)
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: start, at: 1.5)), [])
+        XCTAssertEqual(engine.phase, .parked)
+
+        // Back on screen: settle, then dock.
+        XCTAssertEqual(engine.update(inputs([settings()], panel: start, at: 2)), [])
+        XCTAssertEqual(engine.target, .settings)
+        XCTAssertEqual(engine.update(inputs([settings()], panel: start, at: 2.1)), [])
+        XCTAssertEqual(engine.update(inputs([settings()], panel: start, at: 2.2)), [.move(docked, .dockIn), .show])
+        XCTAssertEqual(engine.phase, .following(.settings, windowNumber: 7))
+        XCTAssertEqual(engine.home, start, "home is kept")
+    }
+
+    func testParkedStopsWhenSettingsProcessEnds() {
+        var engine = following()
+        _ = engine.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        XCTAssertEqual(engine.phase, .parked)
+        XCTAssertEqual(engine.update(inputs([], panel: start, pids: [], at: 2)), [], "already home")
+        XCTAssertFalse(engine.isEngaged)
+    }
+
+    func testOffScreenWindowsNeverCountAsCoveringOrAsTheTarget() {
+        var engine = following()
+        let hidden = WindowInfo(number: 50, pid: 300, bounds: settings().bounds, isOnScreen: false)
+        XCTAssertEqual(engine.update(inputs([hidden, settings()], panel: docked, at: 1)), [])
+        XCTAssertFalse(engine.isHiddenByCover)
     }
 
     // MARK: Hiding
@@ -254,12 +426,12 @@ final class SidecarTests: XCTestCase {
         XCTAssertEqual(engine.phase, .following(.settings, windowNumber: 7))
     }
 
-    func testOpenPanelGoneWithSettingsGoneHidesAndStops() {
+    func testOpenPanelGoneWithSettingsGoneSendsThePanelHomeAndStops() {
         var engine = following(openPanel: true)
         _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1))
         _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1.1))
         _ = engine.update(inputs([openPanel, settings()], panel: docked, at: 1.2))
-        XCTAssertEqual(engine.update(inputs([], panel: docked, at: 2)), [.hide])
+        XCTAssertEqual(engine.update(inputs([], panel: docked, at: 2)), [.move(start, .home)])
         XCTAssertFalse(engine.isEngaged)
     }
 
@@ -301,7 +473,8 @@ final class SidecarTests: XCTestCase {
 
         clock.now = 1
         sidecar.apply(snapshot: [])
-        XCTAssertEqual(panel.log.last, .hide)
+        XCTAssertEqual(panel.log.last, .move(start, .home), "back where it was, still visible")
+        XCTAssertTrue(panel.isVisible)
         XCTAssertFalse(sidecar.isFollowing)
         XCTAssertNil(sidecar.target)
 
@@ -309,6 +482,98 @@ final class SidecarTests: XCTestCase {
         sidecar.stop()
         XCTAssertFalse(sidecar.isFollowing)
     }
+
+    /// A sidecar over fakes, with no timers unless `polls`.
+    @MainActor
+    private func sidecar(
+        _ panel: FakePanel, clock: FakeClock, pidReads: Tally? = nil, mouseDown: Bool = false, polls: Bool = false
+    ) -> Sidecar {
+        let pid = settingsPID
+        let screens = screens
+        var environment = SidecarEnvironment()
+        environment.windows = FakeWindowList()
+        environment.settingsPIDs = {
+            pidReads?.count += 1
+            return [pid]
+        }
+        environment.ownPID = ownPID
+        environment.screens = { screens }
+        environment.isMouseDown = { mouseDown }
+        environment.now = { clock.now }
+        environment.openPanelLayer = openPanelLayer
+        environment.openPanelSupported = false
+        environment.schedulesPolls = polls
+        return Sidecar(panel: panel, environment: environment)
+    }
+
+    @MainActor
+    func testSystemSettingsPIDsAreReadOncePerJoinAndAgainWhenAnAppQuits() {
+        let reads = Tally()
+        let clock = FakeClock()
+        // The sidecar holds its panel weakly; the test keeps it.
+        let panel = FakePanel(frame: start)
+        let sidecar = sidecar(panel, clock: clock, pidReads: reads)
+        sidecar.join(target: .settings)
+        for step in 0..<40 {
+            clock.now = Double(step) / 10
+            sidecar.apply(snapshot: [settings()])
+        }
+        XCTAssertEqual(reads.count, 1, "not every poll")
+        sidecar.processesChanged()
+        sidecar.apply(snapshot: [settings()])
+        XCTAssertEqual(reads.count, 2, "read again after an app launched or quit")
+        sidecar.join(target: .settings)
+        sidecar.apply(snapshot: [settings()])
+        XCTAssertEqual(reads.count, 3, "and on each join")
+        XCTAssertFalse(panel.log.isEmpty)
+    }
+
+    @MainActor
+    func testSidecarScreenChangeKeepsFollowing() {
+        let panel = FakePanel(frame: start)
+        let clock = FakeClock()
+        let sidecar = sidecar(panel, clock: clock)
+        sidecar.join(target: .settings)
+        sidecar.apply(snapshot: [settings()])
+        clock.now = 0.1
+        sidecar.apply(snapshot: [settings()])
+        // macOS moved the panel while rearranging the screens.
+        panel.frame = docked.offsetBy(dx: -300, dy: 0)
+        clock.now = 5
+        sidecar.screensChanged()
+        sidecar.apply(snapshot: [settings()])
+        XCTAssertTrue(sidecar.isFollowing)
+        XCTAssertEqual(panel.log.last, .move(docked, .follow))
+    }
+
+    /// A display link keeps its target alive. The sidecar must still go away
+    /// when its controller is dropped without closing the panel.
+    @MainActor
+    func testSidecarGoesAwayWhileItsDisplayLinkRuns() {
+        let panel = FakePanel(frame: start)
+        let clock = FakeClock()
+        weak var weakSidecar: Sidecar?
+        do {
+            let sidecar = sidecar(panel, clock: clock, mouseDown: true, polls: true)
+            weakSidecar = sidecar
+            sidecar.join(target: .settings)
+            sidecar.apply(snapshot: [settings()])
+            clock.now = 0.1
+            sidecar.apply(snapshot: [settings()])
+            XCTAssertTrue(sidecar.isFollowing)
+            clock.now = 0.2
+            sidecar.apply(snapshot: [settings()])
+            XCTAssertGreaterThanOrEqual(
+                panel.displayLinkRequests, 1, "following with the button down asks for a display link")
+            XCTAssertFalse(panel.displayLinkTargets.contains { $0 === sidecar }, "not the sidecar itself")
+            // Dropped while following, without `stop`: the link, timer and observers are still live.
+        }
+        XCTAssertNil(weakSidecar)
+    }
+}
+
+final class Tally: @unchecked Sendable {
+    var count = 0
 }
 
 /// A panel that records what the sidecar did to it.
@@ -337,7 +602,15 @@ final class FakePanel: DockablePanel {
         log.append(.show)
     }
 
-    func sidecarDisplayLink(target: Any, selector: Selector) -> CADisplayLink? { nil }
+    var displayLinkRequests = 0
+    var displayLinkTargets: [AnyObject] = []
+
+    /// A real display link where there is a screen, so tearing it down is exercised too.
+    func sidecarDisplayLink(target: Any, selector: Selector) -> CADisplayLink? {
+        displayLinkRequests += 1
+        displayLinkTargets.append(target as AnyObject)
+        return NSScreen.screens.first?.displayLink(target: target, selector: selector)
+    }
 }
 
 @MainActor
