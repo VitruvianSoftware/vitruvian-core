@@ -24,12 +24,15 @@ import XCTest
 /// The code that reads status must not call anything that makes macOS ask.
 /// This scans that code itself, so a later edit can't slip an ask in.
 final class SourceScanTests: XCTestCase {
-    /// The files every status read goes through: the checks and every status source.
+    /// The files every status read goes through: the checks, every status
+    /// source, and the probe a fresh read runs in a child.
     private static let statusFiles = [
         "Sources/MacPermissions/System/PermissionChecks.swift",
         "Sources/MacPermissions/Sources/HelperStatusSource.swift",
         "Sources/MacPermissions/Sources/LocalStatusSource.swift",
         "Sources/MacPermissions/Sources/PermissionStatusSource.swift",
+        "Sources/MacPermissions/System/ChildProcessReader.swift",
+        "Sources/MacPermissions/System/PermissionProbe.swift",
     ]
 
     /// Calls that can only ask, and the asker types. The Apple Events call is

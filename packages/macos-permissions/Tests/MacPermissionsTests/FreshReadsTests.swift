@@ -1,0 +1,833 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Darwin
+import Foundation
+import MacTestSupport
+import XCTest
+
+@testable import MacPermissions
+
+/// Records each launch's arguments and answers them with `answers` in turn,
+/// the last one again once they run out.
+private final class LaunchRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [[String]] = []
+    private let answers: [Data?]
+
+    convenience init(_ output: String?) {
+        self.init(answers: [output])
+    }
+
+    init(answers: [String?]) {
+        self.answers = answers.map { $0.map { Data($0.utf8) } }
+    }
+
+    /// The arguments of every launch, in order.
+    var launches: [[String]] { lock.withLock { log } }
+
+    func launch(_ arguments: [String]) async -> Data? {
+        let index = lock.withLock { () -> Int in
+            log.append(arguments)
+            return log.count - 1
+        }
+        return answers[min(index, answers.count - 1)]
+    }
+
+    /// `launch`, as the reader takes it.
+    var launcher: ChildProcessReader.Launch { { await self.launch($0) } }
+}
+
+/// A launch that never answers on its own and ignores cancellation, like a
+/// child stuck mid-read. It notes being cancelled. `releaseAll` (or the
+/// safety valve, so a broken build fails a test instead of hanging it) lets
+/// every waiting launch return a late answer.
+private final class StuckLaunch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private var released = false
+    private var cancelCount = 0
+
+    init(giveUpAfter: Duration = .seconds(3)) {
+        Task { [weak self] in
+            try? await Task.sleep(for: giveUpAfter)
+            self?.releaseAll()
+        }
+    }
+
+    /// How many launches were told to stop.
+    var cancelled: Int { lock.withLock { cancelCount } }
+
+    func launch(_ arguments: [String]) async -> Data? {
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                let isReleased = lock.withLock { () -> Bool in
+                    if !released { waiting.append(continuation) }
+                    return released
+                }
+                if isReleased { continuation.resume() }
+            }
+        } onCancel: {
+            lock.withLock { cancelCount += 1 }
+        }
+        return Data(#"{"camera":"granted"}"#.utf8)
+    }
+
+    func releaseAll() {
+        let all = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            released = true
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in all { continuation.resume() }
+    }
+}
+
+/// Fresh reads: the probe a child runs, the reader that starts it, and the
+/// local source reading its plain rows through that reader.
+final class FreshReadsTests: XCTestCase {
+    private var suiteName = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "MacPermissionsTests.\(UUID().uuidString)"
+        defaults = ScratchDefaults.suite(named: suiteName)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        super.tearDown()
+    }
+
+    private let probe = PermissionProbe.argument
+
+    // MARK: Plain checks
+
+    func testPlainChecksAreTheSynchronousReads() {
+        let plain = MacPermission.allCases.filter(\.hasPlainCheck)
+        XCTAssertEqual(
+            Set(plain),
+            [
+                .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder, .accessibility, .screenRecording,
+                .contacts, .calendars, .reminders, .photos, .microphone, .camera, .speechRecognition, .bluetooth,
+                .inputMonitoring,
+            ])
+        XCTAssertEqual(
+            Set(MacPermission.allCases.filter { !$0.hasPlainCheck }), [.automation, .localNetwork, .notifications])
+    }
+
+    /// One mapping serves the source and the probe, and it answers exactly
+    /// the plain permissions.
+    func testPlainStatusAnswersExactlyThePlainPermissions() {
+        let checks = FakeChecks()
+        for permission in MacPermission.allCases {
+            let status = LocalStatusSource.plainStatus(permission, checks: checks)
+            XCTAssertEqual(status != nil, permission.hasPlainCheck, "\(permission)")
+        }
+        XCTAssertFalse(checks.calls.contains("notifications"), "\(checks.calls)")
+        XCTAssertFalse(checks.calls.contains { $0.hasPrefix("automation") || $0.hasPrefix("localNetwork") })
+    }
+
+    // MARK: Probe
+
+    func testANormalLaunchIsNotAProbe() {
+        XCTAssertNil(PermissionProbe.requestedPermissions(arguments: []))
+        XCTAssertNil(PermissionProbe.requestedPermissions(arguments: ["/Applications/Example.app/Contents/MacOS/X"]))
+        XCTAssertNil(
+            PermissionProbe.requestedPermissions(arguments: ["/path/Example", "-NSDocumentRevisionsDebugMode", "YES"]))
+    }
+
+    func testAProbeLaunchAsksForThePlainPermissionsInOrder() {
+        let arguments = [
+            "/path/Example", probe, "camera", "automation", "full_disk_access", "nonsense", "notifications",
+            "local_network", "documents_folder", probe,
+        ]
+        XCTAssertEqual(
+            PermissionProbe.requestedPermissions(arguments: arguments), [.camera, .fullDiskAccess, .documentsFolder])
+        XCTAssertEqual(PermissionProbe.requestedPermissions(arguments: ["/path/Example", probe]), [])
+    }
+
+    func testTheFlagCountsOnlyRightAfterThePath() {
+        XCTAssertNil(PermissionProbe.requestedPermissions(arguments: ["/path/Example", "camera", probe, "camera"]))
+        XCTAssertNil(PermissionProbe.requestedPermissions(arguments: [probe, "camera"]))
+    }
+
+    func testTheReportMapsWireNamesToWireNames() {
+        let checks = FakeChecks()
+        checks.cameraResult = .granted
+        checks.microphoneResult = .denied
+        checks.tccResults = ["kTCCServiceSystemPolicyDocumentsFolder": .notDetermined]
+
+        let report = PermissionProbe.report(
+            for: [.camera, .microphone, .documentsFolder, .accessibility, .notifications], checks: checks)
+
+        XCTAssertEqual(
+            report,
+            [
+                "camera": "granted", "microphone": "denied", "documents_folder": "not_determined",
+                "accessibility": "unknown",
+            ])
+        XCTAssertFalse(checks.calls.contains("notifications"), "a probe reads only plain checks")
+    }
+
+    /// What a probe prints is what the reader parses.
+    func testTheProbesLineIsWhatTheReaderReads() throws {
+        let checks = FakeChecks()
+        checks.cameraResult = .granted
+        checks.bluetoothResult = .denied
+
+        let line = PermissionProbe.outputLine(for: [.camera, .bluetooth, .photos], checks: checks)
+
+        XCTAssertEqual(line, #"{"bluetooth":"denied","camera":"granted","photos":"unknown"}"#)
+        XCTAssertFalse(line.contains("\n"), "one line")
+        XCTAssertEqual(
+            ChildProcessReader.parse(Data((line + "\n").utf8)),
+            [.bluetooth: .denied, .camera: .granted, .photos: .unknown])
+    }
+
+    func testANormalLaunchRunsOn() {
+        // Returns, rather than exiting the test runner.
+        PermissionProbe.runIfRequested(arguments: ["/path/Example", "camera"])
+        PermissionProbe.runIfRequested()
+    }
+
+    // MARK: Reader, with a fake launch
+
+    func testTheReaderPassesTheProbeFlagAndWireNames() async {
+        let launch = LaunchRecorder(#"{"camera":"granted","microphone":"denied"}"#)
+        let reader = ChildProcessReader(launch: { await launch.launch($0) })
+
+        let statuses = await reader.read([.camera, .microphone])
+
+        XCTAssertEqual(statuses, [.camera: .granted, .microphone: .denied])
+        XCTAssertEqual(launch.launches, [[probe, "camera", "microphone"]])
+    }
+
+    func testUnreadableOutputIsNil() async {
+        for output in ["garbage", "", #"["camera"]"#, #"{"camera":1}"#] {
+            let reader = ChildProcessReader(launch: LaunchRecorder(output).launcher)
+            let statuses = await reader.read([.camera])
+            XCTAssertNil(statuses, output)
+        }
+    }
+
+    func testNamesThePackageDoesNotKnowAreSkipped() {
+        let output = #"{"camera":"granted","teleport":"granted","microphone":"maybe"}"#
+        XCTAssertEqual(ChildProcessReader.parse(Data(output.utf8)), [.camera: .granted])
+        XCTAssertEqual(ChildProcessReader.parse(Data("{}".utf8)), [:])
+    }
+
+    func testALaunchThatFailsIsNil() async {
+        let statuses = await ChildProcessReader(launch: LaunchRecorder(nil).launcher).read([.camera])
+        XCTAssertNil(statuses)
+    }
+
+    func testALaunchThatNeverAnswersIsNilAtTheTimeLimit() async throws {
+        let stuck = StuckLaunch()
+        defer { stuck.releaseAll() }
+        let reader = ChildProcessReader(timeLimit: .milliseconds(200), launch: { await stuck.launch($0) })
+
+        let start = ContinuousClock.now
+        let statuses = await reader.read([.camera])
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertNil(statuses, "a late answer is dropped")
+        XCTAssertGreaterThanOrEqual(elapsed, .milliseconds(200))
+        XCTAssertLessThan(elapsed, .seconds(1), "the time limit ends the wait")
+        XCTAssertEqual(stuck.cancelled, 1, "the launch is told to stop")
+    }
+
+    // MARK: Reader, with real child processes
+
+    /// An executable shell script in a fresh folder, removed after the test.
+    private func script(_ body: String) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FreshReadsTests-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("probe")
+        try ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
+        return url
+    }
+
+    func testARealChildGetsTheArgumentsAndEnvironmentAndIsRead() async throws {
+        let url = try script(#"""
+            printf '%s|%s|%s' "$MACPERMISSIONS_PROBE" "${HOME:-none}" "$*" > "$(dirname "$0")/seen"
+            echo "a warning nobody reads" >&2
+            printf '{"camera":"granted","microphone":"denied"}\n'
+            """#)
+
+        let reader = ChildProcessReader(executableURL: url, breaker: ChildReadBreaker())
+        let statuses = await reader.read([.camera, .microphone])
+
+        XCTAssertEqual(statuses, [.camera: .granted, .microphone: .denied])
+        let seen = try String(
+            contentsOf: url.deletingLastPathComponent().appendingPathComponent("seen"), encoding: .utf8)
+        let home = ProcessInfo.processInfo.environment["HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? "none"
+        XCTAssertEqual(seen, "1|\(home)|\(probe) camera microphone", "the probe flag, this environment plus the marker")
+    }
+
+    func testARealChildThatExitsWithAnErrorIsNil() async throws {
+        let url = try script(#"""
+            printf '{"camera":"granted"}\n'
+            exit 3
+            """#)
+        let statuses = await ChildProcessReader(executableURL: url, breaker: ChildReadBreaker()).read([.camera])
+        XCTAssertNil(statuses)
+    }
+
+    func testAChildThatCannotStartIsNil() async {
+        let missing = FileManager.default.temporaryDirectory
+            .appendingPathComponent("no-such-probe-\(UUID().uuidString)")
+        let statuses = await ChildProcessReader(executableURL: missing, breaker: ChildReadBreaker()).read([.camera])
+        XCTAssertNil(statuses)
+    }
+
+    func testARealChildThatHangsIsKilledAtTheTimeLimit() async throws {
+        let url = try script(#"""
+            echo $$ > "$(dirname "$0")/pid.new" && mv "$(dirname "$0")/pid.new" "$(dirname "$0")/pid"
+            exec sleep 30
+            """#)
+        let reader = ChildProcessReader(executableURL: url, timeLimit: .milliseconds(500), breaker: ChildReadBreaker())
+
+        let start = ContinuousClock.now
+        let statuses = await reader.read([.camera])
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertNil(statuses)
+        XCTAssertLessThan(elapsed, .milliseconds(1_500), "the time limit ends the wait")
+        let gone = try await isGone(try pid(in: url, named: "pid"))
+        XCTAssertTrue(gone, "the child was killed and reaped")
+    }
+
+    /// The PID a script wrote to `name` beside itself.
+    private func pid(in script: URL, named name: String) throws -> pid_t {
+        let file = script.deletingLastPathComponent().appendingPathComponent(name)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        return try XCTUnwrap(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)), "\(name): \(text)")
+    }
+
+    /// Whether `pid` is gone (killed and reaped) within 3 seconds.
+    private func isGone(_ pid: pid_t) async throws -> Bool {
+        func gone() -> Bool { kill(pid, 0) == -1 && errno == ESRCH }
+        let end = ContinuousClock.now + .seconds(3)
+        while !gone(), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(20)) }
+        return gone()
+    }
+
+    /// Kills every process whose PID a script added to `name`, one per line,
+    /// after the test.
+    private func killAfterwards(_ script: URL, named name: String) {
+        let file = script.deletingLastPathComponent().appendingPathComponent(name)
+        addTeardownBlock {
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            for line in text.split(separator: "\n") {
+                if let pid = pid_t(line.trimmingCharacters(in: .whitespaces)), pid > 0 { kill(pid, SIGKILL) }
+            }
+        }
+    }
+
+    /// Waits up to 3 seconds for a file a script writes beside itself. The
+    /// scripts write a PID file whole, by renaming it into place, so a file
+    /// that exists is never half written.
+    private func waitForFile(_ name: String, beside script: URL) async throws {
+        let path = script.deletingLastPathComponent().appendingPathComponent(name).path
+        let end = ContinuousClock.now + .seconds(3)
+        while !FileManager.default.fileExists(atPath: path), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    // MARK: A process the child started
+
+    /// A process the child started in the background keeps the output pipe
+    /// open after the child exits. The answer still comes as soon as the child
+    /// exits, not when that process ends.
+    func testABackgroundProcessHoldingTheOutputDoesNotHoldTheAnswer() async throws {
+        let url = try script(#"""
+            sleep 30 &
+            echo $! >> "$(dirname "$0")/grandchild"
+            printf '{"camera":"granted"}\n'
+            """#)
+        killAfterwards(url, named: "grandchild")
+        let reader = ChildProcessReader(executableURL: url, timeLimit: .seconds(5), breaker: ChildReadBreaker())
+
+        let start = ContinuousClock.now
+        let statuses = await reader.read([.camera])
+
+        XCTAssertEqual(statuses, [.camera: .granted])
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1), "answered when the child exited")
+    }
+
+    /// A hanging child whose background process holds the pipe: at the time
+    /// limit the child is killed and the launch itself returns, so no thread
+    /// or pipe stays blocked on the background process.
+    func testAHangingChildWithABackgroundProcessLeavesNothingBlocked() async throws {
+        let url = try script(#"""
+            sleep 30 &
+            echo $! >> "$(dirname "$0")/grandchild"
+            echo $$ > "$(dirname "$0")/pid.new" && mv "$(dirname "$0")/pid.new" "$(dirname "$0")/pid"
+            exec sleep 30
+            """#)
+        killAfterwards(url, named: "grandchild")
+        let child = ProbeChild(executableURL: url, arguments: [])
+        let launch = Task { await child.output() }
+        try await waitForFile("pid", beside: url)
+
+        let stopped = ContinuousClock.now
+        launch.cancel()
+        let output = await launch.value
+
+        XCTAssertNil(output)
+        XCTAssertLessThan(ContinuousClock.now - stopped, .seconds(1), "the launch returned, not blocked on the pipe")
+        let gone = try await isGone(try pid(in: url, named: "pid"))
+        XCTAssertTrue(gone, "the child was killed")
+
+        // Through the reader too: nil at the time limit.
+        let reader = ChildProcessReader(executableURL: url, timeLimit: .milliseconds(300), breaker: ChildReadBreaker())
+        let start = ContinuousClock.now
+        let statuses = await reader.read([.camera])
+        XCTAssertNil(statuses)
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(1))
+    }
+
+    // MARK: Cancelling the caller
+
+    /// The caller giving up kills the child at once, and isn't held against it.
+    func testCancellingTheCallerKillsTheChildPromptly() async throws {
+        let url = try script(#"""
+            echo $$ > "$(dirname "$0")/pid.new" && mv "$(dirname "$0")/pid.new" "$(dirname "$0")/pid"
+            exec sleep 30
+            """#)
+        let breaker = ChildReadBreaker()
+        let reader = ChildProcessReader(executableURL: url, timeLimit: .seconds(10), breaker: breaker)
+        let read = Task { await reader.read([.camera]) }
+        try await waitForFile("pid", beside: url)
+
+        let cancelled = ContinuousClock.now
+        read.cancel()
+        let statuses = await read.value
+
+        XCTAssertNil(statuses)
+        XCTAssertLessThan(ContinuousClock.now - cancelled, .seconds(1), "returned at once, not at the time limit")
+        let gone = try await isGone(try pid(in: url, named: "pid"))
+        XCTAssertTrue(gone, "the child was killed")
+        XCTAssertFalse(breaker.isTripped, "a cancelled caller says nothing about the child")
+    }
+
+    func testCancellingTheCallerStopsAFakeLaunchToo() async throws {
+        let stuck = StuckLaunch()
+        defer { stuck.releaseAll() }
+        let breaker = ChildReadBreaker()
+        let reader = ChildProcessReader(timeLimit: .seconds(10), breaker: breaker, launch: { await stuck.launch($0) })
+        let read = Task { await reader.read([.camera]) }
+        try await Task.sleep(for: .milliseconds(100))
+
+        let cancelled = ContinuousClock.now
+        read.cancel()
+        let statuses = await read.value
+
+        XCTAssertNil(statuses)
+        XCTAssertLessThan(ContinuousClock.now - cancelled, .milliseconds(500))
+        XCTAssertEqual(stuck.cancelled, 1)
+        XCTAssertFalse(breaker.isTripped)
+    }
+
+    func testACallerAlreadyCancelledStartsNothing() async {
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+        let reader = ChildProcessReader(launch: { await launch.launch($0) })
+        let read = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await reader.read([.camera])
+        }
+        let statuses = await read.value
+        XCTAssertNil(statuses)
+        XCTAssertEqual(launch.launches, [])
+    }
+
+    // MARK: No copies starting copies
+
+    func testInsideAProbeChildNoChildIsStarted() async {
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+        let breaker = ChildReadBreaker()
+        let reader = ChildProcessReader(breaker: breaker, insideProbe: true, launch: { await launch.launch($0) })
+
+        let statuses = await reader.read([.camera])
+
+        XCTAssertNil(statuses)
+        XCTAssertEqual(launch.launches, [])
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertTrue(PermissionProbe.isProbeChild(environment: [PermissionProbe.environmentVariable: "1"]))
+        XCTAssertFalse(PermissionProbe.isProbeChild(environment: [:]))
+        XCTAssertFalse(PermissionProbe.isProbeChild(environment: [PermissionProbe.environmentVariable: "0"]))
+    }
+
+    func testThisAppIsInProcessInsideAProbeChild() {
+        let executable = URL(fileURLWithPath: "/Applications/Example.app/Contents/MacOS/Example")
+        XCTAssertEqual(PermissionProbe.environmentVariable, "MACPERMISSIONS_PROBE")
+
+        let inChild = FreshReads.thisApp(environment: ["MACPERMISSIONS_PROBE": "1"], executableURL: executable)
+        let inApp = FreshReads.thisApp(environment: ["HOME": "/Users/example"], executableURL: executable)
+        let noExecutable = FreshReads.thisApp(environment: [:], executableURL: nil)
+
+        guard case .inProcess = inChild else { return XCTFail("a probe child must not start probes") }
+        guard case .childProcess(let url) = inApp else { return XCTFail("expected a child process") }
+        XCTAssertEqual(url, executable)
+        guard case .inProcess = noExecutable else { return XCTFail("nothing to start") }
+    }
+
+    // MARK: Breaker
+
+    private let likelyCause = "PermissionProbe.runIfRequested() isn't called first in main"
+
+    func testTheTimeLimitLeavesRoomForAFirstLaunchAfterAnUpdate() {
+        XCTAssertEqual(ChildProcessReader.defaultTimeLimit, .seconds(5))
+        XCTAssertEqual(ChildReadBreaker.failuresToTrip, 2)
+    }
+
+    func testOneFailureDoesNotTurnChildReadsOff() {
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        breaker.recordFailure("slow")
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertEqual(messages.all, [])
+    }
+
+    func testTwoFailuresInARowTurnChildReadsOffAndLogOnce() {
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        breaker.recordFailure("slow")
+        breaker.recordFailure("garbage")
+        breaker.recordFailure("again")
+        breaker.recordSuccess()
+        XCTAssertTrue(breaker.isTripped, "off for good, even after a later good read")
+        XCTAssertEqual(messages.all.count, 1)
+        XCTAssertTrue(messages.all.first?.contains("(the last: garbage)") == true, "\(messages.all)")
+        XCTAssertTrue(messages.all.first?.contains(likelyCause) == true, "\(messages.all)")
+    }
+
+    func testAGoodReadBetweenFailuresStartsTheCountAgain() {
+        let breaker = ChildReadBreaker(log: { _ in })
+        breaker.recordFailure("slow")
+        breaker.recordSuccess()
+        breaker.recordFailure("slow")
+        XCTAssertFalse(breaker.isTripped, "failure, success, failure")
+        breaker.recordFailure("slow")
+        XCTAssertTrue(breaker.isTripped, "the second in a row")
+    }
+
+    /// Through the reader: each kind of failed read counts, and the second in
+    /// a row turns child reads off.
+    func testTwoFailedChildReadsInARowTurnChildReadsOff() async {
+        for output in [nil, "Example 1.0 starting up"] {
+            let name = output ?? "no output"
+            let launch = LaunchRecorder(output)
+            let messages = StringLog()
+            let breaker = ChildReadBreaker(log: { messages.append($0) })
+            let reader = ChildProcessReader(breaker: breaker, launch: { await launch.launch($0) })
+
+            let first = await reader.read([.camera])
+            XCTAssertNil(first, name)
+            XCTAssertFalse(breaker.isTripped, "\(name): one failure isn't enough")
+            XCTAssertEqual(messages.all, [], name)
+
+            let second = await reader.read([.camera])
+            let third = await reader.read([.camera])
+
+            XCTAssertNil(second, name)
+            XCTAssertNil(third, name)
+            XCTAssertTrue(breaker.isTripped, name)
+            XCTAssertEqual(launch.launches.count, 2, "\(name): no launch once off")
+            XCTAssertEqual(messages.all.count, 1, "\(name): logged once")
+            XCTAssertTrue(messages.all.first?.contains(likelyCause) == true, "\(name): \(messages.all)")
+        }
+    }
+
+    func testTwoTimedOutChildReadsInARowTurnChildReadsOff() async {
+        let stuck = StuckLaunch()
+        defer { stuck.releaseAll() }
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        let reader = ChildProcessReader(
+            timeLimit: .milliseconds(100), breaker: breaker, launch: { await stuck.launch($0) })
+
+        _ = await reader.read([.camera])
+        XCTAssertFalse(breaker.isTripped, "one slow start isn't enough")
+        _ = await reader.read([.camera])
+        _ = await reader.read([.camera])
+
+        XCTAssertTrue(breaker.isTripped)
+        XCTAssertEqual(stuck.cancelled, 2, "two launches, then none")
+        XCTAssertEqual(messages.all.count, 1)
+        XCTAssertTrue(messages.all.first?.contains("took longer than") == true, "\(messages.all)")
+    }
+
+    /// A slow first launch after an update, then good reads: child reads stay on.
+    func testFailureThenSuccessThenFailureLeavesChildReadsOn() async {
+        let good = #"{"camera":"granted"}"#
+        let launch = LaunchRecorder(answers: [nil, good, "garbage", good])
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        let reader = ChildProcessReader(breaker: breaker, launch: { await launch.launch($0) })
+
+        var results: [[MacPermission: PermissionStatus]?] = []
+        for _ in 0..<4 { results.append(await reader.read([.camera])) }
+
+        XCTAssertEqual(results, [nil, [.camera: .granted], nil, [.camera: .granted]])
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertEqual(launch.launches.count, 4)
+        XCTAssertEqual(messages.all, [])
+    }
+
+    func testAGoodChildReadLeavesChildReadsOn() async {
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        let reader = ChildProcessReader(breaker: breaker, launch: { await launch.launch($0) })
+
+        _ = await reader.read([.camera])
+        _ = await reader.read([.camera])
+
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertEqual(launch.launches.count, 2)
+        XCTAssertEqual(messages.all, [])
+    }
+
+    /// An app that passes `.thisApp` but forgot `runIfRequested()`: its child
+    /// boots as the whole app and never answers. Two launches, each killed at
+    /// the limit, then every read is in-process.
+    func testAMissingProbeHookCostsTwoLaunches() async throws {
+        let url = try script(#"""
+            echo started >> "$(dirname "$0")/launches"
+            exec sleep 30
+            """#)
+        let checks = FakeChecks()
+        checks.cameraResult = .denied
+        let reader = ChildProcessReader(
+            executableURL: url, timeLimit: .milliseconds(300), breaker: ChildReadBreaker(log: { _ in }))
+        let source = source(checks, reader: reader)
+        let camera = PermissionRequirement(.camera, reason: "r")
+
+        for _ in 0..<4 {
+            let status = await source.status(for: camera)
+            XCTAssertEqual(status, RequirementStatus(overall: .denied), "read here instead")
+        }
+
+        let launches = try String(
+            contentsOf: url.deletingLastPathComponent().appendingPathComponent("launches"), encoding: .utf8)
+        XCTAssertEqual(launches, "started\nstarted\n", "two stray launches, not one per read")
+        XCTAssertEqual(checks.calls, ["camera", "camera", "camera", "camera"])
+    }
+
+    // MARK: Local source
+
+    private let alpha = AutomationTarget(bundleID: "com.example.alpha", name: "Alpha")
+
+    private func source(
+        _ checks: FakeChecks, reader: ChildProcessReader, info: [String: Any] = infoWithEveryUsageKey()
+    ) -> LocalStatusSource {
+        LocalStatusSource(
+            checks: checks, defaults: defaults, infoDictionary: info, childReader: reader, now: { Date() })
+    }
+
+    func testAPlainRowComesFromTheChild() async {
+        let checks = FakeChecks()
+        checks.cameraResult = .denied
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+
+        let status = await source(checks, reader: ChildProcessReader(launch: { await launch.launch($0) }))
+            .status(for: PermissionRequirement(.camera, reason: "r"))
+
+        XCTAssertEqual(status, RequirementStatus(overall: .granted))
+        XCTAssertEqual(launch.launches, [[probe, "camera"]])
+        XCTAssertEqual(checks.calls, [], "not read here as well")
+    }
+
+    func testAFailedChildReadFallsBackToTheChecksHere() async {
+        for output in [nil, "garbage"] {
+            let checks = FakeChecks()
+            checks.cameraResult = .denied
+            let launch = LaunchRecorder(output)
+
+            let status = await source(checks, reader: ChildProcessReader(launch: { await launch.launch($0) }))
+                .status(for: PermissionRequirement(.camera, reason: "r"))
+
+            XCTAssertEqual(status, RequirementStatus(overall: .denied), "\(output ?? "nil")")
+            XCTAssertEqual(launch.launches.count, 1)
+            XCTAssertEqual(checks.calls, ["camera"])
+        }
+    }
+
+    func testAPlainRowTheChildLeftOutIsReadHere() async {
+        let checks = FakeChecks()
+        checks.cameraResult = .denied
+        checks.microphoneResult = .granted
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+        let camera = PermissionRequirement(.camera, reason: "r")
+        let microphone = PermissionRequirement(.microphone, reason: "r")
+
+        let report = await source(checks, reader: ChildProcessReader(launch: { await launch.launch($0) }))
+            .statuses(for: [camera, microphone])
+
+        XCTAssertEqual(
+            report.statuses,
+            ["camera": RequirementStatus(overall: .granted), "microphone": RequirementStatus(overall: .granted)])
+        XCTAssertEqual(launch.launches, [[probe, "camera", "microphone"]])
+        XCTAssertEqual(checks.calls, ["microphone"])
+    }
+
+    /// Every plain row in one read goes to one child, each permission once.
+    func testThePlainRowsShareOneChild() async {
+        let checks = FakeChecks()
+        let launch = LaunchRecorder(
+            #"{"camera":"granted","contacts":"denied","full_disk_access":"not_determined"}"#)
+        let rows = [
+            PermissionRequirement(.camera, reason: "r"),
+            PermissionRequirement(.contacts, reason: "r"),
+            PermissionRequirement(.fullDiskAccess, reason: "r"),
+            PermissionRequirement(.camera, reason: "again", id: "camera-2"),
+        ]
+
+        let reader = ChildProcessReader(launch: { await launch.launch($0) })
+        let report = await source(checks, reader: reader).statuses(for: rows)
+
+        XCTAssertEqual(launch.launches, [[probe, "camera", "contacts", "full_disk_access"]])
+        XCTAssertEqual(
+            report.statuses,
+            [
+                "camera": RequirementStatus(overall: .granted), "camera-2": RequirementStatus(overall: .granted),
+                "contacts": RequirementStatus(overall: .denied),
+                "full_disk_access": RequirementStatus(overall: .notDetermined),
+            ])
+        XCTAssertEqual(checks.calls, [])
+        XCTAssertEqual(report.responsiblePath, TCCPreflight.responsibleProcessPath(), "the path is read here")
+    }
+
+    func testRowsWithoutAPlainCheckNeverGoToTheChild() async {
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        checks.notificationsResult = .granted
+        let launch = LaunchRecorder(#"{"camera":"granted","notifications":"denied"}"#)
+        let source = self.source(checks, reader: ChildProcessReader(launch: { await launch.launch($0) }))
+        let automation = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+        let notifications = PermissionRequirement(.notifications, reason: "r")
+        let localNetwork = PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_example._tcp")
+
+        for row in [automation, notifications, localNetwork] { _ = await source.status(for: row) }
+        XCTAssertEqual(launch.launches, [], "no child for a row without a plain check")
+
+        let report = await source.statuses(
+            for: [automation, PermissionRequirement(.camera, reason: "r"), notifications, localNetwork])
+        XCTAssertEqual(launch.launches, [[probe, "camera"]])
+        XCTAssertEqual(report.statuses["camera"], RequirementStatus(overall: .granted))
+        XCTAssertEqual(report.statuses["notifications"], RequirementStatus(overall: .granted), "read here")
+        XCTAssertEqual(report.statuses["local_network"], RequirementStatus(overall: .notDetermined))
+        XCTAssertEqual(report.statuses["automation"]?.note, "Open Alpha to check")
+    }
+
+    func testTheMissingKeyNoteStillAppliesToAChildRead() async {
+        let launch = LaunchRecorder(#"{"camera":"granted"}"#)
+        let reader = ChildProcessReader(launch: { await launch.launch($0) })
+        let source = self.source(FakeChecks(), reader: reader, info: [:])
+        let camera = PermissionRequirement(.camera, reason: "r")
+
+        let single = await source.status(for: camera)
+        let batch = await source.statuses(for: [camera]).statuses["camera"]
+
+        let expected = RequirementStatus(
+            overall: .granted, note: "This app's Info.plist is missing NSCameraUsageDescription")
+        XCTAssertEqual(single, expected)
+        XCTAssertEqual(batch, expected)
+    }
+
+    /// Without fresh reads every row is read here, as before.
+    func testInProcessReadsStartNoChild() async {
+        let checks = FakeChecks()
+        checks.cameraResult = .granted
+        let source = LocalStatusSource(checks: checks, defaults: defaults, infoDictionary: infoWithEveryUsageKey())
+        XCTAssertNil(source.childReader)
+
+        let report = await source.statuses(
+            for: [PermissionRequirement(.camera, reason: "r"), PermissionRequirement(.microphone, reason: "r")])
+
+        XCTAssertEqual(
+            report.statuses,
+            ["camera": RequirementStatus(overall: .granted), "microphone": RequirementStatus(overall: .unknown)])
+        XCTAssertEqual(Set(checks.calls), ["camera", "microphone"])
+    }
+
+    /// The public option, end to end: a real child answers the plain row.
+    func testChildProcessReadsThroughTheGivenExecutable() async throws {
+        let url = try script(#"printf '{"camera":"granted"}\n'"#)
+        let checks = FakeChecks()
+        checks.cameraResult = .denied
+        let source = LocalStatusSource(
+            checks: checks, defaults: defaults, infoDictionary: infoWithEveryUsageKey(),
+            freshReads: .childProcess(executableURL: url))
+
+        let status = await source.status(for: PermissionRequirement(.camera, reason: "r"))
+
+        XCTAssertEqual(status, RequirementStatus(overall: .granted))
+        XCTAssertEqual(checks.calls, [])
+    }
+
+    func testTheLocalSourceReadsPlainRowsTogetherOnlyInAChild() {
+        let inProcess = LocalStatusSource(checks: FakeChecks(), defaults: defaults, infoDictionary: [:])
+        let child = LocalStatusSource(
+            checks: FakeChecks(), defaults: defaults, infoDictionary: [:],
+            freshReads: .childProcess(executableURL: URL(fileURLWithPath: "/usr/bin/true")))
+        XCTAssertFalse(inProcess.readsPlainRowsTogether)
+        XCTAssertTrue(child.readsPlainRowsTogether)
+        XCTAssertFalse(FakeSource().readsPlainRowsTogether, "off unless a source says so")
+    }
+
+    /// The center and a child-reading source together: one child per refresh
+    /// for every plain row, the other rows read here.
+    @MainActor
+    func testACenterOverAChildReadingSourceStartsOneChildPerRefresh() async {
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        let launch = LaunchRecorder(#"{"camera":"granted","microphone":"denied"}"#)
+        let source = source(checks, reader: ChildProcessReader(launch: { await launch.launch($0) }))
+        let center = PermissionCenter(
+            requirements: [
+                PermissionRequirement(.camera, reason: "r"),
+                PermissionRequirement(.automation, reason: "r", automationTargets: [alpha]),
+                PermissionRequirement(.microphone, reason: "r"),
+            ],
+            local: source, asker: FakeAsker(), pollInterval: 60)
+
+        await center.refresh()
+
+        XCTAssertEqual(launch.launches, [[probe, "camera", "microphone"]])
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertEqual(center.statuses["microphone"]?.overall, .denied)
+        XCTAssertEqual(center.statuses["automation"]?.note, "Open Alpha to check")
+    }
+
+    func testThisAppIsThisExecutable() throws {
+        let executable = try XCTUnwrap(Bundle.main.executableURL, "the test runner has an executable")
+        guard case .childProcess(let url) = FreshReads.thisApp else { return XCTFail("expected a child process") }
+        XCTAssertEqual(url, executable)
+    }
+}
