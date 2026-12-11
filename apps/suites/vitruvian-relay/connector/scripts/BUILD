@@ -86,8 +86,9 @@ rust_binary(
     deps = _DEPS + [":vrelay_install"],
 )
 
-# The release tarball: vrelay, install, both plists, desktop-commander's
-# node_modules and, once connector/plugin/ exists, plugin/. The plugin
+# The release tarball: vrelay, Vitruvian Relay.app (src/bundle.rs), install,
+# both plists, desktop-commander's node_modules and, once connector/plugin/
+# exists, plugin/. The plugin
 # folder's files come from the connector's `plugin_files` filegroup, so adding
 # the folder needs no change here.
 rust_binary(

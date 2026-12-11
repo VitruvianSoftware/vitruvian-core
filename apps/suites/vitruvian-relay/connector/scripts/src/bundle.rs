@@ -23,8 +23,9 @@
 //! app instead of a bare binary.
 //!
 //! The bundle's executable is `vrelay` itself. [`assemble_app`] lays out the
-//! folders around it; it does not sign anything (that is `sign_app`'s job once
-//! it exists, and it must run after the bundle is complete).
+//! folders around it; it does not sign anything (that is
+//! [`crate::package::sign_app`]'s job, and it runs after the bundle is
+//! complete).
 
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};

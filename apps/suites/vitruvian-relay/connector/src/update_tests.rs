@@ -99,6 +99,7 @@ struct Fake {
 fn good_layout(into: &Path, ver: &Version) {
     let f = into.join(folder_name(ver));
     std::fs::create_dir_all(f.join("node_modules")).unwrap();
+    std::fs::create_dir_all(f.join("Vitruvian Relay.app/Contents/MacOS")).unwrap();
     for n in [
         "vrelay",
         "install",
@@ -2126,4 +2127,43 @@ fn a_stale_scratch_folder_owned_by_someone_else_is_left_alone() {
     // As its owner it goes (and the real entry point is the owner's own).
     assert_eq!(sweep_stale_scratch_owned_by(&o.tmp_root, now, me), 1);
     assert!(!d.exists());
+}
+
+#[test]
+fn check_unpacked_requires_app() {
+    let ver = v("0.2.0");
+    let t = test_dir("unpacked-app");
+    good_layout(&t, &ver);
+    let folder = t.join(folder_name(&ver));
+    assert_eq!(check_unpacked(&t, &ver).unwrap(), folder);
+    // No app: refused, naming it.
+    let app = folder.join("Vitruvian Relay.app");
+    std::fs::remove_dir_all(&app).unwrap();
+    let err = check_unpacked(&t, &ver).unwrap_err();
+    assert!(err.contains("Vitruvian Relay.app is missing"), "{err}");
+    // A file where the app should be, or a link to a folder: refused too.
+    std::fs::write(&app, "not a bundle").unwrap();
+    assert!(check_unpacked(&t, &ver)
+        .unwrap_err()
+        .contains("Vitruvian Relay.app is missing"));
+    std::fs::remove_file(&app).unwrap();
+    std::os::unix::fs::symlink("node_modules", &app).unwrap();
+    assert!(check_unpacked(&t, &ver)
+        .unwrap_err()
+        .contains("Vitruvian Relay.app is missing"));
+    // And an updater refuses such a release before running its installer.
+    fn no_app(into: &Path, ver: &Version) {
+        good_layout(into, ver);
+        std::fs::remove_dir_all(into.join(folder_name(ver)).join("Vitruvian Relay.app")).unwrap();
+    }
+    let (o, _t) = opts("layout-no-app");
+    let mut h = Fake::new();
+    h.layout = no_app;
+    match run(&o, &h, Mode::Update) {
+        Err(Failure::Refused(why)) => {
+            assert!(why.contains("Vitruvian Relay.app is missing"), "{why}")
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(h.installed(), 0);
 }

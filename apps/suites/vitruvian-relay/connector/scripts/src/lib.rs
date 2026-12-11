@@ -1147,13 +1147,31 @@ pub(crate) fn sign(
     identifier: &str,
     backoff: Duration,
 ) -> Result<()> {
+    sign_path(tools, id, bin, Some(identifier), backoff)
+}
+
+/// [`sign`], for a binary or a bundle. `identifier: None` leaves the
+/// signing identifier to codesign, which for a bundle is its
+/// `CFBundleIdentifier`.
+pub(crate) fn sign_path(
+    tools: &Tools,
+    id: &Identity,
+    bin: &Path,
+    identifier: Option<&str>,
+    backoff: Duration,
+) -> Result<()> {
     let mut last = String::new();
     for attempt in 1..=SIGN_ATTEMPTS {
-        let signed = run(Command::new(&tools.codesign)
-            .args(["--force", "--strip-disallowed-xattrs"])
-            .args(["--options", "runtime", "--timestamp"])
-            .args(["--identifier", identifier, "--sign", &id.hash])
-            .arg(bin))?;
+        let mut cmd = Command::new(&tools.codesign);
+        cmd.args(["--force", "--strip-disallowed-xattrs"]).args([
+            "--options",
+            "runtime",
+            "--timestamp",
+        ]);
+        if let Some(identifier) = identifier {
+            cmd.args(["--identifier", identifier]);
+        }
+        let signed = run(cmd.args(["--sign", &id.hash]).arg(bin))?;
         if signed.status.success() {
             let verify = run(Command::new(&tools.codesign)
                 .args(["--verify", "--strict"])

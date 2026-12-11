@@ -1126,6 +1126,7 @@ fn release_dir(w: &World) -> PathBuf {
     )
     .unwrap();
     fake_package(&dir.join("node_modules"), &rg_platform().unwrap());
+    crate::bundle::assemble_app(&dir, &dir.join("vrelay"), "9.9.9").unwrap();
     dir
 }
 
