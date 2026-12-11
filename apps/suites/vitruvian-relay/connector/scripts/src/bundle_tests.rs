@@ -257,3 +257,174 @@ fn a_failed_assemble_leaves_no_app_and_a_retry_works() {
     std::fs::write(&vrelay, b"x").unwrap();
     assert!(assemble_app(&dir, &vrelay, "0.2.0").is_ok());
 }
+
+/// [`fake_setup_app`] as a zip in the shape rules_apple writes: stored files,
+/// the app's folders as entries of their own, and a name that starts with the
+/// app's folder. Returns the zip's path.
+pub(crate) fn fake_setup_zip(dir: &std::path::Path, cpu: &str) -> std::path::PathBuf {
+    use crate::mcpb::{zip, Entry};
+    let app = crate::layout::fake_setup_app(&dir.join("unzipped"), cpu);
+    let name = "Vitruvian Desktop Relay Setup.app";
+    let mut entries = vec![Entry {
+        path: format!("{name}/"),
+        mode: 0o755,
+        data: Vec::new(),
+    }];
+    for rel in [
+        "Contents/Info.plist",
+        "Contents/MacOS/VitruvianDesktopRelaySetup",
+        "Contents/Resources/AppIcon.icns",
+    ] {
+        let path = app.join(rel);
+        entries.push(Entry {
+            path: format!("{name}/{rel}"),
+            mode: if rel.contains("MacOS") { 0o755 } else { 0o644 },
+            data: std::fs::read(path).unwrap(),
+        });
+    }
+    let out = dir.join("VitruvianDesktopRelaySetup.zip");
+    std::fs::write(&out, zip(&entries).unwrap()).unwrap();
+    out
+}
+
+// ---- The setup app inside the app ------------------------------------------
+
+/// A bundle to put the setup app in: the app folder, empty.
+fn empty_app(dir: &std::path::Path) -> std::path::PathBuf {
+    let app = dir.join(APP_NAME);
+    std::fs::create_dir_all(app.join("Contents")).unwrap();
+    app
+}
+
+#[test]
+fn the_setup_app_goes_in_contents_helpers_from_an_unpacked_app() {
+    let dir = test_dir("bundle-setup-dir");
+    let app = empty_app(&dir);
+    let src = crate::layout::fake_setup_app(&dir.join("src"), "arm64");
+    let nested = place_setup_app(&app, &src).unwrap();
+    assert_eq!(
+        nested,
+        app.join("Contents/Helpers/Vitruvian Desktop Relay Setup.app")
+    );
+    assert_eq!(nested, setup_app_path(&app));
+    assert!(has_setup_app(&app));
+    assert_eq!(
+        std::fs::read(setup_executable(&app)).unwrap(),
+        std::fs::read(src.join("Contents/MacOS/VitruvianDesktopRelaySetup")).unwrap()
+    );
+    assert_eq!(
+        std::fs::metadata(setup_executable(&app))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+    assert_eq!(SETUP_BUNDLE_ID, "dev.vitruvian.vrelay.setup");
+    // The same one again is refused, not mixed in.
+    assert!(place_setup_app(&app, &src)
+        .unwrap_err()
+        .contains("already exists"));
+}
+
+#[test]
+fn the_setup_app_comes_out_of_the_zip_bazel_builds() {
+    let dir = test_dir("bundle-setup-zip");
+    let app = empty_app(&dir);
+    let zip = fake_setup_zip(&dir.join("src"), "arm64");
+    place_setup_app(&app, &zip).unwrap();
+    let nested = setup_app_path(&app);
+    // The same tree as the unpacked app, modes included.
+    assert_eq!(
+        crate::payload::tree_hash(&nested).unwrap(),
+        crate::payload::tree_hash(&dir.join("src/unzipped/Vitruvian Desktop Relay Setup.app"))
+            .unwrap()
+    );
+    assert_eq!(
+        std::fs::read(nested.join("Contents/Resources/AppIcon.icns")).unwrap(),
+        b"icns"
+    );
+    assert_eq!(
+        std::fs::metadata(setup_executable(&app))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o755
+    );
+}
+
+#[test]
+fn a_setup_app_that_is_not_one_is_refused_and_leaves_nothing() {
+    use crate::mcpb::{zip, Entry};
+    let dir = test_dir("bundle-setup-bad");
+    let app = empty_app(&dir);
+    let entry = |path: &str, mode: u32| Entry {
+        path: path.to_string(),
+        mode,
+        data: b"x".to_vec(),
+    };
+    let write = |name: &str, entries: &[Entry]| {
+        let p = dir.join(name);
+        std::fs::write(&p, zip(entries).unwrap()).unwrap();
+        p
+    };
+    let cases: [(std::path::PathBuf, &str); 6] = [
+        // An app with no executable.
+        (
+            {
+                let a = dir.join("noexe/Vitruvian Desktop Relay Setup.app");
+                std::fs::create_dir_all(a.join("Contents")).unwrap();
+                a
+            },
+            "no Contents/MacOS/VitruvianDesktopRelaySetup",
+        ),
+        // A zip of another app, one with a stray file beside the app, a link,
+        // not a zip at all, and nothing there.
+        (
+            write(
+                "other.zip",
+                &[entry("Other.app/Contents/MacOS/Other", 0o755)],
+            ),
+            "only a Vitruvian Desktop Relay Setup.app is expected",
+        ),
+        (
+            write(
+                "stray.zip",
+                &[
+                    entry(
+                        "Vitruvian Desktop Relay Setup.app/Contents/MacOS/VitruvianDesktopRelaySetup",
+                        0o755,
+                    ),
+                    entry("README", 0o644),
+                ],
+            ),
+            "only a Vitruvian Desktop Relay Setup.app is expected",
+        ),
+        (
+            write(
+                "link.zip",
+                &[entry(
+                    "Vitruvian Desktop Relay Setup.app/Contents/MacOS/x",
+                    0o120777,
+                )],
+            ),
+            "is a link",
+        ),
+        ({
+            let p = dir.join("junk.zip");
+            std::fs::write(&p, b"not a zip").unwrap();
+            p
+        }, "not a zip"),
+        (dir.join("nowhere.zip"), "read the setup app"),
+    ];
+    for (src, why) in cases {
+        let err = place_setup_app(&app, &src).unwrap_err();
+        assert!(err.contains(why), "{why}: {err}");
+        assert!(!has_setup_app(&app), "{why}: a partial app was left");
+        assert!(
+            !app.join(HELPERS).exists(),
+            "{why}: an empty Helpers folder was left"
+        );
+    }
+}

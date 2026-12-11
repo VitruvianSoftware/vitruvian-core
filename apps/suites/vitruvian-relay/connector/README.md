@@ -72,7 +72,11 @@ bazel run //apps/suites/vitruvian-relay/connector/scripts:install    # -- --unsi
 bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
 ```
 
-This installer signs the binary with your Developer ID. Either way it copies
+This installer signs the binary with your Developer ID. To put the setup
+window in the app too, build it (`bazel build --config=macos-app
+//apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup`) and
+add `--setup-app bazel-bin/apps/suites/vitruvian-relay/connector/setup/VitruvianDesktopRelaySetup.zip`
+(`scripts:package` takes the same flag). Either way it copies
 desktop-commander next to the binary, checks that search works, and only then
 replaces a running agent. If loading the new copy fails it puts the old one
 back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
