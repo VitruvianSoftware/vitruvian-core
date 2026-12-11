@@ -72,6 +72,47 @@ desktop-commander next to the binary, checks that search works, and only then
 replaces a running agent. If loading the new copy fails it puts the old one
 back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
 
+## macOS permissions
+
+macOS asks before a program opens some folders or controls another app. Every
+command a remote call runs is started by vrelay, so macOS asks about vrelay:
+"vrelay" would like to ... The dialog appears on the Mac the first time a
+remote call needs it.
+
+**The call waits until someone answers.** A call gets at most 90 seconds
+(`CALL_BUDGET_SECS`). If nobody is at the Mac to click, it fails.
+
+The two you are most likely to see:
+
+| The dialog | What sets it off | Where to change it later |
+|---|---|---|
+| "vrelay" would like to access files in your Desktop folder | The first call that lists or reads something in `~/Desktop` | System Settings → Privacy & Security → Files & Folders → vrelay |
+| "vrelay" wants access to control "System Events" | The first call that runs AppleScript (`osascript`) that talks to System Events | System Settings → Privacy & Security → Automation → vrelay |
+
+Others work the same way, and each asks once:
+
+- **Other folders:** Documents, Downloads, iCloud Drive, and removable and
+  network drives.
+- **Other apps:** AppleScript aimed at Finder, Safari, Mail and so on, one app
+  at a time.
+- **Typing and the screen:** pressing keys or clicking through AppleScript also
+  needs Accessibility, and capturing the screen needs Screen Recording. Each
+  has its own dialog and its own pane under Privacy & Security.
+
+Good to know:
+
+- **Don't Allow sticks.** macOS does not ask again, and the call fails. Turn it
+  on in the pane named above.
+- **Other apps' data may be refused with no dialog.** When vrelay tried to read
+  another app's data on a Mac running macOS 27, macOS refused it without asking.
+  Full Disk Access (Privacy & Security → Full Disk Access) is the switch macOS
+  provides for that. vrelay never asks for that; turn it on only if you want remote
+  calls to reach everything on the Mac.
+- **Updates keep your answers.** macOS recognises vrelay by where it is
+  installed and by our signature, and every release keeps both. A copy signed
+  any other way (`--unsigned`, or by another developer) looks like a new program
+  to macOS, so it asks again.
+
 ## Releases and updates
 
 A merged `fix` or `feat` to this folder makes release-please open a release PR.
@@ -282,6 +323,12 @@ both, as each lists the plugin under its own marketplace. (Checked with
 codex-cli 0.174.0 in a scratch `CODEX_HOME`, installing 0.1.1.)
 
 ## Commands
+
+The install does not put `vrelay` on your `PATH`. `vrelay` below means
+`~/.local/share/vrelay/vrelay`: run it by that path, or add
+`alias vrelay=~/.local/share/vrelay/vrelay` to your shell profile. You don't
+need to start it yourself: the LaunchAgent runs `vrelay run` at login and
+restarts it if it stops.
 
 | Command | What it does |
 |---|---|
