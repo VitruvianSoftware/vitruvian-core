@@ -366,10 +366,11 @@ fn cmd_run(cfg: &Config) -> Result<()> {
 }
 
 /// What `vrelay run` reads the macOS permission state with, for
-/// `status.json`, at start, on every `SIGHUP` and once a minute. Each time
-/// it first acts on a request from `vrelay permissions`, so macOS asks for
-/// this app (the dialogs are this process's), then reads. Off a Mac there
-/// is nothing to read or ask.
+/// `status.json`, at start, on every `SIGHUP`, once a minute and when an
+/// asking finishes. Each time it first starts asking about a request from
+/// `vrelay permissions` on a thread of its own, so macOS asks for this app
+/// (the dialogs are this process's) without holding up the read. Off a Mac
+/// there is nothing to read or ask.
 fn permission_check(
     cfg: &Config,
     log: vitruvian_relay_connector::bridge::Log,
@@ -378,14 +379,17 @@ fn permission_check(
     {
         use vitruvian_relay_connector::privacy::{SystemAsker, SystemProbe};
         let (dir, home) = (cfg.dir.clone(), cfg.home.clone());
-        Some(Arc::new(move || {
-            permissions::answer_then_read(
+        let asking = Arc::new(permissions::Asking::default());
+        Some(Arc::new(move |done| {
+            permissions::ask_and_read(
+                &asking,
                 &dir,
                 &home,
-                &SystemAsker,
+                Arc::new(SystemAsker),
                 &SystemProbe,
                 &now_unix,
-                &|s| log(s),
+                log.clone(),
+                done,
             )
         }))
     }

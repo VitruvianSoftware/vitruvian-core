@@ -244,10 +244,15 @@ impl Default for Timing {
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// Given `cap`, a number in `0..=cap`.
 pub type Rng = Arc<Mutex<dyn FnMut(u64) -> u64 + Send>>;
+/// Asks the permission reader for one more read soon. Safe to call from
+/// any thread, any number of times (reads do not pile up).
+pub type ReadAgain = Arc<dyn Fn() + Send + Sync>;
 /// Reads the macOS permission state (`privacy::report` with the system
 /// probe). It blocks on macOS calls, so it only ever runs on a blocking
-/// thread.
-pub type PermissionCheck = Arc<dyn Fn() -> crate::privacy::Report + Send + Sync>;
+/// thread. It is handed a [`ReadAgain`] for work it starts on a thread of
+/// its own (asking about a `vrelay permissions` request) to call when done,
+/// so the answers are read at once rather than on the next tick.
+pub type PermissionCheck = Arc<dyn Fn(&ReadAgain) -> crate::privacy::Report + Send + Sync>;
 
 /// Reconnect delay for attempt `n` (from 0), in seconds: full jitter up to
 /// `min(60, 2^n)`, never under 1. So the first retry is 1 s, none is 0 s,
@@ -2179,13 +2184,17 @@ async fn read_permissions_loop(
 ) {
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let read_again: ReadAgain = {
+        let again = again.clone();
+        Arc::new(move || again.notify_one())
+    };
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             _ = again.notified() => {}
         }
-        let check = check.clone();
-        match tokio::task::spawn_blocking(move || check()).await {
+        let (check, read_again) = (check.clone(), read_again.clone());
+        match tokio::task::spawn_blocking(move || check(&read_again)).await {
             Ok(report) => {
                 *cell.lock().unwrap() = Some(report.to_json());
                 rewrite.notify_one();

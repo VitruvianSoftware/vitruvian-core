@@ -2935,7 +2935,7 @@ async fn a_refused_link_says_why_until_one_is_welcomed() {
 /// A check that counts its runs: each report, read now, names its number
 /// as the responsible program (`/check/<n>`).
 fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
-    Arc::new(move || {
+    Arc::new(move |_| {
         let i = n.fetch_add(1, Ordering::SeqCst) + 1;
         crate::privacy::Report {
             checked_at: now_unix(),
@@ -2944,6 +2944,8 @@ fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
                 crate::privacy::Service::Desktop,
                 crate::privacy::State::Allowed,
             )],
+            asking: None,
+            handled: None,
         }
     })
 }
@@ -3004,6 +3006,87 @@ async fn permissions_are_checked_again_on_their_own_tick() {
     until("three checks", || check_no(&dir).is_some_and(|i| i >= 3)).await;
 }
 
+/// A `vrelay permissions` request whose AppleScript dialog nobody answers
+/// (the asker waits until the test lets it go): the reads go on, on their
+/// own tick, and the status says what waits for an answer. Once answered,
+/// a read follows at once (no tick in time) and names the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialog_nobody_answers_never_stops_the_permission_reads() {
+    use crate::permissions::{ask_and_read, write_request, Asking};
+    use crate::privacy::{Asker, Probe, Service, State};
+
+    struct Gate(Mutex<std::sync::mpsc::Receiver<()>>);
+    impl Asker for Gate {
+        fn list_folder(&self, _: &Path) {}
+        fn ask_applescript(&self) {
+            let _ = self.0.lock().unwrap().recv();
+        }
+        fn ask_accessibility(&self) {}
+        fn ask_screen_recording(&self) {}
+    }
+    struct Probed;
+    impl Probe for Probed {
+        fn preflight(&self, _: &str) -> Option<i32> {
+            Some(0)
+        }
+        fn applescript(&self) -> State {
+            State::Allowed
+        }
+        fn responsible(&self) -> Option<String> {
+            None
+        }
+    }
+
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-asking");
+    let id = write_request(&dir, &[Service::AppleScript], now_unix()).unwrap();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let asker: Arc<dyn Asker + Send + Sync> = Arc::new(Gate(Mutex::new(gate)));
+    let asking = Arc::new(Asking::default());
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some({
+        let (dir, n) = (dir.clone(), n.clone());
+        Arc::new(move |done| {
+            let i = n.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut r = ask_and_read(
+                &asking,
+                &dir,
+                Path::new("/nonexistent-home"),
+                asker.clone(),
+                &Probed,
+                &now_unix,
+                Arc::new(|_| {}),
+                done,
+            );
+            r.responsible = Some(format!("/check/{i}"));
+            r
+        })
+    });
+    let _run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("three reads while the dialog waits", || {
+        check_no(&dir).is_some_and(|i| i >= 3)
+    })
+    .await;
+    assert_eq!(
+        status_json(&dir)["permissions"]["asking"]["items"],
+        json!(["applescript"])
+    );
+    let out = crate::status::render(&dir, now_unix());
+    assert!(
+        out.ends_with("  Waiting for an answer on the Mac: Control other apps (AppleScript)\n"),
+        "{out}"
+    );
+    release.send(()).unwrap();
+    until("the request named as handled", || {
+        status_json(&dir)["permissions"]["handled"] == json!(id)
+    })
+    .await;
+    assert!(status_json(&dir)["permissions"].get("asking").is_none());
+}
+
 /// Without a check (a test, or off a Mac) the status has no `permissions`.
 #[tokio::test(flavor = "multi_thread")]
 async fn no_check_no_permissions_in_the_status() {
@@ -3034,7 +3117,7 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
     };
     p.permissions = Some({
         let runs = runs.clone();
-        Arc::new(move || {
+        Arc::new(move |_| {
             match runs.fetch_add(1, Ordering::SeqCst) {
                 0 => {
                     let _ = gate.lock().unwrap().recv();
@@ -3046,6 +3129,8 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
                 checked_at: now_unix(),
                 responsible: None,
                 items: vec![],
+                asking: None,
+                handled: None,
             }
         })
     });

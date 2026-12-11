@@ -159,6 +159,14 @@ impl Probe for SystemProbe {
     }
 }
 
+/// What the agent is asking macOS about right now, for a request from
+/// `vrelay permissions`, and since when (seconds since the epoch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskingNow {
+    pub items: Vec<Service>,
+    pub since: u64,
+}
+
 /// One reading of every service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
@@ -167,13 +175,21 @@ pub struct Report {
     pub responsible: Option<String>,
     /// In [`ALL`]'s order.
     pub items: Vec<(Service, State)>,
+    /// A request still being asked about (a dialog may be waiting), as the
+    /// read began.
+    pub asking: Option<AskingNow>,
+    /// The id of the last request the agent finished asking about before
+    /// this read began, so the read has its answers.
+    pub handled: Option<String>,
 }
 
 impl Report {
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
-    /// the shared crate's report format.
+    /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
+    /// "since": N}` while a request is being asked about and `"handled": "<id>"`
+    /// once one has been.
     pub fn to_json(&self) -> serde_json::Value {
-        macos_permissions::Report {
+        let mut v = macos_permissions::Report {
             checked_at: self.checked_at,
             responsible: self.responsible.clone(),
             items: self
@@ -182,13 +198,41 @@ impl Report {
                 .map(|(s, st)| (s.key().to_string(), *st))
                 .collect(),
         }
-        .to_json()
+        .to_json();
+        if let Some(o) = v.as_object_mut() {
+            if let Some(a) = &self.asking {
+                let keys: Vec<&str> = a.items.iter().map(|s| s.key()).collect();
+                o.insert(
+                    "asking".into(),
+                    serde_json::json!({"items": keys, "since": a.since}),
+                );
+            }
+            if let Some(id) = &self.handled {
+                o.insert("handled".into(), serde_json::json!(id));
+            }
+        }
+        v
     }
 
     /// The reverse of [`Report::to_json`]. Keys this version does not know
     /// are skipped.
     pub fn from_json(v: &serde_json::Value) -> Option<Report> {
         let r = macos_permissions::Report::from_json(v)?;
+        let asking = v.get("asking").and_then(|a| {
+            let keys: Vec<&str> = a
+                .get("items")?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            Some(AskingNow {
+                items: ALL
+                    .into_iter()
+                    .filter(|s| keys.contains(&s.key()))
+                    .collect(),
+                since: a.get("since")?.as_u64()?,
+            })
+        });
         Some(Report {
             checked_at: r.checked_at,
             responsible: r.responsible,
@@ -196,6 +240,11 @@ impl Report {
                 .into_iter()
                 .filter_map(|s| r.items.get(s.key()).map(|st| (s, *st)))
                 .collect(),
+            asking,
+            handled: v
+                .get("handled")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
         })
     }
 }
@@ -216,6 +265,8 @@ pub fn report(probe: &dyn Probe, now: u64) -> Report {
                 (s, state)
             })
             .collect(),
+        asking: None,
+        handled: None,
     }
 }
 
@@ -250,7 +301,9 @@ fn app_name(path: &str) -> String {
 ///   …
 /// ```
 ///
-/// With every folder not asked yet, a last line says how to set them up.
+/// While the agent is asking about a request, a line says what still waits
+/// for an answer on the Mac. Otherwise, with every folder not asked yet, a
+/// last line says how to set them up.
 pub fn render(r: &Report) -> String {
     let who = r
         .responsible
@@ -259,6 +312,14 @@ pub fn render(r: &Report) -> String {
     let mut out = format!("Permissions (checked as {who}):\n");
     for (s, st) in &r.items {
         out.push_str(&format!("  {}: {}\n", s.label(), describe(*st)));
+    }
+    if let Some(a) = r.asking.as_ref().filter(|a| !a.items.is_empty()) {
+        let labels: Vec<&str> = a.items.iter().map(|s| s.label()).collect();
+        out.push_str(&format!(
+            "  Waiting for an answer on the Mac: {}\n",
+            labels.join(", ")
+        ));
+        return out;
     }
     let mut folders = r.items.iter().filter(|(s, _)| s.is_folder()).peekable();
     if folders.peek().is_some() && folders.all(|(_, st)| *st == State::NotAsked) {
@@ -295,13 +356,73 @@ impl Asker for SystemAsker {
         let _ = std::fs::read_dir(path);
     }
     fn ask_applescript(&self) {
-        let _ = macos_permissions::request_automation(APPLESCRIPT_TARGET);
+        let _ = ask_applescript_with(&SystemEventsApp);
     }
     fn ask_accessibility(&self) {
         let _ = macos_permissions::request_accessibility();
     }
     fn ask_screen_recording(&self) {
         let _ = macos_permissions::request_screen_capture();
+    }
+}
+
+/// System Events, as asking about AppleScript needs it: macOS can only ask
+/// while it is running (otherwise the check answers -600, unknown, and no
+/// dialog appears). [`SystemEventsApp`], or a test's fake.
+pub trait SystemEvents {
+    /// Whether vrelay may drive it, with no dialog.
+    fn state(&self) -> State;
+    /// Starts it in the background, without bringing it forward.
+    fn launch(&self);
+    /// Asks, showing macOS's dialog if it never has. Blocks until answered.
+    fn ask(&self) -> State;
+    fn sleep(&self, d: std::time::Duration);
+}
+
+/// How long [`ask_applescript_with`] waits for System Events to start.
+pub const SYSTEM_EVENTS_START_SECS: u64 = 5;
+
+/// Asks about AppleScript. When the check cannot answer (System Events is
+/// not running), launches it first and waits up to
+/// [`SYSTEM_EVENTS_START_SECS`] for an answer, then asks. Returns what the
+/// ask said: still unknown if System Events never started.
+pub fn ask_applescript_with(se: &dyn SystemEvents) -> State {
+    if se.state() == State::Unknown {
+        se.launch();
+        let step = std::time::Duration::from_millis(250);
+        for _ in 0..(SYSTEM_EVENTS_START_SECS * 4) {
+            se.sleep(step);
+            if se.state() != State::Unknown {
+                break;
+            }
+        }
+    }
+    se.ask()
+}
+
+/// The real System Events, through `/usr/bin/open` and the shared crate.
+pub struct SystemEventsApp;
+
+impl SystemEvents for SystemEventsApp {
+    fn state(&self) -> State {
+        macos_permissions::automation(APPLESCRIPT_TARGET)
+    }
+    fn launch(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("/usr/bin/open")
+                .args(["-g", "-j", "-b", APPLESCRIPT_TARGET])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+    fn ask(&self) -> State {
+        macos_permissions::request_automation(APPLESCRIPT_TARGET)
+    }
+    fn sleep(&self, d: std::time::Duration) {
+        std::thread::sleep(d);
     }
 }
 

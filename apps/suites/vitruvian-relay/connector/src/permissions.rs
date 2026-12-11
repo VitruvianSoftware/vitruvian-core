@@ -23,11 +23,14 @@
 //!
 //! The terminal never asks macOS itself: a dialog it caused would be for
 //! the terminal app, not for Vitruvian Relay. It writes a request
-//! ([`write_request`], `permission-request.json` in the state folder) and
-//! sends the running agent a `SIGHUP`; the agent ([`answer_then_read`])
-//! takes the request, makes macOS ask (privacy.rs `act_on_request`), and
-//! then reads the permissions again for `status.json`, where this command
-//! watches for the answers.
+//! ([`write_request`], `permission-request.json` in the state folder, with
+//! an id) and sends the running agent a `SIGHUP`. The agent ([`ask_and_read`],
+//! on each permission read) takes the request and makes macOS ask on a
+//! thread of its own ([`Asking`]), so a dialog nobody answers never holds up
+//! the reads or `status.json`; while it waits, the report says what it is
+//! asking about. When the asking is done the report names the request's id
+//! (`handled`), and this command, which watches `status.json` for it, shows
+//! the answers.
 //!
 //! Only this command (and the offer after `vrelay login`) writes a request:
 //! no remote call and no `vrelay mcp` tool can, and a request names services
@@ -37,12 +40,15 @@
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::bridge::Log;
 use crate::config::Config;
-use crate::privacy::{self, Asker, Probe, Report, Service, State};
+use crate::link::ReadAgain;
+use crate::privacy::{self, Asker, AskingNow, Probe, Report, Service, State};
 use crate::Result;
 
 /// The request's file name, in the state folder.
@@ -54,36 +60,66 @@ pub const WAIT_SECS: u64 = 120;
 /// How long it waits for the agent's first permission read, when it has
 /// none yet (it was just started).
 const FIRST_READ_SECS: u64 = 10;
+/// The longest request id taken from the file.
+const MAX_ID_LEN: usize = 64;
 
 const NOT_RUNNING: &str =
     "vrelay is not running on this Mac. Run the install again, then try once more.";
 const NOT_A_TERMINAL: &str = "Run this in a terminal on the Mac to set them up.";
 const TIMED_OUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
+const NO_SYSTEM_EVENTS: &str =
+    "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
+const TURN_ON_IN_SETTINGS: &str = "If you clicked Open System Settings, turn on Vitruvian Relay \
+                                   there; vrelay sees the change within a minute.";
 
 /// Where the installer puts the app (scripts `Paths.app`), under `home`.
 pub fn app_path(home: &Path) -> PathBuf {
     home.join(".local/share/vrelay/Vitruvian Relay.app")
 }
 
-/// Writes the request for `items` (0600, through a temporary file and a
-/// rename, so the agent never reads half of one). Only their keys go in,
-/// each once; Full Disk Access is left out.
-pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<()> {
+/// A request from `vrelay permissions`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// Random; the agent names it in its report once it has asked.
+    pub id: String,
+    pub items: Vec<Service>,
+}
+
+/// 16 random hex digits (the time and process id if the system has no
+/// randomness to give).
+fn new_id() -> String {
+    use ring::rand::SecureRandom;
+    let mut b = [0u8; 8];
+    if ring::rand::SystemRandom::new().fill(&mut b).is_ok() {
+        return b.iter().map(|x| format!("{x:02x}")).collect();
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    format!("{nanos:x}{:x}", std::process::id())
+}
+
+/// Writes a request for `items` (0600, through a temporary file and a
+/// rename, so the agent never reads half of one) and returns its id. Only
+/// their keys go in, each once; Full Disk Access is left out.
+pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> {
     let keys: Vec<&str> = privacy::ALL
         .into_iter()
         .filter(|s| *s != Service::FullDiskAccess && items.contains(s))
         .map(Service::key)
         .collect();
-    let body = json!({"created_at": now, "items": keys});
-    crate::state::write_private(&dir.join(REQUEST_FILE), body.to_string().as_bytes())
+    let id = new_id();
+    let body = json!({"id": id, "created_at": now, "items": keys});
+    crate::state::write_private(&dir.join(REQUEST_FILE), body.to_string().as_bytes())?;
+    Ok(id)
 }
 
 /// Takes the request, if there is one: the file is removed whatever it
 /// holds. `None` if there is none, it is not a plain file, it does not
-/// parse, it is older than [`REQUEST_MAX_AGE_SECS`], or it names nothing
-/// this version can ask about. Keys it does not know, and Full Disk Access,
-/// are skipped.
-pub fn take_request(dir: &Path, now: u64) -> Option<Vec<Service>> {
+/// parse or has no id, it is older than [`REQUEST_MAX_AGE_SECS`], or it
+/// names nothing this version can ask about. Keys it does not know, and
+/// Full Disk Access, are skipped.
+pub fn take_request(dir: &Path, now: u64) -> Option<Request> {
     let path = dir.join(REQUEST_FILE);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     let bytes = meta
@@ -97,6 +133,11 @@ pub fn take_request(dir: &Path, now: u64) -> Option<Vec<Service>> {
     if now.saturating_sub(created) > REQUEST_MAX_AGE_SECS {
         return None;
     }
+    let id = v
+        .get("id")?
+        .as_str()
+        .filter(|i| !i.is_empty() && i.len() <= MAX_ID_LEN)?
+        .to_string();
     let keys: Vec<&str> = v
         .get("items")?
         .as_array()?
@@ -107,30 +148,114 @@ pub fn take_request(dir: &Path, now: u64) -> Option<Vec<Service>> {
         .into_iter()
         .filter(|s| *s != Service::FullDiskAccess && keys.contains(&s.key()))
         .collect();
-    (!items.is_empty()).then_some(items)
+    (!items.is_empty()).then_some(Request { id, items })
 }
 
-/// What `vrelay run` does each time it reads the permissions (at start, on
-/// every `SIGHUP` and once a minute, on a blocking thread): first it acts
-/// on a waiting request, which may show macOS's dialogs and wait for them,
-/// then it reads, so the report has the answers.
-pub fn answer_then_read(
-    dir: &Path,
-    home: &Path,
-    asker: &dyn Asker,
-    probe: &dyn Probe,
-    now: &dyn Fn() -> u64,
-    log: &dyn Fn(&str),
-) -> Report {
-    if let Some(items) = take_request(dir, now()) {
-        let keys: Vec<&str> = items.iter().map(|s| s.key()).collect();
+/// The agent's asking: at most one request at a time, each on a thread of
+/// its own, so a dialog nobody answers holds up nothing else.
+#[derive(Default)]
+pub struct Asking {
+    state: Mutex<AskState>,
+}
+
+#[derive(Default)]
+struct AskState {
+    now: Option<AskingNow>,
+    handled: Option<String>,
+}
+
+impl Asking {
+    /// If nothing is being asked about, takes a waiting request and starts
+    /// asking about it on a new thread, which calls `done` when finished
+    /// (so the answers are read at once). While a request is being asked
+    /// about, a new one stays on disk until then. True if it started one.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(
+        self: &Arc<Self>,
+        dir: &Path,
+        home: &Path,
+        asker: Arc<dyn Asker + Send + Sync>,
+        now: u64,
+        log: Log,
+        done: ReadAgain,
+    ) -> bool {
+        let req = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.now.is_some() {
+                return false;
+            }
+            let Some(req) = take_request(dir, now) else {
+                return false;
+            };
+            st.now = Some(AskingNow {
+                items: req.items.clone(),
+                since: now,
+            });
+            req
+        };
+        let keys: Vec<&str> = req.items.iter().map(|s| s.key()).collect();
         log(&format!(
             "asking macOS about: {} (vrelay permissions)",
             keys.join(", ")
         ));
-        privacy::act_on_request(&items, home, asker);
+        let (me, home) = (self.clone(), home.to_path_buf());
+        let thread_log = log.clone();
+        let spawned = std::thread::Builder::new()
+            .name("vrelay-permissions".into())
+            .spawn(move || {
+                let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    privacy::act_on_request(&req.items, &home, &*asker)
+                }));
+                if asked.is_err() {
+                    thread_log("asking macOS about the permissions failed (a panic)");
+                }
+                me.finish(req.id);
+                done();
+            });
+        if let Err(e) = spawned {
+            log(&format!("could not start asking macOS: {e}"));
+            self.state.lock().unwrap_or_else(|e| e.into_inner()).now = None;
+            return false;
+        }
+        true
     }
-    privacy::report(probe, now())
+
+    fn finish(&self, id: String) {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.now = None;
+        st.handled = Some(id);
+    }
+
+    /// What is being asked about, and the last request finished.
+    pub fn snapshot(&self) -> (Option<AskingNow>, Option<String>) {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        (st.now.clone(), st.handled.clone())
+    }
+}
+
+/// What `vrelay run` does each time it reads the permissions (at start, on
+/// every `SIGHUP`, once a minute, and when asking finishes, on a blocking
+/// thread): starts asking about a waiting request, if nothing is being
+/// asked about yet, then reads. The report says what is still being asked
+/// about and which request was last finished, both as they were before the
+/// read began, so a report naming a request has its answers.
+#[allow(clippy::too_many_arguments)]
+pub fn ask_and_read(
+    asking: &Arc<Asking>,
+    dir: &Path,
+    home: &Path,
+    asker: Arc<dyn Asker + Send + Sync>,
+    probe: &dyn Probe,
+    now: &dyn Fn() -> u64,
+    log: Log,
+    done: &ReadAgain,
+) -> Report {
+    asking.start(dir, home, asker, now(), log, done.clone());
+    let (now_asking, handled) = asking.snapshot();
+    let mut r = privacy::report(probe, now());
+    r.asking = now_asking;
+    r.handled = handled;
+    r
 }
 
 /// Opens things for the person: [`SystemOpener`], or a test's fake.
@@ -238,19 +363,47 @@ fn state_of(r: &Report, s: Service) -> State {
 }
 
 /// The questions about the optional ones, in this order.
-fn optional_question(s: Service) -> Option<&'static str> {
-    match s {
-        Service::AppleScript => Some("Let remote calls control other apps with AppleScript?"),
-        Service::Accessibility => Some(
-            "Let remote calls press keys and click for you? This also lets them read what apps show.",
-        ),
-        Service::ScreenRecording => Some("Let remote calls see your screen?"),
-        Service::FullDiskAccess => Some(
-            "Give remote calls Full Disk Access? This reaches everything, including Mail, \
-             Messages and other apps' data. Most people should say no.",
-        ),
-        _ => None,
+const OPTIONAL: [(Service, &str); 4] = [
+    (
+        Service::AppleScript,
+        "Let remote calls control other apps with AppleScript?",
+    ),
+    (
+        Service::Accessibility,
+        "Let remote calls press keys and click for you? This also lets them read what apps show.",
+    ),
+    (
+        Service::ScreenRecording,
+        "Let remote calls see your screen?",
+    ),
+    (
+        Service::FullDiskAccess,
+        "Give remote calls Full Disk Access? This reaches everything, including Mail, \
+         Messages and other apps' data. Most people should say no.",
+    ),
+];
+
+/// What to say after the wait about what was chosen and is not allowed
+/// yet: AppleScript still unknown means macOS could not ask at all;
+/// Accessibility and Screen Recording are switched on in System Settings,
+/// after the asking is over.
+/// (`answered`: the last report came after the asking was done.)
+fn follow_ups(chosen: &[Service], last: Option<&Report>, answered: bool) -> Vec<&'static str> {
+    let st = |s| last.map_or(State::Unknown, |r| state_of(r, s));
+    let mut out = Vec::new();
+    if answered
+        && chosen.contains(&Service::AppleScript)
+        && st(Service::AppleScript) == State::Unknown
+    {
+        out.push(NO_SYSTEM_EVENTS);
     }
+    if [Service::Accessibility, Service::ScreenRecording]
+        .into_iter()
+        .any(|s| chosen.contains(&s) && st(s) != State::Allowed)
+    {
+        out.push(TURN_ON_IN_SETTINGS);
+    }
+    out
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
@@ -323,18 +476,10 @@ pub fn run_with(
             chosen.extend(&recommended);
         }
     }
-    for s in [
-        Service::AppleScript,
-        Service::Accessibility,
-        Service::ScreenRecording,
-        Service::FullDiskAccess,
-    ] {
+    for (s, q) in OPTIONAL {
         if state_of(&current, s) == State::Allowed {
             continue;
         }
-        let Some(q) = optional_question(s) else {
-            continue;
-        };
         offered = true;
         if !ask(input, out, &format!("{q} [y/N] "), false) {
             continue;
@@ -359,7 +504,7 @@ pub fn run_with(
     }
 
     let asked_at = now();
-    write_request(&cfg.dir, &chosen, asked_at)?;
+    let id = write_request(&cfg.dir, &chosen, asked_at)?;
     if !agent.nudge(now()) {
         return Err(NOT_RUNNING.into());
     }
@@ -367,24 +512,29 @@ pub fn run_with(
         out,
         "Answer the questions macOS shows on this Mac's screen.\n",
     )?;
-    // Only a read the agent made after the request counts: one from before
-    // may already say "unknown" for something it is about to ask.
+    // Done once a report names this request: the agent read it after it
+    // finished asking. (A report from the same second may predate that.)
     let mut last = None;
+    let mut answered = false;
     while now().saturating_sub(asked_at) < WAIT_SECS {
         sleep(Duration::from_secs(1));
-        let Some(r) = agent
-            .permissions(now())
-            .filter(|r| r.checked_at >= asked_at)
-        else {
+        let Some(r) = agent.permissions(now()) else {
             continue;
         };
-        if chosen.iter().all(|s| state_of(&r, *s) != State::NotAsked) {
-            return w(out, &privacy::render(&r));
-        }
+        answered = r.handled.as_deref() == Some(id.as_str());
         last = Some(r);
+        if answered {
+            break;
+        }
     }
-    if let Some(r) = last {
-        w(out, &privacy::render(&r))?;
+    if let Some(r) = &last {
+        w(out, &privacy::render(r))?;
     }
-    w(out, &format!("{TIMED_OUT}\n"))
+    for line in follow_ups(&chosen, last.as_ref(), answered) {
+        w(out, &format!("{line}\n"))?;
+    }
+    if !answered {
+        w(out, &format!("{TIMED_OUT}\n"))?;
+    }
+    Ok(())
 }

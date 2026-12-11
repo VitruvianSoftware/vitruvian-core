@@ -67,6 +67,8 @@ fn fixed() -> Report {
             (Service::Accessibility, State::NotAllowed),
             (Service::ScreenRecording, State::Allowed),
         ],
+        asking: None,
+        handled: None,
     }
 }
 
@@ -293,6 +295,137 @@ fn render_not_set_up_hint() {
     let mut r = fixed();
     r.items.retain(|(s, _)| *s == Service::ScreenRecording);
     assert!(!render(&r).contains("Not set up yet"));
+}
+
+#[test]
+fn json_carries_what_is_being_asked_and_the_last_request_handled() {
+    let mut r = fixed();
+    r.asking = Some(AskingNow {
+        items: vec![Service::Desktop, Service::AppleScript],
+        since: 1_765_399_990,
+    });
+    r.handled = Some("0a1b2c3d4e5f6071".into());
+    let v = r.to_json();
+    assert_eq!(
+        v["asking"],
+        json!({"items": ["desktop", "applescript"], "since": 1_765_399_990u64})
+    );
+    assert_eq!(v["handled"], "0a1b2c3d4e5f6071");
+    assert_eq!(Report::from_json(&v), Some(r));
+    // Neither key when there is nothing to say.
+    let v = fixed().to_json();
+    assert!(
+        v.get("asking").is_none() && v.get("handled").is_none(),
+        "{v}"
+    );
+}
+
+#[test]
+fn render_says_what_waits_for_an_answer() {
+    let mut r = fixed();
+    for (s, st) in r.items.iter_mut() {
+        if matches!(
+            s,
+            Service::Desktop | Service::Documents | Service::Downloads
+        ) {
+            *st = State::NotAsked;
+        }
+    }
+    r.asking = Some(AskingNow {
+        items: vec![Service::Desktop, Service::AppleScript],
+        since: 1,
+    });
+    let out = render(&r);
+    assert!(
+        out.ends_with(
+            "  Screen Recording: allowed\n  \
+             Waiting for an answer on the Mac: Desktop folder, Control other apps (AppleScript)\n"
+        ),
+        "{out}"
+    );
+    // The "not set up yet" hint is not shown while it is being set up.
+    assert!(!out.contains("Not set up yet"), "{out}");
+}
+
+/// System Events that starts after `starts_after` checks (never if `None`),
+/// recording what was done in order.
+struct FakeSystemEvents {
+    initial: State,
+    starts_after: Option<u32>,
+    checks: std::cell::Cell<u32>,
+    launched: std::cell::Cell<bool>,
+    log: RefCell<Vec<String>>,
+    slept: std::cell::Cell<std::time::Duration>,
+}
+
+impl FakeSystemEvents {
+    fn new(initial: State, starts_after: Option<u32>) -> Self {
+        FakeSystemEvents {
+            initial,
+            starts_after,
+            checks: Default::default(),
+            launched: Default::default(),
+            log: Default::default(),
+            slept: Default::default(),
+        }
+    }
+}
+
+impl SystemEvents for FakeSystemEvents {
+    fn state(&self) -> State {
+        let n = self.checks.get();
+        self.checks.set(n + 1);
+        if self.initial != State::Unknown {
+            return self.initial;
+        }
+        match self.starts_after {
+            Some(k) if self.launched.get() && n >= k => State::NotAsked,
+            _ => State::Unknown,
+        }
+    }
+    fn launch(&self) {
+        self.launched.set(true);
+        self.log.borrow_mut().push("launch".into());
+    }
+    fn ask(&self) -> State {
+        self.log.borrow_mut().push("ask".into());
+        if self.launched.get() && self.starts_after.is_none() {
+            State::Unknown
+        } else {
+            State::Allowed
+        }
+    }
+    fn sleep(&self, d: std::time::Duration) {
+        self.slept.set(self.slept.get() + d);
+    }
+}
+
+#[test]
+fn system_events_is_launched_before_asking_only_when_it_cannot_answer() {
+    // Not running: launched first, waited for, then asked.
+    let se = FakeSystemEvents::new(State::Unknown, Some(3));
+    assert_eq!(ask_applescript_with(&se), State::Allowed);
+    assert_eq!(*se.log.borrow(), vec!["launch", "ask"]);
+    assert!(
+        se.slept.get() < std::time::Duration::from_secs(1),
+        "{:?}",
+        se.slept
+    );
+    // Already answering: asked at once, nothing launched, no wait.
+    for st in [State::NotAsked, State::Allowed, State::NotAllowed] {
+        let se = FakeSystemEvents::new(st, None);
+        ask_applescript_with(&se);
+        assert_eq!(*se.log.borrow(), vec!["ask"], "{st:?}");
+        assert_eq!(se.slept.get(), std::time::Duration::ZERO);
+    }
+    // Never starts: waits five seconds at most, asks anyway, says unknown.
+    let se = FakeSystemEvents::new(State::Unknown, None);
+    assert_eq!(ask_applescript_with(&se), State::Unknown);
+    assert_eq!(*se.log.borrow(), vec!["launch", "ask"]);
+    assert_eq!(
+        se.slept.get(),
+        std::time::Duration::from_secs(SYSTEM_EVENTS_START_SECS)
+    );
 }
 
 /// The real macOS calls, read-only: no dialog can open from these. Every
