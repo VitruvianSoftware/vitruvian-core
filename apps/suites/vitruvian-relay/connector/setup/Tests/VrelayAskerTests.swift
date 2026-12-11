@@ -30,7 +30,7 @@ final class VrelayAskerTests: XCTestCase {
         try XCTUnwrap(VrelayRequirements.all(appURL: app).first { $0.id == id })
     }
 
-    private func asker(_ runner: FakeRunner, opened: OpenedURLs = OpenedURLs()) -> VrelayAsker {
+    private func asker(_ runner: any CommandRunning, opened: OpenedURLs = OpenedURLs()) -> VrelayAsker {
         VrelayAsker(
             bridge: VrelayBridge(setupAppURL: fakeSetupApp, runner: runner), openURL: { opened.append($0) })
     }
@@ -51,9 +51,13 @@ final class VrelayAskerTests: XCTestCase {
         XCTAssertFalse(handled)
     }
 
-    func testVrelayThatCannotBeStartedIsNotHandled() async throws {
-        let handled = await asker(FakeRunner { throw CannotStart() }).askHelper(try row("vrelay.desktop"))
-        XCTAssertFalse(handled)
+    func testVrelayThatCannotBeStartedStillReadsTheRowAgain() async throws {
+        // Not false: that would open a folder's Settings pane, which has no "+" and says nothing.
+        // The row's status read fails the same way and shows why (see VrelayBridgeTests).
+        let opened = OpenedURLs()
+        let handled = await asker(FakeRunner { throw CannotStart() }, opened: opened).askHelper(try row("vrelay.desktop"))
+        XCTAssertTrue(handled)
+        XCTAssertEqual(opened.urls, [])
     }
 
     func testEachAskableRowAsksItsOwnKey() async throws {
@@ -70,16 +74,75 @@ final class VrelayAskerTests: XCTestCase {
             ])
     }
 
-    func testAccessibilityScreenRecordingAndFullDiskAccessAreNeverAsked() async throws {
+    func testEveryRowTheAgentCanAskHasAnAskKey() {
+        // So the "no key" answer below is never reached from a row the package asks through.
+        for row in VrelayRequirements.all(appURL: app) where row.helperCanAsk {
+            XCTAssertNotNil(VrelayRequirements.askKey(for: row.permission), row.id)
+        }
+    }
+
+    func testARowWithNoAskKeyReadsAsHandledAndNeverRunsTheAgent() async throws {
         let runner = FakeRunner(status: 0)
         let opened = OpenedURLs()
         let asker = asker(runner, opened: opened)
         for id in ["vrelay.accessibility", "vrelay.screen_recording", "vrelay.full_disk_access"] {
             let handled = await asker.askHelper(try row(id))
-            XCTAssertFalse(handled, id)
+            XCTAssertTrue(handled, id)
         }
         XCTAssertEqual(runner.calls, [], "the agent is never run for these")
-        XCTAssertEqual(opened.urls, [], "a false answer hands the click to the package, which opens Settings")
+        XCTAssertEqual(opened.urls, [])
+    }
+
+    // MARK: Quitting
+
+    func testStoppingCancelsAnAskInFlightAndWaitsForIt() async throws {
+        let runner = WaitingRunner()
+        let asker = asker(runner)
+        let desktop = try row("vrelay.desktop")
+        let asking = Task { await asker.askHelper(desktop) }
+        try await waitUntil { runner.startedCount == 1 }
+        XCTAssertEqual(runner.cancelledCount, 0, "it waits for the dialog until told to stop")
+
+        let allEnded = asker.stopAsking(waitingUpTo: 5)
+
+        XCTAssertTrue(allEnded)
+        XCTAssertEqual(runner.cancelledCount, 1)
+        // The cancelled ask ends as "handled", so the row is read again rather than sent to Settings.
+        let handled = await asking.value
+        XCTAssertTrue(handled)
+    }
+
+    func testStoppingWithNothingInFlightIsImmediate() {
+        let started = Date()
+        XCTAssertTrue(asker(FakeRunner(status: 0)).stopAsking(waitingUpTo: 5))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1)
+    }
+
+    func testCancellingTheCallerStopsTheAskToo() async throws {
+        let runner = WaitingRunner()
+        let asker = asker(runner)
+        let desktop = try row("vrelay.desktop")
+        let asking = Task { await asker.askHelper(desktop) }
+        try await waitUntil { runner.startedCount == 1 }
+        asking.cancel()
+        _ = await asking.value
+        XCTAssertEqual(runner.cancelledCount, 1)
+    }
+
+    func testAnAskAfterAStopCompletesAndTheStopIsNotStuck() async throws {
+        let runner = FakeRunner(status: 0)
+        let asker = asker(runner)
+        let first = await asker.askHelper(try row("vrelay.desktop"))
+        XCTAssertTrue(first)
+        XCTAssertTrue(asker.stopAsking(waitingUpTo: 1))
+        let second = await asker.askHelper(try row("vrelay.documents"))
+        XCTAssertTrue(second)
+        XCTAssertEqual(runner.calls.count, 2)
+    }
+
+    private func waitUntil(_ condition: @Sendable () -> Bool) async throws {
+        for _ in 0..<500 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(condition(), "timed out waiting")
     }
 
     func testAskDoesNothing() async throws {

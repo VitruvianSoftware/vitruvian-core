@@ -41,12 +41,14 @@ struct VrelaySetupApp: App {
 final class SetupAppDelegate: NSObject, NSApplicationDelegate {
     static let appName = "Vitruvian Desktop Relay"
 
+    private let bridge = VrelayBridge()
+    private lazy var asker = VrelayAsker(bridge: bridge)
     private lazy var center: PermissionCenter = {
-        let bridge = VrelayBridge()
+        let bridge = bridge
         return PermissionCenter(
             requirements: VrelayRequirements.all(appURL: bridge.appURL),
             helper: HelperStatusSource { try await bridge.report() },
-            asker: VrelayAsker(bridge: bridge))
+            asker: asker)
     }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -55,7 +57,16 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Done, the red button, and Cmd-W all close the window; closing it ends the app.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// An ask still waiting on a dialog is stopped first, so `vrelay` takes its
+    /// request back and the next open starts clean.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        asker.stopAsking()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        asker.stopAsking()
+    }
 
     /// Opening the app again (the Dock, `open`) brings the window back.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

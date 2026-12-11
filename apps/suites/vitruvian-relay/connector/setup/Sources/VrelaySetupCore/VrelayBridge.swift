@@ -36,8 +36,10 @@ public enum VrelayBridgeError: Error, Equatable, Sendable {
 /// so `vrelay` is `../../MacOS/vrelay` from it and the outer app is one more
 /// level up. Running the one next to it keeps the two the same version.
 public struct VrelayBridge: Sendable {
-    /// `permissions --report` returns at once, so a few seconds means stuck.
-    public static let reportTimeLimit: TimeInterval = 5
+    /// `permissions --report` returns at once. The package gives up on a fetch
+    /// after 2 s (`HelperStatusSource.defaultTimeLimit`) and cancels it, which
+    /// stops the process; this is the same limit for a caller that isn't the package.
+    public static let reportTimeLimit: TimeInterval = 2
     /// `permissions --ask` waits up to 600 s for an answer to a dialog left
     /// open; it gets 30 s on top before it is stopped from here.
     public static let askTimeLimit: TimeInterval = 630

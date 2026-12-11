@@ -101,6 +101,22 @@ final class VrelayBridgeTests: XCTestCase {
         XCTAssertEqual(report.statuses["vrelay.full_disk_access"]?.overall, .unknown)
     }
 
+    func testVrelayThatCannotBeStartedReadsAsTheHelperNotRunning() async {
+        // What an ask that can't start relies on: the status read fails the same way.
+        let bridge = VrelayBridge(setupAppURL: fakeSetupApp, runner: FakeRunner { throw CannotStart() })
+        let source = HelperStatusSource { try await bridge.report() }
+        let report = await source.statuses(for: VrelayRequirements.all(appURL: bridge.appURL))
+        XCTAssertEqual(report.statuses.count, 7)
+        for (id, status) in report.statuses {
+            XCTAssertEqual(status.overall, .unknown, id)
+            XCTAssertEqual(status.note, "The helper isn't running", id)
+        }
+    }
+
+    func testTheReportLimitIsThePackagesOwn() {
+        XCTAssertEqual(VrelayBridge.reportTimeLimit, 2)
+    }
+
     func testAgentNotRunningReadsAsTheHelperNotRunning() async {
         let bridge = VrelayBridge(setupAppURL: fakeSetupApp, runner: FakeRunner(status: 1))
         let source = HelperStatusSource { try await bridge.report() }

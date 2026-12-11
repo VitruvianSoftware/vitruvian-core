@@ -51,6 +51,48 @@ final class FakeRunner: CommandRunning, @unchecked Sendable {
 
 struct CannotStart: Error {}
 
+/// A `CommandRunning` that never ends by itself, like `vrelay --ask` waiting on
+/// a dialog: it returns only when its task is cancelled, as the real runner
+/// does once it has sent SIGTERM.
+final class WaitingRunner: CommandRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = 0
+    private var cancelled = 0
+    private var waiter: CheckedContinuation<Void, Never>?
+    private let exitStatus: Int32
+
+    init(exitStatus: Int32 = 143) {
+        self.exitStatus = exitStatus
+    }
+
+    var startedCount: Int { lock.withLock { started } }
+    var cancelledCount: Int { lock.withLock { cancelled } }
+
+    func run(_ executable: URL, arguments: [String], timeLimit: TimeInterval) async throws -> CommandOutput {
+        lock.withLock { started += 1 }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if cancelled > 0 {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    waiter = continuation
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            lock.lock()
+            cancelled += 1
+            let waiting = waiter
+            waiter = nil
+            lock.unlock()
+            waiting?.resume()
+        }
+        return CommandOutput(status: exitStatus)
+    }
+}
+
 /// The setup app as it sits inside the installed relay app.
 let fakeSetupApp = URL(
     fileURLWithPath: "/Applications/Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app",

@@ -33,6 +33,7 @@ public struct VrelayAsker: PermissionAsker {
 
     private let bridge: VrelayBridge
     private let openURL: @Sendable (URL) -> Void
+    private let inFlight = InFlightAsks()
 
     public init(
         bridge: VrelayBridge,
@@ -48,14 +49,74 @@ public struct VrelayAsker: PermissionAsker {
         openURL(permission.settingsURL)
     }
 
-    /// True when the row should simply be read again, which is every answer
-    /// but "this can't be asked": opening System Settings would be wrong while
-    /// a dialog is up, another ask is waiting, or the person cancelled. False
-    /// for a permission the agent can't ask, and when `vrelay` can't be run,
-    /// so the person lands in System Settings instead of on a dead button.
+    /// True when the row should simply be read again: every answer but "this
+    /// can't be asked" (64). Opening System Settings would be wrong while a
+    /// dialog is up, another ask is waiting, or the person cancelled, and for
+    /// folders and AppleScript it can't grant anything anyway. That includes
+    /// `vrelay` not starting: the row's status read fails the same way and the
+    /// package shows "The helper isn't running" on it.
+    ///
+    /// A permission with no ask key is not one the agent asks, so the package
+    /// never gets here for it (its row isn't `helperCanAsk`); it reads as handled.
     public func askHelper(_ requirement: PermissionRequirement) async -> Bool {
-        guard let key = VrelayRequirements.askKey(for: requirement.permission) else { return false }
-        guard let status = await bridge.ask(key: key) else { return false }
+        guard let key = VrelayRequirements.askKey(for: requirement.permission) else { return true }
+        let status = await inFlight.run { [bridge] in await bridge.ask(key: key) }
+        guard let status else { return true }
         return status != Self.cannotAskStatus
+    }
+
+    /// Stops any ask in flight, so `vrelay` takes its request back (it does on
+    /// SIGTERM), and waits up to `seconds` for it to be gone. Call it when the
+    /// window closes and when the app quits: without it the request stays for
+    /// up to 10 minutes, and the next open meets "another request is waiting"
+    /// or a dialog with no window. Returns whether nothing is left running.
+    @discardableResult
+    public func stopAsking(waitingUpTo seconds: TimeInterval = 1) -> Bool {
+        inFlight.cancelAll(waitingUpTo: seconds)
+    }
+}
+
+/// The asks running now, so they can be cancelled from outside.
+final class InFlightAsks: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var tasks: [UUID: Task<Int32?, Never>] = [:]
+
+    /// Runs `work` as a task of its own that `cancelAll` can reach, and
+    /// cancels it too if the caller is cancelled.
+    func run(_ work: @escaping @Sendable () async -> Int32?) async -> Int32? {
+        let task = start(work)
+        return await withTaskCancellationHandler { await task.value } onCancel: { task.cancel() }
+    }
+
+    /// Registers the task before it can finish: it takes the lock to deregister,
+    /// and the lock is held until it is registered.
+    private func start(_ work: @escaping @Sendable () async -> Int32?) -> Task<Int32?, Never> {
+        condition.lock()
+        defer { condition.unlock() }
+        let id = UUID()
+        let task = Task { [self] in
+            let status = await work()
+            finish(id)
+            return status
+        }
+        tasks[id] = task
+        return task
+    }
+
+    private func finish(_ id: UUID) {
+        condition.lock()
+        tasks[id] = nil
+        condition.broadcast()
+        condition.unlock()
+    }
+
+    /// Cancels every task and waits up to `seconds` until all have ended.
+    func cancelAll(waitingUpTo seconds: TimeInterval) -> Bool {
+        condition.lock()
+        defer { condition.unlock() }
+        tasks.values.forEach { $0.cancel() }
+        let deadline = Date(timeIntervalSinceNow: seconds)
+        while !tasks.isEmpty, condition.wait(until: deadline) {}
+        return tasks.isEmpty
     }
 }
