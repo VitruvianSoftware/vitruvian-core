@@ -1557,3 +1557,47 @@ fn the_installer_checks_the_setup_app_inside_a_release_like_the_app() {
     let calls = std::fs::read_to_string(t2.join("calls.log")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
 }
+
+#[test]
+fn a_release_with_the_setup_app_passes_vrelay_015s_updater_checks() {
+    // 0.1.5's updater reads the tarball with the tar rules the updater has
+    // today (src/tarcheck.rs is unchanged since the 0.1.5 release commit,
+    // 12c74231e), runs its own `check_unpacked`, and verifies only the bare
+    // `vrelay` and `install`: the nested app is just more entries to it.
+    let t = test_dir("pkg-old-updater-setup");
+    let folder = release_folder_with_setup(&t);
+    let tools = fake_codesign_that_marks(&t);
+    seal_and_sign(
+        &folder,
+        Signing::DeveloperId {
+            tools: &tools,
+            backoff: Duration::from_millis(1),
+        },
+    )
+    .unwrap();
+    let p = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap();
+    let top = vitruvian_relay_connector::update::folder_name(&v());
+    let unpacked = t.join("unpacked");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    let said = vitruvian_relay_connector::tarcheck::unpack_file(
+        &p.tarball,
+        &unpacked,
+        &vitruvian_relay_connector::tarcheck::LIMITS,
+        &top,
+    )
+    .unwrap();
+    assert_eq!(said.entries as usize, listing(&p.tarball).len());
+    let old = check_unpacked_v015(&unpacked, &v()).unwrap();
+    assert!(old.join(NESTED).is_dir());
+    assert!(std::fs::read(old.join("vrelay"))
+        .unwrap()
+        .ends_with(b"SIGNED"));
+    // The deepest path is far inside the updater's limits.
+    let deepest = listing(&p.tarball)
+        .iter()
+        .filter(|n| n.contains("Relay Setup.app"))
+        .map(|n| (n.split('/').count(), n.len()))
+        .max()
+        .unwrap();
+    assert!(deepest.0 <= 10 && deepest.1 < 256, "{deepest:?}");
+}

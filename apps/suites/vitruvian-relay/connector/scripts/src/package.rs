@@ -406,9 +406,10 @@ pub struct Sealed {
 }
 
 /// The one order that works: `vrelay` and then the app (the setup app inside
-/// it, if there is one, before it) are signed first, because their hashes, as signed, go into `install`'s payload slot with the
-/// hashes of what is unsigned; `install` is signed after, because the seal
-/// writes into it and the signature must cover what it wrote.
+/// it, if there is one, before it) are signed first, because their hashes, as
+/// signed, go into `install`'s payload slot with the hashes of what is
+/// unsigned; `install` is signed after, because the seal writes into it and
+/// the signature must cover what it wrote.
 pub fn seal_and_sign(folder: &Path, signing: Signing<'_>) -> Result<Sealed> {
     let mut signer = None;
     match &signing {

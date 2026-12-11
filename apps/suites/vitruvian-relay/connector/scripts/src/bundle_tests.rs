@@ -262,12 +262,24 @@ fn a_failed_assemble_leaves_no_app_and_a_retry_works() {
 /// the app's folders as entries of their own, and a name that starts with the
 /// app's folder. Returns the zip's path.
 pub(crate) fn fake_setup_zip(dir: &std::path::Path, cpu: &str) -> std::path::PathBuf {
+    setup_zip(dir, cpu, None, true)
+}
+
+/// [`fake_setup_zip`], with every entry's Unix mode set to `mode` when given
+/// (0 is a zip written with no mode at all), and `info_plist` leaving the
+/// Info.plist out when false.
+fn setup_zip(
+    dir: &std::path::Path,
+    cpu: &str,
+    mode: Option<u32>,
+    info_plist: bool,
+) -> std::path::PathBuf {
     use crate::mcpb::{zip, Entry};
     let app = crate::layout::fake_setup_app(&dir.join("unzipped"), cpu);
     let name = "Vitruvian Desktop Relay Setup.app";
     let mut entries = vec![Entry {
         path: format!("{name}/"),
-        mode: 0o755,
+        mode: mode.unwrap_or(0o755),
         data: Vec::new(),
     }];
     for rel in [
@@ -275,10 +287,13 @@ pub(crate) fn fake_setup_zip(dir: &std::path::Path, cpu: &str) -> std::path::Pat
         "Contents/MacOS/VitruvianDesktopRelaySetup",
         "Contents/Resources/AppIcon.icns",
     ] {
+        if !info_plist && rel.ends_with("Info.plist") {
+            continue;
+        }
         let path = app.join(rel);
         entries.push(Entry {
             path: format!("{name}/{rel}"),
-            mode: if rel.contains("MacOS") { 0o755 } else { 0o644 },
+            mode: mode.unwrap_or(if rel.contains("MacOS") { 0o755 } else { 0o644 }),
             data: std::fs::read(path).unwrap(),
         });
     }
@@ -426,5 +441,65 @@ fn a_setup_app_that_is_not_one_is_refused_and_leaves_nothing() {
             !app.join(HELPERS).exists(),
             "{why}: an empty Helpers folder was left"
         );
+    }
+}
+
+#[test]
+fn the_setup_executable_is_runnable_whatever_mode_the_source_gave_it() {
+    // A zip with no Unix modes at all (mode 0), and an unpacked app whose
+    // executable lost its bit: both end with an executable setup app, and the
+    // other files are readable.
+    let dir = test_dir("bundle-setup-modes");
+    let from_zip = empty_app(&dir.join("zip"));
+    place_setup_app(
+        &from_zip,
+        &setup_zip(&dir.join("zsrc"), "arm64", Some(0), true),
+    )
+    .unwrap();
+    let src = crate::layout::fake_setup_app(&dir.join("dsrc"), "arm64");
+    let exe = src.join("Contents/MacOS/VitruvianDesktopRelaySetup");
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let from_dir = empty_app(&dir.join("dir"));
+    place_setup_app(&from_dir, &src).unwrap();
+    for app in [&from_zip, &from_dir] {
+        let mode =
+            |p: std::path::PathBuf| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(setup_executable(app)), 0o755, "{}", app.display());
+        let plist = mode(setup_app_path(app).join("Contents/Info.plist"));
+        assert!(plist & 0o400 != 0 && plist & 0o111 == 0, "{plist:o}");
+    }
+}
+
+#[test]
+fn a_setup_app_without_an_info_plist_is_refused_with_a_clear_error() {
+    let dir = test_dir("bundle-setup-noplist");
+    let app = empty_app(&dir);
+    let unpacked = crate::layout::fake_setup_app(&dir.join("dsrc"), "arm64");
+    std::fs::remove_file(unpacked.join("Contents/Info.plist")).unwrap();
+    for src in [unpacked, setup_zip(&dir.join("zsrc"), "arm64", None, false)] {
+        let err = place_setup_app(&app, &src).unwrap_err();
+        assert!(err.contains("no Contents/Info.plist"), "{err}");
+        assert!(err.contains(&src.display().to_string()), "{err}");
+        assert!(!has_setup_app(&app), "a partial app was left");
+        assert!(!app.join(HELPERS).exists());
+    }
+}
+
+#[test]
+fn a_zip64_setup_zip_is_refused_and_says_to_pass_the_unpacked_app() {
+    let dir = test_dir("bundle-setup-zip64");
+    let app = empty_app(&dir);
+    for (name, bytes) in [
+        ("locator.zip", crate::mcpb_tests::zip64_end_record(true)),
+        ("ones.zip", crate::mcpb_tests::zip64_end_record(false)),
+    ] {
+        let zip = dir.join(name);
+        std::fs::write(&zip, bytes).unwrap();
+        let err = place_setup_app(&app, &zip).unwrap_err();
+        assert!(
+            err.contains("zip64") && err.contains("not support") && err.contains("unpacked"),
+            "{name}: {err}"
+        );
+        assert!(!has_setup_app(&app) && !app.join(HELPERS).exists());
     }
 }

@@ -286,6 +286,12 @@ fn read_zip(bytes: &[u8], tree: bool) -> Result<Vec<Entry>> {
         .windows(4)
         .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
         .ok_or("not a zip: no end-of-directory record")?;
+    // A zip64 archive says so with a locator just before the end record, and
+    // with counts or an offset that are all ones there. Nothing here reads one.
+    let zip64_locator = end >= 20 && bytes[end - 20..end - 16] == [0x50, 0x4b, 0x06, 0x07];
+    if zip64_locator || le16(bytes, end + 10)? == 0xffff || le32(bytes, end + 16)? == 0xffff_ffff {
+        return Err("it is a zip64 archive, which this reader does not support".into());
+    }
     let count = le16(bytes, end + 10)? as usize;
     let mut at = le32(bytes, end + 16)? as usize;
     let mut out: Vec<Entry> = Vec::new();

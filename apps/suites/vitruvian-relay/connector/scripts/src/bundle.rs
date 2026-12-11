@@ -253,13 +253,26 @@ pub fn place_setup_app(app: &Path, source: &Path) -> Result<PathBuf, String> {
         } else {
             unzip_setup_app(source, &to)?;
         }
+        let is_file =
+            |p: &Path| std::fs::symlink_metadata(p).is_ok_and(|m| m.file_type().is_file());
         let exe = setup_executable(app);
-        if !std::fs::symlink_metadata(&exe).is_ok_and(|m| m.file_type().is_file()) {
+        if !is_file(&exe) {
             return Err(format!(
                 "{} is not the setup app: it has no Contents/MacOS/{SETUP_EXECUTABLE}",
                 source.display()
             ));
         }
+        if !is_file(&to.join("Contents/Info.plist")) {
+            return Err(format!(
+                "{} is not the setup app: it has no Contents/Info.plist, so macOS would not \
+                 take it for an app",
+                source.display()
+            ));
+        }
+        // Whatever the source said (a zip with no Unix modes gives 0644), the
+        // executable must run: every other check would pass without this.
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| format!("chmod {}: {e}", exe.display()))?;
         Ok(())
     };
     if let Err(e) = put() {
