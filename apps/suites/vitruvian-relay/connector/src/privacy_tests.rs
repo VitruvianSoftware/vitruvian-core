@@ -712,14 +712,17 @@ fn a_check_that_always_works_logs_nothing() {
 
 // ---------------------------------------------- the real child runner
 
+/// A command that runs `body` with `/bin/sh`. The script is only read by the
+/// shell, never executed itself, so a thread forking while its file is still
+/// open for writing cannot make the start fail with "text file busy".
 fn stub(name: &str, body: &str) -> std::process::Command {
-    use std::os::unix::fs::PermissionsExt;
     let dir = crate::state::test_dir(&format!("probe-stub-{name}"));
     std::fs::create_dir_all(&dir).unwrap();
     let p = dir.join("stub.sh");
-    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::process::Command::new(p)
+    std::fs::write(&p, format!("{body}\n")).unwrap();
+    let mut cmd = std::process::Command::new("/bin/sh");
+    cmd.arg(p);
+    cmd
 }
 
 const QUICK: std::time::Duration = std::time::Duration::from_millis(400);
