@@ -46,4 +46,14 @@ import Testing
         let dict = try #require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
         #expect(missingUsageDescriptionKeys(for: SpeakerPermissions.requirements(), infoDictionary: dict).isEmpty)
     }
+
+    @Test func entitlementsCoverEveryUsageDescription() throws {
+        func load(_ path: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: packageRoot().appendingPathComponent(path))
+            return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+        }
+        let info = try load("Resources/Info.plist")
+        let entitlements = try load("Resources/VitruvianSpeaker.entitlements")
+        #expect(missingHardenedRuntimeEntitlements(infoDictionary: info, entitlements: entitlements) == [])
+    }
 }

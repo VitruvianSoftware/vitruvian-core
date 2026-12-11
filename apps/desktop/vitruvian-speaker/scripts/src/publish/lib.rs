@@ -431,19 +431,11 @@ pub fn bundle_app(
         app_bundle.display()
     );
     let bundle_str = app_bundle.to_str().ok_or("invalid bundle path")?;
-    run_command_in(
-        "codesign",
-        &[
-            "--force",
-            "--deep",
-            "--options",
-            "runtime",
-            "--sign",
-            "-",
-            bundle_str,
-        ],
-        None,
-    )?;
+    let entitlements_src = app_dir.join("Resources/VitruvianSpeaker.entitlements");
+    let entitlements_str = entitlements_src.to_str().ok_or("invalid entitlements path")?;
+    let sign_args = codesign_args(entitlements_str, bundle_str);
+    let sign_refs: Vec<&str> = sign_args.iter().map(String::as_str).collect();
+    run_command_in("codesign", &sign_refs, None)?;
     run_command_in(
         "codesign",
         &["--verify", "--deep", "--strict", bundle_str],
@@ -452,6 +444,26 @@ pub fn bundle_app(
 
     println!("==> {} successfully created", app_bundle.display());
     Ok(app_bundle)
+}
+
+/// The `codesign` arguments for the app: ad-hoc, hardened runtime, with the
+/// entitlements file. Without the Automation entitlement macOS refuses the
+/// "pause media" prompt silently.
+fn codesign_args(entitlements: &str, bundle: &str) -> Vec<String> {
+    [
+        "--force",
+        "--deep",
+        "--options",
+        "runtime",
+        "--entitlements",
+        entitlements,
+        "--sign",
+        "-",
+        bundle,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect()
 }
 
 pub fn expected_dist_files(version: &str) -> Vec<String> {
@@ -775,6 +787,16 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codesign_args_carry_the_entitlements_with_the_hardened_runtime() {
+        let args = codesign_args("/x/VitruvianSpeaker.entitlements", "/x/App.app");
+        let pos = args.iter().position(|a| a == "--entitlements").unwrap();
+        assert_eq!(args[pos + 1], "/x/VitruvianSpeaker.entitlements");
+        let opt = args.iter().position(|a| a == "--options").unwrap();
+        assert_eq!(args[opt + 1], "runtime");
+        assert_eq!(args.last().unwrap(), "/x/App.app");
+    }
 
     #[test]
     fn version_from_tag_vitruvian_speaker() {

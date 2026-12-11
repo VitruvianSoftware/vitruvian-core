@@ -205,6 +205,8 @@ can use. Both are optional, and nothing is asked until you click a row.
 | Automation | Pauses what is playing while your speaker talks, then resumes it. Only used when "Pause media while announcing" is on. | Optional |
 | Local Network | Finds your Google Home and Nest speakers on this network. Only used when "Use selected voice on Home speakers" is on. | Optional |
 
+The app is signed with the Automation entitlement, because without it macOS refuses the prompt silently.
+
 To look at them again, or to turn one on later, open Settings > Permissions.
 The step only appears when the app is the side in use. If Speaker is asking
 which copy to run (the app or the Atrium extension) at launch, the permissions

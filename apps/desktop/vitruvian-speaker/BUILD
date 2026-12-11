@@ -53,6 +53,7 @@ swift_test(
         "testdata/**",
     ]) + [
         "Resources/Info.plist",
+        "Resources/VitruvianSpeaker.entitlements",
         "Resources/ai-voice/requirements.lock",
     ],
     # Never the real Beeper Desktop (23373) or Courier (23390).
@@ -291,6 +292,7 @@ macos_application(
     name = "VitruvianSpeaker",
     bundle_id = "com.vitruviansoftware.speaker",
     bundle_name = "Vitruvian Speaker",
+    entitlements = "Resources/VitruvianSpeaker.entitlements",
     executable_name = "VitruvianSpeaker",
     infoplists = ["Resources/Info.plist"],
     minimum_os_version = "14.0",
