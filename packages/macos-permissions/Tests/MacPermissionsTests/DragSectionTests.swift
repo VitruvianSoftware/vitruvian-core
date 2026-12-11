@@ -469,6 +469,58 @@ final class DragSectionTests: XCTestCase {
         return (controller, center, helper)
     }
 
+    /// System Settings going away (its window closes or its process ends)
+    /// drops the drag section: nothing is left to drag into. Parked (covered,
+    /// minimised, another Space) keeps it, and opening a pane brings it back.
+    func testTheSectionGoesWhenSettingsIsGoneButStaysWhileItIsOnlyParked() async throws {
+        let (controller, center, _) = await openedPanel(macOS27_2_1)
+        let guide = controller.guide
+        let rowID = try XCTUnwrap(center.lastOpenedPane)
+        // The window settles over a few polls (one more after parking).
+        func dock() {
+            for _ in 0..<3 { controller.sidecar.apply(snapshot: [settingsWindow]) }
+        }
+        dock()
+        XCTAssertEqual(controller.sidecar.target, .settings)
+        XCTAssertNotNil(guide.section)
+
+        // Minimised or on another Space: the panel parks and the section stays.
+        var minimised = settingsWindow
+        minimised.isOnScreen = false
+        controller.sidecar.apply(snapshot: [minimised])
+        XCTAssertTrue(controller.sidecar.isFollowing, "waiting for it to come back")
+        XCTAssertEqual(center.lastOpenedPane, rowID)
+        XCTAssertNotNil(guide.section, "parked: it expects a return")
+
+        // The window is back, then closes: gone, so the section goes.
+        dock()
+        XCTAssertNotNil(guide.section)
+        controller.sidecar.apply(snapshot: [])
+        XCTAssertFalse(controller.sidecar.isFollowing)
+        XCTAssertNil(center.lastOpenedPane)
+        XCTAssertNil(guide.section, "no System Settings window to drag into")
+
+        // A row opening a pane brings it back.
+        center.openSettings(rowID)
+        XCTAssertEqual(guide.section?.rowID, rowID)
+        controller.window?.close()
+    }
+
+    /// Minimised and then quit: the parked panel finds it gone.
+    func testTheSectionGoesWhenSettingsQuitsWhileParked() async throws {
+        let (controller, center, _) = await openedPanel(macOS27_2_1)
+        controller.sidecar.apply(snapshot: [settingsWindow])
+        controller.sidecar.apply(snapshot: [settingsWindow])
+        var minimised = settingsWindow
+        minimised.isOnScreen = false
+        controller.sidecar.apply(snapshot: [minimised])
+        XCTAssertNotNil(controller.guide.section)
+        controller.sidecar.apply(snapshot: [])
+        XCTAssertNil(center.lastOpenedPane)
+        XCTAssertNil(controller.guide.section)
+        controller.window?.close()
+    }
+
     /// The steps follow the Open panel on screen, not the docking: after the
     /// person moved the panel (the sidecar left), "+" still ticks off.
     func testTheStepsFollowTheOpenPanelEvenAfterThePanelWasMoved() async throws {

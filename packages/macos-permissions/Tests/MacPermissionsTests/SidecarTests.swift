@@ -512,6 +512,68 @@ final class SidecarTests: XCTestCase {
         XCTAssertEqual(engine.phase, .following(.settings, windowNumber: 7))
     }
 
+    // MARK: Gone for good, or only away
+
+    /// Every way the sidecar learns System Settings is gone says so, once;
+    /// the ways it only waits, or lets go of the panel, don't.
+    func testSettingsEndedOnlyWhenItsWindowOrProcessIsGone() {
+        // The window closed.
+        var closed = following()
+        XCTAssertFalse(closed.takeSettingsEnded())
+        _ = closed.update(inputs([], panel: docked, at: 1))
+        XCTAssertTrue(closed.takeSettingsEnded())
+        XCTAssertFalse(closed.takeSettingsEnded(), "once")
+
+        // The process ended.
+        var ended = following()
+        _ = ended.update(inputs([settings()], panel: docked, pids: [], at: 1))
+        XCTAssertTrue(ended.takeSettingsEnded())
+
+        // A closed window while parked.
+        var parkedThenClosed = following()
+        _ = parkedThenClosed.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        XCTAssertFalse(parkedThenClosed.takeSettingsEnded(), "minimised: it will come back")
+        _ = parkedThenClosed.update(inputs([], panel: start, pids: [], at: 2))
+        XCTAssertTrue(parkedThenClosed.takeSettingsEnded())
+
+        // A window macOS keeps off screen that never comes back.
+        var timedOut = following()
+        _ = timedOut.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        _ = timedOut.update(inputs([offScreen(settings())], panel: start, at: 601))
+        XCTAssertTrue(timedOut.takeSettingsEnded())
+
+        // Open panel gone with System Settings.
+        var openPanelGone = following(openPanel: true)
+        _ = openPanelGone.update(inputs([openPanel, settings()], panel: docked, at: 1))
+        _ = openPanelGone.update(inputs([openPanel, settings()], panel: docked, at: 1.1))
+        _ = openPanelGone.update(inputs([openPanel, settings()], panel: docked, at: 1.2))
+        XCTAssertFalse(openPanelGone.takeSettingsEnded(), "System Settings is still there")
+        _ = openPanelGone.update(inputs([], panel: docked, at: 2))
+        XCTAssertTrue(openPanelGone.takeSettingsEnded())
+    }
+
+    func testCoverMinimiseSpaceMoveAndGiveUpAreNotSettingsEnding() {
+        var covered = following()
+        let cover = WindowInfo(number: 50, pid: 300, bounds: settings().bounds)
+        _ = covered.update(inputs([cover, settings()], panel: docked, at: 1))
+        XCTAssertFalse(covered.takeSettingsEnded())
+
+        var minimised = following()
+        _ = minimised.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        _ = minimised.update(inputs([offScreen(settings())], panel: start, at: 2))
+        XCTAssertFalse(minimised.takeSettingsEnded())
+        XCTAssertEqual(minimised.phase, .parked)
+
+        var moved = following()
+        _ = moved.update(inputs([settings()], panel: docked.offsetBy(dx: 0, dy: -200), at: 3))
+        XCTAssertFalse(moved.isEngaged)
+        XCTAssertFalse(moved.takeSettingsEnded(), "the person moved the panel")
+
+        var stopped = following()
+        stopped.stop()
+        XCTAssertFalse(stopped.takeSettingsEnded(), "the panel closing")
+    }
+
     // MARK: The AppKit side
 
     @MainActor

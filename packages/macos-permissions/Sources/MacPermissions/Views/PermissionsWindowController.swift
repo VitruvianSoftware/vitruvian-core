@@ -57,6 +57,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     let promptGuide: PromptGuide
     private let center: PermissionCenter
     private var paneOpened: AnyCancellable?
+    private var settingsEnded: AnyCancellable?
 
     convenience init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
@@ -127,6 +128,11 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         paneOpened = center.settingsPaneOpened.sink { [weak self] _ in
             MainActor.assumeIsolated { self?.sidecar.join(target: .settings) }
         }
+        // System Settings is gone for good: no window left to drag into, so
+        // the drag steps go until a row opens a pane again.
+        settingsEnded = sidecar.settingsEnded.sink { [weak center] in
+            MainActor.assumeIsolated { center?.clearLastOpenedPane() }
+        }
         center.askPresenter = promptGuide
     }
 
@@ -177,6 +183,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     public func windowWillClose(_ notification: Notification) {
         isClosing = true
         paneOpened = nil
+        settingsEnded = nil
         sidecar.stop()
         guide.tearDown()
         promptGuide.dismiss()

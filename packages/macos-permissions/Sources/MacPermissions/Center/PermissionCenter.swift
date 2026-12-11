@@ -251,6 +251,12 @@ public final class PermissionCenter: ObservableObject {
         paneOpened.send(requirement.permission)
     }
 
+    /// System Settings is gone, so no pane is open to drag into: the docked
+    /// panel's drag section and the ghost stop showing, until a row opens a pane again.
+    func clearLastOpenedPane() {
+        lastOpenedPane = nil
+    }
+
     /// Starts polling, every `pollInterval`, for as long as at least one view
     /// holds a token. Polling stops soon after the last token ends: a tick
     /// already queued may still run one more refresh.

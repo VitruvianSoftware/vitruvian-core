@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import AppKit
+import Combine
 import CoreGraphics
 import Foundation
 
@@ -157,10 +158,20 @@ struct SidecarEngine: Sendable {
     private var parkedSince: TimeInterval?
     /// The screens changed since the last poll.
     private var screensMoved = false
+    /// System Settings went away (its process ended or its window closed, or a
+    /// closed window never came back) since the last `takeSettingsEnded`.
+    /// Minimised, covered or on another Space isn't that: the panel waits for those.
+    private var settingsEnded = false
 
     init(openPanelLayer: Int, openPanelSupported: Bool) {
         self.openPanelLayer = openPanelLayer
         self.openPanelSupported = openPanelSupported
+    }
+
+    /// True once, after the poll that found System Settings gone for good.
+    mutating func takeSettingsEnded() -> Bool {
+        defer { settingsEnded = false }
+        return settingsEnded
     }
 
     /// Joining, following, or waiting for System Settings to come back on screen.
@@ -186,6 +197,7 @@ struct SidecarEngine: Sendable {
     /// Starts (or restarts) waiting for `target` to settle. The panel stays
     /// where it is until it does. Home is kept across re-joins.
     mutating func join(_ target: SidecarTarget, now: TimeInterval) {
+        settingsEnded = false
         phase = .joining(target, SettleDetector(startedAt: now))
         targetFrame = nil
     }
@@ -240,11 +252,13 @@ struct SidecarEngine: Sendable {
             // looks the same as a minimised one: stop waiting after a while.
             if let parkedSince, inputs.now - parkedSince >= GuideConstants.parkedTimeout {
                 stop()
+                settingsEnded = true
                 return []
             }
             if settingsIsOffScreen(inputs) { return reclampHome(inputs) }
             // Its process ended or the window closed: the panel is home already.
             stop()
+            settingsEnded = true
             return []
         }
     }
@@ -291,7 +305,10 @@ struct SidecarEngine: Sendable {
                 return []
             }
             // Minimised or on another Space: wait at home. Closed: go home and stop.
-            return goHome(inputs, thenPark: settingsIsOffScreen(inputs))
+            let offScreen = settingsIsOffScreen(inputs)
+            let actions = goHome(inputs, thenPark: offScreen)
+            if !offScreen { settingsEnded = true }
+            return actions
         }
         let frame = cocoa(window.bounds, inputs)
         targetFrame = frame
@@ -465,6 +482,12 @@ final class Sidecar: NSObject, ObservableObject {
     @Published private(set) var target: SidecarTarget?
     /// The target's frame in Cocoa coordinates, once joined.
     @Published private(set) var targetFrame: CGRect?
+    /// Sends when System Settings goes away for good: its process ends or its
+    /// window closes (and the panel goes home), or a window macOS keeps off
+    /// screen never comes back. Not for cover, minimise or a Space switch: the
+    /// panel waits for those. Sent on the main actor.
+    var settingsEnded: AnyPublisher<Void, Never> { settingsEndedSubject.eraseToAnyPublisher() }
+    private let settingsEndedSubject = PassthroughSubject<Void, Never>()
 
     private weak var panel: (any DockablePanel)?
     private let environment: SidecarEnvironment
@@ -532,6 +555,7 @@ final class Sidecar: NSObject, ObservableObject {
             }
         }
         synchronize(mouseDown: mouseDown)
+        if engine.takeSettingsEnded() { settingsEndedSubject.send() }
     }
 
     /// The screens were added, removed or rearranged: place the panel again,
