@@ -282,15 +282,15 @@ public enum FreshReads: Sendable {
     case inProcess
     /// In a short-lived child: `executableURL` started with
     /// `PermissionProbe.argument`. Its `main` must call
-    /// `PermissionProbe.runIfRequested()` first, before any UI. Once a child
-    /// fails, prints anything else or runs past 2 seconds, this process
-    /// starts no more and reads here, logging why once.
+    /// `PermissionProbe.runIfRequested()` first, before any UI. Once two
+    /// child reads in a row fail (nothing usable printed, or past 5 seconds),
+    /// this process starts no more and reads here, logging why once.
     case childProcess(executableURL: URL)
 
     /// This app's own executable; `.inProcess` when it can't be found, or
     /// when this process is itself a probe child. Pass it only once `main`
     /// calls `PermissionProbe.runIfRequested()` first: otherwise a refresh
-    /// starts a second copy of the app (one, then child reads turn off).
+    /// starts a second copy of the app (twice, then child reads turn off).
     public static var thisApp: FreshReads {
         thisApp(environment: ProcessInfo.processInfo.environment, executableURL: Bundle.main.executableURL)
     }

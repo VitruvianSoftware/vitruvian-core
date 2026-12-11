@@ -25,22 +25,30 @@ import XCTest
 
 @testable import MacPermissions
 
-/// Records each launch's arguments and answers every one with `output`.
+/// Records each launch's arguments and answers them with `answers` in turn,
+/// the last one again once they run out.
 private final class LaunchRecorder: @unchecked Sendable {
     private let lock = NSLock()
     private var log: [[String]] = []
-    private let output: Data?
+    private let answers: [Data?]
 
-    init(_ output: String?) {
-        self.output = output.map { Data($0.utf8) }
+    convenience init(_ output: String?) {
+        self.init(answers: [output])
+    }
+
+    init(answers: [String?]) {
+        self.answers = answers.map { $0.map { Data($0.utf8) } }
     }
 
     /// The arguments of every launch, in order.
     var launches: [[String]] { lock.withLock { log } }
 
     func launch(_ arguments: [String]) async -> Data? {
-        lock.withLock { log.append(arguments) }
-        return output
+        let index = lock.withLock { () -> Int in
+            log.append(arguments)
+            return log.count - 1
+        }
+        return answers[min(index, answers.count - 1)]
     }
 
     /// `launch`, as the reader takes it.
@@ -490,7 +498,47 @@ final class FreshReadsTests: XCTestCase {
 
     // MARK: Breaker
 
-    func testAFailedChildReadTurnsChildReadsOffAndLogsOnce() async {
+    private let likelyCause = "PermissionProbe.runIfRequested() isn't called first in main"
+
+    func testTheTimeLimitLeavesRoomForAFirstLaunchAfterAnUpdate() {
+        XCTAssertEqual(ChildProcessReader.defaultTimeLimit, .seconds(5))
+        XCTAssertEqual(ChildReadBreaker.failuresToTrip, 2)
+    }
+
+    func testOneFailureDoesNotTurnChildReadsOff() {
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        breaker.recordFailure("slow")
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertEqual(messages.all, [])
+    }
+
+    func testTwoFailuresInARowTurnChildReadsOffAndLogOnce() {
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        breaker.recordFailure("slow")
+        breaker.recordFailure("garbage")
+        breaker.recordFailure("again")
+        breaker.recordSuccess()
+        XCTAssertTrue(breaker.isTripped, "off for good, even after a later good read")
+        XCTAssertEqual(messages.all.count, 1)
+        XCTAssertTrue(messages.all.first?.contains("(the last: garbage)") == true, "\(messages.all)")
+        XCTAssertTrue(messages.all.first?.contains(likelyCause) == true, "\(messages.all)")
+    }
+
+    func testAGoodReadBetweenFailuresStartsTheCountAgain() {
+        let breaker = ChildReadBreaker(log: { _ in })
+        breaker.recordFailure("slow")
+        breaker.recordSuccess()
+        breaker.recordFailure("slow")
+        XCTAssertFalse(breaker.isTripped, "failure, success, failure")
+        breaker.recordFailure("slow")
+        XCTAssertTrue(breaker.isTripped, "the second in a row")
+    }
+
+    /// Through the reader: each kind of failed read counts, and the second in
+    /// a row turns child reads off.
+    func testTwoFailedChildReadsInARowTurnChildReadsOff() async {
         for output in [nil, "Example 1.0 starting up"] {
             let name = output ?? "no output"
             let launch = LaunchRecorder(output)
@@ -499,20 +547,23 @@ final class FreshReadsTests: XCTestCase {
             let reader = ChildProcessReader(breaker: breaker, launch: { await launch.launch($0) })
 
             let first = await reader.read([.camera])
-            let second = await reader.read([.camera])
-
             XCTAssertNil(first, name)
+            XCTAssertFalse(breaker.isTripped, "\(name): one failure isn't enough")
+            XCTAssertEqual(messages.all, [], name)
+
+            let second = await reader.read([.camera])
+            let third = await reader.read([.camera])
+
             XCTAssertNil(second, name)
+            XCTAssertNil(third, name)
             XCTAssertTrue(breaker.isTripped, name)
-            XCTAssertEqual(launch.launches.count, 1, "\(name): no launch once off")
+            XCTAssertEqual(launch.launches.count, 2, "\(name): no launch once off")
             XCTAssertEqual(messages.all.count, 1, "\(name): logged once")
-            XCTAssertTrue(
-                messages.all.first?.contains("PermissionProbe.runIfRequested() isn't called first in main") == true,
-                "\(name): \(messages.all)")
+            XCTAssertTrue(messages.all.first?.contains(likelyCause) == true, "\(name): \(messages.all)")
         }
     }
 
-    func testATimedOutChildReadTurnsChildReadsOff() async {
+    func testTwoTimedOutChildReadsInARowTurnChildReadsOff() async {
         let stuck = StuckLaunch()
         defer { stuck.releaseAll() }
         let messages = StringLog()
@@ -521,12 +572,31 @@ final class FreshReadsTests: XCTestCase {
             timeLimit: .milliseconds(100), breaker: breaker, launch: { await stuck.launch($0) })
 
         _ = await reader.read([.camera])
+        XCTAssertFalse(breaker.isTripped, "one slow start isn't enough")
+        _ = await reader.read([.camera])
         _ = await reader.read([.camera])
 
         XCTAssertTrue(breaker.isTripped)
-        XCTAssertEqual(stuck.cancelled, 1, "one launch, then none")
+        XCTAssertEqual(stuck.cancelled, 2, "two launches, then none")
         XCTAssertEqual(messages.all.count, 1)
         XCTAssertTrue(messages.all.first?.contains("took longer than") == true, "\(messages.all)")
+    }
+
+    /// A slow first launch after an update, then good reads: child reads stay on.
+    func testFailureThenSuccessThenFailureLeavesChildReadsOn() async {
+        let good = #"{"camera":"granted"}"#
+        let launch = LaunchRecorder(answers: [nil, good, "garbage", good])
+        let messages = StringLog()
+        let breaker = ChildReadBreaker(log: { messages.append($0) })
+        let reader = ChildProcessReader(breaker: breaker, launch: { await launch.launch($0) })
+
+        var results: [[MacPermission: PermissionStatus]?] = []
+        for _ in 0..<4 { results.append(await reader.read([.camera])) }
+
+        XCTAssertEqual(results, [nil, [.camera: .granted], nil, [.camera: .granted]])
+        XCTAssertFalse(breaker.isTripped)
+        XCTAssertEqual(launch.launches.count, 4)
+        XCTAssertEqual(messages.all, [])
     }
 
     func testAGoodChildReadLeavesChildReadsOn() async {
@@ -544,9 +614,9 @@ final class FreshReadsTests: XCTestCase {
     }
 
     /// An app that passes `.thisApp` but forgot `runIfRequested()`: its child
-    /// boots as the whole app and never answers. One launch, killed at the
-    /// limit, then every read is in-process.
-    func testAMissingProbeHookCostsOneLaunch() async throws {
+    /// boots as the whole app and never answers. Two launches, each killed at
+    /// the limit, then every read is in-process.
+    func testAMissingProbeHookCostsTwoLaunches() async throws {
         let url = try script(#"""
             echo started >> "$(dirname "$0")/launches"
             exec sleep 30
@@ -558,15 +628,15 @@ final class FreshReadsTests: XCTestCase {
         let source = source(checks, reader: reader)
         let camera = PermissionRequirement(.camera, reason: "r")
 
-        for _ in 0..<3 {
+        for _ in 0..<4 {
             let status = await source.status(for: camera)
             XCTAssertEqual(status, RequirementStatus(overall: .denied), "read here instead")
         }
 
         let launches = try String(
             contentsOf: url.deletingLastPathComponent().appendingPathComponent("launches"), encoding: .utf8)
-        XCTAssertEqual(launches, "started\n", "one stray launch, not one per read")
-        XCTAssertEqual(checks.calls, ["camera", "camera", "camera"])
+        XCTAssertEqual(launches, "started\nstarted\n", "two stray launches, not one per read")
+        XCTAssertEqual(checks.calls, ["camera", "camera", "camera", "camera"])
     }
 
     // MARK: Local source

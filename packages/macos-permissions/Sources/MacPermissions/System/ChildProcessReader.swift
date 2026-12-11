@@ -28,12 +28,15 @@ import os
 ///
 /// A child that fails to start, exits other than 0, prints something that
 /// isn't the probe's JSON, or hasn't finished within the time limit gives
-/// nil; one that ran too long is killed. Any of those also trips `breaker`,
-/// which ends child reads for the rest of the process's life: a missing
-/// `runIfRequested()` then costs one stray launch, not one every refresh.
+/// nil; one that ran too long is killed. Two of those in a row trip
+/// `breaker`, which ends child reads for the rest of the process's life: a
+/// missing `runIfRequested()` then costs two stray launches, not one every
+/// refresh, while one slow start doesn't turn child reads off.
 /// Inside a probe child it never launches, so a child can't start another.
 struct ChildProcessReader: Sendable {
-    static let defaultTimeLimit: Duration = .seconds(2)
+    /// Long enough for the first launch of a large app just installed or
+    /// updated, while macOS scans it. The rows keep their last status meanwhile.
+    static let defaultTimeLimit: Duration = .seconds(5)
 
     /// Starts the child with `arguments` and returns what it printed, or nil
     /// if it couldn't start or didn't exit 0. Cancelled when the time runs
@@ -80,17 +83,18 @@ struct ChildProcessReader: Sendable {
             // The caller gave up; that says nothing about the child.
             return nil
         case .timedOut:
-            breaker.trip("the child took longer than \(timeLimit)")
+            breaker.recordFailure("the child took longer than \(timeLimit)")
             return nil
         case .output(let output):
             guard let output else {
-                breaker.trip("the child couldn't start or didn't exit cleanly")
+                breaker.recordFailure("the child couldn't start or didn't exit cleanly")
                 return nil
             }
             guard let statuses = Self.parse(output) else {
-                breaker.trip("the child exited without printing the probe's answer")
+                breaker.recordFailure("the child exited without printing the probe's answer")
                 return nil
             }
+            breaker.recordSuccess()
             return statuses
         }
     }
@@ -182,17 +186,28 @@ struct ChildProcessReader: Sendable {
     }
 }
 
-/// Turns child reads off for the rest of the process's life after one fails
-/// the way a missing `PermissionProbe.runIfRequested()` makes it fail (the
-/// child boots as the whole app and never answers), and logs that once.
+/// Turns child reads off for the rest of the process's life once
+/// `failuresToTrip` child reads in a row fail the way a missing
+/// `PermissionProbe.runIfRequested()` makes them fail (the child boots as the
+/// whole app and never answers), and logs that once. A good read starts the
+/// count again, so one slow start, such as the first launch after an install
+/// or update while macOS scans the app, doesn't turn them off.
 final class ChildReadBreaker: Sendable {
     /// The one every live reader in the process shares.
     static let shared = ChildReadBreaker()
 
+    /// Failed child reads in a row that turn child reads off.
+    static let failuresToTrip = 2
+
     private static let logger = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "MacPermissions", category: "MacPermissions")
 
-    private let tripped = OSAllocatedUnfairLock(initialState: false)
+    private struct State {
+        var failuresInARow = 0
+        var tripped = false
+    }
+
+    private let state = OSAllocatedUnfairLock(initialState: State())
     private let log: @Sendable (String) -> Void
 
     /// Tests pass `log` to see the message.
@@ -200,19 +215,28 @@ final class ChildReadBreaker: Sendable {
         self.log = log
     }
 
-    var isTripped: Bool { tripped.withLock { $0 } }
+    var isTripped: Bool { state.withLock { $0.tripped } }
 
-    /// Turns child reads off; the first call logs why.
-    func trip(_ reason: String) {
-        let first = tripped.withLock { tripped in
-            defer { tripped = true }
-            return !tripped
+    /// A child read that gave a usable answer: the count starts again.
+    func recordSuccess() {
+        state.withLock { $0.failuresInARow = 0 }
+    }
+
+    /// A child read that failed. The one that makes `failuresToTrip` in a row
+    /// turns child reads off and logs why.
+    func recordFailure(_ reason: String) {
+        let tripsNow = state.withLock { state -> Bool in
+            guard !state.tripped else { return false }
+            state.failuresInARow += 1
+            guard state.failuresInARow >= Self.failuresToTrip else { return false }
+            state.tripped = true
+            return true
         }
-        guard first else { return }
+        guard tripsNow else { return }
         log(
-            "MacPermissions: a status read in a child process failed (\(reason)), so statuses are read in this "
-                + "process from now on and may not update until the app restarts. Likely cause: "
-                + "PermissionProbe.runIfRequested() isn't called first in main.")
+            "MacPermissions: \(Self.failuresToTrip) status reads in a row in a child process failed (the last: "
+                + "\(reason)), so statuses are read in this process from now on and may not update until the app "
+                + "restarts. Likely cause: PermissionProbe.runIfRequested() isn't called first in main.")
     }
 }
 
