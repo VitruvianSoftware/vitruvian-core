@@ -47,12 +47,9 @@ let package = Package(
         // at ../macos-test-support the same way.
         .package(path: "../../../../packages/macos-test-support"),
         // The permissions step and Settings tab, shared with Vitruvian
-        // Courier and Speaker (packages/macos-permissions/swift); the mirror
-        // gets its own copy at ../macos-permissions the same way. Named, because
-        // a path package is otherwise known by its folder's name, which is
-        // `swift` here and `macos-permissions` in the mirror: the name keeps
-        // the `.product(…, package: "MacPermissions")` lines below the same in both.
-        .package(name: "MacPermissions", path: "../../../../packages/macos-permissions/swift"),
+        // Courier and Speaker (packages/macos-permissions); the mirror gets
+        // its own copy at ../macos-permissions the same way.
+        .package(path: "../../../../packages/macos-permissions"),
     ],
     targets: [
         // MUST MIRROR apps/desktop/vitruvian-code/macos/BUILD. These sources have TWO build
@@ -117,7 +114,7 @@ let package = Package(
         // mode, as the package.
         .target(
             name: "VitruvianCodePermissions",
-            dependencies: [.product(name: "MacPermissions", package: "MacPermissions")],
+            dependencies: [.product(name: "MacPermissions", package: "macos-permissions")],
             path: "Sources/VitruvianCodePermissions"
         ),
         .executableTarget(
@@ -126,7 +123,7 @@ let package = Package(
                 "VitruvianCodeCore",
                 "VitruvianCodePermissions",
                 "VitruvianCodeUI",
-                .product(name: "MacPermissions", package: "MacPermissions"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
             ],
             path: "Sources/VitruvianCode",
             // The app shell is Swift 5 code. Only the shared core is Swift 6.
@@ -153,7 +150,7 @@ let package = Package(
                 "VitruvianCodeCore",
                 "VitruvianCodePermissions",
                 "VitruvianCodeUI",
-                .product(name: "MacPermissions", package: "MacPermissions"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests",

@@ -92,11 +92,7 @@ final class CodePermissionsTests: XCTestCase {
     /// Every row's ask works: macOS needs the row's usage key before it asks.
     func testInfoPlistDeclaresTheKeysEveryRowNeeds() throws {
         let plist = try resource("Info.plist")
-        for row in CodePermissions.requirements() {
-            for key in row.permission.usageDescriptionKeys {
-                XCTAssertNotNil(plist[key] as? String, "\(row.permission) needs \(key)")
-            }
-        }
+        XCTAssertEqual(missingUsageDescriptionKeys(for: CodePermissions.requirements(), infoDictionary: plist), [])
     }
 
     func testEntitlements() throws {

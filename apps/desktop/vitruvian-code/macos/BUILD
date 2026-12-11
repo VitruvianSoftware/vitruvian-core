@@ -242,7 +242,7 @@ swift_library(
     features = ["swift.enable_v6"],
     module_name = "VitruvianCodePermissions",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = ["//packages/macos-permissions/swift:MacPermissions"],
+    deps = ["//packages/macos-permissions:MacPermissions"],
 )
 
 # Vitruvian Code is a dependency-free SwiftUI/AppKit menu-bar agent (LSUIElement).
@@ -258,7 +258,7 @@ swift_library(
         ":VitruvianCodeCore",
         ":VitruvianCodePermissions",
         ":VitruvianCodeUI",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )
@@ -320,7 +320,7 @@ swift_test(
         ":VitruvianCodeCore",
         ":VitruvianCodePermissions",
         ":VitruvianCodeUI",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )
@@ -452,7 +452,7 @@ rust_test(
     data = [
         "Package.swift",
         ":bundle-app",
-        "//packages/macos-permissions/swift:mirror_files",
+        "//packages/macos-permissions:mirror_files",
         "//packages/macos-test-support:mirror_files",
         "//packages/syntax-highlight:mirror_files",
         ":node_helper",
