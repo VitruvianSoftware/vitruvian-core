@@ -16,7 +16,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         "//packages/colab-gpu:ColabGPU",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 
@@ -27,7 +27,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianSpeakerCore",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )
@@ -66,7 +66,7 @@ swift_test(
         ":VitruvianSpeakerCore",
         ":VitruvianSpeakerTestSupport",
         "//packages/colab-gpu:ColabGPU",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 
@@ -98,7 +98,7 @@ swift_library(
     # App.swift imports SentryLite, as VitruvianSpeakerLib does.
     deps = [
         ":VitruvianSpeakerCore",
-        "//packages/macos-permissions/swift:MacPermissions",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )

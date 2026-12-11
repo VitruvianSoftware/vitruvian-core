@@ -40,4 +40,10 @@ import Testing
         #expect(network.bonjourServiceType == BonjourCastDiscovery.serviceType)
         #expect(network.reason.contains("Use selected voice on Home speakers"))
     }
+
+    @Test func infoPlistHasEveryUsageDescription() throws {
+        let plist = try Data(contentsOf: packageRoot().appendingPathComponent("Resources/Info.plist"))
+        let dict = try #require(PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])
+        #expect(missingUsageDescriptionKeys(for: SpeakerPermissions.requirements(), infoDictionary: dict).isEmpty)
+    }
 }
