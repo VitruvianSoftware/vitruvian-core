@@ -1,0 +1,124 @@
+# MacPermissions
+
+## What it gives you
+
+A shared way for a macOS app to say which privacy permissions it needs and why, and to show whether each one is on right now. Reading the status never pops a system dialog: the package looks, it does not ask. Asking happens only when the person clicks a row's "Allow…" button.
+
+- **Model.** `MacPermission` (the 18 permissions, each with the name people see, an SF Symbol, the System Settings pane, and the Info.plist usage keys it needs), `PermissionStatus` (granted, denied, not asked yet, unknown) and `PermissionRequirement` (one permission an app needs, with the reason to show).
+- **Live status.** `PermissionCenter` holds the rows and their statuses. It re-checks every 2 seconds while a permissions view is on screen and when the app comes to the front. Each row updates as soon as its own check answers, so a slow one (the Local Network check can take 2 seconds) never holds up the rest. An app should turn on fresh readings (below), or a permission switched on after the first check won't show.
+- **Automation answers are remembered.** macOS can only check Automation for a target app that is running. So each answer seen (a check while the target runs, or the result of asking) is kept in the app's `UserDefaults` under `MacPermissions.automation.<bundle ID>`, and a target that isn't running shows its last answer with its age ("Music: allowed as of 2 days ago"). Asking skips a target last known to be allowed, so it isn't opened again. A remembered answer can go stale: if the person changes it in System Settings while the target is closed, the row shows the old answer until the target runs again. So when one of your own Apple Events fails with -1743 (`errAEEventNotPermitted`), call `LocalStatusSource.recordAutomationAnswer(.denied, for: bundleID, in: defaults)`.
+- **Two places a status comes from.** `LocalStatusSource` checks this app's own permissions. `HelperStatusSource` reads them from a helper process that holds its own (a background agent): one fetch per refresh, given up after 2 seconds so a stuck helper can't freeze the rows.
+- **Views.** A first-run window (`PermissionsWindowController`), a Settings section (`PermissionsSettingsView`), and the rows they share. Each row has at most one button: "Allow…" when macOS can still ask, "Open Settings" when only System Settings can change it. Automation rows offer "Allow…" even when the target apps aren't running (it opens each one hidden, asks, and quits it). Full Disk Access rows show the app's icon to drag into the Settings list, since macOS never asks for that one.
+
+## When to use it
+
+- A macOS app that needs one or more privacy permissions and wants to show people a checklist up front, with live status and the right button for each.
+- Vitruvian Speaker, Courier, Code and the Remote menu app use all of it.
+- Vitruvian Atrium uses part of it: it keeps its own localized permissions screens and borrows only the Local Network check and ask (`LocalStatusSource`, `LivePermissionAsker`).
+
+## When not to use it
+
+- Other platforms. It is macOS only (14 or later).
+- Asking for a permission at a surprising moment. The package reports status; it asks only from a click on a row.
+- Strings in other languages. The package's own text is English only; the reasons are the app's.
+
+## Example
+
+```swift
+import MacPermissions
+
+// What the app needs, in the person's words. A row with `origin: .helper` is
+// read from the helper, not from this app.
+enum AppPermissions {
+    static let all = [
+        PermissionRequirement(.microphone, reason: "To hear you when you speak."),
+        PermissionRequirement(
+            .automation, reason: "Pauses your music while it reads a message aloud.", isOptional: true,
+            automationTargets: [AutomationTarget(bundleID: "com.apple.Music", name: "Music")]),
+        PermissionRequirement(
+            .localNetwork, reason: "Plays announcements on your home speakers.", isOptional: true,
+            bonjourServiceType: "_googlecast._tcp"),
+        PermissionRequirement(
+            .screenRecording, reason: "Sends a picture of your screen to your phone.",
+            origin: .helper(appURL: Agent.bundleURL)),
+    ]
+
+    // The helper serves its own report; this asks it.
+    static let helper = HelperStatusSource {
+        let (data, _) = try await URLSession.shared.data(from: Agent.permissionsURL)
+        return try JSONDecoder().decode(HelperPermissionReport.self, from: data)
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    // One center for the whole app: the first-run window and Settings share it.
+    let permissions = PermissionCenter(requirements: AppPermissions.all, helper: AppPermissions.helper)
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Shows once, and again only when a new version lists a new permission.
+        PermissionsWindowController.presentIfNeeded(appName: "Example", center: permissions)
+    }
+}
+
+// The Settings window's Permissions section:
+//     PermissionsSettingsView(center: appDelegate.permissions)
+
+// A feature that already browses the network on its own says so, so the Local
+// Network row shows a live status without the package having to ask:
+//     LocalStatusSource.markLocalNetworkAsked(in: .standard)
+// Likewise a feature that sends Apple Events records what it learned:
+//     LocalStatusSource.recordAutomationAnswer(.granted, for: "com.apple.Music", in: .standard)
+```
+
+**Every row's usage keys must be in your Info.plist.** Without one, macOS kills the app the moment it asks for camera, microphone, contacts and the like. The package won't ask for a row whose key is missing (it opens Settings instead, and the row's note names the key), but the row is still broken. Check it in a test:
+
+```swift
+func testInfoPlistCoversEveryPermissionRow() throws {
+    let plist = try XCTUnwrap(NSDictionary(contentsOf: appInfoPlistURL) as? [String: Any])
+    XCTAssertEqual(missingUsageDescriptionKeys(for: AppPermissions.all, infoDictionary: plist), [])
+}
+```
+
+Apps signed with the hardened runtime also need an entitlement for some usage strings (Automation, camera, microphone, contacts, calendars, location, photos). Without it macOS refuses the prompt silently. `missingHardenedRuntimeEntitlements(infoDictionary:entitlements:)` returns the ones your signature lacks; assert it is empty in the same test, with your `.entitlements` file loaded as a dictionary.
+
+## Fresh readings
+
+Inside a process launched as an app, macOS answers most status reads from a cache it fills on the first read. Measured on macOS 27.2: in five reads from an app, only the first reached macOS's permission service (tccd); a bare command-line tool reached it all five times. Even a grant made through the app's own prompt doesn't clear it, so the row stays grey until the app restarts. A new process has no cache, and macOS still counts the app as responsible for it, so it gets the app's current answers. With fresh readings on, each refresh starts one short-lived copy of the app's own executable, which reads the plain rows (`MacPermission.hasPlainCheck`: all but Automation, Local Network and notifications, which reach the system every time), prints them and exits. If a child fails, prints anything else, or is killed for taking over 5 seconds, those rows are read in the app for that refresh; the window keeps showing the last status while it waits, so a slow child only delays an update. Five seconds leaves room for the first launch of a large app just installed or updated, while macOS scans it. A child that prints more than 64 KiB is killed, and that counts as a failure. After two failed child reads in a row the app stops starting children until it restarts, and logs why once. A good read resets the count, and a failure counts only if its read started at least 5 seconds after the last counted one's, so reads that overlap it (an Allow click during a refresh, or a second window polling at another time) never count twice.
+
+Two steps, in this order:
+
+```swift
+// 1. First thing in main, before any UI. In a probe launch it prints and exits.
+@main
+enum Main {
+    static func main() {
+        PermissionProbe.runIfRequested()
+        ExampleApp.main()  // your App, without its own @main
+    }
+}
+
+// 2. Then read through it.
+let permissions = PermissionCenter(
+    requirements: AppPermissions.all, local: LocalStatusSource(freshReads: .thisApp),
+    helper: AppPermissions.helper)
+```
+
+Don't do step 2 without step 1. The first two refreshes would each start a second copy of the whole app, killed after 5 seconds; then the app logs that `PermissionProbe.runIfRequested()` likely isn't called first in `main`, and from then on statuses are read in the app and stop updating live. The child's environment carries `PermissionProbe.environmentVariable` (`MACPERMISSIONS_PROBE`) set to `"1"`, for code that runs before `runIfRequested`. A process with it set never starts a child of its own, so a copy can't start further copies.
+
+## Depend on it
+
+`//packages/macos-permissions:MacPermissions`
+
+Apps that build with SwiftPM carry a copy of this folder beside themselves and depend on it by path (`.package(path: ".../packages/macos-permissions")`, product `MacPermissions`). SwiftPM names a path dependency after its folder, so the Swift package sits at the folder's root: it is `macos-permissions` both here and in the mirrors. `Package.swift` lists the same targets as `BUILD`. A source file added to the folder is built by both or by neither.
+
+A Rust crate for helpers written in Rust, when one is added, goes in `rust/` beside the Swift package, as other languages do in `packages/vitruvian-sdk`.
+
+## Constraints
+
+- Apple/macOS toolchain only (`APPLE_TOOLCHAIN_ONLY`); build with `--config=macos-app`.
+- Swift 6 language mode.
+- Apple frameworks only, no third-party dependencies: Foundation, AppKit, SwiftUI, Combine, AVFoundation, Contacts, EventKit, Photos, Speech, CoreBluetooth, Network, IOKit, UserNotifications, ApplicationServices, CoreGraphics and os.
+- One private framework, loaded at run time: the file-access checks (Full Disk Access, Desktop, Documents, Downloads) call `TCCAccessPreflight` from `TCC.framework` through `dlopen`. Apple does not document it and could change it; if it is missing or answers something the package doesn't recognise, the row reads "Can't check", never a guess.
+- Requirement IDs must be unique: `PermissionCenter` stops the app on a repeat (pass `id:` to list one permission twice).
+- No app-specific assumptions: no bundle IDs, product names or features live in the package.
