@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: vrelay <login [--name <name>]|run|status|permissions|logout|pause|resume|reload|\
+    "usage: vrelay <login [--name <name>]|run|status|permissions [--terminal]|logout|pause|resume|reload|\
                      tools [--raw]|\
                      version|update [--check|--disable|--enable]|mcp|\
                      agents <install|uninstall> [--agents <list>] [--command <path>]>";
@@ -69,11 +69,33 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
     Ok(())
 }
 
+/// Runs `f` with the real environment, files and `open`.
+fn with_setup_window<T>(cfg: &Config, f: impl FnOnce(&permissions::SetupWindow) -> T) -> T {
+    let exe = std::env::current_exe()
+        .ok()
+        .map(|p| std::fs::canonicalize(&p).unwrap_or(p));
+    f(&permissions::SetupWindow {
+        env: &|k| std::env::var(k).ok(),
+        exe,
+        home: &cfg.home,
+        exists: &|p| p.exists(),
+        launcher: &permissions::SystemOpener,
+    })
+}
+
 /// `vrelay permissions`: asks the running agent to have macOS ask about
 /// the permissions remote calls need (see
 /// `vitruvian_relay_connector::permissions`). It works over SSH too: the
 /// agent asks, so the dialogs appear on the Mac's screen.
-fn cmd_permissions(cfg: &Config) -> Result<()> {
+fn cmd_permissions(cfg: &Config, terminal: bool) -> Result<()> {
+    // On the Mac's own screen, the setup window does it (see
+    // `permissions::SetupWindow`); over SSH, with `--terminal`, or without the
+    // setup app, the questions below are asked here.
+    if with_setup_window(cfg, |w| {
+        w.open_for_permissions(terminal, &mut std::io::stdout())
+    }) {
+        return Ok(());
+    }
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     let started = std::time::Instant::now();
@@ -146,7 +168,7 @@ fn offer_permissions(cfg: &Config) {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     if permissions::offer_after_login(interactive, &mut stdin.lock(), &mut std::io::stdout()) {
-        if let Err(e) = cmd_permissions(cfg) {
+        if let Err(e) = cmd_permissions(cfg, false) {
             eprintln!("vrelay: {e}");
         }
     }
@@ -494,7 +516,10 @@ fn main() {
         }
         Some("status") => cmd_status(&cfg),
         Some("permissions") => match std::env::args().nth(2) {
-            None => cmd_permissions(&cfg),
+            None => cmd_permissions(&cfg, false),
+            Some(a) if a == "--terminal" && std::env::args().len() == 3 => {
+                cmd_permissions(&cfg, true)
+            }
             Some(a) if a == "--probe" && std::env::args().len() == 3 => cmd_permissions_probe(),
             Some(a) if a == "--report" && std::env::args().len() == 3 => finish(
                 permissions::report_json(&permissions::SystemStatus { dir: &cfg.dir }, &now_unix)
@@ -507,7 +532,7 @@ fn main() {
                     message: "usage: vrelay permissions --ask <permission>".into(),
                 })),
             },
-            Some(_) => Err("usage: vrelay permissions (takes no arguments)".into()),
+            Some(_) => Err("usage: vrelay permissions [--terminal]".into()),
         },
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
         Some("pause") => cmd_pause(&cfg, true),
@@ -535,6 +560,19 @@ fn main() {
             Some("--raw") => cmd_tools(&cfg, true),
             Some(_) => Err(USAGE.to_string()),
         },
+        // Opened as an app (`open`, a double-click): LaunchServices passes no
+        // arguments and no terminal. launchd always passes `run`, the update
+        // agent `update` and agent configs `mcp`, so none of those get here.
+        None if with_setup_window(&cfg, |w| {
+            w.open_when_launched_as_app([
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+                std::io::stderr().is_terminal(),
+            ])
+        }) =>
+        {
+            Ok(())
+        }
         _ => Err(USAGE.to_string()),
     };
     if let Err(e) = result {

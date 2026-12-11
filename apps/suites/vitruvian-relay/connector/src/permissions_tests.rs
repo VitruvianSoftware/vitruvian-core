@@ -2727,3 +2727,251 @@ fn stop_signals_are_only_caught_after_the_questions() {
     r.unwrap();
     assert_eq!(catches.get(), 1);
 }
+
+// ---- the setup window: where it opens ----
+
+const SETUP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
+const OWN_EXE: &str = "/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay";
+const OWN_SETUP: &str =
+    "/Apps/Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+const HOME: &str = "/Users/x";
+const INSTALLED_SETUP: &str = "/Users/x/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+
+/// Records the apps it was asked to open; `ok` is whether it says it did.
+struct FakeLauncher {
+    ok: bool,
+    opened: RefCell<Vec<PathBuf>>,
+}
+
+impl FakeLauncher {
+    fn new(ok: bool) -> Self {
+        FakeLauncher {
+            ok,
+            opened: RefCell::new(Vec::new()),
+        }
+    }
+}
+
+impl AppLauncher for FakeLauncher {
+    fn open_app(&self, app: &Path) -> bool {
+        self.opened.borrow_mut().push(app.to_path_buf());
+        self.ok
+    }
+}
+
+/// What a test's `SetupWindow` stands on: an environment, the files that
+/// exist, and this program's path.
+struct Scene {
+    env: Vec<(&'static str, &'static str)>,
+    files: Vec<&'static str>,
+    exe: Option<&'static str>,
+    launcher: FakeLauncher,
+}
+
+impl Scene {
+    fn new(files: &[&'static str]) -> Self {
+        Scene {
+            env: Vec::new(),
+            files: files.to_vec(),
+            exe: Some(OWN_EXE),
+            launcher: FakeLauncher::new(true),
+        }
+    }
+    fn with_env(mut self, k: &'static str, v: &'static str) -> Self {
+        self.env.push((k, v));
+        self
+    }
+    fn window<T>(&self, f: impl FnOnce(&SetupWindow) -> T) -> T {
+        let env = |k: &str| {
+            self.env
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        };
+        let exists = |p: &Path| self.files.iter().any(|f| Path::new(f) == p);
+        f(&SetupWindow {
+            env: &env,
+            exe: self.exe.map(PathBuf::from),
+            home: Path::new(HOME),
+            exists: &exists,
+            launcher: &self.launcher,
+        })
+    }
+    fn permissions(&self, terminal: bool) -> (bool, String) {
+        let mut out = Vec::new();
+        let opened = self.window(|w| w.open_for_permissions(terminal, &mut out));
+        (opened, String::from_utf8(out).unwrap())
+    }
+    fn opened(&self) -> Vec<String> {
+        self.launcher
+            .opened
+            .borrow()
+            .iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    }
+}
+
+#[test]
+fn the_setup_app_is_next_to_this_program_or_in_the_installed_app() {
+    let home = Path::new(HOME);
+    let own = Path::new(OWN_EXE);
+    let has =
+        |files: &'static [&'static str]| move |p: &Path| files.iter().any(|f| Path::new(f) == p);
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[OWN_SETUP])),
+        Some(PathBuf::from(OWN_SETUP))
+    );
+    // Both exist: this program's own app wins.
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[OWN_SETUP, INSTALLED_SETUP])),
+        Some(PathBuf::from(OWN_SETUP))
+    );
+    // Not beside it (a release without the app, or a copy run from elsewhere):
+    // the installed one.
+    assert_eq!(
+        setup_app_path(Some(own), home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    // Not where it lives: only the installed one is looked for.
+    let elsewhere = Path::new("/tmp/build/vrelay");
+    assert_eq!(
+        setup_app_path(Some(elsewhere), home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    assert_eq!(setup_app_path(Some(elsewhere), home, &has(&[])), None);
+    assert_eq!(
+        setup_app_path(
+            Some(elsewhere),
+            home,
+            &has(&["/tmp/Contents/Helpers/Vitruvian Desktop Relay Setup.app"])
+        ),
+        None
+    );
+    // No path to itself.
+    assert_eq!(
+        setup_app_path(None, home, &has(&[INSTALLED_SETUP])),
+        Some(PathBuf::from(INSTALLED_SETUP))
+    );
+    assert_eq!(setup_app_path(None, home, &has(&[])), None);
+    assert!(SETUP_NAME == SETUP_APP_NAME && OWN_SETUP.ends_with(SETUP_NAME));
+}
+
+#[test]
+fn the_setup_app_is_found_through_the_link_from_the_state_folder() {
+    // A real symlink, as the installer makes (`~/.local/share/vrelay/vrelay`
+    // pointing into the app), resolved the way `main` resolves it.
+    let root = test_dir("setup-link");
+    let app = root.join("Vitruvian Desktop Relay.app/Contents");
+    std::fs::create_dir_all(app.join("MacOS")).unwrap();
+    std::fs::create_dir_all(app.join("Helpers").join(SETUP_NAME)).unwrap();
+    std::fs::write(app.join("MacOS/vrelay"), b"").unwrap();
+    let share = root.join("share");
+    std::fs::create_dir_all(&share).unwrap();
+    std::os::unix::fs::symlink(app.join("MacOS/vrelay"), share.join("vrelay")).unwrap();
+    let resolved = std::fs::canonicalize(share.join("vrelay")).unwrap();
+    let found = setup_app_path(Some(&resolved), &root.join("home"), &|p| p.exists());
+    assert_eq!(
+        found.map(|p| std::fs::canonicalize(p).unwrap()),
+        Some(std::fs::canonicalize(app.join("Helpers").join(SETUP_NAME)).unwrap())
+    );
+}
+
+#[test]
+fn a_screen_session_has_neither_ssh_variable() {
+    let with = |vars: &'static [(&'static str, &'static str)]| {
+        screen_session(&|k| {
+            vars.iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        })
+    };
+    assert!(with(&[]));
+    assert!(!with(&[("SSH_CONNECTION", "1.2.3.4 5 6.7.8.9 22")]));
+    assert!(!with(&[("SSH_TTY", "/dev/ttys003")]));
+    assert!(!with(&[
+        ("SSH_CONNECTION", "a b c d"),
+        ("SSH_TTY", "/dev/ttys003")
+    ]));
+    // Set but empty is not a session.
+    assert!(with(&[("SSH_CONNECTION", ""), ("SSH_TTY", "")]));
+    // Other variables do not matter.
+    assert!(with(&[("TERM", "xterm"), ("SSH_AUTH_SOCK", "/tmp/agent")]));
+}
+
+#[test]
+fn permissions_opens_the_setup_window_on_a_screen_session() {
+    let scene = Scene::new(&[OWN_SETUP]);
+    let (opened, out) = scene.permissions(false);
+    assert!(opened);
+    assert_eq!(
+        out,
+        "Opened the setup window. To do it here instead: vrelay permissions --terminal\n"
+    );
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    // The installed app, when it is not beside this program.
+    let scene = Scene::new(&[INSTALLED_SETUP]);
+    assert!(scene.permissions(false).0);
+    assert_eq!(scene.opened(), vec![INSTALLED_SETUP.to_string()]);
+}
+
+#[test]
+fn permissions_runs_the_terminal_flow_when_it_should() {
+    // --terminal.
+    let scene = Scene::new(&[OWN_SETUP]);
+    assert_eq!(scene.permissions(true), (false, String::new()));
+    assert!(scene.opened().is_empty());
+    // Over SSH, either variable.
+    for var in ["SSH_CONNECTION", "SSH_TTY"] {
+        let scene = Scene::new(&[OWN_SETUP]).with_env(var, "x");
+        assert_eq!(scene.permissions(false), (false, String::new()), "{var}");
+        assert!(scene.opened().is_empty(), "{var}");
+    }
+    // No setup app (a release without it): no error, nothing printed, no open.
+    let scene = Scene::new(&[]);
+    assert_eq!(scene.permissions(false), (false, String::new()));
+    assert!(scene.opened().is_empty());
+    // `open` fails: it was tried once, nothing is printed, the flow runs.
+    let mut scene = Scene::new(&[OWN_SETUP]);
+    scene.launcher = FakeLauncher::new(false);
+    assert_eq!(scene.permissions(false), (false, String::new()));
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+}
+
+#[test]
+fn started_with_no_arguments_and_no_terminal_it_opens_the_setup_window() {
+    let scene = Scene::new(&[OWN_SETUP]);
+    assert!(scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+    // The SSH variables do not matter here: LaunchServices is the test.
+    let scene = Scene::new(&[OWN_SETUP]).with_env("SSH_CONNECTION", "x");
+    assert!(scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+}
+
+#[test]
+fn started_with_no_arguments_on_any_terminal_it_prints_usage_instead() {
+    for terminals in [
+        [true, false, false],
+        [false, true, false],
+        [false, false, true],
+        [true, true, true],
+    ] {
+        let scene = Scene::new(&[OWN_SETUP]);
+        assert!(
+            !scene.window(|w| w.open_when_launched_as_app(terminals)),
+            "{terminals:?}"
+        );
+        assert!(scene.opened().is_empty(), "{terminals:?}");
+    }
+}
+
+#[test]
+fn started_with_no_arguments_without_the_app_or_with_open_failing_it_prints_usage() {
+    let scene = Scene::new(&[]);
+    assert!(!scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert!(scene.opened().is_empty());
+    let mut scene = Scene::new(&[OWN_SETUP]);
+    scene.launcher = FakeLauncher::new(false);
+    assert!(!scene.window(|w| w.open_when_launched_as_app([false, false, false])));
+    assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
+}

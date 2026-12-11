@@ -76,7 +76,11 @@ the Mac (with vrelay running):
 ~/.local/share/vrelay/vrelay permissions
 ```
 
-It asks about Desktop, Documents and Downloads (the ones `allowed_folders`
+On the Mac's own screen that opens the setup window (the app "Vitruvian Desktop
+Relay Setup") and prints how to do it in the terminal instead. Opening the
+Vitruvian Desktop Relay app does the same. Over SSH, with
+`vrelay permissions --terminal`, or when this release has no setup app, it asks
+in the terminal, as follows. It asks about Desktop, Documents and Downloads (the ones `allowed_folders`
 reaches into), then makes macOS show its dialogs on the Mac's screen. The
 dialogs name "Vitruvian Desktop Relay". Tell the person to click Allow if they want
 remote calls to use that folder. It then asks about AppleScript, Accessibility

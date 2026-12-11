@@ -414,6 +414,101 @@ impl Opener for SystemOpener {
     }
 }
 
+/// The setup window's app, inside the vrelay app's `Contents/Helpers`.
+pub const SETUP_APP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
+const HELPERS: &str = "Contents/Helpers";
+
+/// What `vrelay permissions` prints once the setup window is open.
+pub const OPENED_WINDOW: &str =
+    "Opened the setup window. To do it here instead: vrelay permissions --terminal";
+
+/// Opens an app: [`SystemOpener`], or a test's fake.
+pub trait AppLauncher {
+    /// Opens the app at `app`. False if it did not open.
+    fn open_app(&self, app: &Path) -> bool;
+}
+
+impl AppLauncher for SystemOpener {
+    fn open_app(&self, app: &Path) -> bool {
+        std::process::Command::new("/usr/bin/open")
+            .arg(app)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+/// Where the setup app is: next to this program's own app (`exe` is
+/// `<app>/Contents/MacOS/vrelay`, already resolved through any link, such as
+/// `~/.local/share/vrelay/vrelay`), else in the installed app under `home`.
+/// None when this release ships without it.
+pub fn setup_app_path(
+    exe: Option<&Path>,
+    home: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let own = exe
+        .filter(|e| e.parent().and_then(Path::file_name) == Some("MacOS".as_ref()))
+        .and_then(|e| e.parent()?.parent())
+        .map(|contents| contents.join("Helpers").join(SETUP_APP_NAME));
+    let installed = app_path(home).join(HELPERS).join(SETUP_APP_NAME);
+    own.into_iter().chain([installed]).find(|p| exists(p))
+}
+
+/// Whether someone can be at the Mac's screen: not an SSH session (neither
+/// `SSH_CONNECTION` nor `SSH_TTY`, an empty one counting as unset).
+pub fn screen_session(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    ["SSH_CONNECTION", "SSH_TTY"]
+        .iter()
+        .all(|k| env(k).is_none_or(|v| v.is_empty()))
+}
+
+/// What finds and opens the setup window: all of it injected, so a test
+/// reaches no real app, file or environment.
+pub struct SetupWindow<'a> {
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    /// This program's own path, resolved (`current_exe`, links followed).
+    pub exe: Option<PathBuf>,
+    pub home: &'a Path,
+    pub exists: &'a dyn Fn(&Path) -> bool,
+    pub launcher: &'a dyn AppLauncher,
+}
+
+impl SetupWindow<'_> {
+    fn app(&self) -> Option<PathBuf> {
+        setup_app_path(self.exe.as_deref(), self.home, self.exists)
+    }
+
+    /// `vrelay permissions` (and the offer after `vrelay login`): opens the
+    /// setup window and says so, when there is a screen session, the setup
+    /// app exists and `terminal` (`--terminal`) is not given. False means
+    /// run the terminal flow: any of those fails, or `open` did.
+    pub fn open_for_permissions(&self, terminal: bool, out: &mut dyn Write) -> bool {
+        if terminal || !screen_session(self.env) {
+            return false;
+        }
+        let Some(app) = self.app() else {
+            return false;
+        };
+        if !self.launcher.open_app(&app) {
+            return false;
+        }
+        let _ = writeln!(out, "{OPENED_WINDOW}");
+        let _ = out.flush();
+        true
+    }
+
+    /// `vrelay` with no arguments: it was opened as an app (LaunchServices
+    /// passes none) when stdin, stdout and stderr are all not terminals.
+    /// Then it opens the setup window; true if it did. Otherwise (a
+    /// terminal, no setup app, or `open` failing) the caller prints usage.
+    pub fn open_when_launched_as_app(&self, terminals: [bool; 3]) -> bool {
+        if terminals.iter().any(|t| *t) {
+            return false;
+        }
+        self.app().is_some_and(|app| self.launcher.open_app(&app))
+    }
+}
+
 /// What the command needs from the running agent: [`SystemStatus`] (its
 /// `status.json`), or a test's fake.
 pub trait AgentStatus {
