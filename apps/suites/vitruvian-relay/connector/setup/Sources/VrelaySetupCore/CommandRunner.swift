@@ -24,8 +24,10 @@ import Foundation
 /// What a finished command left behind.
 public struct CommandOutput: Equatable, Sendable {
     /// The exit code. A command a signal ended reads as 128 plus the signal,
-    /// as a shell reports it: 143 for SIGTERM, 130 for SIGINT.
+    /// as a shell reports it: 143 for SIGTERM, 130 for SIGINT. `unknownStatus`
+    /// when the command ended but the system won't say how.
     public let status: Int32
+    public static let unknownStatus: Int32 = -1
     public let standardOutput: Data
 
     public init(status: Int32, standardOutput: Data = Data()) {
@@ -54,21 +56,35 @@ public struct ProcessRunner: CommandRunning {
     /// Seconds between SIGTERM and SIGKILL.
     public let killGrace: TimeInterval
     private let sendSignal: @Sendable (_ processGroup: pid_t, _ signal: Int32) -> Void
+    private let waitNoHang: @Sendable (_ pid: pid_t, _ status: UnsafeMutablePointer<Int32>) -> pid_t
+    private let setupResult: @Sendable (_ result: Int32) -> Int32
 
     public init(killGrace: TimeInterval = 5) {
         self.init(killGrace: killGrace, sendSignal: { kill(-$0, $1) })
     }
 
-    /// Tests pass `sendSignal` to see which signals are sent, and when.
-    init(killGrace: TimeInterval, sendSignal: @escaping @Sendable (_ processGroup: pid_t, _ signal: Int32) -> Void) {
+    /// Tests pass `sendSignal` to see which signals are sent, and when;
+    /// `waitNoHang` to make the system's answer about the program odd; and
+    /// `setupResult` to make a step of the program's set-up fail (it sees each
+    /// step's result, and may return another).
+    init(
+        killGrace: TimeInterval,
+        sendSignal: @escaping @Sendable (_ processGroup: pid_t, _ signal: Int32) -> Void,
+        waitNoHang: @escaping @Sendable (_ pid: pid_t, _ status: UnsafeMutablePointer<Int32>) -> pid_t = {
+            waitpid($0, $1, WNOHANG)
+        },
+        setupResult: @escaping @Sendable (_ result: Int32) -> Int32 = { $0 }
+    ) {
         self.killGrace = killGrace
         self.sendSignal = sendSignal
+        self.waitNoHang = waitNoHang
+        self.setupResult = setupResult
     }
 
     public func run(_ executable: URL, arguments: [String], timeLimit: TimeInterval) async throws -> CommandOutput {
         let job = Job(
             executable: executable, arguments: arguments, timeLimit: timeLimit, killGrace: killGrace,
-            sendSignal: sendSignal)
+            sendSignal: sendSignal, waitNoHang: waitNoHang, setupResult: setupResult)
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 // The reads and the waits block, so keep them off Swift's cooperative threads.
@@ -94,21 +110,28 @@ public struct ProcessRunner: CommandRunning {
         private let timeLimit: TimeInterval
         private let killGrace: TimeInterval
         private let sendSignal: @Sendable (pid_t, Int32) -> Void
+        private let waitNoHang: @Sendable (pid_t, UnsafeMutablePointer<Int32>) -> pid_t
+        private let setupResult: @Sendable (Int32) -> Int32
         private let lock = NSLock()
         private var pid: pid_t = 0
         private var stopRequested = false
         private var reaped = false
         private var waitStatus: Int32 = 0
+        private var statusKnown = true
 
         init(
             executable: URL, arguments: [String], timeLimit: TimeInterval, killGrace: TimeInterval,
-            sendSignal: @escaping @Sendable (pid_t, Int32) -> Void
+            sendSignal: @escaping @Sendable (pid_t, Int32) -> Void,
+            waitNoHang: @escaping @Sendable (pid_t, UnsafeMutablePointer<Int32>) -> pid_t,
+            setupResult: @escaping @Sendable (Int32) -> Int32
         ) {
             self.executable = executable
             self.arguments = arguments
             self.timeLimit = timeLimit
             self.killGrace = killGrace
             self.sendSignal = sendSignal
+            self.waitNoHang = waitNoHang
+            self.setupResult = setupResult
         }
 
         func runToEnd() throws -> CommandOutput {
@@ -124,36 +147,50 @@ public struct ProcessRunner: CommandRunning {
         }
 
         /// Starts the program, its standard output on the returned descriptor.
+        /// Any step that fails ends the start with that error and leaves no
+        /// descriptor open.
         private func start() throws -> Int32 {
             var fds: [Int32] = [0, 0]
             guard pipe(&fds) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             let (readFD, writeFD) = (fds[0], fds[1])
+            var started = false
+            defer {
+                close(writeFD)
+                if !started { close(readFD) }
+            }
+            // Neither end goes to the program except as its standard output.
+            for fd in [readFD, writeFD] {
+                guard fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
             var actions: posix_spawn_file_actions_t?
             var attributes: posix_spawnattr_t?
-            posix_spawn_file_actions_init(&actions)
-            posix_spawnattr_init(&attributes)
-            defer {
-                posix_spawn_file_actions_destroy(&actions)
-                posix_spawnattr_destroy(&attributes)
-                close(writeFD)
-            }
-            posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
-            posix_spawn_file_actions_adddup2(&actions, writeFD, 1)
-            posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0)
-            // Its own process group (so `kill(-pid)` reaches its children),
-            // and no descriptor of ours but the three above.
-            // Its signals as a fresh program has them: ours may be blocked or ignored, and
-            // SIGTERM has to work on it.
+            try step(posix_spawn_file_actions_init(&actions))
+            defer { posix_spawn_file_actions_destroy(&actions) }
+            try step(posix_spawnattr_init(&attributes))
+            defer { posix_spawnattr_destroy(&attributes) }
+
+            try step(posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0))
+            try step(posix_spawn_file_actions_adddup2(&actions, writeFD, 1))
+            try step(posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0))
+            // Its signals as a fresh program has them: ours may be blocked or
+            // ignored, and SIGTERM has to work on it.
             var noSignals = sigset_t()
             var allSignals = sigset_t()
             sigemptyset(&noSignals)
             sigfillset(&allSignals)
-            posix_spawnattr_setsigmask(&attributes, &noSignals)
-            posix_spawnattr_setsigdefault(&attributes, &allSignals)
-            posix_spawnattr_setflags(
-                &attributes,
-                Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF))
-            posix_spawnattr_setpgroup(&attributes, 0)
+            try step(posix_spawnattr_setsigmask(&attributes, &noSignals))
+            try step(posix_spawnattr_setsigdefault(&attributes, &allSignals))
+            // Its own process group (so `kill(-pid)` reaches its children),
+            // and no descriptor of ours but the three above.
+            try step(
+                posix_spawnattr_setflags(
+                    &attributes,
+                    Int16(
+                        POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK
+                            | POSIX_SPAWN_SETSIGDEF)))
+            try step(posix_spawnattr_setpgroup(&attributes, 0))
 
             let argv: [UnsafeMutablePointer<CChar>?] = ([executable.path] + arguments).map { strdup($0) } + [nil]
             let envp: [UnsafeMutablePointer<CChar>?] =
@@ -162,17 +199,22 @@ public struct ProcessRunner: CommandRunning {
                 argv.forEach { free($0) }
                 envp.forEach { free($0) }
             }
-            let result = lock.withLock { () -> Int32 in
+            // Under the lock, so a stop sees either no program or its id.
+            try lock.withLock {
                 var child: pid_t = 0
                 let result = posix_spawn(&child, executable.path, &actions, &attributes, argv, envp)
-                if result == 0 { pid = child }
-                return result
+                guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
+                pid = child
             }
-            guard result == 0 else {
-                close(readFD)
-                throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO)
-            }
+            started = true
             return readFD
+        }
+
+        /// Throws the error a `posix_spawn` family call returned (they return
+        /// it, rather than setting `errno`).
+        private func step(_ result: Int32) throws {
+            let result = setupResult(result)
+            guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: result) ?? .EIO) }
         }
 
         /// Reads until the program has ended and what it wrote is drained.
@@ -205,20 +247,31 @@ public struct ProcessRunner: CommandRunning {
             }
         }
 
-        /// Whether the program has ended, noting how.
+        /// Whether the program has ended, noting how. A wait that fails for any
+        /// reason but being interrupted (ECHILD: it isn't ours to wait for, or
+        /// something else already did) means it can't be waited for again, so
+        /// it counts as ended with a status nobody knows, and nothing more is
+        /// signalled to it.
         private func hasEnded() -> Bool {
             lock.withLock {
                 if reaped { return true }
                 var status: Int32 = 0
-                guard waitpid(pid, &status, WNOHANG) == pid else { return false }
+                let result = waitNoHang(pid, &status)
+                if result == pid {
+                    waitStatus = status
+                } else if result == -1 && errno != EINTR {
+                    statusKnown = false
+                } else {
+                    return false
+                }
                 reaped = true
-                waitStatus = status
                 return true
             }
         }
 
         private func exitCode() -> Int32 {
-            let status = lock.withLock { waitStatus }
+            let (status, known) = lock.withLock { (waitStatus, statusKnown) }
+            guard known else { return CommandOutput.unknownStatus }
             let signal = status & 0x7f
             return signal == 0 ? (status >> 8) & 0xff : 128 + signal
         }
