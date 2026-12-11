@@ -706,9 +706,13 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The app a release carries beside `vrelay` (the scripts crate's
+/// `bundle::APP_NAME`; this crate cannot depend on that one).
+pub const RELEASE_APP: &str = "Vitruvian Desktop Relay.app";
+
 /// The staged release folder after unpacking: exactly `vrelay-<v>/`, holding
-/// real files (not links) for the two binaries, and the rest the installer
-/// needs.
+/// real files (not links) for the two binaries, a real folder for the app,
+/// and the rest the installer needs.
 pub fn check_unpacked(dir: &Path, v: &Version) -> Result<PathBuf> {
     let want = folder_name(v);
     let names: Vec<String> = std::fs::read_dir(dir)
@@ -739,6 +743,11 @@ pub fn check_unpacked(dir: &Path, v: &Version) -> Result<PathBuf> {
     }
     if !kind(&folder.join("node_modules")).is_ok_and(|t| t.is_dir()) {
         return Err(format!("{want}/node_modules is missing"));
+    }
+    if !kind(&folder.join(RELEASE_APP)).is_ok_and(|t| t.is_dir()) {
+        return Err(format!(
+            "{want}/{RELEASE_APP} is missing, or is not a folder"
+        ));
     }
     Ok(folder)
 }

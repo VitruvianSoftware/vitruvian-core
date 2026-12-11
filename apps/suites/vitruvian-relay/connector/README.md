@@ -29,7 +29,8 @@ desktop-commander (`dc/`), within the rules in `rules.toml`.
 ## Install and remove
 
 There are two ways in. Both end the same way: vrelay as a LaunchAgent, with
-desktop-commander next to it.
+desktop-commander next to it. vrelay itself lives inside an app,
+`Vitruvian Desktop Relay.app`, so that macOS permission dialogs have a proper name.
 
 **From a release (no checkout, no Bazel).** Needs an Apple silicon Mac and
 Node.js 22.12 or newer (`brew install node`). Pick the version from the
@@ -43,8 +44,15 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 "vrelay-$v/install" --from "vrelay-$v"
 ```
 
-The binaries in a release are signed with our Developer ID and notarized.
-`install --from` checks that signature and refuses a binary that does not
+The two bare binaries in a release (`vrelay` and `install`) and the app
+bundle (`Vitruvian Desktop Relay.app`, with the setup window inside it) are
+signed with our Developer ID and notarized. Nothing is stapled, on purpose:
+stapling writes the ticket into the app (`Contents/CodeResources`), and the
+signed `install` holds the app's hash as it was built, so every `install
+--from` would then refuse the app. A release fetched with `curl`, as above,
+is not marked as downloaded, so macOS never looks for a stapled ticket; it
+can still look the ticket up online by the code's hash.
+`install --from` checks the signature and refuses a binary that does not
 have one; it never signs anything itself. The rest of the tarball is not
 signed, so it is pinned by the signed `install`: when the release is built,
 the hashes of `node_modules/` (the code that runs remote calls) and of
@@ -67,51 +75,149 @@ bazel run //apps/suites/vitruvian-relay/connector/scripts:install    # -- --unsi
 bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall
 ```
 
-This installer signs the binary with your Developer ID. Either way it copies
+This installer signs the binary with your Developer ID. To put the setup
+window in the app too, build it (`bazel build --config=macos-app
+//apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup`) and
+add `--setup-app bazel-bin/apps/suites/vitruvian-relay/connector/setup/VitruvianDesktopRelaySetup.zip`
+(`scripts:package` takes the same flag). Either way it copies
 desktop-commander next to the binary, checks that search works, and only then
 replaces a running agent. If loading the new copy fails it puts the old one
 back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
+A new install ends by suggesting `vrelay permissions` (see macOS permissions).
 
 ## macOS permissions
 
-macOS asks before a program opens some folders or controls another app. Every
-command a remote call runs is started by vrelay, so macOS asks about vrelay:
-"vrelay" would like to ... The dialog appears on the Mac the first time a
-remote call needs it.
+macOS asks before a program opens some folders or controls another app. vrelay
+runs inside an app called **Vitruvian Desktop Relay**, so those dialogs say
+"Vitruvian Desktop Relay", not "vrelay" or Terminal. The best time to answer
+them is once, at setup, not in the middle of a remote call.
 
-**The call waits until someone answers.** A call gets at most 90 seconds
-(`CALL_BUDGET_SECS`). If nobody is at the Mac to click, it fails.
+```
+~/.local/share/vrelay/vrelay permissions
+```
 
-The two you are most likely to see:
+On the Mac's own screen it opens the **setup window** (the app **Vitruvian
+Desktop Relay Setup**, inside the vrelay app) and prints "Opened the setup
+window. To do it here instead: vrelay permissions --terminal". Over SSH (when
+`SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` is set), with `--terminal`, with a
+release that ships without the setup app, or if opening it fails, it asks in the terminal
+instead, as described below. That needs a terminal on the Mac, with vrelay
+running. Opening Vitruvian Desktop Relay itself (a double-click, or `open`)
+also opens the setup window: `vrelay` with no arguments opens it only when it is
+opened as an app (no terminal, and not over SSH); in a terminal, or from a script
+or over SSH, it prints its usage as before. If `vrelay permissions` can't open the
+window, it says so on stderr and asks in the terminal instead. `vrelay` with no
+arguments has no terminal to fall back to: if it can't open the window, it prints
+"Couldn't open the setup window." and its usage on stderr and exits 1, so a failed
+double-click shows nothing at all. Vrelay tells SSH by `SSH_CONNECTION`,
+`SSH_CLIENT` and `SSH_TTY`, so a tmux pane started at the Mac and used later over
+SSH may still count as a screen session: use `vrelay permissions --terminal`
+there. (The installer ends by suggesting `vrelay permissions`, and
+`vrelay login` offers to run it.) If a dialog is still open
+on the Mac, answer it first: vrelay asks one thing at a time. It asks, one
+question at a time:
 
-| The dialog | What sets it off | Where to change it later |
-|---|---|---|
-| "vrelay" would like to access files in your Desktop folder | The first call that lists or reads something in `~/Desktop` | System Settings → Privacy & Security → Files & Folders → vrelay |
-| "vrelay" wants access to control "System Events" | The first call that runs AppleScript (`osascript`) that talks to System Events | System Settings → Privacy & Security → Automation → vrelay |
+- **Folders.** Desktop, Documents and Downloads, if `allowed_folders` in
+  `rules.toml` reaches into them. It then makes macOS show its dialogs on the
+  Mac's screen. Answer them there.
+- **Optional, each off unless you say yes.** These four default to no.
+  - AppleScript: lets remote calls control other apps. Risk: it can drive
+    anything you could.
+  - Accessibility: lets remote calls press keys and click. Risk: it also lets
+    them read what apps show. macOS only adds the app to the list switched
+    off, so it is switched on in System Settings (see below).
+  - Screen Recording (its pane is called Screen & System Audio Recording):
+    lets remote calls see your screen. Risk: they can see
+    everything on it. macOS often shows no dialog for it, so it is switched on
+    in System Settings too (see below).
+  - Full Disk Access: reaches everything, including Mail, Messages and other
+    apps' data. Most people should say no. macOS has no dialog for this one
+    (see below).
 
-Others work the same way, and each asks once:
+Once the dialogs are done, it walks you through the ones you chose that are
+still off, in this order: Accessibility, Screen Recording, Full Disk Access.
+One System Settings pane at a time: it opens the pane, shows Vitruvian Desktop
+Relay in Finder (once, with the first), and says what to do: switch it on, or
+click + and drag the app in if it isn't listed (for Full Disk Access, click +
+below the list and drag the app in; if it's already listed, switch it on). It
+then asks vrelay to check again every two seconds (this only re-reads the
+permissions; it does not reload your rules), and when a check made after the
+last ask reads the item as allowed it prints that and opens the next pane. It
+says up front that each item gets three minutes, timed on a clock that does not
+jump with the Mac's clock; after that it says the item isn't on yet and moves on
+(run `vrelay permissions` again any time). If vrelay restarts in between
+(macOS can offer "Quit & Reopen" after Screen Recording), the walk waits.
 
-- **Other folders:** Documents, Downloads, iCloud Drive, and removable and
-  network drives.
-- **Other apps:** AppleScript aimed at Finder, Safari, Mail and so on, one app
-  at a time.
-- **Typing and the screen:** pressing keys or clicking through AppleScript also
-  needs Accessibility, and capturing the screen needs Screen Recording. Each
-  has its own dialog and its own pane under Privacy & Security.
+It never asks anything with no terminal to answer in, and it stops with an
+error if vrelay is not running. If some dialogs are still unanswered after
+about two minutes, it says so; run it again any time.
+
+**See where things stand.** `vrelay status` and the MCP `status` tool end with
+a Permissions block: each item is allowed, not allowed, not asked yet or
+unknown. Right after vrelay starts it says "Permissions: being checked; try
+again in a minute." If the checks stop landing (one hangs every time), after
+three minutes it says "Permissions: the last check didn't finish. vrelay keeps
+trying; if this stays, restart vrelay." If vrelay isn't running, or is an older version, it says
+"Permissions: not known (vrelay is not running, or is older than this
+version)." While dialogs are open it adds "Waiting for an answer on
+the Mac". If nothing has been asked yet it points at `vrelay permissions`. The
+block is refreshed every minute, so it can lag a change by that long. Each
+check runs in a short-lived process of its own (the hidden
+`vrelay permissions --probe`), because macOS answers one long-running process
+with what it said the first time, whatever you change later. If that process
+fails or takes more than 30 seconds, every item reads "unknown" and
+the log says why, never an older answer.
+One exception: macOS cannot answer for AppleScript while System Events isn't
+running (it says -600), so the agent keeps the last allowed or not allowed it
+saw (in memory only, for the same app, forgotten at a restart or if the app
+moves) and shows that instead of "unknown", marked "(last checked while System
+Events was running)". It can be out of date: a change made in System Settings
+while System Events isn't running shows once System Events runs, or after
+`vrelay permissions`. A "not asked yet" read while System Events is running
+clears it.
+
+**A blocked call can say how to fix it.** The result gets one added line:
+where to turn the switch on (System Settings → Privacy & Security → the right
+pane → Vitruvian Desktop Relay), or to run `vrelay permissions` on the Mac. It is added
+only when all of these hold:
+
+- the first 512 bytes of the result contain `EPERM` as a whole word,
+  "operation not permitted" in any case, or osascript's refusal "Not
+  authorized to send Apple events" (error -1743) in any case, which always
+  points at AppleScript (the Automation pane);
+- the result is at most 4096 bytes;
+- the matching switch isn't already shown as allowed;
+- the added line still fits inside the size limit for a result.
+
+Accessibility refusals don't get a hint. AppleScript refusals get one when
+they say "Not authorized to send Apple events".
+
+Long output, or a result too big to fit the line, gets nothing added. This is
+a text match, not proof that macOS was the cause: a short file that happens to
+start with those words can get the hint too.
+
+**A dialog can still appear later.** Anything you skipped, or another folder
+such as iCloud Drive or a removable drive, asks the first time a call needs it.
+That call waits until someone answers, for at most 90 seconds
+(`CALL_BUDGET_SECS`). If nobody is at the Mac, it fails.
 
 Good to know:
 
 - **Don't Allow sticks.** macOS does not ask again, and the call fails. Turn it
-  on in the pane named above.
+  on in System Settings → Privacy & Security, under the pane for that item
+  (Files & Folders, Automation, Accessibility, Screen & System Audio Recording, or Full Disk
+  Access) → Vitruvian Desktop Relay.
 - **Other apps' data may be refused with no dialog.** When vrelay tried to read
   another app's data on a Mac running macOS 27, macOS refused it without asking.
-  Full Disk Access (Privacy & Security → Full Disk Access) is the switch macOS
-  provides for that. vrelay never asks for that; turn it on only if you want remote
-  calls to reach everything on the Mac.
-- **Updates keep your answers.** macOS recognises vrelay by where it is
+  Full Disk Access is the switch macOS provides for that. Turn it on only if you
+  want remote calls to reach everything on the Mac.
+- **Updates keep your answers.** macOS recognises Vitruvian Desktop Relay by where it is
   installed and by our signature, and every release keeps both. A copy signed
   any other way (`--unsigned`, or by another developer) looks like a new program
   to macOS, so it asks again.
+- **Upgrading from 0.1.5 or older asks once more.** Before this, macOS
+  knew the plain `vrelay` file. Now it runs the app, which is a new program to
+  macOS. Run `vrelay permissions` again after the update.
 
 ## Releases and updates
 
@@ -327,13 +433,14 @@ codex-cli 0.174.0 in a scratch `CODEX_HOME`, installing 0.1.1.)
 The install does not put `vrelay` on your `PATH`. `vrelay` below means
 `~/.local/share/vrelay/vrelay`: run it by that path, or add
 `alias vrelay=~/.local/share/vrelay/vrelay` to your shell profile. You don't
-need to start it yourself: the LaunchAgent runs `vrelay run` at login and
-restarts it if it stops.
+need to start it yourself: the LaunchAgent runs `vrelay run` (from inside the app) at login
+and restarts it if it stops.
 
 | Command | What it does |
 |---|---|
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
-| `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, and which rules are in use |
+| `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, which rules are in use, and what macOS allows vrelay to reach (folders, Full Disk Access, AppleScript, Accessibility, Screen Recording) |
+| `vrelay permissions [--terminal]` | Sets up the macOS permissions in advance. On the Mac's screen it opens the setup window; over SSH, with `--terminal`, or without the setup app, it asks in the terminal: your folders, then AppleScript, Accessibility, Screen Recording and Full Disk Access (see macOS permissions). The terminal flow needs vrelay running |
 | `vrelay pause` | No tools visible, every call refused, at once |
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
@@ -375,8 +482,8 @@ session.
 |---|---|
 | `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens` and `device_key`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
 | `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated), `vrelay.log` (the agent's own output, cut back past 10 MiB), `update.log` (one line per update attempt, 256 KiB then rotated), `update-agent.log` (what the update agent printed) and `agents.log` (one line per `vrelay agents` run, 256 KiB then rotated) |
-| `~/.local/share/vrelay/` | The installed binary, desktop-commander and `bridge.json` |
-| `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent |
+| `~/.local/share/vrelay/` | `Vitruvian Desktop Relay.app` (the program), `vrelay` (a link into the app, so the path stays the same), desktop-commander and `bridge.json` |
+| `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent (runs the program inside the app) |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist` | The update agent (`vrelay update` at login and every 6 hours) |
 | `<state folder>/auto-update-off` | Present while `vrelay update --disable` is in force |
 | `<state folder>/agents/` | What `vrelay agents install` writes for Claude Code and Codex (a marketplace folder each; an earlier vrelay also kept Gemini CLI's extension source here, which `agents install` and `uninstall` remove); removed by `agents uninstall` |

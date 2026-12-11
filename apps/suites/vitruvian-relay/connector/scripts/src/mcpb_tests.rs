@@ -379,3 +379,45 @@ fn the_real_extension_passes_the_checks_for_the_current_version() {
     // And it survives the zip.
     assert_eq!(unzip(&zip(&entries).unwrap()).unwrap(), entries);
 }
+
+/// The end of a zip64 archive with no entries: with its locator (`locator`),
+/// or only the end record whose counts and offset are all ones.
+pub(crate) fn zip64_end_record(locator: bool) -> Vec<u8> {
+    let mut b = Vec::new();
+    if locator {
+        b.extend(0x0706_4b50u32.to_le_bytes()); // zip64 end locator
+        b.extend(0u32.to_le_bytes());
+        b.extend(0u64.to_le_bytes());
+        b.extend(1u32.to_le_bytes());
+    }
+    b.extend(0x0605_4b50u32.to_le_bytes()); // end record
+    b.extend(0u16.to_le_bytes());
+    b.extend(0u16.to_le_bytes());
+    b.extend(0xffffu16.to_le_bytes());
+    b.extend(0xffffu16.to_le_bytes());
+    b.extend(0xffff_ffffu32.to_le_bytes());
+    b.extend(0xffff_ffffu32.to_le_bytes());
+    b.extend(0u16.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_zip64_archive_is_refused_by_name_not_misread() {
+    for locator in [true, false] {
+        for tree in [false, true] {
+            let bytes = zip64_end_record(locator);
+            let err = if tree {
+                unzip_tree(&bytes)
+            } else {
+                unzip(&bytes)
+            }
+            .unwrap_err();
+            assert!(
+                err.contains("zip64"),
+                "locator {locator} tree {tree}: {err}"
+            );
+        }
+    }
+    // A zip that is not zip64 still reads.
+    assert_eq!(unzip(&zip(&[]).unwrap()).unwrap(), []);
+}

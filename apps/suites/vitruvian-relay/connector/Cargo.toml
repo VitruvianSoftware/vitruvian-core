@@ -43,6 +43,9 @@ path = "src/main.rs"
 vitruvian-relay-protocol = { path = "../protocol" }
 # The shared TLS setup (rustls on ring, the system's certificates).
 vitruvian-mcp-auth = { path = "../../../../packages/mcp-auth" }
+# What macOS's privacy settings allow vrelay (privacy.rs). Used on every
+# platform (off a Mac it answers "unknown"), as BUILD builds it.
+macos-permissions = { path = "../../../../packages/macos-permissions/rust" }
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 libc = "0.2"
