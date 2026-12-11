@@ -21,7 +21,8 @@
 import SwiftUI
 
 /// The rows for an app's Settings window, with a diagnostics footer: which app
-/// macOS asks on behalf of, and when the statuses were last checked.
+/// macOS asks on behalf of (for a helper's rows, the helper), and when the
+/// statuses were last checked.
 public struct PermissionsSettingsView: View {
     @ObservedObject private var center: PermissionCenter
 
@@ -35,7 +36,9 @@ public struct PermissionsSettingsView: View {
                 PermissionsList(center: center)
             } footer: {
                 let lines = Self.diagnostics(
-                    responsiblePath: center.responsiblePath, lastRefreshed: center.lastRefreshed, now: Date())
+                    responsiblePath: center.responsiblePath, helperResponsiblePath: center.helperResponsiblePath,
+                    helperRowTitles: helperRowTitles, hasLocalRows: hasLocalRows,
+                    lastRefreshed: center.lastRefreshed, now: Date())
                 if !lines.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(lines, id: \.self) { Text($0) }
@@ -49,11 +52,37 @@ public struct PermissionsSettingsView: View {
         .formStyle(.grouped)
     }
 
-    /// The footer's lines, each only when known.
-    static func diagnostics(responsiblePath: String?, lastRefreshed: Date?, now: Date) -> [String] {
+    private var hasLocalRows: Bool {
+        center.requirements.contains { if case .local = $0.origin { true } else { false } }
+    }
+
+    /// The helper's rows by name, each permission once, in the app's order.
+    private var helperRowTitles: [String] {
+        var titles: [String] = []
+        for requirement in center.requirements {
+            guard case .helper = requirement.origin, !titles.contains(requirement.permission.title) else { continue }
+            titles.append(requirement.permission.title)
+        }
+        return titles
+    }
+
+    /// The footer's lines, each only when known. The app's own line only when
+    /// it has rows of its own; the helper's line names the helper's rows when
+    /// both kinds are listed.
+    static func diagnostics(
+        responsiblePath: String?, helperResponsiblePath: String?, helperRowTitles: [String], hasLocalRows: Bool,
+        lastRefreshed: Date?, now: Date
+    ) -> [String] {
         var lines: [String] = []
-        if let responsiblePath {
+        if hasLocalRows, let responsiblePath {
             lines.append("macOS asks on behalf of: \(appName(forResponsiblePath: responsiblePath))")
+        }
+        if !helperRowTitles.isEmpty, let helperResponsiblePath {
+            let helper = appName(forResponsiblePath: helperResponsiblePath)
+            lines.append(
+                hasLocalRows
+                    ? "For \(joinedNames(helperRowTitles)), macOS asks on behalf of: \(helper)"
+                    : "macOS asks on behalf of: \(helper)")
         }
         if let lastRefreshed {
             let formatter = RelativeDateTimeFormatter()
@@ -62,6 +91,13 @@ public struct PermissionsSettingsView: View {
             lines.append("Checked \(formatter.localizedString(for: lastRefreshed, relativeTo: now))")
         }
         return lines
+    }
+
+    /// The footer for an app whose rows are all its own.
+    static func diagnostics(responsiblePath: String?, lastRefreshed: Date?, now: Date) -> [String] {
+        diagnostics(
+            responsiblePath: responsiblePath, helperResponsiblePath: nil, helperRowTitles: [], hasLocalRows: true,
+            lastRefreshed: lastRefreshed, now: now)
     }
 
     /// The name of the innermost app bundle in the path, or the file's name

@@ -45,16 +45,43 @@ public protocol PermissionAsker: Sendable {
 public struct LivePermissionAsker: PermissionAsker {
     private let checks: any PermissionChecks
     // UserDefaults is documented as thread-safe but isn't marked Sendable.
-    nonisolated(unsafe) private let defaults: UserDefaults
+    nonisolated(unsafe) let defaults: UserDefaults
+    // Read only; an Info.plist dictionary is never changed after loading.
+    nonisolated(unsafe) private let infoDictionary: [String: Any]?
+    private let openURL: @Sendable (URL) -> Void
 
     /// `checks` tells which Automation targets still need asking. `defaults`
     /// keeps the Local Network asked flag: pass the store `LocalStatusSource` reads.
-    public init(checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard) {
+    /// `infoDictionary` is the app's Info.plist: a permission whose usage
+    /// string it lacks is never asked for (macOS would kill the app); its
+    /// Settings pane opens instead.
+    public init(
+        checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) {
+        self.init(
+            checks: checks, defaults: defaults, infoDictionary: infoDictionary,
+            openURL: { NSWorkspace.shared.open($0) })
+    }
+
+    /// Tests pass `openURL` so nothing really opens.
+    init(
+        checks: any PermissionChecks, defaults: UserDefaults, infoDictionary: [String: Any]?,
+        openURL: @escaping @Sendable (URL) -> Void
+    ) {
         self.checks = checks
         self.defaults = defaults
+        self.infoDictionary = infoDictionary
+        self.openURL = openURL
     }
 
     public func ask(_ requirement: PermissionRequirement) async {
+        // Without its usage string macOS kills the app the moment it asks.
+        // LocalStatusSource's note names the missing key for the developer.
+        guard missingUsageDescriptionKeys(for: [requirement], infoDictionary: infoDictionary).isEmpty else {
+            openSettings(requirement.permission)
+            return
+        }
         switch requirement.permission {
         case .accessibility:
             // The value of kAXTrustedCheckOptionPrompt; Swift 6 won't read the C global.
@@ -99,12 +126,11 @@ public struct LivePermissionAsker: PermissionAsker {
         case .bluetooth:
             await Self.askBluetooth()
         case .inputMonitoring:
-            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+            _ = await Self.waitingOnPerson { IOHIDRequestAccess(kIOHIDRequestTypeListenEvent) }
         case .localNetwork:
             // With no Bonjour type the app may browse for, a browse can't make
             // macOS ask, so there is nothing to do (and the row reads unknown).
-            guard let serviceType = resolvedBonjourServiceType(
-                requirement: requirement, infoDictionary: Bundle.main.infoDictionary)
+            guard let serviceType = resolvedBonjourServiceType(requirement: requirement, infoDictionary: infoDictionary)
             else { return }
             _ = await checks.localNetworkProbe(serviceType: serviceType)
             LocalStatusSource.markLocalNetworkAsked(in: defaults)
@@ -112,12 +138,12 @@ public struct LivePermissionAsker: PermissionAsker {
     }
 
     public func openSettings(_ permission: MacPermission) {
-        NSWorkspace.shared.open(permission.settingsURL)
+        openURL(permission.settingsURL)
     }
 
-    /// Asks that wait on the person (an Apple Events ask, a folder listing)
-    /// hold their thread for as long as the dialog is up. They run here rather
-    /// than on Swift's small shared pool of concurrency threads.
+    /// Asks that wait on the person (an Apple Events ask, a folder listing, the
+    /// Input Monitoring ask) hold their thread for as long as the dialog is up.
+    /// They run here rather than on Swift's small shared pool of concurrency threads.
     private static let waitingQueue = DispatchQueue(
         label: "MacPermissions.LivePermissionAsker", qos: .userInitiated, attributes: .concurrent)
 

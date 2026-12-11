@@ -164,11 +164,12 @@ flowchart LR
 packages/macos-permissions/
   README.md            what, when, when not, example, targets, constraints
   catalog-info.yaml    type: library; tags swift, rust, macos, permissions, tcc, ui
-  swift/               Swift module MacPermissions (SwiftPM Package.swift + Bazel BUILD)
+  BUILD, Package.swift Swift module MacPermissions (Bazel BUILD + SwiftPM Package.swift)
+  Sources/, Tests/     the Swift module's sources and tests
   rust/                small crate for helpers written in Rust (see "Rust helpers")
 ```
 
-Public Bazel target: `//packages/macos-permissions/swift:MacPermissions`.
+Public Bazel target: `//packages/macos-permissions:MacPermissions`.
 `Package.swift` mirrors `BUILD`, like `packages/syntax-highlight`, because
 Vitruvian Code and Courier are mirrored to standalone repos that build with
 SwiftPM. macOS 14+, Swift 6 language mode, Apple frameworks only.
