@@ -59,6 +59,28 @@ Not apps, so out of scope: `packages/peripherals` (a CLI), `tools/ops/macos-powe
 Atrium's extensions (Speaker, Remote, GitHub tools) run as Atrium's children,
 so Atrium's rows already cover them.
 
+### Atrium tools: where most of these apps actually run
+
+Speaker, Code, Courier and Remote each also ship as an **Atrium tool**
+(`atrium-extension/vitruvian-tool.json`), and so do Scribe (offline
+dictation), Hub (casts dashboards to Nest Hubs), TV (ADB over the LAN),
+GitHub, Tesla and PagerDuty. On this Mac only Atrium and Courier are installed
+as apps; the rest run as tools. Atrium starts every tool as a plain child
+process with no responsibility disclaim (`ProcessTransport.swift`), so macOS
+asks on behalf of **Atrium** for anything a tool touches: Scribe's
+microphone, Hub's and TV's local network, Speaker's media-app Automation,
+the Code tool's agents' folders.
+
+Ruling for this project (my call): Atrium's step must cover what its tools
+use. Its PR adds the missing rows (Local Network, Bluetooth, and Automation
+targets its tools script) and rewrites the usage strings that today
+describe only Atrium's own features (Microphone says "only for a screen
+recording", Local Network names only Speaker) so they also name the tools.
+A better design, where each tool's manifest declares the permissions it
+needs and Atrium asks when the tool is turned on, changes the public tool
+protocol (`"protocol": "2"`), so it is a separate follow-up, not part of
+this work.
+
 ## Goals
 
 - Each app shows a permissions step the first time it runs, and again when a
@@ -264,7 +286,7 @@ notifications.
 | Courier | Notifications, Contacts, Calendars, Microphone, Speech Recognition, Downloads folder | first-run window, new Settings pane "Permissions" | none needed; already declares all |
 | Code | Full Disk Access (optional, recommended: agents open files anywhere without asking), Desktop / Documents / Downloads, Automation (System Events, Finder), Screen Recording (optional), Notifications, Local Network (optional) | first-run window, new Settings tab "Permissions" | add Rex-style honest strings for every resource a child may touch: Desktop, Documents, Downloads, network and removable volumes, camera, microphone, contacts, calendars (full and write-only), reminders (full), photos, location, Bluetooth, local network, system audio, speech recognition; keep Apple Events. **Entitlements:** add the hardened-runtime entitlements that match (`device.camera`, `device.audio-input`, `personal-information.addressbook`, `.calendars`, `.location`, `.photos-library`), as Rex has; without them macOS can refuse a hardened app's children silently (my call, additive) |
 | Remote (developer install: menu app + launchd agent) | Agent rows, read from the agent: Screen Recording, Accessibility, Full Disk Access (optional), Automation (System Events), Local Network (reads "can't check"). Menu app rows: none of its own | "Permissions…" menu item and a first-run window | menu app: usage strings for what the agent touches when it is the menu app's child; agent bundle: its own `Info.plist` with the same strings |
-| Atrium | adds Bluetooth and Local Network rows to its existing portal and onboarding "other permissions" list, using the package's checks; adds an Automation row for System Events if its tools need it and no row covers it | existing surfaces | reword the Local Network and Apple Events strings so they also name the tools it runs (Speaker's Cast, Remote's agent), because Atrium starts tools with its own permissions (`ProcessTransport.swift`: no responsibility disclaim) |
+| Atrium | adds Bluetooth and Local Network rows to its existing portal and onboarding "other permissions" list, using the package's checks; adds Automation targets its tools script (System Events; the browsers and players Speaker pauses) where no row covers them | existing surfaces | rewrite the Microphone, Local Network and Apple Events strings so they also name the tools that use them (Scribe's dictation; Speaker's, Hub's and TV's local network; Remote's agent; Speaker's media pausing), because Atrium starts tools with its own permissions |
 
 Every app's task also checks that its hardened-runtime entitlements match what it
 uses (`codesign -d --entitlements -` on the built app). A usage string without the
