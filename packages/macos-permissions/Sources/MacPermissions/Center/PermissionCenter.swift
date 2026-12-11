@@ -128,11 +128,13 @@ public final class PermissionCenter: ObservableObject {
             asker.openSettings(requirement.permission)
         case .local:
             asking.insert(id)
-            // Cleared after the refresh, so the button doesn't flash back to
-            // "Allow…" before the new status shows.
+            // Cleared once the row's new status shows, so the button doesn't
+            // flash back to "Allow…" first. Only this row is read again: a
+            // slow other row (the Local Network browse) must not keep the
+            // spinner going after the answer is in.
             defer { asking.remove(id) }
             await asker.ask(requirement)
-            await refresh()
+            await refresh([requirement])
         }
     }
 

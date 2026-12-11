@@ -6,6 +6,7 @@ A shared way for a macOS app to say which privacy permissions it needs and why, 
 
 - **Model.** `MacPermission` (the 18 permissions, each with the name people see, an SF Symbol, the System Settings pane, and the Info.plist usage keys it needs), `PermissionStatus` (granted, denied, not asked yet, unknown) and `PermissionRequirement` (one permission an app needs, with the reason to show).
 - **Live status.** `PermissionCenter` holds the rows and their statuses. It re-checks every 2 seconds while a permissions view is on screen and when the app comes to the front. Each row updates as soon as its own check answers, so a slow one (the Local Network check can take 2 seconds) never holds up the rest.
+- **Automation answers are remembered.** macOS can only check Automation for a target app that is running. So each answer seen (a check while the target runs, or the result of asking) is kept in the app's `UserDefaults` under `MacPermissions.automation.<bundle ID>`, and a target that isn't running shows its last answer with its age ("Music: allowed as of 2 days ago"). Asking skips a target last known to be allowed, so it isn't opened again. A remembered answer can go stale: if the person changes it in System Settings while the target is closed, the row shows the old answer until the target runs again. So when one of your own Apple Events fails with -1743 (`errAEEventNotPermitted`), call `LocalStatusSource.recordAutomationAnswer(.denied, for: bundleID, in: defaults)`.
 - **Two places a status comes from.** `LocalStatusSource` checks this app's own permissions. `HelperStatusSource` reads them from a helper process that holds its own (a background agent): one fetch per refresh, given up after 2 seconds so a stuck helper can't freeze the rows.
 - **Views.** A first-run window (`PermissionsWindowController`), a Settings section (`PermissionsSettingsView`), and the rows they share. Each row has at most one button: "Allow…" when macOS can still ask, "Open Settings" when only System Settings can change it. Automation rows offer "Allow…" even when the target apps aren't running (it opens each one hidden, asks, and quits it). Full Disk Access rows show the app's icon to drag into the Settings list, since macOS never asks for that one.
 
@@ -66,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 // A feature that already browses the network on its own says so, so the Local
 // Network row shows a live status without the package having to ask:
 //     LocalStatusSource.markLocalNetworkAsked(in: .standard)
+// Likewise a feature that sends Apple Events records what it learned:
+//     LocalStatusSource.recordAutomationAnswer(.granted, for: "com.apple.Music", in: .standard)
 ```
 
 **Every row's usage keys must be in your Info.plist.** Without one, macOS kills the app the moment it asks for camera, microphone, contacts and the like. The package won't ask for a row whose key is missing (it opens Settings instead, and the row's note names the key), but the row is still broken. Check it in a test:
@@ -89,7 +92,7 @@ A Rust crate for helpers written in Rust, when one is added, goes in `rust/` bes
 
 - Apple/macOS toolchain only (`APPLE_TOOLCHAIN_ONLY`); build with `--config=macos-app`.
 - Swift 6 language mode.
-- Apple frameworks only, no third-party dependencies: Foundation, AppKit, SwiftUI, Combine, AVFoundation, Contacts, EventKit, Photos, Speech, CoreBluetooth, Network, IOKit, UserNotifications, ApplicationServices and CoreGraphics.
+- Apple frameworks only, no third-party dependencies: Foundation, AppKit, SwiftUI, Combine, AVFoundation, Contacts, EventKit, Photos, Speech, CoreBluetooth, Network, IOKit, UserNotifications, ApplicationServices, CoreGraphics and os.
 - One private framework, loaded at run time: the file-access checks (Full Disk Access, Desktop, Documents, Downloads) call `TCCAccessPreflight` from `TCC.framework` through `dlopen`. Apple does not document it and could change it; if it is missing or answers something the package doesn't recognise, the row reads "Can't check", never a guess.
 - Requirement IDs must be unique: `PermissionCenter` stops the app on a repeat (pass `id:` to list one permission twice).
 - No app-specific assumptions: no bundle IDs, product names or features live in the package.

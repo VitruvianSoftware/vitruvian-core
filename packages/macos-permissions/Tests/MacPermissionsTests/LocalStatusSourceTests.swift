@@ -19,8 +19,10 @@
 // SOFTWARE.
 
 import Foundation
-import MacPermissions
+import MacTestSupport
 import XCTest
+
+@testable import MacPermissions
 
 /// `LocalStatusSource` reads every status through `PermissionChecks` alone, so
 /// opening the permissions step can never make macOS ask.
@@ -31,7 +33,7 @@ final class LocalStatusSourceTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suiteName = "MacPermissionsTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = ScratchDefaults.suite(named: suiteName)
     }
 
     override func tearDown() {
@@ -284,5 +286,140 @@ final class LocalStatusSourceTests: XCTestCase {
         // checks the code itself.
         let askers = Mirror(reflecting: source).children.filter { $0.value is any PermissionAsker }
         XCTAssertTrue(askers.isEmpty, "LocalStatusSource holds a PermissionAsker: \(askers.map(\.label))")
+    }
+
+    // MARK: Remembered Automation answers
+
+    private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    private let day: TimeInterval = 86_400
+
+    /// A source whose clock reads `now`.
+    private func source(_ checks: FakeChecks, at now: Date) -> LocalStatusSource {
+        LocalStatusSource(checks: checks, defaults: defaults, infoDictionary: infoWithEveryUsageKey(), now: { now })
+    }
+
+    /// A target that isn't running shows the last answer recorded for it,
+    /// with how old that answer is. All allowed: the row is green, no button.
+    func testARecordedAnswerShowsForATargetThatIsNotRunning() async {
+        LocalStatusSource.recordAutomationAnswer(.granted, for: alpha.bundleID, at: now - 2 * day, in: defaults)
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+
+        let status = await source(checks, at: now).status(for: requirement)
+
+        XCTAssertEqual(
+            status,
+            RequirementStatus(
+                overall: .granted, targets: [alpha.bundleID: .granted], note: "Alpha: allowed as of 2 days ago"))
+        XCTAssertNil(RowAction(requirement: requirement, status: status), "everything is on: no button")
+        XCTAssertFalse(checks.calls.contains("automation(\(alpha.bundleID))"), "\(checks.calls)")
+    }
+
+    func testWithoutARecordATargetThatIsNotRunningStaysUnknown() async {
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+
+        let status = await source(checks, at: now).status(for: requirement)
+
+        XCTAssertEqual(
+            status,
+            RequirementStatus(overall: .unknown, targets: [alpha.bundleID: .unknown], note: "Open Alpha to check"))
+        XCTAssertEqual(RowAction(requirement: requirement, status: status), .allow)
+    }
+
+    /// Recorded answers count toward the row's status like checked ones, and
+    /// each gets its own line under any "Open … to check".
+    func testRecordedAnswersCountTowardTheRowsStatus() async {
+        LocalStatusSource.recordAutomationAnswer(.denied, for: alpha.bundleID, at: now - 3_600, in: defaults)
+        LocalStatusSource.recordAutomationAnswer(.notDetermined, for: gamma.bundleID, at: now - 30, in: defaults)
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID, beta.bundleID, gamma.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha, beta, gamma])
+
+        let status = await source(checks, at: now).status(for: requirement)
+
+        XCTAssertEqual(
+            status,
+            RequirementStatus(
+                overall: .denied,
+                targets: [alpha.bundleID: .denied, beta.bundleID: .unknown, gamma.bundleID: .notDetermined],
+                note: "Open Beta to check\nAlpha: off as of 1 hour ago\nGamma: not asked yet as of a moment ago"))
+        XCTAssertEqual(RowAction(requirement: requirement, status: status), .openSettings)
+    }
+
+    /// Each check of a running target records its answer, with the time.
+    /// "Can't check" is no answer, so it keeps the record.
+    func testARunningTargetsCheckUpdatesTheRecord() async {
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        checks.running = [alpha.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+
+        checks.automationResults = [alpha.bundleID: .granted]
+        let first = await source(checks, at: now).status(for: requirement)
+        XCTAssertEqual(first, RequirementStatus(overall: .granted, targets: [alpha.bundleID: .granted]))
+        XCTAssertEqual(
+            LocalStatusSource.lastAutomationAnswer(for: alpha.bundleID, in: defaults),
+            LocalStatusSource.AutomationAnswer(status: .granted, date: now))
+
+        checks.automationResults = [alpha.bundleID: .denied]
+        _ = await source(checks, at: now + 60).status(for: requirement)
+        XCTAssertEqual(
+            LocalStatusSource.lastAutomationAnswer(for: alpha.bundleID, in: defaults),
+            LocalStatusSource.AutomationAnswer(status: .denied, date: now + 60))
+
+        checks.automationResults = [:]
+        _ = await source(checks, at: now + 120).status(for: requirement)
+        XCTAssertEqual(
+            LocalStatusSource.lastAutomationAnswer(for: alpha.bundleID, in: defaults),
+            LocalStatusSource.AutomationAnswer(status: .denied, date: now + 60))
+    }
+
+    /// A running target whose check can't answer (an Apple Events error)
+    /// falls back to its recorded answer, like a closed one, and keeps it.
+    func testARunningTargetThatCantBeCheckedFallsBackToItsRecord() async {
+        LocalStatusSource.recordAutomationAnswer(.granted, for: alpha.bundleID, at: now - 3_600, in: defaults)
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        checks.running = [alpha.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+
+        let status = await source(checks, at: now).status(for: requirement)
+
+        XCTAssertEqual(
+            status,
+            RequirementStatus(
+                overall: .granted, targets: [alpha.bundleID: .granted], note: "Alpha: allowed as of 1 hour ago"))
+        XCTAssertTrue(checks.calls.contains("automation(\(alpha.bundleID))"), "the running target was checked first")
+        XCTAssertEqual(
+            LocalStatusSource.lastAutomationAnswer(for: alpha.bundleID, in: defaults),
+            LocalStatusSource.AutomationAnswer(status: .granted, date: now - 3_600))
+    }
+
+    func testRecordsAreKeptPerTargetUnderThePrefix() {
+        LocalStatusSource.recordAutomationAnswer(.granted, for: alpha.bundleID, at: now, in: defaults)
+        LocalStatusSource.recordAutomationAnswer(.unknown, for: beta.bundleID, at: now, in: defaults)
+
+        XCTAssertEqual(LocalStatusSource.automationAnswerKeyPrefix, "MacPermissions.automation.")
+        XCTAssertNotNil(defaults.object(forKey: "MacPermissions.automation.com.example.alpha"))
+        XCTAssertNil(defaults.object(forKey: "MacPermissions.automation.com.example.beta"), "unknown isn't recorded")
+        XCTAssertNil(LocalStatusSource.lastAutomationAnswer(for: beta.bundleID, in: defaults))
+        // Something else under the key reads as no record.
+        defaults.set("granted", forKey: "MacPermissions.automation.com.example.gamma")
+        XCTAssertNil(LocalStatusSource.lastAutomationAnswer(for: gamma.bundleID, in: defaults))
+    }
+
+    func testTimeAgoWording() {
+        let cases: [(TimeInterval, String)] = [
+            (-30, "a moment ago"), (0, "a moment ago"), (59, "a moment ago"),
+            (60, "1 minute ago"), (119, "1 minute ago"), (120, "2 minutes ago"), (3_599, "59 minutes ago"),
+            (3_600, "1 hour ago"), (7_200, "2 hours ago"), (day - 1, "23 hours ago"),
+            (day, "1 day ago"), (2 * day, "2 days ago"), (45 * day, "45 days ago"),
+        ]
+        for (age, words) in cases {
+            XCTAssertEqual(timeAgo(now - age, now: now), words, "\(age) s")
+        }
     }
 }
