@@ -38,8 +38,9 @@ public final class PermissionCenter: ObservableObject {
     /// The IDs of the rows whose ask is running now. A row in here shows a
     /// spinner and a disabled button, and `request` ignores a second click.
     @Published public private(set) var asking: Set<String> = []
-    /// True while any row's ask runs. A helper takes one ask at a time (a second
-    /// would replace the first), so the helper rows' Allow buttons read this.
+    /// True while any row's ask runs. Asks go one at a time (a helper takes one
+    /// request at a time, and two macOS dialogs shouldn't stack), so every
+    /// Allow button reads this.
     public var isAnyAsking: Bool { !asking.isEmpty }
 
     // Internal so tests can see which source and asker the center built.
@@ -125,8 +126,8 @@ public final class PermissionCenter: ObservableObject {
     /// from this process, so that row opens Settings instead, unless it is
     /// marked `helperCanAsk` and hasn't been asked yet: then the helper is asked
     /// (`PermissionAsker.askHelper`), and Settings opens only if it can't. A
-    /// click on a row that is already asking does nothing, and neither does a
-    /// helper ask while any other ask runs.
+    /// click on a row that is already asking does nothing, and neither does any
+    /// ask (this app's or a helper's) while another ask runs.
     public func request(_ id: String) async {
         guard let requirement = requirements.first(where: { $0.id == id }), !asking.contains(id) else { return }
         switch requirement.origin {
@@ -140,9 +141,14 @@ public final class PermissionCenter: ObservableObject {
             guard asking.isEmpty else { return }
             asking.insert(id)
             defer { asking.remove(id) }
-            if !(await asker.askHelper(requirement)) { asker.openSettings(requirement.permission) }
+            let taken = await asker.askHelper(requirement)
+            // A cancelled task never got an answer from the person, so it isn't a "No".
+            if !taken, !Task.isCancelled { asker.openSettings(requirement.permission) }
             await refresh([requirement])
         case .local:
+            // One dialog at a time, whoever asks: a second ask while another
+            // row's dialog is up would stack two macOS dialogs.
+            guard asking.isEmpty else { return }
             asking.insert(id)
             // Cleared once the row's new status shows, so the button doesn't
             // flash back to "Allow…" first. Only this row is read again: a

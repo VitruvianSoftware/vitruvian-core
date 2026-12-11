@@ -89,6 +89,51 @@ private final class GatedAsker: PermissionAsker, @unchecked Sendable {
     func openSettings(_ permission: MacPermission) {}
 }
 
+/// An asker whose first `ask` or `askHelper` waits on a continuation until the
+/// test calls `release`, which makes `askHelper` return the given answer. It
+/// records what it was asked, so a test can wait on `isWaiting` and not on time.
+private final class GatedHelperAsker: PermissionAsker, @unchecked Sendable {
+    private let lock = NSLock()
+    private var gate: CheckedContinuation<Bool, Never>?
+    private var askedIDs: [String] = []
+    private var askedHelperIDs: [String] = []
+    private var openedPermissions: [MacPermission] = []
+
+    var isWaiting: Bool { lock.withLock { gate != nil } }
+    var asked: [String] { lock.withLock { askedIDs } }
+    var askedHelper: [String] { lock.withLock { askedHelperIDs } }
+    var opened: [MacPermission] { lock.withLock { openedPermissions } }
+
+    func release(_ answer: Bool) {
+        let continuation = lock.withLock { () -> CheckedContinuation<Bool, Never>? in
+            defer { gate = nil }
+            return gate
+        }
+        continuation?.resume(returning: answer)
+    }
+
+    /// Only the first ask waits; a later one (a bug, in these tests) returns at once.
+    private func waitIfFirst() async -> Bool {
+        let isFirst = lock.withLock { gate == nil && askedIDs.count + askedHelperIDs.count == 1 }
+        guard isFirst else { return false }
+        return await withCheckedContinuation { continuation in lock.withLock { gate = continuation } }
+    }
+
+    func ask(_ requirement: PermissionRequirement) async {
+        lock.withLock { askedIDs.append(requirement.id) }
+        _ = await waitIfFirst()
+    }
+
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool {
+        lock.withLock { askedHelperIDs.append(requirement.id) }
+        return await waitIfFirst()
+    }
+
+    func openSettings(_ permission: MacPermission) {
+        lock.withLock { openedPermissions.append(permission) }
+    }
+}
+
 /// Answers each row from `answers`, which a test may change between reads.
 /// Rows in `slow` wait `delay` first, like the Local Network browse when no
 /// device answers.
@@ -257,30 +302,116 @@ final class PermissionCenterTests: XCTestCase {
         XCTAssertEqual(asker.asked, [])
     }
 
-    /// The helper takes one request at a time, so a click on another row while
-    /// one asks does nothing, and the center says something is asking.
-    func testSecondRequestWhileAskingDoesNothing() async {
+    /// Asks go one at a time: while a helper ask is open, a click on another
+    /// helper row or on a local row does nothing, and the center says something
+    /// is asking. The test waits on the asker itself, with no sleeps.
+    func testRequestsWhileAHelperAskIsOpenDoNothing() async throws {
         let first = askingHelperRow(.desktopFolder)
         let second = askingHelperRow(.documentsFolder)
-        let asker = FakeAsker()
-        let helper = FakeSource([first.id: notAsked(), second.id: notAsked()])
+        let asker = GatedHelperAsker()
         let center = PermissionCenter(
-            requirements: [first, second], local: FakeSource(), helper: helper, asker: asker, pollInterval: 60)
+            requirements: [first, second, camera], local: FakeSource(["camera": notAsked()]),
+            helper: FakeSource([first.id: notAsked(), second.id: notAsked()]), asker: asker, pollInterval: 60)
         await center.refresh()
         XCTAssertFalse(center.isAnyAsking)
-        nonisolated(unsafe) var anyAskingDuring = false
-        asker.answerHelper(true) {
-            await MainActor.run {
-                anyAskingDuring = center.isAnyAsking
-                // Stand in for a click on the other row, which the real window would block.
-                Task { await center.request(second.id) }
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        await center.request(first.id)
-        XCTAssertTrue(anyAskingDuring)
-        XCTAssertEqual(asker.askedHelper, [first.id], "the second row was not asked")
+
+        let firstClick = Task { await center.request(first.id) }
+        try await waitUntil { asker.isWaiting }
+        XCTAssertTrue(asker.isWaiting, "the helper ask never started")
+        XCTAssertTrue(center.isAnyAsking)
+        XCTAssertEqual(center.asking, [first.id])
+
+        await center.request(second.id)
+        await center.request("camera")
+        XCTAssertEqual(asker.askedHelper, [first.id], "the second helper row was not asked")
+        XCTAssertEqual(asker.asked, [], "the local row was not asked")
         XCTAssertEqual(asker.opened, [])
+        XCTAssertEqual(center.asking, [first.id])
+
+        asker.release(true)
+        await firstClick.value
+        XCTAssertFalse(center.isAnyAsking)
+
+        // And once it is done, the other rows can ask again.
+        await center.request("camera")
+        XCTAssertEqual(asker.asked, ["camera"])
+    }
+
+    /// Same the other way round: while this app's own ask is open, a helper
+    /// row's ask does nothing.
+    func testAHelperRequestWhileALocalAskIsOpenDoesNothing() async throws {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = GatedHelperAsker()
+        let center = PermissionCenter(
+            requirements: [camera, row], local: FakeSource(["camera": granted()]),
+            helper: FakeSource([row.id: notAsked()]), asker: asker, pollInterval: 60)
+        await center.refresh()
+        let click = Task { await center.request("camera") }
+        try await waitUntil { asker.isWaiting }
+        XCTAssertTrue(asker.isWaiting, "the local ask never started")
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [])
+        XCTAssertEqual(asker.opened, [])
+        asker.release(false)
+        await click.value
+        XCTAssertFalse(center.isAnyAsking)
+    }
+
+    /// The global gate, both directions: while one kind of ask is open, the
+    /// other kind's Allow button is off and its `request` does nothing.
+    func testAllowIsOffAndRequestIsIgnoredAcrossLocalAndHelperRows() async throws {
+        let helperRow = askingHelperRow(.desktopFolder)
+        for helperFirst in [false, true] {
+            let asker = GatedHelperAsker()
+            let center = PermissionCenter(
+                requirements: [camera, helperRow], local: FakeSource(["camera": notAsked()]),
+                helper: FakeSource([helperRow.id: notAsked()]), asker: asker, pollInterval: 60)
+            await center.refresh()
+            let (openID, otherID) = helperFirst ? (helperRow.id, "camera") : ("camera", helperRow.id)
+            let other = helperFirst ? camera : helperRow
+
+            // Before any ask: the other row offers Allow, and it is on.
+            let status = center.statuses[otherID]
+            let action = try XCTUnwrap(RowAction(requirement: other, status: status))
+            XCTAssertEqual(action, .allow)
+            XCTAssertFalse(
+                PermissionRow.isDisabled(action: action, isAsking: false, isAnyAsking: center.isAnyAsking))
+
+            let click = Task { await center.request(openID) }
+            try await waitUntil { asker.isWaiting }
+            XCTAssertTrue(asker.isWaiting, "the first ask never started (helperFirst: \(helperFirst))")
+
+            XCTAssertTrue(
+                PermissionRow.isDisabled(
+                    action: action, isAsking: center.asking.contains(otherID), isAnyAsking: center.isAnyAsking),
+                "the other row's Allow is off (helperFirst: \(helperFirst))")
+            await center.request(otherID)
+            XCTAssertEqual(asker.asked + asker.askedHelper, [openID], "helperFirst: \(helperFirst)")
+            XCTAssertEqual(asker.opened, [], "helperFirst: \(helperFirst)")
+            XCTAssertEqual(center.asking, [openID], "helperFirst: \(helperFirst)")
+
+            asker.release(true)
+            await click.value
+            XCTAssertFalse(center.isAnyAsking)
+        }
+    }
+
+    /// A cancelled ask gets no answer from the person, so it is not a "No":
+    /// Settings stays closed.
+    func testACancelledHelperAskDoesNotOpenSettings() async throws {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = GatedHelperAsker()
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: FakeSource([row.id: notAsked()]),
+            asker: asker, pollInterval: 60)
+        await center.refresh()
+        let click = Task { await center.request(row.id) }
+        try await waitUntil { asker.isWaiting }
+        XCTAssertTrue(asker.isWaiting, "the helper ask never started")
+        click.cancel()
+        asker.release(false)
+        await click.value
+        XCTAssertEqual(asker.opened, [], "cancelled: nobody said No")
         XCTAssertFalse(center.isAnyAsking)
     }
 

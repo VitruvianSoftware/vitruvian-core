@@ -105,21 +105,17 @@ final class ViewLogicTests: XCTestCase {
         }
     }
 
-    /// Ask buttons wait while any row asks: the helper takes one request at a time.
-    func testAllowButtonOfAHelperRowIsOffWhileAnyRowAsks() {
-        func off(_ action: RowAction, _ origin: StatusOrigin, asking: Bool = false, anyAsking: Bool) -> Bool {
-            PermissionRow.isDisabled(
-                action: action, requirement: PermissionRequirement(.desktopFolder, reason: "r", origin: origin),
-                isAsking: asking, isAnyAsking: anyAsking)
+    /// Ask buttons wait while any row asks, whoever's row it is: asks go one at a
+    /// time. Open Settings never waits.
+    func testEveryAllowButtonIsOffWhileAnyRowAsks() {
+        func off(_ action: RowAction, asking: Bool = false, anyAsking: Bool) -> Bool {
+            PermissionRow.isDisabled(action: action, isAsking: asking, isAnyAsking: anyAsking)
         }
-        let helper = StatusOrigin.helper(appURL: nil)
-        XCTAssertTrue(off(.allow, helper, anyAsking: true))
-        XCTAssertFalse(off(.allow, helper, anyAsking: false))
-        XCTAssertTrue(off(.allow, helper, asking: true, anyAsking: true), "its own ask")
-        XCTAssertFalse(off(.openSettings, helper, anyAsking: true), "Settings is never an ask")
-        // This app's own rows are unchanged: only their own ask disables them.
-        XCTAssertFalse(off(.allow, .local, anyAsking: true))
-        XCTAssertTrue(off(.allow, .local, asking: true, anyAsking: true))
+        XCTAssertTrue(off(.allow, anyAsking: true))
+        XCTAssertFalse(off(.allow, anyAsking: false))
+        XCTAssertTrue(off(.allow, asking: true, anyAsking: true), "its own ask")
+        XCTAssertFalse(off(.openSettings, anyAsking: true), "Settings is never an ask")
+        XCTAssertTrue(off(.openSettings, asking: true, anyAsking: true), "its own row's spinner still disables it")
     }
 
     /// The row's button follows the status rule above for every permission

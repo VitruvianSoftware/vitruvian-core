@@ -37,7 +37,7 @@ public struct PermissionRow: View {
     /// A nil `status` means the first check hasn't finished yet. `isAsking` is
     /// true while the row's ask runs (`PermissionCenter.asking`). `isAnyAsking`
     /// is true while any row's ask runs (`PermissionCenter.isAnyAsking`); it
-    /// disables a helper row's Allow button, since the helper takes one ask at a time.
+    /// disables every Allow button, since asks go one at a time.
     public init(
         requirement: PermissionRequirement,
         status: RequirementStatus?,
@@ -103,8 +103,7 @@ public struct PermissionRow: View {
                 if let action = RowAction(requirement: requirement, status: status) {
                     Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
                         .fixedSize()
-                        .disabled(Self.isDisabled(
-                            action: action, requirement: requirement, isAsking: isAsking, isAnyAsking: isAnyAsking))
+                        .disabled(Self.isDisabled(action: action, isAsking: isAsking, isAnyAsking: isAnyAsking))
                         .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
                 }
             }
@@ -112,14 +111,10 @@ public struct PermissionRow: View {
         .padding(.vertical, 6)
     }
 
-    /// A button is off while its own row asks. A helper row's Allow button is
-    /// also off while any row asks: the helper takes one request at a time.
-    static func isDisabled(
-        action: RowAction, requirement: PermissionRequirement, isAsking: Bool, isAnyAsking: Bool
-    ) -> Bool {
-        if isAsking { return true }
-        guard action == .allow, case .helper = requirement.origin else { return false }
-        return isAnyAsking
+    /// A button is off while its own row asks. Every Allow button is also off
+    /// while any row asks: asks go one at a time. Open Settings still works.
+    static func isDisabled(action: RowAction, isAsking: Bool, isAnyAsking: Bool) -> Bool {
+        isAsking || (action == .allow && isAnyAsking)
     }
 
     @ViewBuilder private var statusView: some View {
