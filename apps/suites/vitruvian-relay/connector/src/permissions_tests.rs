@@ -43,7 +43,9 @@ const FDA_Q: &str = "Give remote calls Full Disk Access? This reaches everything
                      Mail, Messages and other apps' data. Most people should say no.";
 const FDA_DONE: &str =
     "Click + below the list in System Settings, then drag Vitruvian Desktop Relay \
-                        from the Finder window into it.";
+                        from the Finder window into it. If it's already listed, switch it on.";
+const WALK_INTRO: &str =
+    "Now switch these on in System Settings, one at a time. Each one waits up to three minutes.";
 
 /// A home and a state folder under a fresh scratch folder, and the rules
 /// file with these `allowed_folders`.
@@ -200,18 +202,45 @@ impl BufRead for NoInput {
     fn consume(&mut self, _: usize) {}
 }
 
-/// A clock that only moves when the code sleeps.
-struct Clock(Cell<u64>);
+/// A clock that only moves when the code sleeps: `mono` counts the sleeps;
+/// `now` (the wall clock) is `mono` plus a skew that can jump (`jumps`: at
+/// this much `mono`, move the wall clock by this many seconds), as when the
+/// Mac's clock is changed.
+struct Clock {
+    mono: Cell<u64>,
+    skew: Cell<i64>,
+    jumps: RefCell<Vec<(u64, i64)>>,
+}
 
 impl Clock {
     fn at(t: u64) -> Clock {
-        Clock(Cell::new(t))
+        Clock {
+            mono: Cell::new(t),
+            skew: Cell::new(0),
+            jumps: RefCell::new(Vec::new()),
+        }
+    }
+    fn with_jumps(t: u64, jumps: &[(u64, i64)]) -> Clock {
+        let c = Clock::at(t);
+        *c.jumps.borrow_mut() = jumps.to_vec();
+        c
     }
     fn now(&self) -> u64 {
-        self.0.get()
+        (self.mono.get() as i64 + self.skew.get()) as u64
+    }
+    fn mono(&self) -> Duration {
+        Duration::from_secs(self.mono.get())
     }
     fn sleep(&self, d: Duration) {
-        self.0.set(self.0.get() + d.as_secs().max(1));
+        self.mono.set(self.mono.get() + d.as_secs().max(1));
+        let at = self.mono.get();
+        self.jumps.borrow_mut().retain(|(when, by)| {
+            let due = at >= *when;
+            if due {
+                self.skew.set(self.skew.get() + by);
+            }
+            !due
+        });
     }
 }
 
@@ -234,6 +263,7 @@ fn run_flow(
         opener,
         agent,
         &|| clock.now(),
+        &|| clock.mono(),
         &|d| clock.sleep(d),
     );
     (r, String::from_utf8(out).unwrap())
@@ -586,6 +616,7 @@ fn no_agent_is_an_error() {
         &mut out,
         &opener,
         &|| 1000,
+        &|| Duration::ZERO,
         &|_| panic!("slept"),
     )
     .unwrap_err();
@@ -879,20 +910,17 @@ impl Opener for StampedOpener<'_> {
     fn open_url(&self, url: &str) {
         self.urls
             .borrow_mut()
-            .push((self.clock.now(), url.to_string()));
+            .push((self.clock.mono.get(), url.to_string()));
     }
     fn reveal(&self, path: &Path) {
         self.revealed
             .borrow_mut()
-            .push((self.clock.now(), path.to_path_buf()));
+            .push((self.clock.mono.get(), path.to_path_buf()));
     }
 }
 
-/// The whole flow with an agent that finishes asking one second after the
-/// nudge (the request is read at 1000, so the dialogs are done at 1001) and
-/// whose reports say `state(now, service)`, or nothing when `gone(now)`.
-/// `answers` go to the questions (AppleScript, Accessibility, Screen
-/// Recording, Full Disk Access; no folders are offered).
+/// What a whole run did: what it printed, the panes it opened and when (on
+/// the test's monotonic clock), when it showed the app, and when it ended.
 struct Walked {
     cfg: Config,
     out: String,
@@ -902,17 +930,23 @@ struct Walked {
     ended: u64,
 }
 
-fn walk_flow(
+/// The whole flow with an agent whose reports are `reports(now)` (`None`:
+/// none), finishing asking `answering` seconds after the nudge (the request
+/// is written at 1000, so one second means the dialogs are done at 1001);
+/// never, if `None`. `answers` go to the questions (AppleScript,
+/// Accessibility, Screen Recording, Full Disk Access; no folders are offered).
+fn walk_with(
     name: &str,
     answers: &str,
-    gone: impl Fn(u64) -> bool + 'static,
-    state: impl Fn(u64, Service) -> State + 'static,
+    answering: Option<u64>,
+    clock: Clock,
+    reports: impl Fn(u64) -> Option<Report> + 'static,
 ) -> Walked {
     let (_root, cfg) = setup(name, &[]);
-    let agent =
-        FakeAgent::new(move |now| (!gone(now)).then(|| report_with(now, |s| state(now, s))))
-            .answering(&cfg.dir, 1);
-    let clock = Clock::at(1000);
+    let mut agent = FakeAgent::new(reports);
+    if let Some(after) = answering {
+        agent = agent.answering(&cfg.dir, after);
+    }
     let opener = StampedOpener::new(&clock);
     let mut input = Cursor::new(answers.to_string());
     let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
@@ -924,10 +958,23 @@ fn walk_flow(
         panes,
         opened,
         revealed,
-        ended: clock.now(),
+        ended: clock.mono.get(),
         out,
         cfg,
     }
+}
+
+/// [`walk_with`], the dialogs done at 1001, reports (fresh: read at `now`)
+/// saying `state(now, service)`, or nothing when `gone(now)`.
+fn walk_flow(
+    name: &str,
+    answers: &str,
+    gone: impl Fn(u64) -> bool + 'static,
+    state: impl Fn(u64, Service) -> State + 'static,
+) -> Walked {
+    walk_with(name, answers, Some(1), Clock::at(1000), move |now| {
+        (!gone(now)).then(|| report_with(now, |s| state(now, s)))
+    })
 }
 
 #[test]
@@ -1113,6 +1160,187 @@ fn an_agent_that_restarts_in_the_middle_does_not_end_the_walk() {
     assert!((1040..1044).contains(&w.ended), "{}", w.ended);
 }
 
+/// A report as the agent writes it, read at `checked_at`.
+fn read_at_time(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
+    report_with(checked_at, f)
+}
+
+#[test]
+fn an_old_report_is_never_taken_for_the_answer() {
+    // From 1010 every report says Accessibility is allowed, but it was read
+    // at 1005, before the walk's nudges (the first is at 1001, each later
+    // one at or after 1003): it proves nothing, so the walk times out.
+    let w = walk_with(
+        "walk-old-report",
+        "n\ny\nn\nn\n",
+        Some(1),
+        Clock::at(1000),
+        |now| {
+            Some(if now >= 1010 {
+                read_at_time(1005, |s| {
+                    if s == Service::Accessibility {
+                        State::Allowed
+                    } else {
+                        State::NotAllowed
+                    }
+                })
+            } else {
+                read_at_time(now, |_| State::NotAllowed)
+            })
+        },
+    );
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL], "{}", w.out);
+    assert!(
+        w.out
+            .ends_with(&not_on_yet("Accessibility (keys and clicks)")),
+        "{}",
+        w.out
+    );
+    assert!(!w.out.contains("keys and clicks): allowed"), "{}", w.out);
+    // The same switch, read after a nudge, is believed (at the next poll).
+    let w = walk_with(
+        "walk-fresh-report",
+        "n\ny\nn\nn\n",
+        Some(1),
+        Clock::at(1000),
+        |now| {
+            Some(read_at_time(now, |s| {
+                if s == Service::Accessibility && now >= 1030 {
+                    State::Allowed
+                } else {
+                    State::NotAllowed
+                }
+            }))
+        },
+    );
+    assert!(
+        w.out
+            .ends_with("Accessibility (keys and clicks): allowed\n"),
+        "{}",
+        w.out
+    );
+    assert!((1030..1034).contains(&w.ended), "{}", w.ended);
+}
+
+#[test]
+fn one_last_read_after_the_deadline_comes_before_giving_up() {
+    // The walk starts at 1001, so its 180 s end at 1181. Switched on in the
+    // very last second, it is seen by the read after the deadline.
+    for (on, seen) in [(1181, true), (1182, false)] {
+        let w = walk_flow(
+            "walk-last-read",
+            "n\ny\nn\nn\n",
+            |_| false,
+            move |now, s| {
+                if s == Service::Accessibility && now >= on {
+                    State::Allowed
+                } else {
+                    State::NotAllowed
+                }
+            },
+        );
+        assert_eq!(w.opened, vec![1001], "{}", w.out);
+        assert_eq!(
+            w.out
+                .ends_with("Accessibility (keys and clicks): allowed\n"),
+            seen,
+            "on at {on}: {}",
+            w.out
+        );
+        assert_eq!(
+            w.out.contains("isn't on yet"),
+            !seen,
+            "on at {on}: {}",
+            w.out
+        );
+        assert_eq!(w.ended, 1181);
+    }
+}
+
+#[test]
+fn no_report_for_the_whole_time_still_times_out() {
+    // The agent is gone from 1002 on and never comes back.
+    let w = walk_flow(
+        "walk-gone",
+        "n\ny\ny\nn\n",
+        |now| now >= 1002,
+        |_, _| State::NotAllowed,
+    );
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL, SCREEN_URL], "{}", w.out);
+    // Each item gets its 180 s, then the next: 1001, 1181, and the end.
+    assert_eq!(w.opened, vec![1001, 1181], "{}", w.out);
+    assert_eq!(w.ended, 1361);
+    assert_eq!(w.out.matches("isn't on yet").count(), 2, "{}", w.out);
+}
+
+#[test]
+fn a_clock_that_jumps_neither_shortens_nor_stretches_the_wait() {
+    // The wall clock goes an hour forward, then two hours back, during the
+    // walk; the 180 s are on the monotonic clock.
+    let clock = Clock::with_jumps(1000, &[(1030, 3600), (1060, -7200)]);
+    let w = walk_with("walk-jumps", "n\ny\nn\nn\n", Some(1), clock, |now| {
+        Some(read_at_time(now, |_| State::NotAllowed))
+    });
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL], "{}", w.out);
+    assert!(
+        w.out
+            .ends_with(&not_on_yet("Accessibility (keys and clicks)")),
+        "{}",
+        w.out
+    );
+    assert_eq!(w.ended - w.opened[0], 180, "{:?}", (w.opened, w.ended));
+}
+
+#[test]
+fn a_wait_for_dialogs_that_times_out_is_followed_by_the_walk() {
+    // Nobody answers the dialogs: 120 s, the line about it, and then the
+    // walk goes on to the pane (switched on at 1200).
+    let w = walk_with(
+        "walk-after-timeout",
+        "n\ny\nn\nn\n",
+        None,
+        Clock::at(1000),
+        |now| {
+            Some(read_at_time(now, |s| {
+                if s == Service::Accessibility && now >= 1200 {
+                    State::Allowed
+                } else {
+                    State::NotAllowed
+                }
+            }))
+        },
+    );
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL], "{}", w.out);
+    assert_eq!(w.opened, vec![1120], "{}", w.out);
+    let timed_out = w.out.find(TIMEOUT).expect("the dialogs' timeout line");
+    let intro = w.out.find(WALK_INTRO).expect("the walk's first line");
+    assert!(timed_out < intro, "{}", w.out);
+    assert!(
+        w.out
+            .ends_with("Accessibility (keys and clicks): allowed\n"),
+        "{}",
+        w.out
+    );
+}
+
+#[test]
+fn the_walk_says_up_front_that_each_item_waits_three_minutes() {
+    let w = walk_flow(
+        "walk-intro",
+        "n\ny\ny\ny\n",
+        |_| false,
+        |_, _| State::NotAllowed,
+    );
+    // Once, before the first pane's line, not before each.
+    assert_eq!(w.out.matches(WALK_INTRO).count(), 1, "{}", w.out);
+    assert!(
+        w.out.find(WALK_INTRO).unwrap() < w.out.find(&turn_on("Accessibility")).unwrap(),
+        "{}",
+        w.out
+    );
+    assert!(w.out.contains(FDA_DONE), "{}", w.out);
+}
+
 #[test]
 fn the_walk_asks_the_agent_to_read_again_every_two_seconds() {
     let (_root, cfg) = setup("walk-nudges", &[]);
@@ -1146,65 +1374,63 @@ fn every_service_has_a_pane_name_and_the_pane_lines_use_them() {
     );
 }
 
-/// Runs the flow with an agent that finishes asking after a second and then
-/// reports `after` for each service (what it says from 1001 on; unknown
-/// before), the questions answered by `answers`.
-fn flow_after(
-    name: &str,
-    answers: &str,
-    after: impl Fn(Service) -> State + 'static,
-) -> (Config, FakeOpener, String) {
-    let (_root, cfg) = setup(name, &[]);
-    let agent = FakeAgent::new(move |now| {
-        Some(report_with(now, |s| {
-            if now > 1000 {
-                after(s)
-            } else {
-                State::Unknown
-            }
-        }))
-    })
-    .answering(&cfg.dir, 1);
-    let opener = FakeOpener::default();
-    let clock = Clock::at(1000);
-    let mut input = Cursor::new(answers.to_string());
-    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
-    r.unwrap();
-    (cfg, opener, out)
+/// What `f` says from 1001 on, once the dialogs are done; unknown before.
+fn after(f: impl Fn(Service) -> State + 'static) -> impl Fn(u64, Service) -> State {
+    move |now, s| if now > 1000 { f(s) } else { State::Unknown }
 }
 
 #[test]
-fn nothing_opens_when_they_are_allowed_or_were_not_chosen() {
-    // Allowed by then.
-    let (_, opener, out) = flow_after("on-already", "n\ny\ny\nn\n", |_| State::Allowed);
-    assert!(opener.urls.borrow().is_empty(), "{:?}", opener.urls);
-    assert!(opener.revealed.borrow().is_empty());
-    assert!(!out.contains("Switch on"), "{out}");
+fn nothing_opens_when_nothing_needs_settings() {
+    // All chosen, all allowed by the time the dialogs are done.
+    let w = walk_flow(
+        "on-already",
+        "n\ny\ny\nn\n",
+        |_| false,
+        after(|_| State::Allowed),
+    );
+    assert!(w.panes.is_empty(), "{:?}", w.panes);
+    assert!(w.revealed.is_empty());
+    assert!(!w.out.contains(WALK_INTRO), "{}", w.out);
     // Only AppleScript chosen (answered, whatever the others read).
-    let (_, opener, out) = flow_after("applescript-only", "y\nn\nn\nn\n", |s| match s {
-        Service::AppleScript => State::Allowed,
-        _ => State::NotAllowed,
-    });
-    assert!(opener.urls.borrow().is_empty(), "{:?}", opener.urls);
-    assert!(opener.revealed.borrow().is_empty());
-    assert!(!out.contains("Switch on"), "{out}");
+    let w = walk_flow(
+        "applescript-only",
+        "y\nn\nn\nn\n",
+        |_| false,
+        after(|s| match s {
+            Service::AppleScript => State::Allowed,
+            _ => State::NotAllowed,
+        }),
+    );
+    assert!(w.panes.is_empty(), "{:?}", w.panes);
+    assert!(w.revealed.is_empty());
+    assert!(!w.out.contains("Switch on"), "{}", w.out);
 }
 
 #[test]
 fn applescript_not_asked_after_asking_says_macos_showed_nothing() {
-    let (_, opener, out) = flow_after("no-question", "y\nn\nn\nn\n", |s| match s {
-        Service::AppleScript => State::NotAsked,
-        _ => State::Allowed,
-    });
-    assert!(out.ends_with(&format!("{NO_QUESTION}\n")), "{out}");
-    assert!(opener.urls.borrow().is_empty());
+    let w = walk_flow(
+        "no-question",
+        "y\nn\nn\nn\n",
+        |_| false,
+        after(|s| match s {
+            Service::AppleScript => State::NotAsked,
+            _ => State::Allowed,
+        }),
+    );
+    assert!(w.out.ends_with(&format!("{NO_QUESTION}\n")), "{}", w.out);
+    assert!(w.panes.is_empty());
     // Answered either way: no such line.
     for answer in [State::Allowed, State::NotAllowed] {
-        let (_, _, out) = flow_after("question-answered", "y\nn\nn\nn\n", move |s| match s {
-            Service::AppleScript => answer,
-            _ => State::Allowed,
-        });
-        assert!(!out.contains(NO_QUESTION), "{answer:?}: {out}");
+        let w = walk_flow(
+            "question-answered",
+            "y\nn\nn\nn\n",
+            |_| false,
+            after(move |s| match s {
+                Service::AppleScript => answer,
+                _ => State::Allowed,
+            }),
+        );
+        assert!(!w.out.contains(NO_QUESTION), "{answer:?}: {}", w.out);
     }
     // Before the asking is done it proves nothing.
     let (_root, cfg) = setup("no-question-unanswered", &[]);

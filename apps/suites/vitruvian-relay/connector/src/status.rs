@@ -194,6 +194,25 @@ pub fn refusal(dir: &Path, now: u64) -> Option<String> {
     v.get("refused").and_then(Value::as_str).map(str::to_string)
 }
 
+/// Asks the running `vrelay run` to read the macOS permissions again now,
+/// and, if a `vrelay permissions` request is waiting, to take it: `SIGUSR1`,
+/// which does only that. (`SIGHUP` also reloads the rules, which is wrong for
+/// something sent every two seconds.) An agent that has not said it handles
+/// `SIGUSR1` (an older vrelay, still running after an update: the signal
+/// would end it) gets `SIGHUP`, which reads them too. False if no agent is
+/// running.
+pub fn nudge_permissions(dir: &Path, now: u64) -> bool {
+    let Some(pid) = agent_pid(dir, now) else {
+        return false;
+    };
+    let usr1 = fresh_status(dir, now)
+        .and_then(|v| v.get("sigusr1_reads_permissions").and_then(Value::as_bool))
+        == Some(true);
+    let sig = if usr1 { libc::SIGUSR1 } else { libc::SIGHUP };
+    // SAFETY: a plain signal to a pid; no memory is touched.
+    unsafe { libc::kill(pid, sig) == 0 }
+}
+
 /// Whether the running `vrelay run` is holding the Mac awake right now.
 /// With no agent running, nothing is.
 pub fn keeping_awake(dir: &Path, now: u64) -> bool {
@@ -857,5 +876,80 @@ mod permissions_tests {
             r#"{"state":"connected","updated_unix":1,"permissions":null}"#,
         );
         assert!(render(&dir, 1000).ends_with(NOT_KNOWN));
+    }
+}
+
+/// `vrelay permissions` nudges the agent with `SIGUSR1` (read the permissions
+/// again, nothing else), but only one that has said it handles it: an older
+/// vrelay would be ended by the signal, and gets `SIGHUP`.
+#[cfg(test)]
+mod nudge_tests {
+    use super::*;
+    use crate::state::{now_unix, test_dir, write_private};
+
+    /// A shell that writes the name of the signal it gets into `sig`.
+    fn listener(dir: &Path) -> std::process::Child {
+        let sig = dir.join("sig");
+        let script = format!(
+            "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
+             echo ready > {r}; while :; do sleep 0.05; done",
+            p = sig.display(),
+            r = dir.join("ready").display()
+        );
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .spawn()
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !dir.join("ready").exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child
+    }
+
+    fn status(dir: &Path, pid: u32, usr1: Option<bool>) {
+        let start = crate::proc::process_start(pid as i32).unwrap();
+        let mut body = serde_json::json!({
+            "state": "connected", "updated_unix": now_unix(), "pid": pid, "pid_start": start,
+        });
+        if let Some(u) = usr1 {
+            body["sigusr1_reads_permissions"] = serde_json::json!(u);
+        }
+        write_private(&status_path(dir), body.to_string().as_bytes()).unwrap();
+    }
+
+    fn signal_seen(dir: &Path) -> String {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < end {
+            if let Ok(s) = std::fs::read_to_string(dir.join("sig")) {
+                if !s.is_empty() {
+                    let _ = std::fs::remove_file(dir.join("sig"));
+                    return s.trim().to_string();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        "nothing".into()
+    }
+
+    #[test]
+    fn permissions_nudges_use_sigusr1_only_for_an_agent_that_handles_it() {
+        let dir = test_dir("status-nudge-signals");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = listener(&dir);
+        let pid = child.id();
+        for (says, want) in [(Some(true), "usr1"), (Some(false), "hup"), (None, "hup")] {
+            status(&dir, pid, says);
+            assert!(nudge_permissions(&dir, now_unix()));
+            assert_eq!(signal_seen(&dir), want, "{says:?}");
+        }
+        // The reload nudge stays SIGHUP.
+        status(&dir, pid, Some(true));
+        assert!(nudge_agent(&dir, now_unix()));
+        assert_eq!(signal_seen(&dir), "hup");
+        let _ = child.kill();
+        let _ = child.wait();
+        // Nothing running: nothing sent.
+        assert!(!nudge_permissions(&dir, now_unix()));
     }
 }

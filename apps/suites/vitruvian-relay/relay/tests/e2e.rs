@@ -690,6 +690,7 @@ async fn start_connector_as(
         tls: None,
         // No macOS permission check: the status says nothing about it.
         permissions: None,
+        read_permissions: Arc::new(tokio::sync::Notify::new()),
         // The temp folder stands in for HOME.
         home: dir.clone(),
     };

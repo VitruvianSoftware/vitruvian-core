@@ -76,6 +76,7 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
 fn cmd_permissions(cfg: &Config) -> Result<()> {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
+    let started = std::time::Instant::now();
     permissions::run(
         cfg,
         interactive,
@@ -83,6 +84,7 @@ fn cmd_permissions(cfg: &Config) -> Result<()> {
         &mut std::io::stdout(),
         &permissions::SystemOpener,
         &now_unix,
+        &|| started.elapsed(),
         &std::thread::sleep,
     )
 }
@@ -292,6 +294,9 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     if let Err(e) = awake.set(rules.keep_awake) {
         log(&e);
     }
+    // `SIGUSR1` (from `vrelay permissions`): read the permissions again, and
+    // nothing else; `SIGHUP` reloads the rules.
+    let read_permissions = Arc::new(tokio::sync::Notify::new());
     let link = Link {
         dir: cfg.dir.clone(),
         log_dir: cfg.log_dir.clone(),
@@ -308,6 +313,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         log: log.clone(),
         tls: None,
         permissions: permission_check(cfg, log.clone()),
+        read_permissions: read_permissions.clone(),
         home: cfg.home.clone(),
     };
     let ran: Result<()> = rt.block_on(async {
@@ -315,6 +321,14 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         let mut hup = signal(SignalKind::hangup()).map_err(|e| format!("watch SIGHUP: {e}"))?;
         let mut term =
             signal(SignalKind::terminate()).map_err(|e| format!("watch SIGTERM: {e}"))?;
+        let mut usr1 = signal(SignalKind::user_defined1())
+            .map_err(|e| format!("watch SIGUSR1: {e}"))?;
+        let nudge = read_permissions.clone();
+        tokio::spawn(async move {
+            while usr1.recv().await.is_some() {
+                nudge.notify_one();
+            }
+        });
         let (reload_tx, reload_rx) = tokio::sync::mpsc::channel(4);
         tokio::spawn(async move {
             while hup.recv().await.is_some() {
