@@ -75,7 +75,7 @@ struct SettingsView: View {
             updates: updates ?? UpdateModel(
                 currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                 appURL: Bundle.main.bundleURL, environment: SystemUpdateEnvironment(), quit: {}),
-            permissionCenter: permissionCenter ?? PermissionCenter(requirements: CourierPermissions.requirements()),
+            permissionCenter: permissionCenter ?? CourierPermissions.makeCenter(),
             onRestartNotificationCenter: onRestartNotificationCenter
         )
     }

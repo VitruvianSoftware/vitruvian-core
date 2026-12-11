@@ -277,6 +277,19 @@ rust_test(
     deps = [":vitruvian_courier_scripts_lib"],
 )
 
+# The app Bazel built answers a permissions probe and exits (see scripts/src/bin/app_probe_test.rs).
+rust_test(
+    name = "app_probe_test",
+    size = "small",
+    srcs = ["scripts/src/bin/app_probe_test.rs"],
+    crate_root = "scripts/src/bin/app_probe_test.rs",
+    data = [":VitruvianCourier"],
+    edition = "2021",
+    env = {"ARCHIVE_PATHS": "$(rootpaths :VitruvianCourier)"},
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 # Which engine each app bundles: :VitruvianCourier's must not hold the seed player (the made-up chats only the test copy may
 # open with), and :VitruvianCourierTestCopy's must. It looks in each bundled engine for the seed package's Marker, read from
 # its source. macOS-only and `manual`, like :app_holds_engine_test; the vitruvian-courier-app-macos unit below runs it.
@@ -393,6 +406,7 @@ pipeline_unit(
         ":VitruvianCourierCoreTests",
         ":VitruvianCourierViewTests",
         ":app_holds_engine_test",
+        ":app_probe_test",
         ":engine_contract_test",
         ":inject_app_credentials_test",
         ":release_engine_has_no_seed_test",

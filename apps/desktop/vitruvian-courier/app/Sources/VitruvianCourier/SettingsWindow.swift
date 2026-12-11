@@ -35,7 +35,7 @@ struct SettingsWindow: View {
         currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
         appURL: Bundle.main.bundleURL, environment: SystemUpdateEnvironment(), quit: {})
     /// Settings ▸ Permissions. The app passes the one it also shows on first run.
-    var permissionCenter: PermissionCenter = PermissionCenter(requirements: CourierPermissions.requirements())
+    var permissionCenter: PermissionCenter = CourierPermissions.makeCenter()
     var onOpenSystemNotificationSettings: () -> Void = {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
             NSWorkspace.shared.open(url)

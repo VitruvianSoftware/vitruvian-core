@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var statusItemSubscriptions = Set<AnyCancellable>()
     /// The permissions Courier uses, for the first-run step and Settings ▸ Permissions: one center, so both show the
     /// same live statuses. Reading a status never asks; only a click on a row does.
-    let permissionCenter = PermissionCenter(requirements: CourierPermissions.requirements())
+    let permissionCenter = CourierPermissions.makeCenter()
     private var permissionsSubscriptions = Set<AnyCancellable>()
     /// True once this run has offered the permissions step (or found nothing to offer), so it opens at most once.
     private var permissionsStepOffered = false

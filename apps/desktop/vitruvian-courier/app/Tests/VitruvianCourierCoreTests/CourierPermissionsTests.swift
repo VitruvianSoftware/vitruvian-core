@@ -23,6 +23,14 @@ final class CourierPermissionsTests: XCTestCase {
         XCTAssertTrue(downloads?.reason.contains("attachments") == true)
     }
 
+    @MainActor
+    func testMakeCenterHoldsTheSameRequirements() {
+        let center = CourierPermissions.makeCenter()
+        XCTAssertEqual(center.requirements.map(\.id), CourierPermissions.requirements().map(\.id))
+        XCTAssertEqual(center.requirements.map(\.permission), CourierPermissions.requirements().map(\.permission))
+        XCTAssertEqual(center.requirements.map(\.isOptional), CourierPermissions.requirements().map(\.isOptional))
+    }
+
     func testFirstRunStepIsOfferedOnlyWhenEverythingIsReady() {
         func offer(_ loaded: Bool = true, _ count: Int = 1, _ closed: Bool = true, _ locked: Bool = false) -> Bool {
             CourierPermissions.shouldOfferStep(

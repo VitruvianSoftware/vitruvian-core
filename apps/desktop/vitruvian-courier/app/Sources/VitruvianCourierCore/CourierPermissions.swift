@@ -14,6 +14,14 @@ public enum CourierPermissions {
         accountsLoaded && accountCount > 0 && loginIsClosed && !isLocked
     }
 
+    /// The permissions center for Courier's windows: `requirements()`, with plain statuses read in a short-lived child
+    /// so a permission switched on in System Settings shows without a relaunch. Needs `PermissionProbe.runIfRequested()`
+    /// first in `main` (see `CourierLauncher`).
+    @MainActor
+    public static func makeCenter() -> PermissionCenter {
+        PermissionCenter(requirements: requirements(), local: LocalStatusSource(freshReads: .thisApp))
+    }
+
     public static func requirements() -> [PermissionRequirement] {
         [
             PermissionRequirement(
