@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import AppKit
 import Combine
 @testable import MacPermissions
@@ -665,6 +664,32 @@ final class DragSectionTests: XCTestCase {
             guide.dragEnded()
             controller.window?.close()
         }
+    }
+
+    /// The pane a row opened goes with the panel: a panel opened later shows
+    /// no stale drag steps and starts no lookups for them.
+    func testClosingThePanelForgetsThePaneARowOpened() async throws {
+        let row = PermissionRequirement(.fullDiskAccess, reason: "r")
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource([row.id: RequirementStatus(overall: .denied)]),
+            asker: FakeAsker(), pollInterval: 60)
+        await center.refresh()
+        let first = PermissionsWindowController(
+            appName: "Example", center: center, sidecar: sidecarEnvironment(), dropGuide: dropEnvironment(macOS27_3),
+            spotlight: FakeSpotlight(), onClose: nil)
+        center.openSettings(row.id)
+        XCTAssertEqual(center.lastOpenedPane, row.id)
+        XCTAssertNotNil(first.guide.section)
+        first.window?.close()
+        XCTAssertNil(center.lastOpenedPane)
+
+        let second = PermissionsWindowController(
+            appName: "Example", center: center, sidecar: sidecarEnvironment(), dropGuide: dropEnvironment(macOS27_3),
+            spotlight: FakeSpotlight(), onClose: nil)
+        XCTAssertNil(second.guide.section, "no drag steps until a row opens a pane again")
+        XCTAssertFalse(second.guide.dropGuide.isWatching, "nothing looked for")
+        XCTAssertNil(second.guide.ghost.section)
+        second.window?.close()
     }
 
     /// The real panel goes two levels up while the icon is dragged, and back after.

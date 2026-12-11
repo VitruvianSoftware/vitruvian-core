@@ -44,8 +44,14 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         window.makeKey()
     }
 
+    /// Keeps the app running while a panel exists. Tests swap it for one that
+    /// counts, so they can check every hold is let go exactly once.
+    static var terminationHold: TerminationHold = .live
+
     /// Runs once, when the window closes by Continue, Skip or the close button.
     private var onClose: (() -> Void)?
+    /// The hold this panel took, until the window closes and lets it go.
+    private var heldTermination: TerminationHold?
     /// Set as the window closes, so presenting again opens a fresh window
     /// rather than reviving this one.
     private var isClosing = false
@@ -134,6 +140,15 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             MainActor.assumeIsolated { center?.clearLastOpenedPane() }
         }
         center.askPresenter = promptGuide
+
+        // The panel hides itself (`orderOut`) while another window covers
+        // System Settings. An app that opts into automatic termination, or
+        // quits after its last window closes, could then be ended with the
+        // step still under way. Hold it off until the window closes. The
+        // calls are counted, so a host's own hold is unaffected.
+        let hold = Self.terminationHold
+        hold.begin()
+        heldTermination = hold
     }
 
     required init?(coder: NSCoder) { nil }
@@ -188,6 +203,13 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         guide.tearDown()
         promptGuide.dismiss()
         if center.askPresenter === promptGuide { center.askPresenter = nil }
+        // The pane a row opened belongs to this panel: a panel opened later
+        // starts with no drag steps, and nothing looks for its windows.
+        center.clearLastOpenedPane()
+        if let hold = heldTermination {
+            heldTermination = nil
+            hold.end()
+        }
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {
@@ -200,12 +222,32 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     }
 }
 
+/// Holds off the app's automatic and sudden termination while a permissions
+/// panel exists. `ProcessInfo` counts both, so each `begin` needs one `end`.
+struct TerminationHold: Sendable {
+    var begin: @MainActor @Sendable () -> Void
+    var end: @MainActor @Sendable () -> Void
+
+    /// Why automatic termination is off, as `ProcessInfo` records it.
+    static let reason = "A permissions panel is open"
+
+    static let live = TerminationHold(
+        begin: {
+            ProcessInfo.processInfo.disableAutomaticTermination(reason)
+            ProcessInfo.processInfo.disableSuddenTermination()
+        },
+        end: {
+            ProcessInfo.processInfo.enableSuddenTermination()
+            ProcessInfo.processInfo.enableAutomaticTermination(reason)
+        })
+}
+
 /// How tall the panel is: as tall as its content, so nothing is cut off and
 /// nothing scrolls, unless the content is taller than its screen has room
 /// for. Then it is that tall and the list scrolls.
 enum PanelSizing {
     /// Kept free of the panel on its screen, above and below together.
-    static let screenMargin: CGFloat = 40
+    static let screenMargin = GuideConstants.panelScreenMargin
 
     /// The most the panel may be on the screen that holds most of `frame`
     /// (or the first screen): the screen's visible height less the margin.

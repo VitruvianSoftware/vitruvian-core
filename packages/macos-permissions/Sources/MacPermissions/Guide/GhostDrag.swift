@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import AppKit
 import SwiftUI
 
@@ -277,7 +276,10 @@ extension PermissionsPanel: GhostHostPanel {
 /// (cancelled, or dropped where it didn't take), the ghost comes back 2 s
 /// later: a person who tried and missed sees it again. A row that turned on
 /// has no section, so nothing comes back for it. Nothing else brings it back
-/// mid-drag, not even the section going away and returning.
+/// mid-drag. The section going away ends the drag, though: the icon being
+/// dragged goes with it, so AppKit may never say the drag ended, and the
+/// ghost would otherwise stay off for good. It comes back 2 s later, as after
+/// any drag, if the section has come back by then.
 @MainActor
 final class GhostDragGuide {
     let anchor = GhostAnchor()
@@ -341,6 +343,11 @@ final class GhostDragGuide {
     /// The drag section that offers its icon now, or nil.
     func show(_ section: DragSectionState?) {
         self.section = section
+        // The icon being dragged is gone with its section: the drag is over.
+        if section == nil, isDragging {
+            dragEnded()
+            return
+        }
         evaluate()
     }
 

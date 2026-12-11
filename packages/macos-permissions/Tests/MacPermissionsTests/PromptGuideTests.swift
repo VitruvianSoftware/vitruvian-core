@@ -153,6 +153,23 @@ final class PromptGuideTests: XCTestCase {
         XCTAssertEqual(PromptGuide.holeRect(banner: banner), CGRect(x: 1147, y: 867, width: 352, height: 82))
     }
 
+    /// The numbers live in `GuideConstants`; the prompt guide's and the
+    /// panel's short names are the same values.
+    func testThePromptAndPanelNumbersLiveInGuideConstants() {
+        XCTAssertEqual(PromptGuide.cornerRadius, GuideConstants.promptCornerRadius)
+        XCTAssertEqual(PromptGuide.holeGrowth, GuideConstants.promptHoleGrowth)
+        XCTAssertEqual(PromptGuide.hintFontSize, GuideConstants.promptHintFontSize)
+        XCTAssertEqual(PromptGuide.hintIndent, GuideConstants.promptHintIndent)
+        XCTAssertEqual(PromptGuide.hintDrop, GuideConstants.promptHintDrop)
+        XCTAssertEqual(PromptGuide.fade, GuideConstants.promptFade)
+        XCTAssertEqual(PanelSizing.screenMargin, GuideConstants.panelScreenMargin)
+        XCTAssertEqual(GuideConstants.bannerPlacement(osMajor: 15), GuideConstants.bannerBefore26)
+        XCTAssertEqual(GuideConstants.bannerPlacement(osMajor: 26), GuideConstants.banner26)
+        XCTAssertEqual(GuideConstants.bannerPlacement(osMajor: 27), GuideConstants.banner27)
+        XCTAssertEqual(GuideConstants.bannerPlacement(osMajor: 28), GuideConstants.banner27)
+        XCTAssertEqual(GuideConstants.banner27.size, CGSize(width: 344, height: 74))
+    }
+
     func testTheHintSitsUnderTheBanner() {
         let banner = CGRect(x: 1151, y: 871, width: 344, height: 74)
         let hint = PromptGuide.hint(banner: banner)

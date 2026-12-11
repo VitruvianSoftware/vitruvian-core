@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import AppKit
 
 /// What the drop guide asks of the spotlight. `SpotlightPanel` in the app; a fake in tests.

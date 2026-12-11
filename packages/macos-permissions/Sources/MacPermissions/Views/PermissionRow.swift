@@ -161,7 +161,7 @@ private struct PillView: View {
 
 // MARK: - What a row shows, worked out without drawing
 
-/// The words and colour on a status pill.
+/// Which row the drag section above the list is for (`dragSectionRowID`).
 private struct DragSectionRowKey: EnvironmentKey {
     static let defaultValue: String? = nil
 }
@@ -184,6 +184,7 @@ extension EnvironmentValues {
     }
 }
 
+/// The words and colour on a status pill.
 struct StatusPill: Equatable {
     enum Tint: Equatable {
         case green, orange, grey

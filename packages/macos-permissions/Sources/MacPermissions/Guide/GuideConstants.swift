@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import AppKit
 import Foundation
 
@@ -69,6 +68,9 @@ enum GuideConstants {
     static let coverageGridSize = 12
     /// At this covered fraction or more, the panel hides.
     static let coverageHiddenThreshold = 0.6
+
+    /// Kept free of the permissions panel on its screen, above and below together.
+    static let panelScreenMargin: CGFloat = 40
 
     // MARK: The drag section
 
@@ -161,4 +163,44 @@ enum GuideConstants {
     /// A drag that ends with the row still not on (cancelled, or dropped where
     /// it didn't take) brings the ghost back this long after it ends.
     static let ghostRearmDelay: TimeInterval = 2
+
+    // MARK: The notifications prompt guide (see the spec's "The notifications prompt guide")
+
+    /// Every notification banner's corner radius, also used for the hole.
+    static let promptCornerRadius: CGFloat = 18
+    /// The hole is the banner grown by this much on every side.
+    static let promptHoleGrowth: CGFloat = 4
+    /// The hint's font size.
+    static let promptHintFontSize: CGFloat = 15
+    /// The hint's left edge is this far right of the banner's.
+    static let promptHintIndent: CGFloat = 4
+    /// The hint's top is this far below the banner's bottom edge.
+    static let promptHintDrop: CGFloat = 3 + 12
+    /// The prompt guide fades in and out over this long.
+    static let promptFade: TimeInterval = 0.18
+
+    /// Where macOS puts its notification banner: its size, and how far it sits
+    /// from the right and top edges of the primary screen's visible frame.
+    struct BannerPlacement: Equatable, Sendable {
+        var size: CGSize
+        var right: CGFloat
+        var top: CGFloat
+    }
+
+    /// Below macOS 26: 344 × 76, 16 pt from the right and 12.5 from the top.
+    static let bannerBefore26 = BannerPlacement(size: CGSize(width: 344, height: 76), right: 16, top: 12.5)
+    /// macOS 26: 343 × 73, 16.5 and 16.
+    static let banner26 = BannerPlacement(size: CGSize(width: 343, height: 73), right: 16.5, top: 16)
+    /// macOS 27 and later: 344 × 74, 17 and 12.
+    static let banner27 = BannerPlacement(size: CGSize(width: 344, height: 74), right: 17, top: 12)
+
+    /// The banner's placement on macOS `osMajor`. The minor version doesn't
+    /// change it on any version known so far.
+    static func bannerPlacement(osMajor: Int) -> BannerPlacement {
+        switch osMajor {
+        case ..<26: bannerBefore26
+        case 26: banner26
+        default: banner27
+        }
+    }
 }

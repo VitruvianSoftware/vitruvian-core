@@ -79,41 +79,30 @@ struct PromptGuideEnvironment {
 /// window closes.
 @MainActor
 final class PromptGuide: AskPresenting {
-    // MARK: The numbers (Rex's; see the spec's "The notifications prompt guide")
+    // MARK: The numbers (Rex's; kept in `GuideConstants`, these are short names for them)
 
     /// Every banner's corner radius, also used for the hole.
-    static let cornerRadius: CGFloat = 18
+    static let cornerRadius = GuideConstants.promptCornerRadius
     /// The hole is the banner grown by this much on every side.
-    static let holeGrowth: CGFloat = 4
+    static let holeGrowth = GuideConstants.promptHoleGrowth
     /// What the hint says, and its font.
     static let hintText = "Click Options, then Allow"
-    static let hintFontSize: CGFloat = 15
+    static let hintFontSize = GuideConstants.promptHintFontSize
     /// The hint's left edge is this far right of the banner's.
-    static let hintIndent: CGFloat = 4
+    static let hintIndent = GuideConstants.promptHintIndent
     /// Its top is this far below the banner's bottom edge.
-    static let hintDrop: CGFloat = 3 + 12
+    static let hintDrop = GuideConstants.promptHintDrop
     /// The guide fades in and out over this long.
-    static let fade: TimeInterval = 0.18
+    static let fade = GuideConstants.promptFade
 
     /// Where macOS shows its notification banner: anchored to the top right of
-    /// `visible` (the primary screen's visible frame, Cocoa coordinates) and
-    /// inset by version. Below 26: 344 × 76, 16 pt from the right and 12.5 from
-    /// the top. 26: 343 × 73, 16.5 and 16. 27 and later: 344 × 74, 17 and 12.
-    /// `osMinor` doesn't change it on any version known so far.
+    /// `visible` (the primary screen's visible frame, Cocoa coordinates), with
+    /// the size and inset for its version (`GuideConstants.bannerPlacement`).
     static func bannerRect(osMajor: Int, osMinor: Int, visible: CGRect) -> CGRect {
-        let size: CGSize
-        let right: CGFloat
-        let top: CGFloat
-        switch osMajor {
-        case ..<26:
-            (size, right, top) = (CGSize(width: 344, height: 76), 16, 12.5)
-        case 26:
-            (size, right, top) = (CGSize(width: 343, height: 73), 16.5, 16)
-        default:
-            (size, right, top) = (CGSize(width: 344, height: 74), 17, 12)
-        }
+        let placement = GuideConstants.bannerPlacement(osMajor: osMajor)
+        let size = placement.size
         return CGRect(
-            x: visible.maxX - right - size.width, y: visible.maxY - top - size.height,
+            x: visible.maxX - placement.right - size.width, y: visible.maxY - placement.top - size.height,
             width: size.width, height: size.height)
     }
 

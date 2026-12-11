@@ -389,6 +389,57 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(closes.count, 1, "a second close must not run it again")
     }
 
+    /// Counts the termination holds a panel takes and lets go.
+    @MainActor
+    private final class HoldCounter {
+        var begins = 0
+        var ends = 0
+    }
+
+    /// Swaps in a counting termination hold until the returned closure runs.
+    private func countHolds() -> (HoldCounter, () -> Void) {
+        let counter = HoldCounter()
+        let saved = PermissionsWindowController.terminationHold
+        PermissionsWindowController.terminationHold = TerminationHold(
+            begin: { counter.begins += 1 }, end: { counter.ends += 1 })
+        return (counter, { PermissionsWindowController.terminationHold = saved })
+    }
+
+    /// The panel can hide itself, so while it exists it keeps the app from
+    /// being terminated automatically, and lets go exactly once when it closes.
+    func testAPanelHoldsOffTerminationUntilItClosesAndLetsGoOnce() {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+        XCTAssertEqual(holds.begins, 1, "held while the panel exists")
+        XCTAssertEqual(holds.ends, 0)
+        controller.finish()
+        XCTAssertEqual(holds.ends, 1, "let go when it closes")
+        controller.window?.close()
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 1, "never let go twice")
+    }
+
+    /// Presenting an open panel again reuses it, so it takes no second hold;
+    /// the next panel takes its own.
+    func testPresentingAgainTakesNoSecondHold() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        let restoreWindows = quietWindows()
+        defer { restoreWindows() }
+        let center = center()
+        PermissionsWindowController.present(appName: "Example", center: center)
+        PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertEqual(holds.begins, 1)
+        try await closePresented()
+        XCTAssertEqual(holds.ends, 1)
+        PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertEqual(holds.begins, 2)
+        try await closePresented()
+        XCTAssertEqual(holds.ends, 2, "balanced")
+    }
+
     func testCloseButtonRunsOnCloseOnce() {
         let closes = Counter()
         let controller = PermissionsWindowController(appName: "Example", center: center()) { closes.count += 1 }

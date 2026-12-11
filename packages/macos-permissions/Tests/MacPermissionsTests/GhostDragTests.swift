@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import AppKit
 @testable import MacPermissions
 import SwiftUI
@@ -563,18 +562,40 @@ final class GhostDragTests: XCTestCase {
         window.close()
     }
 
-    /// The section going away and coming back mid-drag (a status read in
-    /// flight, say) doesn't bring the ghost back while the drag runs.
-    func testTheSectionGoingAndComingBackMidDragDoesNotReArm() {
+    /// The section going away mid-drag takes the dragged icon with it, so
+    /// AppKit may never say the drag ended. It ends the drag: coming back at
+    /// once doesn't bring the ghost back, but 2 s later it is back.
+    func testTheSectionGoingAndComingBackMidDragReArmsAfterTheDelay() {
         let panel = FakePanel()
         let ghost = FakeGhost()
         let (guide, later, window) = runningGuide(panel, ghost)
         guide.dragBegan()
         guide.show(nil)
+        XCTAssertFalse(guide.isDragging, "the drag is over")
         guide.show(section())
         guide.recheck()
-        XCTAssertFalse(guide.isRunning)
+        XCTAssertFalse(guide.isRunning, "not at once")
         XCTAssertFalse(guide.wantsTarget)
+        XCTAssertEqual(later.pending.map(\.delay), [GuideConstants.ghostRearmDelay])
+        later.runAll()
+        XCTAssertTrue(guide.isRunning, "back after the delay")
+        window.close()
+    }
+
+    /// A drag whose icon went away never hears it ended. The ghost must not
+    /// stay off for good once the section comes back.
+    func testADragWhoseSectionWentAwayDoesNotLeaveTheGhostOff() {
+        let panel = FakePanel()
+        let ghost = FakeGhost()
+        let (guide, later, window) = runningGuide(panel, ghost)
+        guide.dragBegan()
+        guide.show(nil)
+        later.runAll()
+        guide.show(section())
+        XCTAssertTrue(guide.isRunning, "the ghost comes back with the section")
+        // A late "ended" from AppKit changes nothing.
+        guide.dragEnded()
+        XCTAssertTrue(guide.isRunning)
         XCTAssertTrue(later.pending.isEmpty)
         window.close()
     }

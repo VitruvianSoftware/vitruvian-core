@@ -18,7 +18,6 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-
 import Foundation
 import SwiftUI
 
@@ -101,7 +100,6 @@ enum Instructions: Equatable {
         case .steps: "the window that opens when you click + in System Settings"
         }
     }
-
 }
 
 /// The row the drag section is for, and what it shows.
