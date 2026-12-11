@@ -119,15 +119,18 @@ private final class SlowSource: PermissionStatusSource, @unchecked Sendable {
 /// Counts reads: each `statuses(for:)` call is one batch (one child process
 /// with fresh reads on), each `status(for:)` one single read. Answers granted,
 /// except that a batch leaves out the rows in `omitted`. A single read of a
-/// row in `slow` waits 2 seconds first, like the Local Network browse.
+/// row in `slow` waits 2 seconds first, like the Local Network browse. Says
+/// it reads plain rows together when `together` is set.
 private final class BatchCountingSource: PermissionStatusSource, @unchecked Sendable {
     private let lock = NSLock()
     private var batchLog: [[String]] = []
     private var singleLog: [String] = []
     private let omitted: Set<String>
     private let slow: Set<String>
+    let readsPlainRowsTogether: Bool
 
-    init(omitting omitted: Set<String> = [], slow: Set<String> = []) {
+    init(together: Bool, omitting omitted: Set<String> = [], slow: Set<String> = []) {
+        self.readsPlainRowsTogether = together
         self.omitted = omitted
         self.slow = slow
     }
@@ -469,7 +472,7 @@ final class PermissionCenterTests: XCTestCase {
     /// With fresh reads on, every plain row comes from one child per refresh;
     /// Automation, which has no plain check, is read on its own.
     func testTheLocalPlainRowsAreReadInOneBatch() async {
-        let source = BatchCountingSource()
+        let source = BatchCountingSource(together: true)
         let center = PermissionCenter(
             requirements: [camera, microphone, automation, contacts], local: source, asker: FakeAsker(),
             pollInterval: 60)
@@ -483,12 +486,33 @@ final class PermissionCenterTests: XCTestCase {
         }
     }
 
+    /// A source that doesn't read plain rows together gets one read per row,
+    /// so a fast row still doesn't wait for a slow one.
+    func testPlainRowsAreReadOneByOneUnlessTheSourceReadsThemTogether() async {
+        let source = BatchCountingSource(together: false)
+        let center = PermissionCenter(
+            requirements: [camera, microphone, automation, contacts], local: source, asker: FakeAsker(),
+            pollInterval: 60)
+
+        await center.refresh()
+
+        XCTAssertEqual(source.batches, [])
+        XCTAssertEqual(Set(source.singles), ["camera", "microphone", "contacts", "automation"])
+        XCTAssertEqual(source.singles.count, 4)
+        for id in ["camera", "microphone", "contacts", "automation"] {
+            XCTAssertEqual(center.statuses[id]?.overall, .granted, id)
+        }
+
+        await center.request("camera")
+        XCTAssertEqual(source.batches, [], "an ask reads its row on its own too")
+    }
+
     /// The plain rows count as read once their batch lands, not when the
     /// refresh ends, so while a slow row is still being read the next tick
     /// reads them again, even a row the batch didn't answer.
     func testPollingRereadsThePlainRowsAfterEachBatch() async throws {
         let localNetwork = PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_example._tcp")
-        let source = BatchCountingSource(omitting: ["contacts"], slow: ["local_network"])
+        let source = BatchCountingSource(together: true, omitting: ["contacts"], slow: ["local_network"])
         let center = PermissionCenter(
             requirements: [camera, contacts, localNetwork], local: source, asker: FakeAsker(), pollInterval: 0.05)
         let token = UUID()
@@ -508,7 +532,7 @@ final class PermissionCenterTests: XCTestCase {
 
     /// After an ask the one plain row is read through the same batch route.
     func testAnAskRereadsAPlainRowAsABatchOfOne() async {
-        let source = BatchCountingSource()
+        let source = BatchCountingSource(together: true)
         let center = PermissionCenter(
             requirements: [camera, contacts], local: source, asker: FakeAsker(), pollInterval: 60)
 

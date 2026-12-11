@@ -32,9 +32,17 @@ public enum PermissionProbe {
     /// The first argument that starts a probe.
     public static let argument = "--macpermissions-probe"
 
-    /// Set to "1" in a probe's environment, for code that runs in `main`
-    /// before `runIfRequested` and wants to know.
-    static let environmentVariable = "MACPERMISSIONS_PROBE"
+    /// Set to "1" in a probe child's environment, for code that runs in
+    /// `main` before `runIfRequested` and wants to know. A process that has
+    /// it never starts a probe child of its own (`FreshReads.thisApp` is
+    /// `.inProcess` there), so a missing `runIfRequested` can't make copies
+    /// of the app start copies.
+    public static let environmentVariable = "MACPERMISSIONS_PROBE"
+
+    /// Whether `environment` is a probe child's.
+    static func isProbeChild(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        environment[environmentVariable] == "1"
+    }
 
     /// The permissions a probe launch asks for: nil unless `argument` is the
     /// first argument after the executable's path; otherwise the later

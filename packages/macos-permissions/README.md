@@ -84,7 +84,7 @@ Apps signed with the hardened runtime also need an entitlement for some usage st
 
 ## Fresh readings
 
-Inside a process launched as an app, macOS answers most status reads from a cache it fills on the first read. Measured on macOS 27.2: in five reads from an app, only the first reached macOS's permission service (tccd); a bare command-line tool reached it all five times. Even a grant made through the app's own prompt doesn't clear it, so the row stays grey until the app restarts. A new process has no cache, and macOS still counts the app as responsible for it, so it gets the app's current answers. With fresh readings on, each refresh starts one short-lived copy of the app's own executable, which reads the plain rows (`MacPermission.hasPlainCheck`: all but Automation, Local Network and notifications, which reach the system every time), prints them and exits. If that child fails or takes over 2 seconds, those rows are read in the app as before.
+Inside a process launched as an app, macOS answers most status reads from a cache it fills on the first read. Measured on macOS 27.2: in five reads from an app, only the first reached macOS's permission service (tccd); a bare command-line tool reached it all five times. Even a grant made through the app's own prompt doesn't clear it, so the row stays grey until the app restarts. A new process has no cache, and macOS still counts the app as responsible for it, so it gets the app's current answers. With fresh readings on, each refresh starts one short-lived copy of the app's own executable, which reads the plain rows (`MacPermission.hasPlainCheck`: all but Automation, Local Network and notifications, which reach the system every time), prints them and exits. If that child fails, prints anything else, or is killed for taking over 2 seconds, those rows are read in the app as before, and the app stops starting children until it restarts (logged once).
 
 Two steps, in this order:
 
@@ -104,7 +104,7 @@ let permissions = PermissionCenter(
     helper: AppPermissions.helper)
 ```
 
-Don't do step 2 without step 1: every refresh, every 2 seconds while a permissions view is open, would start a second copy of the whole app. The child's environment carries `MACPERMISSIONS_PROBE=1`, for code that runs before `runIfRequested`.
+Don't do step 2 without step 1. The first refresh would start a second copy of the whole app; it is killed after 2 seconds, the app logs that `PermissionProbe.runIfRequested()` likely isn't called first in `main`, and from then on statuses are read in the app and stop updating live. The child's environment carries `PermissionProbe.environmentVariable` (`MACPERMISSIONS_PROBE`) set to `"1"`, for code that runs before `runIfRequested`. A process with it set never starts a child of its own, so a copy can't start further copies.
 
 ## Depend on it
 

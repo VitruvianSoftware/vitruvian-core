@@ -136,6 +136,10 @@ public struct LocalStatusSource: PermissionStatusSource {
         return noted(await checkedStatus(for: requirement), requirement)
     }
 
+    /// True with `freshReads: .childProcess`, where one read of every plain
+    /// row costs one child and a read per row would cost one each.
+    public var readsPlainRowsTogether: Bool { childReader != nil }
+
     /// Every plain row from one read (one child, with `freshReads: .childProcess`),
     /// the other rows each as `status(for:)` reads them, all at once, then the path.
     public func statuses(for requirements: [PermissionRequirement]) async -> StatusReport {
@@ -278,14 +282,22 @@ public enum FreshReads: Sendable {
     case inProcess
     /// In a short-lived child: `executableURL` started with
     /// `PermissionProbe.argument`. Its `main` must call
-    /// `PermissionProbe.runIfRequested()` first, before any UI.
+    /// `PermissionProbe.runIfRequested()` first, before any UI. Once a child
+    /// fails, prints anything else or runs past 2 seconds, this process
+    /// starts no more and reads here, logging why once.
     case childProcess(executableURL: URL)
 
-    /// This app's own executable, or `.inProcess` when it can't be found.
-    /// Pass it only once `main` calls `PermissionProbe.runIfRequested()`
-    /// first: otherwise every refresh starts a second copy of the app.
+    /// This app's own executable; `.inProcess` when it can't be found, or
+    /// when this process is itself a probe child. Pass it only once `main`
+    /// calls `PermissionProbe.runIfRequested()` first: otherwise a refresh
+    /// starts a second copy of the app (one, then child reads turn off).
     public static var thisApp: FreshReads {
-        Bundle.main.executableURL.map { .childProcess(executableURL: $0) } ?? .inProcess
+        thisApp(environment: ProcessInfo.processInfo.environment, executableURL: Bundle.main.executableURL)
+    }
+
+    static func thisApp(environment: [String: String], executableURL: URL?) -> FreshReads {
+        guard !PermissionProbe.isProbeChild(environment: environment), let executableURL else { return .inProcess }
+        return .childProcess(executableURL: executableURL)
     }
 }
 
