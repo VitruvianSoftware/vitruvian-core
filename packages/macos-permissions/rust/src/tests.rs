@@ -184,10 +184,9 @@ fn the_real_calls_answer() {
     // A bundle id with a NUL in it cannot be passed on: unknown, not a crash.
     assert_eq!(automation("bad\0id"), State::Unknown);
     assert_eq!(automation_code("bad\0id"), None);
-    // The code and the state are the same answer.
-    if let Some(c) = automation_code("com.apple.systemevents") {
-        assert_eq!(state_from_ae_code(c), automation("com.apple.systemevents"));
-    }
+    // (The code and the state are one answer: `automation` is
+    // `state_from_ae_code` of it, which `ae_codes` covers; two live calls
+    // would only measure whether System Events moved in between.)
     let p = responsible_path().expect("a responsible process");
     assert!(p.is_absolute(), "{}", p.display());
 }

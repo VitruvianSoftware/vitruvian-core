@@ -147,7 +147,11 @@ the log says why, never an older answer.
 One exception: macOS cannot answer for AppleScript while System Events isn't
 running (it says -600), so the agent keeps the last allowed or not allowed it
 saw (in memory only, for the same app, forgotten at a restart or if the app
-moves) and shows that instead of "unknown".
+moves) and shows that instead of "unknown", marked "(last checked while System
+Events was running)". It can be out of date: a change made in System Settings
+while System Events isn't running shows once System Events runs, or after
+`vrelay permissions`. A "not asked yet" read while System Events is running
+clears it.
 
 **A blocked call can say how to fix it.** The result gets one added line:
 where to turn the switch on (System Settings → Privacy & Security → the right

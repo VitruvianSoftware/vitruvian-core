@@ -84,6 +84,7 @@ fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
         items: ALL.into_iter().map(|s| (s, f(s))).collect(),
         asking: None,
         handled: None,
+        applescript_remembered: false,
     }
 }
 
@@ -1610,6 +1611,11 @@ fn the_agents_check_keeps_the_applescript_answer_while_system_events_is_off() {
                 line(State::Unknown, Some(-600), app),
                 line(State::Unknown, Some(-1), app),
                 line(State::Unknown, Some(-600), app),
+                // `tccutil reset`: System Events is running and nothing is
+                // granted any more.
+                line(State::NotAsked, Some(-1744), app),
+                line(State::Unknown, Some(-600), app),
+                line(State::Allowed, Some(0), app),
                 line(
                     State::Unknown,
                     Some(-600),
@@ -1630,18 +1636,25 @@ fn the_agents_check_keeps_the_applescript_answer_while_system_events_is_off() {
         Arc::new(|_: &str| {}),
     );
     let again: crate::link::ReadAgain = Arc::new(|| {});
-    let script = |r: &Report| {
-        r.items
+    // (the answer, and whether the report marks it as remembered)
+    let read = || {
+        let r = check(&again);
+        let st = r
+            .items
             .iter()
             .find(|(s, _)| *s == Service::AppleScript)
             .unwrap()
-            .1
+            .1;
+        (st, r.applescript_remembered)
     };
-    assert_eq!(script(&check(&again)), State::Allowed);
-    assert_eq!(script(&check(&again)), State::Allowed, "-600: remembered");
-    assert_eq!(script(&check(&again)), State::Unknown, "another error");
-    assert_eq!(script(&check(&again)), State::Allowed, "-600 again");
-    assert_eq!(script(&check(&again)), State::Unknown, "a different app");
+    assert_eq!(read(), (State::Allowed, false));
+    assert_eq!(read(), (State::Allowed, true), "-600: remembered");
+    assert_eq!(read(), (State::Unknown, false), "another error");
+    assert_eq!(read(), (State::Allowed, true), "-600 again");
+    assert_eq!(read(), (State::NotAsked, false), "reset: a real answer");
+    assert_eq!(read(), (State::Unknown, false), "-600: nothing to remember");
+    assert_eq!(read(), (State::Allowed, false), "granted again");
+    assert_eq!(read(), (State::Unknown, false), "a different app");
 }
 
 #[test]
