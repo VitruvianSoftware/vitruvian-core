@@ -84,9 +84,10 @@ public struct PermissionRow: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let action = RowAction(status: status) {
+            if let action = RowAction(status: status, origin: requirement.origin) {
                 Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
                     .fixedSize()
+                    .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
             }
         }
         .padding(.vertical, 6)
@@ -165,10 +166,17 @@ enum RowAction: Equatable {
     case allow
     case openSettings
 
-    /// Nil when there is nothing to do: granted, or the first check is still running.
-    init?(status: RequirementStatus?) {
+    /// Nil when there is nothing to do: granted, or the first check is still
+    /// running. A helper's permission can't be asked for from this app, so a
+    /// helper's row only ever opens Settings.
+    init?(status: RequirementStatus?, origin: StatusOrigin) {
         switch status?.overall {
-        case .notDetermined: self = .allow
+        case .notDetermined:
+            if case .helper = origin {
+                self = .openSettings
+            } else {
+                self = .allow
+            }
         case .denied, .unknown: self = .openSettings
         case .granted, nil: return nil
         }
@@ -178,6 +186,14 @@ enum RowAction: Equatable {
         switch self {
         case .allow: "Allow…"
         case .openSettings: "Open Settings"
+        }
+    }
+
+    /// What VoiceOver reads, naming the permission the button is for.
+    func accessibilityLabel(for permission: MacPermission) -> String {
+        switch self {
+        case .allow: "Allow \(permission.title)"
+        case .openSettings: "Open Settings for \(permission.title)"
         }
     }
 }
@@ -195,11 +211,6 @@ extension MacPermission {
         self == .localNetwork ? "In Privacy & Security, open Local Network." : nil
     }
 
-    /// A caution to show until the permission is on.
-    var reopenHint: String? {
-        self == .screenRecording ? "macOS may ask you to reopen the app." : nil
-    }
-
     /// Whether this permission's list in System Settings has a + button, so an
     /// app can be added by dragging it in.
     var acceptsDraggedApps: Bool {
@@ -215,7 +226,20 @@ extension PermissionRequirement {
     /// permission is not on, so rows don't flicker while the first check runs.
     func hints(for status: RequirementStatus?) -> [String] {
         guard let status, status.overall != .granted else { return [] }
-        return [permission.settingsHint, permission.reopenHint].compactMap { $0 }
+        return [permission.settingsHint, reopenHint].compactMap { $0 }
+    }
+
+    /// Screen Recording's caution until it is on. It names the helper when the
+    /// permission is the helper's, since that is the app macOS asks to reopen.
+    private var reopenHint: String? {
+        guard permission == .screenRecording else { return nil }
+        return "macOS may ask you to reopen \(helperAppName ?? "the app")."
+    }
+
+    /// The helper's name from its location, when the row is a helper's.
+    var helperAppName: String? {
+        guard case .helper(let appURL?) = origin else { return nil }
+        return appURL.deletingPathExtension().lastPathComponent
     }
 
     /// The Automation targets the status reports, named, in the order the app listed them.

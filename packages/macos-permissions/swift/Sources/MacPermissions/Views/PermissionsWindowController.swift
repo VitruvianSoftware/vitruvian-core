@@ -27,11 +27,23 @@ import SwiftUI
 public final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     static let width: CGFloat = 560
 
-    private static var current: PermissionsWindowController?
-    static var isPresented: Bool { current != nil }
+    /// The step's window while it is open.
+    private(set) static var current: PermissionsWindowController?
+
+    /// Brings the window to the front. Tests swap it for one that shows the
+    /// window invisibly, so they never take focus from the person at the Mac.
+    static var bringToFront: @MainActor (NSWindow) -> Void = { window in
+        // A menu bar app has no Dock icon; without activating, its window opens
+        // behind the app the person is using.
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
 
     /// Runs once, when the window closes by Continue, Skip or the close button.
     private var onClose: (() -> Void)?
+    /// Set as the window closes, so presenting again opens a fresh window
+    /// rather than reviving this one.
+    private var isClosing = false
 
     init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         let window = NSWindow(
@@ -78,9 +90,11 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         }
     }
 
-    private static func show(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
+    static func show(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         let controller: PermissionsWindowController
-        if let current, current.window?.isVisible == true {
+        // Reuse it even when it's off screen (the app was hidden), so a pending
+        // "mark shown" isn't lost with a second window.
+        if let current, !current.isClosing {
             controller = current
             if controller.onClose == nil { controller.onClose = onClose }
         } else {
@@ -88,10 +102,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             controller.window?.center()
             current = controller
         }
-        // A menu bar app has no Dock icon; without activating, its window opens
-        // behind the app the person is using.
-        NSApplication.shared.activate(ignoringOtherApps: true)
-        controller.window?.makeKeyAndOrderFront(nil)
+        if let window = controller.window { bringToFront(window) }
     }
 
     /// "Continue" and "Skip for now".
@@ -100,6 +111,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     }
 
     public func windowWillClose(_ notification: Notification) {
+        isClosing = true
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {

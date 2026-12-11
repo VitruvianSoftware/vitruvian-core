@@ -60,6 +60,7 @@ public struct PermissionsOnboardingView: View {
             HStack {
                 Spacer()
                 Button("Skip for now", action: onFinish)
+                    .keyboardShortcut(.cancelAction)
                 Button("Continue", action: onFinish)
                     .keyboardShortcut(.defaultAction)
             }

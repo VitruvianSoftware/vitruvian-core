@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import AppKit
+import SwiftUI
 import XCTest
 
 @testable import MacPermissions
@@ -57,18 +58,37 @@ final class ViewLogicTests: XCTestCase {
     // MARK: Button
 
     func testButtonPerStatus() {
-        XCTAssertEqual(RowAction(status: RequirementStatus(overall: .notDetermined)), .allow)
-        XCTAssertEqual(RowAction(status: RequirementStatus(overall: .denied)), .openSettings)
-        XCTAssertEqual(RowAction(status: RequirementStatus(overall: .unknown)), .openSettings)
-        XCTAssertNil(RowAction(status: RequirementStatus(overall: .granted)))
-        XCTAssertNil(RowAction(status: nil), "no button while the first check runs")
-        // The button depends on the status alone, so Accessibility and Screen
-        // Recording still offer "Allow…" when their pill says "Not allowed".
+        func action(_ status: PermissionStatus?, _ origin: StatusOrigin = .local) -> RowAction? {
+            RowAction(status: status.map { RequirementStatus(overall: $0) }, origin: origin)
+        }
+        XCTAssertEqual(action(.notDetermined), .allow)
+        XCTAssertEqual(action(.denied), .openSettings)
+        XCTAssertEqual(action(.unknown), .openSettings)
+        XCTAssertNil(action(.granted))
+        XCTAssertNil(action(nil), "no button while the first check runs")
+        // The button doesn't depend on the permission, so Accessibility and
+        // Screen Recording still offer "Allow…" when their pill says "Not allowed".
+
+        // This app can't ask on a helper's behalf; its rows only ever open Settings.
+        let helper = StatusOrigin.helper(appURL: calculator)
+        XCTAssertEqual(action(.notDetermined, helper), .openSettings)
+        XCTAssertEqual(action(.denied, helper), .openSettings)
+        XCTAssertEqual(action(.unknown, helper), .openSettings)
+        XCTAssertNil(action(.granted, helper))
+        XCTAssertNil(action(nil, helper))
+        XCTAssertEqual(action(.notDetermined, .helper(appURL: nil)), .openSettings)
     }
 
     func testButtonTitles() {
         XCTAssertEqual(RowAction.allow.title, "Allow…")
         XCTAssertEqual(RowAction.openSettings.title, "Open Settings")
+    }
+
+    func testButtonAccessibilityLabelsNameThePermission() {
+        XCTAssertEqual(RowAction.allow.accessibilityLabel(for: .camera), "Allow Camera")
+        XCTAssertEqual(RowAction.openSettings.accessibilityLabel(for: .camera), "Open Settings for Camera")
+        XCTAssertEqual(
+            RowAction.openSettings.accessibilityLabel(for: .screenRecording), "Open Settings for Screen Recording")
     }
 
     // MARK: Hints
@@ -95,6 +115,17 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(row.hints(for: RequirementStatus(overall: .notDetermined)), ["macOS may ask you to reopen the app."])
         XCTAssertEqual(row.hints(for: RequirementStatus(overall: .granted)), [])
         XCTAssertEqual(PermissionRequirement(.camera, reason: "r").hints(for: RequirementStatus(overall: .denied)), [])
+    }
+
+    /// It's the helper macOS asks to reopen, not the app showing the row.
+    func testScreenRecordingReopenHintNamesTheHelper() {
+        let agent = URL(fileURLWithPath: "/Applications/Example Agent.app")
+        let row = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: agent))
+        XCTAssertEqual(
+            row.hints(for: RequirementStatus(overall: .denied)), ["macOS may ask you to reopen Example Agent."])
+        let unnamed = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: nil))
+        XCTAssertEqual(
+            unnamed.hints(for: RequirementStatus(overall: .denied)), ["macOS may ask you to reopen the app."])
     }
 
     // MARK: Automation targets
@@ -188,6 +219,53 @@ final class ViewLogicTests: XCTestCase {
             asker: FakeAsker(), pollInterval: 60)
     }
 
+    /// Makes presented windows invisible and click-through until the returned
+    /// closure runs, so a test never takes focus from the person at the Mac.
+    private func quietWindows() -> () -> Void {
+        let saved = PermissionsWindowController.bringToFront
+        PermissionsWindowController.bringToFront = { window in
+            window.alphaValue = 0
+            window.ignoresMouseEvents = true
+            window.orderFront(nil)
+        }
+        return { PermissionsWindowController.bringToFront = saved }
+    }
+
+    /// Closes the presented window, if any, and waits for its controller to go.
+    private func closePresented() async throws {
+        PermissionsWindowController.current?.window?.close()
+        try await waitUntil { PermissionsWindowController.current == nil }
+        XCTAssertNil(PermissionsWindowController.current)
+    }
+
+    private func waitUntil(_ condition: () -> Bool, deadline: Duration = .seconds(2)) async throws {
+        let end = ContinuousClock.now + deadline
+        while !condition(), ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
+    /// The count once it has stopped changing for `quiet`; nil if it is still
+    /// changing at the deadline.
+    private func settledCount(
+        _ count: () -> Int, quiet: Duration = .milliseconds(250), deadline: Duration = .seconds(3)
+    ) async throws -> Int? {
+        let end = ContinuousClock.now + deadline
+        var last = count()
+        var unchangedSince = ContinuousClock.now
+        while ContinuousClock.now < end {
+            try await Task.sleep(for: .milliseconds(25))
+            let current = count()
+            if current != last {
+                last = current
+                unchangedSince = ContinuousClock.now
+            } else if ContinuousClock.now - unchangedSince >= quiet {
+                return current
+            }
+        }
+        return nil
+    }
+
     func testContinueOrSkipClosesTheWindowAndRunsOnCloseOnce() {
         let closes = Counter()
         let controller = PermissionsWindowController(appName: "Example", center: center()) { closes.count += 1 }
@@ -230,28 +308,113 @@ final class ViewLogicTests: XCTestCase {
         window.ignoresMouseEvents = true
         window.orderFront(nil)
 
-        let deadline = Date().addingTimeInterval(2)
-        while local.calls.count < 2, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitUntil { local.calls.count >= 2 }
         XCTAssertGreaterThanOrEqual(local.calls.count, 2, "the open window keeps statuses live")
 
         window.close()
-        try await Task.sleep(for: .milliseconds(150))
-        let settled = local.calls.count
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(local.calls.count, settled, "closing the window stops the polling")
+        let settled = try await settledCount { local.calls.count }
+        XCTAssertNotNil(settled, "closing the window stops the polling")
 
         // A real app gets "became key" when it shows the window again; this
         // test process can't become the active app, so send it by hand.
+        let before = local.calls.count
         window.orderFront(nil)
         NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
-        let reopened = Date().addingTimeInterval(2)
-        while local.calls.count < settled + 2, Date() < reopened {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertGreaterThanOrEqual(local.calls.count, settled + 2, "showing it again resumes the polling")
+        try await waitUntil { local.calls.count >= before + 2 }
+        XCTAssertGreaterThanOrEqual(local.calls.count, before + 2, "showing it again resumes the polling")
         window.close()
+    }
+
+    /// An AppKit host can take the rows out of their window without SwiftUI
+    /// sending onDisappear; polling must stop then too.
+    func testTakingTheListOutOfItsWindowStopsLiveUpdates() async throws {
+        let local = FakeSource(["camera": RequirementStatus(overall: .granted)])
+        let center = PermissionCenter(
+            requirements: [PermissionRequirement(.camera, reason: "r")], local: local,
+            asker: FakeAsker(), pollInterval: 0.05)
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: 560, height: 200))
+        let hosting = NSHostingView(rootView: PermissionsList(center: center))
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
+        let window = NSWindow(
+            contentRect: container.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = container
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.orderFront(nil)
+
+        try await waitUntil { local.calls.count >= 2 }
+        XCTAssertGreaterThanOrEqual(local.calls.count, 2, "the list in a window keeps statuses live")
+
+        hosting.removeFromSuperview()
+        let settled = try await settledCount { local.calls.count }
+        XCTAssertNotNil(settled, "a list taken out of its window stops polling")
+        window.close()
+    }
+
+    /// The reader behind that: out of a window means stop, whether or not
+    /// SwiftUI says the list disappeared.
+    func testWindowReaderSaysStopWhenTakenOutOfItsWindow() throws {
+        final class Reports { var values: [Bool] = [] }
+        let reports = Reports()
+        let reader = WindowCloseReader.ReaderView()
+        reader.onChange = { reports.values.append($0) }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless],
+            backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView)
+
+        content.addSubview(reader)
+        XCTAssertEqual(reports.values.last, false, "in a window: keep polling")
+        reader.removeFromSuperview()
+        XCTAssertEqual(reports.values.last, true, "out of a window: stop")
+    }
+
+    func testPresentIfNeededShowsTheStepAndFinishMarksItShown() async throws {
+        let restore = quietWindows()
+        defer { restore() }
+        let suite = "ViewLogicTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let center = center()
+
+        PermissionsWindowController.presentIfNeeded(appName: "Example", center: center, defaults: defaults)
+        let controller = try XCTUnwrap(PermissionsWindowController.current)
+        XCTAssertEqual(controller.window?.isVisible, true)
+        XCTAssertTrue(
+            PermissionsOnboarding.shouldShow(center.requirements, defaults: defaults),
+            "marked shown only once the window closes")
+
+        controller.finish()
+        XCTAssertFalse(PermissionsOnboarding.shouldShow(center.requirements, defaults: defaults))
+        try await closePresented()
+    }
+
+    /// Hide Others (or the app hiding itself) takes the window off screen
+    /// without closing it. Presenting again must bring back the same window,
+    /// with its pending "mark shown" intact.
+    func testPresentingAgainWhileHiddenReusesTheWindowAndKeepsTheCallback() async throws {
+        let restore = quietWindows()
+        defer { restore() }
+        let closes = Counter()
+        let center = center()
+        PermissionsWindowController.show(appName: "Example", center: center) { closes.count += 1 }
+        let first = try XCTUnwrap(PermissionsWindowController.current)
+        let window = try XCTUnwrap(first.window)
+
+        window.orderOut(nil)
+        PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertTrue(PermissionsWindowController.current === first, "the same controller")
+        XCTAssertTrue(first.window === window, "the same window")
+        XCTAssertTrue(window.isVisible)
+
+        first.finish()
+        XCTAssertEqual(closes.count, 1)
+        window.close()
+        XCTAssertEqual(closes.count, 1, "a second close must not run it again")
+        try await closePresented()
     }
 
     func testPresentIfNeededDoesNothingOnceShown() throws {
@@ -261,6 +424,6 @@ final class ViewLogicTests: XCTestCase {
         let center = center()
         PermissionsOnboarding.markShown(center.requirements, defaults: defaults)
         PermissionsWindowController.presentIfNeeded(appName: "Example", center: center, defaults: defaults)
-        XCTAssertFalse(PermissionsWindowController.isPresented)
+        XCTAssertNil(PermissionsWindowController.current)
     }
 }

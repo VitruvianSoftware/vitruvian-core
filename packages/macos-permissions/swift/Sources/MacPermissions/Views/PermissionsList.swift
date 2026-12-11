@@ -71,6 +71,7 @@ private final class LiveUpdates {
     let token = UUID()
     weak var center: PermissionCenter?
     var isAppeared = false { didSet { apply() } }
+    /// True when the list has no open window: it closed, or the list was taken out of it.
     var isWindowClosed = false { didSet { apply() } }
 
     private func apply() {
@@ -87,7 +88,7 @@ private final class LiveUpdates {
 /// screen. SwiftUI doesn't send onDisappear when an AppKit window hosting it
 /// closes, or onAppear when that window is shown again, so without this a
 /// closed Settings window would keep checking statuses every few seconds.
-private struct WindowCloseReader: NSViewRepresentable {
+struct WindowCloseReader: NSViewRepresentable {
     let onChange: @MainActor (_ isClosed: Bool) -> Void
 
     func makeNSView(context: Context) -> ReaderView {
@@ -113,7 +114,11 @@ private struct WindowCloseReader: NSViewRepresentable {
             super.viewDidMoveToWindow()
             observers.forEach(NotificationCenter.default.removeObserver)
             observers = []
-            guard let window else { return }
+            // Out of a window: stop, even if SwiftUI never says it disappeared.
+            guard let window else {
+                onChange?(true)
+                return
+            }
             onChange?(false)
             let notifications = NotificationCenter.default
             observers.append(
