@@ -1,0 +1,146 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Reusable release workflow for an Atrium extension released from this repo
+# (vitruvian-hub, vitruvian-tv, vitruvian-scribe, vitruvian-pagerduty-mcp):
+# 1. release-please (_release-please.yaml) authors the release PR from
+#    conventional commits under inputs.code-path and, when it merges, cuts the
+#    GitHub Release (tag: <component>-vX.Y.Z).
+# 2. publish-tool builds the self-contained Protocol 2 extension folder, zips
+#    it as inputs.asset with a SHA-256 sidecar, and attaches both to the
+#    release so catalog/tools.json and catalog-bump can pin and update it.
+# 3. check-release confirms the release holds both files, non-empty, and that
+#    the checksum matches.
+#
+# The caller keeps the workflow `name:` (catalog-bump.yaml's workflow_run
+# list matches on it), the `on:` triggers, the `permissions:` and the literal
+# asset name (//catalog:release_trigger_test looks for it in the caller).
+# Secrets reach this workflow through `secrets: inherit`: SYNC_APP_PRIVATE_KEY
+# (release-please) and BUILDBUDDY_API_KEY (publish-tool).
+
+on:
+  workflow_call:
+    inputs:
+      code-path:
+        description: 'The release-please package path, e.g. "apps/extensions/atrium/vitruvian-hub".'
+        required: true
+        type: string
+      component:
+        description: 'The release-please component, which is also the tag prefix, e.g. "vitruvian-hub".'
+        required: true
+        type: string
+      tool-dir:
+        description: 'The Bazel package holding the :publish-tool target, e.g. "apps/extensions/atrium/vitruvian-hub".'
+        required: true
+        type: string
+      display-name:
+        description: 'The extension name for step titles, e.g. "Vitruvian Hub".'
+        required: true
+        type: string
+      asset:
+        description: 'The zip name with a literal ${version} placeholder, e.g. "VitruvianHub-${version}-tool.zip".'
+        required: true
+        type: string
+      tag:
+        description: "The caller's workflow_dispatch tag. When set, release-please is skipped and that tag is packaged and uploaded."
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  release-please:
+    uses: ./.github/workflows/_release-please.yaml
+    with:
+      code-path: ${{ inputs.code-path }}
+      tag: ${{ inputs.tag }}
+    secrets: inherit
+
+  publish-tool:
+    needs: release-please
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    # bin/tool is a native Mac program, so it is built on a Mac, with the same
+    # Xcode as CI and developers (.xcode-version).
+    runs-on: xcode-27
+    timeout-minutes: 30
+    concurrency:
+      group: ${{ inputs.component }}-publish-tool-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Select the pinned Xcode
+        uses: ./.github/actions/select-xcode
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Publish the ${{ inputs.display-name }} extension zip
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TOOL_PKG: ${{ inputs.tool-dir }}
+        run: |
+          ROOT="$GITHUB_WORKSPACE" TOOL_DIR="$GITHUB_WORKSPACE/${TOOL_PKG}" bazel run "//${TOOL_PKG}:publish-tool"
+
+  check-release:
+    needs: [release-please, publish-tool]
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the release has every file
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          COMPONENT: ${{ inputs.component }}
+          ASSET: ${{ inputs.asset }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#"${COMPONENT}"-v}"
+          # Fill the literal ${version} placeholder in the caller's asset name.
+          zip="${ASSET%%\$\{version\}*}${version}${ASSET#*\$\{version\}}"
+          listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[] | "\(.name)\t\(.size)"')"
+          printf '%s\n' "${listing}"
+          missing=0
+          for file in \
+            "${zip}" \
+            "${zip}.sha256"; do
+            size="$(awk -F '\t' -v f="${file}" '$1 == f { print $2 }' <<<"${listing}")"
+            if [[ -z "${size}" || "${size}" == "0" ]]; then
+              echo "::error::${TAG} has no ${file}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          dir="$(mktemp -d)"
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${dir}" \
+            --pattern "${zip}" \
+            --pattern "${zip}.sha256"
+          (cd "${dir}" && sha256sum -c "${zip}.sha256")
+          echo "For the catalog entry: size $(stat -c %s "${dir}/${zip}"), sha256 $(cut -d' ' -f1 "${dir}/${zip}.sha256")"

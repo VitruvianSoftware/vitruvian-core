@@ -1,0 +1,150 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Reusable release-please job for one single-package release-please config.
+# Called by the plain release workflows (gravastar-mouse, iot-vitruvian-deck,
+# vitruvian-github, vitruvian-sdk), by the two Watch APK release workflows
+# (daytona-platinum, vitruvian-watch) and by _tool-release.yaml for the
+# Atrium extensions. It authors the release PR from conventional commits
+# under inputs.code-path and, when that PR merges, cuts the GitHub Release.
+#
+# The caller keeps the workflow `name:` (catalog-bump.yaml's workflow_run
+# list matches on it), the `on:` triggers and the `permissions:`. Secrets
+# reach this workflow through `secrets: inherit`; it reads
+# SYNC_APP_PRIVATE_KEY only.
+
+on:
+  workflow_call:
+    inputs:
+      code-path:
+        description: >-
+          The release-please package path, e.g. "packages/peripherals". Its
+          release-please-config.json and .release-please-manifest.json live
+          there, and the component is read from that config.
+        required: true
+        type: string
+      tag:
+        description: >-
+          The caller's workflow_dispatch tag. When set, the caller only
+          re-packages that tag, so release-please (and the dequeue around it)
+          is skipped and the outputs are empty.
+        required: false
+        type: string
+        default: ""
+    outputs:
+      release_created:
+        description: "'true' when this run cut the GitHub Release."
+        value: ${{ jobs.release-please.outputs.release_created }}
+      tag_name:
+        description: "The tag of the release cut by this run."
+        value: ${{ jobs.release-please.outputs.tag_name }}
+      version:
+        description: "The version of the release cut by this run."
+        value: ${{ jobs.release-please.outputs.version }}
+
+jobs:
+  release-please:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    # Never cancel a release run; serialize them on the branch so rapid merges
+    # to main cannot race the release PR / tag creation (issue #461). In a
+    # reusable workflow `github.workflow` is the CALLER's name, so each
+    # product keeps its own group (e.g. vitruvian-hub-release-refs/heads/main).
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}
+      cancel-in-progress: false
+    outputs:
+      release_created: ${{ steps.release.outputs[format('{0}--release_created', inputs.code-path)] }}
+      tag_name: ${{ steps.release.outputs[format('{0}--tag_name', inputs.code-path)] }}
+      version: ${{ steps.release.outputs[format('{0}--version', inputs.code-path)] }}
+    steps:
+      # `mint-sync-app-token` is a LOCAL composite action; GitHub can't resolve
+      # `uses: ./...` without the repo already checked out onto the runner.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # release-please PRs must be authored by an App (not GITHUB_TOKEN) so the
+      # PR triggers the merge queue's required checks. No fallback: a
+      # GITHUB_TOKEN-authored release PR can never enter the merge queue.
+      - name: Mint App token for the release PR
+        id: app-token
+        uses: ./.github/actions/mint-sync-app-token
+        with:
+          private-key: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
+
+      # The release branch is named for the package's `component` in its
+      # release-please config: release-please--branches--main--components--<component>.
+      # Reading it here means a caller cannot pass a component that does not match.
+      - name: Find this package's release-please component
+        id: component
+        if: ${{ inputs.tag == '' }}
+        env:
+          PACKAGE: ${{ inputs.code-path }}
+        run: |
+          set -euo pipefail
+          component="$(jq -er '.packages[env.PACKAGE].component' "${PACKAGE}/release-please-config.json")"
+          echo "name=${component}" >> "$GITHUB_OUTPUT"
+
+      # GitHub refuses a branch update while its PR is in the merge queue. A
+      # fix that lands on main while the release PR is queued then makes
+      # release-please's push fail: the PR merges with stale notes and a tag
+      # that holds the newer code (Courier 0.3.32 shipped #5268 and #5264 and
+      # listed neither). Out of the queue it can be refreshed. After
+      # release-please, `rearm` puts back a PR that release-please had nothing
+      # to push to. See tools/ci/src/release_pr_dequeue/README.md.
+      - name: Build //tools/ci:release_pr_dequeue (no Bazel on this job)
+        id: dequeue-bin
+        if: ${{ inputs.tag == '' }}
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: release_pr_dequeue
+
+      - name: Take a stale release PR out of the merge queue
+        if: ${{ inputs.tag == '' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: ${{ steps.component.outputs.name }}
+          CODE_PATH: ${{ inputs.code-path }}
+          MAIN_SHA: ${{ github.sha }}
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN"'
+
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: release
+        if: ${{ inputs.tag == '' }}
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          config-file: ${{ inputs.code-path }}/release-please-config.json
+          manifest-file: ${{ inputs.code-path }}/.release-please-manifest.json
+          target-branch: main
+
+      # release-please pushes only when the release PR's text changes, so a PR
+      # that was dequeued for a commit that adds nothing to its notes would stay
+      # out of the queue. Put it back (a held, draft or already-armed PR is left alone).
+      - name: Put the release PR back in the merge queue
+        if: ${{ !cancelled() && steps.dequeue-bin.outcome == 'success' && (inputs.tag == '') }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          COMPONENT: ${{ steps.component.outputs.name }}
+          DEQUEUE_BIN: ${{ steps.dequeue-bin.outputs.path }}
+        run: '"$DEQUEUE_BIN" rearm'
