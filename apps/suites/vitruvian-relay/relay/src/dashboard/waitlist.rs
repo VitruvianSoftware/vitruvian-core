@@ -67,6 +67,7 @@ fn enabled(app: &App) -> Option<(&Waitlist, Arc<Verifier>)> {
 fn flow(app: &App, w: &Waitlist) -> Flow {
     Flow {
         log: "waitlist",
+        waitlist: true,
         client_id: w.client_id.clone(),
         redirect_uri: app.settings.waitlist_callback_url(),
         // The project's audience scope puts the project in the token's
@@ -101,25 +102,13 @@ fn session_of(app: &App, req: &Request<Incoming>) -> Option<SessionView> {
         .get(session_id(req)?, (app.timing.clock)())
 }
 
-/// A page that only says something. Never with the dashboard's header: the
-/// waitlist's form token is not a dashboard session's.
-fn say_plain(
-    app: &App,
-    status: StatusCode,
-    title: &str,
-    text: &str,
-    link: (&str, &str),
-) -> Response<Body> {
-    say(app, None, status, title, text, link)
-}
-
 fn back_to_the_list() -> (&'static str, &'static str) {
     ("/waitlist", "Back to the waitlist")
 }
 
 fn store_down(app: &App, e: &StoreError) -> Response<Body> {
     app.log("waitlist_store_failed", json!({"error": e.to_string()}));
-    say_plain(
+    say_waitlist(
         app,
         StatusCode::SERVICE_UNAVAILABLE,
         "Vitruvian Desktop Relay is having trouble",
@@ -221,7 +210,7 @@ async fn checked(
             log_event: "waitlist_post_refused",
         },
         || {
-            say_plain(
+            say_waitlist(
                 app,
                 StatusCode::FORBIDDEN,
                 "That did not work",
@@ -277,7 +266,7 @@ pub(super) async fn save(app: &Arc<App>, req: Request<Incoming>) -> Response<Bod
     };
     let Ok(ai_app) = clean_ai_app(form.get("ai_app").map(String::as_str)) else {
         app.log("waitlist_answers_refused", json!({"why": "ai_app"}));
-        return say_plain(
+        return say_waitlist(
             app,
             StatusCode::BAD_REQUEST,
             "That choice is not one we offer",

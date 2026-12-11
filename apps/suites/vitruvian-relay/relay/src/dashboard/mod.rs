@@ -280,6 +280,21 @@ fn say(
     )
 }
 
+/// [`say`] for the waitlist: the waitlist's footer, and never the dashboard's
+/// header, whose sign-out belongs to a dashboard session.
+fn say_waitlist(
+    app: &App,
+    status: StatusCode,
+    title: &str,
+    text: &str,
+    link: (&str, &str),
+) -> Response<Body> {
+    html(
+        status,
+        pages::waitlist_message_page(ctx(app, None), title, text, link),
+    )
+}
+
 /// The answer for a computer that is not the person's: the same bytes for
 /// somebody else's, one that was removed, one that never existed and an id
 /// that is not an id.
@@ -682,6 +697,8 @@ async fn remove(app: &App, req: Request<Incoming>, id: &str) -> Response<Body> {
 struct Flow {
     /// Starts the log events: `dashboard_signin_refused`, and so on.
     log: &'static str,
+    /// The waitlist's: its pages carry the waitlist's footer.
+    waitlist: bool,
     client_id: String,
     redirect_uri: String,
     scope: String,
@@ -704,6 +721,7 @@ impl Flow {
         let s = &app.settings;
         Flow {
             log: "dashboard",
+            waitlist: false,
             client_id: s.dashboard_client_id.clone(),
             redirect_uri: s.dashboard_callback_url(),
             // The project's audience scope puts the project in the token's
@@ -882,13 +900,20 @@ async fn finish_sign_in(
     // The sign-in cookie is cleared only once the state has matched, so
     // that a stray or forged request to this URL cannot cancel a sign-in
     // that is still in progress in the same browser.
+    let page = |status, title: &str, text: &str, link| {
+        if flow.waitlist {
+            say_waitlist(app, status, title, text, link)
+        } else {
+            say(app, None, status, title, text, link)
+        }
+    };
     // Boxed: a `Response` is too big to be an `Err` as it is.
     let said = |status: StatusCode, title: &str, text: &str| {
-        Box::new(say(app, None, status, title, text, flow.start_again))
+        Box::new(page(status, title, text, flow.start_again))
     };
     let refused_to = |link, status: StatusCode, title: &str, text: &str| {
         Box::new(with_cookie(
-            say(app, None, status, title, text, link),
+            page(status, title, text, link),
             &(flow.clear_pkce_cookie)(secure),
         ))
     };

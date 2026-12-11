@@ -266,6 +266,18 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
         ),
         None => String::new(),
     };
+    // The waitlist keeps people's answers, not calls: its footer says that.
+    let footer = if nav == Nav::Waitlist {
+        "<footer><p>We keep your answers until you remove yourself, or 12 months after your \
+         last visit. <a href=\"https://vitruviansoftware.dev/privacy/\">Privacy</a></p></footer>"
+            .to_string()
+    } else {
+        format!(
+            "<footer><p>Vitruvian Desktop Relay keeps which tool ran, when, how long it took and \
+             whether it worked, for {ACTIVITY_RETENTION_DAYS} days. It never keeps what your AI app asked \
+             for or what came back.</p></footer>"
+        )
+    };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n\
@@ -277,9 +289,7 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
          <header class=\"top\"><div class=\"bar\">\
          <a class=\"brand\" href=\"/\">Vitruvian Desktop Relay</a>{header_right}</div></header>\n\
          <main>\n{main}\n</main>\n\
-         <footer><p>Vitruvian Desktop Relay keeps which tool ran, when, how long it took and \
-         whether it worked, for {ACTIVITY_RETENTION_DAYS} days. It never keeps what your AI app asked \
-         for or what came back.</p></footer>\n\
+         {footer}\n\
          </body>\n</html>\n",
         esc(title)
     )
@@ -364,15 +374,18 @@ pub(crate) fn page_shell(title: &str, main: &str) -> String {
 
 /// A page that only says something: an error, or a dead end, with a way on.
 pub fn message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -> String {
-    let main = format!(
+    layout(ctx, Nav::None, title, &message_html(title, text, link))
+}
+
+fn message_html(title: &str, text: &str, link: (&str, &str)) -> String {
+    format!(
         "<section class=\"message\"><h1>{}</h1><p class=\"lead\">{}</p>\
          <p><a class=\"button\" href=\"{}\">{}</a></p></section>",
         esc(title),
         esc(text),
         esc(link.0),
         esc(link.1)
-    );
-    layout(ctx, Nav::None, title, &main)
+    )
 }
 
 /// What a person on the waitlist sees: that they are on it, the two
@@ -428,6 +441,11 @@ pub fn left_waitlist_page(ctx: Ctx<'_>) -> String {
          <p class=\"lead\">Your place and your answers were deleted.</p>\
          <p><a class=\"button\" href=\"/waitlist\">Join the list again</a></p></section>";
     layout(ctx, Nav::Waitlist, "You're off the list", main)
+}
+
+/// [`message_page`] for the waitlist: its footer, and no dashboard header.
+pub fn waitlist_message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -> String {
+    layout(ctx, Nav::Waitlist, title, &message_html(title, text, link))
 }
 
 pub fn devices_page(ctx: Ctx<'_>, devices: &[DeviceView], flash: Option<Flash>) -> String {

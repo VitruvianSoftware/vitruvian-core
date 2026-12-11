@@ -1443,8 +1443,11 @@ async fn entry_of(h: &Harness, sub: &str) -> Option<crate::store::WaitlistEntry>
 async fn waitlist_routes_are_404_when_off() {
     let h = harness().await;
     assert!(h.app.waitlist_verifier.get().is_none());
+    // `shape` is status, every header (but the date) and the body, so "the
+    // same as an unknown path" means the same in all three.
     let unknown_get = shape(&h.get("/no-such-page").await);
     assert_eq!(unknown_get.0, StatusCode::NOT_FOUND);
+    assert!(!unknown_get.1.is_empty(), "the comparison includes headers");
     let unknown_post = shape(&h.send("POST", "/no-such-page", &[], "").await);
     for path in ["/waitlist", "/waitlist/callback?code=c&state=s"] {
         assert_eq!(shape(&h.get(path).await), unknown_get, "GET {path}");
@@ -1544,6 +1547,20 @@ async fn waitlist_sign_in_joins_and_shows_the_page() {
     assert!(!body.contains("Saved. Thanks."));
     assert!(!body.contains("/auth/logout"), "no dashboard sign-out here");
     assert!(
+        !body.contains("keeps which tool ran"),
+        "not the dashboard's footer"
+    );
+    assert!(
+        body.contains(
+            "We keep your answers until you remove yourself, or 12 months after your last visit."
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("href=\"https://vitruviansoftware.dev/privacy/\""),
+        "{body}"
+    );
+    assert!(
         !body.contains("href=\"/devices\""),
         "no dashboard navigation here"
     );
@@ -1571,6 +1588,13 @@ async fn waitlist_sign_in_refuses_other_tokens_and_a_wrong_state() {
         .await;
     assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
     assert!(set_cookie(&r, "vr_waitlist").is_none());
+    // Even a refused sign-in is a waitlist page, with the waitlist's footer.
+    assert!(
+        r.body.contains("https://vitruviansoftware.dev/privacy/"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("keeps which tool ran"), "{}", r.body);
     // A state that is not the one sent.
     h.tokens.give_token(&h.waitlist_token(ALICE));
     let r = h
@@ -1666,6 +1690,7 @@ async fn waitlist_post_needs_csrf_and_origin() {
                 !r.body.contains("/auth/logout"),
                 "{path}: {why}: no dashboard chrome"
             );
+            assert!(!r.body.contains("keeps which tool ran"), "{path}: {why}");
             assert!(
                 r.body.contains("href=\"/waitlist\""),
                 "{path}: {why}: the way on is the waitlist: {}",
@@ -1855,6 +1880,12 @@ async fn remove_then_rejoin_starts_fresh() {
     );
     assert!(r.body.contains("href=\"/waitlist\""), "{}", r.body);
     assert!(!r.body.contains("/auth/logout"));
+    assert!(!r.body.contains("keeps which tool ran"), "{}", r.body);
+    assert!(
+        r.body.contains("https://vitruviansoftware.dev/privacy/"),
+        "{}",
+        r.body
+    );
     let cleared = set_cookie(&r, "vr_waitlist").expect("the session cookie is cleared");
     assert!(cleared.contains("Max-Age=0"), "{cleared}");
     assert!(entry_of(&h, ALICE).await.is_none(), "answers go with it");
@@ -1920,7 +1951,10 @@ async fn remove_then_rejoin_starts_fresh() {
 async fn waitlist_sign_ins_do_not_evict_dashboard_sessions() {
     let h = waitlist_harness().await;
     let dash = sign_in(&h, ALICE).await;
-    // Far past what a session store holds per person, and in all.
+    // ALICE signs in to the waitlist far more often than one store would
+    // keep sessions for one person (8): if the waitlist shared the
+    // dashboard's store, her dashboard session would be the first to go.
+    // Separate stores leave it alone.
     for i in 0..30 {
         join_waitlist(&h, ALICE).await;
         join_waitlist(&h, &format!("visitor-{i}")).await;
@@ -1973,4 +2007,8 @@ async fn role_missing_page_links_to_waitlist_when_on() {
     );
     assert!(!r.body.contains("/waitlist"), "{}", r.body);
     assert!(!r.body.contains("Join the waitlist"), "{}", r.body);
+    assert!(
+        r.body.contains("keeps which tool ran"),
+        "the dashboard keeps its footer"
+    );
 }
