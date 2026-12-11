@@ -76,11 +76,15 @@ fn fresh_status(dir: &Path, now: u64) -> Option<Value> {
 /// (`pid_start`) must match. A crashed agent's pid taken by another program
 /// is never signalled.
 pub fn agent_pid(dir: &Path, now: u64) -> Option<i32> {
-    let v = fresh_status(dir, now)?;
-    let pid = i32::try_from(v.get("pid")?.as_u64()?)
+    pid_in(&fresh_status(dir, now)?)
+}
+
+/// [`agent_pid`], from a `status.json` already read.
+fn pid_in(status: &Value) -> Option<i32> {
+    let pid = i32::try_from(status.get("pid")?.as_u64()?)
         .ok()
         .filter(|p| *p > 1 && *p as u32 != std::process::id())?;
-    let written = v.get("pid_start")?.as_u64()?;
+    let written = status.get("pid_start")?.as_u64()?;
     (crate::proc::process_start(pid) == Some(written)).then_some(pid)
 }
 
@@ -192,6 +196,39 @@ pub fn refusal(dir: &Path, now: u64) -> Option<String> {
     }
     let v = fresh_status(dir, now)?;
     v.get("refused").and_then(Value::as_str).map(str::to_string)
+}
+
+/// Asks the running `vrelay run` to read the macOS permissions again now,
+/// and, if a `vrelay permissions` request is waiting, to take it: `SIGUSR1`,
+/// which does only that. (`SIGHUP` also reloads the rules, which is wrong for
+/// something sent every two seconds.) An agent that has not said it handles
+/// `SIGUSR1` (an older vrelay, still running after an update: the signal
+/// would end it) gets `SIGHUP`, which reads them too. False if no agent is
+/// running.
+pub fn nudge_permissions(dir: &Path, now: u64) -> bool {
+    // One read of the file for both the pid and the flag: if a new agent
+    // rewrote it between two reads, an old one without the handler could be
+    // sent `SIGUSR1`, which ends it.
+    let Some(status) = fresh_status(dir, now) else {
+        return false;
+    };
+    nudge_from(&status, |pid, sig| {
+        // SAFETY: a plain signal to a pid; no memory is touched.
+        unsafe { libc::kill(pid, sig) == 0 }
+    })
+}
+
+/// [`nudge_permissions`] on a `status.json` already read: the process and the
+/// signal both come from `status`. `send` delivers the signal.
+fn nudge_from(status: &Value, send: impl FnOnce(i32, i32) -> bool) -> bool {
+    let Some(pid) = pid_in(status) else {
+        return false;
+    };
+    let usr1 = status
+        .get("sigusr1_reads_permissions")
+        .and_then(Value::as_bool)
+        == Some(true);
+    send(pid, if usr1 { libc::SIGUSR1 } else { libc::SIGHUP })
 }
 
 /// Whether the running `vrelay run` is holding the Mac awake right now.
@@ -857,5 +894,128 @@ mod permissions_tests {
             r#"{"state":"connected","updated_unix":1,"permissions":null}"#,
         );
         assert!(render(&dir, 1000).ends_with(NOT_KNOWN));
+    }
+}
+
+/// `vrelay permissions` nudges the agent with `SIGUSR1` (read the permissions
+/// again, nothing else), but only one that has said it handles it: an older
+/// vrelay would be ended by the signal, and gets `SIGHUP`.
+#[cfg(test)]
+mod nudge_tests {
+    use super::*;
+    use crate::state::{now_unix, test_dir, write_private};
+
+    /// A shell that writes the name of the signal it gets into `sig`.
+    fn listener(dir: &Path) -> std::process::Child {
+        let sig = dir.join("sig");
+        let script = format!(
+            "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
+             echo ready > {r}; while :; do sleep 0.05; done",
+            p = sig.display(),
+            r = dir.join("ready").display()
+        );
+        let child = std::process::Command::new("/bin/sh")
+            .args(["-c", &script])
+            .spawn()
+            .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !dir.join("ready").exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        child
+    }
+
+    fn status(dir: &Path, pid: u32, usr1: Option<bool>) {
+        let start = crate::proc::process_start(pid as i32).unwrap();
+        let mut body = serde_json::json!({
+            "state": "connected", "updated_unix": now_unix(), "pid": pid, "pid_start": start,
+        });
+        if let Some(u) = usr1 {
+            body["sigusr1_reads_permissions"] = serde_json::json!(u);
+        }
+        write_private(&status_path(dir), body.to_string().as_bytes()).unwrap();
+    }
+
+    fn signal_seen(dir: &Path) -> String {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < end {
+            if let Ok(s) = std::fs::read_to_string(dir.join("sig")) {
+                if !s.is_empty() {
+                    let _ = std::fs::remove_file(dir.join("sig"));
+                    return s.trim().to_string();
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        "nothing".into()
+    }
+
+    #[test]
+    fn permissions_nudges_use_sigusr1_only_for_an_agent_that_handles_it() {
+        let dir = test_dir("status-nudge-signals");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut child = listener(&dir);
+        let pid = child.id();
+        for (says, want) in [(Some(true), "usr1"), (Some(false), "hup"), (None, "hup")] {
+            status(&dir, pid, says);
+            assert!(nudge_permissions(&dir, now_unix()));
+            assert_eq!(signal_seen(&dir), want, "{says:?}");
+        }
+        // The reload nudge stays SIGHUP.
+        status(&dir, pid, Some(true));
+        assert!(nudge_agent(&dir, now_unix()));
+        assert_eq!(signal_seen(&dir), "hup");
+        let _ = child.kill();
+        let _ = child.wait();
+        // Nothing running: nothing sent.
+        assert!(!nudge_permissions(&dir, now_unix()));
+    }
+
+    /// The pid and the signal come from the same read of `status.json`: an
+    /// old agent without the flag is never sent `SIGUSR1` because a newer
+    /// file (a new agent, with the flag) appeared after the file was read.
+    #[test]
+    fn the_signal_and_the_pid_come_from_one_snapshot() {
+        let dir = test_dir("status-nudge-snapshot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut new = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        // The file as read: an old agent, no flag.
+        status(&dir, old.id(), None);
+        let snapshot = fresh_status(&dir, now_unix()).unwrap();
+        // ... and then a new agent rewrites it, with the flag.
+        status(&dir, new.id(), Some(true));
+        let sent = std::cell::RefCell::new(Vec::new());
+        assert!(nudge_from(&snapshot, |pid, sig| {
+            sent.borrow_mut().push((pid, sig));
+            true
+        }));
+        assert_eq!(
+            *sent.borrow(),
+            vec![(old.id() as i32, libc::SIGHUP)],
+            "the old agent, and not SIGUSR1"
+        );
+        // The file as it is now names the new agent and SIGUSR1.
+        let now_on_disk = fresh_status(&dir, now_unix()).unwrap();
+        let sent = std::cell::RefCell::new(Vec::new());
+        assert!(nudge_from(&now_on_disk, |pid, sig| {
+            sent.borrow_mut().push((pid, sig));
+            true
+        }));
+        assert_eq!(*sent.borrow(), vec![(new.id() as i32, libc::SIGUSR1)]);
+        // A snapshot naming no live agent sends nothing.
+        status(&dir, old.id(), Some(true));
+        let snapshot = fresh_status(&dir, now_unix()).unwrap();
+        let _ = old.kill();
+        let _ = old.wait();
+        assert!(!nudge_from(&snapshot, |_, _| panic!("sent")));
+        let _ = new.kill();
+        let _ = new.wait();
     }
 }

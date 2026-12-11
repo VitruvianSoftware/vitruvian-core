@@ -325,7 +325,9 @@ impl Opener for SystemOpener {
 pub trait AgentStatus {
     /// Whether a `vrelay run` is running (a fresh status, its pid alive).
     fn running(&self, now: u64) -> bool;
-    /// Sends it a `SIGHUP`, which makes it look for the request now.
+    /// Makes it read the permissions again now, and take the request if one
+    /// waits (`SIGUSR1`: it does nothing else, so it is safe every two
+    /// seconds; see [`crate::status::nudge_permissions`]).
     fn nudge(&self, now: u64) -> bool;
     /// Its last permission report, while that is recent.
     fn permissions(&self, now: u64) -> Option<Report>;
@@ -341,7 +343,7 @@ impl AgentStatus for SystemStatus<'_> {
         crate::status::agent_pid(self.dir, now).is_some()
     }
     fn nudge(&self, now: u64) -> bool {
-        crate::status::nudge_agent(self.dir, now)
+        crate::status::nudge_permissions(self.dir, now)
     }
     fn permissions(&self, now: u64) -> Option<Report> {
         crate::status::permissions(self.dir, now)
@@ -460,10 +462,13 @@ const SETTINGS_WALK: [Service; 3] = [
 pub const WALK_POLL_SECS: u64 = 2;
 pub const WALK_ITEM_SECS: u64 = 180;
 
+const WALK_INTRO: &str =
+    "Now switch these on in System Settings, one at a time. Each one waits up to three minutes.";
+
 fn walk_line(s: Service) -> String {
     match s {
         Service::FullDiskAccess => "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
-             Finder window into it."
+             Finder window into it. If it's already listed, switch it on."
             .to_string(),
         _ => format!(
             "Switch on Vitruvian Desktop Relay under {}. If it isn't listed, click + and drag it in \
@@ -473,14 +478,19 @@ fn walk_line(s: Service) -> String {
     }
 }
 
-/// The guided walk through `items` (in the order given, those not allowed
-/// in `known`): one System Settings pane at a time, and the next only once
-/// this one reads allowed or [`WALK_ITEM_SECS`] have passed. The app is
-/// shown in the Finder with the first pane only. While it waits it asks the
-/// agent to read again every [`WALK_POLL_SECS`] (a `SIGHUP`: the agent reads
-/// in a fresh child, so a switch just turned on shows at once) and reads its
-/// report; a missing report (the agent restarting after Screen Recording is
-/// switched on) is waited through.
+/// The guided walk through `items` (in the order of [`SETTINGS_WALK`], those
+/// not allowed in `known`): one System Settings pane at a time, and the next
+/// only once this one reads allowed or [`WALK_ITEM_SECS`] have passed. The
+/// app is shown in the Finder with the first pane only.
+///
+/// It asks the agent to read again (a `SIGUSR1`, which reads in a fresh child
+/// and does nothing else) every [`WALK_POLL_SECS`], and only a report read at
+/// or after the last nudge (`checked_at`) counts as the answer, so a report
+/// from before the person switched it on is never taken for one. The time
+/// limit is on `mono` (a clock that does not jump or stop with the Mac's
+/// clock), and one last read after it runs out comes before "isn't on yet".
+/// A missing report (the agent restarting after Screen Recording is switched
+/// on) is waited through.
 #[allow(clippy::too_many_arguments)]
 fn walk(
     items: &[Service],
@@ -490,6 +500,7 @@ fn walk(
     opener: &dyn Opener,
     agent: &dyn AgentStatus,
     now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
 ) -> Result<()> {
     let w = |out: &mut dyn Write, s: &str| -> Result<()> {
@@ -502,25 +513,27 @@ fn walk(
         .into_iter()
         .filter(|s| items.contains(s) && state_of(known, *s) != State::Allowed)
     {
+        if !revealed {
+            w(out, &format!("{WALK_INTRO}\n"))?;
+        }
         opener.open_url(&s.settings_url());
         if !revealed {
             opener.reveal(app);
             revealed = true;
         }
         w(out, &format!("{}\n", walk_line(s)))?;
-        let started = now();
+        let started = mono();
+        // Whether it is running is not asked: a restarting agent comes back.
+        let mut nudged = now();
+        agent.nudge(nudged);
         loop {
             sleep(Duration::from_secs(WALK_POLL_SECS));
-            // Whether it is running is not asked: a restarting agent comes back.
-            agent.nudge(now());
-            if agent
-                .permissions(now())
-                .is_some_and(|r| state_of(&r, s) == State::Allowed)
-            {
+            let fresh = agent.permissions(now()).filter(|r| r.checked_at >= nudged);
+            if fresh.is_some_and(|r| state_of(&r, s) == State::Allowed) {
                 w(out, &format!("{}: allowed\n", s.label()))?;
                 break;
             }
-            if now().saturating_sub(started) >= WALK_ITEM_SECS {
+            if mono().saturating_sub(started) >= Duration::from_secs(WALK_ITEM_SECS) {
                 w(
                     out,
                     &format!(
@@ -530,12 +543,19 @@ fn walk(
                 )?;
                 break;
             }
+            nudged = now();
+            agent.nudge(nudged);
         }
     }
     Ok(())
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
+/// `now` is the wall clock (it stamps the request and the nudges, which
+/// reports are compared with); `mono` is a clock that only runs forward, from
+/// anywhere, which the waits are timed on, so a clock change or a Mac's sleep
+/// cannot cut one short or stretch it.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     cfg: &Config,
     interactive: bool,
@@ -543,10 +563,21 @@ pub fn run(
     out: &mut dyn Write,
     opener: &dyn Opener,
     now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
 ) -> Result<()> {
     let agent = SystemStatus { dir: &cfg.dir };
-    run_with(cfg, interactive, input, out, opener, &agent, now, sleep)
+    run_with(
+        cfg,
+        interactive,
+        input,
+        out,
+        opener,
+        &agent,
+        now,
+        mono,
+        sleep,
+    )
 }
 
 /// [`run`] with the agent given.
@@ -559,6 +590,7 @@ pub fn run_with(
     opener: &dyn Opener,
     agent: &dyn AgentStatus,
     now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
 ) -> Result<()> {
     let w = |out: &mut dyn Write, s: &str| -> Result<()> {
@@ -639,6 +671,7 @@ pub fn run_with(
             opener,
             agent,
             now,
+            mono,
             sleep,
         );
     }
@@ -656,7 +689,8 @@ pub fn run_with(
     // finished asking. (A report from the same second may predate that.)
     let mut last = None;
     let mut answered = false;
-    while now().saturating_sub(asked_at) < WAIT_SECS {
+    let waiting_since = mono();
+    while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
         sleep(Duration::from_secs(1));
         let Some(r) = agent.permissions(now()) else {
             continue;
@@ -684,6 +718,7 @@ pub fn run_with(
         opener,
         agent,
         now,
+        mono,
         sleep,
     )
 }

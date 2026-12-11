@@ -534,6 +534,12 @@ pub struct Link<T, A, K> {
     /// every `SIGHUP` and every `timing.permissions_every`, each time on a
     /// blocking thread. `None`: the status says nothing about permissions.
     pub permissions: Option<PermissionCheck>,
+    /// Nudged by `SIGUSR1` (`vrelay run` in main.rs watches it): read the
+    /// permissions again now and do nothing else, unlike `SIGHUP`, which
+    /// reloads the rules. `vrelay permissions` sends it every two seconds
+    /// while it waits for a switch to be turned on. Nudges that arrive while
+    /// a read is running make one more read, not a pile of them.
+    pub read_permissions: Arc<tokio::sync::Notify>,
     /// `HOME` (`Config::home`): where the folders a blocked call is blamed on
     /// are ([`crate::privacy::blocked_hint`]).
     pub home: PathBuf,
@@ -2213,6 +2219,10 @@ impl Status {
             "rules": self.rules.lock().unwrap().clone(),
             "keep_awake": self.awake.is_on(),
             "in_flight": (self.in_flight)(),
+            // This agent has the `SIGUSR1` handler (`Link::read_permissions`),
+            // so `vrelay permissions` may send it; an older one would be
+            // ended by it, and gets `SIGHUP` instead.
+            "sigusr1_reads_permissions": true,
         });
         if let Some(o) = body.as_object_mut() {
             if let Some(r) = &self.reason {
@@ -2579,7 +2589,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         if let Err(e) = shared.compact_seen() {
             (self.log)(&format!("could not tidy the record of started calls: {e}"));
         }
-        let read_permissions = Arc::new(tokio::sync::Notify::new());
+        let read_permissions = self.read_permissions.clone();
         let r = shared.clone();
         let again = read_permissions.clone();
         let reloader = tokio::spawn(async move {

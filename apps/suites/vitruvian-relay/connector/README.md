@@ -116,9 +116,12 @@ still off, in this order: Accessibility, Screen Recording, Full Disk Access.
 One System Settings pane at a time: it opens the pane, shows Vitruvian Desktop
 Relay in Finder (once, with the first), and says what to do: switch it on, or
 click + and drag the app in if it isn't listed (for Full Disk Access, click +
-below the list and drag the app in). It then checks every two seconds, and
-when the item reads allowed it prints it and opens the next pane. Each item
-gets three minutes; after that it says the item isn't on yet and moves on
+below the list and drag the app in; if it's already listed, switch it on). It
+then asks vrelay to check again every two seconds (this only re-reads the
+permissions; it does not reload your rules), and when a check made after the
+last ask reads the item as allowed it prints that and opens the next pane. It
+says up front that each item gets three minutes, timed on a clock that does not
+jump with the Mac's clock; after that it says the item isn't on yet and moves on
 (run `vrelay permissions` again any time). If vrelay restarts in between
 (macOS can offer "Quit & Reopen" after Screen Recording), the walk waits.
 
