@@ -391,24 +391,18 @@ final class DragGuideModel: ObservableObject {
         subscriptions.removeAll()
     }
 
-    /// Whether `section` offers the icon to drag: not for an app listed already.
-    private func wantsDrag(_ section: DragSectionState?) -> Bool {
-        guard let section else { return false }
-        return Instructions.for(
-            permission: section.permission, status: section.status, osVersion: osVersion, openPanelVisible: false
-        ).wantsDrag
-    }
-
     private func show(_ section: DragSectionState?) {
-        // The row turned on, another pane opened, or the app turned out to be
-        // listed already: no drag to guide any more.
-        if section?.rowID != self.section?.rowID || !wantsDrag(section) { dropGuide.dragEnded() }
+        // The row turned on or another pane opened: no drag to guide any more.
+        // Every row that isn't on offers the icon, `denied` included: macOS
+        // says "denied" for apps that aren't in the list, so the status alone
+        // never means there is nothing to drag in.
+        if section?.rowID != self.section?.rowID { dropGuide.dragEnded() }
         self.section = section
-        if wantsDrag(section) {
+        if section != nil {
             dropGuide.startWatching()
         } else {
             dropGuide.stopWatching()
         }
-        ghost.show(wantsDrag(section) ? section : nil)
+        ghost.show(section)
     }
 }

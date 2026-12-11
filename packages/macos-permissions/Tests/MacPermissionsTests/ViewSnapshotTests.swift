@@ -136,7 +136,7 @@ final class ViewSnapshotTests: XCTestCase {
     }
 
     /// The drag section in each of its forms: the list drag before macOS 27.3,
-    /// the steps from 27.3 before and after "+", and switching on a listed app.
+    /// the steps from 27.3 before and after "+", and a denied row, which still offers the icon.
     func testDragSectionRendersEachForm() throws {
         let relay = URL(fileURLWithPath: "/System/Applications/Calculator.app")
         let before = OperatingSystemVersion(majorVersion: 27, minorVersion: 2, patchVersion: 1)
@@ -145,7 +145,8 @@ final class ViewSnapshotTests: XCTestCase {
             ("list", .notDetermined, before, false),
             ("steps", .notDetermined, from, false),
             ("steps-panel-up", .notDetermined, from, true),
-            ("switch-on", .denied, before, false),
+            ("denied", .denied, before, false),
+            ("denied-steps", .denied, from, false),
         ]
         for (name, status, version, panelUp) in forms {
             let view = host(

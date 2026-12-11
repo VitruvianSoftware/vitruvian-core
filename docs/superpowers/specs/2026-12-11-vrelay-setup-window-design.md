@@ -242,8 +242,12 @@ flow.
   - On 27.3 and later: numbered steps. 1) Click + below the list. 2) Drag the icon into the window that opens.
     3) Click Add. Done steps turn into a green check. The step text follows what's on screen: before the Open
     panel appears it says to click +; once the panel is up, it says to drag into it.
-  - When the row is `denied` (the app is listed but switched off), the instruction is instead to switch on the
-    app in the list.
+  - Before 27.3 the line also offers "+": "Drag the icon into the list in System Settings, or click + below the
+    list and choose <app>. If it's already there, switch it on." From 27.3 the steps get the line "If <app> is
+    already there, switch it on." The name is the dragged app's.
+  - A `denied` row gets the same icon and words (and the ghost drag and drop guide). `denied` is not proof the
+    app is listed: on macOS 27.2.1 Full Disk Access preflight says "not allowed" whether or not the app is in
+    the list, and Accessibility can hold a denied record for an app the list doesn't show.
 - **While the person is really dragging.**
   - The panel goes above the spotlight (floating level, then +2 while dragging).
   - On every screen, a click-through spotlight dims everything at 50 % black except the drop target: the list

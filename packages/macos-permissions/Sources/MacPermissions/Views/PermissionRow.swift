@@ -27,10 +27,15 @@ public struct PermissionRow: View {
     static let dragHint =
         "Click + below the list in System Settings, then drag the icon above into the window that opens."
 
-    /// The hint under a row's icon on `osVersion`: "+" opens a window to drag
-    /// into only from macOS 27.3; before, the icon goes straight into the list.
-    static func dragHint(for osVersion: OperatingSystemVersion) -> String {
-        GuideConstants.usesOpenPanel(osVersion) ? dragHint : Instructions.dragIntoList
+    /// The hint under a row's icon on `osVersion`, for the app at `appURL`:
+    /// "+" opens a window to drag into only from macOS 27.3; before, the icon
+    /// goes straight into the list, or "+" adds the app. Either way the app may
+    /// be listed already, switched off: a `denied` status doesn't say whether
+    /// it is, so the hint covers both.
+    static func dragHint(for osVersion: OperatingSystemVersion, appURL: URL) -> String {
+        let name = Instructions.appName(appURL)
+        guard GuideConstants.usesOpenPanel(osVersion) else { return Instructions.dragOrPlus(appName: name) }
+        return dragHint + " " + Instructions.alreadyListed(appName: name)
     }
 
     private let requirement: PermissionRequirement
@@ -96,7 +101,7 @@ public struct PermissionRow: View {
                 if let appURL = requirement.draggableAppURL(for: status), dragSectionRowID != requirement.id {
                     VStack(alignment: .leading, spacing: 6) {
                         DraggableAppIcon(appURL: appURL)
-                        Text(Self.dragHint(for: osVersion)).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.dragHint(for: osVersion, appURL: appURL)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 4)

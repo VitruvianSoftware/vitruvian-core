@@ -24,28 +24,49 @@ import SwiftUI
 
 /// What the drag section tells the person to do.
 enum Instructions: Equatable {
-    /// One line: before macOS 27.3, or when the app is listed but switched off.
+    /// One line: before macOS 27.3, the list takes the icon directly.
     case text(String)
-    /// The numbered steps through "+" and the Open panel (macOS 27.3 and later).
-    case steps([Step])
+    /// The numbered steps through "+" and the Open panel (macOS 27.3 and later),
+    /// and the line for an app that is in the list already.
+    case steps([Step], alreadyListed: String)
 
     static let dragIntoList = "Drag the icon into the list in System Settings."
-    static let switchOn = "The app is in the list already, switched off. Switch it on in the list in System Settings."
     static let clickPlus = "Click + below the list in System Settings."
     static let dragIntoPanel = "Drag the icon into the window that opens."
     static let clickAdd = "Click Add."
 
-    /// The instruction for a drag permission's row. A `denied` row is in the
-    /// list already, so it is switched on rather than added. Otherwise, before
-    /// macOS 27.3 the icon goes straight into the list; from 27.3, "+" opens an
-    /// Open panel, and the steps follow whether it is up (`openPanelVisible`)
-    /// and whether the icon was dropped into it (`droppedIntoOpenPanel`).
+    /// The one line before macOS 27.3: drag the icon in, or use the list's "+"
+    /// (some people don't know they can drag), or switch the app on if it is
+    /// there already.
+    static func dragOrPlus(appName: String) -> String {
+        "Drag the icon into the list in System Settings, or click + below the list and choose \(appName). "
+            + "If it's already there, switch it on."
+    }
+
+    /// The line under the 27.3 steps: the app may be in the list already, switched off.
+    static func alreadyListed(appName: String) -> String {
+        "If \(appName) is already there, switch it on."
+    }
+
+    /// The name people see for the app at `url`: its file name without ".app".
+    static func appName(_ url: URL) -> String {
+        url.deletingPathExtension().lastPathComponent
+    }
+
+    /// The instruction for a drag permission's row that isn't on. `status`
+    /// doesn't change the words: `denied` is no proof the app is in the list.
+    /// macOS answers "not allowed" for Full Disk Access whether it is listed or
+    /// not, and keeps a denied Accessibility record for an app it doesn't show.
+    /// So every row offers the icon, and says to switch the app on if it is
+    /// there already. Before macOS 27.3 the icon goes straight into the list
+    /// (or "+" adds it); from 27.3, "+" opens an Open panel, and the steps
+    /// follow whether it is up (`openPanelVisible`) and whether the icon was
+    /// dropped into it (`droppedIntoOpenPanel`).
     static func `for`(
         permission: MacPermission, status: PermissionStatus, osVersion: OperatingSystemVersion,
-        openPanelVisible: Bool, droppedIntoOpenPanel: Bool = false
+        openPanelVisible: Bool, droppedIntoOpenPanel: Bool = false, appName: String
     ) -> Instructions {
-        if status == .denied { return .text(switchOn) }
-        guard GuideConstants.usesOpenPanel(osVersion) else { return .text(dragIntoList) }
+        guard GuideConstants.usesOpenPanel(osVersion) else { return .text(dragOrPlus(appName: appName)) }
         let texts = [clickPlus, dragIntoPanel, clickAdd]
         // "+" is done once its panel is up; dragging into it is then the step at
         // hand, and once the icon is in it, Add is.
@@ -55,7 +76,8 @@ enum Instructions: Equatable {
                 Step(
                     number: index + 1, text: text,
                     state: index < current ? .done : index == current ? .current : .upcoming)
-            })
+            },
+            alreadyListed: alreadyListed(appName: appName))
     }
 
     /// The line beside the icon: what to do with it now.
@@ -63,7 +85,7 @@ enum Instructions: Equatable {
         switch self {
         case .text(let text):
             return text
-        case .steps(let steps):
+        case .steps(let steps, _):
             switch steps.firstIndex(where: { $0.state == .current }) {
             case 1: return "Drag the icon into the window that's open, then click Add."
             case 2: return "Click Add in the window that's open."
@@ -80,11 +102,6 @@ enum Instructions: Equatable {
         }
     }
 
-    /// Whether there is anything to drag: a switched-off app is in the list already.
-    var wantsDrag: Bool {
-        if case .text(let text) = self, text == Self.switchOn { return false }
-        return true
-    }
 }
 
 /// The row the drag section is for, and what it shows.
@@ -155,37 +172,37 @@ struct DragSection: View {
         return DragSectionState(rowID: row.id, permission: row.permission, status: status, appURL: appURL)
     }
 
-    /// "Add <app> to <permission>", or "Switch on …" when it is listed already.
-    static func title(app: URL, permission: MacPermission, instructions: Instructions) -> String {
-        let name = app.deletingPathExtension().lastPathComponent
-        return instructions.wantsDrag
-            ? "Add \(name) to \(permission.title)" : "Switch on \(name) in \(permission.title)"
+    /// "Add <app> to <permission>".
+    static func title(app: URL, permission: MacPermission) -> String {
+        "Add \(Instructions.appName(app)) to \(permission.title)"
     }
 
     var instructions: Instructions {
         .for(
             permission: permission, status: status, osVersion: osVersion, openPanelVisible: openPanelVisible,
-            droppedIntoOpenPanel: droppedIntoOpenPanel)
+            droppedIntoOpenPanel: droppedIntoOpenPanel, appName: Instructions.appName(appURL))
     }
 
     var body: some View {
         let instructions = instructions
         VStack(alignment: .leading, spacing: 12) {
-            Text(Self.title(app: appURL, permission: permission, instructions: instructions))
+            Text(Self.title(app: appURL, permission: permission))
                 .font(.headline)
             HStack(alignment: .center, spacing: 14) {
-                if instructions.wantsDrag {
-                    DraggableAppIcon(
-                        appURL: appURL, destination: instructions.destination, onDragBegan: onDragBegan,
-                        onDragEnded: onDragEnded, anchor: anchor)
-                }
+                DraggableAppIcon(
+                    appURL: appURL, destination: instructions.destination, onDragBegan: onDragBegan,
+                    onDragEnded: onDragEnded, anchor: anchor)
                 Text(instructions.caption)
                     .font(.callout.weight(.semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if case .steps(let steps) = instructions {
+            if case .steps(let steps, let alreadyListed) = instructions {
                 PickerSteps(steps: steps)
+                Text(alreadyListed)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 24)

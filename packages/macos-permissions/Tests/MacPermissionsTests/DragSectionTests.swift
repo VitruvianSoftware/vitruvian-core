@@ -157,16 +157,24 @@ final class DragSectionTests: XCTestCase {
 
     // MARK: Instructions
 
-    func testBefore27_3TheIconGoesIntoTheList() {
+    private let relayName = "Vitruvian Desktop Relay"
+    private let relayAlreadyListed = "If Vitruvian Desktop Relay is already there, switch it on."
+
+    /// Before 27.3 the icon goes into the list, or "+" adds the app; either
+    /// way it may be there already. The same for every status that isn't on.
+    func testBefore27_3TheIconGoesIntoTheListOrPlusAddsIt() {
+        let line =
+            "Drag the icon into the list in System Settings, or click + below the list and choose "
+            + "Vitruvian Desktop Relay. If it's already there, switch it on."
         for permission in GuideConstants.dragPermissions {
-            for status in [PermissionStatus.notDetermined, .unknown] {
+            for status in [PermissionStatus.notDetermined, .denied, .unknown] {
                 for panel in [false, true] {
                     let instructions = Instructions.for(
-                        permission: permission, status: status, osVersion: macOS27_2_1, openPanelVisible: panel)
-                    XCTAssertEqual(instructions, .text("Drag the icon into the list in System Settings."))
-                    XCTAssertEqual(instructions.caption, "Drag the icon into the list in System Settings.")
+                        permission: permission, status: status, osVersion: macOS27_2_1, openPanelVisible: panel,
+                        appName: relayName)
+                    XCTAssertEqual(instructions, .text(line), "\(permission) \(status)")
+                    XCTAssertEqual(instructions.caption, line)
                     XCTAssertEqual(instructions.destination, "the list in System Settings")
-                    XCTAssertTrue(instructions.wantsDrag)
                 }
             }
         }
@@ -175,54 +183,60 @@ final class DragSectionTests: XCTestCase {
     func testFrom27_3ThreeStepsThatFollowTheOpenPanel() {
         for version in [macOS27_3, macOS28] {
             let before = Instructions.for(
-                permission: .screenRecording, status: .notDetermined, osVersion: version, openPanelVisible: false)
+                permission: .screenRecording, status: .notDetermined, osVersion: version, openPanelVisible: false,
+                appName: relayName)
             XCTAssertEqual(
                 before,
-                .steps([
-                    Step(number: 1, text: "Click + below the list in System Settings.", state: .current),
-                    Step(number: 2, text: "Drag the icon into the window that opens.", state: .upcoming),
-                    Step(number: 3, text: "Click Add.", state: .upcoming),
-                ]))
+                .steps(
+                    [
+                        Step(number: 1, text: "Click + below the list in System Settings.", state: .current),
+                        Step(number: 2, text: "Drag the icon into the window that opens.", state: .upcoming),
+                        Step(number: 3, text: "Click Add.", state: .upcoming),
+                    ], alreadyListed: relayAlreadyListed))
             XCTAssertEqual(
                 before.caption, "Click + below the list, then drag the icon into the window that opens.")
 
             let panelUp = Instructions.for(
-                permission: .screenRecording, status: .notDetermined, osVersion: version, openPanelVisible: true)
+                permission: .screenRecording, status: .notDetermined, osVersion: version, openPanelVisible: true,
+                appName: relayName)
             XCTAssertEqual(
                 panelUp,
-                .steps([
-                    Step(number: 1, text: "Click + below the list in System Settings.", state: .done),
-                    Step(number: 2, text: "Drag the icon into the window that opens.", state: .current),
-                    Step(number: 3, text: "Click Add.", state: .upcoming),
-                ]), "+ is done once its panel is up")
+                .steps(
+                    [
+                        Step(number: 1, text: "Click + below the list in System Settings.", state: .done),
+                        Step(number: 2, text: "Drag the icon into the window that opens.", state: .current),
+                        Step(number: 3, text: "Click Add.", state: .upcoming),
+                    ], alreadyListed: relayAlreadyListed), "+ is done once its panel is up")
             XCTAssertEqual(panelUp.caption, "Drag the icon into the window that's open, then click Add.")
-            XCTAssertTrue(panelUp.wantsDrag)
         }
     }
 
     func testAfterADropIntoTheOpenPanelAddIsTheStepAtHand() {
         let dropped = Instructions.for(
             permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: true,
-            droppedIntoOpenPanel: true)
+            droppedIntoOpenPanel: true, appName: relayName)
         XCTAssertEqual(
             dropped,
-            .steps([
-                Step(number: 1, text: "Click + below the list in System Settings.", state: .done),
-                Step(number: 2, text: "Drag the icon into the window that opens.", state: .done),
-                Step(number: 3, text: "Click Add.", state: .current),
-            ]))
+            .steps(
+                [
+                    Step(number: 1, text: "Click + below the list in System Settings.", state: .done),
+                    Step(number: 2, text: "Drag the icon into the window that opens.", state: .done),
+                    Step(number: 3, text: "Click Add.", state: .current),
+                ], alreadyListed: relayAlreadyListed))
         XCTAssertEqual(dropped.caption, "Click Add in the window that's open.")
         // A drop counts only while its Open panel is up, and not before 27.3.
         XCTAssertEqual(
             Instructions.for(
                 permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: false,
-                droppedIntoOpenPanel: true),
-            .for(permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: false))
+                droppedIntoOpenPanel: true, appName: relayName),
+            .for(
+                permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: false,
+                appName: relayName))
         XCTAssertEqual(
             Instructions.for(
                 permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_2_1, openPanelVisible: true,
-                droppedIntoOpenPanel: true),
-            .text(Instructions.dragIntoList))
+                droppedIntoOpenPanel: true, appName: relayName),
+            .text(Instructions.dragOrPlus(appName: relayName)))
     }
 
     func testADropIsTakenWhenTheDestinationDidAnything() {
@@ -234,49 +248,64 @@ final class DragSectionTests: XCTestCase {
 
     // MARK: The row's own hint
 
-    /// The hint under a row's icon says what this macOS does: the list before
-    /// 27.3, "+" and the window it opens from 27.3.
+    /// The hint under a row's icon says what this macOS does: the list or "+"
+    /// before 27.3, "+" and the window it opens from 27.3. Both say to switch
+    /// the app on if it is there already, naming the app the icon is.
     func testRowHintFollowsTheMacOSVersion() {
         for version in [
             macOS27_2_1, OperatingSystemVersion(majorVersion: 26, minorVersion: 4, patchVersion: 0),
         ] {
             XCTAssertEqual(
-                PermissionRow.dragHint(for: version), "Drag the icon into the list in System Settings.", "\(version)")
+                PermissionRow.dragHint(for: version, appURL: relay),
+                "Drag the icon into the list in System Settings, or click + below the list and choose "
+                    + "Vitruvian Desktop Relay. If it's already there, switch it on.", "\(version)")
         }
         for version in [macOS27_3, macOS28] {
             XCTAssertEqual(
-                PermissionRow.dragHint(for: version),
-                "Click + below the list in System Settings, then drag the icon above into the window that opens.",
+                PermissionRow.dragHint(for: version, appURL: relay),
+                "Click + below the list in System Settings, then drag the icon above into the window that opens. "
+                    + "If Vitruvian Desktop Relay is already there, switch it on.",
                 "\(version)")
-            XCTAssertEqual(PermissionRow.dragHint(for: version), PermissionRow.dragHint)
         }
+        // The name comes from the app the icon is, not a fixed one.
+        let agent = URL(fileURLWithPath: "/Applications/Example Agent.app")
+        XCTAssertEqual(
+            PermissionRow.dragHint(for: macOS27_2_1, appURL: agent),
+            "Drag the icon into the list in System Settings, or click + below the list and choose Example Agent. "
+                + "If it's already there, switch it on.")
+        let stepsHint = PermissionRow.dragHint(for: macOS27_3, appURL: agent)
+        XCTAssertTrue(stepsHint.hasSuffix("If Example Agent is already there, switch it on."), stepsHint)
     }
 
-    func testDeniedMeansSwitchItOnInTheList() {
-        for version in [macOS27_2_1, macOS27_3] {
+    /// `denied` is no proof the app is in the list: macOS says "not allowed"
+    /// for Full Disk Access whether or not it is listed, and keeps a denied
+    /// Accessibility record for an app the list doesn't show. So a denied row
+    /// reads exactly like one never asked: the icon to drag, and the "if it's
+    /// already there" line. Seen live on macOS 27.2.1.
+    func testDeniedStillOffersTheIconAndSaysToSwitchItOnIfListed() {
+        for version in [macOS27_2_1, macOS27_3, macOS28] {
             for permission in GuideConstants.dragPermissions {
                 for panel in [false, true] {
-                    let instructions = Instructions.for(
-                        permission: permission, status: .denied, osVersion: version, openPanelVisible: panel)
+                    let denied = Instructions.for(
+                        permission: permission, status: .denied, osVersion: version, openPanelVisible: panel,
+                        appName: relayName)
                     XCTAssertEqual(
-                        instructions,
-                        .text(
-                            "The app is in the list already, switched off. Switch it on in the list in System Settings."
-                        ), "\(version) \(permission)")
-                    XCTAssertFalse(instructions.wantsDrag, "nothing to drag in")
+                        denied,
+                        .for(
+                            permission: permission, status: .notDetermined, osVersion: version,
+                            openPanelVisible: panel, appName: relayName), "\(version) \(permission)")
+                    switch denied {
+                    case .text(let text): XCTAssertTrue(text.hasSuffix("If it's already there, switch it on."))
+                    case .steps(_, let alreadyListed): XCTAssertEqual(alreadyListed, relayAlreadyListed)
+                    }
                 }
             }
         }
-        let denied = Instructions.for(
-            permission: .fullDiskAccess, status: .denied, osVersion: macOS27_2_1, openPanelVisible: false)
         XCTAssertEqual(
-            DragSection.title(app: relay, permission: .fullDiskAccess, instructions: denied),
-            "Switch on Vitruvian Desktop Relay in Full Disk Access")
-        let add = Instructions.for(
-            permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_2_1, openPanelVisible: false)
-        XCTAssertEqual(
-            DragSection.title(app: relay, permission: .fullDiskAccess, instructions: add),
+            DragSection.title(app: relay, permission: .fullDiskAccess),
             "Add Vitruvian Desktop Relay to Full Disk Access")
+        XCTAssertEqual(Instructions.appName(relay), relayName)
+        XCTAssertEqual(Instructions.alreadyListed(appName: "Example"), "If Example is already there, switch it on.")
     }
 
     func testDragSectionReadsItsOwnInstructions() {
@@ -285,7 +314,15 @@ final class DragSectionTests: XCTestCase {
             osVersion: macOS27_3)
         XCTAssertEqual(
             section.instructions,
-            .for(permission: .accessibility, status: .unknown, osVersion: macOS27_3, openPanelVisible: true))
+            .for(
+                permission: .accessibility, status: .unknown, osVersion: macOS27_3, openPanelVisible: true,
+                appName: relayName))
+        // The name in the words is the app being dragged.
+        let other = DragSection(
+            permission: .accessibility, status: .denied,
+            appURL: URL(fileURLWithPath: "/Applications/Example Agent.app"), openPanelVisible: false,
+            osVersion: macOS27_2_1)
+        XCTAssertEqual(other.instructions, .text(Instructions.dragOrPlus(appName: "Example Agent")))
     }
 
     func testStepsReadAsOneLineEach() {
@@ -456,8 +493,10 @@ final class DragSectionTests: XCTestCase {
         ).instructions
         XCTAssertEqual(
             steps,
-            .for(permission: .screenRecording, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: true))
-        guard case .steps(let list) = steps else { return XCTFail("steps from 27.3") }
+            .for(
+                permission: .screenRecording, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: true,
+                appName: relayName))
+        guard case .steps(let list, _) = steps else { return XCTFail("steps from 27.3") }
         XCTAssertEqual(list.map(\.state), [.done, .current, .upcoming], "the steps advanced")
 
         guide.dropGuide.apply(snapshot: [settingsWindow])
@@ -500,7 +539,7 @@ final class DragSectionTests: XCTestCase {
             openPanelVisible: guide.openPanelVisible, droppedIntoOpenPanel: guide.droppedIntoOpenPanel,
             osVersion: guide.osVersion
         ).instructions
-        guard case .steps(let steps) = instructions else { return XCTFail("steps from 27.3") }
+        guard case .steps(let steps, _) = instructions else { return XCTFail("steps from 27.3") }
         XCTAssertEqual(steps.map(\.state), [.done, .done, .current], "Add is next")
         XCTAssertEqual(instructions.caption, "Click Add in the window that's open.")
 
@@ -524,9 +563,9 @@ final class DragSectionTests: XCTestCase {
         controller.window?.close()
     }
 
-    /// The row turns out to be listed but off (denied) mid-drag: there is
-    /// nothing to drag in any more, so the drag guidance ends.
-    func testADragEndsWhenTheRowTurnsOutToBeListedAlready() async throws {
+    /// The row reads `denied` mid-drag: that doesn't mean the app is in the
+    /// list, so the drag and its spotlight carry on.
+    func testADragCarriesOnWhenTheRowReadsDenied() async throws {
         let spotlight = FakeSpotlight()
         let (controller, center, helper) = await openedPanel(macOS27_2_1, spotlight: spotlight)
         let row = center.requirements[0]
@@ -540,10 +579,40 @@ final class DragSectionTests: XCTestCase {
         helper.set(row.id, RequirementStatus(overall: .denied))
         await center.refresh()
         XCTAssertEqual(guide.section?.rowID, row.id, "the same row")
-        XCTAssertFalse(guide.dropGuide.isDragging, "nothing to drag in")
-        XCTAssertEqual(spotlight.log.last, .hide)
-        XCTAssertEqual(panel.level, .floating)
+        XCTAssertEqual(guide.section?.status, .denied)
+        XCTAssertTrue(guide.dropGuide.isDragging, "still something to drag in")
+        XCTAssertNotEqual(spotlight.log.last, .hide)
+        XCTAssertEqual(panel.level.rawValue, NSWindow.Level.floating.rawValue + 2)
+        guide.dragEnded()
         controller.window?.close()
+    }
+
+    /// A row that reads `denied` from the start gets everything a row never
+    /// asked gets: the section with the icon, the ghost, and (from 27.3) the
+    /// lookup for the Open panel. This is the live check's Full Disk Access row.
+    func testADeniedRowGetsTheIconTheGhostAndTheDropGuide() async throws {
+        for version in [macOS27_2_1, macOS27_3] {
+            let row = PermissionRequirement(.fullDiskAccess, reason: "r", origin: .helper(appURL: relay))
+            let helper = ChangingSource([row.id: RequirementStatus(overall: .denied)])
+            let center = PermissionCenter(
+                requirements: [row], local: FakeSource(), helper: helper, asker: FakeAsker(), pollInterval: 60)
+            await center.refresh()
+            let controller = PermissionsWindowController(
+                appName: "Example", center: center, sidecar: sidecarEnvironment(openPanel: true),
+                dropGuide: dropEnvironment(version), spotlight: FakeSpotlight(), onClose: nil)
+            center.openSettings(row.id)
+            let guide = controller.guide
+            XCTAssertEqual(
+                guide.section,
+                DragSectionState(rowID: row.id, permission: .fullDiskAccess, status: .denied, appURL: relay))
+            XCTAssertEqual(guide.ghost.section?.rowID, row.id, "the ghost runs for it")
+            XCTAssertEqual(guide.dropGuide.isWatching, GuideConstants.usesOpenPanel(version), "\(version)")
+            guide.dragBegan()
+            guide.dropGuide.apply(snapshot: [settingsWindow])
+            XCTAssertTrue(guide.dropGuide.isDragging, "the icon drags")
+            guide.dragEnded()
+            controller.window?.close()
+        }
     }
 
     /// The real panel goes two levels up while the icon is dragged, and back after.
