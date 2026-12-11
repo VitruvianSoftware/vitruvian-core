@@ -119,8 +119,20 @@ pub fn assemble_app(dir: &Path, vrelay: &Path, version: &str) -> Result<PathBuf,
     if std::fs::symlink_metadata(&app).is_ok() {
         return Err(format!("{} already exists", app.display()));
     }
+    // Anything that fails from here leaves nothing behind, so a retry is not
+    // refused with "already exists". The app did not exist a moment ago, so
+    // removing it removes only what this call made.
+    if let Err(e) = lay_out(&app, vrelay, version) {
+        let _ = std::fs::remove_dir_all(&app);
+        return Err(e);
+    }
+    Ok(app)
+}
+
+/// The files of the bundle at `app`, which must not exist yet.
+fn lay_out(app: &Path, vrelay: &Path, version: &str) -> Result<(), String> {
     let io = |what: &str, p: &Path, e: std::io::Error| format!("{what} {}: {e}", p.display());
-    let exe = app_executable(&app);
+    let exe = app_executable(app);
     let contents = app.join("Contents");
     let resources = contents.join("Resources");
     for d in [exe.parent().expect("has a parent"), &resources] {
@@ -130,15 +142,14 @@ pub fn assemble_app(dir: &Path, vrelay: &Path, version: &str) -> Result<PathBuf,
         .map_err(|e| format!("copy {} to {}: {e}", vrelay.display(), exe.display()))?;
     std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755))
         .map_err(|e| io("chmod", &exe, e))?;
-    for (path, bytes) in [
-        (
-            contents.join("Info.plist"),
-            render_info_plist(version).into_bytes(),
-        ),
-        (contents.join("PkgInfo"), b"APPL????".to_vec()),
-        (resources.join("AppIcon.icns"), ICON.to_vec()),
-    ] {
+    let plist = render_info_plist(version);
+    let files: [(PathBuf, &[u8]); 3] = [
+        (contents.join("Info.plist"), plist.as_bytes()),
+        (contents.join("PkgInfo"), b"APPL????"),
+        (resources.join("AppIcon.icns"), ICON),
+    ];
+    for (path, bytes) in files {
         std::fs::write(&path, bytes).map_err(|e| io("write", &path, e))?;
     }
-    Ok(app)
+    Ok(())
 }

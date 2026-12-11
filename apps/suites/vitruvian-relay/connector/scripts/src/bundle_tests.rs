@@ -90,8 +90,51 @@ fn sentence(x: &str) -> String {
     )
 }
 
-fn entry(key: &str, value: &str) -> String {
-    format!("<key>{key}</key>\n\t<string>{value}</string>")
+/// The (key, value) pairs of a plist's top-level dictionary, in order, however
+/// the whitespace between the tags falls. A `<string>` value is its text;
+/// `<true/>` and `<false/>` are `true` and `false`.
+fn pairs(xml: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("<key>") {
+        rest = &rest[i + "<key>".len()..];
+        let end = rest.find("</key>").expect("a key is closed");
+        let key = rest[..end].to_string();
+        rest = rest[end + "</key>".len()..].trim_start();
+        let value = if let Some(r) = rest.strip_prefix("<string>") {
+            let end = r.find("</string>").expect("a string is closed");
+            rest = &r[end..];
+            r[..end].to_string()
+        } else if let Some(r) = rest.strip_prefix("<true/>") {
+            rest = r;
+            "true".to_string()
+        } else if let Some(r) = rest.strip_prefix("<false/>") {
+            rest = r;
+            "false".to_string()
+        } else {
+            panic!("no value after {key}: {}", &rest[..rest.len().min(40)]);
+        };
+        out.push((key, value));
+    }
+    out
+}
+
+fn value(xml: &str, key: &str) -> Option<String> {
+    pairs(xml)
+        .into_iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v)
+}
+
+#[test]
+fn the_pair_reader_ignores_whitespace() {
+    let xml = "<dict><key>A</key><string>a b</string>\n\n  <key>B</key>\r\n\t\t<true/><key>C</key> <string>c</string></dict>";
+    let got = pairs(xml);
+    let want = [("A", "a b"), ("B", "true"), ("C", "c")];
+    assert_eq!(got.len(), want.len());
+    for ((k, v), (wk, wv)) in got.iter().zip(want) {
+        assert_eq!((k.as_str(), v.as_str()), (wk, wv));
+    }
 }
 
 #[test]
@@ -104,7 +147,7 @@ fn the_constants_are_the_planned_ones() {
 #[test]
 fn info_plist_has_identity() {
     let p = render_info_plist("0.2.0");
-    for (key, value) in [
+    for (key, want) in [
         ("CFBundleIdentifier", BUNDLE_ID),
         ("CFBundleExecutable", "vrelay"),
         ("CFBundleName", "Vitruvian Relay"),
@@ -113,14 +156,12 @@ fn info_plist_has_identity() {
         ("LSMinimumSystemVersion", "14.0"),
         ("CFBundleIconFile", "AppIcon"),
     ] {
-        assert!(
-            p.contains(&entry(key, value)),
-            "{key} should be {value}:\n{p}"
-        );
+        assert_eq!(value(&p, key).as_deref(), Some(want), "{key}:\n{p}");
     }
-    assert!(
-        p.contains("<key>LSUIElement</key>\n\t<true/>"),
-        "LSUIElement should be true:\n{p}"
+    assert_eq!(
+        value(&p, "LSUIElement").as_deref(),
+        Some("true"),
+        "LSUIElement:\n{p}"
     );
 }
 
@@ -128,15 +169,19 @@ fn info_plist_has_identity() {
 fn info_plist_has_every_usage_string() {
     let p = render_info_plist("0.2.0");
     for (key, x) in EXPECTED {
-        let want = entry(key, &sentence(x).replace('\'', "&apos;"));
-        let plain = entry(key, &sentence(x));
-        assert!(
-            p.contains(&want) || p.contains(&plain),
+        // The plain apostrophe only: no `&apos;` or `&#39;`.
+        assert_eq!(
+            value(&p, key),
+            Some(sentence(x)),
             "{key} is missing or wrong:\n{p}"
         );
     }
     // No usage key beyond the 20.
-    assert_eq!(p.matches("UsageDescription</key>").count(), EXPECTED.len());
+    let usage_keys = pairs(&p)
+        .iter()
+        .filter(|(k, _)| k.ends_with("UsageDescription"))
+        .count();
+    assert_eq!(usage_keys, EXPECTED.len());
 }
 
 #[test]
@@ -144,8 +189,11 @@ fn version_is_substituted() {
     let p = render_info_plist("0.2.0");
     assert_eq!(p.matches("<string>0.2.0</string>").count(), 2);
     assert!(!p.contains("@VERSION@"));
-    assert!(p.contains(&entry("CFBundleShortVersionString", "0.2.0")));
-    assert!(p.contains(&entry("CFBundleVersion", "0.2.0")));
+    assert_eq!(
+        value(&p, "CFBundleShortVersionString").as_deref(),
+        Some("0.2.0")
+    );
+    assert_eq!(value(&p, "CFBundleVersion").as_deref(), Some("0.2.0"));
 }
 
 #[test]
@@ -192,4 +240,20 @@ fn assemble_app_refuses_existing() {
     assemble_app(&dir, &vrelay, "0.2.0").unwrap();
     let again = assemble_app(&dir, &vrelay, "0.2.0").unwrap_err();
     assert!(again.contains("already exists"), "{again}");
+}
+
+#[test]
+fn a_failed_assemble_leaves_no_app_and_a_retry_works() {
+    let dir = test_dir("bundle-failed");
+    let missing = dir.join("no-such-vrelay");
+    let err = assemble_app(&dir, &missing, "0.2.0").unwrap_err();
+    assert!(err.contains("copy"), "{err}");
+    assert!(
+        std::fs::symlink_metadata(dir.join(APP_NAME)).is_err(),
+        "a partial app was left behind"
+    );
+    // The retry is not refused with "already exists".
+    let vrelay = dir.join("vrelay-in");
+    std::fs::write(&vrelay, b"x").unwrap();
+    assert!(assemble_app(&dir, &vrelay, "0.2.0").is_ok());
 }
