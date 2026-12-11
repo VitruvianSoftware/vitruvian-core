@@ -1188,8 +1188,8 @@ fn feature_11_gha_workflow(ctx: &mut TestContext) {
     }
 
     // F052
-    if ctx.file_exists(wf) {
-        if ctx.file_contains(wf, "linux/amd64,linux/arm64") {
+    if let Some(content) = ctx.read_workflow_with_reusable(wf) {
+        if content.contains("linux/amd64,linux/arm64") {
             ctx.pass(
                 "F052",
                 "Workflow specifies multi-arch platforms linux/amd64,linux/arm64",
@@ -1205,8 +1205,11 @@ fn feature_11_gha_workflow(ctx: &mut TestContext) {
     }
 
     // F053
-    if ctx.file_exists(wf) {
-        if ctx.file_contains(wf, "ghcr.io/vitruviansoftware/gods-eye-view") {
+    if let Some(content) = ctx.read_workflow_with_reusable(wf) {
+        let targets_gev = content.contains("ghcr.io/vitruviansoftware/gods-eye-view")
+            || (content.contains("ghcr.io/vitruviansoftware/${{ inputs.image-name }}")
+                && content.contains("image-name: gods-eye-view"));
+        if targets_gev {
             ctx.pass(
                 "F053",
                 "Workflow targets ghcr.io/vitruviansoftware/gods-eye-view image registry",
@@ -1295,8 +1298,7 @@ fn feature_12_actionlint(ctx: &mut TestContext) {
     }
 
     // F059
-    if ctx.file_exists(wf) {
-        let content = ctx.read_file(wf).unwrap_or_default();
+    if let Some(content) = ctx.read_workflow_with_reusable(wf) {
         let df = ctx
             .read_file(&format!("{}/Dockerfile", APP))
             .unwrap_or_default();
@@ -1319,8 +1321,8 @@ fn feature_12_actionlint(ctx: &mut TestContext) {
     }
 
     // F060
-    if ctx.file_exists(wf) {
-        if ctx.file_contains(wf, "type=gha") {
+    if let Some(content) = ctx.read_workflow_with_reusable(wf) {
+        if content.contains("type=gha") {
             ctx.pass(
                 "F060",
                 "Workflow configures GitHub Actions layer caching (type=gha)",

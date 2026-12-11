@@ -987,7 +987,7 @@ pub fn run(ctx: &mut TestContext) {
 
     // ADV-34 (CI-14): Workflow Security Least Privilege
     {
-        if let Some(content) = ctx.read_file(workflow_path) {
+        if let Some(content) = ctx.read_workflow_with_reusable(workflow_path) {
             let has_contents_read = content.contains("contents: read");
             let has_packages_write = content.contains("packages: write");
             let has_cancel_in_progress = content.contains("cancel-in-progress");

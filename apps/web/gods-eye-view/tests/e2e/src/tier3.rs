@@ -367,8 +367,7 @@ pub fn run(ctx: &mut TestContext) {
     // C11 (F10xF11): Dockerfile x Multi-Arch CI Workflow
     {
         let wf_path = ".github/workflows/gods-eye-view-image.yaml";
-        if ctx.file_exists(wf_path) {
-            let content = ctx.read_file(wf_path).unwrap_or_default();
+        if let Some(content) = ctx.read_workflow_with_reusable(wf_path) {
             if content.contains("linux/amd64,linux/arm64")
                 && content.contains("apps/web/gods-eye-view")
             {

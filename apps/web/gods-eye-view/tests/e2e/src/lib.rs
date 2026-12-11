@@ -190,6 +190,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn read_workflow_with_reusable_resolves_called_workflow() {
+        let ctx = make_ctx();
+        let combined = ctx
+            .read_workflow_with_reusable(".github/workflows/gods-eye-view-image.yaml")
+            .expect("gods-eye-view-image.yaml should exist");
+        assert!(combined.contains("image-name: gods-eye-view"));
+        assert!(combined.contains("linux/amd64,linux/arm64"));
+    }
+
     // --- Per-tier smoke tests ---
 
     #[test]
