@@ -450,6 +450,26 @@ fn permission_check(
     }
 }
 
+/// The hidden modes of `vrelay permissions`, for the setup window (not in
+/// the usage text):
+///
+/// - `--probe`: reads macOS once and prints a line of JSON, for the agent.
+/// - `--report`: nudges the agent and prints its latest report as one line
+///   of JSON at once.
+/// - `--ask <key>`: has the agent make macOS ask for one permission, and
+///   waits until it has.
+///
+/// Exit codes of `--report` and `--ask` (one short line on stderr for each
+/// failure):
+///
+/// | code | meaning |
+/// |---|---|
+/// | 0 | done: the report was printed, or the request was handled |
+/// | 1 | vrelay is not running (or stopped while waiting) |
+/// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
+/// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument |
+/// | 74 | the request could not be written |
+/// | 75 | another permission request is already waiting |
 fn main() {
     let cfg = Config::from_env();
     let result = match std::env::args().nth(1).as_deref() {

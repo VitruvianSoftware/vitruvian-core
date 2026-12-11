@@ -167,7 +167,8 @@ pub struct Asking {
 #[derive(Default)]
 struct AskState {
     now: Option<AskingNow>,
-    handled: Option<String>,
+    /// The last [`privacy::HANDLED_KEPT`] finished request ids, oldest first.
+    handled: std::collections::VecDeque<String>,
 }
 
 impl Asking {
@@ -229,13 +230,17 @@ impl Asking {
     fn finish(&self, id: String) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.now = None;
-        st.handled = Some(id);
+        st.handled.push_back(id);
+        while st.handled.len() > privacy::HANDLED_KEPT {
+            st.handled.pop_front();
+        }
     }
 
-    /// What is being asked about, and the last request finished.
-    pub fn snapshot(&self) -> (Option<AskingNow>, Option<String>) {
+    /// What is being asked about, and the requests finished lately (oldest
+    /// first).
+    pub fn snapshot(&self) -> (Option<AskingNow>, Vec<String>) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        (st.now.clone(), st.handled.clone())
+        (st.now.clone(), st.handled.iter().cloned().collect())
     }
 }
 
@@ -260,7 +265,8 @@ pub fn ask_and_read(
     let (now_asking, handled) = asking.snapshot();
     let mut r = privacy::report(probe, now());
     r.asking = now_asking;
-    r.handled = handled;
+    r.handled = handled.last().cloned();
+    r.handled_recent = handled;
     r
 }
 
@@ -552,6 +558,28 @@ fn walk(
 
 /// A report older than this is not taken for how things are now.
 pub const REPORT_FRESH_SECS: u64 = 10;
+/// How long `--ask` waits for the agent to take its request, and so how long
+/// the setup window's wait is: a dialog never outlives it unless the agent
+/// has already started asking.
+pub const TAKE_SECS: u64 = WAIT_SECS;
+/// The longest `--ask` waits once the agent is asking (the person may be
+/// reading the dialog).
+pub const ASKING_CAP_SECS: u64 = 600;
+
+/// Exit code of `--report` and `--ask`: not running (or it stopped).
+pub const EXIT_NOT_RUNNING: i32 = 1;
+/// Exit code: not taken in time, or not answered in time.
+pub const EXIT_TIMED_OUT: i32 = 2;
+/// Exit code: not a key `--ask` takes (or a missing or extra argument).
+pub const EXIT_BAD_KEY: i32 = 64;
+/// Exit code: the request could not be written.
+pub const EXIT_WRITE_FAILED: i32 = 74;
+/// Exit code: another request is already waiting for the agent.
+pub const EXIT_BUSY: i32 = 75;
+
+const NOT_TAKEN: &str = "vrelay didn't take the request in time";
+const NOT_ANSWERED: &str = "the macOS question wasn't answered";
+const BUSY: &str = "another permission request is waiting";
 
 /// Why `--report` or `--ask` failed: what to print on stderr and the exit
 /// code.
@@ -570,13 +598,6 @@ impl Failure {
     }
 }
 
-/// Exit code: not running.
-pub const EXIT_NOT_RUNNING: i32 = 1;
-/// Exit code: the request was not handled in time.
-pub const EXIT_TIMED_OUT: i32 = 2;
-/// Exit code: not a key `--ask` takes.
-pub const EXIT_BAD_KEY: i32 = 64;
-
 /// `vrelay permissions --report` (for the setup window): asks the agent to
 /// read the permissions again (so the next report is newer), then returns
 /// the latest one at once as one line of JSON, without waiting for the new
@@ -586,7 +607,8 @@ pub const EXIT_BAD_KEY: i32 = 64;
 /// "responsible_path":"…"}`, all seven services, in the window's names
 /// ([`Service::mac_permission_key`]) and words ([`StateWire`]). A report
 /// older than [`REPORT_FRESH_SECS`], or none, says every service is
-/// `unknown` (and names no path). Fails when the agent is not running.
+/// `unknown`; the path stays whenever there is a report. Fails when the
+/// agent is not running.
 pub fn report_json(
     agent: &dyn AgentStatus,
     now: &dyn Fn() -> u64,
@@ -599,29 +621,79 @@ pub fn report_json(
         return Err(not_running());
     }
     let at = now();
-    let fresh = agent
-        .permissions(at)
+    let latest = agent.permissions(at);
+    let fresh = latest
+        .as_ref()
         .filter(|r| at.saturating_sub(r.checked_at) <= REPORT_FRESH_SECS);
     let services: Vec<Value> = privacy::ALL
         .into_iter()
         .map(|s| {
-            let state = fresh.as_ref().map_or(State::Unknown, |r| state_of(r, s));
+            let state = fresh.map_or(State::Unknown, |r| state_of(r, s));
             json!({"service": s.mac_permission_key(), "status": state.wire()})
         })
         .collect();
     let mut body = json!({ "services": services });
-    if let Some(path) = fresh.as_ref().and_then(|r| r.responsible.as_deref()) {
+    if let Some(path) = latest.as_ref().and_then(|r| r.responsible.as_deref()) {
         body["responsible_path"] = json!(path);
     }
     Ok(body.to_string())
 }
 
+/// The id in the request file, if it is a plain file that holds one.
+fn request_id_on_disk(dir: &Path) -> Option<String> {
+    let path = dir.join(REQUEST_FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    let bytes = meta
+        .file_type()
+        .is_file()
+        .then(|| std::fs::read(&path).ok())
+        .flatten()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    v.get("id")?.as_str().map(str::to_string)
+}
+
+/// Whether a request still young enough for the agent to take waits in the
+/// file (one the agent would drop unread, or a damaged file, does not count).
+fn request_pending(dir: &Path, now: u64) -> bool {
+    let path = dir.join(REQUEST_FILE);
+    let Some(bytes) = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| std::fs::read(&path).ok())
+    else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let created = v.get("created_at").and_then(Value::as_u64);
+    v.get("id").and_then(Value::as_str).is_some()
+        && created.is_some_and(|c| now.saturating_sub(c) <= REQUEST_MAX_AGE_SECS)
+}
+
+/// Removes the request file if it still holds `id`. True if this call
+/// removed it (so the agent has not taken it, and now never will).
+pub(crate) fn withdraw_request(dir: &Path, id: &str) -> bool {
+    request_id_on_disk(dir).as_deref() == Some(id)
+        && std::fs::remove_file(dir.join(REQUEST_FILE)).is_ok()
+}
+
 /// `vrelay permissions --ask <key>` (for the setup window): has the agent
 /// make macOS ask for one permission. Writes a one-item request, nudges, and
-/// waits (at most [`WAIT_SECS`], on `mono`) until a report names the request
-/// as handled. `key` is a `MacPermission` name; Full Disk Access and Screen
-/// Recording are not askable (no dialog exists for them) and are refused
-/// with the unknown ones. Nothing is written for a refused key.
+/// waits until a report names the request as handled. `key` is a
+/// `MacPermission` name; Full Disk Access and Screen Recording are not
+/// askable (no dialog exists for them) and are refused with the unknown ones.
+/// Nothing is written for a refused key, or while another fresh request
+/// waits ([`EXIT_BUSY`]).
+///
+/// The waits, on `mono`: while the request is still in the file the agent
+/// may be busy with another dialog, and the window's own wait is
+/// [`TAKE_SECS`], so at that mark the request is withdrawn (removed, but only
+/// if the file still holds this id) and the command fails, so no dialog
+/// appears after the window has given up. Once the agent has taken it and is
+/// asking, the person may be reading the dialog, so it waits on, up to
+/// [`ASKING_CAP_SECS`]. It also fails with [`EXIT_NOT_RUNNING`] as soon as
+/// the agent is gone.
 pub fn ask_one(
     dir: &Path,
     agent: &dyn AgentStatus,
@@ -645,29 +717,51 @@ pub fn ask_one(
     if !agent.running(now()) {
         return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
     }
+    if request_pending(dir, now()) {
+        return Err(Failure::new(EXIT_BUSY, BUSY));
+    }
     let id = write_request(dir, &[service], now()).map_err(|e| {
         Failure::new(
-            EXIT_NOT_RUNNING,
-            &format!("could not write the request: {e}"),
+            EXIT_WRITE_FAILED,
+            &format!(
+                "couldn't write the request: {}",
+                e.lines().next().unwrap_or("")
+            ),
         )
     })?;
     if !agent.nudge(now()) {
+        withdraw_request(dir, &id);
         return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
     }
-    let waiting_since = mono();
-    while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
+    let started = mono();
+    // Whether the agent was seen asking after taking the request.
+    let mut asked = false;
+    loop {
         sleep(Duration::from_secs(1));
-        if agent
-            .permissions(now())
-            .is_some_and(|r| r.handled.as_deref() == Some(id.as_str()))
-        {
+        if !agent.running(now()) {
+            withdraw_request(dir, &id);
+            return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+        }
+        let report = agent.permissions(now());
+        if report.as_ref().is_some_and(|r| r.was_handled(&id)) {
             return Ok(());
         }
+        let waited = mono().saturating_sub(started);
+        let on_disk = request_id_on_disk(dir).as_deref() == Some(id.as_str());
+        if !on_disk && report.as_ref().is_some_and(|r| r.asking.is_some()) {
+            asked = true;
+        }
+        if asked {
+            if waited >= Duration::from_secs(ASKING_CAP_SECS) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_ANSWERED));
+            }
+        } else if waited >= Duration::from_secs(TAKE_SECS) {
+            // Not taken: take it back. (If the file is already gone and no
+            // report shows the agent asking, it was dropped, not asked.)
+            withdraw_request(dir, &id);
+            return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+        }
     }
-    Err(Failure::new(
-        EXIT_TIMED_OUT,
-        "macOS wasn't answered in time.",
-    ))
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
@@ -815,7 +909,7 @@ pub fn run_with(
         let Some(r) = agent.permissions(now()) else {
             continue;
         };
-        answered = r.handled.as_deref() == Some(id.as_str());
+        answered = r.was_handled(&id);
         last = Some(r);
         if answered {
             break;

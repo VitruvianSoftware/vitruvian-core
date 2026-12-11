@@ -69,6 +69,7 @@ fn fixed() -> Report {
         ],
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
     }
 }
 
@@ -311,11 +312,32 @@ fn json_carries_what_is_being_asked_and_the_last_request_handled() {
         json!({"items": ["desktop", "applescript"], "since": 1_765_399_990u64})
     );
     assert_eq!(v["handled"], "0a1b2c3d4e5f6071");
-    assert_eq!(Report::from_json(&v), Some(r));
+    assert_eq!(Report::from_json(&v), Some(r.clone()));
+    // The recent list (oldest first) rides along, and an older agent's file
+    // (no list) still reads.
+    r.handled_recent = vec!["aa".into(), "0a1b2c3d4e5f6071".into()];
+    let v = r.to_json();
+    assert_eq!(v["handled_recent"], json!(["aa", "0a1b2c3d4e5f6071"]));
+    assert_eq!(Report::from_json(&v), Some(r.clone()));
+    let mut old = v.clone();
+    old.as_object_mut().unwrap().remove("handled_recent");
+    assert_eq!(
+        Report::from_json(&old).unwrap().handled_recent,
+        Vec::<String>::new()
+    );
+    // Never more than eight, the newest ones.
+    r.handled_recent = (0..12).map(|i| format!("{i:02}")).collect();
+    let back = Report::from_json(&r.to_json()).unwrap();
+    assert_eq!(
+        back.handled_recent,
+        (4..12).map(|i| format!("{i:02}")).collect::<Vec<_>>()
+    );
     // Neither key when there is nothing to say.
     let v = fixed().to_json();
     assert!(
-        v.get("asking").is_none() && v.get("handled").is_none(),
+        v.get("asking").is_none()
+            && v.get("handled").is_none()
+            && v.get("handled_recent").is_none(),
         "{v}"
     );
 }

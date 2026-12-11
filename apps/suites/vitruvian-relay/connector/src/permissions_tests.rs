@@ -84,6 +84,7 @@ fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
         items: ALL.into_iter().map(|s| (s, f(s))).collect(),
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
     }
 }
 
@@ -99,6 +100,9 @@ struct FakeAgent {
     dir: Option<PathBuf>,
     answer_after: Option<u64>,
     pending: RefCell<Option<(String, u64)>>,
+    /// Names the request only in `handled_recent`, with another id in
+    /// `handled` (a later request finished first).
+    recent_only: bool,
 }
 
 impl FakeAgent {
@@ -111,6 +115,7 @@ impl FakeAgent {
             dir: None,
             answer_after: None,
             pending: RefCell::new(None),
+            recent_only: false,
         }
     }
 
@@ -142,7 +147,12 @@ impl AgentStatus for FakeAgent {
         let mut r = (self.report)(now)?;
         if let (Some((id, at)), Some(after)) = (&*self.pending.borrow(), self.answer_after) {
             if now >= at + after {
-                r.handled = Some(id.clone());
+                if self.recent_only {
+                    r.handled = Some("ffffffffffffffff".into());
+                    r.handled_recent = vec![id.clone(), "ffffffffffffffff".into()];
+                } else {
+                    r.handled = Some(id.clone());
+                }
             }
         }
         Some(r)
@@ -1688,7 +1698,8 @@ fn report_is_all_unknown_when_stale_or_missing() {
         let got = lines(&v);
         assert_eq!(got.len(), 7, "{age}");
         assert!(got.iter().all(|(_, st)| st == want), "{age}: {got:?}");
-        assert_eq!(v.get("responsible_path").is_some(), fresh, "{age}");
+        // The path stays: only the statuses are in doubt.
+        assert!(v.get("responsible_path").is_some(), "{age}");
     }
     // None at all: every key is still there.
     let agent = FakeAgent::new(|_| None);
@@ -1699,6 +1710,7 @@ fn report_is_all_unknown_when_stale_or_missing() {
         WINDOW_KEYS
     );
     assert!(got.iter().all(|(_, st)| st == "unknown"));
+    assert!(v.get("responsible_path").is_none());
     // A report from the future is not stale.
     let agent = FakeAgent::new(|now| Some(report_with(now + 2, |_| State::NotAsked)));
     let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
@@ -1784,8 +1796,10 @@ fn ask_times_out_after_120_seconds_with_exit_2() {
     )
     .unwrap_err();
     assert_eq!(f.code, 2);
-    assert!(!f.message.is_empty() && !f.message.contains('\n'));
+    assert_eq!(f.message, "vrelay didn't take the request in time");
     assert_eq!(clock.mono(), Duration::from_secs(5000 + WAIT_SECS));
+    // The request was withdrawn: nothing is left for the agent to ask later.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
     // A report that names some other request is not the answer.
     let (_root, cfg) = setup("ask-other-id", &["~"]);
     let agent = FakeAgent::new(|now| {
@@ -1889,4 +1903,243 @@ fn report_sends_sigusr1_not_sighup() {
     let _ = child.kill();
     let _ = child.wait();
     assert_eq!(seen.trim(), "usr1");
+}
+
+/// An agent that takes the request (removes the file) at `take_at`, is asking
+/// from then until `handled_at` (never, if `None`), and then names the request
+/// in `handled_recent` (and not in `handled`, which says another one). It
+/// stops running at `die_at`.
+struct ScriptedAgent {
+    dir: PathBuf,
+    take_at: u64,
+    handled_at: Option<u64>,
+    die_at: Option<u64>,
+    taken: RefCell<Option<String>>,
+    nudges: Cell<u32>,
+}
+
+impl ScriptedAgent {
+    fn new(dir: &Path, take_at: u64, handled_at: Option<u64>) -> ScriptedAgent {
+        ScriptedAgent {
+            dir: dir.to_path_buf(),
+            take_at,
+            handled_at,
+            die_at: None,
+            taken: RefCell::new(None),
+            nudges: Cell::new(0),
+        }
+    }
+}
+
+impl AgentStatus for ScriptedAgent {
+    fn running(&self, now: u64) -> bool {
+        self.die_at.is_none_or(|d| now < d)
+    }
+    fn nudge(&self, _now: u64) -> bool {
+        self.nudges.set(self.nudges.get() + 1);
+        true
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        let mut r = report_with(now, |_| State::NotAsked);
+        if now >= self.take_at && self.taken.borrow().is_none() {
+            if let Ok(bytes) = std::fs::read(self.dir.join(REQUEST_FILE)) {
+                let v: Value = serde_json::from_slice(&bytes).unwrap();
+                *self.taken.borrow_mut() = Some(v["id"].as_str().unwrap().to_string());
+                std::fs::remove_file(self.dir.join(REQUEST_FILE)).unwrap();
+            }
+        }
+        if let Some(id) = &*self.taken.borrow() {
+            if self.handled_at.is_some_and(|h| now >= h) {
+                r.handled = Some("ffffffffffffffff".into());
+                r.handled_recent = vec![id.clone(), "ffffffffffffffff".into()];
+            } else {
+                r.asking = Some(privacy::AskingNow {
+                    items: vec![Service::Desktop],
+                    since: self.take_at,
+                });
+            }
+        }
+        Some(r)
+    }
+}
+
+fn ask_with(
+    cfg: &Config,
+    agent: &dyn AgentStatus,
+    key: &str,
+    clock: &Clock,
+) -> Result<(), crate::permissions::Failure> {
+    ask_one(
+        &cfg.dir,
+        agent,
+        key,
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+    )
+}
+
+#[test]
+fn ask_withdraws_a_request_nobody_took_and_only_ours() {
+    let (_root, cfg) = setup("ask-withdraw", &["~"]);
+    // Another dialog keeps the agent busy for ever: nothing takes it.
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 2);
+    assert_eq!(f.message, "vrelay didn't take the request in time");
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + WAIT_SECS));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists(), "left for the agent");
+
+    // The withdrawal only removes a file that holds this id.
+    let mine = write_request(&cfg.dir, &[Service::Desktop], 6000).unwrap();
+    assert!(!withdraw_request(&cfg.dir, "0000000000000000"));
+    assert!(cfg.dir.join(REQUEST_FILE).exists());
+    assert!(withdraw_request(&cfg.dir, &mine));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert!(!withdraw_request(&cfg.dir, &mine));
+}
+
+#[test]
+fn ask_waits_on_while_the_agent_is_asking() {
+    // Taken after 100 s, answered after 300 s: past the 120 s a request that
+    // nobody took gets.
+    let (_root, cfg) = setup("ask-asking", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, 5100, Some(5300));
+    let clock = Clock::at(5000);
+    ask_with(&cfg, &agent, "automation", &clock).unwrap();
+    assert_eq!(clock.mono(), Duration::from_secs(5300));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // The id was found in the recent list although `handled` names another.
+    assert_eq!(agent.nudges.get(), 1);
+}
+
+#[test]
+fn ask_gives_up_on_an_unanswered_dialog_after_600_seconds() {
+    let (_root, cfg) = setup("ask-cap", &["~"]);
+    let agent = ScriptedAgent::new(&cfg.dir, 5010, None);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "accessibility", &clock).unwrap_err();
+    assert_eq!(f.code, 2);
+    assert_eq!(f.message, "the macOS question wasn't answered");
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + ASKING_CAP_SECS));
+}
+
+#[test]
+fn ask_exits_1_when_the_agent_stops_while_waiting() {
+    let (_root, cfg) = setup("ask-dies", &["~"]);
+    let mut agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    agent.die_at = Some(5005);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "documents_folder", &clock).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert_eq!(clock.mono(), Duration::from_secs(5005));
+    // And it took its request back.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // The same while it is asking.
+    let mut agent = ScriptedAgent::new(&cfg.dir, 5001, None);
+    agent.die_at = Some(5010);
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "documents_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 1);
+}
+
+#[test]
+fn ask_leaves_a_waiting_request_alone_with_exit_75() {
+    let (_root, cfg) = setup("ask-busy", &["~"]);
+    let other = write_request(&cfg.dir, &[Service::AppleScript], 5000).unwrap();
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(5100);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(
+        (f.code, f.message.as_str()),
+        (75, "another permission request is waiting")
+    );
+    assert_eq!(agent.nudges.get(), 0);
+    assert_eq!(clock.mono(), Duration::from_secs(5100));
+    assert_eq!(request_items(&cfg.dir), vec!["applescript".to_string()]);
+    let v: Value =
+        serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    assert_eq!(v["id"], other.as_str());
+
+    // One the agent would drop unread (older than 300 s) is replaced, as is
+    // a damaged file.
+    let clock = Clock::at(5301);
+    let agent = ScriptedAgent::new(&cfg.dir, 5302, Some(5303));
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+    std::fs::write(cfg.dir.join(REQUEST_FILE), b"{not json").unwrap();
+    let clock = Clock::at(6000);
+    let agent = ScriptedAgent::new(&cfg.dir, 6001, Some(6002));
+    ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap();
+}
+
+#[test]
+fn ask_exits_74_when_the_request_cannot_be_written() {
+    let (_root, cfg) = setup("ask-unwritable", &["~"]);
+    // A folder where the file goes: the rename cannot replace it.
+    std::fs::create_dir(cfg.dir.join(REQUEST_FILE)).unwrap();
+    let agent = ScriptedAgent::new(&cfg.dir, 0, Some(0));
+    let clock = Clock::at(5000);
+    let f = ask_with(&cfg, &agent, "desktop_folder", &clock).unwrap_err();
+    assert_eq!(f.code, 74);
+    assert!(
+        f.message.starts_with("couldn't write the request: ") && !f.message.contains('\n'),
+        "{}",
+        f.message
+    );
+    assert_eq!(agent.nudges.get(), 0);
+}
+
+#[test]
+fn the_terminal_flow_finds_its_id_among_the_recent_ones() {
+    let (_root, cfg) = setup("recent-terminal", &["~"]);
+    let mut agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if s == Service::FullDiskAccess {
+                State::NotAsked
+            } else {
+                State::Allowed
+            }
+        }))
+    })
+    .answering(&cfg.dir, 3);
+    agent.recent_only = true;
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    // It saw the answer after three seconds, and did not wait out the 120.
+    assert!(!out.contains(TIMEOUT), "{out}");
+    assert!(clock.mono() < Duration::from_secs(1000 + WAIT_SECS));
+}
+
+#[test]
+fn was_handled_reads_the_recent_list_and_an_older_agents_single_id() {
+    let mut r = report_with(1, |_| State::Allowed);
+    r.handled = Some("b".into());
+    r.handled_recent = vec!["a".into(), "b".into()];
+    assert!(r.was_handled("a") && r.was_handled("b") && !r.was_handled("c"));
+    // An older agent writes only `handled`.
+    r.handled_recent.clear();
+    assert!(r.was_handled("b") && !r.was_handled("a"));
+}
+
+#[test]
+fn the_agent_remembers_the_last_eight_requests() {
+    let (_root, cfg) = setup("recent-eight", &["~"]);
+    let (asker, _release) = BlockingAsker::new();
+    let asking = Arc::new(Asking::default());
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let mut ids = Vec::new();
+    for i in 0..10u64 {
+        ids.push(write_request(&cfg.dir, &[Service::Desktop], 1000 + i).unwrap());
+        read_at(&asking, &cfg, &asker, 1000 + i, &done_tx);
+        done.recv_timeout(Duration::from_secs(5)).expect("done");
+    }
+    let r = read_at(&asking, &cfg, &asker, 1100, &done_tx);
+    assert_eq!(r.handled_recent, ids[2..].to_vec());
+    assert_eq!(r.handled.as_deref(), ids.last().map(String::as_str));
+    // It goes through status.json's format and back.
+    assert_eq!(privacy::Report::from_json(&r.to_json()), Some(r));
 }

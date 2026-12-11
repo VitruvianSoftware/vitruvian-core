@@ -430,9 +430,23 @@ pub struct Report {
     /// The id of the last request the agent finished asking about before
     /// this read began, so the read has its answers.
     pub handled: Option<String>,
+    /// The ids of the last [`HANDLED_KEPT`] requests it finished (oldest
+    /// first, the last one is `handled`), so a waiter whose request was
+    /// finished between two of its reads still finds it. Empty from an older
+    /// agent, which writes only `handled`.
+    pub handled_recent: Vec<String>,
 }
 
+/// How many finished requests the agent remembers.
+pub const HANDLED_KEPT: usize = 8;
+
 impl Report {
+    /// Whether the agent has finished asking about request `id`, by
+    /// `handled_recent` or (an older agent) `handled`.
+    pub fn was_handled(&self, id: &str) -> bool {
+        self.handled.as_deref() == Some(id) || self.handled_recent.iter().any(|h| h == id)
+    }
+
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
     /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
     /// "since": N}` while a request is being asked about and `"handled": "<id>"`
@@ -458,6 +472,12 @@ impl Report {
             }
             if let Some(id) = &self.handled {
                 o.insert("handled".into(), serde_json::json!(id));
+            }
+            if !self.handled_recent.is_empty() {
+                o.insert(
+                    "handled_recent".into(),
+                    serde_json::json!(self.handled_recent),
+                );
             }
         }
         v
@@ -494,6 +514,21 @@ impl Report {
                 .get("handled")
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
+            handled_recent: v
+                .get("handled_recent")
+                .and_then(serde_json::Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_string)
+                        .rev()
+                        .take(HANDLED_KEPT)
+                        .collect::<Vec<_>>()
+                        .into_iter()
+                        .rev()
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 }
@@ -516,6 +551,7 @@ pub fn report(probe: &dyn Probe, now: u64) -> Report {
             .collect(),
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
     }
 }
 
