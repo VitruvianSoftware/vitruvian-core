@@ -16,6 +16,7 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 import MacPermissions
 import XCTest
@@ -30,24 +31,31 @@ final class ModelTests: XCTestCase {
         XCTAssertEqual(PermissionStatus(preflightValue: 7), .unknown)
     }
 
-    func testEveryPermissionHasAPaneURL() {
-        for permission in MacPermission.allCases {
-            XCTAssertEqual(permission.settingsURL.scheme, "x-apple.systempreferences", "\(permission)")
-        }
-        XCTAssertEqual(
-            MacPermission.notifications.settingsURL.absoluteString,
-            "x-apple.systempreferences:com.apple.Notifications-Settings.extension")
-        let suffixes: [MacPermission: String] = [
-            .fullDiskAccess: "?Privacy_AllFiles",
-            .screenRecording: "?Privacy_ScreenCapture",
-            .localNetwork: "?Privacy_LocalNetwork",
-            .inputMonitoring: "?Privacy_ListenEvent",
-            .desktopFolder: "?Privacy_FilesAndFolders",
-            .documentsFolder: "?Privacy_FilesAndFolders",
-            .downloadsFolder: "?Privacy_FilesAndFolders",
+    func testEveryPermissionHasTheExactPaneURL() {
+        let security = "x-apple.systempreferences:com.apple.preference.security"
+        let expected: [MacPermission: String] = [
+            .accessibility: "\(security)?Privacy_Accessibility",
+            .screenRecording: "\(security)?Privacy_ScreenCapture",
+            .fullDiskAccess: "\(security)?Privacy_AllFiles",
+            .desktopFolder: "\(security)?Privacy_FilesAndFolders",
+            .documentsFolder: "\(security)?Privacy_FilesAndFolders",
+            .downloadsFolder: "\(security)?Privacy_FilesAndFolders",
+            .automation: "\(security)?Privacy_Automation",
+            .notifications: "x-apple.systempreferences:com.apple.Notifications-Settings.extension",
+            .contacts: "\(security)?Privacy_Contacts",
+            .calendars: "\(security)?Privacy_Calendars",
+            .reminders: "\(security)?Privacy_Reminders",
+            .photos: "\(security)?Privacy_Photos",
+            .microphone: "\(security)?Privacy_Microphone",
+            .camera: "\(security)?Privacy_Camera",
+            .speechRecognition: "\(security)?Privacy_SpeechRecognition",
+            .bluetooth: "\(security)?Privacy_Bluetooth",
+            .localNetwork: "\(security)?Privacy_LocalNetwork",
+            .inputMonitoring: "\(security)?Privacy_ListenEvent",
         ]
-        for (permission, suffix) in suffixes {
-            XCTAssertTrue(permission.settingsURL.absoluteString.hasSuffix(suffix), "\(permission)")
+        XCTAssertEqual(Set(expected.keys), Set(MacPermission.allCases), "table must cover every case")
+        for permission in MacPermission.allCases {
+            XCTAssertEqual(permission.settingsURL.absoluteString, expected[permission], "\(permission)")
         }
     }
 
@@ -64,13 +72,30 @@ final class ModelTests: XCTestCase {
     }
 
     func testUsageKeys() {
-        XCTAssertEqual(MacPermission.camera.usageDescriptionKeys, ["NSCameraUsageDescription"])
-        XCTAssertEqual(MacPermission.calendars.usageDescriptionKeys, ["NSCalendarsFullAccessUsageDescription"])
-        XCTAssertEqual(MacPermission.localNetwork.usageDescriptionKeys, ["NSLocalNetworkUsageDescription"])
-        XCTAssertEqual(MacPermission.automation.usageDescriptionKeys, ["NSAppleEventsUsageDescription"])
-        XCTAssertEqual(MacPermission.accessibility.usageDescriptionKeys, [])
-        XCTAssertEqual(MacPermission.screenRecording.usageDescriptionKeys, [])
-        XCTAssertEqual(MacPermission.fullDiskAccess.usageDescriptionKeys, [])
+        let expected: [MacPermission: [String]] = [
+            .accessibility: [],
+            .screenRecording: [],
+            .fullDiskAccess: [],
+            .desktopFolder: ["NSDesktopFolderUsageDescription"],
+            .documentsFolder: ["NSDocumentsFolderUsageDescription"],
+            .downloadsFolder: ["NSDownloadsFolderUsageDescription"],
+            .automation: ["NSAppleEventsUsageDescription"],
+            .notifications: [],
+            .contacts: ["NSContactsUsageDescription"],
+            .calendars: ["NSCalendarsFullAccessUsageDescription"],
+            .reminders: ["NSRemindersFullAccessUsageDescription"],
+            .photos: ["NSPhotoLibraryUsageDescription"],
+            .microphone: ["NSMicrophoneUsageDescription"],
+            .camera: ["NSCameraUsageDescription"],
+            .speechRecognition: ["NSSpeechRecognitionUsageDescription"],
+            .bluetooth: ["NSBluetoothAlwaysUsageDescription"],
+            .localNetwork: ["NSLocalNetworkUsageDescription"],
+            .inputMonitoring: [],
+        ]
+        XCTAssertEqual(Set(expected.keys), Set(MacPermission.allCases), "table must cover every case")
+        for permission in MacPermission.allCases {
+            XCTAssertEqual(permission.usageDescriptionKeys, expected[permission], "\(permission)")
+        }
     }
 
     func testWireValuesAreSnakeCase() {

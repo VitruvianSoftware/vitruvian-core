@@ -4,7 +4,7 @@
 
 A shared way for a macOS app to say which privacy permissions it needs and why, and to show whether each one is on right now. Status reads never pop a system dialog: the package looks, it does not ask.
 
-This first part is the model: `MacPermission` (the 18 permissions, with the name people see, an SF Symbol, the System Settings pane to open, the Info.plist usage keys and, for the file-access permissions, the TCC service name), `PermissionStatus` (granted, denied, not determined, unknown), and `PermissionRequirement` (one permission an app needs, with the reason to show). Status checks, a live `PermissionCenter` and SwiftUI views arrive in later parts.
+The model is `MacPermission` (the 18 permissions, with the name people see, an SF Symbol, the System Settings pane to open, the Info.plist usage keys and, for the file-access permissions, the TCC service name), `PermissionStatus` (granted, denied, not determined, unknown), and `PermissionRequirement` (one permission an app needs, with the reason to show). Status checks, a live `PermissionCenter` and SwiftUI views build on it.
 
 ## When to use it
 
@@ -41,7 +41,7 @@ Apps that build with SwiftPM carry a copy of this folder beside themselves; `swi
 ## Constraints
 
 - Apple/macOS toolchain only (`APPLE_TOOLCHAIN_ONLY`); build with `--config=macos-app`.
-- Foundation (and later AppKit and SwiftUI) only; no third-party dependencies.
+- Foundation, AppKit and SwiftUI only; no third-party dependencies.
 - Swift 6 language mode.
-- Status reads never prompt. For the file-access permissions the later status checks use the private `TCCAccessPreflight` call, which Apple does not document and could change; the package treats any result it does not recognise as `unknown`.
+- Status reads never prompt. For the file-access permissions the status checks use the private `TCCAccessPreflight` call, which Apple does not document and could change; the package treats any result it does not recognise as `unknown`.
 - No app-specific assumptions: no bundle IDs, product names or features live in the package.
