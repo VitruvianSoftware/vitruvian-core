@@ -3,7 +3,7 @@
   "name": "io.github.VitruvianSoftware/vitruvian-desktop-relay-mcp",
   "title": "Vitruvian Desktop Relay MCP",
   "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "websiteUrl": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/suites/vitruvian-relay/connector#install-and-remove",
   "repository": {
     "url": "https://github.com/VitruvianSoftware/vitruvian-core",
