@@ -188,16 +188,38 @@ pub trait ProbeRunner {
     fn run(&self) -> Result<String, String>;
 }
 
-/// This executable with [`PROBE_FLAG`], as a child (so macOS still decides
-/// for this app), killed after [`PROBE_TIMEOUT`].
-pub struct SystemProbeRunner;
+/// An executable run as the probe child, killed after `timeout`. The real
+/// one ([`SystemProbeRunner::new`]) is this executable with [`PROBE_FLAG`] as
+/// a child (so macOS still decides for this app) and [`PROBE_TIMEOUT`]; a test
+/// points it at something else.
+pub struct SystemProbeRunner {
+    exe: Option<std::path::PathBuf>,
+    args: Vec<String>,
+    timeout: Duration,
+}
+
+impl SystemProbeRunner {
+    pub fn new() -> SystemProbeRunner {
+        SystemProbeRunner {
+            exe: std::env::current_exe().ok(),
+            args: vec![PROBE_FLAG.to_string()],
+            timeout: PROBE_TIMEOUT,
+        }
+    }
+}
+
+impl Default for SystemProbeRunner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl ProbeRunner for SystemProbeRunner {
     fn run(&self) -> Result<String, String> {
-        let exe = std::env::current_exe().map_err(|e| format!("no path to itself: {e}"))?;
+        let exe = self.exe.as_ref().ok_or("no path to itself")?;
         let exe = exe.to_string_lossy().into_owned();
         let (stdout, _stderr, err) =
-            crate::sampler::run_tool_within(PROBE_TIMEOUT, &exe, &[PROBE_FLAG.to_string()], None);
+            crate::sampler::run_tool_within(self.timeout, &exe, &self.args, None);
         match err {
             None => Ok(stdout),
             Some(why) => Err(why),
@@ -205,38 +227,166 @@ impl ProbeRunner for SystemProbeRunner {
     }
 }
 
-/// The report built from one run of `runner`. If the child fails, times out
-/// or prints something unreadable, every service reads unknown and one line
-/// is logged. The responsible path is read here: it does not go stale.
+/// What one run of the child gave: the four probed states (Automation already
+/// settled against what the agent remembers), or `None` when it failed.
+type Probed = Option<Vec<(&'static str, State)>>;
+
+#[derive(Default)]
+struct Flight {
+    running: bool,
+    /// Counts finished runs; a waiter wants one past the count it saw.
+    finished: u64,
+    /// The result of run number `finished`, kept only so waiters of that run
+    /// can take it: the next request starts a new run.
+    result: Probed,
+    /// The last definite Automation answer (allowed or not allowed). In
+    /// memory only, so a restart forgets it.
+    automation: Option<State>,
+}
+
+/// Runs the probe child one at a time. A request that arrives while a child
+/// is running waits for it and shares its result; one that arrives when none
+/// is running starts the next. Nothing is kept past the end of a run (but the
+/// last definite Automation answer), so a report is never older than the
+/// request that began the run it shares.
+pub struct Prober {
+    flight: std::sync::Mutex<Flight>,
+    done: std::sync::Condvar,
+}
+
+impl Prober {
+    pub const fn new() -> Prober {
+        Prober {
+            flight: std::sync::Mutex::new(Flight {
+                running: false,
+                finished: 0,
+                result: None,
+                automation: None,
+            }),
+            done: std::sync::Condvar::new(),
+        }
+    }
+
+    /// Automation reads unknown whenever System Events is not running (macOS
+    /// answers -600), which is most of the time. So the last definite answer
+    /// is reported when a fresh read is unknown. A fresh not-asked clears it
+    /// (the person reset it), and a fresh definite answer replaces it.
+    fn settle_automation(remembered: &mut Option<State>, fresh: State) -> State {
+        match fresh {
+            State::Allowed | State::NotAllowed => {
+                *remembered = Some(fresh);
+                fresh
+            }
+            State::NotAsked => {
+                *remembered = None;
+                fresh
+            }
+            State::Unknown => remembered.unwrap_or(State::Unknown),
+        }
+    }
+
+    /// Ends a run: stores `result` for the waiters and lets the next request
+    /// start a run.
+    fn finish(&self, result: Probed) {
+        let mut flight = self.flight.lock().unwrap_or_else(|e| e.into_inner());
+        flight.result = result;
+        flight.finished += 1;
+        flight.running = false;
+        self.done.notify_all();
+    }
+
+    fn probe(&self, runner: &dyn ProbeRunner, log: &dyn Fn(&str)) -> Probed {
+        {
+            let mut flight = self.flight.lock().unwrap_or_else(|e| e.into_inner());
+            if flight.running {
+                let seen = flight.finished;
+                while flight.finished == seen {
+                    flight = self.done.wait(flight).unwrap_or_else(|e| e.into_inner());
+                }
+                return flight.result.clone();
+            }
+            flight.running = true;
+        }
+
+        // If the runner panics, the waiters get "failed", not a hang.
+        struct OnPanic<'a>(&'a Prober, bool);
+        impl Drop for OnPanic<'_> {
+            fn drop(&mut self) {
+                if !self.1 {
+                    self.0.finish(None);
+                }
+            }
+        }
+        let mut guard = OnPanic(self, false);
+
+        let mut result = match runner.run() {
+            Ok(text) => parse_probe_line(&text).or_else(|| {
+                log("permission check: the check printed something unreadable");
+                None
+            }),
+            Err(why) => {
+                log(&format!("permission check failed: {why}"));
+                None
+            }
+        };
+        // A failed child is not a fresh read: nothing is remembered or
+        // reported from it, everything reads unknown.
+        if let Some(entries) = result.as_mut() {
+            let mut flight = self.flight.lock().unwrap_or_else(|e| e.into_inner());
+            for (name, state) in entries.iter_mut() {
+                if *name == "automation" {
+                    *state = Prober::settle_automation(&mut flight.automation, *state);
+                }
+            }
+        }
+        self.finish(result.clone());
+        guard.1 = true;
+        result
+    }
+
+    /// The report built from one shared run of `runner`. If the child fails,
+    /// times out or prints something unreadable, every service reads unknown
+    /// and one line is logged. The responsible path is passed in: it does not
+    /// go stale.
+    pub fn report(
+        &self,
+        runner: &dyn ProbeRunner,
+        responsible_path: Option<String>,
+        log: &dyn Fn(&str),
+    ) -> PermissionsReport {
+        let mut entries: Vec<(&'static str, State)> = match self.probe(runner, log) {
+            Some(entries) => entries,
+            None => PROBED.iter().map(|n| (*n, State::Unknown)).collect(),
+        };
+        entries.push(("local_network", State::Unknown));
+        PermissionsReport {
+            entries,
+            responsible_path,
+        }
+    }
+}
+
+impl Default for Prober {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The one prober the running agent uses, so its requests share runs.
+static PROBER: Prober = Prober::new();
+
+/// As [`Prober::report`] on a fresh prober (nothing remembered, nothing shared).
 pub fn report_via(
     runner: &dyn ProbeRunner,
     responsible_path: Option<String>,
     log: &dyn Fn(&str),
 ) -> PermissionsReport {
-    let probed = match runner.run() {
-        Ok(text) => parse_probe_line(&text).or_else(|| {
-            log("permission check: the check printed something unreadable");
-            None
-        }),
-        Err(why) => {
-            log(&format!("permission check failed: {why}"));
-            None
-        }
-    };
-    let mut entries: Vec<(&'static str, State)> = match probed {
-        Some(entries) => entries,
-        None => PROBED.iter().map(|n| (*n, State::Unknown)).collect(),
-    };
-    entries.push(("local_network", State::Unknown));
-    PermissionsReport {
-        entries,
-        responsible_path,
-    }
+    Prober::new().report(runner, responsible_path, log)
 }
 
 pub fn current_report() -> PermissionsReport {
     let responsible = LiveChecks.responsible_path();
-    report_via(&SystemProbeRunner, responsible, &|m| log_line(m))
+    PROBER.report(&SystemProbeRunner::new(), responsible, &|m| log_line(m))
 }
 
 /// The hidden probe mode: reads once, prints the line, for `main` to exit on.
@@ -408,18 +558,98 @@ mod tests {
     }
 
     #[test]
-    fn a_real_child_that_hangs_is_killed_at_the_time_limit() {
-        // The real runner's timeout path, through the same helper, with a
-        // stand-in for the agent that never answers.
+    fn the_real_runner_gives_up_on_a_child_that_hangs() {
+        let runner = SystemProbeRunner {
+            exe: Some("/bin/sleep".into()),
+            args: vec!["5".to_string()],
+            timeout: Duration::from_millis(300),
+        };
         let start = std::time::Instant::now();
-        let (_, _, err) = crate::sampler::run_tool_within(
-            Duration::from_millis(200),
-            "/bin/sleep",
-            &["5".to_string()],
-            None,
-        );
-        assert!(err.unwrap().contains("no answer within"));
+        let err = runner.run().unwrap_err();
+        assert!(err.contains("no answer within"), "{err}");
         assert!(start.elapsed() < Duration::from_secs(3));
+        let (report, logged) = {
+            let logged = RefCell::new(Vec::new());
+            let r = report_via(&runner, None, &|m| logged.borrow_mut().push(m.to_string()));
+            (r, logged.into_inner())
+        };
+        assert_eq!(report.entries, all_unknown());
+        assert_eq!(logged.len(), 1);
+    }
+
+    struct Counting {
+        started: std::sync::atomic::AtomicUsize,
+        line: String,
+    }
+    impl ProbeRunner for Counting {
+        fn run(&self) -> Result<String, String> {
+            self.started
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(300));
+            Ok(self.line.clone())
+        }
+    }
+
+    #[test]
+    fn concurrent_requests_share_one_child() {
+        let runner = Counting {
+            started: Default::default(),
+            line: r#"{"full_disk_access":"allowed","screen_recording":"not_allowed","accessibility":"not_asked","automation":"unknown"}"#.to_string(),
+        };
+        let prober = Prober::new();
+        let reports: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| prober.report(&runner, None, &|_| {})))
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(runner.started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        for r in &reports {
+            assert_eq!(r.entries, reports[0].entries);
+        }
+        assert_eq!(reports[0].entries[0], ("full_disk_access", State::Allowed));
+        // Nothing is kept past the run: the next request starts a new child.
+        prober.report(&runner, None, &|_| {});
+        assert_eq!(runner.started.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    fn line(automation: &str) -> Result<String, String> {
+        Ok(format!(
+            r#"{{"full_disk_access":"allowed","screen_recording":"allowed","accessibility":"allowed","automation":"{automation}"}}"#
+        ))
+    }
+
+    fn automation(prober: &Prober, runner: Result<String, String>) -> State {
+        prober.report(&Runner(runner), None, &|_| {}).entries[3].1
+    }
+
+    #[test]
+    fn automation_keeps_the_last_definite_answer_while_reads_are_unknown() {
+        let p = Prober::new();
+        assert_eq!(automation(&p, line("unknown")), State::Unknown);
+        assert_eq!(automation(&p, line("allowed")), State::Allowed);
+        assert_eq!(automation(&p, line("unknown")), State::Allowed);
+        // A failed child is not a fresh read: nothing stale is reported.
+        assert_eq!(automation(&p, Err("exit status 1".into())), State::Unknown);
+        assert_eq!(automation(&p, line("unknown")), State::Allowed);
+        // A new process starts with nothing.
+        assert_eq!(automation(&Prober::new(), line("unknown")), State::Unknown);
+    }
+
+    #[test]
+    fn a_fresh_not_asked_clears_what_automation_remembered() {
+        let p = Prober::new();
+        assert_eq!(automation(&p, line("allowed")), State::Allowed);
+        assert_eq!(automation(&p, line("not_asked")), State::NotAsked);
+        assert_eq!(automation(&p, line("unknown")), State::Unknown);
+    }
+
+    #[test]
+    fn a_fresh_definite_answer_replaces_what_automation_remembered() {
+        let p = Prober::new();
+        assert_eq!(automation(&p, line("allowed")), State::Allowed);
+        assert_eq!(automation(&p, line("not_allowed")), State::NotAllowed);
+        assert_eq!(automation(&p, line("unknown")), State::NotAllowed);
     }
 
     #[test]

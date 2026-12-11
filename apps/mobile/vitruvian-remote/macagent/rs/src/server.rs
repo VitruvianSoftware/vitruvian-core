@@ -1499,6 +1499,9 @@ mod tests {
 
     #[test]
     fn test_permissions_answers_this_mac_with_the_five_services() {
+        // The test binary exits non-zero as the probe child, so every status
+        // here is "unknown": this covers the route and the shape, and the
+        // unknown path only. `macagent_probe_test` covers the real read.
         let (_, _, srv, dir) = new_test_agent("permissions-loopback");
         let resp = srv.handle(
             &HttpRequest::new_test("GET", "/v1/permissions", "")
