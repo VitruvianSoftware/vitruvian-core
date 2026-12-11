@@ -104,7 +104,7 @@ final class SourceScanTests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         if let runfiles = environment["TEST_SRCDIR"] {
             for workspace in [environment["TEST_WORKSPACE"], "_main"].compactMap({ $0 }) {
-                candidates.append("\(runfiles)/\(workspace)/packages/macos-permissions/swift/\(path)")
+                candidates.append("\(runfiles)/\(workspace)/packages/macos-permissions/\(path)")
             }
         }
         var package = URL(fileURLWithPath: file)

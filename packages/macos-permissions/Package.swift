@@ -28,7 +28,7 @@ let package = Package(
         .library(name: "MacPermissions", targets: ["MacPermissions"]),
     ],
     targets: [
-        // MUST MIRROR packages/macos-permissions/swift/BUILD. Standalone mirrors
+        // MUST MIRROR packages/macos-permissions/BUILD. Standalone mirrors
         // build this package with SwiftPM, while the monorepo builds it with Bazel.
         .target(
             name: "MacPermissions",

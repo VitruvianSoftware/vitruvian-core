@@ -79,9 +79,11 @@ func testInfoPlistCoversEveryPermissionRow() throws {
 
 ## Depend on it
 
-`//packages/macos-permissions/swift:MacPermissions`
+`//packages/macos-permissions:MacPermissions`
 
-Apps that build with SwiftPM carry a copy of this folder beside themselves; `swift/Package.swift` lists the same targets as `swift/BUILD`. A source file added to the folder is built by both or by neither.
+Apps that build with SwiftPM carry a copy of this folder beside themselves and depend on it by path (`.package(path: ".../packages/macos-permissions")`, product `MacPermissions`). SwiftPM names a path dependency after its folder, so the Swift package sits at the folder's root: it is `macos-permissions` both here and in the mirrors. `Package.swift` lists the same targets as `BUILD`. A source file added to the folder is built by both or by neither.
+
+A Rust crate for helpers written in Rust, when one is added, goes in `rust/` beside the Swift package, as other languages do in `packages/vitruvian-sdk`.
 
 ## Constraints
 
