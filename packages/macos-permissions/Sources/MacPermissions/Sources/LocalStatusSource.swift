@@ -23,6 +23,10 @@ import Foundation
 /// Reads statuses in this process, through `PermissionChecks` only, so reading
 /// can never make macOS ask. For an app whose own process is the one macOS
 /// asks about.
+///
+/// A row whose usage string is missing from the app's Info.plist gets a note
+/// naming the key: macOS kills an app that asks without one, so
+/// `LivePermissionAsker` opens Settings for that row instead of asking.
 public struct LocalStatusSource: PermissionStatusSource {
     /// Set once this app has made macOS ask about Local Network. Until then
     /// the status reads "not asked" without browsing, because a browse would ask.
@@ -37,14 +41,32 @@ public struct LocalStatusSource: PermissionStatusSource {
 
     private let checks: any PermissionChecks
     // UserDefaults is documented as thread-safe but isn't marked Sendable.
-    nonisolated(unsafe) private let defaults: UserDefaults
+    nonisolated(unsafe) let defaults: UserDefaults
+    // Read only; an Info.plist dictionary is never changed after loading.
+    nonisolated(unsafe) private let infoDictionary: [String: Any]?
 
-    public init(checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard) {
+    /// `infoDictionary` is the app's Info.plist: where the usage strings and
+    /// the declared Bonjour types are looked up.
+    public init(
+        checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard,
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+    ) {
         self.checks = checks
         self.defaults = defaults
+        self.infoDictionary = infoDictionary
     }
 
     public nonisolated func status(for requirement: PermissionRequirement) async -> RequirementStatus {
+        var status = await checkedStatus(for: requirement)
+        let missing = missingUsageDescriptionKeys(for: [requirement], infoDictionary: infoDictionary)
+        if !missing.isEmpty {
+            let note = "This app's Info.plist is missing \(joinedNames(missing))"
+            status.note = [note, status.note].compactMap { $0 }.joined(separator: "\n")
+        }
+        return status
+    }
+
+    private func checkedStatus(for requirement: PermissionRequirement) async -> RequirementStatus {
         let overall: PermissionStatus
         switch requirement.permission {
         case .automation:
@@ -93,15 +115,14 @@ public struct LocalStatusSource: PermissionStatusSource {
             statuses[target.bundleID] = status
             if status == .unknown { toOpen.append(target.name) }
         }
-        let note = toOpen.isEmpty ? nil : "Open \(Self.joinedNames(toOpen)) to check"
+        let note = toOpen.isEmpty ? nil : "Open \(joinedNames(toOpen)) to check"
         return RequirementStatus(overall: Self.combined(Array(statuses.values)), targets: statuses, note: note)
     }
 
     /// Without a Bonjour type to browse for there is no way to tell, asked or
     /// not. Never asked: not determined, without browsing, since a browse would ask.
     private func localNetworkStatus(for requirement: PermissionRequirement) async -> RequirementStatus {
-        guard let serviceType = resolvedBonjourServiceType(
-            requirement: requirement, infoDictionary: Bundle.main.infoDictionary)
+        guard let serviceType = resolvedBonjourServiceType(requirement: requirement, infoDictionary: infoDictionary)
         else { return RequirementStatus(overall: .unknown, note: "Can't check from here") }
         guard defaults.bool(forKey: Self.localNetworkAskedKey) else { return RequirementStatus(overall: .notDetermined) }
         return RequirementStatus(overall: await checks.localNetworkProbe(serviceType: serviceType))
@@ -115,12 +136,23 @@ public struct LocalStatusSource: PermissionStatusSource {
         if !statuses.isEmpty, statuses.allSatisfy({ $0 == .granted }) { return .granted }
         return .unknown
     }
+}
 
-    /// "A", "A and B", "A, B and C".
-    private static func joinedNames(_ names: [String]) -> String {
-        guard names.count > 1, let last = names.last else { return names.first ?? "" }
-        return names.dropLast().joined(separator: ", ") + " and " + last
+/// The usage keys `requirements` need that `infoDictionary` lacks or leaves
+/// empty, each once, in the requirements' order.
+///
+/// macOS kills an app that asks for camera, microphone, contacts and the like
+/// without the matching string, so an app's own test should assert this is
+/// empty for its requirements and `Bundle.main.infoDictionary`.
+public func missingUsageDescriptionKeys(
+    for requirements: [PermissionRequirement], infoDictionary: [String: Any]?
+) -> [String] {
+    var missing: [String] = []
+    for key in requirements.flatMap(\.permission.usageDescriptionKeys) where !missing.contains(key) {
+        if let value = infoDictionary?[key] as? String, !value.isEmpty { continue }
+        missing.append(key)
     }
+    return missing
 }
 
 /// The Bonjour service type to browse for Local Network: the requirement's
@@ -133,4 +165,10 @@ public func resolvedBonjourServiceType(requirement: PermissionRequirement, infoD
         return first
     }
     return nil
+}
+
+/// "A", "A and B", "A, B and C".
+func joinedNames(_ names: [String]) -> String {
+    guard names.count > 1, let last = names.last else { return names.first ?? "" }
+    return names.dropLast().joined(separator: ", ") + " and " + last
 }

@@ -35,8 +35,8 @@ SOFTWARE.
 ## Global Constraints
 
 - Starts only after the package PR has landed on `main`. Each task is its own branch (`bazel run //tools/worktree -- <branch>`) and its own PR, scout-reviewed, landed through the merge queue.
-- Bazel dep: `//packages/macos-permissions/swift:MacPermissions`. SwiftPM: `.package(path: "<relative path to>/packages/macos-permissions/swift")`, product `MacPermissions`.
-- A mirrored app (Code, Courier, Speaker) gets the package copied beside it by Copybara: add `"packages/macos-permissions/swift": "macos-permissions"` to that workflow's `extra_exports` and a `core.replace` rewriting the `Package.swift` path, exactly like the existing `syntax-highlight` / `colab-gpu` entries; Code also gets the reverse `import_transformations` entry and its `mirror_build_test` layout.
+- Bazel dep: `//packages/macos-permissions:MacPermissions`. SwiftPM: `.package(path: "<relative path to>/packages/macos-permissions")`, product `MacPermissions`.
+- A mirrored app (Code, Courier, Speaker) gets the package copied beside it by Copybara: add `"packages/macos-permissions": "macos-permissions"` to that workflow's `extra_exports` and a `core.replace` rewriting the `Package.swift` path, exactly like the existing `syntax-highlight` / `colab-gpu` entries; Code also gets the reverse `import_transformations` entry and its `mirror_build_test` layout.
 - Reason text: one plain line, says what it is for, and for optional rows names the setting that needs it. Honest wording for child processes follows Rex: "An AI agent running in Vitruvian Code wants to use your camera. Vitruvian Code does not use the camera itself."
 - Status reads never prompt. Do not call any asking API at launch.
 - Each app's README gets a "Permissions" section: one line per permission, why, and whether optional.
@@ -58,7 +58,7 @@ SOFTWARE.
 
 **Files:**
 - Create: `apps/desktop/vitruvian-speaker/Sources/VitruvianSpeakerCore/SpeakerPermissions.swift` (requirements builder), `Tests/VitruvianSpeakerTests/SpeakerPermissionsTests.swift`
-- Modify: `apps/desktop/vitruvian-speaker/BUILD` (dep on the package for the Core lib, the views lib and the app), `Package.swift` (path dep `../../../packages/macos-permissions/swift`), `Sources/VitruvianSpeaker/App.swift` (own the center; present first run), `Sources/VitruvianSpeaker/SettingsView.swift` (a "Permissions" tab, `systemImage: "lock.shield"`), `Sources/VitruvianSpeakerCore/CastSpeaker.swift:333` (mark Local Network asked when browsing starts), `README.md`, `tools/copybara/copy.bara.sky` (home-speaker `extra_exports` + path rewrite to `macos-permissions`)
+- Modify: `apps/desktop/vitruvian-speaker/BUILD` (dep on the package for the Core lib, the views lib and the app), `Package.swift` (path dep `../../../packages/macos-permissions`), `Sources/VitruvianSpeaker/App.swift` (own the center; present first run), `Sources/VitruvianSpeaker/SettingsView.swift` (a "Permissions" tab, `systemImage: "lock.shield"`), `Sources/VitruvianSpeakerCore/CastSpeaker.swift:333` (mark Local Network asked when browsing starts), `README.md`, `tools/copybara/copy.bara.sky` (home-speaker `extra_exports` + path rewrite to `macos-permissions`)
 
 **Interfaces:**
 - Consumes: package API (`PermissionRequirement`, `AutomationTarget`, `PermissionCenter`, `PermissionsWindowController`, `PermissionsSettingsView`, `LocalStatusSource.markLocalNetworkAsked`).
@@ -76,7 +76,7 @@ SOFTWARE.
 
 **Files:**
 - Create: `apps/desktop/vitruvian-courier/app/Sources/VitruvianCourierCore/CourierPermissions.swift`, `Tests/VitruvianCourierCoreTests/CourierPermissionsTests.swift`, `Sources/VitruvianCourier/PermissionsSettingsPane.swift`
-- Modify: `app/BUILD`, `app/Package.swift` (path dep `../../../../packages/macos-permissions/swift`), `Sources/VitruvianCourier/SettingsWindow.swift` (new pane "Permissions"), `Sources/VitruvianCourier/AppDelegate.swift:395` (present first run after the login/onboarding flow), `apps/desktop/vitruvian-courier/README.md`, `tools/copybara/copy.bara.sky` (courier `extra_exports` + `app/Package.swift` path rewrite to `../macos-permissions`)
+- Modify: `app/BUILD`, `app/Package.swift` (path dep `../../../../packages/macos-permissions`), `Sources/VitruvianCourier/SettingsWindow.swift` (new pane "Permissions"), `Sources/VitruvianCourier/AppDelegate.swift:395` (present first run after the login/onboarding flow), `apps/desktop/vitruvian-courier/README.md`, `tools/copybara/copy.bara.sky` (courier `extra_exports` + `app/Package.swift` path rewrite to `../macos-permissions`)
 
 **Interfaces:**
 - Produces: `public enum CourierPermissions { public static func requirements() -> [PermissionRequirement] }`
@@ -93,7 +93,7 @@ SOFTWARE.
 
 **Files:**
 - Create: `apps/desktop/vitruvian-code/macos/Sources/VitruvianCodeCore/CodePermissions.swift`, `Tests/VitruvianCodeTests/CodePermissionsTests.swift`
-- Modify: `macos/BUILD` (dep; `mirror_build_test` data gets `//packages/macos-permissions/swift:mirror_files`), `macos/Package.swift` (path dep `../../../../packages/macos-permissions/swift`), `macos/scripts/src/mirror_build_test.rs` (lay the package out at `macos-permissions/` beside `macos/`, as it does for `syntax-highlight`), `Sources/VitruvianCode/App.swift` (AppDelegate: present first run), `Sources/VitruvianCode/SettingsView.swift` (a "Permissions" tab), `Resources/Info.plist` (usage strings), `Resources/VitruvianCode.entitlements`, `apps/desktop/vitruvian-code/README.md`, `tools/copybara/copy.bara.sky` (vitruvian-code `extra_exports`, export and import transformations)
+- Modify: `macos/BUILD` (dep; `mirror_build_test` data gets `//packages/macos-permissions:mirror_files`), `macos/Package.swift` (path dep `../../../../packages/macos-permissions`), `macos/scripts/src/mirror_build_test.rs` (lay the package out at `macos-permissions/` beside `macos/`, as it does for `syntax-highlight`), `Sources/VitruvianCode/App.swift` (AppDelegate: present first run), `Sources/VitruvianCode/SettingsView.swift` (a "Permissions" tab), `Resources/Info.plist` (usage strings), `Resources/VitruvianCode.entitlements`, `apps/desktop/vitruvian-code/README.md`, `tools/copybara/copy.bara.sky` (vitruvian-code `extra_exports`, export and import transformations)
 
 **Interfaces:**
 - Produces: `public enum CodePermissions { public static func requirements() -> [PermissionRequirement] }`

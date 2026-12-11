@@ -56,7 +56,9 @@ final class ViewSnapshotTests: XCTestCase {
                     note: "Open Spotify to check"),
             ],
             responsiblePath: "/Applications/Example.app/Contents/MacOS/Example")
-        let helper = FakeSource(["screen_recording": RequirementStatus(overall: .notDetermined)])
+        let helper = FakeSource(
+            ["screen_recording": RequirementStatus(overall: .notDetermined)],
+            responsiblePath: "/Applications/Calculator.app/Contents/MacOS/Calculator")
         let center = PermissionCenter(
             requirements: requirements, local: local, helper: helper, asker: FakeAsker(), pollInterval: 60)
         await center.refresh()
@@ -88,6 +90,29 @@ final class ViewSnapshotTests: XCTestCase {
             appearance: .aqua)
         XCTAssertGreaterThan(row.fittingSize.height, 20)
         try writePNG(of: row, named: "row-checking-light.png")
+    }
+
+    /// While Allow… runs, the row shows a spinner and its button is disabled.
+    func testAskingStateRenders() throws {
+        let row = host(
+            PermissionRow(
+                requirement: PermissionRequirement(.camera, reason: "Shows you in video calls."),
+                status: RequirementStatus(overall: .notDetermined), isAsking: true, onAllow: {}, onOpenSettings: {}),
+            appearance: .aqua)
+        XCTAssertGreaterThan(row.fittingSize.height, 20)
+        try writePNG(of: row, named: "row-asking-light.png")
+    }
+
+    /// A local Full Disk Access row offers this app's icon to drag in.
+    func testLocalFullDiskAccessRenders() throws {
+        let row = host(
+            PermissionRow(
+                requirement: PermissionRequirement(
+                    .fullDiskAccess, reason: "Lets agents open files anywhere without asking."),
+                status: RequirementStatus(overall: .notDetermined), onAllow: {}, onOpenSettings: {}),
+            appearance: .aqua)
+        XCTAssertGreaterThan(row.fittingSize.height, 60, "the row holds the icon and the hint")
+        try writePNG(of: row, named: "row-local-full-disk-access-light.png")
     }
 
     /// Puts the view in a window 560 points wide, the onboarding window's width,
