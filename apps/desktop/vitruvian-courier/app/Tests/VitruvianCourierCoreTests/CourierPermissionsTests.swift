@@ -42,17 +42,27 @@ final class CourierPermissionsTests: XCTestCase {
         XCTAssertEqual(missingUsageDescriptionKeys(for: CourierPermissions.requirements(), infoDictionary: plist), [])
     }
 
-    private static func infoPlistPath() -> String {
+    /// Every usage string has the entitlement the hardened runtime needs, or macOS refuses its prompt silently.
+    func testEntitlementsCoverEveryUsageString() throws {
+        let plist = try XCTUnwrap(NSDictionary(contentsOfFile: Self.resourcePath("Info.plist")) as? [String: Any])
+        let entitlements = try XCTUnwrap(
+            NSDictionary(contentsOfFile: Self.resourcePath("VitruvianCourier.entitlements")) as? [String: Any])
+        XCTAssertEqual(missingHardenedRuntimeEntitlements(infoDictionary: plist, entitlements: entitlements), [])
+    }
+
+    private static func infoPlistPath() -> String { resourcePath("Info.plist") }
+
+    private static func resourcePath(_ name: String) -> String {
         // Bazel runs the test in its runfiles; SwiftPM from the source tree.
         let candidates: [URL] = [
             ProcessInfo.processInfo.environment["TEST_SRCDIR"].map {
-                URL(fileURLWithPath: $0).appendingPathComponent("_main/apps/desktop/vitruvian-courier/app/Resources/Info.plist")
+                URL(fileURLWithPath: $0).appendingPathComponent("_main/apps/desktop/vitruvian-courier/app/Resources/\(name)")
             },
             URL(fileURLWithPath: #filePath)
                 .deletingLastPathComponent()  // VitruvianCourierCoreTests
                 .deletingLastPathComponent()  // Tests
                 .deletingLastPathComponent()  // app
-                .appendingPathComponent("Resources/Info.plist"),
+                .appendingPathComponent("Resources/\(name)"),
         ].compactMap { $0 }
         return (candidates.first { FileManager.default.fileExists(atPath: $0.path) } ?? candidates[0]).path
     }

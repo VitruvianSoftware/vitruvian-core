@@ -80,6 +80,7 @@ swift_test(
     srcs = glob(["Tests/VitruvianCourierCoreTests/**/*.swift"]),
     data = [
         "Resources/Info.plist",
+        "Resources/VitruvianCourier.entitlements",
         "//apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test",
         "//apps/desktop/vitruvian-courier/protocol",
         "//apps/desktop/vitruvian-courier/protocol:logscrub_cases",
