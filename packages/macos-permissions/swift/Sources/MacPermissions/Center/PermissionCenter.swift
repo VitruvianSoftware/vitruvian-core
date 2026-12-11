@@ -38,9 +38,14 @@ public final class PermissionCenter: ObservableObject {
     private let asker: any PermissionAsker
     private let pollInterval: TimeInterval
     private var liveTokens: Set<UUID> = []
-    private var isRefreshing = false
-    // Touched only on the main actor, except to tear down in deinit.
-    nonisolated(unsafe) private var timer: Timer?
+    /// How many refreshes are running now. Ticks skip when it isn't zero.
+    private var refreshesInFlight = 0
+    /// Each refresh takes a number when it starts; only a refresh newer than the
+    /// last one applied may publish, so a slow old read can't overwrite a newer one.
+    private var nextGeneration = 0
+    private var lastAppliedGeneration = -1
+    private var timer: Timer?
+    // Only read in deinit, to remove the observer.
     nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
 
     public init(
@@ -63,7 +68,8 @@ public final class PermissionCenter: ObservableObject {
     }
 
     deinit {
-        timer?.invalidate()
+        // A leftover timer needs no teardown here: its closure holds `self` weakly
+        // and invalidates the timer on its next tick once `self` is gone.
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
@@ -72,8 +78,10 @@ public final class PermissionCenter: ObservableObject {
 
     /// Reads every requirement at once and publishes the results.
     public func refresh() async {
-        isRefreshing = true
-        defer { isRefreshing = false }
+        let generation = nextGeneration
+        nextGeneration += 1
+        refreshesInFlight += 1
+        defer { refreshesInFlight -= 1 }
         let local = local
         let helper = helper
         let results = await withTaskGroup(of: (String, RequirementStatus).self) { group in
@@ -94,6 +102,9 @@ public final class PermissionCenter: ObservableObject {
             return all
         }
         let path = await local.responsiblePath()
+        // A refresh that started later has already published: this result is stale.
+        guard generation > lastAppliedGeneration else { return }
+        lastAppliedGeneration = generation
         statuses = results
         responsiblePath = path
         lastRefreshed = Date()
@@ -118,18 +129,25 @@ public final class PermissionCenter: ObservableObject {
         asker.openSettings(requirement.permission)
     }
 
-    /// Starts polling for as long as at least one view holds a token.
+    /// Starts polling for as long as at least one view holds a token. Polling
+    /// stops soon after the last token ends: a tick already queued may still
+    /// run one more refresh.
     public func beginLiveUpdates(_ token: UUID) {
         liveTokens.insert(token)
         guard timer == nil else { return }
-        let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in await self?.refreshIfIdle() }
+        let timer = Timer(timeInterval: pollInterval, repeats: true) { [weak self] timer in
+            guard let self else {
+                timer.invalidate()
+                return
+            }
+            Task { @MainActor in await self.refreshIfIdle() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         Task { await refreshIfIdle() }
     }
 
+    /// Ends one view's hold on polling. See `beginLiveUpdates`.
     public func endLiveUpdates(_ token: UUID) {
         liveTokens.remove(token)
         guard liveTokens.isEmpty else { return }
@@ -139,7 +157,7 @@ public final class PermissionCenter: ObservableObject {
 
     /// A timer tick or app activation: skip it if a refresh is already running.
     private func refreshIfIdle() async {
-        guard !isRefreshing else { return }
+        guard refreshesInFlight == 0 else { return }
         await refresh()
     }
 }

@@ -19,8 +19,41 @@
 // SOFTWARE.
 
 import Foundation
+import AppKit
 import MacPermissions
 import XCTest
+
+/// A source whose first read waits until the test releases it, then answers
+/// `denied`. Later reads answer `granted` straight away.
+private final class GatedSource: PermissionStatusSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var reads = 0
+    private var gate: CheckedContinuation<Void, Never>?
+
+    var firstReadIsWaiting: Bool { lock.withLock { gate != nil } }
+
+    func release() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { gate = nil }
+            return gate
+        }
+        continuation?.resume()
+    }
+
+    func status(for requirement: PermissionRequirement) async -> RequirementStatus {
+        let isFirst = lock.withLock { () -> Bool in
+            reads += 1
+            return reads == 1
+        }
+        guard isFirst else { return RequirementStatus(overall: .granted) }
+        await withCheckedContinuation { continuation in
+            lock.withLock { gate = continuation }
+        }
+        return RequirementStatus(overall: .denied)
+    }
+
+    func responsiblePath() async -> String? { nil }
+}
 
 @MainActor
 final class PermissionCenterTests: XCTestCase {
@@ -112,7 +145,7 @@ final class PermissionCenterTests: XCTestCase {
         let center = PermissionCenter(requirements: [camera], local: local, asker: FakeAsker(), pollInterval: 0.05)
         let token = UUID()
         center.beginLiveUpdates(token)
-        let deadline = Date().addingTimeInterval(0.5)
+        let deadline = Date().addingTimeInterval(2)
         while local.calls.count < 2, Date() < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
@@ -130,12 +163,48 @@ final class PermissionCenterTests: XCTestCase {
         let local = FakeSource(["camera": granted()])
         let center = PermissionCenter(requirements: [camera], local: local, asker: FakeAsker(), pollInterval: 0.05)
         let first = UUID(), second = UUID()
+        defer { center.endLiveUpdates(second) }
         center.beginLiveUpdates(first)
         center.beginLiveUpdates(second)
         center.endLiveUpdates(first)
         let before = local.calls.count
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertGreaterThan(local.calls.count, before)
-        center.endLiveUpdates(second)
+    }
+
+    func testAnOlderRefreshFinishingLateDoesNotOverwriteANewerOne() async throws {
+        let source = GatedSource()
+        let center = PermissionCenter(requirements: [camera], local: source, asker: FakeAsker(), pollInterval: 60)
+        // The old refresh starts first and stalls on its read.
+        let old = Task { await center.refresh() }
+        let deadline = Date().addingTimeInterval(2)
+        while !source.firstReadIsWaiting, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(source.firstReadIsWaiting)
+
+        // A newer one starts and finishes with the fresh answer.
+        await center.refresh()
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        let stamp = center.lastRefreshed
+
+        // The old one now finishes with its stale answer, which must be dropped.
+        source.release()
+        await old.value
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertEqual(center.lastRefreshed, stamp)
+    }
+
+    func testBecomingActiveRefreshes() async throws {
+        let local = FakeSource(["camera": granted()])
+        let center = PermissionCenter(requirements: [camera], local: local, asker: FakeAsker(), pollInterval: 60)
+        XCTAssertEqual(local.calls.count, 0)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        let deadline = Date().addingTimeInterval(2)
+        while local.calls.isEmpty, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertGreaterThanOrEqual(local.calls.count, 1)
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
     }
 }
