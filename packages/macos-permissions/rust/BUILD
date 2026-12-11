@@ -23,8 +23,8 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test")
 # gazelle:ignore
 
 # macos_permissions: what macOS's privacy settings (TCC) say about this
-# process, read without a dialog, and the calls that ask. Shared by vrelay and
-# Remote's Mac agent. On other platforms every call answers "unknown", so the
+# process, read without a dialog, and the calls that ask. Used by vrelay;
+# Remote's Mac agent is planned to use it too. On other platforms every call answers "unknown", so the
 # consumers' Linux CI builds and tests it too. Its tests run in each
 # consumer's unit (vrelay's `unit_tests` lists them), so it has no CI unit of
 # its own.

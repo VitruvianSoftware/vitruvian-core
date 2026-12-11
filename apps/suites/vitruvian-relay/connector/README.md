@@ -44,8 +44,12 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 "vrelay-$v/install" --from "vrelay-$v"
 ```
 
-The binaries in a release are signed with our Developer ID and notarized.
-`install --from` checks that signature and refuses a binary that does not
+The two bare binaries in a release (`vrelay` and `install`) are signed with
+our Developer ID and notarized. The app bundle (`Vitruvian Relay.app`) is
+signed too; notarizing it is coming in a separate change to the release
+workflow. A release fetched with `curl`, as above, is not marked as
+downloaded, so macOS does not check notarization for it either way.
+`install --from` checks the signature and refuses a binary that does not
 have one; it never signs anything itself. The rest of the tarball is not
 signed, so it is pinned by the signed `install`: when the release is built,
 the hashes of `node_modules/` (the code that runs remote calls) and of
@@ -86,8 +90,9 @@ setup, not in the middle of a remote call.
 ```
 
 Run it in a terminal on the Mac, with vrelay running. (The installer ends by
-suggesting it, and `vrelay login` offers to run it.) It asks, one question at
-a time:
+suggesting it, and `vrelay login` offers to run it.) If a dialog is still open
+on the Mac, answer it first: vrelay asks one thing at a time. It asks, one
+question at a time:
 
 - **Folders.** Desktop, Documents and Downloads, if `allowed_folders` in
   `rules.toml` reaches into them. It then makes macOS show its dialogs on the
@@ -112,7 +117,9 @@ about two minutes, it says so; run it again any time.
 **See where things stand.** `vrelay status` and the MCP `status` tool end with
 a Permissions block: each item is allowed, not allowed, not asked yet or
 unknown. Right after vrelay starts it says "Permissions: being checked; try
-again in a minute." If vrelay isn't running, or is an older version, it says
+again in a minute." If the checks stop landing (one hangs every time), after
+three minutes it says "Permissions: the last check didn't finish. vrelay keeps
+trying; if this stays, restart vrelay." If vrelay isn't running, or is an older version, it says
 "Permissions: not known (vrelay is not running, or is older than this
 version)." While dialogs are open it adds "Waiting for an answer on
 the Mac". If nothing has been asked yet it points at `vrelay permissions`. The
@@ -123,11 +130,16 @@ where to turn the switch on (System Settings → Privacy & Security → the righ
 pane → Vitruvian Relay), or to run `vrelay permissions` on the Mac. It is added
 only when all of these hold:
 
-- the first 512 bytes of the result contain `EPERM` as a whole word, or
-  "operation not permitted" in any case;
+- the first 512 bytes of the result contain `EPERM` as a whole word,
+  "operation not permitted" in any case, or osascript's refusal "Not
+  authorized to send Apple events" (error -1743) in any case, which always
+  points at AppleScript (the Automation pane);
 - the result is at most 4096 bytes;
 - the matching switch isn't already shown as allowed;
 - the added line still fits inside the size limit for a result.
+
+Accessibility refusals don't get a hint. AppleScript refusals get one when
+they say "Not authorized to send Apple events".
 
 Long output, or a result too big to fit the line, gets nothing added. This is
 a text match, not proof that macOS was the cause: a short file that happens to
