@@ -20,6 +20,7 @@
 
 import AppKit
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import MacPermissions
@@ -429,7 +430,7 @@ final class PermissionCenterTests: XCTestCase {
     /// shows the answer the ask recorded instead of "Can't check".
     func testAnAutomationTargetAllowedWhileClosedTurnsGreenAfterTheAsk() async throws {
         let suite = "PermissionCenterTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let music = AutomationTarget(bundleID: "com.example.music", name: "Music")
         let automation = PermissionRequirement(.automation, reason: "r", automationTargets: [music])
@@ -470,7 +471,7 @@ final class PermissionCenterTests: XCTestCase {
     /// status source, so both must use the same store.
     func testOneDefaultsStoreBacksTheDefaultSourceAndAsker() throws {
         let suite = "PermissionCenterTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let center = PermissionCenter(requirements: [camera], defaults: defaults)

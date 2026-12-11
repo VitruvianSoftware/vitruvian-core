@@ -50,8 +50,9 @@ filegroup(
     ],
 )
 
-# Depends only on the package itself (no macos-test-support): the mirrors copy
-# this folder beside the app, where a path to macos-test-support would not resolve.
+# The tests use macos-test-support's scratch UserDefaults suites. Every mirror that
+# copies this folder also copies macos-test-support beside it, so Package.swift's
+# ../macos-test-support path resolves there too.
 swift_test(
     name = "MacPermissionsTests",
     srcs = glob(["Tests/MacPermissionsTests/**/*.swift"]),
@@ -59,5 +60,8 @@ swift_test(
     # nothing that asks, and that the README names every framework they import.
     data = ["README.md"] + glob(["Sources/MacPermissions/**/*.swift"]),
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":MacPermissions"],
+    deps = [
+        ":MacPermissions",
+        "//packages/macos-test-support:MacTestSupport",
+    ],
 )

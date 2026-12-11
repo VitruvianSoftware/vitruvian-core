@@ -20,6 +20,7 @@
 
 import AppKit
 import SwiftUI
+import MacTestSupport
 import XCTest
 
 @testable import MacPermissions
@@ -449,7 +450,7 @@ final class ViewLogicTests: XCTestCase {
         let restore = quietWindows()
         defer { restore() }
         let suite = "ViewLogicTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = center()
 
@@ -492,7 +493,7 @@ final class ViewLogicTests: XCTestCase {
 
     func testPresentIfNeededDoesNothingOnceShown() throws {
         let suite = "ViewLogicTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let center = center()
         PermissionsOnboarding.markShown(center.requirements, defaults: defaults)

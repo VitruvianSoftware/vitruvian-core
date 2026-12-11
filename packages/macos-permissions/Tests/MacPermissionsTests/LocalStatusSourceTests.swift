@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import MacPermissions
@@ -32,7 +33,7 @@ final class LocalStatusSourceTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suiteName = "MacPermissionsTests.\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suiteName)
+        defaults = ScratchDefaults.suite(named: suiteName)
     }
 
     override func tearDown() {
