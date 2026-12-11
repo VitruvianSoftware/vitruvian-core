@@ -55,6 +55,12 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        // The AppleScript row can only be read while System Events runs.
+        // Once a launch from here is done, read the rows again rather than
+        // waiting for the next poll.
+        SystemEventsStarter().startIfNeeded { [center] _ in
+            Task { @MainActor in await center.refresh() }
+        }
         present()
     }
 

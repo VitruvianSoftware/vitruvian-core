@@ -8,9 +8,11 @@ It asks macOS for nothing itself and needs no permission of its own. It reads th
 
 It quits when the person closes its window (Continue, Skip for now, the close button or Cmd-W), and only then. The window hides itself while System Settings covers it, so the app doesn't quit on its last window closing, and turns off macOS's automatic and sudden termination while the window is up (`SetupLifecycle`).
 
+On launch it starts System Events in the background (hidden, not brought forward) if it isn't running, and leaves it running on exit (`SystemEventsStarter`). macOS can only say whether vrelay may control System Events while System Events runs, so without it the AppleScript row can read "Can't check" after vrelay restarts.
+
 ## Layout
 
-- `Sources/VrelaySetupCore/`: the rows (`VrelayRequirements`), how it runs `vrelay` (`VrelayBridge`, `CommandRunner`), the asker (`VrelayAsker`) and when the app ends (`SetupLifecycle`).
+- `Sources/VrelaySetupCore/`: the rows (`VrelayRequirements`), how it runs `vrelay` (`VrelayBridge`, `CommandRunner`), the asker (`VrelayAsker`), when the app ends (`SetupLifecycle`) and starting System Events (`SystemEventsStarter`).
 - `Sources/VrelaySetup/`: the `@main` app, kept apart so the tests link without a second `main`.
 - `Tests/`: the rows, the bridge and asker against a fake runner, and the real runner against `/bin/sh`.
 

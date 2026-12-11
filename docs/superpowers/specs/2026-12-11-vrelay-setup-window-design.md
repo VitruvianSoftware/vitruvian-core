@@ -150,6 +150,8 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
   when the panel closes (its `NSWindow.willCloseNotification`), not when its last window closes: the docking
   code orders the panel out while System Settings covers it, and on macOS 27.2.1 AppKit then quit the app with
   no click. Automatic and sudden termination are off while the panel is up.
+- **System Events** is started in the background on launch, if it isn't running, and left running on exit, so
+  vrelay's AppleScript read gets a real answer instead of "Can't check".
 - **Which vrelay the setup app runs:** `../../MacOS/vrelay` relative to the setup app, which is always the same
   version.
 - **Screen session test:** no `SSH_CONNECTION` or `SSH_TTY`, and the setup app is present. If `open` fails, fall
