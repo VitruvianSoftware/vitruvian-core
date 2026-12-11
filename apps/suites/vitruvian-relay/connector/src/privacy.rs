@@ -466,6 +466,14 @@ fn says_blocked(head: &str) -> bool {
     })
 }
 
+/// Whether `head` holds osascript's refusal (error -1743, "Not authorized
+/// to send Apple events to …"), in any case. It never says EPERM, and it
+/// is always AppleScript's switch (Automation), whatever the call was given.
+fn says_apple_events_refused(head: &str) -> bool {
+    head.to_ascii_lowercase()
+        .contains("not authorized to send apple events")
+}
+
 /// The arguments that name a path, in the order they are looked at.
 const PATH_ARGS: [&str; 4] = ["path", "source", "destination", "directory"];
 
@@ -524,7 +532,8 @@ fn blamed(args: &serde_json::Value, home: &std::path::Path) -> Service {
 }
 
 /// What to add to a tool's text when macOS refused it (`Operation not
-/// permitted`, `EPERM`) and the switch it needs is not on (or there is no
+/// permitted`, `EPERM`, or osascript's "Not authorized to send Apple
+/// events") and the switch it needs is not on (or there is no
 /// report to say): where in System Settings to turn it on. `None` for any
 /// other text (only the first [`BLOCKED_LOOK_BYTES`] bytes are read), for a
 /// switch that is on, and for text that already says it.
@@ -540,10 +549,14 @@ pub fn blocked_hint(
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    if !says_blocked(&text[..end]) {
+    let head = &text[..end];
+    let service = if says_apple_events_refused(head) {
+        Service::AppleScript
+    } else if says_blocked(head) {
+        blamed(args, home)
+    } else {
         return None;
-    }
-    let service = blamed(args, home);
+    };
     let allowed = report
         .and_then(|r| r.items.iter().find(|(s, _)| *s == service))
         .is_some_and(|(_, st)| *st == State::Allowed);

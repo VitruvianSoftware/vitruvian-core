@@ -689,7 +689,7 @@ fn eperm_counts_only_as_a_whole_word() {
         "EPERM_X",
         "9EPERM",
         "NOEPERMISSION",
-        "PERMITTEDX",
+        "PREEPERM",
     ] {
         assert_eq!(blocked("x", json!({}), text, None), None, "{text}");
     }
@@ -702,4 +702,52 @@ fn eperm_counts_only_as_a_whole_word() {
     ] {
         assert!(blocked("x", json!({}), text, None).is_some(), "{text}");
     }
+}
+
+/// osascript's own refusal (error -1743) says neither EPERM nor "operation
+/// not permitted". It is AppleScript's switch whatever the call was given.
+const APPLE_EVENTS_REFUSAL: &str =
+    "36:52: execution error: Not authorized to send Apple events to Finder. (-1743)";
+
+#[test]
+fn hint_for_the_real_applescript_refusal() {
+    for args in [
+        json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        json!({"command": "/bin/sh run.sh"}),
+        json!({"path": "/Users/me/Desktop/a.scpt"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            blocked("start_process", args.clone(), APPLE_EVENTS_REFUSAL, None),
+            Some(hint("Automation")),
+            "{args}"
+        );
+    }
+    // Any case, as a shell may print it.
+    assert_eq!(
+        blocked("x", json!({}), "not authorized to send apple events", None),
+        Some(hint("Automation"))
+    );
+    // Not when AppleScript is allowed.
+    let r = fixed_with(Service::AppleScript, State::Allowed);
+    assert_eq!(
+        blocked("x", json!({}), APPLE_EVENTS_REFUSAL, Some(&r)),
+        None
+    );
+    assert!(blocked(
+        "x",
+        json!({}),
+        APPLE_EVENTS_REFUSAL,
+        Some(&fixed_with(Service::AppleScript, State::NotAllowed))
+    )
+    .is_some());
+    // Only near the start, as for EPERM.
+    let marker = "Not authorized to send Apple events";
+    let inside = format!("{}{marker}", "x".repeat(BLOCKED_LOOK_BYTES - marker.len()));
+    let outside = format!("{}{marker}", "x".repeat(BLOCKED_LOOK_BYTES));
+    assert_eq!(
+        blocked("x", json!({}), &inside, None),
+        Some(hint("Automation"))
+    );
+    assert_eq!(blocked("x", json!({}), &outside, None), None);
 }

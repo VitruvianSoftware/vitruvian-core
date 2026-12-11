@@ -1125,6 +1125,10 @@ struct Shared<T, A> {
     /// and `logout` send): rewrite the status at once and check that the
     /// sign-in is still there.
     check_now: Arc<tokio::sync::Notify>,
+    /// Nudged by a finished permission read: rewrite the status at once,
+    /// and nothing else. Never [`Shared::check_now`], whose sign-in check
+    /// takes the link down when the Keychain answers "no" for a moment.
+    rewrite_status: Arc<tokio::sync::Notify>,
     /// The last macOS permission report, as the reader keeps it for
     /// `status.json`: what a blocked call is explained from, with no disk
     /// read. Empty until the first read lands, or if this link reads none.
@@ -2171,6 +2175,8 @@ struct Status {
     awake: Arc<Awake>,
     /// The reloader's nudge (`Shared::check_now`).
     check_now: Arc<tokio::sync::Notify>,
+    /// The permission reader's nudge (`Shared::rewrite_status`).
+    rewrite_status: Arc<tokio::sync::Notify>,
     /// How many calls are running right now: `vrelay update` waits for none.
     in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
     /// The last macOS permission report (`privacy::Report::to_json`), once
@@ -2563,6 +2569,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules_state: Arc::new(Mutex::new(rules_state(&self.rules, 0, None))),
             reloads: AtomicU64::new(0),
             check_now: Arc::new(tokio::sync::Notify::new()),
+            rewrite_status: Arc::new(tokio::sync::Notify::new()),
             permissions: permissions.clone(),
             home: self.home.clone(),
             #[cfg(test)]
@@ -2588,7 +2595,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 self.timing.permissions_every,
                 read_permissions.clone(),
                 permissions.clone(),
-                shared.check_now.clone(),
+                shared.rewrite_status.clone(),
                 self.log.clone(),
             ))
         });
@@ -2614,6 +2621,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules: shared.rules_state.clone(),
             awake: shared.awake.clone(),
             check_now: shared.check_now.clone(),
+            rewrite_status: shared.rewrite_status.clone(),
             in_flight: {
                 let s = shared.clone();
                 Arc::new(move || s.calls.lock().unwrap().in_flight())
@@ -2752,6 +2760,8 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 _ = tick.tick() => status.write(),
                 // A reload: say so now, not at the next tick.
                 _ = status.check_now.notified() => status.write(),
+                // A permission read landed.
+                _ = status.rewrite_status.notified() => status.write(),
                 _ = stopped(shutdown) => return None,
             }
         }
@@ -3032,6 +3042,8 @@ async fn session<T: Tools, A: Asker>(
                 }
                 status.write();
             }
+            // A permission read landed: write it out, with no sign-in check.
+            _ = shared.rewrite_status.notified() => status.write(),
             Some(f) = out_rx.recv() => {
                 let at = Instant::now();
                 if let Err(e) = send(&mut sink, &f, t.send_timeout).await {

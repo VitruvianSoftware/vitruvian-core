@@ -1105,3 +1105,16 @@ fn the_updater_looks_for_the_app_by_the_name_the_package_gives_it() {
         vitruvian_relay_connector::update::RELEASE_APP
     );
 }
+
+#[test]
+fn vrelay_permissions_looks_for_the_app_where_the_installer_puts_it() {
+    for home in ["/Users/me", "/Users/someone else", "/private/var/home"] {
+        let home = Path::new(home);
+        assert_eq!(
+            vitruvian_relay_connector::permissions::app_path(home),
+            crate::Paths::for_home(home).app,
+            "{}",
+            home.display()
+        );
+    }
+}

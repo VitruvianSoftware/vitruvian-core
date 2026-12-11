@@ -219,16 +219,27 @@ pub fn permissions(dir: &Path, now: u64) -> Option<crate::privacy::Report> {
 
 /// What `vrelay status` says about the macOS permissions.
 fn permissions_text(dir: &Path, now: u64) -> String {
-    if let Some(r) = permissions(dir, now) {
-        return crate::privacy::render(&r);
-    }
+    const NOT_KNOWN: &str =
+        "Permissions: not known (vrelay is not running, or is older than this version).\n";
+    let Some(status) = fresh_status(dir, now) else {
+        return NOT_KNOWN.into();
+    };
     // A running vrelay that reads them writes the key from the start
     // (`null` until its first read lands); an older one never writes it.
-    let reading = fresh_status(dir, now).is_some_and(|v| v.get("permissions").is_some());
-    if reading {
-        "Permissions: being checked; try again in a minute.\n".into()
-    } else {
-        "Permissions: not known (vrelay is not running, or is older than this version).\n".into()
+    match status.get("permissions") {
+        Some(Value::Null) => "Permissions: being checked; try again in a minute.\n".into(),
+        Some(v) => match crate::privacy::Report::from_json(v) {
+            Some(r) if now.saturating_sub(r.checked_at) <= PERMISSIONS_STALE_SECS => {
+                crate::privacy::render(&r)
+            }
+            // The reads stopped landing: one hangs or panics every time.
+            Some(_) => "Permissions: the last check didn't finish. vrelay keeps trying; if \
+                        this stays, restart vrelay.\n"
+                .into(),
+            // Not a report: damaged, or written by something else.
+            None => NOT_KNOWN.into(),
+        },
+        None => NOT_KNOWN.into(),
     }
 }
 
@@ -769,6 +780,8 @@ mod permissions_tests {
     const NOT_KNOWN: &str =
         "Permissions: not known (vrelay is not running, or is older than this version).\n";
     const BEING_CHECKED: &str = "Permissions: being checked; try again in a minute.\n";
+    const DIDNT_FINISH: &str = "Permissions: the last check didn't finish. vrelay keeps \
+                                trying; if this stays, restart vrelay.\n";
 
     fn perms_at(checked_at: u64) -> String {
         format!(
@@ -789,8 +802,31 @@ mod permissions_tests {
         write_status(&dir, &perms_at(1000 - 181));
         assert_eq!(permissions(&dir, 1000), None);
         let out = render(&dir, 1000);
-        assert!(out.ends_with(BEING_CHECKED), "{out}");
+        assert!(out.ends_with(DIDNT_FINISH), "{out}");
+        assert!(!out.contains("being checked"), "{out}");
         assert!(!out.contains("Desktop folder"), "{out}");
+    }
+
+    /// A `permissions` value that is not a report (damaged, or written by
+    /// something else) is not a check in progress: the existing line.
+    #[test]
+    fn a_damaged_report_is_not_known() {
+        let dir = test_dir("status-perms-damaged");
+        for p in [
+            r#"{"items":{}}"#,
+            r#"{"checked_at":"x"}"#,
+            r#""text""#,
+            "7",
+            "[]",
+        ] {
+            write_status(
+                &dir,
+                &format!(r#"{{"state":"connected","updated_unix":999,"permissions":{p}}}"#),
+            );
+            assert_eq!(permissions(&dir, 1000), None, "{p}");
+            let out = render(&dir, 1000);
+            assert!(out.ends_with(NOT_KNOWN), "{p}: {out}");
+        }
     }
 
     /// The running agent writes `"permissions": null` until its first check

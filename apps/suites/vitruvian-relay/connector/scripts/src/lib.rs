@@ -666,7 +666,7 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
         prep.discard();
         return Err(format!("{e}\n{NOT_REPLACED}"));
     }
-    finish(i, &p, &prep, wait)?;
+    finish(i, &p, &prep, wait, out)?;
     // It passed in staging, and a rename keeps pnpm's relative links, so
     // this should not fail; if it does, the agent is already running.
     let rg = layout::find_rg(&p.node_modules, &prep.platform).map_err(|e| {
@@ -1104,8 +1104,16 @@ pub fn bin_link_target() -> PathBuf {
 /// file up to 0.1.5, a link since) aside, the new app in, link `vrelay` to it,
 /// then the package, `bridge.json` and the plist, and load the agent. If any
 /// of that fails and there was an install before, it is put back and started
-/// again: an update must never leave the Mac with no working connector.
-fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()> {
+/// again: an update must never leave the Mac with no working connector. Once
+/// the new one is running, failing to remove the old copies is only a warning
+/// in `out`.
+fn finish(
+    i: &Install,
+    p: &Paths,
+    prep: &Prepared,
+    wait: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
     let old = Old::of(p);
     old.remove()?;
     let exists = |path: &Path| std::fs::symlink_metadata(path).is_ok();
@@ -1138,9 +1146,9 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         }
         std::fs::rename(&prep.node_modules, &p.node_modules)
             .map_err(|e| format!("move {} into place: {e}", p.node_modules.display()))?;
-        fail_point("bridge")?;
         let bridge = serde_json::json!({"node": utf8(&i.node)?, "entry": utf8(&p.entry)?});
         write_private(&p.bridge_json, format!("{bridge:#}\n").as_bytes())?;
+        fail_point("bridge")?;
         let plist_dir = p.plist.parent().expect("the plist has a folder");
         std::fs::create_dir_all(plist_dir)
             .map_err(|e| format!("create {}: {e}", plist_dir.display()))?;
@@ -1149,14 +1157,27 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         load(&i.tools, i.uid, LABEL, &p.plist, &p.log)
     })();
     match placed {
-        Ok(()) => old.remove(),
+        // The new version is running: a leftover `.old` is not worth a roll
+        // back (that would stop a working agent). The next install removes it.
+        Ok(()) => {
+            if let Err(e) = fail_point("clean").and_then(|()| old.remove()) {
+                say(
+                    out,
+                    &format!(
+                        "warning: could not remove the previous version's copy ({e}). The new \
+                         version is installed and running; the next install removes it."
+                    ),
+                );
+            }
+            Ok(())
+        }
         Err(e) => Err(roll_back(i, p, prep, &before, e, wait)),
     }
 }
 
 // Test-only: the step at which [`finish`] fails, for the steps no fake
-// command can break (creating the link; writing `bridge.json`, whose temp file
-// has a random name). Per thread, so parallel tests do not see each other's.
+// command can break (creating the link; just after writing `bridge.json`,
+// whose temp file has a random name; removing the `.old` copies). Per thread, so parallel tests do not see each other's.
 #[cfg(test)]
 thread_local! {
     static FAIL_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };

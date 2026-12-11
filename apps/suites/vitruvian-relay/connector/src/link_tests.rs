@@ -520,13 +520,15 @@ impl Asker for FakeAsker {
 }
 
 /// Hands out `tok-1`, `tok-2`, ... (or nothing, while `none` is set; or
-/// "sign in again", while `refused` is set). `asked` counts every call.
+/// "sign in again", while `refused` is set). `asked` counts every call;
+/// `sign_in_checks` counts every [`TokenSource::signed_in`].
 #[derive(Default)]
 struct FakeTokens {
     n: AtomicUsize,
     asked: AtomicUsize,
     none: AtomicBool,
     refused: AtomicBool,
+    sign_in_checks: AtomicUsize,
 }
 
 impl TokenSource for FakeTokens {
@@ -548,6 +550,7 @@ impl TokenSource for FakeTokens {
 
     /// `none` stands for `vrelay logout` (no token.json).
     fn signed_in(&self) -> bool {
+        self.sign_in_checks.fetch_add(1, Ordering::SeqCst);
         !self.none.load(Ordering::SeqCst)
     }
 }
@@ -3025,6 +3028,44 @@ async fn permissions_are_checked_again_on_their_own_tick() {
     until("three checks", || check_no(&dir).is_some_and(|i| i >= 3)).await;
 }
 
+/// A finished permission read rewrites `status.json` and nothing else: it
+/// never runs the sign-in check, which takes the link down when the
+/// Keychain answers "no" for a moment. A reload still runs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_read_never_checks_the_sign_in() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-no-sign-in-check");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    // No status tick (it checks the sign-in too) in the test's time: each
+    // read must write the status itself.
+    p.timing.status_every = Duration::from_secs(60);
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some(counting_check(n.clone()));
+    let tokens = p.tokens.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    until("four reads in the status", || {
+        check_no(&dir).is_some_and(|i| i >= 4)
+    })
+    .await;
+    assert_eq!(
+        tokens.sign_in_checks.load(Ordering::SeqCst),
+        0,
+        "a permission read checked the sign-in"
+    );
+    // A reload (`vrelay logout` sends one) still checks it.
+    run.reload.send(()).await.unwrap();
+    until("the reload's sign-in check", || {
+        tokens.sign_in_checks.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+}
+
 /// A `vrelay permissions` request whose AppleScript dialog nobody answers
 /// (the asker waits until the test lets it go): the reads go on, on their
 /// own tick, and the status says what waits for an answer. Once answered,
@@ -4508,6 +4549,39 @@ async fn an_allowed_switch_or_an_ordinary_result_gets_no_hint() {
     *tools.reply.lock().unwrap() = Some(("no such file".into(), true));
     c.call("c2", "read_file", json!({"path": "/Users/me/Desktop/b"}));
     assert_eq!(text(&c.result().await), "no such file");
+}
+
+/// osascript's refusal (-1743) gets AppleScript's switch, within the same
+/// 4096-byte limit as any other refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_applescript_refusal_says_to_turn_on_automation() {
+    let refusal = "36:52: execution error: Not authorized to send Apple events to Finder. (-1743)";
+    let automation = BLOCKED_HINT.replace("Files & Folders", "Automation");
+    let long = format!("{refusal}\n{}", "line of output\n".repeat(400));
+    assert!(long.len() > 4096);
+    for (name, reply, want) in [
+        (
+            "short",
+            refusal.to_string(),
+            format!("{refusal}{automation}"),
+        ),
+        ("long", long.clone(), long.clone()),
+    ] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-applescript-{name}"));
+        let p = parts();
+        *p.tools.reply.lock().unwrap() = Some((reply, true));
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        c.call(
+            "c1",
+            "start_process",
+            json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        );
+        let r = c.result().await;
+        assert!(r.is_error, "{name}");
+        assert_eq!(text(&r), want, "{name}");
+    }
 }
 
 /// Long output that holds the words (a listing, a file) is not a refusal.

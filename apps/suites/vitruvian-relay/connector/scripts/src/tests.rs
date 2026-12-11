@@ -2198,6 +2198,43 @@ fn upgrade_from_regular_file_layout() {
     assert!(!p.share.join("Vitruvian Relay.app.old").exists());
 }
 
+/// The new version is in and running when the previous one's `.old` copies
+/// are removed: if that fails, the install says so and still succeeds (a
+/// roll back now would stop a working agent over a leftover folder).
+#[test]
+fn a_leftover_old_copy_is_reported_not_an_install_failure() {
+    let w = ok_world("app-old-left");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    std::fs::write(w.t.join("calls.log"), "").unwrap();
+    let (r, out) = {
+        let _fail = FailAt::set("clean");
+        w.run()
+    };
+    r.unwrap_or_else(|e| panic!("the install failed over the .old copy: {e}\n{out}"));
+    assert!(
+        out.contains("warning: could not remove the previous version's copy")
+            && out.contains("injected failure at clean"),
+        "{out}"
+    );
+    assert!(out.contains("Installed vrelay as the LaunchAgent"), "{out}");
+    // The new version is in place; the old copies are what was left.
+    assert_eq!(
+        std::fs::read_link(&p.bin).unwrap(),
+        Path::new("Vitruvian Relay.app/Contents/MacOS/vrelay")
+    );
+    assert!(p.app_bin.exists());
+    assert!(p.share.join("Vitruvian Relay.app.old").exists());
+    // Loaded once, by the install; no roll back.
+    let calls = w.calls();
+    let load = format!("launchctl bootstrap gui/{UID} {}\n", p.plist.display());
+    assert_eq!(calls.matches(&load).count(), 1, "{calls}");
+    assert!(w.t.join("loaded").exists());
+    // The next install removes what was left.
+    w.run().0.unwrap();
+    assert_new_layout(&p);
+}
+
 #[test]
 fn rollback_restores_regular_file_layout() {
     let w = ok_world("app-rollback-file");
@@ -2456,7 +2493,8 @@ impl Drop for FailAt {
 enum Step {
     /// The new app is in place; `vrelay` (moved aside) is not linked yet.
     Link,
-    /// The app, the link and `node_modules` are in; `bridge.json` is next.
+    /// The app, the link and `node_modules` are in, and the new
+    /// `bridge.json` is written; the plist is next.
     Bridge,
     /// All that and `bridge.json`; moving the plist in fails (the fake
     /// `launchctl bootout` makes the staged plist go missing).
@@ -2557,13 +2595,12 @@ fn fail_at_step(step: Step, previous: Previous) {
     let calls = w.calls();
     let load = format!("launchctl bootstrap gui/{UID} {}\n", p.plist.display());
     assert_eq!(calls.matches(&load).count(), 1, "{what}: {calls}");
-    assert!(
-        calls
-            .find("launchctl bootout gui/501/com.vitruvian.vrelay\n")
-            .unwrap()
-            < calls.find(&load).unwrap(),
-        "{what}: {calls}"
-    );
+    // Two bootouts: the installer's, then the roll back's own (whatever
+    // half-loaded), and that second one comes before the old agent loads.
+    let bootout = "launchctl bootout gui/501/com.vitruvian.vrelay\n";
+    let bootouts: Vec<usize> = calls.match_indices(bootout).map(|(i, _)| i).collect();
+    assert_eq!(bootouts.len(), 2, "{what}: {calls}");
+    assert!(bootouts[1] < calls.find(&load).unwrap(), "{what}: {calls}");
     assert!(w.t.join("loaded").exists(), "{what}");
 }
 
