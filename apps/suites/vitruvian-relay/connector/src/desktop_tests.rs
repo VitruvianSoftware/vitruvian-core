@@ -1360,3 +1360,69 @@ fn the_wrapper_stops_the_command_when_launchd_boots_the_job_out() {
     assert!(w.calls().is_empty(), "{:?}", w.calls());
     let _ = std::fs::remove_dir_all(&w.dir);
 }
+
+/// vrelay runs from `Vitruvian Relay.app`, whose name has a space: the job
+/// must run the executable inside it as one argument, never split in two.
+#[test]
+fn one_off_wrapper_quotes_path_with_space() {
+    // The rendered plist names the whole path as one program argument.
+    let exe = PathBuf::from("/tmp/x/Vitruvian Relay.app/Contents/MacOS/vrelay");
+    let dir = PathBuf::from("/s/oneoff-1");
+    let args = vec!["status".to_string()];
+    let xml = job_plist(&spec(&dir, &args, &[], &exe)).unwrap();
+    assert!(
+        xml.contains(
+            "<string>/tmp/x/Vitruvian Relay.app/Contents/MacOS/vrelay</string>\n    \
+             <string>status</string>"
+        ),
+        "{xml}"
+    );
+    let p = parse_plist(&xml);
+    assert_eq!(p.command(), [exe.display().to_string(), "status".into()]);
+
+    // And run as launchd would run it: the plist's own ProgramArguments, with
+    // a fake vrelay at such a path that prints its arguments.
+    let w = Wrapper::new("desk-wrap-space");
+    let app_exe = w.dir.join("x/Vitruvian Relay.app/Contents/MacOS/vrelay");
+    std::fs::create_dir_all(app_exe.parent().unwrap()).unwrap();
+    std::fs::write(
+        &app_exe,
+        "#!/bin/sh\necho \"ran $0\"; for a in \"$@\"; do printf '[%s]\\n' \"$a\"; done; exit 3\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&app_exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let job = w.dir.join("job");
+    std::fs::create_dir_all(&job).unwrap();
+    let exit_file = job.join("exit");
+    let launchctl = w.fake_launchctl.display().to_string();
+    let args = vec!["status".to_string(), "a b".to_string()];
+    let spec = JobSpec {
+        label: "dev.vitruvian.vrelay.oneoff.1",
+        target: "gui/501/dev.vitruvian.vrelay.oneoff.1",
+        folder: &job,
+        exit_file: &exit_file,
+        out_log: Path::new("/x/out.log"),
+        err_log: Path::new("/x/err.log"),
+        // This test process stands for the outer command, alive throughout.
+        outer_pid: std::process::id(),
+        launchctl: &launchctl,
+        exe: &app_exe,
+        args: &args,
+        env: &[],
+        cwd: None,
+    };
+    let argv = parse_plist(&job_plist(&spec).unwrap()).argv;
+    let out = std::process::Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        format!("ran {}\n[status]\n[a b]\n", app_exe.display())
+    );
+    assert_eq!(std::fs::read_to_string(&exit_file).unwrap().trim(), "3");
+    assert!(w.calls().is_empty(), "{:?}", w.calls());
+    let _ = std::fs::remove_dir_all(&w.dir);
+}

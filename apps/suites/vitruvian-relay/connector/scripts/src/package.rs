@@ -268,8 +268,8 @@ pub fn shorten_store_links(nm: &Path) -> Result<usize> {
 /// -`). Filling `install`'s payload slot ([`crate::payload::seal`]) breaks the
 /// one the linker put on it, and an arm64 Mac kills a binary whose signature
 /// is broken; the app, freshly assembled, has none that covers the bundle.
-/// For an unsigned package only (tests and checks); a release is signed
-/// properly.
+/// For an unsigned package (tests and checks) and the app of an
+/// `install --unsigned` only; a release is signed properly.
 pub fn resign_ad_hoc(tools: &Tools, binary: &Path) -> Result<()> {
     let out = Command::new(&tools.codesign)
         .args(["--force", "--sign", "-"])

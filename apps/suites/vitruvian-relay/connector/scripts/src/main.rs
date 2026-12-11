@@ -26,35 +26,17 @@
 //! Bazel: `install --from vrelay-<version>` installs that release (its
 //! binaries are already signed; see `vrelay_install::verify_prebuilt`) and
 //! `install --uninstall` removes vrelay.
+//!
+//! Everything but this process's own environment, user and tools is in
+//! `vrelay_install::run_install`, where the tests run it against fakes.
 
-use std::path::PathBuf;
-
-use vitruvian_relay_connector::bridge::dc_home;
 use vitruvian_relay_connector::Result;
-use vrelay_install::{install, payload, resolve_node, uninstall, Inputs, Install, Timing, Tools};
+use vrelay_install::{payload, run_install, run_uninstall, Entry, Timing, Tools};
 
 const SCRIPT: &str = match option_env!("VRELAY_SCRIPT") {
     Some(s) => s,
     None => "install",
 };
-const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:install \
-                     [-- [--unsigned] [--node /absolute/path/to/node]]\n       \
-                     install --from <unpacked release folder> [--node /absolute/path/to/node]\n       \
-                     install --verify-payload <unpacked release folder>\n       \
-                     install --uninstall";
-
-/// vrelay's state folder as `vrelay` itself sees it (`VRELAY_HOME`, else under
-/// this home): the lock `vrelay update` holds is in it.
-fn state_dir(home: &std::path::Path) -> PathBuf {
-    vitruvian_relay_connector::config::Config::from_lookup(|k| {
-        if k == "HOME" {
-            Some(home.to_string_lossy().into_owned())
-        } else {
-            std::env::var(k).ok()
-        }
-    })
-    .dir
-}
 
 /// The person running it, never root: a LaunchAgent is per user.
 fn uid() -> Result<u32> {
@@ -69,106 +51,21 @@ fn uid() -> Result<u32> {
     Ok(uid)
 }
 
-fn run_install(args: &[String]) -> Result<()> {
-    let mut unsigned = false;
-    let mut node = None;
-    let mut from = None;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
-            "--unsigned" => unsigned = true,
-            "--node" => node = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
-            "--from" => from = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
-            // Only the check `--from` starts with; nothing is installed.
-            "--verify-payload" if args.len() == 2 => {
-                let dir = PathBuf::from(it.next().ok_or(USAGE)?);
-                payload::verify_with_baked(&dir)?;
-                println!(
-                    "{}: the payload is what this installer was built with",
-                    dir.display()
-                );
-                return Ok(());
-            }
-            "--uninstall" if args.len() == 1 => return run_uninstall(&[]),
-            _ => return Err(USAGE.into()),
-        }
-    }
-    if from.is_some() && unsigned {
-        return Err(format!(
-            "--from and --unsigned cannot go together: a release is installed only with the \
-             Developer ID signature it was built with.\n{USAGE}"
-        ));
-    }
-    let uid = uid()?;
-    let home = dc_home(std::env::var_os("HOME"))?;
-    let inputs = match &from {
-        Some(dir) => Inputs::from_release_dir(dir)?,
-        None => {
-            let mut runfiles = Vec::new();
-            if let Some(d) = std::env::var_os("RUNFILES_DIR") {
-                runfiles.push(PathBuf::from(d));
-            }
-            if let Ok(exe) = std::env::current_exe() {
-                let mut d = exe.into_os_string();
-                d.push(".runfiles");
-                runfiles.push(PathBuf::from(d));
-            }
-            Inputs::from_runfiles(&runfiles)?
-        }
-    };
-    // Under `bazel run`, the checkout: a node from in there would not last.
-    let workspace = std::env::var_os("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
-    let path = std::env::var("PATH").ok();
-    let node = resolve_node(node.as_deref(), path.as_deref(), workspace.as_deref())?;
-    let state_dir = state_dir(&home);
-    install(
-        &Install {
-            home,
-            state_dir,
-            uid,
-            inputs,
-            tools: Tools::system(),
-            node,
-            unsigned,
-            from_release: from.is_some(),
-            payload: match payload::baked() {
-                Ok(p) => p,
-                // A damaged slot only matters to an install that needs it.
-                Err(e) if from.is_some() => return Err(e),
-                Err(_) => None,
-            },
-            // `vrelay update` runs this, from its own LaunchAgent.
-            updating: std::env::var_os(vrelay_install::UPDATING_ENV).is_some_and(|v| v == "1"),
-            workspace,
-            timing: Timing::default(),
-        },
-        &mut std::io::stdout(),
-    )
-}
-
-fn run_uninstall(args: &[String]) -> Result<()> {
-    if !args.is_empty() {
-        return Err(
-            "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall".into(),
-        );
-    }
-    let uid = uid()?;
-    let home = dc_home(std::env::var_os("HOME"))?;
-    let state_dir = state_dir(&home);
-    uninstall(
-        &home,
-        &state_dir,
-        uid,
-        &Tools::system(),
-        &mut std::io::stdout(),
-    )
-}
-
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let env = |k: &str| std::env::var_os(k);
+    let entry = Entry {
+        env: &env,
+        uid: &uid,
+        exe: std::env::current_exe().ok(),
+        tools: Tools::system(),
+        payload: payload::baked(),
+        timing: Timing::default(),
+    };
+    let mut out = std::io::stdout();
     let result = match SCRIPT {
-        "uninstall" => run_uninstall(&args),
-        _ => run_install(&args),
+        "uninstall" => run_uninstall(&args, &entry, &mut out),
+        _ => run_install(&args, &entry, &mut out),
     };
     if let Err(e) = result {
         eprintln!("vrelay {SCRIPT}: {e}");

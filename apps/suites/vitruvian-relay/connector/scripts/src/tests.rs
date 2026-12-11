@@ -143,6 +143,8 @@ if [ "$1" = "--verify" ] && [ -e {t}/unsigned-bin ]; then
 fi
 # A plain verification passes; the Developer ID requirement (-R) can fail.
 case "$3" in -R=*) [ -e {t}/fails-requirement ] && {{ echo "code failed to satisfy specified code requirement(s)" >&2; exit 3; }} ;; esac
+# Only the app (a path ending .app) fails it.
+case "$3:$4" in -R=*:*.app) [ -e {t}/app-fails-requirement ] && {{ echo "app failed to satisfy specified code requirement(s)" >&2; exit 3; }} ;; esac
 if [ "$1" = "-dvv" ]; then
   if [ -e {t}/adhoc ]; then
     printf 'Signature=adhoc\nTeamIdentifier=not set\n' >&2
@@ -365,7 +367,20 @@ fn unsigned_flag_skips_signing_with_warning() {
     w.install.unsigned = true;
     let (r, out) = w.run();
     r.unwrap();
-    assert!(!w.calls().contains("codesign"), "{}", w.calls());
+    // No Developer ID signing: the app gets an ad hoc signature only.
+    let calls = w.calls();
+    let signs: Vec<&str> = calls
+        .lines()
+        .filter(|l| l.starts_with("codesign --force"))
+        .collect();
+    assert!(
+        !signs.is_empty()
+            && signs
+                .iter()
+                .all(|l| l.starts_with("codesign --force --sign - ")),
+        "{}",
+        w.calls()
+    );
     assert!(!w.calls().contains("security"), "{}", w.calls());
     assert!(
         out.contains("warning:") && out.contains("unsigned"),
@@ -389,8 +404,11 @@ fn install_signs_and_loads_in_order() {
             .unwrap_or_else(|| panic!("no {needle:?} in {calls}"))
     };
     let sign = pos("codesign --force");
+    // The app is signed as a bundle: its identifier is its CFBundleIdentifier
+    // (dev.vitruvian.vrelay), as the release signs it.
     assert!(
-        lines[sign].contains("--identifier dev.vitruvian.vrelay")
+        lines[sign].ends_with("/Vitruvian Relay.app")
+            && !lines[sign].contains("--identifier")
             && lines[sign].contains("--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98")
             && lines[sign].contains("--options runtime")
             && lines[sign].contains("--timestamp")
@@ -416,7 +434,7 @@ fn install_signs_and_loads_in_order() {
     assert!(out.contains("Developer ID Application: Some One"), "{out}");
     let plist = std::fs::read_to_string(&p.plist).unwrap();
     assert!(
-        plist.contains(&format!("<string>{}</string>", p.bin.display())),
+        plist.contains(&format!("<string>{}</string>", p.app_bin.display())),
         "{plist}"
     );
     let node_dir = w.install.node.parent().unwrap().display().to_string();
@@ -467,7 +485,7 @@ fn reinstall_replaces_the_package() {
         .collect();
     let mut names = names;
     names.sort();
-    assert_eq!(names, ["bridge.json", "node_modules", "vrelay"]);
+    assert_eq!(names, NEW_LAYOUT);
 }
 
 #[test]
@@ -750,7 +768,7 @@ fn a_stop_timeout_cleans_the_staged_copy() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["bridge.json", "node_modules", "vrelay"]);
+    assert_eq!(names, NEW_LAYOUT);
     assert_eq!(std::fs::read(&p.bin).unwrap(), before);
 }
 
@@ -888,7 +906,7 @@ fn install_writes_and_loads_the_update_agent_after_the_main_one() {
         "{plist}"
     );
     assert!(
-        plist.contains(&format!("<string>{}</string>", p.bin.display())),
+        plist.contains(&format!("<string>{}</string>", p.app_bin.display())),
         "{plist}"
     );
     assert_eq!(p.update_log, p.log_dir.join("update-agent.log"));
@@ -927,7 +945,7 @@ fn install_writes_and_loads_the_update_agent_after_the_main_one() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["bridge.json", "node_modules", "vrelay"]);
+    assert_eq!(names, NEW_LAYOUT);
 }
 
 #[test]
@@ -1063,11 +1081,7 @@ fn assert_old_install_is_back(w: &World, old_bridge: &[u8], old_plist: &str) {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .collect();
     names.sort();
-    assert_eq!(
-        names,
-        ["bridge.json", "node_modules", "vrelay"],
-        "nothing staged is left"
-    );
+    assert_eq!(names, NEW_LAYOUT, "nothing staged is left");
 }
 
 #[test]
@@ -1108,6 +1122,7 @@ fn a_failed_first_install_leaves_nothing_to_put_back() {
     assert!(err.contains("vrelay is stopped"), "{err}");
     let p = Paths::for_home(&w.home);
     assert!(!p.bin.exists() && !p.node_modules.exists() && !p.bridge_json.exists());
+    assert!(std::fs::symlink_metadata(&p.app).is_err());
     assert!(!p.plist.exists());
 }
 
@@ -1151,22 +1166,29 @@ fn from_installs_a_release_without_signing_it_again() {
     assert!(!calls.contains("security"), "{calls}");
     assert!(calls.contains("codesign --verify --strict"), "{calls}");
     assert!(calls.contains("codesign -dvv"), "{calls}");
-    // What was checked is the staged copy, which is what ends up installed.
-    let staged = Paths::for_home(&w.home).share.join("vrelay.new");
+    // The release's vrelay is checked where it is, before anything is
+    // copied (the payload hash pins it to this installer). It is not what is
+    // installed: the app is, and vrelay gives the team the app must match.
+    let vrelay = release_of(&w).join("vrelay");
     assert!(
-        calls.contains(&format!("codesign --verify --strict {}", staged.display())),
+        calls.contains(&format!(
+            "codesign --verify --strict {}\n",
+            vrelay.display()
+        )),
         "{calls}"
     );
     // Against the same requirement `vrelay update` uses: the signer's team.
     let requirement =
         vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
-    assert!(
-        calls.contains(&format!(
-            "codesign --verify --strict -R={requirement} {}",
-            staged.display()
-        )),
-        "{calls}"
-    );
+    for checked in [vrelay, release_of(&w).join("Vitruvian Relay.app")] {
+        assert!(
+            calls.contains(&format!(
+                "codesign --verify --strict -R={requirement} {}\n",
+                checked.display()
+            )),
+            "{calls}"
+        );
+    }
     let p = Paths::for_home(&w.home);
     assert_eq!(
         std::fs::read_to_string(&p.bin).unwrap(),
@@ -1199,8 +1221,8 @@ fn from_refuses_an_unsigned_binary_and_changes_nothing() {
     );
     let p = Paths::for_home(&w.home);
     assert!(!p.bin.exists() && !p.plist.exists() && !p.bridge_json.exists());
-    let left: Vec<_> = std::fs::read_dir(&p.share).unwrap().collect();
-    assert!(left.is_empty(), "{left:?}");
+    // Refused before anything was staged.
+    assert!(!p.share.exists(), "nothing was staged");
 }
 
 #[test]
@@ -1498,7 +1520,7 @@ fn from_uses_the_plists_compiled_into_the_installer_and_refuses_other_ones() {
         main,
         render_plist(
             crate::payload::EMBEDDED_PLIST,
-            &p.bin,
+            &p.app_bin,
             &["run"],
             &p.log,
             &plist_path_env(&w.install.node).unwrap()
@@ -1975,4 +1997,415 @@ fn a_stopping_vrelay_finishes_its_calls_before_launchd_would_kill_it() {
     );
     // And the installer waits for the agent to be gone longer than that.
     assert!(Timing::default().bootout(Some(TEMPLATE)) > Duration::from_secs(exit));
+}
+
+// ---- Vitruvian Relay.app: the bundle, the link, upgrade and roll back --------
+
+/// What is in `~/.local/share/vrelay`, sorted.
+fn share_names(p: &Paths) -> Vec<String> {
+    let mut names: Vec<_> = std::fs::read_dir(&p.share)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+const NEW_LAYOUT: [&str; 4] = [
+    "Vitruvian Relay.app",
+    "bridge.json",
+    "node_modules",
+    "vrelay",
+];
+const OLD_LAYOUT: [&str; 3] = ["bridge.json", "node_modules", "vrelay"];
+
+/// The layout this install makes: the app, and `vrelay` a relative link to
+/// the executable inside it.
+fn assert_new_layout(p: &Paths) {
+    assert!(
+        std::fs::symlink_metadata(&p.app).unwrap().is_dir(),
+        "{} is not a folder",
+        p.app.display()
+    );
+    assert!(std::fs::symlink_metadata(&p.bin)
+        .unwrap()
+        .file_type()
+        .is_symlink());
+    assert_eq!(
+        std::fs::read_link(&p.bin).unwrap(),
+        Path::new("Vitruvian Relay.app/Contents/MacOS/vrelay")
+    );
+    assert_eq!(
+        std::fs::canonicalize(&p.bin).unwrap(),
+        std::fs::canonicalize(&p.app_bin).unwrap()
+    );
+    assert_eq!(share_names(p), NEW_LAYOUT, "nothing staged or old is left");
+}
+
+/// Turns an install into what vrelay 0.1.5 left: `vrelay` a plain file (that
+/// says OLD), no app.
+fn make_0_1_5_layout(p: &Paths) {
+    std::fs::remove_dir_all(&p.app).unwrap();
+    std::fs::remove_file(&p.bin).unwrap();
+    std::fs::write(&p.bin, "#!/bin/sh\necho OLD\n").unwrap();
+    std::fs::set_permissions(&p.bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(share_names(p), OLD_LAYOUT);
+}
+
+#[test]
+fn app_paths_are_inside_share() {
+    let p = Paths::for_home(Path::new("/Users/a"));
+    assert_eq!(
+        p.app,
+        Path::new("/Users/a/.local/share/vrelay/Vitruvian Relay.app")
+    );
+    assert_eq!(
+        p.app_bin,
+        Path::new("/Users/a/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay")
+    );
+    // The stable path agents are given does not move.
+    assert_eq!(p.bin, Path::new("/Users/a/.local/share/vrelay/vrelay"));
+}
+
+#[test]
+fn install_lays_out_app_and_link() {
+    let w = ok_world("app-layout");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    // The app is the one assembled around the runfiles vrelay.
+    assert_eq!(
+        std::fs::read(&p.app_bin).unwrap(),
+        std::fs::read(&w.install.inputs.vrelay).unwrap()
+    );
+    let info = std::fs::read_to_string(p.app.join("Contents/Info.plist")).unwrap();
+    assert!(
+        info.contains(&format!(
+            "<string>{}</string>",
+            vitruvian_relay_connector::version::VERSION
+        )),
+        "{info}"
+    );
+    // Signed as a bundle, with the Developer ID, before anything was stopped.
+    let calls = w.calls();
+    let built = p
+        .share
+        .join("Vitruvian Relay.app.build")
+        .join("Vitruvian Relay.app");
+    let sign = calls
+        .find(&format!(
+            "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
+             --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}\n",
+            built.display()
+        ))
+        .unwrap_or_else(|| panic!("{calls}"));
+    assert!(sign < calls.find("launchctl bootout").unwrap(), "{calls}");
+    // A second install replaces it the same way.
+    w.run().0.unwrap();
+    assert_new_layout(&p);
+}
+
+#[test]
+fn unsigned_install_signs_the_app_ad_hoc() {
+    let mut w = world("app-unsigned", NO_IDENTITY, "v22.12.0", 0);
+    w.install.unsigned = true;
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    let calls = w.calls();
+    let built = p
+        .share
+        .join("Vitruvian Relay.app.build")
+        .join("Vitruvian Relay.app");
+    assert!(
+        calls.contains(&format!("codesign --force --sign - {}\n", built.display())),
+        "{calls}"
+    );
+    assert!(!calls.contains("--timestamp"), "{calls}");
+    assert!(!calls.contains("security"), "{calls}");
+}
+
+/// The first `<string>` in a plist's `ProgramArguments`.
+fn program(plist: &str) -> String {
+    let after = plist.split("<key>ProgramArguments</key>").nth(1).unwrap();
+    let start = after.find("<string>").unwrap() + "<string>".len();
+    let end = after[start..].find("</string>").unwrap() + start;
+    after[start..end].to_string()
+}
+
+#[test]
+fn plists_run_the_bundle() {
+    let w = ok_world("app-plists");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    let want = xml_escape(p.app_bin.to_str().unwrap());
+    assert!(want.contains("Vitruvian Relay.app/"), "{want}");
+    for path in [&p.plist, &p.update_plist] {
+        let plist = std::fs::read_to_string(path).unwrap();
+        assert_eq!(program(&plist), want, "{plist}");
+        // Whitespace between tags means nothing to a plist reader.
+        let tight: String = plist
+            .split('\n')
+            .map(str::trim)
+            .collect::<Vec<_>>()
+            .concat();
+        assert!(
+            tight.contains(
+                "<key>AssociatedBundleIdentifiers</key><array><string>dev.vitruvian.vrelay\
+                 </string></array>"
+            ),
+            "{plist}"
+        );
+    }
+    // And the templates themselves say so, for every installer that renders them.
+    for t in [TEMPLATE, UPDATE_TEMPLATE] {
+        assert!(t.contains("<key>AssociatedBundleIdentifiers</key>"), "{t}");
+    }
+}
+
+#[test]
+fn upgrade_from_regular_file_layout() {
+    let w = ok_world("app-upgrade");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    make_0_1_5_layout(&p);
+    w.run().0.unwrap();
+    assert_new_layout(&p);
+    assert!(!p.share.join("vrelay.old").exists());
+    assert!(!p.share.join("Vitruvian Relay.app.old").exists());
+}
+
+#[test]
+fn rollback_restores_regular_file_layout() {
+    let w = ok_world("app-rollback-file");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    make_0_1_5_layout(&p);
+    let old_plist = std::fs::read_to_string(&p.plist).unwrap();
+    let old_bridge = std::fs::read(&p.bridge_json).unwrap();
+    std::fs::write(w.t.join("fail-bootstrap-once"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("previous vrelay is back and running again"),
+        "{err}"
+    );
+    let meta = std::fs::symlink_metadata(&p.bin).unwrap();
+    assert!(meta.file_type().is_file(), "vrelay is a plain file again");
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho OLD\n"
+    );
+    assert!(
+        std::fs::symlink_metadata(&p.app).is_err(),
+        "the app is gone"
+    );
+    assert_eq!(std::fs::read_to_string(&p.plist).unwrap(), old_plist);
+    assert_eq!(std::fs::read(&p.bridge_json).unwrap(), old_bridge);
+    assert_eq!(share_names(&p), OLD_LAYOUT);
+    assert!(w.t.join("loaded").exists());
+}
+
+#[test]
+fn rollback_restores_previous_app() {
+    let w = ok_world("app-rollback-app");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    // An older app: its executable says OLD, and it has a file of its own.
+    std::fs::write(&p.app_bin, "#!/bin/sh\necho OLD APP\n").unwrap();
+    std::fs::write(p.app.join("Contents/Resources/old-marker"), "old").unwrap();
+    let old_plist = std::fs::read_to_string(&p.plist).unwrap();
+    std::fs::write(w.t.join("fail-bootstrap-once"), "").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(
+        err.contains("previous vrelay is back and running again"),
+        "{err}"
+    );
+    assert_new_layout(&p);
+    assert!(p.app.join("Contents/Resources/old-marker").exists());
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho OLD APP\n"
+    );
+    assert_eq!(std::fs::read_to_string(&p.plist).unwrap(), old_plist);
+}
+
+#[test]
+fn from_release_requires_signed_app() {
+    let w = from_world("from-app-unsigned");
+    std::fs::write(w.t.join("app-fails-requirement"), "").unwrap();
+    let (r, out) = w.run();
+    let err = r.unwrap_err();
+    assert!(
+        err.contains("Vitruvian Relay.app")
+            && err.contains("app failed to satisfy")
+            && err.contains("TEAM123456"),
+        "{err}"
+    );
+    assert!(err.contains("keeps running"), "{err}");
+    assert!(!out.contains("Installed"), "{out}");
+    let calls = w.calls();
+    // Held to the same requirement as vrelay: the team vrelay is signed by.
+    let requirement =
+        vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
+    let app = release_of(&w).join("Vitruvian Relay.app");
+    assert!(
+        calls.contains(&format!(
+            "codesign --verify --strict -R={requirement} {}\n",
+            app.display()
+        )),
+        "{calls}"
+    );
+    assert!(!calls.contains("launchctl"), "{calls}");
+    assert!(!calls.contains("--force"), "{calls}");
+    // Before anything was copied.
+    let p = Paths::for_home(&w.home);
+    assert!(!p.share.exists(), "nothing was staged");
+    assert!(!p.plist.exists() && !p.bridge_json.exists());
+}
+
+#[test]
+fn from_release_installs_the_signed_app() {
+    let w = from_world("from-app-ok");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    // The release's app, byte for byte (its tree hash is the sealed one).
+    assert_eq!(
+        crate::payload::tree_hash(&p.app).unwrap(),
+        w.install.payload.as_ref().unwrap().app
+    );
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho RELEASE\n"
+    );
+}
+
+#[test]
+fn from_takes_only_a_release_folder_with_the_app() {
+    let w = from_world("from-no-app");
+    std::fs::remove_dir_all(release_of(&w).join("Vitruvian Relay.app")).unwrap();
+    let err = Inputs::from_release_dir(&release_of(&w)).unwrap_err();
+    assert!(err.contains("Vitruvian Relay.app"), "{err}");
+    // A link in its place is not taken either.
+    std::os::unix::fs::symlink("/Applications", release_of(&w).join("Vitruvian Relay.app"))
+        .unwrap();
+    let err = Inputs::from_release_dir(&release_of(&w)).unwrap_err();
+    assert!(err.contains("Vitruvian Relay.app"), "{err}");
+}
+
+#[test]
+fn uninstall_removes_app_and_link() {
+    let w = ok_world("app-uninstall");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    uninstall(
+        &w.home,
+        &w.install.state_dir,
+        UID,
+        &w.install.tools,
+        &mut Vec::new(),
+    )
+    .unwrap();
+    assert!(std::fs::symlink_metadata(&p.app).is_err());
+    assert!(std::fs::symlink_metadata(&p.bin).is_err());
+    assert!(!p.share.exists());
+    // The plugin was taken out by the installed vrelay, through the link.
+    assert!(
+        agent_runs(&w)
+            .iter()
+            .any(|l| l.starts_with("vrelay agents uninstall")),
+        "{}",
+        w.calls()
+    );
+}
+
+/// vrelay 0.1.5's updater runs the NEW release's installer as
+/// `install --from <dir> [--node <path>]` with `VRELAY_UPDATING=1`, from its
+/// own update agent, holding the lock. That invocation, through the same
+/// entry point the binary uses, upgrades the 0.1.5 layout to the app.
+#[test]
+fn a_0_1_5_updater_runs_install_from_into_the_new_layout() {
+    let w = ok_world("updater-0-1-5");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    make_0_1_5_layout(&p);
+    let dir = release_dir(&w);
+    std::fs::write(w.t.join("calls.log"), "").unwrap();
+    // The update that runs the installer holds the lock (under the state
+    // folder HOME gives), and its update agent is this process's parent.
+    let state = w.home.join("Library/Application Support/vrelay");
+    std::fs::create_dir_all(&state).unwrap();
+    let _held =
+        vitruvian_relay_connector::update::lock_waiting(&state, Duration::from_secs(5)).unwrap();
+    let home = w.home.clone();
+    let env = move |k: &str| -> Option<std::ffi::OsString> {
+        match k {
+            "HOME" => Some(home.clone().into_os_string()),
+            "PATH" => Some("/usr/bin:/bin".into()),
+            "VRELAY_UPDATING" => Some("1".into()),
+            _ => None,
+        }
+    };
+    let entry = Entry {
+        env: &env,
+        uid: &|| Ok(UID),
+        exe: None,
+        tools: w.install.tools.clone(),
+        payload: Ok(Some(crate::payload::compute(&dir).unwrap())),
+        timing: w.install.timing,
+    };
+    let args: Vec<String> = vec![
+        "--from".into(),
+        dir.display().to_string(),
+        "--node".into(),
+        w.install.node.display().to_string(),
+    ];
+    let mut out = Vec::new();
+    let r = run_install(&args, &entry, &mut out);
+    let out = String::from_utf8(out).unwrap();
+    r.unwrap_or_else(|e| panic!("{e}\n{out}"));
+    assert_new_layout(&p);
+    assert_eq!(
+        std::fs::read_to_string(&p.bin).unwrap(),
+        "#!/bin/sh\necho RELEASE\n"
+    );
+    let plist = std::fs::read_to_string(&p.plist).unwrap();
+    assert_eq!(program(&plist), xml_escape(p.app_bin.to_str().unwrap()));
+    let calls = w.calls();
+    // Its parent, the update agent, is left running.
+    assert!(
+        !calls.contains("launchctl bootout gui/501/com.vitruvian.vrelay.update"),
+        "{calls}"
+    );
+    assert!(w.t.join("loaded").exists());
+}
+
+#[test]
+fn the_install_entry_reads_its_arguments() {
+    let env = |k: &str| -> Option<std::ffi::OsString> {
+        (k == "HOME").then(|| "/nonexistent-home".into())
+    };
+    let entry = Entry {
+        env: &env,
+        uid: &|| Ok(UID),
+        exe: None,
+        tools: Tools::system(),
+        payload: Ok(None),
+        timing: Timing::default(),
+    };
+    let run = |args: &[&str]| {
+        let args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+        run_install(&args, &entry, &mut Vec::new()).unwrap_err()
+    };
+    assert!(run(&["--bogus"]).contains("usage:"));
+    assert!(run(&["--from"]).contains("usage:"));
+    let err = run(&["--from", "/x", "--unsigned"]);
+    assert!(
+        err.contains("--from") && err.contains("--unsigned"),
+        "{err}"
+    );
+    // A Bazel build was never sealed: --verify-payload says so.
+    let err = run(&["--verify-payload", "/x"]);
+    assert!(err.contains("not sealed"), "{err}");
 }
