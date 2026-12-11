@@ -136,9 +136,10 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
     for such rows, inserts the id into `asking` while it runs, and refreshes the row afterwards. While `asking` is
     non-empty, every ask button is disabled: the agent takes one request at a time, and a second request would
     replace the first.
-  - Row flags (my call): folders and AppleScript `helperCanAsk: true`; Accessibility `true`, because the agent
-    adds the app to the list and `VrelayAsker` then opens the Accessibility pane itself; Screen Recording and
-    Full Disk Access `false`, so they open their pane, with the draggable icon.
+  - Row flags (my call): folders and AppleScript `helperCanAsk: true`. Accessibility, Screen Recording and
+    Full Disk Access `false`: they open their pane, and the panel docks beside it with the drag section (see
+    "Rex-style guidance"). Accessibility isn't asked through the agent, because macOS's own Accessibility
+    alert would pop up on top of System Settings: two things at once.
 - **Read-again signal:** PR #6397 is adding it (fix round 4): a signal that only makes the agent read its
   permissions again in a fresh child, without reloading the rules. This branch merges that in before Task 2.
 - **`--report` freshness:** if the agent's report is older than 10 s, every service is reported `unknown`, so
