@@ -46,6 +46,13 @@ enum SpotlightGeometry {
         return path
     }
 
+    /// Where a hint of `size` goes in the panel that covers `screen`: its top left at the hint's.
+    static func hintFrame(_ hint: SpotlightHint, size: CGSize, on screen: ScreenGeometry) -> CGRect {
+        CGRect(
+            x: hint.topLeft.x - screen.frame.minX, y: hint.topLeft.y - screen.frame.minY - size.height,
+            width: size.width, height: size.height)
+    }
+
     /// The hole's outline, where the ring is drawn.
     static func ringPath(screen: ScreenGeometry, hole: CGRect, cornerRadius: CGFloat) -> CGPath {
         let local = localHole(hole, on: screen)
@@ -56,9 +63,10 @@ enum SpotlightGeometry {
 
 /// While the person drags the app's icon, dims everything but the drop
 /// target: one click-through panel per screen, 50 % black with a rounded hole
-/// and a thin bright ring.
+/// and a thin bright ring. The notifications prompt guide uses it too, with a
+/// hint under the hole.
 @MainActor
-final class SpotlightPanel: SpotlightPresenting {
+final class SpotlightPanel: SpotlightPresenting, PromptSpotlightPresenting {
     /// One per screen while shown.
     private(set) var windows: [SpotlightWindow] = []
     private let orderFront: @MainActor (NSWindow) -> Void
@@ -69,11 +77,16 @@ final class SpotlightPanel: SpotlightPresenting {
     }
 
     func show(hole: CGRect, cornerRadius: CGFloat, on screens: [ScreenGeometry]) {
+        show(hole: hole, cornerRadius: cornerRadius, hint: nil, on: screens)
+    }
+
+    func show(hole: CGRect, cornerRadius: CGFloat, hint: SpotlightHint?, on screens: [ScreenGeometry]) {
         if windows.map(\.covered) != screens {
             hide()
             windows = screens.map(SpotlightWindow.init(screen:))
             for window in windows {
                 window.setHole(hole, cornerRadius: cornerRadius)
+                window.setHint(hint)
                 window.alphaValue = 0
                 orderFront(window)
             }
@@ -83,15 +96,37 @@ final class SpotlightPanel: SpotlightPresenting {
             }
             return
         }
-        for window in windows { window.setHole(hole, cornerRadius: cornerRadius) }
+        for window in windows {
+            window.setHole(hole, cornerRadius: cornerRadius)
+            window.setHint(hint)
+        }
     }
 
+    /// Takes it off the screens at once.
     func hide() {
         for window in windows {
             window.orderOut(nil)
             window.close()
         }
         windows = []
+    }
+
+    /// Fades it out, then takes it off the screens. A `show` meanwhile starts afresh.
+    func fadeOut(over duration: TimeInterval) {
+        let leaving = windows
+        windows = []
+        guard !leaving.isEmpty else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = duration
+            for window in leaving { window.animator().alphaValue = 0 }
+        } completionHandler: {
+            MainActor.assumeIsolated {
+                for window in leaving {
+                    window.orderOut(nil)
+                    window.close()
+                }
+            }
+        }
     }
 }
 
@@ -101,6 +136,8 @@ final class SpotlightWindow: NSPanel {
     let covered: ScreenGeometry
     let dim = CAShapeLayer()
     let ring = CAShapeLayer()
+    /// The prompt guide's line of text; empty for the drop guide.
+    let hint = CATextLayer()
 
     init(screen: ScreenGeometry) {
         self.covered = screen
@@ -127,8 +164,14 @@ final class SpotlightWindow: NSPanel {
         ring.strokeColor = NSColor.white.cgColor
         ring.lineWidth = GuideConstants.ringWidth
         ring.opacity = GuideConstants.ringOpacity
+        hint.font = NSFont.systemFont(ofSize: PromptGuide.hintFontSize, weight: .semibold)
+        hint.fontSize = PromptGuide.hintFontSize
+        hint.foregroundColor = NSColor.white.cgColor
+        hint.contentsScale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 2
+        hint.isHidden = true
         content.layer?.addSublayer(dim)
         content.layer?.addSublayer(ring)
+        content.layer?.addSublayer(hint)
         contentView = content
     }
 
@@ -145,5 +188,19 @@ final class SpotlightWindow: NSPanel {
         dim.path = SpotlightGeometry.dimPath(screen: covered, hole: hole, cornerRadius: cornerRadius)
         ring.path = SpotlightGeometry.ringPath(screen: covered, hole: hole, cornerRadius: cornerRadius)
         CATransaction.commit()
+    }
+
+    /// Draws `hint`, or nothing when it is nil. It shows only on the screen it falls on.
+    func setHint(_ hint: SpotlightHint?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let hint else {
+            self.hint.isHidden = true
+            return
+        }
+        self.hint.string = hint.text
+        self.hint.frame = SpotlightGeometry.hintFrame(hint, size: self.hint.preferredFrameSize(), on: covered)
+        self.hint.isHidden = false
     }
 }
