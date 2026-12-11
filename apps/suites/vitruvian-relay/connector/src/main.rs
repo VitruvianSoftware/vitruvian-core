@@ -260,6 +260,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         rng: Arc::new(Mutex::new(system_rng)),
         log: log.clone(),
         tls: None,
+        permissions: permission_check(),
     };
     let ran: Result<()> = rt.block_on(async {
         use tokio::signal::unix::{signal, SignalKind};
@@ -328,6 +329,20 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         }
     }
     ran
+}
+
+/// What `vrelay run` reads the macOS permission state with, for
+/// `status.json`. Off a Mac there is nothing to read.
+fn permission_check() -> Option<vitruvian_relay_connector::link::PermissionCheck> {
+    #[cfg(target_os = "macos")]
+    {
+        use vitruvian_relay_connector::privacy::{report, SystemProbe};
+        Some(Arc::new(|| report(&SystemProbe, now_unix())))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 fn main() {

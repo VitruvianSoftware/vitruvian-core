@@ -118,6 +118,9 @@ pub const RESTARTING: &str = "vrelay is restarting (it is being updated or stopp
 pub const DRAIN_SECS: u64 = crate::stopping::DRAIN_SECS;
 /// How long it then spends sending what is still queued.
 pub const FLUSH_SECS: u64 = crate::stopping::FLUSH_SECS;
+/// How often the macOS permission state is read again, besides at start and
+/// on every `SIGHUP`.
+pub const PERMISSIONS_SECS: u64 = 60;
 pub const BUSY: &str = "Too many calls are running on the computer; not run.";
 pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the computer; not run.";
 pub const EVICTED: &str =
@@ -197,6 +200,9 @@ pub struct Timing {
     pub drain_wait: Duration,
     /// Then, however the wait ended, this long to send what is still queued.
     pub flush_wait: Duration,
+    /// Read the macOS permission state again this often (see
+    /// [`Link::permissions`]).
+    pub permissions_every: Duration,
 }
 
 impl Default for Timing {
@@ -229,6 +235,7 @@ impl Default for Timing {
             reconnect_grace: Duration::from_secs(RECONNECT_GRACE_SECS),
             drain_wait: Duration::from_secs(DRAIN_SECS),
             flush_wait: Duration::from_secs(FLUSH_SECS),
+            permissions_every: Duration::from_secs(PERMISSIONS_SECS),
         }
     }
 }
@@ -237,6 +244,10 @@ impl Default for Timing {
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// Given `cap`, a number in `0..=cap`.
 pub type Rng = Arc<Mutex<dyn FnMut(u64) -> u64 + Send>>;
+/// Reads the macOS permission state (`privacy::report` with the system
+/// probe). It blocks on macOS calls, so it only ever runs on a blocking
+/// thread.
+pub type PermissionCheck = Arc<dyn Fn() -> crate::privacy::Report + Send + Sync>;
 
 /// Reconnect delay for attempt `n` (from 0), in seconds: full jitter up to
 /// `min(60, 2^n)`, never under 1. So the first retry is 1 s, none is 0 s,
@@ -510,6 +521,10 @@ pub struct Link<T, A, K> {
     pub log: Log,
     /// For `wss://`. `None`: config.rs's shared client config.
     pub tls: Option<Arc<rustls::ClientConfig>>,
+    /// Reads the macOS permission state for `status.json`: at start, on
+    /// every `SIGHUP` and every `timing.permissions_every`, each time on a
+    /// blocking thread. `None`: the status says nothing about permissions.
+    pub permissions: Option<PermissionCheck>,
     #[cfg(test)]
     pub(crate) hooks: Hooks,
 }
@@ -2089,6 +2104,9 @@ struct Status {
     check_now: Arc<tokio::sync::Notify>,
     /// How many calls are running right now: `vrelay update` waits for none.
     in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
+    /// The last macOS permission report (`privacy::Report::to_json`), once
+    /// one has been read.
+    permissions: Arc<Mutex<Option<Value>>>,
 }
 
 impl Status {
@@ -2127,6 +2145,9 @@ impl Status {
             if let Some(r) = &self.refused {
                 o.insert("refused".into(), json!(r));
             }
+            if let Some(p) = self.permissions.lock().unwrap().clone() {
+                o.insert("permissions".into(), p);
+            }
         }
         let _ = self.tx.send(Some(body.to_string()));
     }
@@ -2136,6 +2157,33 @@ impl Status {
 fn own_start() -> Option<u64> {
     static START: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *START.get_or_init(|| crate::proc::process_start(std::process::id() as i32))
+}
+
+/// Reads the macOS permission state now, then whenever `again` is nudged (a
+/// reload) or `every` has passed, and puts each report in `cell` for
+/// `status.json`, which `rewrite` then writes out at once. Each read runs on
+/// a blocking thread: the macOS calls never hold up the link loop. One that
+/// panics leaves the last report in place.
+async fn read_permissions_loop(
+    check: PermissionCheck,
+    every: Duration,
+    again: Arc<tokio::sync::Notify>,
+    cell: Arc<Mutex<Option<Value>>>,
+    rewrite: Arc<tokio::sync::Notify>,
+) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = again.notified() => {}
+        }
+        let check = check.clone();
+        if let Ok(report) = tokio::task::spawn_blocking(move || check()).await {
+            *cell.lock().unwrap() = Some(report.to_json());
+            rewrite.notify_one();
+        }
+    }
 }
 
 async fn status_writer(dir: PathBuf, log: Log, mut rx: watch::Receiver<Option<String>>) {
@@ -2438,12 +2486,26 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         if let Err(e) = shared.compact_seen() {
             (self.log)(&format!("could not tidy the record of started calls: {e}"));
         }
+        // The macOS permission state, read again on every reload too.
+        let permissions = Arc::new(Mutex::new(None));
+        let read_permissions = Arc::new(tokio::sync::Notify::new());
         let r = shared.clone();
+        let again = read_permissions.clone();
         let reloader = tokio::spawn(async move {
             while reload.recv().await.is_some() {
                 r.reload().await;
                 r.check_now.notify_one();
+                again.notify_one();
             }
+        });
+        let permission_reader = self.permissions.clone().map(|check| {
+            tokio::spawn(read_permissions_loop(
+                check,
+                self.timing.permissions_every,
+                read_permissions.clone(),
+                permissions.clone(),
+                shared.check_now.clone(),
+            ))
         });
         let p = shared.clone();
         let every = self.timing.prune_every;
@@ -2471,6 +2533,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 let s = shared.clone();
                 Arc::new(move || s.calls.lock().unwrap().in_flight())
             },
+            permissions,
         };
         let mut attempt: u32 = 0;
         let mut conn: u64 = 0;
@@ -2575,6 +2638,9 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         shared.stop_prompts(Stop::Shutdown);
         reloader.abort();
         pruner.abort();
+        if let Some(t) = permission_reader {
+            t.abort();
+        }
         // So `vrelay status` says stopped at once, not after a minute: after
         // the last pending write.
         drop(status);

@@ -333,7 +333,7 @@ restarts it if it stops.
 | Command | What it does |
 |---|---|
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
-| `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, and which rules are in use |
+| `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, which rules are in use, and what macOS allows vrelay to reach (folders, Full Disk Access, AppleScript, Accessibility, Screen Recording) |
 | `vrelay pause` | No tools visible, every call refused, at once |
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |

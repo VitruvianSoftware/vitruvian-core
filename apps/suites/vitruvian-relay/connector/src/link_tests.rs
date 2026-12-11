@@ -563,6 +563,7 @@ fn fast() -> Timing {
         reconnect_grace: Duration::from_secs(vitruvian_relay_protocol::RECONNECT_GRACE_SECS),
         drain_wait: Duration::from_secs(5),
         flush_wait: Duration::from_secs(2),
+        permissions_every: Duration::from_secs(60),
     }
 }
 
@@ -611,6 +612,7 @@ struct Parts<A: Asker, K: TokenSource> {
     awake: Arc<Awake>,
     clock: Clock,
     hooks: Hooks,
+    permissions: Option<PermissionCheck>,
 }
 
 fn parts() -> Parts<FakeAsker, FakeTokens> {
@@ -625,6 +627,7 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
         awake: Arc::new(Awake::new("/nonexistent/caffeinate")),
         clock: Arc::new(now_unix),
         hooks: Hooks::default(),
+        permissions: None,
     }
 }
 
@@ -657,6 +660,7 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
         log: Arc::new(|s: &str| eprintln!("link: {s}")),
         tls: None,
         hooks: p.hooks,
+        permissions: p.permissions,
     };
     let (reload, reload_rx) = mpsc::channel(4);
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -1213,6 +1217,7 @@ async fn waits_for_token_instead_of_exiting() {
         awake: p.awake,
         clock: p.clock,
         hooks: p.hooks,
+        permissions: p.permissions,
     };
     let run = start(&dir, &relay.url(), real);
     until("waiting for sign-in", || {
@@ -2038,6 +2043,7 @@ async fn a_slow_token_fetch_keeps_status_fresh_and_stops_promptly() {
             now_unix()
         }),
         hooks: p.hooks,
+        permissions: p.permissions,
     };
     let run = start(&dir, "http://127.0.0.1:1", parts);
     // The first fetch (1 s, status rewritten every 50 ms) is done, and the
@@ -2920,6 +2926,159 @@ async fn a_refused_link_says_why_until_one_is_welcomed() {
     let out = crate::status::render(&dir, now_unix());
     assert!(!out.contains("Refused"), "{out}");
     assert!(status_json(&dir).get("refused").is_none());
+}
+
+/// A check that counts its runs: each report's `checked_at` is its number.
+fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
+    Arc::new(move || {
+        let i = n.fetch_add(1, Ordering::SeqCst) + 1;
+        crate::privacy::Report {
+            checked_at: i,
+            responsible: Some("/x/Vitruvian Relay.app/Contents/MacOS/vrelay".into()),
+            items: vec![(
+                crate::privacy::Service::Desktop,
+                crate::privacy::State::Allowed,
+            )],
+        }
+    })
+}
+
+fn checked_at(dir: &Path) -> Value {
+    status_json(dir)["permissions"]["checked_at"].clone()
+}
+
+/// Task 4: `status.json` carries the macOS permission state: checked at
+/// start and again on every reload (`SIGHUP`), each written out at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_carries_permissions_from_start_and_after_each_reload() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    // No status tick in time: a finished check must write the status itself.
+    p.timing.status_every = Duration::from_secs(60);
+    p.permissions = Some(counting_check(n.clone()));
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("the first check in the status", || checked_at(&dir) == 1).await;
+    assert_eq!(
+        status_json(&dir)["permissions"]["items"]["desktop"],
+        "allowed"
+    );
+    let r = crate::status::permissions(&dir, now_unix()).expect("a report");
+    assert_eq!(r.checked_at, 1);
+    run.reload.send(()).await.unwrap();
+    until("a new check after the reload", || checked_at(&dir) == 2).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        n.load(Ordering::SeqCst),
+        2,
+        "checked at start and on the reload only"
+    );
+}
+
+/// ... and on a tick of its own, with no reload.
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_are_checked_again_on_their_own_tick() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-tick");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some(counting_check(n.clone()));
+    let _run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("three checks", || {
+        checked_at(&dir).as_u64().is_some_and(|i| i >= 3)
+    })
+    .await;
+}
+
+/// Without a check (a test, or off a Mac) the status has no `permissions`.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_check_no_permissions_in_the_status() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-none");
+    let _run = start(&dir, &relay.url(), parts());
+    let (_c, _) = relay.welcome().await;
+    until("connected", || status_json(&dir)["state"] == "connected").await;
+    assert!(status_json(&dir).get("permissions").is_none());
+    assert_eq!(crate::status::permissions(&dir, now_unix()), None);
+}
+
+/// The macOS calls run on a blocking thread, never on the link loop: one
+/// that hangs leaves the link connected and its status fresh, and one that
+/// panics takes nothing down with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_or_panicking_check_never_holds_up_the_link() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-hung");
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(Mutex::new(gate));
+    let runs = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    p.permissions = Some({
+        let runs = runs.clone();
+        Arc::new(move || {
+            match runs.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    let _ = gate.lock().unwrap().recv();
+                }
+                1 => panic!("a check that panics"),
+                _ => {}
+            }
+            crate::privacy::Report {
+                checked_at: 7,
+                responsible: None,
+                items: vec![],
+            }
+        })
+    });
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    until("connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "the check is running");
+    assert!(status_json(&dir).get("permissions").is_none());
+    // The link still answers while the check hangs.
+    let before = status_json(&dir)["updated_unix"].as_u64().unwrap();
+    until("the status kept fresh", || {
+        status_json(&dir)["updated_unix"].as_u64() > Some(before)
+    })
+    .await;
+    c.send(ToConnector::Ping { n: 41 });
+    let pong = tokio::time::timeout(WAIT, async {
+        loop {
+            match c.from.recv().await {
+                Some(ToRelay::Pong { n: 41 }) => return,
+                Some(_) => {}
+                None => panic!("the link closed"),
+            }
+        }
+    })
+    .await;
+    assert!(pong.is_ok(), "no pong while the check hung");
+    // Let it finish; a reload then runs the check that panics.
+    release.send(()).unwrap();
+    until("the first report", || checked_at(&dir) == 7).await;
+    run.reload.send(()).await.unwrap();
+    until("the panicking check ran", || {
+        runs.load(Ordering::SeqCst) >= 2
+    })
+    .await;
+    // The next one still runs and the link is still up.
+    run.reload.send(()).await.unwrap();
+    until("a check after the panic", || {
+        runs.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    until("still connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    assert!(!run.task.is_finished());
 }
 
 /// Final-wave deferred item 7b: a moved-aside record whose refusal window

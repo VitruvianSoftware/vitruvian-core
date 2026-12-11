@@ -1,0 +1,315 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! `privacy.rs`: the seven things vrelay reports, read through a fake probe,
+//! their JSON in `status.json`, and the text `vrelay status` prints.
+
+use std::cell::RefCell;
+
+use serde_json::json;
+
+use crate::privacy::*;
+
+/// Answers from a table, and remembers which TCC services it was asked about.
+#[derive(Default)]
+struct FakeProbe {
+    codes: Vec<(&'static str, i32)>,
+    applescript: Option<State>,
+    responsible: Option<String>,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Probe for FakeProbe {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.asked.borrow_mut().push(tcc_service.to_string());
+        self.codes
+            .iter()
+            .find(|(s, _)| *s == tcc_service)
+            .map(|(_, c)| *c)
+    }
+    fn applescript(&self) -> State {
+        self.applescript.unwrap_or(State::Unknown)
+    }
+    fn responsible(&self) -> Option<String> {
+        self.responsible.clone()
+    }
+}
+
+const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay";
+
+fn fixed() -> Report {
+    Report {
+        checked_at: 1_765_400_000,
+        responsible: Some(APP.into()),
+        items: vec![
+            (Service::FullDiskAccess, State::NotAllowed),
+            (Service::Desktop, State::Allowed),
+            (Service::Documents, State::NotAsked),
+            (Service::Downloads, State::Allowed),
+            (Service::AppleScript, State::Unknown),
+            (Service::Accessibility, State::NotAllowed),
+            (Service::ScreenRecording, State::Allowed),
+        ],
+    }
+}
+
+#[test]
+fn services_keys_labels_and_tcc_names() {
+    let rows: Vec<_> = ALL
+        .iter()
+        .map(|s| (s.key(), s.label(), s.tcc_service()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "full_disk_access",
+                "Full Disk Access",
+                Some("kTCCServiceSystemPolicyAllFiles")
+            ),
+            (
+                "desktop",
+                "Desktop folder",
+                Some("kTCCServiceSystemPolicyDesktopFolder")
+            ),
+            (
+                "documents",
+                "Documents folder",
+                Some("kTCCServiceSystemPolicyDocumentsFolder")
+            ),
+            (
+                "downloads",
+                "Downloads folder",
+                Some("kTCCServiceSystemPolicyDownloadsFolder")
+            ),
+            ("applescript", "Control other apps (AppleScript)", None),
+            (
+                "accessibility",
+                "Accessibility (keys and clicks)",
+                Some("kTCCServiceAccessibility")
+            ),
+            (
+                "screen_recording",
+                "Screen Recording",
+                Some("kTCCServiceScreenCapture")
+            ),
+        ]
+    );
+    for s in ALL {
+        assert_eq!(Service::from_key(s.key()), Some(s));
+    }
+    assert_eq!(Service::from_key("camera"), None);
+}
+
+#[test]
+fn settings_urls() {
+    let p = "x-apple.systempreferences:com.apple.preference.security?";
+    let urls: Vec<_> = ALL.iter().map(|s| s.settings_url()).collect();
+    assert_eq!(
+        urls,
+        [
+            format!("{p}Privacy_AllFiles"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_Automation"),
+            format!("{p}Privacy_Accessibility"),
+            format!("{p}Privacy_ScreenCapture"),
+        ]
+    );
+}
+
+#[test]
+fn state_keys() {
+    for (s, k) in [
+        (State::Allowed, "allowed"),
+        (State::NotAllowed, "not_allowed"),
+        (State::NotAsked, "not_asked"),
+        (State::Unknown, "unknown"),
+    ] {
+        assert_eq!(s.key(), k);
+        assert_eq!(State::parse(k), s);
+    }
+    assert_eq!(State::parse("yes"), State::Unknown);
+}
+
+#[test]
+fn preflight_codes() {
+    assert_eq!(state_from_preflight(Some(0)), State::Allowed);
+    assert_eq!(state_from_preflight(Some(1)), State::NotAllowed);
+    assert_eq!(state_from_preflight(Some(2)), State::NotAsked);
+    assert_eq!(state_from_preflight(Some(7)), State::Unknown);
+    assert_eq!(state_from_preflight(None), State::Unknown);
+}
+
+#[test]
+fn ae_codes() {
+    assert_eq!(state_from_ae(0), State::Allowed);
+    assert_eq!(state_from_ae(-1743), State::NotAllowed);
+    assert_eq!(state_from_ae(-1744), State::NotAsked);
+    assert_eq!(state_from_ae(-600), State::Unknown);
+}
+
+#[test]
+fn report_uses_probe() {
+    let probe = FakeProbe {
+        codes: vec![
+            ("kTCCServiceSystemPolicyAllFiles", 1),
+            ("kTCCServiceSystemPolicyDesktopFolder", 0),
+            ("kTCCServiceSystemPolicyDocumentsFolder", 2),
+            ("kTCCServiceSystemPolicyDownloadsFolder", 0),
+            ("kTCCServiceAccessibility", 1),
+            ("kTCCServiceScreenCapture", 0),
+        ],
+        applescript: Some(State::Unknown),
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    };
+    assert_eq!(report(&probe, 1_765_400_000), fixed());
+    // AppleScript is not a TCC preflight: it is never asked for one.
+    assert_eq!(probe.asked.borrow().len(), 6);
+    let probe = FakeProbe {
+        applescript: Some(State::NotAsked),
+        ..FakeProbe::default()
+    };
+    let r = report(&probe, 1);
+    assert_eq!(r.items[4], (Service::AppleScript, State::NotAsked));
+}
+
+#[test]
+fn unknown_never_guessed() {
+    let r = report(&FakeProbe::default(), 9);
+    assert_eq!(r.checked_at, 9);
+    assert_eq!(r.responsible, None);
+    assert_eq!(r.items.len(), 7);
+    for (s, st) in &r.items {
+        assert_eq!(*st, State::Unknown, "{}", s.key());
+    }
+    assert!(render(&r).starts_with("Permissions (checked as unknown):\n"));
+}
+
+#[test]
+fn json_round_trip() {
+    let r = fixed();
+    let v = r.to_json();
+    assert_eq!(
+        v,
+        json!({
+            "checked_at": 1_765_400_000u64,
+            "responsible": APP,
+            "items": {
+                "full_disk_access": "not_allowed",
+                "desktop": "allowed",
+                "documents": "not_asked",
+                "downloads": "allowed",
+                "applescript": "unknown",
+                "accessibility": "not_allowed",
+                "screen_recording": "allowed",
+            },
+        })
+    );
+    assert_eq!(Report::from_json(&v), Some(r));
+    // A key a newer vrelay added is skipped; the items keep ALL's order.
+    let r = Report::from_json(&json!({
+        "checked_at": 3,
+        "responsible": null,
+        "items": {"camera": "allowed", "screen_recording": "allowed", "desktop": "not_asked"},
+    }))
+    .unwrap();
+    assert_eq!(
+        r.items,
+        vec![
+            (Service::Desktop, State::NotAsked),
+            (Service::ScreenRecording, State::Allowed),
+        ]
+    );
+    assert_eq!(Report::from_json(&json!({"items": {}})), None);
+}
+
+#[test]
+fn render_exact() {
+    assert_eq!(
+        render(&fixed()),
+        "Permissions (checked as Vitruvian Relay):\n\
+         \x20 Full Disk Access: not allowed\n\
+         \x20 Desktop folder: allowed\n\
+         \x20 Documents folder: not asked yet\n\
+         \x20 Downloads folder: allowed\n\
+         \x20 Control other apps (AppleScript): unknown\n\
+         \x20 Accessibility (keys and clicks): not allowed\n\
+         \x20 Screen Recording: allowed\n"
+    );
+}
+
+#[test]
+fn render_names_the_app_or_the_program() {
+    let mut r = fixed();
+    r.items.clear();
+    r.responsible = Some("/usr/local/bin/vrelay".into());
+    assert_eq!(render(&r), "Permissions (checked as vrelay):\n");
+    r.responsible = Some("/Applications/iTerm.app/Contents/MacOS/iTerm2".into());
+    assert_eq!(render(&r), "Permissions (checked as iTerm):\n");
+}
+
+#[test]
+fn render_not_set_up_hint() {
+    let mut r = fixed();
+    for (s, st) in r.items.iter_mut() {
+        if matches!(
+            s,
+            Service::Desktop | Service::Documents | Service::Downloads
+        ) {
+            *st = State::NotAsked;
+        }
+    }
+    let out = render(&r);
+    assert!(
+        out.ends_with(
+            "  Screen Recording: allowed\n  \
+             Not set up yet: run ~/.local/share/vrelay/vrelay permissions on this Mac.\n"
+        ),
+        "{out}"
+    );
+    // One folder answered: set up, whatever the rest say.
+    assert!(!render(&fixed()).contains("Not set up yet"));
+    // No folder items at all says nothing either.
+    let mut r = fixed();
+    r.items.retain(|(s, _)| *s == Service::ScreenRecording);
+    assert!(!render(&r).contains("Not set up yet"));
+}
+
+/// The real macOS calls, read-only: no dialog can open from these. Every
+/// service answers without a panic, and this process has a responsible
+/// program on disk.
+#[cfg(target_os = "macos")]
+#[test]
+fn system_probe_reads_every_service() {
+    let probe = SystemProbe;
+    for s in ALL {
+        if let Some(t) = s.tcc_service() {
+            let _ = state_from_preflight(probe.preflight(t));
+        }
+    }
+    let _ = probe.applescript();
+    let r = report(&probe, 1);
+    assert_eq!(r.items.len(), 7);
+    let who = probe.responsible().expect("a responsible program");
+    assert!(who.starts_with('/'), "{who}");
+}
