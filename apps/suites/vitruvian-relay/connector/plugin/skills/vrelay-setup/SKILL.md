@@ -67,6 +67,23 @@ printed (`status` shows the URL again). For Gemini, `login` prints a second URL
 that needs no client ID. Claude then sees this Mac's tools whenever the link is
 connected.
 
+## macOS permission dialogs
+
+The first time a remote call reads a protected folder or drives another app,
+macOS shows a dialog on the Mac and the call waits for an answer (with nobody
+there, until it times out). Tell the person to expect these two, and to click
+Allow if they want calls to do that:
+
+- "vrelay" would like to access files in your Desktop folder (Documents,
+  Downloads and other protected folders each ask the same way). Changed later
+  in System Settings → Privacy & Security → Files & Folders → vrelay.
+- "vrelay" wants access to control "System Events" (AppleScript). Changed
+  later in Privacy & Security → Automation → vrelay.
+
+Don't Allow sticks: the call fails until the person turns it on in that pane.
+Do not suggest Full Disk Access unless the person asks for it: it opens every
+folder and every app's data to remote calls.
+
 ## Rules
 
 `~/Library/Application Support/vrelay/rules.toml` decides what a remote call
