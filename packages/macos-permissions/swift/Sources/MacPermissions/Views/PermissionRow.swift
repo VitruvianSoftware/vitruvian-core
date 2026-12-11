@@ -1,0 +1,238 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import SwiftUI
+
+/// One permission: its icon, name and the app's reason, a live status pill, and
+/// at most one button.
+public struct PermissionRow: View {
+    static let dragHint =
+        "Click + below the list in System Settings, then drag the icon above into the window that opens."
+
+    private let requirement: PermissionRequirement
+    private let status: RequirementStatus?
+    private let onAllow: () -> Void
+    private let onOpenSettings: () -> Void
+
+    /// A nil `status` means the first check hasn't finished yet.
+    public init(
+        requirement: PermissionRequirement,
+        status: RequirementStatus?,
+        onAllow: @escaping () -> Void,
+        onOpenSettings: @escaping () -> Void
+    ) {
+        self.requirement = requirement
+        self.status = status
+        self.onAllow = onAllow
+        self.onOpenSettings = onOpenSettings
+    }
+
+    public var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: requirement.permission.symbolName)
+                .font(.title2)
+                .foregroundStyle(.secondary)
+                .frame(width: 28, height: 28)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(requirement.permission.title).font(.headline)
+                    statusView
+                }
+                Text(requirement.reason)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                ForEach(requirement.hints(for: status), id: \.self) { hint in
+                    Text(hint).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ForEach(Array(requirement.targetLines(for: status).enumerated()), id: \.offset) { _, line in
+                    HStack(spacing: 6) {
+                        Text(line.name).font(.callout)
+                        PillView(pill: StatusPill(permission: requirement.permission, status: line.status))
+                    }
+                }
+                .padding(.top, 2)
+                if let note = status?.note {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let appURL = requirement.draggableAppURL(for: status) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        DraggableAppIcon(appURL: appURL)
+                        Text(Self.dragHint).font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let action = RowAction(status: status) {
+                Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
+                    .fixedSize()
+            }
+        }
+        .padding(.vertical, 6)
+    }
+
+    @ViewBuilder private var statusView: some View {
+        if let status {
+            PillView(pill: StatusPill(permission: requirement.permission, status: status.overall))
+        } else {
+            HStack(spacing: 4) {
+                ProgressView().controlSize(.mini)
+                Text("Checking…").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// A small capsule with a coloured dot and the status in words.
+private struct PillView: View {
+    let pill: StatusPill
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(pill.tint.color).frame(width: 6, height: 6)
+            Text(pill.text).font(.caption.weight(.medium))
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .background(pill.tint.color.opacity(0.15), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
+}
+
+// MARK: - What a row shows, worked out without drawing
+
+/// The words and colour on a status pill.
+struct StatusPill: Equatable {
+    enum Tint: Equatable {
+        case green, orange, grey
+
+        var color: Color {
+            switch self {
+            case .green: .green
+            case .orange: .orange
+            case .grey: .secondary
+            }
+        }
+    }
+
+    let text: String
+    let tint: Tint
+
+    init(text: String, tint: Tint) {
+        self.text = text
+        self.tint = tint
+    }
+
+    init(permission: MacPermission, status: PermissionStatus) {
+        switch status {
+        case .granted:
+            self.init(text: "Allowed", tint: .green)
+        case .denied:
+            self.init(text: "Off", tint: .orange)
+        case .notDetermined:
+            // These two only answer yes or no, so "no" may mean the person switched it off.
+            let yesOrNoOnly = permission == .accessibility || permission == .screenRecording
+            self.init(text: yesOrNoOnly ? "Not allowed" : "Not asked yet", tint: .grey)
+        case .unknown:
+            self.init(text: "Can't check", tint: .grey)
+        }
+    }
+}
+
+/// The row's one button.
+enum RowAction: Equatable {
+    case allow
+    case openSettings
+
+    /// Nil when there is nothing to do: granted, or the first check is still running.
+    init?(status: RequirementStatus?) {
+        switch status?.overall {
+        case .notDetermined: self = .allow
+        case .denied, .unknown: self = .openSettings
+        case .granted, nil: return nil
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .allow: "Allow…"
+        case .openSettings: "Open Settings"
+        }
+    }
+}
+
+/// One Automation target app and its own status.
+struct TargetLine: Equatable {
+    let name: String
+    let status: PermissionStatus
+}
+
+extension MacPermission {
+    /// Where to go once System Settings opens, for a permission its link can't
+    /// reach: the Local Network link opens Privacy & Security, not Local Network.
+    var settingsHint: String? {
+        self == .localNetwork ? "In Privacy & Security, open Local Network." : nil
+    }
+
+    /// A caution to show until the permission is on.
+    var reopenHint: String? {
+        self == .screenRecording ? "macOS may ask you to reopen the app." : nil
+    }
+
+    /// Whether this permission's list in System Settings has a + button, so an
+    /// app can be added by dragging it in.
+    var acceptsDraggedApps: Bool {
+        switch self {
+        case .accessibility, .screenRecording, .fullDiskAccess, .inputMonitoring: true
+        default: false
+        }
+    }
+}
+
+extension PermissionRequirement {
+    /// The extra lines under the reason. Shown only once a check says the
+    /// permission is not on, so rows don't flicker while the first check runs.
+    func hints(for status: RequirementStatus?) -> [String] {
+        guard let status, status.overall != .granted else { return [] }
+        return [permission.settingsHint, permission.reopenHint].compactMap { $0 }
+    }
+
+    /// The Automation targets the status reports, named, in the order the app listed them.
+    func targetLines(for status: RequirementStatus?) -> [TargetLine] {
+        guard let status else { return [] }
+        return automationTargets.compactMap { target in
+            status.targets[target.bundleID].map { TargetLine(name: target.name, status: $0) }
+        }
+    }
+
+    /// The helper app to offer for dragging into System Settings, when the row
+    /// should show it: a helper with a known location, a list that takes dragged
+    /// apps, and a check that says the permission is not on.
+    func draggableAppURL(for status: RequirementStatus?) -> URL? {
+        guard case .helper(let appURL?) = origin, permission.acceptsDraggedApps,
+              let status, status.overall != .granted
+        else { return nil }
+        return appURL
+    }
+}

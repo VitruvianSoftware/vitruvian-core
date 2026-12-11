@@ -1,0 +1,120 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import AppKit
+import SwiftUI
+import XCTest
+
+@testable import MacPermissions
+
+/// Draws the onboarding step and the Settings view with one row in every state,
+/// in light and dark mode, and saves PNGs to the test outputs for a person to look at.
+@MainActor
+final class ViewSnapshotTests: XCTestCase {
+    private let calculator = URL(fileURLWithPath: "/System/Applications/Calculator.app")
+
+    private func everyStateCenter() async -> PermissionCenter {
+        let music = AutomationTarget(bundleID: "com.apple.Music", name: "Music")
+        let spotify = AutomationTarget(bundleID: "com.spotify.client", name: "Spotify")
+        let requirements = [
+            PermissionRequirement(.camera, reason: "Shows you in video calls."),
+            PermissionRequirement(.microphone, reason: "Lets the people on a call hear you."),
+            PermissionRequirement(
+                .automation, reason: "Pauses your music while it reads a message aloud.",
+                automationTargets: [music, spotify]),
+            PermissionRequirement(
+                .screenRecording, reason: "Sends a picture of your screen to your phone.",
+                origin: .helper(appURL: calculator)),
+            PermissionRequirement(
+                .contacts, reason: "Shows names instead of numbers. Only needed for chats.", isOptional: true),
+        ]
+        let local = FakeSource(
+            [
+                "camera": RequirementStatus(overall: .granted),
+                "microphone": RequirementStatus(overall: .denied),
+                "contacts": RequirementStatus(overall: .notDetermined),
+                "automation": RequirementStatus(
+                    overall: .unknown,
+                    targets: ["com.apple.Music": .granted, "com.spotify.client": .unknown],
+                    note: "Open Spotify to check"),
+            ],
+            responsiblePath: "/Applications/Example.app/Contents/MacOS/Example")
+        let helper = FakeSource(["screen_recording": RequirementStatus(overall: .notDetermined)])
+        let center = PermissionCenter(
+            requirements: requirements, local: local, helper: helper, asker: FakeAsker(), pollInterval: 60)
+        await center.refresh()
+        return center
+    }
+
+    func testRowsRenderEveryState() async throws {
+        let center = await everyStateCenter()
+        let appearances: [(String, NSAppearance.Name)] = [("light", .aqua), ("dark", .darkAqua)]
+        for (name, appearance) in appearances {
+            let onboarding = host(
+                PermissionsOnboardingView(appName: "Example", center: center, onFinish: {}), appearance: appearance)
+            XCTAssertGreaterThan(onboarding.fittingSize.height, 200, "onboarding, \(name)")
+            try writePNG(of: onboarding, named: "onboarding-\(name).png")
+
+            let settings = host(PermissionsSettingsView(center: center), appearance: appearance)
+            XCTAssertGreaterThan(settings.fittingSize.height, 200, "settings, \(name)")
+            try writePNG(of: settings, named: "settings-\(name).png")
+        }
+    }
+
+    func testCheckingStateRendersBeforeTheFirstRefresh() throws {
+        let center = PermissionCenter(
+            requirements: [PermissionRequirement(.camera, reason: "Shows you in video calls.")],
+            local: FakeSource(), asker: FakeAsker(), pollInterval: 60)
+        let row = host(
+            PermissionRow(
+                requirement: center.requirements[0], status: nil, onAllow: {}, onOpenSettings: {}),
+            appearance: .aqua)
+        XCTAssertGreaterThan(row.fittingSize.height, 20)
+        try writePNG(of: row, named: "row-checking-light.png")
+    }
+
+    /// Puts the view in a window 560 points wide, the onboarding window's width,
+    /// and sizes it to fit its content. The window's own background is drawn
+    /// behind it, as in a real window, so the PNG shows what a person sees.
+    private func host<V: View>(_ view: V, appearance: NSAppearance.Name) -> NSView {
+        let hosting = NSHostingView(
+            rootView: view.frame(width: 560).background(Color(nsColor: .windowBackgroundColor)))
+        hosting.appearance = NSAppearance(named: appearance)
+        hosting.frame = NSRect(x: 0, y: 0, width: 560, height: 400)
+        hosting.layoutSubtreeIfNeeded()
+        hosting.frame.size = NSSize(width: 560, height: hosting.fittingSize.height)
+        let window = NSWindow(
+            contentRect: hosting.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: appearance)
+        window.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        hosting.displayIfNeeded()
+        return hosting
+    }
+
+    private func writePNG(of view: NSView, named name: String) throws {
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let directory = ProcessInfo.processInfo.environment["TEST_UNDECLARED_OUTPUTS_DIR"]
+            .map { URL(fileURLWithPath: $0, isDirectory: true) } ?? FileManager.default.temporaryDirectory
+        try data.write(to: directory.appendingPathComponent(name))
+    }
+}
