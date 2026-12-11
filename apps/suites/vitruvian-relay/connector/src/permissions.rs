@@ -596,6 +596,7 @@ fn walk(
     now: &dyn Fn() -> u64,
     mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    stop: &Stop,
 ) -> Result<()> {
     let w = |out: &mut dyn Write, s: &str| -> Result<()> {
         out.write_all(s.as_bytes())
@@ -621,6 +622,9 @@ fn walk(
         let mut nudged = now();
         agent.nudge(nudged);
         loop {
+            if (stop.code)().is_some() {
+                return Err("interrupted".into());
+            }
             sleep(Duration::from_secs(WALK_POLL_SECS));
             let fresh = agent.permissions(now()).filter(|r| r.checked_at >= nudged);
             if fresh.is_some_and(|r| state_of(&r, s) == State::Allowed) {
@@ -815,6 +819,57 @@ pub(crate) fn reset_stop_signals() {
     }
 }
 
+/// How a command learns it was stopped: `catch` makes the stop signals set a
+/// flag (instead of ending the process) and `code` reads it (the exit code,
+/// see [`stop_exit_code`]). Tests give their own.
+pub struct Stop<'a> {
+    pub catch: &'a dyn Fn(),
+    pub code: &'a dyn Fn() -> Option<i32>,
+}
+
+impl Stop<'static> {
+    /// The real signals ([`catch_stop_signals`], [`stop_exit_code`]).
+    pub fn system() -> Stop<'static> {
+        Stop {
+            catch: &catch_stop_signals,
+            code: &stop_exit_code,
+        }
+    }
+
+    /// Never stopped.
+    pub fn never() -> Stop<'static> {
+        Stop {
+            catch: &|| {},
+            code: &|| None,
+        }
+    }
+}
+
+/// Takes a request back from the file when dropped, if it still holds this
+/// id: the way out of every early return and error after the request is
+/// written. A request the agent took is not in the file (and is the agent's
+/// from then on), and another command's has another id, so neither is
+/// touched. [`Withdraw::keep`] leaves it be (the agent has answered).
+struct Withdraw<'a> {
+    dir: &'a Path,
+    id: &'a str,
+    armed: bool,
+}
+
+impl Withdraw<'_> {
+    fn keep(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            withdraw_request(self.dir, self.id);
+        }
+    }
+}
+
 /// `vrelay permissions --ask <key>` (for the setup window): has the agent
 /// make macOS ask for one permission. Writes a one-item request, nudges, and
 /// waits until a report names the request as handled. `key` is a
@@ -940,6 +995,7 @@ pub fn run(
     now: &dyn Fn() -> u64,
     mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    stop: &Stop,
 ) -> Result<()> {
     let agent = SystemStatus { dir: &cfg.dir };
     run_with(
@@ -952,6 +1008,7 @@ pub fn run(
         now,
         mono,
         sleep,
+        stop,
     )
 }
 
@@ -967,6 +1024,7 @@ pub fn run_with(
     now: &dyn Fn() -> u64,
     mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    stop: &Stop,
 ) -> Result<()> {
     let w = |out: &mut dyn Write, s: &str| -> Result<()> {
         out.write_all(s.as_bytes())
@@ -1032,6 +1090,10 @@ pub fn run_with(
     if !offered {
         return w(out, "Nothing left to set up.\n");
     }
+    // From here a stop (Ctrl-C, `kill`) is noticed by the waits below, which
+    // take the request back first. (Not during the questions above: a prompt
+    // waiting for a key must still end on Ctrl-C.)
+    (stop.catch)();
     let mut settings: Vec<Service> = chosen.clone();
     if full_disk_access {
         settings.push(Service::FullDiskAccess);
@@ -1048,6 +1110,7 @@ pub fn run_with(
             now,
             mono,
             sleep,
+            stop,
         );
     }
 
@@ -1056,6 +1119,16 @@ pub fn run_with(
         CreateError::Busy => format!("{BUSY}. Try again in a minute."),
         CreateError::Failed(e) => format!("couldn't write the request: {e}"),
     })?;
+    // From here, whichever way this returns before the agent has answered, the
+    // request is taken back if it is still in the file (the agent may be down,
+    // busy with another dialog, or this stopped): a retry must not meet it
+    // ("another permission request is waiting"), and the agent must not ask
+    // unprompted later.
+    let mut taken_back = Withdraw {
+        dir: &cfg.dir,
+        id: &id,
+        armed: true,
+    };
     if !agent.nudge(now()) {
         return Err(NOT_RUNNING.into());
     }
@@ -1069,6 +1142,9 @@ pub fn run_with(
     let mut answered = false;
     let waiting_since = mono();
     while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
+        if (stop.code)().is_some() {
+            return Err("interrupted".into());
+        }
         sleep(Duration::from_secs(1));
         let Some(r) = agent.permissions(now()) else {
             continue;
@@ -1078,6 +1154,14 @@ pub fn run_with(
         if answered {
             break;
         }
+    }
+    if answered {
+        taken_back.keep();
+    } else {
+        // Not answered in time: take it back now, not when the walk is over.
+        // (If the agent took it and is asking, the file is gone and this
+        // leaves the dialog to the agent.)
+        drop(taken_back);
     }
     if let Some(r) = &last {
         w(out, &privacy::render(r))?;
@@ -1098,5 +1182,6 @@ pub fn run_with(
         now,
         mono,
         sleep,
+        stop,
     )
 }

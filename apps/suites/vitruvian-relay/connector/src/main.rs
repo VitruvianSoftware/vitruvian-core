@@ -77,7 +77,7 @@ fn cmd_permissions(cfg: &Config) -> Result<()> {
     let stdin = std::io::stdin();
     let interactive = stdin.is_terminal();
     let started = std::time::Instant::now();
-    permissions::run(
+    let result = permissions::run(
         cfg,
         interactive,
         &mut stdin.lock(),
@@ -86,7 +86,15 @@ fn cmd_permissions(cfg: &Config) -> Result<()> {
         &now_unix,
         &|| started.elapsed(),
         &std::thread::sleep,
-    )
+        &permissions::Stop::system(),
+    );
+    // Stopped (Ctrl-C, `kill`) after the questions: the request was taken back
+    // by `run`; end the way a stopped command does.
+    if let Some(code) = permissions::stop_exit_code() {
+        eprintln!("vrelay: interrupted");
+        std::process::exit(code);
+    }
+    result
 }
 
 /// `vrelay permissions --probe` (not in the usage text): reads macOS once,

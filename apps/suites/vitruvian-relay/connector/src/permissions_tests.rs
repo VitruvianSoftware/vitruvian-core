@@ -103,6 +103,8 @@ struct FakeAgent {
     /// Names the request only in `handled_recent`, with another id in
     /// `handled` (a later request finished first).
     recent_only: bool,
+    /// The agent is running but cannot be signalled (it stopped just now).
+    nudge_fails: bool,
 }
 
 impl FakeAgent {
@@ -116,6 +118,7 @@ impl FakeAgent {
             answer_after: None,
             pending: RefCell::new(None),
             recent_only: false,
+            nudge_fails: false,
         }
     }
 
@@ -140,7 +143,7 @@ impl AgentStatus for FakeAgent {
                 *self.pending.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), now));
             }
         }
-        self.running
+        self.running && !self.nudge_fails
     }
     fn permissions(&self, now: u64) -> Option<Report> {
         self.polls.set(self.polls.get() + 1);
@@ -254,6 +257,42 @@ impl Clock {
     }
 }
 
+thread_local! {
+    /// The items of the request as the agent last saw it (at its nudge), for
+    /// [`request_items`]: the flow takes an unanswered request back.
+    static SEEN: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Passes everything to the agent, noting the request in the file when it is
+/// nudged.
+struct Recording<'a> {
+    inner: &'a dyn AgentStatus,
+    dir: &'a Path,
+}
+
+impl AgentStatus for Recording<'_> {
+    fn running(&self, now: u64) -> bool {
+        self.inner.running(now)
+    }
+    fn nudge(&self, now: u64) -> bool {
+        if let Ok(bytes) = std::fs::read(self.dir.join(REQUEST_FILE)) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&bytes) {
+                let items = v["items"].as_array().cloned().unwrap_or_default();
+                SEEN.with(|s| {
+                    *s.borrow_mut() = items
+                        .iter()
+                        .filter_map(|i| i.as_str().map(str::to_string))
+                        .collect();
+                });
+            }
+        }
+        self.inner.nudge(now)
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        self.inner.permissions(now)
+    }
+}
+
 /// Runs the flow with this agent, input and opener; returns the result and
 /// what it printed.
 fn run_flow(
@@ -264,23 +303,54 @@ fn run_flow(
     opener: &dyn Opener,
     clock: &Clock,
 ) -> (crate::Result<()>, String) {
+    run_flow_stop(
+        cfg,
+        interactive,
+        input,
+        agent,
+        opener,
+        clock,
+        &Stop::never(),
+    )
+}
+
+/// [`run_flow`] with a [`Stop`] given.
+fn run_flow_stop(
+    cfg: &Config,
+    interactive: bool,
+    input: &mut dyn BufRead,
+    agent: &dyn AgentStatus,
+    opener: &dyn Opener,
+    clock: &Clock,
+    stop: &Stop,
+) -> (crate::Result<()>, String) {
     let mut out = Vec::new();
+    let agent = Recording {
+        inner: agent,
+        dir: &cfg.dir,
+    };
     let r = run_with(
         cfg,
         interactive,
         input,
         &mut out,
         opener,
-        agent,
+        &agent,
         &|| clock.now(),
         &|| clock.mono(),
         &|d| clock.sleep(d),
+        stop,
     );
     (r, String::from_utf8(out).unwrap())
 }
 
+/// The items of the request: from the file, or (it was taken back, or taken
+/// by the agent) as the agent last saw it.
 fn request_items(dir: &Path) -> Vec<String> {
-    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    let Ok(bytes) = std::fs::read(dir.join(REQUEST_FILE)) else {
+        return SEEN.with(|s| s.borrow().clone());
+    };
+    let v: Value = serde_json::from_slice(&bytes).unwrap();
     v["items"]
         .as_array()
         .unwrap()
@@ -628,6 +698,7 @@ fn no_agent_is_an_error() {
         &|| 1000,
         &|| Duration::ZERO,
         &|_| panic!("slept"),
+        &Stop::never(),
     )
     .unwrap_err();
     assert_eq!(err, NOT_RUNNING);
@@ -2379,4 +2450,280 @@ fn a_stop_signal_sets_the_exit_code_instead_of_ending_the_process() {
     assert_eq!(stop_exit_code(), Some(143));
     reset_stop_signals();
     assert_eq!(stop_exit_code(), None);
+}
+
+// ---- the terminal flow takes its request back ----
+
+/// Input that says yes to the folders and no to the rest.
+const FOLDERS_ONLY: &str = "\nn\nn\nn\nn\n";
+
+fn no_request(cfg: &Config) {
+    assert!(
+        !cfg.dir.join(REQUEST_FILE).exists(),
+        "the request was left for the agent"
+    );
+}
+
+/// A writer that fails once the text contains `marker`.
+struct FailsAt {
+    marker: &'static str,
+    seen: String,
+}
+
+impl Write for FailsAt {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.seen.push_str(&String::from_utf8_lossy(b));
+        if self.seen.contains(self.marker) {
+            return Err(std::io::Error::other("closed"));
+        }
+        Ok(b.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+use std::io::Write;
+
+#[test]
+fn a_failed_nudge_takes_the_request_back() {
+    let (_root, cfg) = setup("flow-nudge", &["~"]);
+    let mut agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    agent.nudge_fails = true;
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, _) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    assert_eq!(r.unwrap_err(), NOT_RUNNING);
+    no_request(&cfg);
+    // So the retry is not told another request is waiting.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+}
+
+#[test]
+fn a_failed_write_to_the_terminal_takes_the_request_back() {
+    let (_root, cfg) = setup("flow-write", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(1000);
+    let mut out = FailsAt {
+        marker: "Answer the questions",
+        seen: String::new(),
+    };
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let r = run_with(
+        &cfg,
+        true,
+        &mut input,
+        &mut out,
+        &FakeOpener::default(),
+        &agent,
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+        &Stop::never(),
+    );
+    assert!(r.unwrap_err().starts_with("write to the terminal"));
+    no_request(&cfg);
+}
+
+#[test]
+fn a_request_nobody_took_is_taken_back_when_the_wait_ends() {
+    let (_root, cfg) = setup("flow-untaken", &["~"]);
+    // Busy with another dialog: nothing takes it in the 120 s.
+    let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+    no_request(&cfg);
+}
+
+/// The agent takes the request, another command then writes its own, and
+/// nobody answers (or the person stops this): ours is the agent's, theirs
+/// is not ours.
+#[test]
+fn a_request_the_agent_took_is_left_alone() {
+    struct TakesThenAnother {
+        inner: ScriptedAgent,
+        other: RefCell<Option<String>>,
+    }
+    impl AgentStatus for TakesThenAnother {
+        fn running(&self, now: u64) -> bool {
+            self.inner.running(now)
+        }
+        fn nudge(&self, now: u64) -> bool {
+            self.inner.nudge(now)
+        }
+        fn permissions(&self, now: u64) -> Option<Report> {
+            let r = self.inner.permissions(now);
+            if self.inner.taken.borrow().is_some() && self.other.borrow().is_none() {
+                let id = write_request(&self.inner.dir, &[Service::AppleScript], now).unwrap();
+                *self.other.borrow_mut() = Some(id);
+            }
+            r
+        }
+    }
+    let on_disk = |cfg: &Config| -> String {
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(cfg.dir.join(REQUEST_FILE)).unwrap()).unwrap();
+        v["id"].as_str().unwrap().to_string()
+    };
+    // Unanswered to the end of the wait, and stopped part of the way.
+    for (name, stop_at) in [
+        ("flow-taken-timeout", None),
+        ("flow-taken-stopped", Some(1010)),
+    ] {
+        let (_root, cfg) = setup(name, &["~"]);
+        let agent = TakesThenAnother {
+            inner: ScriptedAgent::new(&cfg.dir, 1001, None),
+            other: RefCell::new(None),
+        };
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new(FOLDERS_ONLY);
+        let code =
+            |c: &Clock| stop_at.and_then(|t| (c.mono() >= Duration::from_secs(t)).then_some(143));
+        let stop = Stop {
+            catch: &|| {},
+            code: &|| code(&clock),
+        };
+        let (r, _) = run_flow_stop(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+            &stop,
+        );
+        assert_eq!(r.is_err(), stop_at.is_some(), "{name}: {r:?}");
+        let other = agent.other.borrow().clone().unwrap();
+        assert_eq!(
+            on_disk(&cfg),
+            other,
+            "{name}: the other request was touched"
+        );
+    }
+}
+
+#[test]
+fn a_stop_takes_the_request_back_and_ends_the_flow() {
+    for code in [130, 143, 129] {
+        let (_root, cfg) = setup(&format!("flow-stop-{code}"), &["~"]);
+        let agent = ScriptedAgent::new(&cfg.dir, u64::MAX, None);
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new(FOLDERS_ONLY);
+        let stop = Stop {
+            catch: &|| {},
+            code: &|| (clock.mono() >= Duration::from_secs(1004)).then_some(code),
+        };
+        let (r, _) = run_flow_stop(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+            &stop,
+        );
+        assert_eq!(r.unwrap_err(), "interrupted");
+        assert_eq!(clock.mono(), Duration::from_secs(1004));
+        no_request(&cfg);
+    }
+}
+
+#[test]
+fn a_stop_ends_the_settings_walk_too() {
+    let (_root, cfg) = setup("flow-stop-walk", &[]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAllowed)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    // Only Full Disk Access: straight to the walk, no request.
+    let mut input = Cursor::new("n\nn\nn\ny\n");
+    let stop = Stop {
+        catch: &|| {},
+        code: &|| (clock.mono() >= Duration::from_secs(1006)).then_some(130),
+    };
+    let (r, _) = run_flow_stop(&cfg, true, &mut input, &agent, &opener, &clock, &stop);
+    assert_eq!(r.unwrap_err(), "interrupted");
+    assert!(clock.mono() < Duration::from_secs(1000 + WALK_ITEM_SECS));
+    assert_eq!(opener.urls.borrow().len(), 1);
+}
+
+#[test]
+fn stop_signals_are_only_caught_after_the_questions() {
+    use std::cell::Cell;
+    let catches = Cell::new(0);
+    let stop = Stop {
+        catch: &|| catches.set(catches.get() + 1),
+        code: &|| None,
+    };
+    let clock = Clock::at(1000);
+    // Nothing to set up: the questions are never reached.
+    let (_root, cfg) = setup("flow-catch-none", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let (r, out) = run_flow_stop(
+        &cfg,
+        true,
+        &mut NoInput,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert!(out.ends_with("Nothing left to set up.\n"), "{out}");
+    assert_eq!(catches.get(), 0);
+    // Not on a terminal: no questions either.
+    let (r, _) = run_flow_stop(
+        &cfg,
+        false,
+        &mut NoInput,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert_eq!(catches.get(), 0);
+    // After the questions are answered, once.
+    let (_root, cfg) = setup("flow-catch-once", &["~"]);
+    let agent =
+        FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked))).answering(&cfg.dir, 1);
+    let mut input = Cursor::new(FOLDERS_ONLY);
+    let (r, _) = run_flow_stop(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+        &stop,
+    );
+    r.unwrap();
+    assert_eq!(catches.get(), 1);
 }
