@@ -80,6 +80,8 @@ func testInfoPlistCoversEveryPermissionRow() throws {
 }
 ```
 
+Apps signed with the hardened runtime also need an entitlement for some usage strings (Automation, camera, microphone, contacts, calendars, location, photos). Without it macOS refuses the prompt silently. `missingHardenedRuntimeEntitlements(infoDictionary:entitlements:)` returns the ones your signature lacks; assert it is empty in the same test, with your `.entitlements` file loaded as a dictionary.
+
 ## Depend on it
 
 `//packages/macos-permissions:MacPermissions`
