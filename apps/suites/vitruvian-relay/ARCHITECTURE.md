@@ -154,10 +154,6 @@ text answer.
 
 ## Who decides what
 
-On the Mac, vrelay runs inside an app called Vitruvian Relay. macOS permissions
-(your folders, AppleScript, the screen) are asked once, during setup, with
-`vrelay permissions`, and the dialogs name that app.
-
 Every safety decision has one place where it is made.
 
 | Question | Decided by | Where |
@@ -170,6 +166,11 @@ Every safety decision has one place where it is made.
 Nothing from the relay can change your rules. A relay that was broken into
 still could not widen what your Mac allows. A full copy of each call,
 arguments included, is kept only on your Mac, in `~/Library/Logs/vrelay/calls.log`.
+
+On the Mac, vrelay runs inside an app called Vitruvian Relay. macOS permissions
+(your folders, AppleScript, the screen) are asked up front during setup, with
+`vrelay permissions`, and the dialogs name that app. Anything skipped is asked
+the first time a call needs it.
 
 ### Limits worth knowing
 

@@ -92,12 +92,13 @@ a time:
 - **Folders.** Desktop, Documents and Downloads, if `allowed_folders` in
   `rules.toml` reaches into them. It then makes macOS show its dialogs on the
   Mac's screen. Answer them there.
-- **Optional, each off unless you say yes.** Every question defaults to no.
+- **Optional, each off unless you say yes.** These four default to no.
   - AppleScript: lets remote calls control other apps. Risk: it can drive
     anything you could.
   - Accessibility: lets remote calls press keys and click. Risk: it also lets
     them read what apps show.
-  - Screen Recording: lets remote calls see your screen. Risk: they can see
+  - Screen Recording (its pane is called Screen & System Audio Recording):
+    lets remote calls see your screen. Risk: they can see
     everything on it.
   - Full Disk Access: reaches everything, including Mail, Messages and other
     apps' data. Most people should say no. macOS has no dialog for this one,
@@ -111,13 +112,26 @@ about two minutes, it says so; run it again any time.
 **See where things stand.** `vrelay status` and the MCP `status` tool end with
 a Permissions block: each item is allowed, not allowed, not asked yet or
 unknown. Right after vrelay starts it says "Permissions: being checked; try
-again in a minute." While dialogs are open it adds "Waiting for an answer on
+again in a minute." If vrelay isn't running, or is an older version, it says
+"Permissions: not known (vrelay is not running, or is older than this
+version)." While dialogs are open it adds "Waiting for an answer on
 the Mac". If nothing has been asked yet it points at `vrelay permissions`. The
 block is refreshed every minute, so it can lag a change by that long.
 
-**A blocked call says how to fix it.** When macOS refuses a remote call, the
-result ends with where to turn it on (System Settings → Privacy & Security →
-the right pane → Vitruvian Relay), or to run `vrelay permissions` on the Mac.
+**A blocked call can say how to fix it.** The result gets one added line:
+where to turn the switch on (System Settings → Privacy & Security → the right
+pane → Vitruvian Relay), or to run `vrelay permissions` on the Mac. It is added
+only when all of these hold:
+
+- the first 512 bytes of the result contain `EPERM` as a whole word, or
+  "operation not permitted" in any case;
+- the result is at most 4096 bytes;
+- the matching switch isn't already shown as allowed;
+- the added line still fits inside the size limit for a result.
+
+Long output, or a result too big to fit the line, gets nothing added. This is
+a text match, not proof that macOS was the cause: a short file that happens to
+start with those words can get the hint too.
 
 **A dialog can still appear later.** Anything you skipped, or another folder
 such as iCloud Drive or a removable drive, asks the first time a call needs it.
@@ -128,7 +142,7 @@ Good to know:
 
 - **Don't Allow sticks.** macOS does not ask again, and the call fails. Turn it
   on in System Settings → Privacy & Security, under the pane for that item
-  (Files & Folders, Automation, Accessibility, Screen Recording, or Full Disk
+  (Files & Folders, Automation, Accessibility, Screen & System Audio Recording, or Full Disk
   Access) → Vitruvian Relay.
 - **Other apps' data may be refused with no dialog.** When vrelay tried to read
   another app's data on a Mac running macOS 27, macOS refused it without asking.
@@ -138,9 +152,9 @@ Good to know:
   installed and by our signature, and every release keeps both. A copy signed
   any other way (`--unsigned`, or by another developer) looks like a new program
   to macOS, so it asks again.
-- **Upgrading from 0.1.5 or older asks once more.** Until then the program
-  macOS knew was the bare `vrelay` file. Now it is the app, which is a new
-  program to macOS. Run `vrelay permissions` again after the update.
+- **Upgrading from 0.1.5 or older asks once more.** Before this, macOS
+  knew the plain `vrelay` file. Now it runs the app, which is a new program to
+  macOS. Run `vrelay permissions` again after the update.
 
 ## Releases and updates
 
@@ -356,8 +370,8 @@ codex-cli 0.174.0 in a scratch `CODEX_HOME`, installing 0.1.1.)
 The install does not put `vrelay` on your `PATH`. `vrelay` below means
 `~/.local/share/vrelay/vrelay`: run it by that path, or add
 `alias vrelay=~/.local/share/vrelay/vrelay` to your shell profile. You don't
-need to start it yourself: the LaunchAgent runs `vrelay run` (from inside the app) at login and
-restarts it if it stops.
+need to start it yourself: the LaunchAgent runs `vrelay run` (from inside the app) at login
+and restarts it if it stops.
 
 | Command | What it does |
 |---|---|
