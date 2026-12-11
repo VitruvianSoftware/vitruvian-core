@@ -24,7 +24,7 @@
 <!--
   vrelay as a user LaunchAgent, filled in by
   `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`
-  (the binary, its arguments, the log and PATH). A LaunchAgent, not a LaunchDaemon:
+  (the app's executable, its arguments, the log and PATH). A LaunchAgent, not a LaunchDaemon:
   it runs as the person signed in, in their GUI session, so its ask-first
   dialogs appear on their screen.
 -->
@@ -36,6 +36,13 @@
 	<array>
 		<string>__BIN__</string>
 __ARGS__
+	</array>
+	<!-- The program is the executable inside Vitruvian Relay.app: this ties the
+	     agent to the app, so macOS names the app (in Login Items, say) and
+	     not a bare binary. -->
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>dev.vitruvian.vrelay</string>
 	</array>
 	<!-- Starts at login, and launchd restarts it whenever it exits. -->
 	<key>RunAtLoad</key>

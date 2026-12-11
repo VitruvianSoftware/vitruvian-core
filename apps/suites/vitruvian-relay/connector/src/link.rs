@@ -118,11 +118,18 @@ pub const RESTARTING: &str = "vrelay is restarting (it is being updated or stopp
 pub const DRAIN_SECS: u64 = crate::stopping::DRAIN_SECS;
 /// How long it then spends sending what is still queued.
 pub const FLUSH_SECS: u64 = crate::stopping::FLUSH_SECS;
+/// How often the macOS permission state is read again, besides at start and
+/// on every `SIGHUP`.
+pub const PERMISSIONS_SECS: u64 = 60;
 pub const BUSY: &str = "Too many calls are running on the computer; not run.";
 pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the computer; not run.";
 pub const EVICTED: &str =
     "This call already ran; its result is no longer kept, and it is not run again.";
 const TIMED_OUT: &str = "No answer on the computer in time; not run.";
+/// A tool's text longer than this is not a refusal message: no hint is added
+/// to it (see `Shared::explain_blocked`).
+const BLOCKED_TEXT_MAX_BYTES: usize = 4096;
+
 const CANCELLED: &str = "Cancelled before it was allowed; not run.";
 const CANCELLED_EARLY: &str = "Cancelled before it started; not run.";
 const DROPPED: &str =
@@ -197,6 +204,9 @@ pub struct Timing {
     pub drain_wait: Duration,
     /// Then, however the wait ended, this long to send what is still queued.
     pub flush_wait: Duration,
+    /// Read the macOS permission state again this often (see
+    /// [`Link::permissions`]).
+    pub permissions_every: Duration,
 }
 
 impl Default for Timing {
@@ -229,6 +239,7 @@ impl Default for Timing {
             reconnect_grace: Duration::from_secs(RECONNECT_GRACE_SECS),
             drain_wait: Duration::from_secs(DRAIN_SECS),
             flush_wait: Duration::from_secs(FLUSH_SECS),
+            permissions_every: Duration::from_secs(PERMISSIONS_SECS),
         }
     }
 }
@@ -237,6 +248,15 @@ impl Default for Timing {
 pub type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;
 /// Given `cap`, a number in `0..=cap`.
 pub type Rng = Arc<Mutex<dyn FnMut(u64) -> u64 + Send>>;
+/// Asks the permission reader for one more read soon. Safe to call from
+/// any thread, any number of times (reads do not pile up).
+pub type ReadAgain = Arc<dyn Fn() + Send + Sync>;
+/// Reads the macOS permission state (`privacy::report` with the system
+/// probe). It blocks on macOS calls, so it only ever runs on a blocking
+/// thread. It is handed a [`ReadAgain`] for work it starts on a thread of
+/// its own (asking about a `vrelay permissions` request) to call when done,
+/// so the answers are read at once rather than on the next tick.
+pub type PermissionCheck = Arc<dyn Fn(&ReadAgain) -> crate::privacy::Report + Send + Sync>;
 
 /// Reconnect delay for attempt `n` (from 0), in seconds: full jitter up to
 /// `min(60, 2^n)`, never under 1. So the first retry is 1 s, none is 0 s,
@@ -510,6 +530,13 @@ pub struct Link<T, A, K> {
     pub log: Log,
     /// For `wss://`. `None`: config.rs's shared client config.
     pub tls: Option<Arc<rustls::ClientConfig>>,
+    /// Reads the macOS permission state for `status.json`: at start, on
+    /// every `SIGHUP` and every `timing.permissions_every`, each time on a
+    /// blocking thread. `None`: the status says nothing about permissions.
+    pub permissions: Option<PermissionCheck>,
+    /// `HOME` (`Config::home`): where the folders a blocked call is blamed on
+    /// are ([`crate::privacy::blocked_hint`]).
+    pub home: PathBuf,
     #[cfg(test)]
     pub(crate) hooks: Hooks,
 }
@@ -1098,6 +1125,16 @@ struct Shared<T, A> {
     /// and `logout` send): rewrite the status at once and check that the
     /// sign-in is still there.
     check_now: Arc<tokio::sync::Notify>,
+    /// Nudged by a finished permission read: rewrite the status at once,
+    /// and nothing else. Never [`Shared::check_now`], whose sign-in check
+    /// takes the link down when the Keychain answers "no" for a moment.
+    rewrite_status: Arc<tokio::sync::Notify>,
+    /// The last macOS permission report, as the reader keeps it for
+    /// `status.json`: what a blocked call is explained from, with no disk
+    /// read. Empty until the first read lands, or if this link reads none.
+    permissions: Arc<Mutex<Option<Value>>>,
+    /// `HOME`, for [`crate::privacy::blocked_hint`].
+    home: PathBuf,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -1113,6 +1150,56 @@ fn rules_state(r: &Rules, reloads: u64, error: Option<&str>) -> Value {
 }
 
 impl<T: Tools, A: Asker> Shared<T, A> {
+    /// Adds [`crate::privacy::blocked_hint`] to the last text item of a
+    /// tool's result when macOS refused the call. Only text changes: never
+    /// `is_error`, and never more than one hint. A report too old to trust
+    /// (`status::PERMISSIONS_STALE_SECS`) counts as none. Long text
+    /// ([`BLOCKED_TEXT_MAX_BYTES`]) is not a refusal message and is left
+    /// alone, and so is a result the hint would push over the frame limit
+    /// (the bridge fitted it without the hint).
+    fn explain_blocked(&self, tool: &str, args: &Value, r: &mut CallResult) {
+        let Some(items) = r.content.as_array_mut() else {
+            return;
+        };
+        let text: String = items
+            .iter()
+            .filter_map(|i| i.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        if text.len() > BLOCKED_TEXT_MAX_BYTES {
+            return;
+        }
+        let now = (self.clock)();
+        let report = self
+            .permissions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(crate::privacy::Report::from_json)
+            .filter(|r| now.saturating_sub(r.checked_at) <= crate::status::PERMISSIONS_STALE_SECS);
+        let Some(hint) =
+            crate::privacy::blocked_hint(tool, args, &text, report.as_ref(), &self.home)
+        else {
+            return;
+        };
+        let Some(at) = items
+            .iter()
+            .rposition(|i| i.get("text").is_some_and(Value::is_string))
+        else {
+            return;
+        };
+        let Some(Value::String(t)) = items[at].get_mut("text") else {
+            return;
+        };
+        let before = t.len();
+        t.push_str(&hint);
+        if encode(&ToRelay::Result(r.clone())).is_err() {
+            if let Some(Value::String(t)) = r.content[at].get_mut("text") {
+                t.truncate(before);
+            }
+        }
+    }
+
     fn log_line(
         &self,
         call_id: &str,
@@ -1838,12 +1925,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 return;
             }
         };
-        let r = CallResult {
+        let mut r = CallResult {
             call_id: call_id.clone(),
             content: output.content,
             is_error: output.is_error,
             truncated: output.truncated,
         };
+        self.explain_blocked(&tool, &args, &mut r);
         let cancelled = {
             let mut calls = self.calls.lock().unwrap();
             let c = matches!(
@@ -2087,8 +2175,14 @@ struct Status {
     awake: Arc<Awake>,
     /// The reloader's nudge (`Shared::check_now`).
     check_now: Arc<tokio::sync::Notify>,
+    /// The permission reader's nudge (`Shared::rewrite_status`).
+    rewrite_status: Arc<tokio::sync::Notify>,
     /// How many calls are running right now: `vrelay update` waits for none.
     in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
+    /// The last macOS permission report (`privacy::Report::to_json`), once
+    /// one has been read. `None` when this link reads none (no
+    /// [`Link::permissions`]): the status then has no `permissions` key.
+    permissions: Option<Arc<Mutex<Option<Value>>>>,
 }
 
 impl Status {
@@ -2127,6 +2221,12 @@ impl Status {
             if let Some(r) = &self.refused {
                 o.insert("refused".into(), json!(r));
             }
+            // `null` until the first read lands, so `vrelay status` can tell
+            // "being checked" from an older vrelay that never writes it.
+            if let Some(cell) = &self.permissions {
+                let p = cell.lock().unwrap().clone().unwrap_or(Value::Null);
+                o.insert("permissions".into(), p);
+            }
         }
         let _ = self.tx.send(Some(body.to_string()));
     }
@@ -2136,6 +2236,42 @@ impl Status {
 fn own_start() -> Option<u64> {
     static START: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     *START.get_or_init(|| crate::proc::process_start(std::process::id() as i32))
+}
+
+/// Reads the macOS permission state now, then whenever `again` is nudged (a
+/// reload) or `every` has passed, and puts each report in `cell` for
+/// `status.json`, which `rewrite` then writes out at once. Each read runs on
+/// a blocking thread: the macOS calls never hold up the link loop. One that
+/// panics is logged and leaves the last report in place (`vrelay status`
+/// stops showing it once it is too old: `status::PERMISSIONS_STALE_SECS`).
+async fn read_permissions_loop(
+    check: PermissionCheck,
+    every: Duration,
+    again: Arc<tokio::sync::Notify>,
+    cell: Arc<Mutex<Option<Value>>>,
+    rewrite: Arc<tokio::sync::Notify>,
+    log: Log,
+) {
+    let mut tick = tokio::time::interval(every);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let read_again: ReadAgain = {
+        let again = again.clone();
+        Arc::new(move || again.notify_one())
+    };
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = again.notified() => {}
+        }
+        let (check, read_again) = (check.clone(), read_again.clone());
+        match tokio::task::spawn_blocking(move || check(&read_again)).await {
+            Ok(report) => {
+                *cell.lock().unwrap() = Some(report.to_json());
+                rewrite.notify_one();
+            }
+            Err(e) => log(&format!("could not read the macOS permissions: {e}")),
+        }
+    }
 }
 
 async fn status_writer(dir: PathBuf, log: Log, mut rx: watch::Receiver<Option<String>>) {
@@ -2412,6 +2548,8 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             #[cfg(test)]
             self.hooks.hold_log.clone(),
         );
+        // The macOS permission state, read again on every reload too.
+        let permissions = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
             tools: self.tools.clone(),
             asker: self.asker.clone(),
@@ -2431,6 +2569,9 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules_state: Arc::new(Mutex::new(rules_state(&self.rules, 0, None))),
             reloads: AtomicU64::new(0),
             check_now: Arc::new(tokio::sync::Notify::new()),
+            rewrite_status: Arc::new(tokio::sync::Notify::new()),
+            permissions: permissions.clone(),
+            home: self.home.clone(),
             #[cfg(test)]
             hooks: self.hooks.clone(),
         });
@@ -2438,12 +2579,25 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         if let Err(e) = shared.compact_seen() {
             (self.log)(&format!("could not tidy the record of started calls: {e}"));
         }
+        let read_permissions = Arc::new(tokio::sync::Notify::new());
         let r = shared.clone();
+        let again = read_permissions.clone();
         let reloader = tokio::spawn(async move {
             while reload.recv().await.is_some() {
                 r.reload().await;
                 r.check_now.notify_one();
+                again.notify_one();
             }
+        });
+        let permission_reader = self.permissions.clone().map(|check| {
+            tokio::spawn(read_permissions_loop(
+                check,
+                self.timing.permissions_every,
+                read_permissions.clone(),
+                permissions.clone(),
+                shared.rewrite_status.clone(),
+                self.log.clone(),
+            ))
         });
         let p = shared.clone();
         let every = self.timing.prune_every;
@@ -2467,10 +2621,12 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules: shared.rules_state.clone(),
             awake: shared.awake.clone(),
             check_now: shared.check_now.clone(),
+            rewrite_status: shared.rewrite_status.clone(),
             in_flight: {
                 let s = shared.clone();
                 Arc::new(move || s.calls.lock().unwrap().in_flight())
             },
+            permissions: self.permissions.is_some().then_some(permissions),
         };
         let mut attempt: u32 = 0;
         let mut conn: u64 = 0;
@@ -2575,6 +2731,9 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         shared.stop_prompts(Stop::Shutdown);
         reloader.abort();
         pruner.abort();
+        if let Some(t) = permission_reader {
+            t.abort();
+        }
         // So `vrelay status` says stopped at once, not after a minute: after
         // the last pending write.
         drop(status);
@@ -2601,6 +2760,8 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 _ = tick.tick() => status.write(),
                 // A reload: say so now, not at the next tick.
                 _ = status.check_now.notified() => status.write(),
+                // A permission read landed.
+                _ = status.rewrite_status.notified() => status.write(),
                 _ = stopped(shutdown) => return None,
             }
         }
@@ -2881,6 +3042,8 @@ async fn session<T: Tools, A: Asker>(
                 }
                 status.write();
             }
+            // A permission read landed: write it out, with no sign-in check.
+            _ = shared.rewrite_status.notified() => status.write(),
             Some(f) = out_rx.recv() => {
                 let at = Instant::now();
                 if let Err(e) = send(&mut sink, &f, t.send_timeout).await {

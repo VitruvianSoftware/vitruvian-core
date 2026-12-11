@@ -7,8 +7,8 @@
 // copies of the Software, and to permit persons to whom the Software is
 // furnished to do so, subject to the following conditions:
 //
-// The above copyright notice and this permission notice shall be included in
-// all copies or substantial portions of the Software.
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
 //
 // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -18,504 +18,291 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! macOS privacy-permission status for a helper process written in Rust.
+//! What macOS's privacy settings (TCC) say about this process, read without
+//! opening a dialog, and the few calls that do ask.
 //!
-//! The Rust half of `packages/macos-permissions`. A background helper (Vitruvian
-//! Remote's agent, say) holds permissions of its own that the app showing them
-//! can't read, so the helper checks them itself and serves a [`Report`]: the
-//! same JSON the Swift package's `HelperPermissionReport` decodes,
+//! macOS decides each permission for the *responsible* program: the app that
+//! started this process, or this process itself when launchd started it.
+//! [`responsible_path`] says which one that is, so a report can name it.
 //!
-//! ```json
-//! {"services":[{"service":"screen_recording","status":"granted"}],"responsible_path":"/…"}
-//! ```
-//!
-//! Every check only looks; none can make macOS ask. A check that macOS can't
-//! answer reads [`Status::Unknown`], never a guess. Off macOS every check reads
-//! unknown, so code that uses the crate builds and tests on Linux too.
-//!
-//! A check answers for the process macOS holds responsible, which for a child
-//! process is the app that started it, not the child: [`responsible_path`]
-//! says which one that is.
+//! On other platforms every read is [`State::Unknown`] and
+//! [`responsible_path`] is `None`, so code that uses this crate builds and
+//! tests anywhere.
 
-use std::fmt::Write as _;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
 
-/// One permission's status, with the Swift package's `PermissionStatus` wire values.
+use serde_json::{json, Value};
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+/// A permission TCC can be asked about with a preflight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Service {
+    FullDiskAccess,
+    DesktopFolder,
+    DocumentsFolder,
+    DownloadsFolder,
+    Accessibility,
+    ScreenCapture,
+    Microphone,
+    Camera,
+}
+
+impl Service {
+    pub const ALL: [Service; 8] = [
+        Service::FullDiskAccess,
+        Service::DesktopFolder,
+        Service::DocumentsFolder,
+        Service::DownloadsFolder,
+        Service::Accessibility,
+        Service::ScreenCapture,
+        Service::Microphone,
+        Service::Camera,
+    ];
+
+    /// TCC's own name for it.
+    pub fn tcc_name(self) -> &'static str {
+        match self {
+            Service::FullDiskAccess => "kTCCServiceSystemPolicyAllFiles",
+            Service::DesktopFolder => "kTCCServiceSystemPolicyDesktopFolder",
+            Service::DocumentsFolder => "kTCCServiceSystemPolicyDocumentsFolder",
+            Service::DownloadsFolder => "kTCCServiceSystemPolicyDownloadsFolder",
+            Service::Accessibility => "kTCCServiceAccessibility",
+            Service::ScreenCapture => "kTCCServiceScreenCapture",
+            Service::Microphone => "kTCCServiceMicrophone",
+            Service::Camera => "kTCCServiceCamera",
+        }
+    }
+
+    /// The service TCC calls `name`, if it is one of these.
+    pub fn from_tcc_name(name: &str) -> Option<Service> {
+        Service::ALL.into_iter().find(|s| s.tcc_name() == name)
+    }
+}
+
+/// What macOS says about one permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Status {
-    Granted,
-    Denied,
-    /// macOS hasn't asked yet, or (for the yes/no checks) the answer is no.
-    NotDetermined,
-    /// It can't be checked from here.
+pub enum State {
+    Allowed,
+    /// Asked, and the answer was no (or it was switched off later).
+    NotAllowed,
+    /// Never asked: the first use opens macOS's dialog.
+    NotAsked,
+    /// macOS did not say. Never reported as a yes or a no.
     Unknown,
 }
 
-impl Status {
-    /// The wire value: `granted`, `denied`, `not_determined` or `unknown`.
-    pub fn as_str(self) -> &'static str {
+impl State {
+    /// The string in JSON: `allowed`, `not_allowed`, `not_asked`, `unknown`.
+    pub fn key(self) -> &'static str {
         match self {
-            Status::Granted => "granted",
-            Status::Denied => "denied",
-            Status::NotDetermined => "not_determined",
-            Status::Unknown => "unknown",
+            State::Allowed => "allowed",
+            State::NotAllowed => "not_allowed",
+            State::NotAsked => "not_asked",
+            State::Unknown => "unknown",
         }
     }
 
-    /// Maps a `TCCAccessPreflight` result: 0 granted, 1 denied, 2 not asked
-    /// yet, anything else unknown.
-    pub fn from_preflight(value: i32) -> Self {
-        match value {
-            0 => Status::Granted,
-            1 => Status::Denied,
-            2 => Status::NotDetermined,
-            _ => Status::Unknown,
-        }
-    }
-
-    /// Maps an `AEDeterminePermissionToAutomateTarget` result: `noErr` granted,
-    /// `errAEEventNotPermitted` denied, `errAEEventWouldRequireUserConsent` not
-    /// asked yet. A target that isn't running (`procNotFound`) and any other
-    /// error read as unknown.
-    pub fn from_apple_event_result(result: i32) -> Self {
-        match result {
-            0 => Status::Granted,
-            -1743 => Status::Denied,
-            -1744 => Status::NotDetermined,
-            _ => Status::Unknown,
+    /// The reverse of [`State::key`]; anything else is `Unknown`.
+    pub fn parse(s: &str) -> State {
+        match s {
+            "allowed" => State::Allowed,
+            "not_allowed" => State::NotAllowed,
+            "not_asked" => State::NotAsked,
+            _ => State::Unknown,
         }
     }
 }
 
-/// The wire names of the permissions, the Swift `MacPermission` raw values.
-pub mod service {
-    pub const ACCESSIBILITY: &str = "accessibility";
-    pub const SCREEN_RECORDING: &str = "screen_recording";
-    pub const FULL_DISK_ACCESS: &str = "full_disk_access";
-    pub const AUTOMATION: &str = "automation";
-    pub const LOCAL_NETWORK: &str = "local_network";
+/// `TCCAccessPreflight`'s answer: 0 allowed, 1 not allowed, 2 not asked.
+/// Anything else, or no answer (the call could not be made), is unknown.
+pub fn state_from_preflight_code(code: Option<i32>) -> State {
+    match code {
+        Some(0) => State::Allowed,
+        Some(1) => State::NotAllowed,
+        Some(2) => State::NotAsked,
+        _ => State::Unknown,
+    }
 }
 
-/// The TCC service [`preflight`] reads for Full Disk Access.
-pub const TCC_FULL_DISK_ACCESS: &str = "kTCCServiceSystemPolicyAllFiles";
-
-/// The status of a TCC service such as [`TCC_FULL_DISK_ACCESS`], through the
-/// private `TCCAccessPreflight`, loaded at run time. Never prompts.
-///
-/// Use it only for the file-access services (Full Disk Access, Desktop,
-/// Documents, Downloads): macOS answers "denied" for a service it doesn't
-/// track, such as Local Network. Unknown if the function can't be loaded.
-pub fn preflight(service: &str) -> Status {
-    sys::preflight(service)
+/// `AEDeterminePermissionToAutomateTarget`'s answer: 0 allowed, -1743
+/// (`errAEEventNotPermitted`) not allowed, -1744
+/// (`errAEEventWouldRequireUserConsent`) not asked. Anything else, such as
+/// -600 when the target app is not running, is unknown.
+pub fn state_from_ae_code(code: i32) -> State {
+    match code {
+        0 => State::Allowed,
+        -1743 => State::NotAllowed,
+        -1744 => State::NotAsked,
+        _ => State::Unknown,
+    }
 }
 
-/// The executable path of the process macOS holds responsible for this one:
-/// the app whose name System Settings shows. `None` if it can't be found.
-pub fn responsible_path() -> Option<String> {
-    sys::responsible_path()
+/// The older yes/no checks (`AXIsProcessTrusted` and friends): a yes is
+/// allowed, but a no cannot tell "not allowed" from "not asked", so it is
+/// unknown.
+pub fn state_from_trusted(trusted: bool) -> State {
+    if trusted {
+        State::Allowed
+    } else {
+        State::Unknown
+    }
 }
 
-/// Screen Recording, through `CGPreflightScreenCaptureAccess`. macOS only
-/// says yes or no, so no reads as not asked yet.
-pub fn screen_recording() -> Status {
-    sys::screen_recording()
+/// TCC's code when it gave one; otherwise the older check, where there is
+/// one, as code 0 on a yes. A no from it stays no answer (see
+/// [`state_from_trusted`]).
+pub fn code_or_fallback(code: Option<i32>, fallback: impl FnOnce() -> Option<bool>) -> Option<i32> {
+    match code {
+        Some(c) => Some(c),
+        None => fallback()?.then_some(0),
+    }
 }
 
-/// Accessibility, through `AXIsProcessTrusted`. macOS only says yes or no, so
-/// no reads as not asked yet.
-pub fn accessibility() -> Status {
-    sys::accessibility()
+/// The raw preflight code for the TCC service called `tcc_name`, with no
+/// dialog. For Accessibility and Screen Recording, when TCC gives no answer,
+/// the older checks stand in (`AXIsProcessTrusted`,
+/// `CGPreflightScreenCaptureAccess`): 0 on a yes, `None` on a no. `None`
+/// whenever the call cannot be made, and always off a Mac.
+pub fn preflight_code(tcc_name: &str) -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    {
+        code_or_fallback(
+            macos::tcc_preflight(tcc_name),
+            || match Service::from_tcc_name(tcc_name)? {
+                Service::Accessibility => Some(macos::ax_trusted()),
+                Service::ScreenCapture => Some(macos::screen_capture_preflight()),
+                _ => None,
+            },
+        )
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = tcc_name;
+        None
+    }
 }
 
-/// Whether this process may send Apple Events to the app with `bundle_id`,
-/// through `AEDeterminePermissionToAutomateTarget` with asking turned off.
-/// Unknown when that app isn't running. It can block for a moment, so don't
-/// call it on a thread that must stay responsive.
-pub fn automation(bundle_id: &str) -> Status {
-    sys::automation(bundle_id)
+/// What TCC says about `service` for this process, with no dialog.
+pub fn preflight(service: Service) -> State {
+    state_from_preflight_code(preflight_code(service.tcc_name()))
 }
 
-/// What a helper serves: each permission's wire name and status, and the
-/// process macOS holds responsible.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+/// Whether this process may send Apple Events to the app with this bundle
+/// id (Automation), with no dialog. The target usually has to be running to
+/// get an answer.
+pub fn automation(target_bundle_id: &str) -> State {
+    automation_with(target_bundle_id, false)
+}
+
+/// As [`automation`], but macOS shows its dialog if it has never asked.
+/// Blocks until it is answered.
+pub fn request_automation(target_bundle_id: &str) -> State {
+    automation_with(target_bundle_id, true)
+}
+
+fn automation_with(target_bundle_id: &str, ask: bool) -> State {
+    #[cfg(target_os = "macos")]
+    {
+        macos::ae_permission(target_bundle_id, ask).map_or(State::Unknown, state_from_ae_code)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (target_bundle_id, ask);
+        State::Unknown
+    }
+}
+
+/// Asks for Accessibility: macOS shows its prompt pointing at System
+/// Settings if this process is not trusted yet. Allowed if it already is,
+/// otherwise unknown (the answer comes later, in System Settings).
+pub fn request_accessibility() -> State {
+    #[cfg(target_os = "macos")]
+    {
+        state_from_trusted(macos::ax_trusted_prompting())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        State::Unknown
+    }
+}
+
+/// Asks for Screen Recording (`CGRequestScreenCaptureAccess`): allowed if it
+/// already is, otherwise unknown.
+pub fn request_screen_capture() -> State {
+    #[cfg(target_os = "macos")]
+    {
+        state_from_trusted(macos::screen_capture_request())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        State::Unknown
+    }
+}
+
+/// The program macOS holds responsible for this process (what TCC decides
+/// for), as a path on disk. `None` if it cannot tell, and always off a Mac.
+pub fn responsible_path() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::responsible_path()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// One reading of several permissions, for a status file:
+/// `{"checked_at": N, "responsible": "/path" | null, "items": {"<key>": "<state>", …}}`.
+/// The keys are the caller's own names for what it checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Report {
-    pub entries: Vec<(String, Status)>,
-    pub responsible_path: Option<String>,
+    /// Seconds since the epoch.
+    pub checked_at: u64,
+    /// [`responsible_path`] at the time.
+    pub responsible: Option<String>,
+    pub items: BTreeMap<String, State>,
 }
 
 impl Report {
-    /// The JSON `HelperPermissionReport` decodes. `responsible_path` is left
-    /// out when there is none.
-    pub fn to_json(&self) -> String {
-        let mut out = String::from(r#"{"services":["#);
-        for (i, (service, status)) in self.entries.iter().enumerate() {
-            if i > 0 {
-                out.push(',');
-            }
-            out.push_str(r#"{"service":"#);
-            push_json_string(&mut out, service);
-            out.push_str(r#","status":"#);
-            push_json_string(&mut out, status.as_str());
-            out.push('}');
-        }
-        out.push(']');
-        if let Some(path) = &self.responsible_path {
-            out.push_str(r#","responsible_path":"#);
-            push_json_string(&mut out, path);
-        }
-        out.push('}');
-        out
-    }
-}
-
-fn push_json_string(out: &mut String, value: &str) {
-    out.push('"');
-    for c in value.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 => {
-                let _ = write!(out, "\\u{:04x}", c as u32);
-            }
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-#[cfg(target_os = "macos")]
-mod sys {
-    use super::Status;
-    use std::ffi::{c_char, c_int, c_void};
-    use std::ptr;
-    use std::sync::OnceLock;
-
-    type CFStringRef = *const c_void;
-    type PreflightFn = unsafe extern "C" fn(CFStringRef, *const c_void) -> c_int;
-    type ResponsibleFn = unsafe extern "C" fn(c_int) -> c_int;
-
-    const RTLD_NOW: c_int = 0x2;
-    // Darwin's RTLD_DEFAULT is ((void *)-2).
-    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
-    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    // PROC_PIDPATHINFO_MAXSIZE, 4 * MAXPATHLEN.
-    const PROC_PIDPATH_MAX: usize = 4096;
-    // Four-character codes from AEDataModel.h.
-    const TYPE_NULL: u32 = u32::from_be_bytes(*b"null");
-    const TYPE_WILD_CARD: u32 = u32::from_be_bytes(*b"****");
-    const TYPE_APPLICATION_BUNDLE_ID: u32 = u32::from_be_bytes(*b"bund");
-
-    // AEDataModel.h wraps its types in `#pragma pack(push, 2)`.
-    #[repr(C, packed(2))]
-    struct AEDesc {
-        descriptor_type: u32,
-        data_handle: *mut c_void,
-    }
-
-    // libSystem.
-    extern "C" {
-        fn dlopen(path: *const c_char, mode: c_int) -> *mut c_void;
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-        fn getpid() -> c_int;
-        fn proc_pidpath(pid: c_int, buffer: *mut c_void, buffersize: u32) -> c_int;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFStringCreateWithBytes(
-            alloc: *const c_void,
-            bytes: *const u8,
-            num_bytes: isize,
-            encoding: u32,
-            is_external_representation: u8,
-        ) -> CFStringRef;
-        fn CFRelease(cf: *const c_void);
-    }
-
-    #[link(name = "CoreGraphics", kind = "framework")]
-    extern "C" {
-        fn CGPreflightScreenCaptureAccess() -> bool;
-    }
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        // Returns Boolean, an unsigned char.
-        fn AXIsProcessTrusted() -> u8;
-    }
-
-    #[link(name = "CoreServices", kind = "framework")]
-    extern "C" {
-        fn AECreateDesc(
-            type_code: u32,
-            data_ptr: *const c_void,
-            data_size: isize,
-            result: *mut AEDesc,
-        ) -> i16;
-        fn AEDisposeDesc(desc: *mut AEDesc) -> i16;
-        fn AEDeterminePermissionToAutomateTarget(
-            target: *const AEDesc,
-            event_class: u32,
-            event_id: u32,
-            ask_user_if_needed: u8,
-        ) -> i32;
-    }
-
-    fn preflight_fn() -> Option<PreflightFn> {
-        static PREFLIGHT: OnceLock<Option<PreflightFn>> = OnceLock::new();
-        *PREFLIGHT.get_or_init(|| unsafe {
-            let handle = dlopen(
-                b"/System/Library/PrivateFrameworks/TCC.framework/TCC\0"
-                    .as_ptr()
-                    .cast(),
-                RTLD_NOW,
-            );
-            if handle.is_null() {
-                return None;
-            }
-            let symbol = dlsym(handle, b"TCCAccessPreflight\0".as_ptr().cast());
-            if symbol.is_null() {
-                return None;
-            }
-            Some(std::mem::transmute::<*mut c_void, PreflightFn>(symbol))
+    pub fn to_json(&self) -> Value {
+        let items: serde_json::Map<String, Value> = self
+            .items
+            .iter()
+            .map(|(k, s)| (k.clone(), json!(s.key())))
+            .collect();
+        json!({
+            "checked_at": self.checked_at,
+            "responsible": self.responsible,
+            "items": items,
         })
     }
 
-    fn responsible_fn() -> Option<ResponsibleFn> {
-        static RESPONSIBLE: OnceLock<Option<ResponsibleFn>> = OnceLock::new();
-        *RESPONSIBLE.get_or_init(|| unsafe {
-            let symbol = dlsym(
-                RTLD_DEFAULT,
-                b"responsibility_get_pid_responsible_for_pid\0"
-                    .as_ptr()
-                    .cast(),
-            );
-            if symbol.is_null() {
-                return None;
-            }
-            Some(std::mem::transmute::<*mut c_void, ResponsibleFn>(symbol))
+    /// `None` unless `checked_at` is a number and `items` an object. A state
+    /// string this version does not know reads as unknown; an item whose
+    /// value is not a string is left out.
+    pub fn from_json(v: &Value) -> Option<Report> {
+        let checked_at = v.get("checked_at")?.as_u64()?;
+        let items = v
+            .get("items")?
+            .as_object()?
+            .iter()
+            .filter_map(|(k, s)| Some((k.clone(), State::parse(s.as_str()?))))
+            .collect();
+        let responsible = v
+            .get("responsible")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        Some(Report {
+            checked_at,
+            responsible,
+            items,
         })
-    }
-
-    pub fn preflight(service: &str) -> Status {
-        let Some(preflight) = preflight_fn() else {
-            return Status::Unknown;
-        };
-        unsafe {
-            let name = CFStringCreateWithBytes(
-                ptr::null(),
-                service.as_ptr(),
-                service.len() as isize,
-                K_CF_STRING_ENCODING_UTF8,
-                0,
-            );
-            if name.is_null() {
-                return Status::Unknown;
-            }
-            let value = preflight(name, ptr::null());
-            CFRelease(name);
-            Status::from_preflight(value)
-        }
-    }
-
-    pub fn responsible_path() -> Option<String> {
-        let responsible = responsible_fn()?;
-        let pid = unsafe { responsible(getpid()) };
-        if pid <= 0 {
-            return None;
-        }
-        let mut buffer = vec![0u8; PROC_PIDPATH_MAX];
-        let length = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), buffer.len() as u32) };
-        if length <= 0 {
-            return None;
-        }
-        buffer.truncate(length as usize);
-        Some(String::from_utf8_lossy(&buffer).into_owned())
-    }
-
-    pub fn screen_recording() -> Status {
-        if unsafe { CGPreflightScreenCaptureAccess() } {
-            Status::Granted
-        } else {
-            Status::NotDetermined
-        }
-    }
-
-    pub fn accessibility() -> Status {
-        if unsafe { AXIsProcessTrusted() } != 0 {
-            Status::Granted
-        } else {
-            Status::NotDetermined
-        }
-    }
-
-    pub fn automation(bundle_id: &str) -> Status {
-        let mut target = AEDesc {
-            descriptor_type: TYPE_NULL,
-            data_handle: ptr::null_mut(),
-        };
-        unsafe {
-            let created = AECreateDesc(
-                TYPE_APPLICATION_BUNDLE_ID,
-                bundle_id.as_ptr().cast(),
-                bundle_id.len() as isize,
-                &mut target,
-            );
-            if created != 0 {
-                return Status::Unknown;
-            }
-            // Asking is off (the last argument), so this never prompts.
-            let result =
-                AEDeterminePermissionToAutomateTarget(&target, TYPE_WILD_CARD, TYPE_WILD_CARD, 0);
-            AEDisposeDesc(&mut target);
-            Status::from_apple_event_result(result)
-        }
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
-mod sys {
-    use super::Status;
-
-    pub fn preflight(_service: &str) -> Status {
-        Status::Unknown
-    }
-
-    pub fn responsible_path() -> Option<String> {
-        None
-    }
-
-    pub fn screen_recording() -> Status {
-        Status::Unknown
-    }
-
-    pub fn accessibility() -> Status {
-        Status::Unknown
-    }
-
-    pub fn automation(_bundle_id: &str) -> Status {
-        Status::Unknown
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wire_strings_match_the_swift_package() {
-        assert_eq!(Status::Granted.as_str(), "granted");
-        assert_eq!(Status::Denied.as_str(), "denied");
-        assert_eq!(Status::NotDetermined.as_str(), "not_determined");
-        assert_eq!(Status::Unknown.as_str(), "unknown");
-    }
-
-    #[test]
-    fn preflight_values_map_like_the_swift_package() {
-        assert_eq!(Status::from_preflight(0), Status::Granted);
-        assert_eq!(Status::from_preflight(1), Status::Denied);
-        assert_eq!(Status::from_preflight(2), Status::NotDetermined);
-        assert_eq!(Status::from_preflight(7), Status::Unknown);
-        assert_eq!(Status::from_preflight(-1), Status::Unknown);
-    }
-
-    #[test]
-    fn apple_event_results_map_like_the_swift_package() {
-        assert_eq!(Status::from_apple_event_result(0), Status::Granted);
-        assert_eq!(Status::from_apple_event_result(-1743), Status::Denied);
-        assert_eq!(
-            Status::from_apple_event_result(-1744),
-            Status::NotDetermined
-        );
-        // procNotFound: the target isn't running, so there is nothing to ask.
-        assert_eq!(Status::from_apple_event_result(-600), Status::Unknown);
-        assert_eq!(Status::from_apple_event_result(-50), Status::Unknown);
-    }
-
-    fn two_entries() -> Vec<(String, Status)> {
-        vec![
-            ("screen_recording".to_string(), Status::Granted),
-            ("automation".to_string(), Status::NotDetermined),
-        ]
-    }
-
-    #[test]
-    fn report_json_without_a_responsible_path_leaves_the_key_out() {
-        let report = Report {
-            entries: two_entries(),
-            responsible_path: None,
-        };
-        assert_eq!(
-            report.to_json(),
-            r#"{"services":[{"service":"screen_recording","status":"granted"},{"service":"automation","status":"not_determined"}]}"#
-        );
-    }
-
-    #[test]
-    fn report_json_escapes_quotes_and_backslashes_in_the_path() {
-        let report = Report {
-            entries: two_entries(),
-            responsible_path: Some(r#"/Apps/My "Agent"\x.app"#.to_string()),
-        };
-        assert_eq!(
-            report.to_json(),
-            r#"{"services":[{"service":"screen_recording","status":"granted"},{"service":"automation","status":"not_determined"}],"responsible_path":"/Apps/My \"Agent\"\\x.app"}"#
-        );
-    }
-
-    #[test]
-    fn report_json_escapes_control_characters() {
-        let report = Report {
-            entries: vec![],
-            responsible_path: Some("a\nb\tc\u{1}".to_string()),
-        };
-        assert_eq!(
-            report.to_json(),
-            r#"{"services":[],"responsible_path":"a\nb\tc\u0001"}"#
-        );
-    }
-
-    #[test]
-    fn an_unknown_tcc_service_is_never_granted() {
-        // macOS answers "denied" for a service it doesn't track; elsewhere it
-        // can't be checked. Neither may read as granted.
-        assert_ne!(preflight("kTCCServiceBogusForTest"), Status::Granted);
-    }
-
-    #[test]
-    fn automating_an_app_that_cannot_be_running_reads_unknown() {
-        // No such app, so it isn't running: macOS answers procNotFound.
-        assert_eq!(
-            automation("dev.vitruvian.macos-permissions.no-such-app"),
-            Status::Unknown
-        );
-    }
-
-    #[test]
-    fn yes_no_checks_never_claim_denied() {
-        // macOS only says yes or no for these, and no reads as not asked yet,
-        // like the Swift package. Off macOS they can't be checked.
-        for status in [screen_recording(), accessibility()] {
-            if cfg!(target_os = "macos") {
-                assert!(
-                    matches!(status, Status::Granted | Status::NotDetermined),
-                    "{status:?}"
-                );
-            } else {
-                assert_eq!(status, Status::Unknown);
-            }
-        }
-    }
-
-    #[test]
-    fn responsible_path_is_an_absolute_path_on_macos() {
-        let path = responsible_path();
-        if cfg!(target_os = "macos") {
-            let path = path.expect("macOS names a responsible process");
-            assert!(path.starts_with('/'), "{path}");
-        } else {
-            assert_eq!(path, None);
-        }
-    }
-}
+mod tests;

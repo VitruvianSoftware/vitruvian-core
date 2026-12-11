@@ -120,9 +120,13 @@ fn run(args: &[String]) -> Result<()> {
     std::fs::create_dir_all(&stage).map_err(|e| format!("create {}: {e}", stage.display()))?;
     let done = (|| {
         let folder = assemble(&inputs, &version, &stage)?;
-        // A release is for Apple silicon: both binaries are, by their headers.
+        // A release is for Apple silicon: the binaries are, by their headers.
         if !a.any_platform {
-            for name in ["vrelay", "install"] {
+            for name in [
+                "vrelay",
+                "Vitruvian Relay.app/Contents/MacOS/vrelay",
+                "install",
+            ] {
                 let mut head = [0u8; 8];
                 std::io::Read::read_exact(
                     &mut std::fs::File::open(folder.join(name))
@@ -136,7 +140,8 @@ fn run(args: &[String]) -> Result<()> {
                 }
             }
         }
-        // vrelay is signed first, then sealed into install, then install is signed.
+        // vrelay and the app are signed first, then sealed into install, then
+        // install is signed.
         let tools = Tools::system();
         let signing = if a.sign {
             Signing::DeveloperId {
@@ -151,16 +156,18 @@ fn run(args: &[String]) -> Result<()> {
         let sealed = seal_and_sign(&folder, signing)?;
         let e = &sealed.expected;
         println!(
-            "sealed install with node_modules {}{} and vrelay {}",
+            "sealed install with node_modules {}{}, vrelay {} and {} {}",
             e.node_modules,
             e.plugin
                 .as_ref()
                 .map(|p| format!(", plugin {p}"))
                 .unwrap_or_else(|| " (no plugin folder)".into()),
-            e.vrelay
+            e.vrelay,
+            vrelay_install::bundle::APP_NAME,
+            e.app
         );
         match &sealed.signer {
-            Some(who) => println!("signed vrelay and install with {who}"),
+            Some(who) => println!("signed vrelay, the app and install with {who}"),
             None => println!("not signed (no --sign)"),
         }
         // The installer in the folder agrees with the folder, as `--from` will see it.

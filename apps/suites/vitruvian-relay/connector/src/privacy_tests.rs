@@ -1,0 +1,753 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! `privacy.rs`: the seven things vrelay reports, read through a fake probe,
+//! their JSON in `status.json`, and the text `vrelay status` prints.
+
+use std::cell::RefCell;
+
+use serde_json::json;
+
+use crate::privacy::*;
+
+/// Answers from a table, and remembers which TCC services it was asked about.
+#[derive(Default)]
+struct FakeProbe {
+    codes: Vec<(&'static str, i32)>,
+    applescript: Option<State>,
+    responsible: Option<String>,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Probe for FakeProbe {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.asked.borrow_mut().push(tcc_service.to_string());
+        self.codes
+            .iter()
+            .find(|(s, _)| *s == tcc_service)
+            .map(|(_, c)| *c)
+    }
+    fn applescript(&self) -> State {
+        self.applescript.unwrap_or(State::Unknown)
+    }
+    fn responsible(&self) -> Option<String> {
+        self.responsible.clone()
+    }
+}
+
+const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay";
+
+fn fixed() -> Report {
+    Report {
+        checked_at: 1_765_400_000,
+        responsible: Some(APP.into()),
+        items: vec![
+            (Service::FullDiskAccess, State::NotAllowed),
+            (Service::Desktop, State::Allowed),
+            (Service::Documents, State::NotAsked),
+            (Service::Downloads, State::Allowed),
+            (Service::AppleScript, State::Unknown),
+            (Service::Accessibility, State::NotAllowed),
+            (Service::ScreenRecording, State::Allowed),
+        ],
+        asking: None,
+        handled: None,
+    }
+}
+
+#[test]
+fn services_keys_labels_and_tcc_names() {
+    let rows: Vec<_> = ALL
+        .iter()
+        .map(|s| (s.key(), s.label(), s.tcc_service()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (
+                "full_disk_access",
+                "Full Disk Access",
+                Some("kTCCServiceSystemPolicyAllFiles")
+            ),
+            (
+                "desktop",
+                "Desktop folder",
+                Some("kTCCServiceSystemPolicyDesktopFolder")
+            ),
+            (
+                "documents",
+                "Documents folder",
+                Some("kTCCServiceSystemPolicyDocumentsFolder")
+            ),
+            (
+                "downloads",
+                "Downloads folder",
+                Some("kTCCServiceSystemPolicyDownloadsFolder")
+            ),
+            ("applescript", "Control other apps (AppleScript)", None),
+            (
+                "accessibility",
+                "Accessibility (keys and clicks)",
+                Some("kTCCServiceAccessibility")
+            ),
+            (
+                "screen_recording",
+                "Screen Recording",
+                Some("kTCCServiceScreenCapture")
+            ),
+        ]
+    );
+    for s in ALL {
+        assert_eq!(Service::from_key(s.key()), Some(s));
+    }
+    assert_eq!(Service::from_key("camera"), None);
+}
+
+#[test]
+fn settings_urls() {
+    let p = "x-apple.systempreferences:com.apple.preference.security?";
+    let urls: Vec<_> = ALL.iter().map(|s| s.settings_url()).collect();
+    assert_eq!(
+        urls,
+        [
+            format!("{p}Privacy_AllFiles"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_FilesAndFolders"),
+            format!("{p}Privacy_Automation"),
+            format!("{p}Privacy_Accessibility"),
+            format!("{p}Privacy_ScreenCapture"),
+        ]
+    );
+}
+
+#[test]
+fn state_keys() {
+    for (s, k) in [
+        (State::Allowed, "allowed"),
+        (State::NotAllowed, "not_allowed"),
+        (State::NotAsked, "not_asked"),
+        (State::Unknown, "unknown"),
+    ] {
+        assert_eq!(s.key(), k);
+        assert_eq!(State::parse(k), s);
+    }
+    assert_eq!(State::parse("yes"), State::Unknown);
+}
+
+#[test]
+fn preflight_codes() {
+    assert_eq!(state_from_preflight(Some(0)), State::Allowed);
+    assert_eq!(state_from_preflight(Some(1)), State::NotAllowed);
+    assert_eq!(state_from_preflight(Some(2)), State::NotAsked);
+    assert_eq!(state_from_preflight(Some(7)), State::Unknown);
+    assert_eq!(state_from_preflight(None), State::Unknown);
+}
+
+#[test]
+fn ae_codes() {
+    assert_eq!(state_from_ae(0), State::Allowed);
+    assert_eq!(state_from_ae(-1743), State::NotAllowed);
+    assert_eq!(state_from_ae(-1744), State::NotAsked);
+    assert_eq!(state_from_ae(-600), State::Unknown);
+}
+
+#[test]
+fn report_uses_probe() {
+    let probe = FakeProbe {
+        codes: vec![
+            ("kTCCServiceSystemPolicyAllFiles", 1),
+            ("kTCCServiceSystemPolicyDesktopFolder", 0),
+            ("kTCCServiceSystemPolicyDocumentsFolder", 2),
+            ("kTCCServiceSystemPolicyDownloadsFolder", 0),
+            ("kTCCServiceAccessibility", 1),
+            ("kTCCServiceScreenCapture", 0),
+        ],
+        applescript: Some(State::Unknown),
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    };
+    assert_eq!(report(&probe, 1_765_400_000), fixed());
+    // AppleScript is not a TCC preflight: it is never asked for one.
+    assert_eq!(probe.asked.borrow().len(), 6);
+    let probe = FakeProbe {
+        applescript: Some(State::NotAsked),
+        ..FakeProbe::default()
+    };
+    let r = report(&probe, 1);
+    assert_eq!(r.items[4], (Service::AppleScript, State::NotAsked));
+}
+
+#[test]
+fn unknown_never_guessed() {
+    let r = report(&FakeProbe::default(), 9);
+    assert_eq!(r.checked_at, 9);
+    assert_eq!(r.responsible, None);
+    assert_eq!(r.items.len(), 7);
+    for (s, st) in &r.items {
+        assert_eq!(*st, State::Unknown, "{}", s.key());
+    }
+    assert!(render(&r).starts_with("Permissions (checked as unknown):\n"));
+}
+
+#[test]
+fn json_round_trip() {
+    let r = fixed();
+    let v = r.to_json();
+    assert_eq!(
+        v,
+        json!({
+            "checked_at": 1_765_400_000u64,
+            "responsible": APP,
+            "items": {
+                "full_disk_access": "not_allowed",
+                "desktop": "allowed",
+                "documents": "not_asked",
+                "downloads": "allowed",
+                "applescript": "unknown",
+                "accessibility": "not_allowed",
+                "screen_recording": "allowed",
+            },
+        })
+    );
+    assert_eq!(Report::from_json(&v), Some(r));
+    // A key a newer vrelay added is skipped; the items keep ALL's order.
+    let r = Report::from_json(&json!({
+        "checked_at": 3,
+        "responsible": null,
+        "items": {"camera": "allowed", "screen_recording": "allowed", "desktop": "not_asked"},
+    }))
+    .unwrap();
+    assert_eq!(
+        r.items,
+        vec![
+            (Service::Desktop, State::NotAsked),
+            (Service::ScreenRecording, State::Allowed),
+        ]
+    );
+    assert_eq!(Report::from_json(&json!({"items": {}})), None);
+}
+
+#[test]
+fn render_exact() {
+    assert_eq!(
+        render(&fixed()),
+        "Permissions (checked as Vitruvian Relay):\n\
+         \x20 Full Disk Access: not allowed\n\
+         \x20 Desktop folder: allowed\n\
+         \x20 Documents folder: not asked yet\n\
+         \x20 Downloads folder: allowed\n\
+         \x20 Control other apps (AppleScript): unknown\n\
+         \x20 Accessibility (keys and clicks): not allowed\n\
+         \x20 Screen Recording: allowed\n"
+    );
+}
+
+#[test]
+fn render_names_the_app_or_the_program() {
+    let mut r = fixed();
+    r.items.clear();
+    r.responsible = Some("/usr/local/bin/vrelay".into());
+    assert_eq!(render(&r), "Permissions (checked as vrelay):\n");
+    r.responsible = Some("/Applications/iTerm.app/Contents/MacOS/iTerm2".into());
+    assert_eq!(render(&r), "Permissions (checked as iTerm):\n");
+}
+
+#[test]
+fn render_not_set_up_hint() {
+    let mut r = fixed();
+    for (s, st) in r.items.iter_mut() {
+        if matches!(
+            s,
+            Service::Desktop | Service::Documents | Service::Downloads
+        ) {
+            *st = State::NotAsked;
+        }
+    }
+    let out = render(&r);
+    assert!(
+        out.ends_with(
+            "  Screen Recording: allowed\n  \
+             Not set up yet: run ~/.local/share/vrelay/vrelay permissions on this Mac.\n"
+        ),
+        "{out}"
+    );
+    // One folder answered: set up, whatever the rest say.
+    assert!(!render(&fixed()).contains("Not set up yet"));
+    // No folder items at all says nothing either.
+    let mut r = fixed();
+    r.items.retain(|(s, _)| *s == Service::ScreenRecording);
+    assert!(!render(&r).contains("Not set up yet"));
+}
+
+#[test]
+fn json_carries_what_is_being_asked_and_the_last_request_handled() {
+    let mut r = fixed();
+    r.asking = Some(AskingNow {
+        items: vec![Service::Desktop, Service::AppleScript],
+        since: 1_765_399_990,
+    });
+    r.handled = Some("0a1b2c3d4e5f6071".into());
+    let v = r.to_json();
+    assert_eq!(
+        v["asking"],
+        json!({"items": ["desktop", "applescript"], "since": 1_765_399_990u64})
+    );
+    assert_eq!(v["handled"], "0a1b2c3d4e5f6071");
+    assert_eq!(Report::from_json(&v), Some(r));
+    // Neither key when there is nothing to say.
+    let v = fixed().to_json();
+    assert!(
+        v.get("asking").is_none() && v.get("handled").is_none(),
+        "{v}"
+    );
+}
+
+#[test]
+fn render_says_what_waits_for_an_answer() {
+    let mut r = fixed();
+    for (s, st) in r.items.iter_mut() {
+        if matches!(
+            s,
+            Service::Desktop | Service::Documents | Service::Downloads
+        ) {
+            *st = State::NotAsked;
+        }
+    }
+    r.asking = Some(AskingNow {
+        items: vec![Service::Desktop, Service::AppleScript],
+        since: 1,
+    });
+    let out = render(&r);
+    assert!(
+        out.ends_with(
+            "  Screen Recording: allowed\n  \
+             Waiting for an answer on the Mac: Desktop folder, Control other apps (AppleScript)\n"
+        ),
+        "{out}"
+    );
+    // The "not set up yet" hint is not shown while it is being set up.
+    assert!(!out.contains("Not set up yet"), "{out}");
+}
+
+/// System Events that starts after `starts_after` checks (never if `None`),
+/// recording what was done in order.
+struct FakeSystemEvents {
+    initial: State,
+    starts_after: Option<u32>,
+    checks: std::cell::Cell<u32>,
+    launched: std::cell::Cell<bool>,
+    log: RefCell<Vec<String>>,
+    slept: std::cell::Cell<std::time::Duration>,
+}
+
+impl FakeSystemEvents {
+    fn new(initial: State, starts_after: Option<u32>) -> Self {
+        FakeSystemEvents {
+            initial,
+            starts_after,
+            checks: Default::default(),
+            launched: Default::default(),
+            log: Default::default(),
+            slept: Default::default(),
+        }
+    }
+}
+
+impl SystemEvents for FakeSystemEvents {
+    fn state(&self) -> State {
+        let n = self.checks.get();
+        self.checks.set(n + 1);
+        if self.initial != State::Unknown {
+            return self.initial;
+        }
+        match self.starts_after {
+            Some(k) if self.launched.get() && n >= k => State::NotAsked,
+            _ => State::Unknown,
+        }
+    }
+    fn launch(&self) {
+        self.launched.set(true);
+        self.log.borrow_mut().push("launch".into());
+    }
+    fn ask(&self) -> State {
+        self.log.borrow_mut().push("ask".into());
+        if self.launched.get() && self.starts_after.is_none() {
+            State::Unknown
+        } else {
+            State::Allowed
+        }
+    }
+    fn sleep(&self, d: std::time::Duration) {
+        self.slept.set(self.slept.get() + d);
+    }
+}
+
+#[test]
+fn system_events_is_launched_before_asking_only_when_it_cannot_answer() {
+    // Not running: launched first, waited for, then asked.
+    let se = FakeSystemEvents::new(State::Unknown, Some(3));
+    assert_eq!(ask_applescript_with(&se), State::Allowed);
+    assert_eq!(*se.log.borrow(), vec!["launch", "ask"]);
+    assert!(
+        se.slept.get() < std::time::Duration::from_secs(1),
+        "{:?}",
+        se.slept
+    );
+    // Already answering: asked at once, nothing launched, no wait.
+    for st in [State::NotAsked, State::Allowed, State::NotAllowed] {
+        let se = FakeSystemEvents::new(st, None);
+        ask_applescript_with(&se);
+        assert_eq!(*se.log.borrow(), vec!["ask"], "{st:?}");
+        assert_eq!(se.slept.get(), std::time::Duration::ZERO);
+    }
+    // Never starts: waits five seconds at most, asks anyway, says unknown.
+    let se = FakeSystemEvents::new(State::Unknown, None);
+    assert_eq!(ask_applescript_with(&se), State::Unknown);
+    assert_eq!(*se.log.borrow(), vec!["launch", "ask"]);
+    assert_eq!(
+        se.slept.get(),
+        std::time::Duration::from_secs(SYSTEM_EVENTS_START_SECS)
+    );
+}
+
+/// The real macOS calls, read-only: no dialog can open from these. Every
+/// service answers without a panic, and this process has a responsible
+/// program on disk.
+#[cfg(target_os = "macos")]
+#[test]
+fn system_probe_reads_every_service() {
+    let probe = SystemProbe;
+    for s in ALL {
+        if let Some(t) = s.tcc_service() {
+            let _ = state_from_preflight(probe.preflight(t));
+        }
+    }
+    let _ = probe.applescript();
+    let r = report(&probe, 1);
+    assert_eq!(r.items.len(), 7);
+    let who = probe.responsible().expect("a responsible program");
+    assert!(who.starts_with('/'), "{who}");
+}
+
+// ------------------------------------------------------- blocked_hint
+
+const HOME: &str = "/Users/me";
+
+fn hint(pane: &str) -> String {
+    format!(
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+    )
+}
+
+fn blocked(tool: &str, args: serde_json::Value, text: &str, r: Option<&Report>) -> Option<String> {
+    blocked_hint(tool, &args, text, r, std::path::Path::new(HOME))
+}
+
+/// A report in which everything is switched on.
+fn all_allowed() -> Report {
+    let mut r = fixed();
+    for (_, st) in &mut r.items {
+        *st = State::Allowed;
+    }
+    r
+}
+
+#[test]
+fn hint_for_desktop_path() {
+    let got = blocked(
+        "read_file",
+        json!({"path": "/Users/me/Desktop/notes.txt"}),
+        "Error: EPERM: operation not permitted, open '/Users/me/Desktop/notes.txt'",
+        Some(&fixed_with(Service::Desktop, State::NotAllowed)),
+    );
+    assert_eq!(got, Some(hint("Files & Folders")));
+    // Each of the arguments and each of the three folders counts.
+    for (arg, dir) in [
+        ("source", "Documents"),
+        ("destination", "Downloads"),
+        ("directory", "Desktop"),
+    ] {
+        let a = json!({ arg: format!("{HOME}/{dir}/x") });
+        assert_eq!(
+            blocked("move_file", a, "Operation not permitted", None),
+            Some(hint("Files & Folders")),
+            "{arg}"
+        );
+    }
+    // A leading `~/` is the home folder, as the tools read it.
+    assert_eq!(
+        blocked("read_file", json!({"path": "~/Documents/a"}), "EPERM", None),
+        Some(hint("Files & Folders"))
+    );
+}
+
+#[test]
+fn hint_for_osascript() {
+    let got = blocked(
+        "start_process",
+        json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        "Operation not permitted",
+        Some(&fixed()),
+    );
+    assert_eq!(got, Some(hint("Automation")));
+}
+
+#[test]
+fn hint_for_screencapture() {
+    let got = blocked(
+        "start_process",
+        json!({"command": "screencapture -x /tmp/a.png"}),
+        "screencapture: Operation not permitted",
+        Some(&fixed_with(Service::ScreenRecording, State::NotAllowed)),
+    );
+    assert_eq!(got, Some(hint("Screen & System Audio Recording")));
+}
+
+#[test]
+fn hint_falls_back_to_full_disk() {
+    // A path outside the three folders, a command that is neither, and no
+    // arguments at all.
+    for args in [
+        json!({"path": "/Users/me/Library/Mail/x"}),
+        json!({"path": "/Users/me/Desktopish/x"}),
+        json!({"command": "ls ~/Library/Messages"}),
+        json!({}),
+        json!({"path": 7}),
+    ] {
+        assert_eq!(
+            blocked("x", args.clone(), "ls: Operation not permitted", None),
+            Some(hint("Full Disk Access")),
+            "{args}"
+        );
+    }
+    // A path that climbs out of Desktop is not in it.
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/../Library/x"}),
+            "EPERM",
+            None
+        ),
+        Some(hint("Full Disk Access"))
+    );
+}
+
+#[test]
+fn hint_goes_by_the_matched_service_only() {
+    // Desktop is allowed but Full Disk Access is not: a Desktop path is
+    // not blamed on anything.
+    let r = fixed_with(Service::Desktop, State::Allowed);
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a"}),
+            "EPERM",
+            Some(&r)
+        ),
+        None
+    );
+    // Every state but allowed still gets the hint.
+    for st in [State::NotAllowed, State::NotAsked, State::Unknown] {
+        let r = fixed_with(Service::Desktop, st);
+        assert!(
+            blocked(
+                "read_file",
+                json!({"path": "/Users/me/Desktop/a"}),
+                "EPERM",
+                Some(&r)
+            )
+            .is_some(),
+            "{st:?}"
+        );
+    }
+}
+
+#[test]
+fn no_hint_when_allowed() {
+    let r = all_allowed();
+    for args in [
+        json!({"path": "/Users/me/Desktop/a"}),
+        json!({"command": "osascript -e 1"}),
+        json!({"command": "screencapture a.png"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            blocked("x", args.clone(), "Operation not permitted", Some(&r)),
+            None,
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn no_hint_without_eperm() {
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a"}),
+            "No such file or directory",
+            None
+        ),
+        None
+    );
+    assert_eq!(blocked("x", json!({}), "", None), None);
+}
+
+#[test]
+fn hint_appended_once() {
+    let text = format!("EPERM: nope{}", hint("Full Disk Access"));
+    assert_eq!(blocked("x", json!({}), &text, None), None);
+    // Even when the person's own words sit after it.
+    let text = format!("{text}\nmore");
+    assert_eq!(blocked("x", json!({}), &text, None), None);
+}
+
+/// [`fixed`] with every service allowed except `s`, which is `st`.
+fn fixed_with(s: Service, st: State) -> Report {
+    let mut r = all_allowed();
+    for (k, v) in &mut r.items {
+        if *k == s {
+            *v = st;
+        }
+    }
+    r
+}
+
+#[test]
+fn hint_for_the_real_desktop_commander_refusal() {
+    let text = "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a.txt'";
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a.txt"}),
+            text,
+            None
+        ),
+        Some(hint("Files & Folders"))
+    );
+    // A shell's refusal leads with the command's name.
+    assert_eq!(
+        blocked(
+            "start_process",
+            json!({"command": "ls ~/Library/Mail"}),
+            "ls: /Users/me/Library/Mail: Operation not permitted\n",
+            None
+        ),
+        Some(hint("Full Disk Access"))
+    );
+}
+
+#[test]
+fn no_hint_for_the_words_deep_in_a_long_text() {
+    // A source file that mentions EPERM, far from its start.
+    let body = format!(
+        "{}\nif (e.code === 'EPERM') {{ retry(); }}\n",
+        "x".repeat(600)
+    );
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a.js"}),
+            &body,
+            None
+        ),
+        None
+    );
+    // Just inside the window still counts; just outside does not.
+    let inside = format!("{} EPERM", "x".repeat(BLOCKED_LOOK_BYTES - 6));
+    let outside = format!("{} EPERM", "x".repeat(BLOCKED_LOOK_BYTES));
+    assert!(blocked("x", json!({}), &inside, None).is_some());
+    assert_eq!(blocked("x", json!({}), &outside, None), None);
+    // A multi-byte character across the window's edge does not panic.
+    let wide = format!("{}日本語 EPERM", "é".repeat(BLOCKED_LOOK_BYTES / 2 - 1));
+    let _ = blocked("x", json!({}), &wide, None);
+}
+
+#[test]
+fn eperm_counts_only_as_a_whole_word() {
+    for text in [
+        "XEPERM",
+        "EPERMX",
+        "EPERM_X",
+        "9EPERM",
+        "NOEPERMISSION",
+        "PREEPERM",
+    ] {
+        assert_eq!(blocked("x", json!({}), text, None), None, "{text}");
+    }
+    for text in [
+        "EPERM",
+        "(EPERM)",
+        "Error: EPERM: no",
+        "code=EPERM,",
+        "EPERM\n",
+    ] {
+        assert!(blocked("x", json!({}), text, None).is_some(), "{text}");
+    }
+}
+
+/// osascript's own refusal (error -1743) says neither EPERM nor "operation
+/// not permitted". It is AppleScript's switch whatever the call was given.
+const APPLE_EVENTS_REFUSAL: &str =
+    "36:52: execution error: Not authorized to send Apple events to Finder. (-1743)";
+
+#[test]
+fn hint_for_the_real_applescript_refusal() {
+    for args in [
+        json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        json!({"command": "/bin/sh run.sh"}),
+        json!({"path": "/Users/me/Desktop/a.scpt"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            blocked("start_process", args.clone(), APPLE_EVENTS_REFUSAL, None),
+            Some(hint("Automation")),
+            "{args}"
+        );
+    }
+    // Any case, as a shell may print it.
+    assert_eq!(
+        blocked("x", json!({}), "not authorized to send apple events", None),
+        Some(hint("Automation"))
+    );
+    // Not when AppleScript is allowed.
+    let r = fixed_with(Service::AppleScript, State::Allowed);
+    assert_eq!(
+        blocked("x", json!({}), APPLE_EVENTS_REFUSAL, Some(&r)),
+        None
+    );
+    assert!(blocked(
+        "x",
+        json!({}),
+        APPLE_EVENTS_REFUSAL,
+        Some(&fixed_with(Service::AppleScript, State::NotAllowed))
+    )
+    .is_some());
+    // Only near the start, as for EPERM.
+    let marker = "Not authorized to send Apple events";
+    let inside = format!("{}{marker}", "x".repeat(BLOCKED_LOOK_BYTES - marker.len()));
+    let outside = format!("{}{marker}", "x".repeat(BLOCKED_LOOK_BYTES));
+    assert_eq!(
+        blocked("x", json!({}), &inside, None),
+        Some(hint("Automation"))
+    );
+    assert_eq!(blocked("x", json!({}), &outside, None), None);
+}

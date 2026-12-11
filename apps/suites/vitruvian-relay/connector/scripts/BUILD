@@ -43,6 +43,8 @@ _DEPS = [
 rust_library(
     name = "vrelay_install",
     srcs = [
+        "src/bundle.rs",
+        "src/bundle_tests.rs",
         "src/layout.rs",
         "src/lib.rs",
         "src/mcpb.rs",
@@ -60,6 +62,8 @@ rust_library(
     compile_data = [
         "com.vitruvian.vrelay.plist",
         "com.vitruvian.vrelay.update.plist",
+        "macos/AppIcon.icns",
+        "macos/Info.plist.in",
         "src/search_probe.mjs",
     ],
     crate_name = "vrelay_install",
@@ -82,8 +86,9 @@ rust_binary(
     deps = _DEPS + [":vrelay_install"],
 )
 
-# The release tarball: vrelay, install, both plists, desktop-commander's
-# node_modules and, once connector/plugin/ exists, plugin/. The plugin
+# The release tarball: vrelay, Vitruvian Relay.app (src/bundle.rs), install,
+# both plists, desktop-commander's node_modules and, once connector/plugin/
+# exists, plugin/. The plugin
 # folder's files come from the connector's `plugin_files` filegroup, so adding
 # the folder needs no change here.
 rust_binary(

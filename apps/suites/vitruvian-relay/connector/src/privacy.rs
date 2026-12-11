@@ -1,0 +1,578 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! The macOS permissions vrelay reports: the seven things a remote call is
+//! most likely to run into (the three folders, Full Disk Access, AppleScript,
+//! Accessibility and Screen Recording), what each is called, where it is in
+//! System Settings, and how `vrelay status` prints them.
+//!
+//! The macOS calls themselves are in the shared `macos_permissions` crate
+//! (packages/macos-permissions/rust). `vrelay run` reads them on a blocking
+//! thread at start, on every `SIGHUP` and once a minute, and writes the
+//! [`Report`] into `status.json` as `"permissions"`. Reading never opens a
+//! dialog.
+
+pub use macos_permissions::State;
+pub use macos_permissions::{
+    state_from_ae_code as state_from_ae, state_from_preflight_code as state_from_preflight,
+};
+
+/// What Automation is checked against: System Events, which every Mac has
+/// and which AppleScript that drives other apps goes through.
+pub const APPLESCRIPT_TARGET: &str = "com.apple.systemevents";
+
+const SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Service {
+    FullDiskAccess,
+    Desktop,
+    Documents,
+    Downloads,
+    AppleScript,
+    Accessibility,
+    ScreenRecording,
+}
+
+/// Every service, in the order they are printed.
+pub const ALL: [Service; 7] = [
+    Service::FullDiskAccess,
+    Service::Desktop,
+    Service::Documents,
+    Service::Downloads,
+    Service::AppleScript,
+    Service::Accessibility,
+    Service::ScreenRecording,
+];
+
+impl Service {
+    /// The name in `status.json` and in a permission request.
+    pub fn key(self) -> &'static str {
+        match self {
+            Service::FullDiskAccess => "full_disk_access",
+            Service::Desktop => "desktop",
+            Service::Documents => "documents",
+            Service::Downloads => "downloads",
+            Service::AppleScript => "applescript",
+            Service::Accessibility => "accessibility",
+            Service::ScreenRecording => "screen_recording",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Service> {
+        ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// What a person reads.
+    pub fn label(self) -> &'static str {
+        match self {
+            Service::FullDiskAccess => "Full Disk Access",
+            Service::Desktop => "Desktop folder",
+            Service::Documents => "Documents folder",
+            Service::Downloads => "Downloads folder",
+            Service::AppleScript => "Control other apps (AppleScript)",
+            Service::Accessibility => "Accessibility (keys and clicks)",
+            Service::ScreenRecording => "Screen Recording",
+        }
+    }
+
+    /// TCC's name for it. AppleScript has none: it is Automation, read with
+    /// an Apple Event check against System Events instead.
+    pub fn tcc_service(self) -> Option<&'static str> {
+        use macos_permissions::Service as Tcc;
+        match self {
+            Service::FullDiskAccess => Some(Tcc::FullDiskAccess.tcc_name()),
+            Service::Desktop => Some(Tcc::DesktopFolder.tcc_name()),
+            Service::Documents => Some(Tcc::DocumentsFolder.tcc_name()),
+            Service::Downloads => Some(Tcc::DownloadsFolder.tcc_name()),
+            Service::AppleScript => None,
+            Service::Accessibility => Some(Tcc::Accessibility.tcc_name()),
+            Service::ScreenRecording => Some(Tcc::ScreenCapture.tcc_name()),
+        }
+    }
+
+    /// Its pane in System Settings → Privacy & Security.
+    pub fn settings_url(self) -> String {
+        let pane = match self {
+            Service::FullDiskAccess => "Privacy_AllFiles",
+            Service::Desktop | Service::Documents | Service::Downloads => "Privacy_FilesAndFolders",
+            Service::AppleScript => "Privacy_Automation",
+            Service::Accessibility => "Privacy_Accessibility",
+            Service::ScreenRecording => "Privacy_ScreenCapture",
+        };
+        format!("{SETTINGS}{pane}")
+    }
+
+    fn is_folder(self) -> bool {
+        matches!(
+            self,
+            Service::Desktop | Service::Documents | Service::Downloads
+        )
+    }
+}
+
+/// Where the answers come from: macOS ([`SystemProbe`]) or a test's fake.
+pub trait Probe {
+    /// `TCCAccessPreflight`'s code for this TCC service, or `None` if there
+    /// is no answer.
+    fn preflight(&self, tcc_service: &str) -> Option<i32>;
+    /// Whether vrelay may drive System Events (Automation).
+    fn applescript(&self) -> State;
+    /// The path of the program macOS decides these for.
+    fn responsible(&self) -> Option<String>;
+}
+
+/// macOS itself, through the `macos_permissions` crate. Read-only: none of
+/// these open a dialog.
+#[cfg(target_os = "macos")]
+pub struct SystemProbe;
+
+#[cfg(target_os = "macos")]
+impl Probe for SystemProbe {
+    /// With the crate's stand-ins for Accessibility and Screen Recording
+    /// when TCC gives no answer (a yes counts, a no stays unknown).
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        macos_permissions::preflight_code(tcc_service)
+    }
+    fn applescript(&self) -> State {
+        macos_permissions::automation(APPLESCRIPT_TARGET)
+    }
+    fn responsible(&self) -> Option<String> {
+        macos_permissions::responsible_path().map(|p| p.to_string_lossy().into_owned())
+    }
+}
+
+/// What the agent is asking macOS about right now, for a request from
+/// `vrelay permissions`, and since when (seconds since the epoch).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskingNow {
+    pub items: Vec<Service>,
+    pub since: u64,
+}
+
+/// One reading of every service.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// Seconds since the epoch.
+    pub checked_at: u64,
+    pub responsible: Option<String>,
+    /// In [`ALL`]'s order.
+    pub items: Vec<(Service, State)>,
+    /// A request still being asked about (a dialog may be waiting), as the
+    /// read began.
+    pub asking: Option<AskingNow>,
+    /// The id of the last request the agent finished asking about before
+    /// this read began, so the read has its answers.
+    pub handled: Option<String>,
+}
+
+impl Report {
+    /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
+    /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
+    /// "since": N}` while a request is being asked about and `"handled": "<id>"`
+    /// once one has been.
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut v = macos_permissions::Report {
+            checked_at: self.checked_at,
+            responsible: self.responsible.clone(),
+            items: self
+                .items
+                .iter()
+                .map(|(s, st)| (s.key().to_string(), *st))
+                .collect(),
+        }
+        .to_json();
+        if let Some(o) = v.as_object_mut() {
+            if let Some(a) = &self.asking {
+                let keys: Vec<&str> = a.items.iter().map(|s| s.key()).collect();
+                o.insert(
+                    "asking".into(),
+                    serde_json::json!({"items": keys, "since": a.since}),
+                );
+            }
+            if let Some(id) = &self.handled {
+                o.insert("handled".into(), serde_json::json!(id));
+            }
+        }
+        v
+    }
+
+    /// The reverse of [`Report::to_json`]. Keys this version does not know
+    /// are skipped.
+    pub fn from_json(v: &serde_json::Value) -> Option<Report> {
+        let r = macos_permissions::Report::from_json(v)?;
+        let asking = v.get("asking").and_then(|a| {
+            let keys: Vec<&str> = a
+                .get("items")?
+                .as_array()?
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            Some(AskingNow {
+                items: ALL
+                    .into_iter()
+                    .filter(|s| keys.contains(&s.key()))
+                    .collect(),
+                since: a.get("since")?.as_u64()?,
+            })
+        });
+        Some(Report {
+            checked_at: r.checked_at,
+            responsible: r.responsible,
+            items: ALL
+                .into_iter()
+                .filter_map(|s| r.items.get(s.key()).map(|st| (s, *st)))
+                .collect(),
+            asking,
+            handled: v
+                .get("handled")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+        })
+    }
+}
+
+/// Reads every service from `probe`. No answer is [`State::Unknown`], never
+/// a guess.
+pub fn report(probe: &dyn Probe, now: u64) -> Report {
+    Report {
+        checked_at: now,
+        responsible: probe.responsible(),
+        items: ALL
+            .into_iter()
+            .map(|s| {
+                let state = match s.tcc_service() {
+                    Some(t) => state_from_preflight(probe.preflight(t)),
+                    None => probe.applescript(),
+                };
+                (s, state)
+            })
+            .collect(),
+        asking: None,
+        handled: None,
+    }
+}
+
+/// How a state reads in `vrelay status`.
+fn describe(state: State) -> &'static str {
+    match state {
+        State::Allowed => "allowed",
+        State::NotAllowed => "not allowed",
+        State::NotAsked => "not asked yet",
+        State::Unknown => "unknown",
+    }
+}
+
+/// The name to show for the responsible program: the app's name for a
+/// program inside an app (`…/Vitruvian Relay.app/Contents/MacOS/vrelay` is
+/// "Vitruvian Relay"), else the file's name.
+fn app_name(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if let Some(app) = parts.iter().find_map(|p| p.strip_suffix(".app")) {
+        return app.to_string();
+    }
+    parts
+        .last()
+        .map_or_else(|| "unknown".into(), |p| p.to_string())
+}
+
+/// What `vrelay status` prints:
+///
+/// ```text
+/// Permissions (checked as Vitruvian Relay):
+///   Desktop folder: allowed
+///   …
+/// ```
+///
+/// While the agent is asking about a request, a line says what still waits
+/// for an answer on the Mac. Otherwise, with every folder not asked yet, a
+/// last line says how to set them up.
+pub fn render(r: &Report) -> String {
+    let who = r
+        .responsible
+        .as_deref()
+        .map_or_else(|| "unknown".into(), app_name);
+    let mut out = format!("Permissions (checked as {who}):\n");
+    for (s, st) in &r.items {
+        out.push_str(&format!("  {}: {}\n", s.label(), describe(*st)));
+    }
+    if let Some(a) = r.asking.as_ref().filter(|a| !a.items.is_empty()) {
+        let labels: Vec<&str> = a.items.iter().map(|s| s.label()).collect();
+        out.push_str(&format!(
+            "  Waiting for an answer on the Mac: {}\n",
+            labels.join(", ")
+        ));
+        return out;
+    }
+    let mut folders = r.items.iter().filter(|(s, _)| s.is_folder()).peekable();
+    if folders.peek().is_some() && folders.all(|(_, st)| *st == State::NotAsked) {
+        out.push_str(
+            "  Not set up yet: run ~/.local/share/vrelay/vrelay permissions on this Mac.\n",
+        );
+    }
+    out
+}
+
+/// What asks macOS on vrelay's behalf: [`SystemAsker`], or a test's fake.
+/// Each call may show one of macOS's own dialogs, so only the running
+/// agent (`vrelay run`) uses it, and only for a request the person made at
+/// this Mac's terminal (`vrelay permissions`): macOS then asks for
+/// Vitruvian Relay, not for the terminal.
+pub trait Asker {
+    /// Opens a protected folder, which makes macOS ask about it once.
+    fn list_folder(&self, path: &std::path::Path);
+    /// Asks to control System Events (Automation). Blocks until answered.
+    fn ask_applescript(&self);
+    /// Shows macOS's prompt that points at Accessibility in System Settings.
+    fn ask_accessibility(&self);
+    /// Shows macOS's prompt for Screen Recording.
+    fn ask_screen_recording(&self);
+}
+
+/// macOS itself, through the `macos_permissions` crate. Off a Mac those
+/// calls do nothing, and listing a folder never asks anything.
+pub struct SystemAsker;
+
+impl Asker for SystemAsker {
+    fn list_folder(&self, path: &std::path::Path) {
+        // Opening it is what asks; what is in it does not matter.
+        let _ = std::fs::read_dir(path);
+    }
+    fn ask_applescript(&self) {
+        let _ = ask_applescript_with(&SystemEventsApp);
+    }
+    fn ask_accessibility(&self) {
+        let _ = macos_permissions::request_accessibility();
+    }
+    fn ask_screen_recording(&self) {
+        let _ = macos_permissions::request_screen_capture();
+    }
+}
+
+/// System Events, as asking about AppleScript needs it: macOS can only ask
+/// while it is running (otherwise the check answers -600, unknown, and no
+/// dialog appears). [`SystemEventsApp`], or a test's fake.
+pub trait SystemEvents {
+    /// Whether vrelay may drive it, with no dialog.
+    fn state(&self) -> State;
+    /// Starts it in the background, without bringing it forward.
+    fn launch(&self);
+    /// Asks, showing macOS's dialog if it never has. Blocks until answered.
+    fn ask(&self) -> State;
+    fn sleep(&self, d: std::time::Duration);
+}
+
+/// How long [`ask_applescript_with`] waits for System Events to start.
+pub const SYSTEM_EVENTS_START_SECS: u64 = 5;
+
+/// Asks about AppleScript. When the check cannot answer (System Events is
+/// not running), launches it first and waits up to
+/// [`SYSTEM_EVENTS_START_SECS`] for an answer, then asks. Returns what the
+/// ask said: still unknown if System Events never started.
+pub fn ask_applescript_with(se: &dyn SystemEvents) -> State {
+    if se.state() == State::Unknown {
+        se.launch();
+        let step = std::time::Duration::from_millis(250);
+        for _ in 0..(SYSTEM_EVENTS_START_SECS * 4) {
+            se.sleep(step);
+            if se.state() != State::Unknown {
+                break;
+            }
+        }
+    }
+    se.ask()
+}
+
+/// The real System Events, through `/usr/bin/open` and the shared crate.
+pub struct SystemEventsApp;
+
+impl SystemEvents for SystemEventsApp {
+    fn state(&self) -> State {
+        macos_permissions::automation(APPLESCRIPT_TARGET)
+    }
+    fn launch(&self) {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = std::process::Command::new("/usr/bin/open")
+                .args(["-g", "-j", "-b", APPLESCRIPT_TARGET])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status();
+        }
+    }
+    fn ask(&self) -> State {
+        macos_permissions::request_automation(APPLESCRIPT_TARGET)
+    }
+    fn sleep(&self, d: std::time::Duration) {
+        std::thread::sleep(d);
+    }
+}
+
+/// Asks about each of `items` once, folders first, in [`ALL`]'s order. A
+/// folder is always `home/Desktop`, `home/Documents` or `home/Downloads`:
+/// a request names services, never paths. Full Disk Access has no dialog
+/// (it is switched on by hand in System Settings), so it is skipped.
+pub fn act_on_request(items: &[Service], home: &std::path::Path, asker: &dyn Asker) {
+    for s in ALL.into_iter().filter(|s| items.contains(s)) {
+        match s {
+            Service::Desktop => asker.list_folder(&home.join("Desktop")),
+            Service::Documents => asker.list_folder(&home.join("Documents")),
+            Service::Downloads => asker.list_folder(&home.join("Downloads")),
+            Service::AppleScript => asker.ask_applescript(),
+            Service::Accessibility => asker.ask_accessibility(),
+            Service::ScreenRecording => asker.ask_screen_recording(),
+            Service::FullDiskAccess => {}
+        }
+    }
+}
+
+/// How much of the start of a tool's text is looked at for a refusal.
+/// desktop-commander's is `Error: EPERM: operation not permitted, open '…'`
+/// and a shell's leads with it, so a refusal is near the start; the same
+/// words deeper in (a source file, a long listing) are not one.
+pub const BLOCKED_LOOK_BYTES: usize = 512;
+
+/// Whether `head` says macOS refused the call: `operation not permitted`
+/// in any case, or `EPERM` as a word of its own (not `XEPERM`, `EPERMX`).
+fn says_blocked(head: &str) -> bool {
+    if head
+        .to_ascii_lowercase()
+        .contains("operation not permitted")
+    {
+        return true;
+    }
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    head.match_indices("EPERM").any(|(i, m)| {
+        !head[..i].chars().next_back().is_some_and(word)
+            && !head[i + m.len()..].chars().next().is_some_and(word)
+    })
+}
+
+/// Whether `head` holds osascript's refusal (error -1743, "Not authorized
+/// to send Apple events to …"), in any case. It never says EPERM, and it
+/// is always AppleScript's switch (Automation), whatever the call was given.
+fn says_apple_events_refused(head: &str) -> bool {
+    head.to_ascii_lowercase()
+        .contains("not authorized to send apple events")
+}
+
+/// The arguments that name a path, in the order they are looked at.
+const PATH_ARGS: [&str; 4] = ["path", "source", "destination", "directory"];
+
+/// `path` with `~` as `home`, and `.` and `..` worked out as words (nothing
+/// on disk is read, so a link can not change the answer).
+fn lexical(path: &str, home: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if path == "~" => home.to_path_buf(),
+        None => PathBuf::from(path),
+    };
+    let mut out = PathBuf::new();
+    for c in full.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Which service a blocked call most likely ran into, from what it was
+/// given: a path in one of the three folders, else `osascript`, else
+/// `screencapture`, else Full Disk Access.
+fn blamed(args: &serde_json::Value, home: &std::path::Path) -> Service {
+    for name in PATH_ARGS {
+        let Some(p) = args.get(name).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let p = lexical(p, home);
+        for (dir, s) in [
+            ("Desktop", Service::Desktop),
+            ("Documents", Service::Documents),
+            ("Downloads", Service::Downloads),
+        ] {
+            if p.starts_with(home.join(dir)) {
+                return s;
+            }
+        }
+    }
+    let command = args
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if command.contains("osascript") {
+        Service::AppleScript
+    } else if command.contains("screencapture") {
+        Service::ScreenRecording
+    } else {
+        Service::FullDiskAccess
+    }
+}
+
+/// What to add to a tool's text when macOS refused it (`Operation not
+/// permitted`, `EPERM`, or osascript's "Not authorized to send Apple
+/// events") and the switch it needs is not on (or there is no
+/// report to say): where in System Settings to turn it on. `None` for any
+/// other text (only the first [`BLOCKED_LOOK_BYTES`] bytes are read), for a
+/// switch that is on, and for text that already says it.
+/// The caller appends it to the text only, never changing `is_error`.
+pub fn blocked_hint(
+    _tool: &str,
+    args: &serde_json::Value,
+    text: &str,
+    report: Option<&Report>,
+    home: &std::path::Path,
+) -> Option<String> {
+    let mut end = text.len().min(BLOCKED_LOOK_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let head = &text[..end];
+    let service = if says_apple_events_refused(head) {
+        Service::AppleScript
+    } else if says_blocked(head) {
+        blamed(args, home)
+    } else {
+        return None;
+    };
+    let allowed = report
+        .and_then(|r| r.items.iter().find(|(s, _)| *s == service))
+        .is_some_and(|(_, st)| *st == State::Allowed);
+    if allowed {
+        return None;
+    }
+    let pane = match service {
+        Service::Desktop | Service::Documents | Service::Downloads => "Files & Folders",
+        Service::AppleScript => "Automation",
+        Service::ScreenRecording => "Screen & System Audio Recording",
+        // `Accessibility` cannot come out of `blamed` (nothing a call is given
+        // points at it); it shares the last pane only to keep the match whole.
+        Service::FullDiskAccess | Service::Accessibility => "Full Disk Access",
+    };
+    let hint = format!(
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+    );
+    (!text.contains(hint.trim_start())).then_some(hint)
+}

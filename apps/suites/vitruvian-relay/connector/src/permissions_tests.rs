@@ -1,0 +1,982 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in all
+// copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+//! `vrelay permissions` (permissions.rs) and the agent's side of it
+//! (privacy.rs `act_on_request`), with a fake agent, a fake clock, a fake
+//! opener and a fake asker. Nothing here reaches the real state folder, a
+//! running vrelay, `open`, or macOS's dialogs.
+
+use std::cell::{Cell, RefCell};
+use std::io::{BufRead, Cursor, Read};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use serde_json::Value;
+
+use crate::config::Config;
+use crate::permissions::*;
+use crate::privacy::{self, Asker, Probe, Report, Service, State, ALL};
+use crate::state::test_dir;
+
+const NOT_RUNNING: &str =
+    "vrelay is not running on this Mac. Run the install again, then try once more.";
+const TIMEOUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
+const FDA_Q: &str = "Give remote calls Full Disk Access? This reaches everything, including \
+                     Mail, Messages and other apps' data. Most people should say no.";
+const FDA_DONE: &str = "Click + below the list in System Settings, then drag Vitruvian Relay \
+                        from the Finder window into it.";
+
+/// A home and a state folder under a fresh scratch folder, and the rules
+/// file with these `allowed_folders`.
+fn setup(name: &str, allowed: &[&str]) -> (PathBuf, Config) {
+    let root = test_dir(&format!("perm-{name}"));
+    let home = root.join("home");
+    let state = root.join("state");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+    let list: Vec<String> = allowed.iter().map(|a| format!("{a:?}")).collect();
+    std::fs::write(
+        state.join("rules.toml"),
+        format!(
+            "hidden = []\nno_prompt = []\nallowed_folders = [{}]\n",
+            list.join(", ")
+        ),
+    )
+    .unwrap();
+    let (h, s) = (home.display().to_string(), state.display().to_string());
+    let cfg = Config::from_lookup(|k| match k {
+        "HOME" => Some(h.clone()),
+        "VRELAY_HOME" => Some(s.clone()),
+        "VRELAY_LOG_DIR" => Some(format!("{s}/logs")),
+        _ => None,
+    });
+    (root, cfg)
+}
+
+fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
+    Report {
+        checked_at,
+        responsible: Some(
+            "/Users/me/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay".into(),
+        ),
+        items: ALL.into_iter().map(|s| (s, f(s))).collect(),
+        asking: None,
+        handled: None,
+    }
+}
+
+/// A running (or not) agent whose permission report comes from `report`.
+/// Once nudged, it reads the request's id from `dir` (leaving the file) and
+/// names it in its reports `answer_after` seconds later, as the real agent
+/// does when it has finished asking; never, if `answer_after` is `None`.
+struct FakeAgent {
+    running: bool,
+    report: Box<dyn Fn(u64) -> Option<Report>>,
+    nudges: Cell<u32>,
+    polls: Cell<u32>,
+    dir: Option<PathBuf>,
+    answer_after: Option<u64>,
+    pending: RefCell<Option<(String, u64)>>,
+}
+
+impl FakeAgent {
+    fn new(report: impl Fn(u64) -> Option<Report> + 'static) -> FakeAgent {
+        FakeAgent {
+            running: true,
+            report: Box::new(report),
+            nudges: Cell::new(0),
+            polls: Cell::new(0),
+            dir: None,
+            answer_after: None,
+            pending: RefCell::new(None),
+        }
+    }
+
+    /// Finishes asking `after` seconds after the nudge.
+    fn answering(mut self, dir: &Path, after: u64) -> FakeAgent {
+        self.dir = Some(dir.to_path_buf());
+        self.answer_after = Some(after);
+        self
+    }
+}
+
+impl AgentStatus for FakeAgent {
+    fn running(&self, _now: u64) -> bool {
+        self.running
+    }
+    fn nudge(&self, now: u64) -> bool {
+        self.nudges.set(self.nudges.get() + 1);
+        if let Some(dir) = &self.dir {
+            let v: Value =
+                serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
+            *self.pending.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), now));
+        }
+        self.running
+    }
+    fn permissions(&self, now: u64) -> Option<Report> {
+        self.polls.set(self.polls.get() + 1);
+        let mut r = (self.report)(now)?;
+        if let (Some((id, at)), Some(after)) = (&*self.pending.borrow(), self.answer_after) {
+            if now >= at + after {
+                r.handled = Some(id.clone());
+            }
+        }
+        Some(r)
+    }
+}
+
+#[derive(Default)]
+struct FakeOpener {
+    urls: RefCell<Vec<String>>,
+    revealed: RefCell<Vec<PathBuf>>,
+}
+
+impl Opener for FakeOpener {
+    fn open_url(&self, url: &str) {
+        self.urls.borrow_mut().push(url.to_string());
+    }
+    fn reveal(&self, path: &Path) {
+        self.revealed.borrow_mut().push(path.to_path_buf());
+    }
+}
+
+#[derive(Default)]
+struct FakeAsker {
+    calls: RefCell<Vec<String>>,
+}
+
+impl Asker for FakeAsker {
+    fn list_folder(&self, path: &Path) {
+        self.calls
+            .borrow_mut()
+            .push(format!("list {}", path.display()));
+    }
+    fn ask_applescript(&self) {
+        self.calls.borrow_mut().push("applescript".into());
+    }
+    fn ask_accessibility(&self) {
+        self.calls.borrow_mut().push("accessibility".into());
+    }
+    fn ask_screen_recording(&self) {
+        self.calls.borrow_mut().push("screen_recording".into());
+    }
+}
+
+/// A reader that fails the test if anything reads from it.
+struct NoInput;
+
+impl Read for NoInput {
+    fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+        panic!("the input was read");
+    }
+}
+
+impl BufRead for NoInput {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        panic!("the input was read");
+    }
+    fn consume(&mut self, _: usize) {}
+}
+
+/// A clock that only moves when the code sleeps.
+struct Clock(Cell<u64>);
+
+impl Clock {
+    fn at(t: u64) -> Clock {
+        Clock(Cell::new(t))
+    }
+    fn now(&self) -> u64 {
+        self.0.get()
+    }
+    fn sleep(&self, d: Duration) {
+        self.0.set(self.0.get() + d.as_secs().max(1));
+    }
+}
+
+/// Runs the flow with this agent, input and opener; returns the result and
+/// what it printed.
+fn run_flow(
+    cfg: &Config,
+    interactive: bool,
+    input: &mut dyn BufRead,
+    agent: &dyn AgentStatus,
+    opener: &dyn Opener,
+    clock: &Clock,
+) -> (crate::Result<()>, String) {
+    let mut out = Vec::new();
+    let r = run_with(
+        cfg,
+        interactive,
+        input,
+        &mut out,
+        opener,
+        agent,
+        &|| clock.now(),
+        &|d| clock.sleep(d),
+    );
+    (r, String::from_utf8(out).unwrap())
+}
+
+fn request_items(dir: &Path) -> Vec<String> {
+    let v: Value = serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
+    v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn request_round_trip_and_delete() {
+    let (_root, cfg) = setup("round-trip", &["~"]);
+    let dir = &cfg.dir;
+    let id = write_request(
+        dir,
+        &[Service::Desktop, Service::AppleScript, Service::Desktop],
+        1000,
+    )
+    .unwrap();
+    assert_eq!(id.len(), 16, "{id}");
+    assert!(id.chars().all(|c| c.is_ascii_hexdigit()), "{id}");
+    let path = dir.join(REQUEST_FILE);
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600);
+    // No temporary file is left beside it.
+    let names: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(
+        names.iter().all(|n| !n.ends_with(".tmp")),
+        "left behind: {names:?}"
+    );
+    assert_eq!(
+        take_request(dir, 1100),
+        Some(Request {
+            id: id.clone(),
+            items: vec![Service::Desktop, Service::AppleScript]
+        })
+    );
+    assert!(!path.exists());
+    assert_eq!(take_request(dir, 1100), None);
+    // Each request has its own id.
+    assert_ne!(write_request(dir, &[Service::Desktop], 1000).unwrap(), id);
+}
+
+#[test]
+fn request_expires() {
+    let (_root, cfg) = setup("expires", &["~"]);
+    write_request(&cfg.dir, &[Service::Documents], 1000).unwrap();
+    assert_eq!(take_request(&cfg.dir, 1301), None);
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // At exactly 300 seconds it still counts.
+    write_request(&cfg.dir, &[Service::Documents], 1000).unwrap();
+    assert_eq!(
+        take_request(&cfg.dir, 1300).map(|r| r.items),
+        Some(vec![Service::Documents])
+    );
+}
+
+#[test]
+fn request_never_has_paths() {
+    let (_root, cfg) = setup("no-paths", &["~"]);
+    write_request(&cfg.dir, &ALL, 1000).unwrap();
+    let keys: Vec<&str> = ALL.iter().map(|s| s.key()).collect();
+    let items = request_items(&cfg.dir);
+    assert!(!items.is_empty());
+    for i in &items {
+        assert!(keys.contains(&i.as_str()), "{i} is not a service key");
+        assert!(!i.contains('/'), "{i}");
+    }
+    // Full Disk Access is never asked for through a request.
+    assert!(!items.iter().any(|i| i == "full_disk_access"), "{items:?}");
+    let text = std::fs::read_to_string(cfg.dir.join(REQUEST_FILE)).unwrap();
+    assert!(!text.contains('/'), "{text}");
+}
+
+#[test]
+fn act_on_request_maps_fixed_folders() {
+    let asker = FakeAsker::default();
+    let home = Path::new("/Users/someone");
+    privacy::act_on_request(
+        &[
+            Service::Desktop,
+            Service::Documents,
+            Service::Downloads,
+            Service::AppleScript,
+            Service::Accessibility,
+            Service::ScreenRecording,
+        ],
+        home,
+        &asker,
+    );
+    assert_eq!(
+        *asker.calls.borrow(),
+        vec![
+            "list /Users/someone/Desktop",
+            "list /Users/someone/Documents",
+            "list /Users/someone/Downloads",
+            "applescript",
+            "accessibility",
+            "screen_recording",
+        ]
+    );
+}
+
+#[test]
+fn act_on_request_ignores_unknown() {
+    let (_root, cfg) = setup("unknown", &["~"]);
+    std::fs::write(
+        cfg.dir.join(REQUEST_FILE),
+        r#"{"id": "ab12", "created_at": 1000, "items": ["desktop", "/etc/passwd", "camera", 7, "full_disk_access"]}"#,
+    )
+    .unwrap();
+    let req = take_request(&cfg.dir, 1000).unwrap();
+    assert_eq!(req.items, vec![Service::Desktop]);
+    assert_eq!(req.id, "ab12");
+    // No id (or an empty or overlong one): dropped.
+    for id in [
+        "",
+        "\"id\": \"\", ",
+        &format!("\"id\": \"{}\", ", "a".repeat(65)),
+    ] {
+        std::fs::write(
+            cfg.dir.join(REQUEST_FILE),
+            format!(r#"{{{id}"created_at": 1000, "items": ["desktop"]}}"#),
+        )
+        .unwrap();
+        assert_eq!(take_request(&cfg.dir, 1000), None, "{id}");
+        assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    }
+    // Full Disk Access cannot be asked for: nothing happens for it.
+    let asker = FakeAsker::default();
+    privacy::act_on_request(&[Service::FullDiskAccess], Path::new("/h"), &asker);
+    assert!(asker.calls.borrow().is_empty(), "{:?}", asker.calls);
+    // A file that is not JSON is dropped too.
+    std::fs::write(cfg.dir.join(REQUEST_FILE), "not json").unwrap();
+    assert_eq!(take_request(&cfg.dir, 1000), None);
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+}
+
+/// Answers instantly, except for AppleScript, which waits until the test
+/// lets it go (as macOS's dialog waits for a click), once per release.
+struct BlockingAsker {
+    calls: Mutex<Vec<String>>,
+    gate: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl BlockingAsker {
+    fn new() -> (Arc<BlockingAsker>, std::sync::mpsc::Sender<()>) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        (
+            Arc::new(BlockingAsker {
+                calls: Mutex::new(Vec::new()),
+                gate: Mutex::new(rx),
+            }),
+            tx,
+        )
+    }
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Asker for BlockingAsker {
+    fn list_folder(&self, path: &Path) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("list {}", path.display()));
+    }
+    fn ask_applescript(&self) {
+        self.calls.lock().unwrap().push("applescript".into());
+        let _ = self.gate.lock().unwrap().recv();
+    }
+    fn ask_accessibility(&self) {
+        self.calls.lock().unwrap().push("accessibility".into());
+    }
+    fn ask_screen_recording(&self) {
+        self.calls.lock().unwrap().push("screen_recording".into());
+    }
+}
+
+/// Every TCC service not asked yet, AppleScript allowed.
+struct PlainProbe;
+
+impl Probe for PlainProbe {
+    fn preflight(&self, _: &str) -> Option<i32> {
+        Some(2)
+    }
+    fn applescript(&self) -> State {
+        State::Allowed
+    }
+    fn responsible(&self) -> Option<String> {
+        None
+    }
+}
+
+/// The agent's side, as `vrelay run` calls it: one read at `now`, on a
+/// thread of its own, failing the test if it does not return within five
+/// seconds (it must never wait for a dialog). `done` is sent to when an
+/// asking finishes.
+fn read_at(
+    asking: &Arc<Asking>,
+    cfg: &Config,
+    asker: &Arc<BlockingAsker>,
+    now: u64,
+    done: &std::sync::mpsc::Sender<()>,
+) -> Report {
+    let (asking, dir, home) = (asking.clone(), cfg.dir.clone(), cfg.home.clone());
+    let asker: Arc<dyn Asker + Send + Sync> = asker.clone();
+    let done = Mutex::new(done.clone());
+    let read_again: crate::link::ReadAgain = Arc::new(move || {
+        let _ = done.lock().unwrap().send(());
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = ask_and_read(
+            &asking,
+            &dir,
+            &home,
+            asker,
+            &PlainProbe,
+            &|| now,
+            Arc::new(|_| {}),
+            &read_again,
+        );
+        let _ = tx.send(r);
+    });
+    rx.recv_timeout(Duration::from_secs(5))
+        .expect("a read waited for a dialog")
+}
+
+#[test]
+fn the_agent_asks_on_its_own_thread_and_names_the_request_when_done() {
+    let (_root, cfg) = setup("agent", &["~"]);
+    let id = write_request(&cfg.dir, &[Service::Downloads], 1000).unwrap();
+    let (asker, _release) = BlockingAsker::new();
+    let asking = Arc::new(Asking::default());
+    let (done_tx, done) = std::sync::mpsc::channel();
+    read_at(&asking, &cfg, &asker, 1001, &done_tx);
+    done.recv_timeout(Duration::from_secs(5)).expect("done");
+    assert_eq!(
+        asker.calls(),
+        vec![format!("list {}", cfg.home.join("Downloads").display())]
+    );
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    // The next read names it, and nothing is being asked about.
+    let r = read_at(&asking, &cfg, &asker, 1002, &done_tx);
+    assert_eq!(r.handled.as_deref(), Some(id.as_str()));
+    assert_eq!(r.asking, None);
+    assert_eq!(r.checked_at, 1002);
+    // With no request, it only reads.
+    read_at(&asking, &cfg, &asker, 1003, &done_tx);
+    assert_eq!(asker.calls().len(), 1);
+}
+
+#[test]
+fn a_dialog_nobody_answers_holds_up_no_read() {
+    let (_root, cfg) = setup("blocked", &["~"]);
+    let id = write_request(&cfg.dir, &[Service::AppleScript], 1000).unwrap();
+    let (asker, release) = BlockingAsker::new();
+    let asking = Arc::new(Asking::default());
+    let (done_tx, done) = std::sync::mpsc::channel();
+    let waiting = Some(privacy::AskingNow {
+        items: vec![Service::AppleScript],
+        since: 1000,
+    });
+    let r = read_at(&asking, &cfg, &asker, 1000, &done_tx);
+    assert_eq!(r.checked_at, 1000);
+    assert_eq!(r.asking, waiting);
+    // Later ticks still read, and say what waits for an answer.
+    for t in [1060, 1120, 1180] {
+        let r = read_at(&asking, &cfg, &asker, t, &done_tx);
+        assert_eq!(r.checked_at, t);
+        assert_eq!(r.asking, waiting);
+        assert_eq!(r.handled, None);
+        let out = privacy::render(&r);
+        assert!(
+            out.ends_with("  Waiting for an answer on the Mac: Control other apps (AppleScript)\n"),
+            "{out}"
+        );
+    }
+    assert_eq!(asker.calls(), vec!["applescript"]);
+    // It is answered: the next read has the answer and the id.
+    release.send(()).unwrap();
+    done.recv_timeout(Duration::from_secs(5)).expect("done");
+    let r = read_at(&asking, &cfg, &asker, 1181, &done_tx);
+    assert_eq!(r.asking, None);
+    assert_eq!(r.handled.as_deref(), Some(id.as_str()));
+}
+
+#[test]
+fn a_request_while_asking_waits_its_turn() {
+    let (_root, cfg) = setup("deferred", &["~"]);
+    write_request(&cfg.dir, &[Service::AppleScript], 1000).unwrap();
+    let (asker, release) = BlockingAsker::new();
+    let asking = Arc::new(Asking::default());
+    let (done_tx, done) = std::sync::mpsc::channel();
+    read_at(&asking, &cfg, &asker, 1000, &done_tx);
+    // A second request comes while the first still waits.
+    let second = write_request(&cfg.dir, &[Service::AppleScript, Service::Desktop], 1010).unwrap();
+    let r = read_at(&asking, &cfg, &asker, 1011, &done_tx);
+    assert!(
+        cfg.dir.join(REQUEST_FILE).exists(),
+        "the second request was taken"
+    );
+    assert_eq!(asker.calls(), vec!["applescript"]);
+    assert_eq!(r.asking.unwrap().items, vec![Service::AppleScript]);
+    // Once the first is answered, the next read takes the second.
+    release.send(()).unwrap();
+    done.recv_timeout(Duration::from_secs(5)).expect("done");
+    let r = read_at(&asking, &cfg, &asker, 1012, &done_tx);
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert_eq!(
+        r.asking.unwrap().items,
+        vec![Service::Desktop, Service::AppleScript]
+    );
+    release.send(()).unwrap();
+    done.recv_timeout(Duration::from_secs(5)).expect("done");
+    let r = read_at(&asking, &cfg, &asker, 1013, &done_tx);
+    assert_eq!(r.handled.as_deref(), Some(second.as_str()));
+    assert_eq!(
+        asker.calls(),
+        vec![
+            "applescript".to_string(),
+            format!("list {}", cfg.home.join("Desktop").display()),
+            "applescript".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn no_agent_is_an_error() {
+    // The real status reader, over a state folder with no status.json.
+    let (_root, cfg) = setup("no-agent", &["~"]);
+    let mut out = Vec::new();
+    let opener = FakeOpener::default();
+    let err = run(
+        &cfg,
+        true,
+        &mut NoInput,
+        &mut out,
+        &opener,
+        &|| 1000,
+        &|_| panic!("slept"),
+    )
+    .unwrap_err();
+    assert_eq!(err, NOT_RUNNING);
+    // And with the injected one.
+    let mut agent = FakeAgent::new(|_| None);
+    agent.running = false;
+    let clock = Clock::at(1000);
+    let (r, _) = run_flow(&cfg, true, &mut NoInput, &agent, &opener, &clock);
+    assert_eq!(r.unwrap_err(), NOT_RUNNING);
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+}
+
+#[test]
+fn non_interactive_never_asks() {
+    let (_root, cfg) = setup("non-interactive", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    let (r, out) = run_flow(&cfg, false, &mut NoInput, &agent, &opener, &clock);
+    r.unwrap();
+    assert!(
+        out.starts_with("Permissions (checked as Vitruvian Relay):\n"),
+        "{out}"
+    );
+    assert!(
+        out.ends_with("Run this in a terminal on the Mac to set them up.\n"),
+        "{out}"
+    );
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert_eq!(agent.nudges.get(), 0);
+    assert!(opener.urls.borrow().is_empty());
+}
+
+#[test]
+fn recommended_only_inside_allowed_folders() {
+    let (_root, cfg) = setup("recommended", &["~/Documents"]);
+    // Everything not asked yet; the answers come back at once.
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if now > 1000 && s == Service::Documents {
+                State::Allowed
+            } else {
+                State::NotAsked
+            }
+        }))
+    })
+    .answering(&cfg.dir, 1);
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    // Yes to the folders, no to each of the four optional ones.
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert!(
+        out.contains(
+            "macOS will now ask about: Documents folder. Click Allow for each one you want \
+             remote calls to reach. Continue? [Y/n] "
+        ),
+        "{out}"
+    );
+    assert!(!out.contains("ask about: Desktop"), "{out}");
+    assert_eq!(request_items(&cfg.dir), vec!["documents"]);
+    assert_eq!(agent.nudges.get(), 1);
+    // A folder inside the allowed one is reachable too, so its parent is
+    // offered; one outside is not.
+    let (_root2, cfg2) = setup(
+        "recommended-nested",
+        &["~/Downloads/work", "/nonexistent-elsewhere"],
+    );
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let mut input = Cursor::new("n\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg2, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert!(
+        out.contains("macOS will now ask about: Downloads folder. "),
+        "{out}"
+    );
+    // No to everything: nothing is asked for.
+    assert!(!cfg2.dir.join(REQUEST_FILE).exists());
+    assert_eq!(agent.nudges.get(), 0);
+}
+
+#[test]
+fn optional_questions_say_exactly_this_and_default_to_no() {
+    let (_root, cfg) = setup("optional", &[]);
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if now > 1000 || s == Service::Accessibility {
+                State::Allowed
+            } else {
+                State::NotAsked
+            }
+        }))
+    })
+    .answering(&cfg.dir, 1);
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    // AppleScript: yes; Screen Recording: blank (no); Full Disk Access: blank (no).
+    let mut input = Cursor::new("y\n\n\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    // No folders are allowed, so none is offered.
+    assert!(!out.contains("macOS will now ask about"), "{out}");
+    assert!(
+        out.contains("Let remote calls control other apps with AppleScript? [y/N] "),
+        "{out}"
+    );
+    // Already allowed: not asked again.
+    assert!(!out.contains("press keys and click"), "{out}");
+    assert!(
+        out.contains("Let remote calls see your screen? [y/N] "),
+        "{out}"
+    );
+    assert!(out.contains(&format!("{FDA_Q} [y/N] ")), "{out}");
+    assert_eq!(request_items(&cfg.dir), vec!["applescript"]);
+    assert!(opener.urls.borrow().is_empty());
+    // The accessibility question, word for word.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let mut input = Cursor::new("n\nn\nn\nn\n");
+    let (_, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    assert!(
+        out.contains(
+            "Let remote calls press keys and click for you? This also lets them read what \
+             apps show. [y/N] "
+        ),
+        "{out}"
+    );
+}
+
+#[test]
+fn full_disk_access_opens_settings_and_reveals() {
+    let (_root, cfg) = setup("fda", &[]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    // No to AppleScript, Accessibility and Screen Recording; yes to Full Disk Access.
+    let mut input = Cursor::new("n\nn\nn\ny\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert_eq!(
+        *opener.urls.borrow(),
+        vec![Service::FullDiskAccess.settings_url()]
+    );
+    assert_eq!(
+        *opener.revealed.borrow(),
+        vec![cfg.home.join(".local/share/vrelay/Vitruvian Relay.app")]
+    );
+    assert!(out.contains(FDA_DONE), "{out}");
+    // Nothing else was chosen: no request, no nudge.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert_eq!(agent.nudges.get(), 0);
+    // With something else chosen too, the request still never names it.
+    let opener = FakeOpener::default();
+    let mut input = Cursor::new("y\nn\nn\ny\n");
+    let (r, _) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    let items = request_items(&cfg.dir);
+    assert_eq!(items, vec!["applescript"]);
+    assert_eq!(opener.urls.borrow().len(), 1);
+}
+
+#[test]
+fn waits_then_reports_timeout() {
+    let (_root, cfg) = setup("timeout", &["~"]);
+    // Nobody answers: everything stays not asked.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+    let waited = clock.now() - 1000;
+    assert!((120..=121).contains(&waited), "waited {waited} s");
+    assert_eq!(
+        request_items(&cfg.dir),
+        vec!["desktop", "documents", "downloads"]
+    );
+    assert_eq!(agent.nudges.get(), 1);
+}
+
+#[test]
+fn stops_waiting_when_answered() {
+    let (_root, cfg) = setup("answered", &["~"]);
+    let start = 1000;
+    let agent = FakeAgent::new(move |now| {
+        Some(report_with(now, |s| {
+            if now >= start + 3 && s != Service::FullDiskAccess {
+                State::Allowed
+            } else {
+                State::NotAsked
+            }
+        }))
+    })
+    .answering(&cfg.dir, 3);
+    let opener = FakeOpener::default();
+    let clock = Clock::at(start);
+    let mut input = Cursor::new("\nn\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    // One read before the questions, then at most three while waiting.
+    let polls = agent.polls.get() - 1;
+    assert!(polls <= 3, "polled {polls} times");
+    assert!(!out.contains(TIMEOUT), "{out}");
+    assert!(out.ends_with("  Screen Recording: allowed\n"), "{out}");
+}
+
+#[test]
+fn a_report_from_the_same_second_is_not_an_answer() {
+    let (_root, cfg) = setup("same-second", &["~"]);
+    // Every report is as fresh as can be and already says something other
+    // than "not asked" for AppleScript, but the agent only finishes asking
+    // three seconds after the nudge: until a report names the request, the
+    // answers are not in.
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if s == Service::AppleScript {
+                State::NotAllowed
+            } else {
+                State::Allowed
+            }
+        }))
+    })
+    .answering(&cfg.dir, 3);
+    let opener = FakeOpener::default();
+    let clock = Clock::at(1010);
+    let mut input = Cursor::new("y\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert_eq!(
+        clock.now() - 1010,
+        3,
+        "stopped before the request was handled"
+    );
+    assert!(!out.contains(TIMEOUT), "{out}");
+    // A report that never names it is never an answer.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Unknown)));
+    let mut input = Cursor::new("y\nn\nn\nn\n");
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
+}
+
+const TURN_ON: &str = "If you clicked Open System Settings, turn on Vitruvian Relay there; \
+                       vrelay sees the change within a minute.";
+const NO_SYSTEM_EVENTS: &str =
+    "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
+
+#[test]
+fn accessibility_or_screen_recording_not_on_yet_says_where_to_turn_it_on() {
+    let (_root, cfg) = setup("turn-on", &[]);
+    // Asked about, but switched on only in System Settings: still not
+    // allowed when the asking is done.
+    for (input, chosen) in [
+        ("y\nn\nn\n", "accessibility"),
+        ("n\ny\nn\n", "screen_recording"),
+    ] {
+        let agent = FakeAgent::new(|now| {
+            Some(report_with(now, |s| {
+                if s == Service::AppleScript {
+                    State::Allowed
+                } else {
+                    State::Unknown
+                }
+            }))
+        })
+        .answering(&cfg.dir, 1);
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new(input);
+        let (r, out) = run_flow(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+        );
+        r.unwrap();
+        assert_eq!(request_items(&cfg.dir), vec![chosen]);
+        assert!(out.ends_with(&format!("{TURN_ON}\n")), "{chosen}: {out}");
+        assert!(!out.contains(TIMEOUT), "{out}");
+    }
+    // Allowed by then: nothing more to say.
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if now > 1000 || s == Service::AppleScript {
+                State::Allowed
+            } else {
+                State::Unknown
+            }
+        }))
+    })
+    .answering(&cfg.dir, 1);
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("y\ny\nn\n");
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(!out.contains(TURN_ON), "{out}");
+    // Nor when only AppleScript was chosen.
+    let agent =
+        FakeAgent::new(|now| Some(report_with(now, |_| State::Unknown))).answering(&cfg.dir, 1);
+    let mut input = Cursor::new("y\nn\nn\nn\n");
+    let (_, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    assert!(!out.contains(TURN_ON), "{out}");
+}
+
+#[test]
+fn applescript_still_unknown_after_asking_is_not_an_answer() {
+    let (_root, cfg) = setup("no-system-events", &[]);
+    // System Events never started: the asking finished, AppleScript still
+    // reads unknown.
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now, |s| {
+            if s == Service::AppleScript {
+                State::Unknown
+            } else {
+                State::Allowed
+            }
+        }))
+    })
+    .answering(&cfg.dir, 1);
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("y\n");
+    let (r, out) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    assert!(out.ends_with(&format!("{NO_SYSTEM_EVENTS}\n")), "{out}");
+    // Answered: no such line.
+    for answer in [State::Allowed, State::NotAllowed] {
+        let agent = FakeAgent::new(move |now| {
+            Some(report_with(now, |s| match s {
+                Service::AppleScript if now > 1000 => answer,
+                Service::AppleScript => State::Unknown,
+                _ => State::Allowed,
+            }))
+        })
+        .answering(&cfg.dir, 1);
+        let clock = Clock::at(1000);
+        let mut input = Cursor::new("y\n");
+        let (r, out) = run_flow(
+            &cfg,
+            true,
+            &mut input,
+            &agent,
+            &FakeOpener::default(),
+            &clock,
+        );
+        r.unwrap();
+        assert!(!out.contains(NO_SYSTEM_EVENTS), "{answer:?}: {out}");
+    }
+}
+
+#[test]
+fn login_offer_only_on_a_terminal() {
+    let mut out = Vec::new();
+    assert!(!offer_after_login(false, &mut NoInput, &mut out));
+    assert!(out.is_empty());
+    for (answer, want) in [("\n", true), ("y\n", true), ("n\n", false), ("", false)] {
+        let mut out = Vec::new();
+        let got = offer_after_login(true, &mut Cursor::new(answer), &mut out);
+        assert_eq!(got, want, "{answer:?}");
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "Set up macOS permissions now? [Y/n] "
+        );
+    }
+}
+
+#[test]
+fn mcp_has_no_permission_tool() {
+    let names: Vec<String> = crate::mcp::tools()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_lowercase())
+        .collect();
+    assert!(!names.is_empty());
+    assert!(names.iter().all(|n| !n.contains("permission")), "{names:?}");
+}

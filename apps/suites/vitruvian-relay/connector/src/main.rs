@@ -31,13 +31,17 @@ use vitruvian_relay_connector::keys::{load_or_create, public_key_b64};
 use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timing};
 use vitruvian_relay_connector::relaunch::{self, Outcome};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
-use vitruvian_relay_connector::{agents, control, mcp, rules, secrets, state, status, Result};
+use vitruvian_relay_connector::{
+    agents, control, mcp, permissions, rules, secrets, state, status, Result,
+};
 
+use std::io::IsTerminal;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const USAGE: &str =
-    "usage: vrelay <login [--name <name>]|run|status|logout|pause|resume|reload|tools [--raw]|\
+    "usage: vrelay <login [--name <name>]|run|status|permissions|logout|pause|resume|reload|\
+                     tools [--raw]|\
                      version|update [--check|--disable|--enable]|mcp|\
                      agents <install|uninstall> [--agents <list>] [--command <path>]>";
 
@@ -63,6 +67,36 @@ fn cmd_login(cfg: &Config, name: Option<String>) -> Result<()> {
     )?;
     print!("{}", login_summary(&cfg.claude_client_id, &device));
     Ok(())
+}
+
+/// `vrelay permissions`: asks the running agent to have macOS ask about
+/// the permissions remote calls need (see
+/// `vitruvian_relay_connector::permissions`). It works over SSH too: the
+/// agent asks, so the dialogs appear on the Mac's screen.
+fn cmd_permissions(cfg: &Config) -> Result<()> {
+    let stdin = std::io::stdin();
+    let interactive = stdin.is_terminal();
+    permissions::run(
+        cfg,
+        interactive,
+        &mut stdin.lock(),
+        &mut std::io::stdout(),
+        &permissions::SystemOpener,
+        &now_unix,
+        &std::thread::sleep,
+    )
+}
+
+/// After a successful `vrelay login`, on a terminal: offers to set up the
+/// permissions now. Its failure is printed, not a failed sign-in.
+fn offer_permissions(cfg: &Config) {
+    let stdin = std::io::stdin();
+    let interactive = stdin.is_terminal();
+    if permissions::offer_after_login(interactive, &mut stdin.lock(), &mut std::io::stdout()) {
+        if let Err(e) = cmd_permissions(cfg) {
+            eprintln!("vrelay: {e}");
+        }
+    }
 }
 
 /// Runs `command` (`login`, `logout`), and if the login Keychain refuses
@@ -260,6 +294,8 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         rng: Arc::new(Mutex::new(system_rng)),
         log: log.clone(),
         tls: None,
+        permissions: permission_check(cfg, log.clone()),
+        home: cfg.home.clone(),
     };
     let ran: Result<()> = rt.block_on(async {
         use tokio::signal::unix::{signal, SignalKind};
@@ -330,6 +366,41 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     ran
 }
 
+/// What `vrelay run` reads the macOS permission state with, for
+/// `status.json`, at start, on every `SIGHUP`, once a minute and when an
+/// asking finishes. Each time it first starts asking about a request from
+/// `vrelay permissions` on a thread of its own, so macOS asks for this app
+/// (the dialogs are this process's) without holding up the read. Off a Mac
+/// there is nothing to read or ask.
+fn permission_check(
+    cfg: &Config,
+    log: vitruvian_relay_connector::bridge::Log,
+) -> Option<vitruvian_relay_connector::link::PermissionCheck> {
+    #[cfg(target_os = "macos")]
+    {
+        use vitruvian_relay_connector::privacy::{SystemAsker, SystemProbe};
+        let (dir, home) = (cfg.dir.clone(), cfg.home.clone());
+        let asking = Arc::new(permissions::Asking::default());
+        Some(Arc::new(move |done| {
+            permissions::ask_and_read(
+                &asking,
+                &dir,
+                &home,
+                Arc::new(SystemAsker),
+                &SystemProbe,
+                &now_unix,
+                log.clone(),
+                done,
+            )
+        }))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (cfg, log);
+        None
+    }
+}
+
 fn main() {
     let cfg = Config::from_env();
     let result = match std::env::args().nth(1).as_deref() {
@@ -337,8 +408,13 @@ fn main() {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             parse_login_args(&rest)
                 .and_then(|name| in_desktop_if_refused(&cfg, "login", || cmd_login(&cfg, name)))
+                .map(|()| offer_permissions(&cfg))
         }
         Some("status") => cmd_status(&cfg),
+        Some("permissions") => match std::env::args().nth(2) {
+            None => cmd_permissions(&cfg),
+            Some(_) => Err("usage: vrelay permissions (takes no arguments)".into()),
+        },
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
         Some("pause") => cmd_pause(&cfg, true),
         Some("resume") => cmd_pause(&cfg, false),

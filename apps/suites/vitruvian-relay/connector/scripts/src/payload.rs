@@ -20,8 +20,9 @@
 
 //! The release's unsigned payload, pinned by the signed installer.
 //!
-//! A release tarball holds two signed binaries (`vrelay`, `install`) and
-//! things no signature covers: `node_modules/` (the code that actually runs
+//! A release tarball holds two signed binaries (`vrelay`, `install`), the
+//! signed app vrelay runs from (`Vitruvian Relay.app`), and things no
+//! signature covers: `node_modules/` (the code that actually runs
 //! remote calls), `plugin/` (once it exists) and the two plist templates. The
 //! release's `.sha256` does not protect them: whoever can replace the release's
 //! files can replace the tarball and its checksum together. So:
@@ -29,12 +30,13 @@
 //! - **`package` seals the release** ([`seal`]): it hashes the assembled
 //!   `node_modules/` and `plugin/` ([`tree_hash`]: every path, the contents,
 //!   whether each file is executable, and relative links as links), takes the
-//!   SHA-256 of the signed `vrelay`, and writes the three into the [`SLOT`]
-//!   inside the `install` binary, *before* `install` is signed (so `vrelay` is
-//!   signed first). The Developer ID signature then covers them. Binding
-//!   `install` to the one `vrelay` closes a pairing attack: another validly
-//!   signed `vrelay` (an older, vulnerable one) next to a genuine `install` and
-//!   its own `node_modules` would pass every other check.
+//!   SHA-256 of the signed `vrelay` and the tree hash of the signed app, and
+//!   writes the four into the [`SLOT`] inside the `install` binary, *before*
+//!   `install` is signed (so `vrelay` and the app are signed first). The
+//!   Developer ID signature then covers them. Binding `install` to the one
+//!   `vrelay` and the one app closes a pairing attack: another validly signed
+//!   `vrelay` or app (an older, vulnerable one) next to a genuine `install`
+//!   and its own `node_modules` would pass every other check.
 //! - **`install --from` checks** ([`verify`]): it recomputes the hashes of the
 //!   folder it was given and refuses on any difference, before it copies
 //!   anything. `vrelay update` runs the staged `install --from`, so an update
@@ -70,17 +72,19 @@ const FIELD: usize = 64;
 /// The words that start the slot; split in two so the full text exists only
 /// in [`SLOT`] (and `patch_slot` can tell it found exactly one).
 const MAGIC_A: &[u8] = b"VRELAY-PAYLOAD-";
-const MAGIC_B: &[u8] = b"SLOT:v2:";
+const MAGIC_B: &[u8] = b"SLOT:v3:";
 const MAGIC_LEN: usize = MAGIC_A.len() + MAGIC_B.len();
-const SLOT_LEN: usize = MAGIC_LEN + 3 * FIELD;
+const FIELDS: usize = 4;
+const SLOT_LEN: usize = MAGIC_LEN + FIELDS * FIELD;
 
 /// The slot `package` fills in: the magic, then the hash of `node_modules/`,
-/// the hash of `plugin/` and the SHA-256 of the signed `vrelay` that ships
-/// with this installer, 64 hex characters each. Unfilled, the fields are
-/// dashes. `#[used]` keeps it in the binary; [`baked`] reads it at
-/// run time, so it cannot be folded into a constant.
+/// the hash of `plugin/`, the SHA-256 of the signed `vrelay` that ships with
+/// this installer and the tree hash of the signed `Vitruvian Relay.app`, 64
+/// hex characters each. Unfilled, the fields are dashes. `#[used]` keeps it
+/// in the binary; [`baked`] reads it at run time, so it cannot be folded into
+/// a constant. (v2, before the app, had three fields; v3 reads v3 only.)
 #[used]
-static SLOT: [u8; SLOT_LEN] = *b"VRELAY-PAYLOAD-SLOT:v2:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------";
+static SLOT: [u8; SLOT_LEN] = *b"VRELAY-PAYLOAD-SLOT:v3:----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------";
 
 fn magic() -> Vec<u8> {
     [MAGIC_A, MAGIC_B].concat()
@@ -101,6 +105,9 @@ pub struct Expected {
     /// installer to that one `vrelay`: pairing it with another validly signed
     /// build, an older one say, is refused.
     pub vrelay: String,
+    /// The [`tree_hash`] of the release's `Vitruvian Relay.app` (as signed),
+    /// which ties this installer to that one app the same way.
+    pub app: String,
 }
 
 fn is_hash(s: &[u8]) -> bool {
@@ -114,24 +121,23 @@ pub fn parse_slot(slot: &[u8]) -> Result<Option<Expected>> {
     if slot.len() != SLOT_LEN || !slot.starts_with(&m) {
         return Err("the installer's payload slot is damaged".into());
     }
-    let (node, rest) = slot[m.len()..].split_at(FIELD);
-    let (plugin, vrelay) = rest.split_at(FIELD);
-    if [node, plugin, vrelay]
-        .iter()
-        .all(|f| f.iter().all(|b| *b == UNSET))
-    {
+    let fields: Vec<&[u8]> = slot[m.len()..].chunks(FIELD).collect();
+    let [node, plugin, vrelay, app] = fields[..] else {
+        return Err("the installer's payload slot is damaged".into());
+    };
+    if fields.iter().all(|f| f.iter().all(|b| *b == UNSET)) {
         return Ok(None);
     }
-    if !is_hash(node) || !is_hash(plugin) || !is_hash(vrelay) {
+    if !fields.iter().all(|f| is_hash(f)) {
         return Err("the installer's payload slot is damaged".into());
     }
-    let plugin = std::str::from_utf8(plugin).expect("hex is ASCII");
+    let text = |f: &[u8]| std::str::from_utf8(f).expect("hex is ASCII").to_string();
+    let plugin = text(plugin);
     Ok(Some(Expected {
-        node_modules: std::str::from_utf8(node).expect("hex is ASCII").to_string(),
-        plugin: (plugin != NO_PLUGIN).then(|| plugin.to_string()),
-        vrelay: std::str::from_utf8(vrelay)
-            .expect("hex is ASCII")
-            .to_string(),
+        node_modules: text(node),
+        plugin: (plugin != NO_PLUGIN).then_some(plugin),
+        vrelay: text(vrelay),
+        app: text(app),
     }))
 }
 
@@ -165,15 +171,21 @@ pub fn patch_slot(binary: &mut [u8], e: &Expected) -> Result<()> {
         return Err("the installer's payload slot is already filled".into());
     }
     let plugin = e.plugin.as_deref().unwrap_or(NO_PLUGIN);
-    for h in [e.node_modules.as_str(), plugin, e.vrelay.as_str()] {
+    let hashes = [
+        e.node_modules.as_str(),
+        plugin,
+        e.vrelay.as_str(),
+        e.app.as_str(),
+    ];
+    for h in hashes {
         if !is_hash(h.as_bytes()) {
             return Err(format!("{h:?} is not a payload hash"));
         }
     }
-    let fields = start + m.len();
-    binary[fields..fields + FIELD].copy_from_slice(e.node_modules.as_bytes());
-    binary[fields + FIELD..fields + 2 * FIELD].copy_from_slice(plugin.as_bytes());
-    binary[fields + 2 * FIELD..end].copy_from_slice(e.vrelay.as_bytes());
+    let fields = &mut binary[start + m.len()..end];
+    for (field, h) in fields.chunks_mut(FIELD).zip(hashes) {
+        field.copy_from_slice(h.as_bytes());
+    }
     Ok(())
 }
 
@@ -268,6 +280,7 @@ pub fn compute(release: &Path) -> Result<Expected> {
     let plugin = release.join("plugin");
     Ok(Expected {
         vrelay: vrelay_hash(release)?,
+        app: tree_hash(&release.join(crate::bundle::APP_NAME))?,
         node_modules: tree_hash(&release.join("node_modules"))?,
         plugin: match std::fs::symlink_metadata(&plugin) {
             Ok(_) => Some(tree_hash(&plugin)?),
@@ -296,6 +309,9 @@ pub fn verify(release: &Path, expected: &Expected) -> Result<()> {
     }
     if got.vrelay != expected.vrelay {
         return refuse("vrelay");
+    }
+    if got.app != expected.app {
+        return refuse(crate::bundle::APP_NAME);
     }
     Ok(())
 }

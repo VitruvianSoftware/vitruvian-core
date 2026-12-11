@@ -698,6 +698,44 @@ fn status_is_what_vrelay_status_prints() {
     assert!(text_of(&call(&sys, "status", json!({}))).contains("signed out"));
 }
 
+/// The MCP `status` tool says what `vrelay status` says about the
+/// permissions: a report that stopped coming, one still on its way, and a
+/// damaged one.
+#[test]
+fn status_tool_says_what_vrelay_status_says_about_permissions() {
+    let mac = signed_in_mac("mcp-status-perms");
+    let sys = System {
+        cfg: mac.cfg.clone(),
+        host: Box::new(Github(&[])),
+    };
+    let now = crate::state::now_unix();
+    let old = now - crate::status::PERMISSIONS_STALE_SECS - 60;
+    for (permissions, want) in [
+        (
+            format!(r#"{{"checked_at":{old},"responsible":null,"items":{{"desktop":"allowed"}}}}"#),
+            "Permissions: the last check didn't finish. vrelay keeps trying; if this stays, \
+             restart vrelay.\n",
+        ),
+        (
+            "null".to_string(),
+            "Permissions: being checked; try again in a minute.\n",
+        ),
+        (
+            r#"{"items":{}}"#.to_string(),
+            "Permissions: not known (vrelay is not running, or is older than this version).\n",
+        ),
+    ] {
+        crate::state::write_private(
+            &crate::state::status_path(&mac.cfg.dir),
+            format!(r#"{{"state":"connected","updated_unix":{now},"permissions":{permissions}}}"#)
+                .as_bytes(),
+        )
+        .unwrap();
+        let text = text_of(&call(&sys, "status", json!({})));
+        assert!(text.ends_with(want), "{permissions}: {text}");
+    }
+}
+
 #[test]
 fn check_for_update_is_update_check_and_installs_nothing() {
     let mac = signed_in_mac("mcp-update");

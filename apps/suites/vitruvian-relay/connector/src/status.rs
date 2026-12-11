@@ -23,10 +23,11 @@
 //! `{"state": "connected" | "connecting" | "waiting_for_sign_in",
 //!   "updated_unix": N, "last_pong_unix": N, "next_retry_unix": N,
 //!   "pid": N, "rules": {"paused": B, "sha256": "...", "reload_error": "..."},
-//!   "reason": "...", "refused": "..."}` (`reason` only while waiting for a
+//!   "reason": "...", "refused": "...", "permissions": {...}}` (`reason` only while waiting for a
 //! sign-in that failed, such as a revoked refresh token; `refused` while the
 //! relay's last answer was a refusal; `reload_error` when the last reload
-//! did not load).
+//! did not load; `permissions`, the macOS permission state, `null` until
+//! the agent's first read lands: see [`crate::privacy::Report`]).
 
 use std::path::Path;
 
@@ -201,6 +202,47 @@ pub fn keeping_awake(dir: &Path, now: u64) -> bool {
         .unwrap_or(false)
 }
 
+/// A permission report older than this is not shown as current: three of
+/// the agent's 60-second reads. A read that hangs (an Apple Event check can
+/// block) or panics every time leaves the last report in a status file that
+/// stays fresh.
+pub const PERMISSIONS_STALE_SECS: u64 = 180;
+
+/// The macOS permission state the running agent last read, from a fresh
+/// `status.json`. `None` when nothing is running, its status is stale, it
+/// is an older vrelay that does not write one, no read has finished yet, or
+/// the last one is older than [`PERMISSIONS_STALE_SECS`].
+pub fn permissions(dir: &Path, now: u64) -> Option<crate::privacy::Report> {
+    crate::privacy::Report::from_json(fresh_status(dir, now)?.get("permissions")?)
+        .filter(|r| now.saturating_sub(r.checked_at) <= PERMISSIONS_STALE_SECS)
+}
+
+/// What `vrelay status` says about the macOS permissions.
+fn permissions_text(dir: &Path, now: u64) -> String {
+    const NOT_KNOWN: &str =
+        "Permissions: not known (vrelay is not running, or is older than this version).\n";
+    let Some(status) = fresh_status(dir, now) else {
+        return NOT_KNOWN.into();
+    };
+    // A running vrelay that reads them writes the key from the start
+    // (`null` until its first read lands); an older one never writes it.
+    match status.get("permissions") {
+        Some(Value::Null) => "Permissions: being checked; try again in a minute.\n".into(),
+        Some(v) => match crate::privacy::Report::from_json(v) {
+            Some(r) if now.saturating_sub(r.checked_at) <= PERMISSIONS_STALE_SECS => {
+                crate::privacy::render(&r)
+            }
+            // The reads stopped landing: one hangs or panics every time.
+            Some(_) => "Permissions: the last check didn't finish. vrelay keeps trying; if \
+                        this stays, restart vrelay.\n"
+                .into(),
+            // Not a report: damaged, or written by something else.
+            None => NOT_KNOWN.into(),
+        },
+        None => NOT_KNOWN.into(),
+    }
+}
+
 /// What to say about the rules: paused or not (as loaded, or as the file
 /// says when nothing is running), and whether the file changed since.
 fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
@@ -316,6 +358,7 @@ pub fn render_for(dir: &Path, now: u64, sign_in: &SignIn) -> String {
     for w in crate::rules::file_warnings(dir) {
         out.push_str(&format!("Rules:    {w}\n"));
     }
+    out.push_str(&permissions_text(dir, now));
     out
 }
 
@@ -653,5 +696,166 @@ mod identity_tests {
         let _ = child.wait();
         status(&dir, pid, Some(start));
         assert_eq!(agent_pid(&dir, now_unix()), None, "the process is gone");
+    }
+}
+
+/// Task 4: the macOS permission state the running agent wrote, and what
+/// `vrelay status` (and the MCP `status` tool, which prints the same) says.
+#[cfg(test)]
+mod permissions_tests {
+    use super::*;
+    use crate::state::{test_dir, write_private};
+
+    fn write_status(dir: &Path, body: &str) {
+        write_private(&status_path(dir), body.as_bytes()).unwrap();
+    }
+
+    const PERMS: &str = r#"{"checked_at":990,"responsible":"/Apps/Vitruvian Relay.app/Contents/MacOS/vrelay","items":{"desktop":"allowed","documents":"not_asked","downloads":"not_allowed"}}"#;
+
+    #[test]
+    fn permissions_read_when_fresh() {
+        let dir = test_dir("status-perms-fresh");
+        write_status(
+            &dir,
+            &format!(r#"{{"state":"connected","updated_unix":999,"permissions":{PERMS}}}"#),
+        );
+        let r = permissions(&dir, 1000).expect("a report");
+        assert_eq!(r.checked_at, 990);
+        assert_eq!(
+            r.items,
+            vec![
+                (
+                    crate::privacy::Service::Desktop,
+                    crate::privacy::State::Allowed
+                ),
+                (
+                    crate::privacy::Service::Documents,
+                    crate::privacy::State::NotAsked
+                ),
+                (
+                    crate::privacy::Service::Downloads,
+                    crate::privacy::State::NotAllowed
+                ),
+            ]
+        );
+        let out = render(&dir, 1000);
+        assert!(
+            out.ends_with(
+                "Permissions (checked as Vitruvian Relay):\n  \
+                 Desktop folder: allowed\n  \
+                 Documents folder: not asked yet\n  \
+                 Downloads folder: not allowed\n"
+            ),
+            "{out}"
+        );
+        assert!(!out.contains("not known"), "{out}");
+    }
+
+    #[test]
+    fn permissions_none_when_stale() {
+        let dir = test_dir("status-perms-stale");
+        let not_known =
+            "Permissions: not known (vrelay is not running, or is older than this version).\n";
+        // No status file at all.
+        assert_eq!(permissions(&dir, 1000), None);
+        assert!(render(&dir, 1000).ends_with(not_known));
+        // Too old to trust, though it carries a report.
+        write_status(
+            &dir,
+            &format!(r#"{{"state":"connected","updated_unix":1,"permissions":{PERMS}}}"#),
+        );
+        assert_eq!(permissions(&dir, 1000), None);
+        assert!(render(&dir, 1000).ends_with(not_known));
+        // Fresh, from an older vrelay that writes none, or a damaged one.
+        write_status(&dir, r#"{"state":"connected","updated_unix":999}"#);
+        assert_eq!(permissions(&dir, 1000), None);
+        assert!(render(&dir, 1000).ends_with(not_known));
+        write_status(
+            &dir,
+            r#"{"state":"connected","updated_unix":999,"permissions":{"items":{}}}"#,
+        );
+        assert_eq!(permissions(&dir, 1000), None);
+    }
+
+    const NOT_KNOWN: &str =
+        "Permissions: not known (vrelay is not running, or is older than this version).\n";
+    const BEING_CHECKED: &str = "Permissions: being checked; try again in a minute.\n";
+    const DIDNT_FINISH: &str = "Permissions: the last check didn't finish. vrelay keeps \
+                                trying; if this stays, restart vrelay.\n";
+
+    fn perms_at(checked_at: u64) -> String {
+        format!(
+            r#"{{"state":"connected","updated_unix":1000,"permissions":{{"checked_at":{checked_at},"responsible":null,"items":{{"desktop":"allowed"}}}}}}"#
+        )
+    }
+
+    /// A probe that hangs or panics every time leaves the last report in
+    /// place while the status stays fresh: past three ticks it is not shown
+    /// as current.
+    #[test]
+    fn an_old_report_is_none_even_in_a_fresh_status() {
+        let dir = test_dir("status-perms-old");
+        write_status(&dir, &perms_at(1000 - 179));
+        assert!(permissions(&dir, 1000).is_some());
+        write_status(&dir, &perms_at(1000 - 180));
+        assert!(permissions(&dir, 1000).is_some());
+        write_status(&dir, &perms_at(1000 - 181));
+        assert_eq!(permissions(&dir, 1000), None);
+        let out = render(&dir, 1000);
+        assert!(out.ends_with(DIDNT_FINISH), "{out}");
+        assert!(!out.contains("being checked"), "{out}");
+        assert!(!out.contains("Desktop folder"), "{out}");
+    }
+
+    /// A `permissions` value that is not a report (damaged, or written by
+    /// something else) is not a check in progress: the existing line.
+    #[test]
+    fn a_damaged_report_is_not_known() {
+        let dir = test_dir("status-perms-damaged");
+        for p in [
+            r#"{"items":{}}"#,
+            r#"{"checked_at":"x"}"#,
+            r#""text""#,
+            "7",
+            "[]",
+        ] {
+            write_status(
+                &dir,
+                &format!(r#"{{"state":"connected","updated_unix":999,"permissions":{p}}}"#),
+            );
+            assert_eq!(permissions(&dir, 1000), None, "{p}");
+            let out = render(&dir, 1000);
+            assert!(out.ends_with(NOT_KNOWN), "{p}: {out}");
+        }
+    }
+
+    /// The running agent writes `"permissions": null` until its first check
+    /// lands: it is being checked, not "not running".
+    #[test]
+    fn a_running_agent_without_a_report_yet_is_being_checked() {
+        let dir = test_dir("status-perms-pending");
+        write_status(
+            &dir,
+            r#"{"state":"connected","updated_unix":999,"permissions":null}"#,
+        );
+        assert_eq!(permissions(&dir, 1000), None);
+        let out = render(&dir, 1000);
+        assert!(out.ends_with(BEING_CHECKED), "{out}");
+        assert!(!out.contains("not running"), "{out}");
+    }
+
+    /// Nothing running, a stale status, or an older vrelay (no key at all):
+    /// the existing line.
+    #[test]
+    fn not_running_or_older_is_still_not_known() {
+        let dir = test_dir("status-perms-notknown");
+        assert!(render(&dir, 1000).ends_with(NOT_KNOWN));
+        write_status(&dir, r#"{"state":"connected","updated_unix":999}"#);
+        assert!(render(&dir, 1000).ends_with(NOT_KNOWN));
+        write_status(
+            &dir,
+            r#"{"state":"connected","updated_unix":1,"permissions":null}"#,
+        );
+        assert!(render(&dir, 1000).ends_with(NOT_KNOWN));
     }
 }

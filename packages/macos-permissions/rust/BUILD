@@ -18,28 +18,54 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-# The Rust half of the macOS permissions package: status checks for a helper
-# process written in Rust, and the report it serves to the Swift app that shows
-# it (the same JSON as HelperPermissionReport.swift). Standard library and FFI
-# only, so any crate hub can link it. Hand-written: Gazelle has no Rust here.
-#
-# The macOS checks compile only on macOS; elsewhere every check reads unknown,
-# so the crate and its tests also build and run on the Linux CI runners.
+load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test")
 
-load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+# gazelle:ignore
+
+# macos_permissions: what macOS's privacy settings (TCC) say about this
+# process, read without a dialog, and the calls that ask. Used by vrelay;
+# Remote's Mac agent is planned to use it too. On other platforms every call answers "unknown", so the
+# consumers' Linux CI builds and tests it too. Its tests run in each
+# consumer's unit (vrelay's `unit_tests` lists them), so it has no CI unit of
+# its own.
+package(default_visibility = [
+    "//apps/mobile/vitruvian-remote:__subpackages__",
+    "//apps/suites/vitruvian-relay:__subpackages__",
+])
 
 rust_library(
     name = "macos_permissions",
-    srcs = glob(["src/**/*.rs"]),
+    srcs = [
+        "src/lib.rs",
+        "src/macos.rs",
+        "src/tests.rs",
+    ],
     crate_name = "macos_permissions",
     crate_root = "src/lib.rs",
     edition = "2021",
-    visibility = ["//visibility:public"],
+    deps = [
+        "@crates//:libc",
+        "@crates//:serde_json",
+    ],
 )
 
 rust_test(
     name = "macos_permissions_test",
     size = "small",
     crate = ":macos_permissions",
-    edition = "2021",
+)
+
+# Clippy over the code and its tests; a lint error fails the unit.
+rust_clippy(
+    name = "macos_permissions_clippy",
+    testonly = True,
+    deps = [
+        ":macos_permissions",
+        ":macos_permissions_test",
+    ],
+)
+
+test_suite(
+    name = "unit_tests",
+    tests = [":macos_permissions_test"],
 )

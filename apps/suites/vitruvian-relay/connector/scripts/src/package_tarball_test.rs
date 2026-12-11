@@ -168,6 +168,16 @@ fn the_package_target_makes_the_release_tarball() {
         "com.vitruvian.vrelay.update.plist",
         // A link into pnpm's store, which is in the tarball too.
         "node_modules/@wonderwhy-er/desktop-commander",
+        // The app vrelay runs from, beside the bare vrelay that updaters up
+        // to 0.1.5 look for.
+        "Vitruvian Relay.app",
+        "Vitruvian Relay.app/Contents",
+        "Vitruvian Relay.app/Contents/Info.plist",
+        "Vitruvian Relay.app/Contents/PkgInfo",
+        "Vitruvian Relay.app/Contents/MacOS",
+        "Vitruvian Relay.app/Contents/MacOS/vrelay",
+        "Vitruvian Relay.app/Contents/Resources",
+        "Vitruvian Relay.app/Contents/Resources/AppIcon.icns",
     ] {
         let full = format!("{folder}/{want}");
         assert!(
@@ -372,6 +382,22 @@ fn the_package_target_makes_the_release_tarball() {
     assert_eq!(
         String::from_utf8_lossy(&said.stdout).trim(),
         format!("vrelay {version}")
+    );
+    // So is the app's, which is the same program.
+    let app = unpacked.join(&folder).join("Vitruvian Relay.app");
+    let said = Command::new(app.join("Contents/MacOS/vrelay"))
+        .arg("version")
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&said.stdout).trim(),
+        format!("vrelay {version}")
+    );
+    let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+    assert!(
+        plist.contains("<string>dev.vitruvian.vrelay</string>")
+            && plist.contains(&format!("<string>{version}</string>")),
+        "{plist}"
     );
     let _ = std::fs::remove_dir_all(&out);
 }
