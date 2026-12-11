@@ -85,6 +85,7 @@ fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
         asking: None,
         handled: None,
         handled_recent: Vec::new(),
+        applescript_remembered: false,
     }
 }
 
@@ -1673,6 +1674,73 @@ fn the_agents_check_asks_a_child_for_every_read() {
         "{:?}",
         logged.lock().unwrap()
     );
+}
+
+/// The agent's check keeps AppleScript's last definite answer across reads
+/// (each read is a new child): "allowed", then System Events not running
+/// (-600) still says allowed, and a renamed app forgets it.
+#[test]
+fn the_agents_check_keeps_the_applescript_answer_while_system_events_is_off() {
+    let (_root, cfg) = setup("agent-check-applescript", &["~"]);
+    let line = |state: State, code: Option<i32>, who: &str| {
+        let mut r = privacy::ProbeReading::none();
+        r.applescript = state;
+        r.applescript_code = code;
+        r.responsible = Some(who.to_string());
+        r.to_line()
+    };
+    let app = "/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay";
+    let child = Arc::new(ScriptedChild {
+        answers: Mutex::new(
+            [
+                line(State::Allowed, Some(0), app),
+                line(State::Unknown, Some(-600), app),
+                line(State::Unknown, Some(-1), app),
+                line(State::Unknown, Some(-600), app),
+                // `tccutil reset`: System Events is running and nothing is
+                // granted any more.
+                line(State::NotAsked, Some(-1744), app),
+                line(State::Unknown, Some(-600), app),
+                line(State::Allowed, Some(0), app),
+                line(
+                    State::Unknown,
+                    Some(-600),
+                    "/Apps/Renamed.app/Contents/MacOS/vrelay",
+                ),
+            ]
+            .into(),
+        ),
+        runs: Default::default(),
+    });
+    let (asker, _release) = BlockingAsker::new();
+    let check = agent_check(
+        cfg.dir.clone(),
+        cfg.home.clone(),
+        asker,
+        child,
+        Arc::new(|| 1000),
+        Arc::new(|_: &str| {}),
+    );
+    let again: crate::link::ReadAgain = Arc::new(|| {});
+    // (the answer, and whether the report marks it as remembered)
+    let read = || {
+        let r = check(&again);
+        let st = r
+            .items
+            .iter()
+            .find(|(s, _)| *s == Service::AppleScript)
+            .unwrap()
+            .1;
+        (st, r.applescript_remembered)
+    };
+    assert_eq!(read(), (State::Allowed, false));
+    assert_eq!(read(), (State::Allowed, true), "-600: remembered");
+    assert_eq!(read(), (State::Unknown, false), "another error");
+    assert_eq!(read(), (State::Allowed, true), "-600 again");
+    assert_eq!(read(), (State::NotAsked, false), "reset: a real answer");
+    assert_eq!(read(), (State::Unknown, false), "-600: nothing to remember");
+    assert_eq!(read(), (State::Allowed, false), "granted again");
+    assert_eq!(read(), (State::Unknown, false), "a different app");
 }
 
 #[test]

@@ -32,6 +32,7 @@ use crate::privacy::*;
 struct FakeProbe {
     codes: Vec<(&'static str, i32)>,
     applescript: Option<State>,
+    applescript_code: Option<i32>,
     responsible: Option<String>,
     asked: RefCell<Vec<String>>,
 }
@@ -46,6 +47,9 @@ impl Probe for FakeProbe {
     }
     fn applescript(&self) -> State {
         self.applescript.unwrap_or(State::Unknown)
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.applescript_code
     }
     fn responsible(&self) -> Option<String> {
         self.responsible.clone()
@@ -70,6 +74,7 @@ fn fixed() -> Report {
         asking: None,
         handled: None,
         handled_recent: Vec::new(),
+        applescript_remembered: false,
     }
 }
 
@@ -799,6 +804,264 @@ fn the_real_child_runner_fails_when_the_child_cannot_start() {
 #[test]
 fn the_agents_child_has_thirty_seconds() {
     assert_eq!(PROBE_TIMEOUT_SECS, 30);
+}
+
+// ------------------------------------- the remembered AppleScript answer
+
+const NOT_RUNNING: Option<i32> = Some(macos_permissions::AE_TARGET_NOT_RUNNING);
+const OTHER: &str = "/Apps/Other.app/Contents/MacOS/vrelay";
+
+/// What the memory says AppleScript reads as, and whether that is remembered.
+fn said(m: &AppleScriptMemory, who: Option<&str>, st: State, code: Option<i32>) -> (State, bool) {
+    let a = m.resolve(who, st, code);
+    (a.state, a.remembered)
+}
+
+#[test]
+fn no_answer_because_system_events_is_not_running_gives_the_remembered_one() {
+    for last in [State::Allowed, State::NotAllowed] {
+        let m = AppleScriptMemory::default();
+        // Read while System Events runs: a reading, not remembered.
+        assert_eq!(said(&m, Some(APP), last, Some(0)), (last, false));
+        // -600: System Events is not running.
+        assert_eq!(
+            said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+            (last, true)
+        );
+        assert_eq!(
+            said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+            (last, true)
+        );
+    }
+}
+
+#[test]
+fn not_running_with_nothing_remembered_is_unknown() {
+    let m = AppleScriptMemory::default();
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::Unknown, false)
+    );
+}
+
+#[test]
+fn not_asked_from_a_running_system_events_clears_the_remembered_answer() {
+    let m = AppleScriptMemory::default();
+    assert_eq!(
+        said(&m, Some(APP), State::Allowed, Some(0)).0,
+        State::Allowed
+    );
+    // `tccutil reset`: nothing is granted any more, and it says so.
+    assert_eq!(
+        said(&m, Some(APP), State::NotAsked, Some(-1744)),
+        (State::NotAsked, false)
+    );
+    // So when System Events quits there is nothing to fall back to.
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::Unknown, false)
+    );
+}
+
+#[test]
+fn other_failures_say_nothing_and_change_nothing() {
+    let m = AppleScriptMemory::default();
+    said(&m, Some(APP), State::Allowed, Some(0));
+    for code in [None, Some(-1), Some(-609), Some(-1750), Some(600), Some(1)] {
+        assert_eq!(
+            said(&m, Some(APP), State::Unknown, code),
+            (State::Unknown, false),
+            "{code:?}"
+        );
+    }
+    // Still held for the next -600.
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::Allowed, true)
+    );
+    // A definite answer does replace it.
+    assert_eq!(
+        said(&m, Some(APP), State::NotAllowed, Some(-1743)).0,
+        State::NotAllowed
+    );
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::NotAllowed, true)
+    );
+}
+
+#[test]
+fn another_identity_forgets_the_remembered_answer() {
+    let m = AppleScriptMemory::default();
+    said(&m, Some(APP), State::Allowed, Some(0));
+    // The app moved or was renamed: macOS decides for someone else now.
+    assert_eq!(
+        said(&m, Some(OTHER), State::Unknown, NOT_RUNNING),
+        (State::Unknown, false)
+    );
+    // And it is gone for good, even back at the first.
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::Unknown, false)
+    );
+    // A read with no identity (it failed) neither uses nor clears it.
+    said(&m, Some(APP), State::Allowed, Some(0));
+    assert_eq!(
+        said(&m, None, State::Unknown, NOT_RUNNING),
+        (State::Unknown, false)
+    );
+    assert_eq!(
+        said(&m, Some(APP), State::Unknown, NOT_RUNNING),
+        (State::Allowed, true)
+    );
+}
+
+#[test]
+fn the_report_uses_the_remembered_answer_through_the_probe() {
+    let memory = AppleScriptMemory::default();
+    let mut fake = FakeProbe {
+        applescript: Some(State::Allowed),
+        applescript_code: Some(0),
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    };
+    let at = |fake: &FakeProbe| {
+        let probe = RememberingProbe {
+            inner: fake,
+            memory: &memory,
+        };
+        let r = report(&probe, 1);
+        let st = r
+            .items
+            .iter()
+            .find(|(s, _)| *s == Service::AppleScript)
+            .unwrap()
+            .1;
+        (st, r.applescript_remembered)
+    };
+    assert_eq!(at(&fake), (State::Allowed, false));
+    // System Events quits: the check has no answer.
+    fake.applescript = Some(State::Unknown);
+    fake.applescript_code = NOT_RUNNING;
+    assert_eq!(at(&fake), (State::Allowed, true));
+    // Some other failure is not covered for.
+    fake.applescript_code = Some(-1);
+    assert_eq!(at(&fake), (State::Unknown, false));
+    // Not asked, from a running System Events: cleared.
+    fake.applescript = Some(State::NotAsked);
+    fake.applescript_code = Some(-1744);
+    assert_eq!(at(&fake), (State::NotAsked, false));
+    fake.applescript = Some(State::Unknown);
+    fake.applescript_code = NOT_RUNNING;
+    assert_eq!(at(&fake), (State::Unknown, false));
+    // Allowed again, then the app is renamed: forgotten.
+    fake.applescript = Some(State::Allowed);
+    fake.applescript_code = Some(0);
+    assert_eq!(at(&fake), (State::Allowed, false));
+    fake.applescript = Some(State::Unknown);
+    fake.applescript_code = NOT_RUNNING;
+    fake.responsible = Some(OTHER.into());
+    assert_eq!(at(&fake), (State::Unknown, false));
+}
+
+#[test]
+fn the_probe_line_carries_the_applescript_code() {
+    let fake = FakeProbe {
+        applescript: Some(State::Unknown),
+        applescript_code: NOT_RUNNING,
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    };
+    let reading = ProbeReading::read(&fake);
+    assert_eq!(reading.applescript_code, NOT_RUNNING);
+    let line = reading.to_line();
+    assert_eq!(ProbeReading::parse(&line), Some(reading));
+    // A reading without the code (an older vrelay) has none.
+    let old = r#"{"preflight": {}, "applescript": "unknown", "responsible": null}"#;
+    assert_eq!(ProbeReading::parse(old).unwrap().applescript_code, None);
+    // A code that is no number is no code; the rest of the reading is kept.
+    for bad in [r#""x""#, "1.5", "99999999999", "[]", "true"] {
+        let line = format!(
+            r#"{{"preflight": {{"kTCCServiceAccessibility": 0}}, "applescript": "allowed", "applescript_code": {bad}, "responsible": "/a"}}"#
+        );
+        let r = ProbeReading::parse(&line).unwrap_or_else(|| panic!("{bad} rejected the line"));
+        assert_eq!(r.applescript_code, None, "{bad}");
+        assert_eq!(r.applescript, State::Allowed, "{bad}");
+        assert_eq!(r.responsible.as_deref(), Some("/a"), "{bad}");
+        assert_eq!(r.preflight.get("kTCCServiceAccessibility"), Some(&Some(0)));
+    }
+}
+
+/// One Apple Event check gives both the state and the code, so they cannot
+/// disagree.
+#[test]
+fn a_probe_reading_asks_applescript_once() {
+    struct Flaky(std::cell::Cell<u32>);
+    impl Probe for Flaky {
+        fn preflight(&self, _: &str) -> Option<i32> {
+            None
+        }
+        // Answers differently every time it is asked.
+        fn applescript(&self) -> State {
+            self.0.set(self.0.get() + 1);
+            State::Unknown
+        }
+        fn applescript_code(&self) -> Option<i32> {
+            self.0.set(self.0.get() + 1);
+            NOT_RUNNING
+        }
+        fn applescript_reading(&self) -> (State, Option<i32>) {
+            self.0.set(self.0.get() + 1);
+            (State::Allowed, Some(0))
+        }
+        fn responsible(&self) -> Option<String> {
+            None
+        }
+    }
+    let p = Flaky(std::cell::Cell::new(0));
+    let r = ProbeReading::read(&p);
+    assert_eq!(
+        (r.applescript, r.applescript_code),
+        (State::Allowed, Some(0))
+    );
+    assert_eq!(p.0.get(), 1);
+    // And through the memory: one reading too.
+    let memory = AppleScriptMemory::default();
+    p.0.set(0);
+    let a = RememberingProbe {
+        inner: &p,
+        memory: &memory,
+    }
+    .applescript_answer();
+    assert_eq!(a.state, State::Allowed);
+    assert_eq!(p.0.get(), 1);
+}
+
+#[test]
+fn the_render_says_a_remembered_answer_may_be_old() {
+    let mut r = fixed();
+    let plain = render(&r);
+    assert!(!plain.contains("System Events was running"), "{plain}");
+    r.applescript_remembered = true;
+    let text = render(&r);
+    // Only AppleScript's line, and only when it is remembered.
+    let lines: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains("last checked while System Events was running"))
+        .collect();
+    assert_eq!(
+        lines,
+        vec!["  Control other apps (AppleScript): unknown (last checked while System Events was running)"]
+    );
+    // The key is only in the JSON when it is true, and round-trips.
+    assert_eq!(r.to_json()["applescript_remembered"], true);
+    assert_eq!(Report::from_json(&r.to_json()), Some(r.clone()));
+    r.applescript_remembered = false;
+    assert!(r.to_json().get("applescript_remembered").is_none());
+    assert_eq!(Report::from_json(&r.to_json()), Some(r));
+    // An older report (no key) is not remembered.
+    let old = serde_json::json!({"checked_at": 5, "responsible": null, "items": {}});
+    assert!(!Report::from_json(&old).unwrap().applescript_remembered);
 }
 
 // ------------------------------------------------------- blocked_hint

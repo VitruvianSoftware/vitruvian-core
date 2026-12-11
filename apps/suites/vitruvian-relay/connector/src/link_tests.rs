@@ -2974,6 +2974,7 @@ fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
             asking: None,
             handled: None,
             handled_recent: Vec::new(),
+            applescript_remembered: false,
         }
     })
 }
@@ -3250,6 +3251,7 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
                 asking: None,
                 handled: None,
                 handled_recent: Vec::new(),
+                applescript_remembered: false,
             }
         })
     });
@@ -4537,6 +4539,7 @@ fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
         asking: None,
         handled: None,
         handled_recent: Vec::new(),
+        applescript_remembered: false,
     })
 }
 

@@ -166,6 +166,15 @@ impl Service {
     }
 }
 
+/// What the report says about AppleScript.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AppleScriptAnswer {
+    pub state: State,
+    /// Not read just now: System Events was not running, so this is the last
+    /// definite answer seen ([`AppleScriptMemory`]), which may be out of date.
+    pub remembered: bool,
+}
+
 /// Where the answers come from: macOS ([`SystemProbe`]) or a test's fake.
 pub trait Probe {
     /// `TCCAccessPreflight`'s code for this TCC service, or `None` if there
@@ -173,6 +182,26 @@ pub trait Probe {
     fn preflight(&self, tcc_service: &str) -> Option<i32>;
     /// Whether vrelay may drive System Events (Automation).
     fn applescript(&self) -> State;
+    /// The raw code behind [`Probe::applescript`], when the call gave one:
+    /// [`macos_permissions::AE_TARGET_NOT_RUNNING`] means System Events was
+    /// not running, so there was no answer. `None` for a probe that has no
+    /// codes.
+    fn applescript_code(&self) -> Option<i32> {
+        None
+    }
+    /// The state and its raw code from one call, so they always agree (a
+    /// probe whose answer can change between two calls overrides this).
+    fn applescript_reading(&self) -> (State, Option<i32>) {
+        (self.applescript(), self.applescript_code())
+    }
+    /// What the report shows for AppleScript: the state, and whether it is a
+    /// remembered one ([`RememberingProbe`]) and not a reading.
+    fn applescript_answer(&self) -> AppleScriptAnswer {
+        AppleScriptAnswer {
+            state: self.applescript(),
+            remembered: false,
+        }
+    }
     /// The path of the program macOS decides these for.
     fn responsible(&self) -> Option<String>;
 }
@@ -190,7 +219,18 @@ impl Probe for SystemProbe {
         macos_permissions::preflight_code(tcc_service)
     }
     fn applescript(&self) -> State {
-        macos_permissions::automation(APPLESCRIPT_TARGET)
+        self.applescript_reading().0
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.applescript_reading().1
+    }
+    /// One Apple Event check, so the state is the code's.
+    fn applescript_reading(&self) -> (State, Option<i32>) {
+        let code = macos_permissions::automation_code(APPLESCRIPT_TARGET);
+        (
+            code.map_or(State::Unknown, macos_permissions::state_from_ae_code),
+            code,
+        )
     }
     fn responsible(&self) -> Option<String> {
         macos_permissions::responsible_path().map(|p| p.to_string_lossy().into_owned())
@@ -212,6 +252,8 @@ pub struct ProbeReading {
     /// call gave none.
     pub preflight: std::collections::BTreeMap<String, Option<i32>>,
     pub applescript: State,
+    /// The raw code behind `applescript` ([`Probe::applescript_code`]).
+    pub applescript_code: Option<i32>,
     pub responsible: Option<String>,
 }
 
@@ -221,19 +263,22 @@ impl ProbeReading {
         ProbeReading {
             preflight: std::collections::BTreeMap::new(),
             applescript: State::Unknown,
+            applescript_code: None,
             responsible: None,
         }
     }
 
     /// Asks `probe` once about every TCC service [`report`] needs.
     pub fn read(probe: &dyn Probe) -> ProbeReading {
+        let (applescript, applescript_code) = probe.applescript_reading();
         ProbeReading {
             preflight: ALL
                 .into_iter()
                 .filter_map(Service::tcc_service)
                 .map(|t| (t.to_string(), probe.preflight(t)))
                 .collect(),
-            applescript: probe.applescript(),
+            applescript,
+            applescript_code,
             responsible: probe.responsible(),
         }
     }
@@ -245,6 +290,7 @@ impl ProbeReading {
         serde_json::json!({
             "preflight": self.preflight,
             "applescript": self.applescript.key(),
+            "applescript_code": self.applescript_code,
             "responsible": self.responsible,
         })
         .to_string()
@@ -263,6 +309,12 @@ impl ProbeReading {
             preflight.insert(k.clone(), code);
         }
         let applescript = State::parse(v.get("applescript")?.as_str()?);
+        // Absent (a reading from an older vrelay), null, or not a number: no
+        // code. It only matters for -600, so a bad one costs nothing else.
+        let applescript_code = v
+            .get("applescript_code")
+            .and_then(serde_json::Value::as_i64)
+            .and_then(|c| i32::try_from(c).ok());
         let responsible = match v.get("responsible")? {
             serde_json::Value::Null => None,
             r => Some(r.as_str()?.to_string()),
@@ -270,6 +322,7 @@ impl ProbeReading {
         Some(ProbeReading {
             preflight,
             applescript,
+            applescript_code,
             responsible,
         })
     }
@@ -281,6 +334,9 @@ impl Probe for ProbeReading {
     }
     fn applescript(&self) -> State {
         self.applescript
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.applescript_code
     }
     fn responsible(&self) -> Option<String> {
         self.responsible.clone()
@@ -403,8 +459,107 @@ impl Probe for ChildProbe {
     fn applescript(&self) -> State {
         self.reading().applescript()
     }
+    fn applescript_code(&self) -> Option<i32> {
+        self.reading().applescript_code()
+    }
     fn responsible(&self) -> Option<String> {
         self.reading().responsible()
+    }
+}
+
+/// The last definite AppleScript answer the agent saw, kept in the agent's
+/// memory (not on disk: a restart forgets it, and the row reads "unknown"
+/// again until System Events runs).
+///
+/// macOS cannot say whether vrelay may drive System Events while System
+/// Events is not running (`AEDeterminePermissionToAutomateTarget` answers
+/// -600), so a permission that was granted would read "unknown" most of the
+/// time. This holds the last answer seen while it was running, for the
+/// program macOS holds responsible, and gives it back, marked as remembered,
+/// when (and only when) the probe says System Events was not running. It can
+/// be out of date: a switch changed in System Settings meanwhile shows once
+/// System Events runs again.
+///
+/// Every answer from a running System Events is definite and replaces what
+/// is held: `allowed` and `not_allowed` are kept, `not_asked` (nothing
+/// granted, as after `tccutil reset`) clears it. Any other failure says
+/// nothing and changes nothing. A different responsible program forgets it.
+#[derive(Default)]
+pub struct AppleScriptMemory {
+    last: std::sync::Mutex<Option<(String, State)>>,
+}
+
+impl AppleScriptMemory {
+    /// What AppleScript reads as, given what the probe said: `state` and its
+    /// raw `code`, for the program at `identity`.
+    ///
+    /// (Reads are serial: one blocking thread, nudges coalesced, so two
+    /// answers never reach this out of order.)
+    pub fn resolve(
+        &self,
+        identity: Option<&str>,
+        state: State,
+        code: Option<i32>,
+    ) -> AppleScriptAnswer {
+        let read = AppleScriptAnswer {
+            state,
+            remembered: false,
+        };
+        // No identity (the read failed): nothing to compare with, so the
+        // memory is neither used, nor changed.
+        let Some(identity) = identity else {
+            return read;
+        };
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|(who, _)| who != identity) {
+            *last = None;
+        }
+        match state {
+            State::Allowed | State::NotAllowed => {
+                *last = Some((identity.to_string(), state));
+                read
+            }
+            State::NotAsked => {
+                *last = None;
+                read
+            }
+            State::Unknown if code == Some(macos_permissions::AE_TARGET_NOT_RUNNING) => {
+                match last.as_ref() {
+                    Some((_, s)) => AppleScriptAnswer {
+                        state: *s,
+                        remembered: true,
+                    },
+                    None => read,
+                }
+            }
+            State::Unknown => read,
+        }
+    }
+}
+
+/// `inner`, with AppleScript answered through `memory`.
+pub struct RememberingProbe<'a> {
+    pub inner: &'a dyn Probe,
+    pub memory: &'a AppleScriptMemory,
+}
+
+impl Probe for RememberingProbe<'_> {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.inner.preflight(tcc_service)
+    }
+    fn applescript(&self) -> State {
+        self.applescript_answer().state
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.inner.applescript_code()
+    }
+    fn applescript_answer(&self) -> AppleScriptAnswer {
+        let (state, code) = self.inner.applescript_reading();
+        self.memory
+            .resolve(self.inner.responsible().as_deref(), state, code)
+    }
+    fn responsible(&self) -> Option<String> {
+        self.inner.responsible()
     }
 }
 
@@ -435,6 +590,10 @@ pub struct Report {
     /// finished between two of its reads still finds it. Empty from an older
     /// agent, which writes only `handled`.
     pub handled_recent: Vec<String>,
+    /// AppleScript's state is the last one seen while System Events was
+    /// running, not a reading (System Events is not running now), so it may
+    /// be out of date.
+    pub applescript_remembered: bool,
 }
 
 /// How many finished requests the agent remembers.
@@ -449,8 +608,9 @@ impl Report {
 
     /// `{"checked_at": N, "responsible": "…" | null, "items": {"desktop": "allowed", …}}`,
     /// the shared crate's report format, plus `"asking": {"items": ["applescript", …],
-    /// "since": N}` while a request is being asked about and `"handled": "<id>"`
-    /// once one has been.
+    /// "since": N}` while a request is being asked about, `"handled": "<id>"`
+    /// once one has been, and `"applescript_remembered": true` while the
+    /// AppleScript state is a remembered one (the key is absent otherwise).
     pub fn to_json(&self) -> serde_json::Value {
         let mut v = macos_permissions::Report {
             checked_at: self.checked_at,
@@ -478,6 +638,9 @@ impl Report {
                     "handled_recent".into(),
                     serde_json::json!(self.handled_recent),
                 );
+            }
+            if self.applescript_remembered {
+                o.insert("applescript_remembered".into(), serde_json::json!(true));
             }
         }
         v
@@ -529,6 +692,10 @@ impl Report {
                         .collect()
                 })
                 .unwrap_or_default(),
+            applescript_remembered: v
+                .get("applescript_remembered")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -536,22 +703,29 @@ impl Report {
 /// Reads every service from `probe`. No answer is [`State::Unknown`], never
 /// a guess.
 pub fn report(probe: &dyn Probe, now: u64) -> Report {
+    let mut remembered = false;
+    let items = ALL
+        .into_iter()
+        .map(|s| {
+            let state = match s.tcc_service() {
+                Some(t) => state_from_preflight(probe.preflight(t)),
+                None => {
+                    let a = probe.applescript_answer();
+                    remembered = a.remembered;
+                    a.state
+                }
+            };
+            (s, state)
+        })
+        .collect();
     Report {
         checked_at: now,
         responsible: probe.responsible(),
-        items: ALL
-            .into_iter()
-            .map(|s| {
-                let state = match s.tcc_service() {
-                    Some(t) => state_from_preflight(probe.preflight(t)),
-                    None => probe.applescript(),
-                };
-                (s, state)
-            })
-            .collect(),
+        items,
         asking: None,
         handled: None,
         handled_recent: Vec::new(),
+        applescript_remembered: remembered,
     }
 }
 
@@ -596,7 +770,12 @@ pub fn render(r: &Report) -> String {
         .map_or_else(|| "unknown".into(), app_name);
     let mut out = format!("Permissions (checked as {who}):\n");
     for (s, st) in &r.items {
-        out.push_str(&format!("  {}: {}\n", s.label(), describe(*st)));
+        let note = if *s == Service::AppleScript && r.applescript_remembered {
+            " (last checked while System Events was running)"
+        } else {
+            ""
+        };
+        out.push_str(&format!("  {}: {}{note}\n", s.label(), describe(*st)));
     }
     if let Some(a) = r.asking.as_ref().filter(|a| !a.items.is_empty()) {
         let labels: Vec<&str> = a.items.iter().map(|s| s.label()).collect();

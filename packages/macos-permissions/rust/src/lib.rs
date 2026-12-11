@@ -203,6 +203,25 @@ pub fn request_automation(target_bundle_id: &str) -> State {
     automation_with(target_bundle_id, true)
 }
 
+/// `AEDeterminePermissionToAutomateTarget`'s code when the target app is not
+/// running (`procNotFound`): there is no answer, which is not a "no".
+pub const AE_TARGET_NOT_RUNNING: i32 = -600;
+
+/// The raw code behind [`automation`], with no dialog: 0, -1743, -1744,
+/// [`AE_TARGET_NOT_RUNNING`], or another error. `None` when the call cannot
+/// be made, and always off a Mac.
+pub fn automation_code(target_bundle_id: &str) -> Option<i32> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::ae_permission(target_bundle_id, false)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target_bundle_id;
+        None
+    }
+}
+
 fn automation_with(target_bundle_id: &str, ask: bool) -> State {
     #[cfg(target_os = "macos")]
     {
