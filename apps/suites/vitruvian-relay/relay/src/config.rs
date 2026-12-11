@@ -74,8 +74,9 @@ pub struct Settings {
     pub admin_subjects: Vec<String>,
 }
 
-/// What the waitlist needs. Its sign-in lives in its own Zitadel project and
-/// organisation, apart from the invited people's.
+/// What the waitlist needs. Its sign-in has its own Zitadel client and
+/// project. People sign up in the same Vitruvian organisation as the invited
+/// ones, pinned explicitly by the organisation scope.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waitlist {
     /// The waitlist sign-in's client id: in none of the other client id
@@ -83,7 +84,8 @@ pub struct Waitlist {
     pub client_id: String,
     /// The Zitadel project the waitlist sign-in belongs to.
     pub project_id: String,
-    /// The Zitadel organisation the waitlist's people sign up in.
+    /// The Zitadel organisation the waitlist's people sign up in (the
+    /// Vitruvian one), passed as the organisation scope.
     pub org_id: String,
 }
 

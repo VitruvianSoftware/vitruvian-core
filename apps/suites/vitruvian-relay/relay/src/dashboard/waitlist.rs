@@ -22,8 +22,8 @@
 //! invited to Vitruvian Desktop Relay, says which AI app they use and what
 //! for, and can take themselves off again.
 //!
-//! Signing in is the dashboard's flow with its own client, project and
-//! organisation (see [`Flow`]); the token it returns is checked by
+//! Signing in is the dashboard's flow with its own client and project, and
+//! the organisation pinned explicitly (see [`Flow`]); the token it returns is checked by
 //! [`App::waitlist_verifier`], which accepts nobody's token but the
 //! waitlist client's. A sign-in joins the list and starts a waitlist session
 //! in [`Dashboard::waitlist_sessions`], which no dashboard page accepts and a
@@ -71,8 +71,8 @@ fn flow(app: &App, w: &Waitlist) -> Flow {
         client_id: w.client_id.clone(),
         redirect_uri: app.settings.waitlist_callback_url(),
         // The project's audience scope puts the project in the token's
-        // audience; the organisation scope signs people up in the waitlist's
-        // own organisation rather than the invited people's.
+        // audience; the organisation scope pins sign-up to the Vitruvian
+        // organisation explicitly (the same one the invited people are in).
         scope: format!(
             "openid {} urn:zitadel:iam:org:id:{}",
             audience_scope_for(&w.project_id),
@@ -314,10 +314,9 @@ pub(super) async fn leave(app: &Arc<App>, req: Request<Incoming>) -> Response<Bo
 }
 
 /// `GET /admin/waitlist`: who is waiting, for the people named in
-/// `ADMIN_SUBJECTS`. To anybody else it is a path that does not exist (so the
-/// page's existence is not told), except that a person who is not signed in to
-/// the dashboard is sent to sign in, like on any other dashboard page. This
-/// is a dashboard page: a dashboard session, the dashboard's footer.
+/// `ADMIN_SUBJECTS`. To anybody else, signed out included, it is a path that
+/// does not exist (so the page's existence is not told). This is a dashboard
+/// page: a dashboard session, the dashboard's footer.
 pub(super) async fn admin(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
     if enabled(app).is_none() {
         return crate::http::not_found();
@@ -325,7 +324,7 @@ pub(super) async fn admin(app: &Arc<App>, req: &Request<Incoming>) -> Response<B
     // The dashboard's session, not the waitlist's (this module's own
     // `session_of`).
     let Some(session) = super::session_of(app, req) else {
-        return redirect("/");
+        return crate::http::not_found();
     };
     if !app.settings.admin_subjects.contains(&session.subject) {
         return crate::http::not_found();

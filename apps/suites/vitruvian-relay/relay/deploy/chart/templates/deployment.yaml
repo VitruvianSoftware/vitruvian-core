@@ -97,7 +97,7 @@ spec:
             {{- end }}
             {{- include "vitruvian-relay.waitlistCheck" . }}
             {{- if .Values.oidc.waitlistClientId }}
-            {{- /* The waitlist: its own Zitadel client, project and organisation. */}}
+            {{- /* The waitlist: its own Zitadel client and project, in the Vitruvian organisation. */}}
             - name: WAITLIST_CLIENT_ID
               value: {{ .Values.oidc.waitlistClientId | quote }}
             - name: WAITLIST_PROJECT_ID

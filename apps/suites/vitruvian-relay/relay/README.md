@@ -95,8 +95,8 @@ bazel run //apps/suites/vitruvian-relay/relay:vitruvian-relay -- --version
 ## The waitlist
 
 A public page where anyone with a sign-in account asks to be invited to
-Vitruvian Desktop Relay. They sign in at `/waitlist` (their own Zitadel client,
-project and organisation, so signing up grants no access to the relay), say
+Vitruvian Desktop Relay. They sign in at `/waitlist` (their own Zitadel client
+and project, so signing up grants no access to the relay), say
 which AI app they use most (Claude, ChatGPT, Gemini or Other) and, in up to 500
 characters, what they would use it for, and can take themselves off the list
 again. Both answers are optional, are shown back only to the person who gave

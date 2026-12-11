@@ -159,6 +159,18 @@ pub const VALUE_CONTROLS: &[ValueControl] = &[
         good_with: &[],
         expect: "- name: WAITLIST_ORG_ID\nvalue: \"{v}\"",
     },
+    // The waitlist pages use the dashboard's /static/ and /auth/login routes,
+    // which exist only while the dashboard is on, so an empty dashboard client
+    // id refuses the render while the waitlist ids are set (_helpers.tpl
+    // waitlistCheck).
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.dashboardClientId",
+        bad: &[""],
+        good: &["400000000000000050", "400000000000000051"],
+        good_with: &[],
+        expect: "- name: DASHBOARD_CLIENT_ID\nvalue: \"{v}\"",
+    },
 ];
 
 /// Extract every `required "<message>" .Values.<path>` from a chart's

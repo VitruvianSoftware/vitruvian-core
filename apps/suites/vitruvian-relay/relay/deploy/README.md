@@ -159,7 +159,8 @@ page, its sign-in callback and its forms) and exactly `/admin/waitlist`. No netw
 reaches Zitadel for its code exchange over the same port 443 egress the
 dashboard uses, and the new paths arrive through the same Service.
 
-The waitlist's Zitadel client lives in its own project and organisation, and its
+The waitlist's Zitadel client lives in its own project (people sign up in the
+same Vitruvian organisation, pinned by the organisation scope), and its
 sign-in redirects back to `https://relay.vitruviansoftware.dev/waitlist/callback`
 (the redirect URI the `zitadel-apps-relay` stack's waitlist client must carry).
 Apply the stack, and check the three outputs exist, before the values PR.

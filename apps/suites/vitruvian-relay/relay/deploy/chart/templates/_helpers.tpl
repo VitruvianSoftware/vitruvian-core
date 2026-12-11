@@ -88,6 +88,10 @@ check.
 {{- if $missing -}}
 {{- fail (printf "oidc.waitlistClientId, oidc.waitlistProjectId and oidc.waitlistOrgId must be set together (zitadel-apps-relay outputs waitlistClientId, waitlistProjectId, waitlistOrgId); missing: %s" (join ", " $missing)) -}}
 {{- end -}}
+{{- /* The waitlist pages use the dashboard's /static/ and /auth/login routes, which the dashboard publishes only while it is on. */ -}}
+{{- if not $o.dashboardClientId -}}
+{{- fail "oidc.dashboardClientId must be set when the waitlist is on: the waitlist pages use the dashboard's /static/ and /auth/login routes" -}}
+{{- end -}}
 {{- /* Its tokens must never work on /mcp, /devices, /connect, /auth/* or the app sign-in, so its client id may be none of theirs (the relay's own refusal). */ -}}
 {{- $id := $o.waitlistClientId | toString -}}
 {{- $others := splitList "," (.Values.oidc.mcpClientIds | toString | replace " " "") -}}

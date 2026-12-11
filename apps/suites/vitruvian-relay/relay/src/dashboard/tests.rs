@@ -860,6 +860,32 @@ async fn a_waitlist_token_is_refused_at_the_dashboard_callback() {
     assert_eq!(h.app.dashboard.sessions.count(), 0);
 }
 
+/// The waitlist client's token with the relay's project in its audience and
+/// the `relay-user` role: only the client id pin stands between it and a
+/// dashboard session. The dashboard's own token, on the same request, signs in.
+#[tokio::test]
+async fn a_waitlist_client_claiming_the_relay_is_refused_at_the_dashboard_callback() {
+    let h = crate::http::tests::waitlist_harness().await;
+    let (state, auth, _) = start_sign_in(&h).await;
+    h.tokens
+        .give_token(&h.waitlist_token_claiming_the_relay(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/auth/callback?code=the-code&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(set_cookie(&r, "vr_session").is_none());
+    assert_eq!(h.app.dashboard.sessions.count(), 0);
+
+    // Control: the same request with the dashboard's token signs in.
+    sign_in(&h, ALICE).await;
+    assert_eq!(h.app.dashboard.sessions.count(), 1);
+}
+
 #[tokio::test]
 async fn dashboard_token_cannot_call_tools() {
     let h = harness().await;
@@ -2125,13 +2151,10 @@ async fn admin_page_is_not_found_for_others() {
     let other = sign_in(&h, BOB).await;
     assert_eq!(shape(&other.get(&h, "/admin/waitlist").await), unknown);
 
-    // No dashboard session: the same sign-in redirect the other dashboard
-    // pages give.
+    // No dashboard session: the same answer, not a sign-in redirect.
     let anon = h.get("/admin/waitlist").await;
-    let devices = h.get("/devices").await;
-    assert_eq!(shape(&anon), shape(&devices));
-    assert_eq!(anon.status, StatusCode::SEE_OTHER);
-    assert_eq!(anon.header("location").as_deref(), Some("/"));
+    assert_eq!(shape(&anon), unknown);
+    assert_eq!(anon.status, StatusCode::NOT_FOUND);
 
     // A waitlist session is not a dashboard one, even for an admin's id.
     let waiting = join_waitlist(&h, ALICE).await;

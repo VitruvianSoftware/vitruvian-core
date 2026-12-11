@@ -59,8 +59,8 @@ pub(crate) const BOB: &str = "bob";
 /// The Zitadel role that lets a person in.
 pub(crate) const ROLE: &str = "relay-user";
 pub(crate) const DASHBOARD_CLIENT: &str = "dashboard-client";
-/// The waitlist sign-in's client, and the Zitadel project and organisation it
-/// lives in: none of them is the invited people's.
+/// The waitlist sign-in's client and Zitadel project (neither is the invited
+/// people's), and the Vitruvian organisation it signs people up in.
 pub(crate) const WAITLIST_CLIENT: &str = "waitlist-client";
 pub(crate) const WAITLIST_PROJECT: &str = "987654321";
 pub(crate) const WAITLIST_ORG: &str = "555555555";
@@ -150,10 +150,26 @@ pub(crate) fn mint_in_project(
     exp: Option<u64>,
     role: Option<&str>,
 ) -> String {
+    mint_in_projects(pair, &[project], project, client_id, sub, exp, role)
+}
+
+/// As [`mint_in_project`], for a token whose audience lists every project in
+/// `audience` (a caller can ask for any project's audience scope), with the
+/// role claim of `role_project`.
+pub(crate) fn mint_in_projects(
+    pair: &RsaKeyPair,
+    audience: &[&str],
+    role_project: &str,
+    client_id: &str,
+    sub: &str,
+    exp: Option<u64>,
+    role: Option<&str>,
+) -> String {
+    let project = role_project;
     let now = now_secs();
     let header = b64url(json!({"alg": "RS256", "kid": "k1"}).to_string().as_bytes());
     let mut claims = json!({
-        "iss": ISSUER, "aud": [project], "sub": sub, "client_id": client_id,
+        "iss": ISSUER, "aud": audience, "sub": sub, "client_id": client_id,
         "iat": now,
     });
     if let Some(exp) = exp {
@@ -523,6 +539,22 @@ impl Harness {
             sub,
             Some(now_secs() + 600),
             None,
+        )
+    }
+
+    /// The strongest forgery a waitlist sign-in can make: the waitlist's own
+    /// client, an audience naming both the relay's project and the waitlist's
+    /// (Zitadel hands out any project's audience scope on request), and the
+    /// `relay-user` role claim. Only the client id pin refuses it.
+    pub(crate) fn waitlist_token_claiming_the_relay(&self, sub: &str) -> String {
+        mint_in_projects(
+            &self.rsa,
+            &[PROJECT_ID, WAITLIST_PROJECT],
+            PROJECT_ID,
+            WAITLIST_CLIENT,
+            sub,
+            Some(now_secs() + 600),
+            Some(ROLE),
         )
     }
 
@@ -1709,6 +1741,77 @@ async fn waitlist_token_is_refused_everywhere_else() {
         Err(e) => panic!("expected an HTTP refusal, got {e}"),
         Ok(_) => panic!("a waitlist token must not open /connect"),
     }
+}
+
+/// The waitlist's client, with both projects in the audience and the
+/// `relay-user` role: everything but the client id says it is the relay's own
+/// token. Each place that takes the relay's tokens still refuses it, and the
+/// same request with the right client's token gets through.
+#[tokio::test]
+async fn waitlist_client_claiming_the_relay_is_refused_everywhere() {
+    let h = waitlist_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    let token = h.waitlist_token_claiming_the_relay(ALICE);
+    let refused =
+        |status: StatusCode| status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN;
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string();
+
+    // An AI app's call.
+    let call = |token: String| {
+        let h = &h;
+        let device = device.clone();
+        let init = init.clone();
+        async move {
+            h.send(
+                "POST",
+                &format!("/mcp/d/{device}"),
+                &[
+                    ("authorization", format!("Bearer {token}")),
+                    ("accept", ACCEPT.into()),
+                ],
+                &init,
+            )
+            .await
+        }
+    };
+    let r = call(token.clone()).await;
+    assert!(refused(r.status), "/mcp: {} {}", r.status, r.body);
+    let r = call(h.mcp_token(ALICE)).await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
+
+    // The connector registering a device.
+    let key = ed25519();
+    let register = |token: String| {
+        let h = &h;
+        let body = json!({"public_key": b64(key.public_key().as_ref())}).to_string();
+        async move {
+            h.send(
+                "POST",
+                "/devices",
+                &[("authorization", format!("Bearer {token}"))],
+                &body,
+            )
+            .await
+        }
+    };
+    let r = register(token.clone()).await;
+    assert!(refused(r.status), "/devices: {} {}", r.status, r.body);
+    assert_eq!(names_of(&h, ALICE).await.len(), 1, "nothing was registered");
+    let r = register(h.connector_token(ALICE)).await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
+
+    // The connector's socket.
+    match h.ws(&token).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert!(refused(resp.status()), "/connect: {}", resp.status())
+        }
+        Err(e) => panic!("expected an HTTP refusal, got {e}"),
+        Ok(_) => panic!("a waitlist client's token must not open /connect"),
+    }
+    assert!(
+        h.ws(&h.connector_token(ALICE)).await.is_ok(),
+        "control: the connector's own token opens /connect"
+    );
 }
 
 #[tokio::test]
