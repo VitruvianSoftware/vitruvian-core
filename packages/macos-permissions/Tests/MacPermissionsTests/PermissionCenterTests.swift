@@ -20,6 +20,7 @@
 
 import AppKit
 import Foundation
+import MacTestSupport
 import XCTest
 
 @testable import MacPermissions
@@ -403,6 +404,55 @@ final class PermissionCenterTests: XCTestCase {
         XCTAssertLessThan(ContinuousClock.now - changed, .milliseconds(500), "picked up at the next tick")
     }
 
+    /// After an ask only the asked row is read again, so its spinner ends
+    /// when its own answer lands, not when a slow other row (the Local
+    /// Network browse) finishes.
+    func testAnAskRereadsOnlyItsOwnRow() async throws {
+        let source = SlowSource(
+            ["camera": granted(), "local_network": denied()], slow: ["local_network"], delay: .seconds(2))
+        let center = PermissionCenter(
+            requirements: [camera, localNetwork], local: source, asker: FakeAsker(), pollInterval: 60)
+
+        let start = ContinuousClock.now
+        await center.request("camera")
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertLessThan(elapsed, .milliseconds(500), "the ask waited for the slow row")
+        XCTAssertEqual(center.asking, [])
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertNil(center.statuses["local_network"], "an ask reads only its own row")
+    }
+
+    // MARK: Remembered Automation answers
+
+    /// An Automation target that isn't running can't be checked. Right after
+    /// the person allows it (the ask launched it hidden and quit it), the row
+    /// shows the answer the ask recorded instead of "Can't check".
+    func testAnAutomationTargetAllowedWhileClosedTurnsGreenAfterTheAsk() async throws {
+        let suite = "PermissionCenterTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let music = AutomationTarget(bundleID: "com.example.music", name: "Music")
+        let automation = PermissionRequirement(.automation, reason: "r", automationTargets: [music])
+        let checks = FakeChecks()
+        checks.installed = [music.bundleID]
+        let local = LocalStatusSource(
+            checks: checks, defaults: defaults, infoDictionary: infoWithEveryUsageKey(), now: { Date() })
+        let asker = LivePermissionAsker(
+            checks: checks, defaults: defaults, infoDictionary: infoWithEveryUsageKey(), openURL: { _ in },
+            askAppleEvents: { _ in .granted })
+        let center = PermissionCenter(requirements: [automation], local: local, asker: asker, pollInterval: 60)
+
+        await center.refresh()
+        XCTAssertEqual(center.statuses["automation"]?.overall, .unknown)
+
+        await center.request("automation")
+        XCTAssertEqual(
+            center.statuses["automation"],
+            RequirementStatus(
+                overall: .granted, targets: [music.bundleID: .granted], note: "Music: allowed as of a moment ago"))
+    }
+
     // MARK: Set-up
 
     func testDuplicateIDsAreFound() {
@@ -421,7 +471,7 @@ final class PermissionCenterTests: XCTestCase {
     /// status source, so both must use the same store.
     func testOneDefaultsStoreBacksTheDefaultSourceAndAsker() throws {
         let suite = "PermissionCenterTests-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let center = PermissionCenter(requirements: [camera], defaults: defaults)

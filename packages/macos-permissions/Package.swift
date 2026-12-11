@@ -27,6 +27,11 @@ let package = Package(
     products: [
         .library(name: "MacPermissions", targets: ["MacPermissions"]),
     ],
+    dependencies: [
+        // The tests' scratch UserDefaults suites (BUILD's //packages/macos-test-support:MacTestSupport).
+        // A mirror that copies this package also copies macos-test-support beside it, so the path holds.
+        .package(path: "../macos-test-support"),
+    ],
     targets: [
         // MUST MIRROR packages/macos-permissions/BUILD. Standalone mirrors
         // build this package with SwiftPM, while the monorepo builds it with Bazel.
@@ -36,7 +41,10 @@ let package = Package(
         ),
         .testTarget(
             name: "MacPermissionsTests",
-            dependencies: ["MacPermissions"],
+            dependencies: [
+                "MacPermissions",
+                .product(name: "MacTestSupport", package: "macos-test-support"),
+            ],
             path: "Tests/MacPermissionsTests"
         ),
     ]
