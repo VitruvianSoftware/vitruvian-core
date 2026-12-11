@@ -133,7 +133,10 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     required init?(coder: NSCoder) { nil }
 
     /// Shows the permissions step, or brings it to the front if it is open.
-    public static func present(appName: String, center: PermissionCenter) {
+    /// Returns its window, so an app that lives only while the step is open
+    /// can watch for it closing (`NSWindow.willCloseNotification`).
+    @discardableResult
+    public static func present(appName: String, center: PermissionCenter) -> NSWindow? {
         show(appName: appName, center: center, onClose: nil)
     }
 
@@ -149,7 +152,8 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         }
     }
 
-    static func show(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
+    @discardableResult
+    static func show(appName: String, center: PermissionCenter, onClose: (() -> Void)?) -> NSWindow? {
         let controller: PermissionsWindowController
         // Reuse it even when it's off screen (the app was hidden), so a pending
         // "mark shown" isn't lost with a second window.
@@ -162,6 +166,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             current = controller
         }
         if let window = controller.window { bringToFront(window) }
+        return controller.window
     }
 
     /// "Continue" and "Skip for now".

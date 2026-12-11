@@ -521,7 +521,8 @@ final class ViewLogicTests: XCTestCase {
         let window = try XCTUnwrap(first.window)
 
         window.orderOut(nil)
-        PermissionsWindowController.present(appName: "Example", center: center)
+        let presented = PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertTrue(presented === window, "present hands back the window, so an app can watch it close")
         XCTAssertTrue(PermissionsWindowController.current === first, "the same controller")
         XCTAssertTrue(first.window === window, "the same window")
         XCTAssertTrue(window.isVisible)

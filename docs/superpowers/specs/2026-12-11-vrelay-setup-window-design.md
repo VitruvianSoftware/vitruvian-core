@@ -147,7 +147,9 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
   for about 2 s.
 - **The window** is `PermissionsWindowController.present(appName: "Vitruvian Desktop Relay", center:)`, with the
   package's own title and buttons. Not `presentIfNeeded`: it must open every time it is asked for. The app quits
-  when its last window closes (`applicationShouldTerminateAfterLastWindowClosed`).
+  when the panel closes (its `NSWindow.willCloseNotification`), not when its last window closes: the docking
+  code orders the panel out while System Settings covers it, and on macOS 27.2.1 AppKit then quit the app with
+  no click. Automatic and sudden termination are off while the panel is up.
 - **Which vrelay the setup app runs:** `../../MacOS/vrelay` relative to the setup app, which is always the same
   version.
 - **Screen session test:** no `SSH_CONNECTION` or `SSH_TTY`, and the setup app is present. If `open` fails, fall

@@ -50,20 +50,25 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
             helper: HelperStatusSource { try await bridge.report() },
             asker: asker)
     }()
+    /// Ends the app when the person closes the panel, and only then.
+    private lazy var lifecycle = SetupLifecycle { [asker] in asker.stopAsking() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         present()
     }
 
-    /// Done, the red button, and Cmd-W all close the window; closing it ends the app.
-    /// An ask still waiting on a dialog is stopped first, so `vrelay` takes its
-    /// request back and the next open starts clean.
+    /// No: the docking code orders the panel out while System Settings covers
+    /// it, and AppKit can take that for the last window closing. The app ends
+    /// when the panel closes (Continue, Skip for now, the red button, Cmd-W),
+    /// through `SetupLifecycle`.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        asker.stopAsking()
-        return true
+        SetupLifecycle.terminatesAfterLastWindowClosed
     }
 
+    /// An ask still waiting on a dialog is stopped, so `vrelay` takes its
+    /// request back and the next open starts clean. The panel closing stops
+    /// it too; this covers Quit.
     func applicationWillTerminate(_ notification: Notification) {
         asker.stopAsking()
     }
@@ -75,7 +80,9 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func present() {
-        PermissionsWindowController.present(appName: Self.appName, center: center)
+        if let window = PermissionsWindowController.present(appName: Self.appName, center: center) {
+            lifecycle.watch(window)
+        }
         NSApp.activate()
     }
 }

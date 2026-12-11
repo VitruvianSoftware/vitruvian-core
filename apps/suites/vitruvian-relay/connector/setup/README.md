@@ -6,11 +6,11 @@ A small SwiftUI app that shows the shared `MacPermissions` window for the permis
 
 It asks macOS for nothing itself and needs no permission of its own. It reads the agent's state with `vrelay permissions --report`. A click on a folder or AppleScript row runs `vrelay permissions --ask <key>`, so the agent raises the macOS dialog (macOS charges the dialog to the app that asks, and these have no "+" in System Settings). Accessibility, Screen Recording and Full Disk Access open their System Settings pane, where the window shows the draggable app icon.
 
-It quits when its window closes.
+It quits when the person closes its window (Continue, Skip for now, the close button or Cmd-W), and only then. The window hides itself while System Settings covers it, so the app doesn't quit on its last window closing, and turns off macOS's automatic and sudden termination while the window is up (`SetupLifecycle`).
 
 ## Layout
 
-- `Sources/VrelaySetupCore/`: the rows (`VrelayRequirements`), how it runs `vrelay` (`VrelayBridge`, `CommandRunner`) and the asker (`VrelayAsker`).
+- `Sources/VrelaySetupCore/`: the rows (`VrelayRequirements`), how it runs `vrelay` (`VrelayBridge`, `CommandRunner`), the asker (`VrelayAsker`) and when the app ends (`SetupLifecycle`).
 - `Sources/VrelaySetup/`: the `@main` app, kept apart so the tests link without a second `main`.
 - `Tests/`: the rows, the bridge and asker against a fake runner, and the real runner against `/bin/sh`.
 
