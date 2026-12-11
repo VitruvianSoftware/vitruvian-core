@@ -125,7 +125,14 @@ const (
 	// appsCallback is where the relay receives the code when it signs people in
 	// on behalf of an AI app.
 	appsCallback = "https://" + relayHost + "/oauth/callback"
+	// waitlistCallback is where the relay receives the code when someone signs
+	// in to join the waitlist. It is its own client in its own project.
+	waitlistCallback = "https://" + relayHost + "/waitlist/callback"
 )
+
+// waitlistProjectName is the waitlist's project. A fixed name, not the
+// projectName config, which only renames the relay project.
+const waitlistProjectName = "relay-waitlist"
 
 // pathRule allows one callback path shape: either exactly Exact, or Prefix
 // followed by an id of letters, digits, "_" and "-" only. The narrow id
@@ -161,6 +168,8 @@ var (
 	dashboardCallbackPaths = []pathRule{{Exact: "/auth/callback"}}
 	// The apps client has exactly one callback too.
 	appsCallbackPaths = []pathRule{{Exact: "/oauth/callback"}}
+	// So does the waitlist client.
+	waitlistCallbackPaths = []pathRule{{Exact: "/waitlist/callback"}}
 )
 
 // clientSpec is everything about one OIDC client that this stack decides.
@@ -259,6 +268,25 @@ func clientSpecs(chatgptRaw string) ([]clientSpec, error) {
 		IDTokenUserinfoAssertion: true,
 	})
 	return specs, nil
+}
+
+// waitlistSpec is the waitlist's one client, a public web client with PKCE like
+// the dashboard's. It asserts no roles: its project has none, and the relay's
+// waitlist checker wants only a signed-in subject. Its callback goes through the
+// same pinned-path check as the others.
+func waitlistSpec() (clientSpec, error) {
+	redirects, err := parseRedirectURIs(waitlistCallback, relayHost, waitlistCallbackPaths)
+	if err != nil {
+		return clientSpec{}, err
+	}
+	return clientSpec{
+		Key:          "web",
+		ExportKey:    "waitlist",
+		AppType:      "OIDC_APP_TYPE_WEB",
+		GrantTypes:   []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE"},
+		RedirectURIs: redirects,
+		AuthMethod:   authNone,
+	}, nil
 }
 
 // roleClaim is the access-token claim that holds the user's roles for this
@@ -393,155 +421,226 @@ func firstDuplicate(ids []string) string {
 	return ""
 }
 
-func main() {
-	pulumi.Run(func(ctx *pulumi.Context) error {
-		cfg := config.New(ctx, cfgNamespace)
-		orgID := cfg.Get("orgId")
-		projectName := cfg.Get("projectName")
-		if projectName == "" {
-			projectName = "relay"
-		}
-		roleKey := cfg.Get("roleKey")
-		if roleKey == "" {
-			roleKey = "relay-user"
-		}
-		projectRoleCheck, err := parseBool(cfg.Get("projectRoleCheck"), "projectRoleCheck")
-		if err != nil {
-			return err
-		}
-		grantIDs, err := resolveGrantUserIDs(projectRoleCheck, cfg.Get("grantUserIds"), roleKey)
-		if err != nil {
-			return err
-		}
-		inviteIDs, err := resolveInviteUserIDs(grantIDs, cfg.Get("inviteUserIds"))
-		if err != nil {
-			return err
-		}
-		specs, err := clientSpecs(cfg.Get("chatgptRedirectUris"))
-		if err != nil {
-			return err
-		}
-		deployUserID, err := resolveDeployUserID(cfg.Get("deployUserId"))
-		if err != nil {
-			return err
-		}
+// newOidcApp declares one OIDC client in project, named <projectName>-<key>.
+func newOidcApp(ctx *pulumi.Context, project *zitadel.Project, projectName string, s clientSpec, clientOpts pulumi.ResourceOption) (*zitadel.ApplicationOidc, error) {
+	appArgs := &zitadel.ApplicationOidcArgs{
+		ProjectId:     project.ID(),
+		Name:          pulumi.String(projectName + "-" + s.Key),
+		RedirectUris:  pulumi.ToStringArray(s.RedirectURIs),
+		ResponseTypes: pulumi.StringArray{pulumi.String("OIDC_RESPONSE_TYPE_CODE")},
+		GrantTypes:    pulumi.ToStringArray(s.GrantTypes),
+		AppType:       pulumi.String(s.AppType),
+		// NONE: public client, PKCE (S256) required by Zitadel.
+		AuthMethodType:           pulumi.String(s.AuthMethod),
+		Version:                  pulumi.String("OIDC_VERSION_1_0"),
+		AccessTokenType:          pulumi.String("OIDC_TOKEN_TYPE_JWT"),
+		DevMode:                  pulumi.Bool(false),
+		AccessTokenRoleAssertion: pulumi.Bool(s.AccessTokenRoleAssertion),
+		IdTokenRoleAssertion:     pulumi.Bool(false),
+		IdTokenUserinfoAssertion: pulumi.Bool(s.IDTokenUserinfoAssertion),
+	}
+	// Set only where there is one, so the existing clients' plans do not move.
+	if len(s.PostLogoutURIs) > 0 {
+		appArgs.PostLogoutRedirectUris = pulumi.ToStringArray(s.PostLogoutURIs)
+	}
+	return zitadel.NewApplicationOidc(ctx, projectName+"-"+s.Key, appArgs, clientOpts)
+}
 
-		ignoreOrg := pulumi.IgnoreChanges([]string{"orgId"})
+// waitlistOutputs are the waitlist's stack outputs. The relay chart reads the
+// first three; AccessTokenType is exported for the same reason as the other
+// clients' (the project ignores that field, so Pulumi never reconciles it).
+type waitlistOutputs struct {
+	ProjectID, ClientID, OrgID, AccessTokenType pulumi.Output
+}
 
-		projectArgs := &zitadel.ProjectArgs{
-			Name: pulumi.String(projectName),
-			// On, so access tokens carry the roles claim the relay checks.
-			ProjectRoleAssertion: pulumi.Bool(true),
-			ProjectRoleCheck:     pulumi.Bool(projectRoleCheck),
-		}
-		if orgID != "" {
-			projectArgs.OrgId = pulumi.String(orgID)
-		}
-		project, err := zitadel.NewProject(ctx, projectName, projectArgs, ignoreOrg)
-		if err != nil {
-			return err
-		}
+// export writes the outputs in a fixed order, under the names the chart uses.
+func (o waitlistOutputs) export(ctx *pulumi.Context) {
+	ctx.Export("waitlistProjectId", o.ProjectID)
+	ctx.Export("waitlistClientId", o.ClientID)
+	ctx.Export("waitlistOrgId", o.OrgID)
+	ctx.Export("waitlistAccessTokenType", o.AccessTokenType)
+}
 
-		role, err := zitadel.NewProjectRole(ctx, roleKey, &zitadel.ProjectRoleArgs{
-			ProjectId:   project.ID(),
-			RoleKey:     pulumi.String(roleKey),
-			DisplayName: pulumi.String("Relay user"),
-		}, ignoreOrg)
-		if err != nil {
-			return err
-		}
+// newWaitlist declares the waitlist's project and its one client, and returns
+// the outputs the relay chart needs.
+//
+// The project is separate from the relay's on purpose: the relay project has
+// projectRoleCheck on (invite-only), and a waitlist is for people who have no
+// role yet. This project has no roles and no check, so any account in the org
+// can sign in to ask for an invite; signing in grants nothing on the relay.
+// The relay never reads this project as the deploy user, so there is no
+// deploy-owner member here (see README).
+func newWaitlist(ctx *pulumi.Context, orgID string, clientOpts pulumi.ResourceOption) (waitlistOutputs, error) {
+	projectArgs := &zitadel.ProjectArgs{
+		Name: pulumi.String(waitlistProjectName),
+		// Both off, and set explicitly so the plan shows them: no roles exist
+		// to check or to put in a token.
+		ProjectRoleAssertion: pulumi.Bool(false),
+		ProjectRoleCheck:     pulumi.Bool(false),
+	}
+	if orgID != "" {
+		projectArgs.OrgId = pulumi.String(orgID)
+	}
+	project, err := zitadel.NewProject(ctx, waitlistProjectName, projectArgs, pulumi.IgnoreChanges([]string{"orgId"}))
+	if err != nil {
+		return waitlistOutputs{}, err
+	}
+	spec, err := waitlistSpec()
+	if err != nil {
+		return waitlistOutputs{}, err
+	}
+	app, err := newOidcApp(ctx, project, waitlistProjectName, spec, clientOpts)
+	if err != nil {
+		return waitlistOutputs{}, err
+	}
+	return waitlistOutputs{
+		ProjectID: project.ID().ToStringOutput(),
+		// Plain text, like the other client ids: it is not a credential.
+		ClientID:        pulumi.Unsecret(app.ClientId),
+		OrgID:           project.OrgId,
+		AccessTokenType: app.AccessTokenType,
+	}, nil
+}
 
-		// James's grant and the invitees' grants are the same kind of thing, so
-		// one loop. The resource name "grant-<id>" is unchanged for James's
-		// existing grant, so it is not replaced.
-		for _, userID := range append(append([]string(nil), grantIDs...), inviteIDs...) {
-			grantArgs := &zitadel.UserGrantArgs{
-				ProjectId: project.ID(),
-				UserId:    pulumi.String(userID),
-				RoleKeys:  pulumi.StringArray{pulumi.String(roleKey)},
-			}
-			if orgID != "" {
-				grantArgs.OrgId = pulumi.String(orgID)
-			}
-			// The grant names the role by key, not by a resource output, so
-			// Pulumi sees no dependency and creates both at once. Zitadel then
-			// refuses the grant (Errors.Project.Role.NotFound, first apply
-			// 2026-11-09). DependsOn makes the grant wait for the role.
-			if _, err := zitadel.NewUserGrant(ctx, "grant-"+userID, grantArgs, ignoreOrg, pulumi.DependsOn([]pulumi.Resource{role})); err != nil {
-				return err
-			}
-		}
+func main() { pulumi.Run(program) }
 
-		// The deploy user's ORG_OWNER cannot delete apps; PROJECT_OWNER here can
-		// (see DEPLOY USER above). Pulumi runs deletes of removed resources
-		// after creates, so a delete in the same apply sees this membership.
-		memberArgs := &zitadel.ProjectMemberArgs{
+// program declares every resource and output. It is separate from main so the
+// tests can run the real thing against Pulumi's mock engine.
+func program(ctx *pulumi.Context) error {
+	cfg := config.New(ctx, cfgNamespace)
+	orgID := cfg.Get("orgId")
+	projectName := cfg.Get("projectName")
+	if projectName == "" {
+		projectName = "relay"
+	}
+	roleKey := cfg.Get("roleKey")
+	if roleKey == "" {
+		roleKey = "relay-user"
+	}
+	projectRoleCheck, err := parseBool(cfg.Get("projectRoleCheck"), "projectRoleCheck")
+	if err != nil {
+		return err
+	}
+	grantIDs, err := resolveGrantUserIDs(projectRoleCheck, cfg.Get("grantUserIds"), roleKey)
+	if err != nil {
+		return err
+	}
+	inviteIDs, err := resolveInviteUserIDs(grantIDs, cfg.Get("inviteUserIds"))
+	if err != nil {
+		return err
+	}
+	specs, err := clientSpecs(cfg.Get("chatgptRedirectUris"))
+	if err != nil {
+		return err
+	}
+	deployUserID, err := resolveDeployUserID(cfg.Get("deployUserId"))
+	if err != nil {
+		return err
+	}
+
+	ignoreOrg := pulumi.IgnoreChanges([]string{"orgId"})
+
+	projectArgs := &zitadel.ProjectArgs{
+		Name: pulumi.String(projectName),
+		// On, so access tokens carry the roles claim the relay checks.
+		ProjectRoleAssertion: pulumi.Bool(true),
+		ProjectRoleCheck:     pulumi.Bool(projectRoleCheck),
+	}
+	if orgID != "" {
+		projectArgs.OrgId = pulumi.String(orgID)
+	}
+	project, err := zitadel.NewProject(ctx, projectName, projectArgs, ignoreOrg)
+	if err != nil {
+		return err
+	}
+
+	role, err := zitadel.NewProjectRole(ctx, roleKey, &zitadel.ProjectRoleArgs{
+		ProjectId:   project.ID(),
+		RoleKey:     pulumi.String(roleKey),
+		DisplayName: pulumi.String("Relay user"),
+	}, ignoreOrg)
+	if err != nil {
+		return err
+	}
+
+	// James's grant and the invitees' grants are the same kind of thing, so
+	// one loop. The resource name "grant-<id>" is unchanged for James's
+	// existing grant, so it is not replaced.
+	for _, userID := range append(append([]string(nil), grantIDs...), inviteIDs...) {
+		grantArgs := &zitadel.UserGrantArgs{
 			ProjectId: project.ID(),
-			UserId:    pulumi.String(deployUserID),
-			Roles:     pulumi.ToStringArray(deployMemberRoles()),
+			UserId:    pulumi.String(userID),
+			RoleKeys:  pulumi.StringArray{pulumi.String(roleKey)},
 		}
 		if orgID != "" {
-			memberArgs.OrgId = pulumi.String(orgID)
+			grantArgs.OrgId = pulumi.String(orgID)
 		}
-		if _, err := zitadel.NewProjectMember(ctx, "deploy-owner", memberArgs, ignoreOrg); err != nil {
+		// The grant names the role by key, not by a resource output, so
+		// Pulumi sees no dependency and creates both at once. Zitadel then
+		// refuses the grant (Errors.Project.Role.NotFound, first apply
+		// 2026-11-09). DependsOn makes the grant wait for the role.
+		if _, err := zitadel.NewUserGrant(ctx, "grant-"+userID, grantArgs, ignoreOrg, pulumi.DependsOn([]pulumi.Resource{role})); err != nil {
 			return err
 		}
+	}
 
-		// Replace-triggering fields the provider does not read back; ignoring
-		// them stops a spurious diff from replacing (= deleting) a live client.
-		clientOpts := pulumi.IgnoreChanges([]string{
-			"appType", "version", "accessTokenType", "accessTokenRoleAssertion",
-			"idTokenRoleAssertion", "idTokenUserinfoAssertion", "clockSkew", "orgId",
-		})
+	// The deploy user's ORG_OWNER cannot delete apps; PROJECT_OWNER here can
+	// (see DEPLOY USER above). Pulumi runs deletes of removed resources
+	// after creates, so a delete in the same apply sees this membership.
+	memberArgs := &zitadel.ProjectMemberArgs{
+		ProjectId: project.ID(),
+		UserId:    pulumi.String(deployUserID),
+		Roles:     pulumi.ToStringArray(deployMemberRoles()),
+	}
+	if orgID != "" {
+		memberArgs.OrgId = pulumi.String(orgID)
+	}
+	if _, err := zitadel.NewProjectMember(ctx, "deploy-owner", memberArgs, ignoreOrg); err != nil {
+		return err
+	}
 
-		for _, s := range specs {
-			appArgs := &zitadel.ApplicationOidcArgs{
-				ProjectId:     project.ID(),
-				Name:          pulumi.String(projectName + "-" + s.Key),
-				RedirectUris:  pulumi.ToStringArray(s.RedirectURIs),
-				ResponseTypes: pulumi.StringArray{pulumi.String("OIDC_RESPONSE_TYPE_CODE")},
-				GrantTypes:    pulumi.ToStringArray(s.GrantTypes),
-				AppType:       pulumi.String(s.AppType),
-				// NONE: public client, PKCE (S256) required by Zitadel.
-				AuthMethodType:           pulumi.String(s.AuthMethod),
-				Version:                  pulumi.String("OIDC_VERSION_1_0"),
-				AccessTokenType:          pulumi.String("OIDC_TOKEN_TYPE_JWT"),
-				DevMode:                  pulumi.Bool(false),
-				AccessTokenRoleAssertion: pulumi.Bool(s.AccessTokenRoleAssertion),
-				IdTokenRoleAssertion:     pulumi.Bool(false),
-				IdTokenUserinfoAssertion: pulumi.Bool(s.IDTokenUserinfoAssertion),
-			}
-			// Set only where there is one, so the existing clients' plans do not move.
-			if len(s.PostLogoutURIs) > 0 {
-				appArgs.PostLogoutRedirectUris = pulumi.ToStringArray(s.PostLogoutURIs)
-			}
-			app, err := zitadel.NewApplicationOidc(ctx, projectName+"-"+s.Key, appArgs, clientOpts)
-			if err != nil {
-				return err
-			}
-			// The provider marks clientId secret, so it would print as
-			// [secret]. A client id is not a credential: it goes into the
-			// relay's config and the AI apps' connector settings, so it is
-			// reported in plain text.
-			ctx.Export(s.ExportKey+"ClientId", pulumi.Unsecret(app.ClientId))
-			if s.AuthMethod != authNone {
-				// Stays a secret output: encrypted in state, masked in logs.
-				// Read it with the stack target's --show-secrets.
-				ctx.Export(s.ExportKey+"ClientSecret", app.ClientSecret)
-			}
-			// Exported because it is ignored above, so Pulumi never reconciles
-			// it; the relay's local JWT validation depends on it being JWT.
-			ctx.Export(s.ExportKey+"AccessTokenType", app.AccessTokenType)
-		}
-
-		ctx.Export("projectId", project.ID())
-		ctx.Export("roleClaim", project.ID().ApplyT(func(id pulumi.ID) string {
-			return roleClaim(string(id))
-		}).(pulumi.StringOutput))
-		ctx.Export("projectRoleCheck", project.ProjectRoleCheck)
-		ctx.Export("scopes", project.ID().ApplyT(func(id pulumi.ID) string {
-			return "openid offline_access urn:zitadel:iam:org:project:id:" + string(id) + ":aud"
-		}).(pulumi.StringOutput))
-		return nil
+	// Replace-triggering fields the provider does not read back; ignoring
+	// them stops a spurious diff from replacing (= deleting) a live client.
+	clientOpts := pulumi.IgnoreChanges([]string{
+		"appType", "version", "accessTokenType", "accessTokenRoleAssertion",
+		"idTokenRoleAssertion", "idTokenUserinfoAssertion", "clockSkew", "orgId",
 	})
+
+	for _, s := range specs {
+		app, err := newOidcApp(ctx, project, projectName, s, clientOpts)
+		if err != nil {
+			return err
+		}
+		// The provider marks clientId secret, so it would print as
+		// [secret]. A client id is not a credential: it goes into the
+		// relay's config and the AI apps' connector settings, so it is
+		// reported in plain text.
+		ctx.Export(s.ExportKey+"ClientId", pulumi.Unsecret(app.ClientId))
+		if s.AuthMethod != authNone {
+			// Stays a secret output: encrypted in state, masked in logs.
+			// Read it with the stack target's --show-secrets.
+			ctx.Export(s.ExportKey+"ClientSecret", app.ClientSecret)
+		}
+		// Exported because it is ignored above, so Pulumi never reconciles
+		// it; the relay's local JWT validation depends on it being JWT.
+		ctx.Export(s.ExportKey+"AccessTokenType", app.AccessTokenType)
+	}
+
+	// The waitlist's own project and client. The relay project above is not
+	// touched by it.
+	waitlistOuts, err := newWaitlist(ctx, orgID, clientOpts)
+	if err != nil {
+		return err
+	}
+	waitlistOuts.export(ctx)
+
+	ctx.Export("projectId", project.ID())
+	ctx.Export("roleClaim", project.ID().ApplyT(func(id pulumi.ID) string {
+		return roleClaim(string(id))
+	}).(pulumi.StringOutput))
+	ctx.Export("projectRoleCheck", project.ProjectRoleCheck)
+	ctx.Export("scopes", project.ID().ApplyT(func(id pulumi.ID) string {
+		return "openid offline_access urn:zitadel:iam:org:project:id:" + string(id) + ":aud"
+	}).(pulumi.StringOutput))
+	return nil
 }

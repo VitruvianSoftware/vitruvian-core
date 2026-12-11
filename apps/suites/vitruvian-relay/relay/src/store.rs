@@ -77,14 +77,39 @@ pub async fn purge_expired_activity(store: &dyn Store, now: SystemTime) -> Resul
         .await
 }
 
-/// Clears out old calls once an hour, for as long as the relay runs (the
-/// first time at once, so a relay that restarts often still tidies up). A
-/// failure is logged and tried again an hour later; it never stops the relay.
+/// How long a waitlist entry stays: it is kept while the person joined, joined
+/// again, or had their answers saved within this long.
+pub const WAITLIST_KEEP: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+
+/// Deletes the waitlist entries last updated more than [`WAITLIST_KEEP`]
+/// before `now`; how many.
+pub async fn purge_expired_waitlist(store: &dyn Store, now: SystemTime) -> Result<u64, StoreError> {
+    store
+        .purge_waitlist_before(
+            now.checked_sub(WAITLIST_KEEP)
+                .unwrap_or(SystemTime::UNIX_EPOCH),
+        )
+        .await
+}
+
+/// Clears out old calls and old waitlist entries once an hour, for as long as
+/// the relay runs (the first time at once, so a relay that restarts often
+/// still tidies up). A failure is logged and tried again an hour later; it
+/// never stops the relay. Only counts are logged, never who was on the list.
 pub async fn purge_activity_forever(store: Arc<dyn Store>, log: LogSink, every: Duration) {
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tick.tick().await;
+        match purge_expired_waitlist(store.as_ref(), SystemTime::now()).await {
+            Ok(0) => {}
+            Ok(rows) => log_event(&log, "waitlist_purged", json!({"rows": rows})),
+            Err(e) => log_event(
+                &log,
+                "waitlist_purge_failed",
+                json!({"error": e.to_string()}),
+            ),
+        }
         match purge_expired_activity(store.as_ref(), SystemTime::now()).await {
             Ok(0) => {}
             Ok(rows) => log_event(&log, "activity_purged", json!({"rows": rows})),
@@ -141,6 +166,21 @@ pub struct ActivityRow {
     pub outcome: String,
 }
 
+/// A person on the waitlist. `subject` is their sign-in id; the answers are
+/// what they chose to tell us, and nothing else about them is kept.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaitlistEntry {
+    pub subject: String,
+    pub joined_at: SystemTime,
+    /// When they last joined or saved their answers; retention counts from
+    /// here.
+    pub updated_at: SystemTime,
+    pub ai_app: Option<String>,
+    pub use_case: Option<String>,
+    /// They own a device that is not revoked.
+    pub has_device: bool,
+}
+
 #[async_trait]
 pub trait Store: Send + Sync {
     /// A device that is registered and not revoked. A revoked one is `None`,
@@ -183,6 +223,34 @@ pub trait Store: Send + Sync {
     ) -> Result<Vec<ActivityRow>, StoreError>;
     /// Deletes calls recorded before `t`; how many.
     async fn purge_activity_before(&self, t: SystemTime) -> Result<u64, StoreError>;
+    /// Puts a person on the waitlist if they are not on it, and returns their
+    /// entry. Joining again counts as activity: it sets `updated_at` to `now`
+    /// and leaves `joined_at` and the answers as they are.
+    async fn join_waitlist(
+        &self,
+        subject: &str,
+        now: SystemTime,
+    ) -> Result<WaitlistEntry, StoreError>;
+    /// Replaces the answers (`None` is "not answered") and sets `updated_at`.
+    /// `false` if the person is not on the list.
+    async fn save_waitlist_answers(
+        &self,
+        subject: &str,
+        ai_app: Option<&str>,
+        use_case: Option<&str>,
+        now: SystemTime,
+    ) -> Result<bool, StoreError>;
+    /// Takes a person off the list, answers and all. `false` if they were not
+    /// on it.
+    async fn leave_waitlist(&self, subject: &str) -> Result<bool, StoreError>;
+    /// One person's entry, or `None` if they are not on the list (never
+    /// joined, left, or aged out). Reads only; unlike joining it does not
+    /// count as activity.
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError>;
+    /// Everyone on the list, newest `joined_at` first.
+    async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError>;
+    /// Deletes the entries last updated before `t`; how many.
+    async fn purge_waitlist_before(&self, t: SystemTime) -> Result<u64, StoreError>;
 }
 
 // ---------------------------------------------------------------- MemStore
@@ -192,6 +260,16 @@ struct MemInner {
     devices: Vec<DeviceRecord>,
     revoked: Vec<bool>,
     activity: Vec<ActivityRow>,
+    /// In joining order.
+    waitlist: Vec<WaitlistRow>,
+}
+
+struct WaitlistRow {
+    subject: String,
+    joined_at: SystemTime,
+    updated_at: SystemTime,
+    ai_app: Option<String>,
+    use_case: Option<String>,
 }
 
 /// [`Store`] in memory, for unit tests only: it has the same rules as
@@ -222,6 +300,7 @@ impl MemStore {
                 devices: Vec::new(),
                 revoked: Vec::new(),
                 activity: Vec::new(),
+                waitlist: Vec::new(),
             }),
             fail: Mutex::new(None),
             fail_activity: Mutex::new(None),
@@ -444,15 +523,110 @@ impl Store for MemStore {
         m.activity.retain(|r| r.at >= t);
         Ok((before - m.activity.len()) as u64)
     }
+
+    async fn join_waitlist(
+        &self,
+        subject: &str,
+        now: SystemTime,
+    ) -> Result<WaitlistEntry, StoreError> {
+        self.check()?;
+        let mut m = self.inner.lock().unwrap();
+        // Signing in again counts as activity: it moves `updated_at` (so the
+        // entry is kept) and nothing else.
+        match m.waitlist.iter_mut().find(|w| w.subject == subject) {
+            Some(row) => row.updated_at = now,
+            None => m.waitlist.push(WaitlistRow {
+                subject: subject.to_string(),
+                joined_at: now,
+                updated_at: now,
+                ai_app: None,
+                use_case: None,
+            }),
+        }
+        let row = m.waitlist.iter().find(|w| w.subject == subject).unwrap();
+        Ok(mem_entry(&m, row))
+    }
+
+    async fn save_waitlist_answers(
+        &self,
+        subject: &str,
+        ai_app: Option<&str>,
+        use_case: Option<&str>,
+        now: SystemTime,
+    ) -> Result<bool, StoreError> {
+        self.check()?;
+        let mut m = self.inner.lock().unwrap();
+        let Some(row) = m.waitlist.iter_mut().find(|w| w.subject == subject) else {
+            return Ok(false);
+        };
+        row.ai_app = ai_app.map(String::from);
+        row.use_case = use_case.map(String::from);
+        row.updated_at = now;
+        Ok(true)
+    }
+
+    async fn leave_waitlist(&self, subject: &str) -> Result<bool, StoreError> {
+        self.check()?;
+        let mut m = self.inner.lock().unwrap();
+        let before = m.waitlist.len();
+        m.waitlist.retain(|w| w.subject != subject);
+        Ok(m.waitlist.len() < before)
+    }
+
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError> {
+        self.check()?;
+        let m = self.inner.lock().unwrap();
+        Ok(m.waitlist
+            .iter()
+            .find(|w| w.subject == subject)
+            .map(|w| mem_entry(&m, w)))
+    }
+
+    async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError> {
+        self.check()?;
+        let m = self.inner.lock().unwrap();
+        let mut entries: Vec<WaitlistEntry> = m.waitlist.iter().map(|w| mem_entry(&m, w)).collect();
+        // Stable, so two that joined at the same instant stay in joining order.
+        entries.sort_by_key(|a| std::cmp::Reverse(a.joined_at));
+        Ok(entries)
+    }
+
+    async fn purge_waitlist_before(&self, t: SystemTime) -> Result<u64, StoreError> {
+        self.check()?;
+        let mut m = self.inner.lock().unwrap();
+        let before = m.waitlist.len();
+        m.waitlist.retain(|w| w.updated_at >= t);
+        Ok((before - m.waitlist.len()) as u64)
+    }
+}
+
+/// A waitlist row as an entry: `has_device` is whether the person owns a
+/// device that is not revoked.
+fn mem_entry(m: &MemInner, w: &WaitlistRow) -> WaitlistEntry {
+    WaitlistEntry {
+        subject: w.subject.clone(),
+        joined_at: w.joined_at,
+        updated_at: w.updated_at,
+        ai_app: w.ai_app.clone(),
+        use_case: w.use_case.clone(),
+        has_device: m
+            .devices
+            .iter()
+            .zip(&m.revoked)
+            .any(|(d, revoked)| d.owner_sub == w.subject && !*revoked),
+    }
 }
 
 // ----------------------------------------------------------------- PgStore
 
 /// Applied in order, once each, by [`PgStore::connect`].
-const MIGRATIONS: &[(i32, &str)] = &[(1, include_str!("../migrations/0001_init.sql"))];
+const MIGRATIONS: &[(i32, &str)] = &[
+    (1, include_str!("../migrations/0001_init.sql")),
+    (2, include_str!("../migrations/0002_waitlist.sql")),
+];
 
 /// The schema version a fresh database ends at.
-pub const SCHEMA_VERSION: i32 = 1;
+pub const SCHEMA_VERSION: i32 = 2;
 
 /// Every relay holds this advisory lock while it migrates, so two starting at
 /// once cannot apply the same migration twice.
@@ -979,6 +1153,126 @@ impl Store for PgStore {
         )
         .await
     }
+
+    async fn join_waitlist(
+        &self,
+        subject: &str,
+        now: SystemTime,
+    ) -> Result<WaitlistEntry, StoreError> {
+        let c = self.client("join_waitlist").await?;
+        // One statement: on a clash only `updated_at` moves, and the row is
+        // returned either way, so a person who leaves at the same moment
+        // cannot make this answer "no such row".
+        let row = self
+            .timed(
+                "join_waitlist",
+                c.deadline,
+                c.query_one(
+                    "INSERT INTO waitlist (subject, joined_at, updated_at) VALUES ($1, $2, $2) \
+                     ON CONFLICT (subject) DO UPDATE SET updated_at = EXCLUDED.updated_at \
+                     RETURNING subject, joined_at, updated_at, ai_app, use_case, \
+                       EXISTS (SELECT 1 FROM devices d \
+                               WHERE d.owner_sub = waitlist.subject AND d.revoked_at IS NULL) \
+                         AS has_device",
+                    &[&subject, &now],
+                ),
+            )
+            .await?;
+        Ok(waitlist_entry(&row))
+    }
+
+    async fn save_waitlist_answers(
+        &self,
+        subject: &str,
+        ai_app: Option<&str>,
+        use_case: Option<&str>,
+        now: SystemTime,
+    ) -> Result<bool, StoreError> {
+        let c = self.client("save_waitlist_answers").await?;
+        let n = self
+            .timed(
+                "save_waitlist_answers",
+                c.deadline,
+                c.execute(
+                    "UPDATE waitlist SET ai_app = $2, use_case = $3, updated_at = $4 \
+                     WHERE subject = $1",
+                    &[&subject, &ai_app, &use_case, &now],
+                ),
+            )
+            .await?;
+        Ok(n > 0)
+    }
+
+    async fn leave_waitlist(&self, subject: &str) -> Result<bool, StoreError> {
+        let c = self.client("leave_waitlist").await?;
+        let n = self
+            .timed(
+                "leave_waitlist",
+                c.deadline,
+                c.execute("DELETE FROM waitlist WHERE subject = $1", &[&subject]),
+            )
+            .await?;
+        Ok(n > 0)
+    }
+
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError> {
+        let c = self.client("waitlist_entry").await?;
+        let row = self
+            .timed(
+                "waitlist_entry",
+                c.deadline,
+                c.query_opt(
+                    "SELECT w.subject, w.joined_at, w.updated_at, w.ai_app, w.use_case, \
+                       EXISTS (SELECT 1 FROM devices d \
+                               WHERE d.owner_sub = w.subject AND d.revoked_at IS NULL) \
+                         AS has_device \
+                     FROM waitlist w WHERE w.subject = $1",
+                    &[&subject],
+                ),
+            )
+            .await?;
+        Ok(row.as_ref().map(waitlist_entry))
+    }
+
+    async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError> {
+        let c = self.client("waitlist_entries").await?;
+        let rows = self
+            .timed(
+                "waitlist_entries",
+                c.deadline,
+                c.query(
+                    "SELECT w.subject, w.joined_at, w.updated_at, w.ai_app, w.use_case, \
+                       EXISTS (SELECT 1 FROM devices d \
+                               WHERE d.owner_sub = w.subject AND d.revoked_at IS NULL) \
+                         AS has_device \
+                     FROM waitlist w ORDER BY w.joined_at DESC, w.subject",
+                    &[],
+                ),
+            )
+            .await?;
+        Ok(rows.iter().map(waitlist_entry).collect())
+    }
+
+    async fn purge_waitlist_before(&self, t: SystemTime) -> Result<u64, StoreError> {
+        let c = self.client("purge_waitlist_before").await?;
+        self.timed(
+            "purge_waitlist_before",
+            c.deadline,
+            c.execute("DELETE FROM waitlist WHERE updated_at < $1", &[&t]),
+        )
+        .await
+    }
+}
+
+fn waitlist_entry(r: &tokio_postgres::Row) -> WaitlistEntry {
+    WaitlistEntry {
+        subject: r.get("subject"),
+        joined_at: r.get("joined_at"),
+        updated_at: r.get("updated_at"),
+        ai_app: r.get("ai_app"),
+        use_case: r.get("use_case"),
+        has_device: r.get("has_device"),
+    }
 }
 
 #[cfg(test)]
@@ -989,6 +1283,80 @@ mod tests {
     #[tokio::test]
     async fn store_contract_mem() {
         store_contract(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn waitlist_contract_mem() {
+        crate::store_contract::waitlist::run_all(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn join_is_idempotent() {
+        crate::store_contract::waitlist::join_is_idempotent(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn answers_update_updated_at() {
+        crate::store_contract::waitlist::answers_update_updated_at(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn leave_removes_only_that_subject() {
+        crate::store_contract::waitlist::leave_removes_only_that_subject(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn entries_newest_first() {
+        crate::store_contract::waitlist::entries_newest_first(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn has_device_ignores_revoked_devices() {
+        crate::store_contract::waitlist::has_device_ignores_revoked_devices(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn purge_keeps_recently_updated_entries() {
+        crate::store_contract::waitlist::purge_keeps_recently_updated_entries(&MemStore::new())
+            .await;
+    }
+
+    #[tokio::test]
+    async fn purge_removes_untouched_entries() {
+        crate::store_contract::waitlist::purge_removes_untouched_entries(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn the_purge_loop_clears_old_waitlist_entries_and_logs_only_a_count() {
+        let day = Duration::from_secs(24 * 60 * 60);
+        let s = Arc::new(MemStore::new());
+        s.join_waitlist("someone-private", SystemTime::now() - day * 400)
+            .await
+            .unwrap();
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink_lines = lines.clone();
+        let log: LogSink = Arc::new(move |l| sink_lines.lock().unwrap().push(l.to_string()));
+        let task = tokio::spawn(purge_activity_forever(
+            s.clone(),
+            log,
+            Duration::from_millis(20),
+        ));
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !lines
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("\"waitlist_purged\""))
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the old entry was purged and logged");
+        task.abort();
+        assert!(s.waitlist_entries().await.unwrap().is_empty());
+        let logged = lines.lock().unwrap().join("\n");
+        assert!(!logged.contains("someone-private"), "{logged}");
     }
 
     #[test]
@@ -1008,6 +1376,7 @@ mod tests {
     #[test]
     fn schema_version_matches_the_migration_list() {
         assert_eq!(MIGRATIONS.last().map(|m| m.0), Some(SCHEMA_VERSION));
+        assert_eq!(SCHEMA_VERSION, 2);
         assert!(MIGRATIONS.windows(2).all(|w| w[0].0 < w[1].0));
     }
 
@@ -1112,6 +1481,48 @@ A0kAMEYCIQDpSb4ugaMT4kxFHQSo+rV+86/e59EaDxJ4ETI3SOtBUgIhAMylImP3
         assert_eq!(kept, ["new", "just_under"]);
         // Nothing more to remove the next time.
         assert_eq!(purge_expired_activity(&s, now).await, Ok(0));
+    }
+
+    #[tokio::test]
+    async fn rejoin_extends_retention() {
+        crate::store_contract::waitlist::rejoin_extends_retention(&MemStore::new()).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_waitlist_purge_is_logged_without_a_subject_and_the_loop_goes_on() {
+        let s = Arc::new(MemStore::new());
+        s.join_waitlist("someone-private", SystemTime::now())
+            .await
+            .unwrap();
+        s.fail_with(Some(StoreError::Unavailable));
+        let lines = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink_lines = lines.clone();
+        let log: LogSink = Arc::new(move |l| sink_lines.lock().unwrap().push(l.to_string()));
+        let task = tokio::spawn(purge_activity_forever(
+            s.clone(),
+            log,
+            Duration::from_millis(20),
+        ));
+        let count = |needle: &str| {
+            lines
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|l| l.contains(needle))
+                .count()
+        };
+        // Two failures in a row: the loop kept going after the first.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while count("\"waitlist_purge_failed\"") < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a failed waitlist purge is logged, every time");
+        assert!(!task.is_finished(), "a failed purge does not stop the loop");
+        task.abort();
+        let logged = lines.lock().unwrap().join("\n");
+        assert!(!logged.contains("someone-private"), "{logged}");
     }
 
     #[tokio::test]

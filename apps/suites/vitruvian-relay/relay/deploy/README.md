@@ -128,6 +128,47 @@ every computer on the person's account, so to cut access off:
 See "Known limits" in
 [the design](../../../../../docs/superpowers/specs/2026-11-22-relay-app-sign-in-design.md).
 
+## The waitlist, off until switched on
+
+The relay can host a public waitlist (`/waitlist`, and the admin page
+`/admin/waitlist`; see [the relay README](../README.md#the-waitlist)). It is off
+by default: with the three ids empty the chart renders exactly what it did
+before and every waitlist route is a 404. Turning it on is its own values PR
+(`gitops/argocd/platform/relay/values.yaml`), made after the owner approves.
+
+| Value | Env var | Where it comes from |
+|---|---|---|
+| `oidc.waitlistClientId` | `WAITLIST_CLIENT_ID` | `waitlistClientId` output |
+| `oidc.waitlistProjectId` | `WAITLIST_PROJECT_ID` | `waitlistProjectId` output |
+| `oidc.waitlistOrgId` | `WAITLIST_ORG_ID` | `waitlistOrgId` output |
+| `adminSubjects` (optional) | `ADMIN_SUBJECTS` | Zitadel user ids of the people who may open `/admin/waitlist`, comma-separated |
+
+Read the three ids from the `zitadel-apps-relay` stack's outputs:
+
+```
+bazel run //infrastructure/pulumi/platform/zitadel-apps-relay:stack
+```
+
+The three are set together or not at all: the chart refuses to render with only
+some of them (the relay would refuse to start). It also refuses if
+`oidc.waitlistClientId` appears in `oidc.mcpClientIds` or is the connector's,
+dashboard's or apps client id (the relay refuses to start then too). With the
+ids set, the pod gets the three `WAITLIST_*` variables (and `ADMIN_SUBJECTS` when
+`adminSubjects` is not empty) and the HTTPRoute also publishes `/waitlist` (the
+page, its sign-in callback and its forms) and exactly `/admin/waitlist`. No network policy changes: the waitlist
+reaches Zitadel for its code exchange over the same port 443 egress the
+dashboard uses, and the new paths arrive through the same Service.
+
+The waitlist's Zitadel client lives in its own project (people sign up in the
+same Vitruvian organisation, pinned by the organisation scope), and its
+sign-in redirects back to `https://relay.vitruviansoftware.dev/waitlist/callback`
+(the redirect URI the `zitadel-apps-relay` stack's waitlist client must carry).
+Apply the stack, and check the three outputs exist, before the values PR.
+
+The CI render values turn the waitlist on (with placeholder ids) so the
+templates and the all-or-none refusal are tested; the live values do not copy
+that block until the values PR.
+
 ## The hostname
 
 `relay.vitruviansoftware.dev` is published the way `storybook.`, `stats.` and

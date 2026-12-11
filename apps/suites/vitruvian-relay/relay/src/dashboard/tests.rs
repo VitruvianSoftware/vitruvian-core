@@ -25,14 +25,15 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::StatusCode;
 
 use super::*;
 use crate::http::tests::{
-    app_harness, call_body, ed25519, error_text, harness, harness_with, spawn_rpc, tool, within,
-    Harness, Reply, ALICE, BOB, CONNECTOR_CLIENT, MCP_CLIENT, PUBLIC_URL,
+    admin_harness, app_harness, call_body, ed25519, error_text, harness, harness_with, spawn_rpc,
+    tool, waitlist_harness, waitlist_harness_with, within, Harness, Reply, ALICE, BOB,
+    CONNECTOR_CLIENT, MCP_CLIENT, PUBLIC_URL, WAITLIST_CLIENT, WAITLIST_ORG,
 };
 use crate::http::Timing;
 use crate::store::{ActivityRow, Store};
@@ -842,6 +843,50 @@ async fn mcp_token_cannot_open_dashboard() {
 }
 
 #[tokio::test]
+async fn a_waitlist_token_is_refused_at_the_dashboard_callback() {
+    let h = crate::http::tests::waitlist_harness().await;
+    let (state, auth, _) = start_sign_in(&h).await;
+    h.tokens.give_token(&h.waitlist_token(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/auth/callback?code=c&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(set_cookie(&r, "vr_session").is_none());
+    assert_eq!(h.app.dashboard.sessions.count(), 0);
+}
+
+/// The waitlist client's token with the relay's project in its audience and
+/// the `relay-user` role: only the client id pin stands between it and a
+/// dashboard session. The dashboard's own token, on the same request, signs in.
+#[tokio::test]
+async fn a_waitlist_client_claiming_the_relay_is_refused_at_the_dashboard_callback() {
+    let h = crate::http::tests::waitlist_harness().await;
+    let (state, auth, _) = start_sign_in(&h).await;
+    h.tokens
+        .give_token(&h.waitlist_token_claiming_the_relay(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/auth/callback?code=the-code&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(set_cookie(&r, "vr_session").is_none());
+    assert_eq!(h.app.dashboard.sessions.count(), 0);
+
+    // Control: the same request with the dashboard's token signs in.
+    sign_in(&h, ALICE).await;
+    assert_eq!(h.app.dashboard.sessions.count(), 1);
+}
+
+#[tokio::test]
 async fn dashboard_token_cannot_call_tools() {
     let h = harness().await;
     let (device, _) = h.new_device(ALICE).await;
@@ -1370,4 +1415,801 @@ async fn write_pages_for_a_look() {
         std::fs::write(dir.join(format!("{name}.html")), page).unwrap();
     }
     std::fs::write(dir.join("static/relay.css"), RELAY_CSS).unwrap();
+}
+
+// --------------------------------------------------------------- the waitlist
+
+/// The waitlist's sign-in as a browser does it, up to the return from the
+/// identity service: the `state` it was given, and the `vr_waitlist_auth`
+/// cookie it was set.
+async fn start_waitlist_sign_in(h: &Harness) -> (String, String, Reply) {
+    let r = h.get("/waitlist").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let location = r.header("location").unwrap();
+    let state = query_of(&location, "state").expect("state is sent");
+    let auth = pair(&set_cookie(&r, "vr_waitlist_auth").expect("the sign-in is remembered"));
+    (state, auth, r)
+}
+
+/// A full waitlist sign-in as `sub`, ending on the waitlist page.
+async fn join_waitlist(h: &Harness, sub: &str) -> Browser {
+    let (state, auth, _) = start_waitlist_sign_in(h).await;
+    h.tokens.give_token(&h.waitlist_token(sub));
+    let r = h
+        .send(
+            "GET",
+            &format!("/waitlist/callback?code=the-code&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert_eq!(r.header("location").as_deref(), Some("/waitlist"));
+    let cookie = pair(&set_cookie(&r, "vr_waitlist").expect("signed in to the waitlist"));
+    let page = h
+        .send("GET", "/waitlist", &[("cookie", cookie.clone())], "")
+        .await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    Browser {
+        csrf: csrf_in(&page.body),
+        cookie,
+    }
+}
+
+async fn entry_of(h: &Harness, sub: &str) -> Option<crate::store::WaitlistEntry> {
+    h.store
+        .waitlist_entries()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|e| e.subject == sub)
+}
+
+#[tokio::test]
+async fn waitlist_routes_are_404_when_off() {
+    let h = harness().await;
+    assert!(h.app.waitlist_verifier.get().is_none());
+    // `shape` is status, every header (but the date) and the body, so "the
+    // same as an unknown path" means the same in all three.
+    let unknown_get = shape(&h.get("/no-such-page").await);
+    assert_eq!(unknown_get.0, StatusCode::NOT_FOUND);
+    assert!(!unknown_get.1.is_empty(), "the comparison includes headers");
+    let unknown_post = shape(&h.send("POST", "/no-such-page", &[], "").await);
+    for path in ["/waitlist", "/waitlist/callback?code=c&state=s"] {
+        assert_eq!(shape(&h.get(path).await), unknown_get, "GET {path}");
+    }
+    for path in ["/waitlist", "/waitlist/remove"] {
+        let headers = [
+            ("origin", PUBLIC_URL.to_string()),
+            ("cookie", "vr_waitlist=x".to_string()),
+        ];
+        let r = h.send("POST", path, &headers, "csrf=x&ai_app=claude").await;
+        assert_eq!(shape(&r), unknown_post, "POST {path}");
+    }
+    assert!(h.store.waitlist_entries().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn waitlist_sign_in_joins_and_shows_the_page() {
+    let h = waitlist_harness().await;
+    let (_, _, start) = start_waitlist_sign_in(&h).await;
+    let location = start.header("location").unwrap();
+    assert!(
+        location.starts_with("https://auth.example.test/"),
+        "{location}"
+    );
+    assert_eq!(
+        query_of(&location, "client_id").as_deref(),
+        Some(WAITLIST_CLIENT)
+    );
+    assert_eq!(
+        query_of(&location, "redirect_uri").as_deref(),
+        Some(format!("{PUBLIC_URL}/waitlist/callback").as_str())
+    );
+    let scope = query_of(&location, "scope").unwrap();
+    assert!(scope.starts_with("openid "), "{scope}");
+    assert!(
+        scope.contains(&format!("urn:zitadel:iam:org:id:{WAITLIST_ORG}")),
+        "{scope}"
+    );
+    assert!(
+        scope.contains(&vitruvian_mcp_auth::audience_scope_for(
+            crate::http::tests::WAITLIST_PROJECT
+        )),
+        "{scope}"
+    );
+    assert_eq!(
+        query_of(&location, "prompt").as_deref(),
+        Some("select_account")
+    );
+    assert_eq!(
+        query_of(&location, "code_challenge_method").as_deref(),
+        Some("S256")
+    );
+    let auth = set_cookie(&start, "vr_waitlist_auth").unwrap();
+    for part in ["HttpOnly", "SameSite=Lax", "Secure", "Path=/waitlist"] {
+        assert!(auth.contains(part), "{auth}");
+    }
+    assert!(entry_of(&h, ALICE).await.is_none(), "nothing yet");
+
+    let b = join_waitlist(&h, ALICE).await;
+    let e = entry_of(&h, ALICE)
+        .await
+        .expect("signing in joins the list");
+    assert_eq!((e.ai_app, e.use_case), (None, None));
+    assert_eq!(h.app.dashboard.waitlist_sessions.count(), 1);
+    assert_eq!(
+        h.app.dashboard.sessions.count(),
+        0,
+        "not a dashboard session"
+    );
+
+    let page = b.get(&h, "/waitlist").await;
+    assert_eq!(
+        page.header("content-security-policy").as_deref(),
+        Some(CSP_EXPECTED)
+    );
+    let body = &page.body;
+    for text in [
+        "<h1>You're on the list</h1>",
+        "We'll email you when there's a spot.",
+        "Which AI app do you use most?",
+        "Choose one",
+        ">Claude<",
+        ">ChatGPT<",
+        ">Gemini<",
+        ">Other<",
+        "What would you use Vitruvian Desktop Relay for?",
+        "maxlength=\"500\"",
+        "action=\"/waitlist\"",
+        "action=\"/waitlist/remove\"",
+        "Save",
+        "Already invited?",
+        "href=\"/auth/login\"",
+        "Remove me from the list",
+    ] {
+        assert!(body.contains(text), "missing {text:?} in {body}");
+    }
+    assert!(!body.contains("Saved. Thanks."));
+    assert!(!body.contains("/auth/logout"), "no dashboard sign-out here");
+    assert!(
+        !body.contains("keeps which tool ran"),
+        "not the dashboard's footer"
+    );
+    assert!(
+        body.contains(
+            "We keep your answers until you remove yourself, or 12 months after your last visit."
+        ),
+        "{body}"
+    );
+    assert!(
+        body.contains("href=\"https://vitruviansoftware.dev/privacy/\""),
+        "{body}"
+    );
+    assert!(
+        !body.contains("href=\"/devices\""),
+        "no dashboard navigation here"
+    );
+    assert!(!body.contains(ALICE), "the page does not show who you are");
+
+    // Joining says nothing about anybody in the logs.
+    let logs = h.logs();
+    assert!(logs.contains("waitlist_signin"), "{logs}");
+    assert!(!logs.contains(ALICE), "{logs}");
+}
+
+#[tokio::test]
+async fn waitlist_sign_in_refuses_other_tokens_and_a_wrong_state() {
+    let h = waitlist_harness().await;
+    // A dashboard token (right person, wrong client and project).
+    let (state, auth, _) = start_waitlist_sign_in(&h).await;
+    h.tokens.give_token(&h.dashboard_token(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/waitlist/callback?code=c&state={state}"),
+            &[("cookie", auth.clone())],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(set_cookie(&r, "vr_waitlist").is_none());
+    // Even a refused sign-in is a waitlist page, with the waitlist's footer.
+    assert!(
+        r.body.contains("https://vitruviansoftware.dev/privacy/"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("keeps which tool ran"), "{}", r.body);
+    // A state that is not the one sent.
+    h.tokens.give_token(&h.waitlist_token(ALICE));
+    let r = h
+        .send(
+            "GET",
+            "/waitlist/callback?code=c&state=forged",
+            &[("cookie", auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    // No sign-in started at all.
+    let r = h.get("/waitlist/callback?code=c&state=x").await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(h.store.waitlist_entries().await.unwrap().is_empty());
+    assert_eq!(h.app.dashboard.waitlist_sessions.count(), 0);
+    // The dashboard's sign-in cookie is not the waitlist's.
+    let (dash_state, dash_auth, _) = start_sign_in(&h).await;
+    h.tokens.give_token(&h.waitlist_token(ALICE));
+    let r = h
+        .send(
+            "GET",
+            &format!("/waitlist/callback?code=c&state={dash_state}"),
+            &[("cookie", dash_auth)],
+            "",
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+}
+
+#[tokio::test]
+async fn waitlist_session_cannot_open_dashboard_pages() {
+    let h = waitlist_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    let wait = join_waitlist(&h, ALICE).await;
+    for path in [
+        "/devices".to_string(),
+        format!("/devices/{device}"),
+        "/activity".to_string(),
+    ] {
+        let signed_out = shape(&h.get(&path).await);
+        assert_eq!(signed_out.0, StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(shape(&wait.get(&h, &path).await), signed_out, "{path}");
+    }
+    // And the other way: a dashboard session is not a waitlist one.
+    let dash = sign_in(&h, ALICE).await;
+    let r = dash.get(&h, "/waitlist").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r
+        .header("location")
+        .unwrap()
+        .contains("client_id=waitlist-client"));
+    let r = dash
+        .post_as(
+            &h,
+            "/waitlist",
+            &[("ai_app", "claude")],
+            Some(&dash.csrf),
+            Some(PUBLIC_URL),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.header("location").as_deref(), Some("/waitlist"));
+    assert_eq!(entry_of(&h, ALICE).await.unwrap().ai_app, None);
+    // The waitlist's CSRF token does not work on a dashboard form.
+    let r = dash
+        .post_as(&h, "/auth/logout", &[], Some(&wait.csrf), Some(PUBLIC_URL))
+        .await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn waitlist_post_needs_csrf_and_origin() {
+    let h = waitlist_harness().await;
+    let b = join_waitlist(&h, ALICE).await;
+    for path in ["/waitlist", "/waitlist/remove"] {
+        let fields = [("ai_app", "claude"), ("use_case", "hello")];
+        let cases = [
+            ("no csrf", None, Some(PUBLIC_URL)),
+            ("wrong csrf", Some("not-the-token"), Some(PUBLIC_URL)),
+            ("no origin", Some(b.csrf.as_str()), None),
+            (
+                "wrong origin",
+                Some(b.csrf.as_str()),
+                Some("https://evil.example"),
+            ),
+            ("null origin", Some(b.csrf.as_str()), Some("null")),
+        ];
+        for (why, csrf, origin) in cases {
+            let r = b.post_as(&h, path, &fields, csrf, origin).await;
+            assert_eq!(r.status, StatusCode::FORBIDDEN, "{path}: {why}");
+            assert!(
+                !r.body.contains("/auth/logout"),
+                "{path}: {why}: no dashboard chrome"
+            );
+            assert!(!r.body.contains("keeps which tool ran"), "{path}: {why}");
+            assert!(
+                r.body.contains("href=\"/waitlist\""),
+                "{path}: {why}: the way on is the waitlist: {}",
+                r.body
+            );
+        }
+        let e = entry_of(&h, ALICE).await.expect("still on the list");
+        assert_eq!((e.ai_app, e.use_case), (None, None), "{path}");
+        assert_eq!(h.app.dashboard.waitlist_sessions.count(), 1, "{path}");
+    }
+    // Without a session a post goes back to the start, whatever it carries.
+    for path in ["/waitlist", "/waitlist/remove"] {
+        let r = h
+            .send(
+                "POST",
+                path,
+                &[("origin", PUBLIC_URL.to_string())],
+                &format!("csrf={}", b.csrf),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(r.header("location").as_deref(), Some("/waitlist"), "{path}");
+    }
+    assert!(entry_of(&h, ALICE).await.is_some());
+}
+
+#[tokio::test]
+async fn waitlist_answers_are_checked() {
+    let h = waitlist_harness().await;
+    let b = join_waitlist(&h, ALICE).await;
+
+    // An app that is not one of the four: refused, and nothing is saved,
+    // not even the other answer sent with it.
+    let r = b
+        .post(
+            &h,
+            "/waitlist",
+            &[("ai_app", "grok"), ("use_case", "to chat")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.body);
+    assert!(
+        !r.body.contains("grok") && !r.body.contains("to chat"),
+        "{}",
+        r.body
+    );
+    let e = entry_of(&h, ALICE).await.unwrap();
+    assert_eq!((e.ai_app, e.use_case), (None, None));
+
+    // Each of the four is kept as its value.
+    for app in ["claude", "chatgpt", "gemini", "other"] {
+        let r = b.post(&h, "/waitlist", &[("ai_app", app)]).await;
+        assert_eq!(r.status, StatusCode::SEE_OTHER, "{app}: {}", r.body);
+        assert_eq!(r.header("location").as_deref(), Some("/waitlist?saved=1"));
+        assert_eq!(
+            entry_of(&h, ALICE).await.unwrap().ai_app.as_deref(),
+            Some(app)
+        );
+    }
+    let page = b.get(&h, "/waitlist?saved=1").await;
+    assert!(page.body.contains("Saved. Thanks."), "{}", page.body);
+    assert!(
+        page.body.contains("value=\"other\" selected"),
+        "{}",
+        page.body
+    );
+    assert!(!b.get(&h, "/waitlist").await.body.contains("Saved. Thanks."));
+
+    // Longer than 500 characters: the first 500 are kept (characters, not
+    // bytes), and the answer is trimmed.
+    let long: String = (0..600)
+        .map(|i| char::from(b'a' + (i % 26) as u8))
+        .collect();
+    let r = b
+        .post(
+            &h,
+            "/waitlist",
+            &[("ai_app", "claude"), ("use_case", &format!("  {long}  "))],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let e = entry_of(&h, ALICE).await.unwrap();
+    assert_eq!(e.use_case.as_deref(), Some(&long[..500]));
+    let wide = "é".repeat(600);
+    let r = b.post(&h, "/waitlist", &[("use_case", &wide)]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let e = entry_of(&h, ALICE).await.unwrap();
+    assert_eq!(e.use_case.as_deref(), Some("é".repeat(500).as_str()));
+    assert_eq!(e.ai_app, None, "an empty app is not answered");
+
+    // Nothing but spaces is not an answer.
+    let r = b
+        .post(&h, "/waitlist", &[("ai_app", ""), ("use_case", " \t\n ")])
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let e = entry_of(&h, ALICE).await.unwrap();
+    assert_eq!((e.ai_app, e.use_case), (None, None));
+
+    // What was said stays out of the logs.
+    let r = b
+        .post(
+            &h,
+            "/waitlist",
+            &[("ai_app", "gemini"), ("use_case", "private-words-xyz")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let logs = h.logs();
+    assert!(
+        !logs.contains("private-words-xyz") && !logs.contains(ALICE),
+        "{logs}"
+    );
+}
+
+#[tokio::test]
+async fn waitlist_answers_render_escaped() {
+    let h = waitlist_harness().await;
+    let b = join_waitlist(&h, ALICE).await;
+    let nasty = "<script>alert(1)</script> \"quoted\" & 'single'";
+    let r = b
+        .post(
+            &h,
+            "/waitlist",
+            &[("ai_app", "claude"), ("use_case", nasty)],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let page = b.get(&h, "/waitlist").await;
+    assert!(
+        page.body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("<script>"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("&quot;quoted&quot; &amp; &#39;single&#39;"),
+        "{}",
+        page.body
+    );
+    // A closing tag cannot end the box early.
+    let r = b
+        .post(&h, "/waitlist", &[("use_case", "</textarea><b>x</b>")])
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let page = b.get(&h, "/waitlist").await;
+    assert!(
+        page.body.contains("&lt;/textarea&gt;&lt;b&gt;"),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("<b>x</b>"));
+}
+
+static WAITLIST_SKEW: AtomicU64 = AtomicU64::new(0);
+
+fn waitlist_clock() -> u64 {
+    crate::http::tests::now_secs() + WAITLIST_SKEW.load(Ordering::SeqCst)
+}
+
+#[tokio::test]
+async fn remove_then_rejoin_starts_fresh() {
+    let h = waitlist_harness_with(Timing {
+        clock: waitlist_clock,
+        ..Timing::default()
+    })
+    .await;
+    let b = join_waitlist(&h, ALICE).await;
+    let r = b
+        .post(
+            &h,
+            "/waitlist",
+            &[("ai_app", "claude"), ("use_case", "remote work")],
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    let first = entry_of(&h, ALICE).await.unwrap();
+    assert_eq!(first.ai_app.as_deref(), Some("claude"));
+    let other = join_waitlist(&h, BOB).await;
+
+    let r = b.post(&h, "/waitlist/remove", &[]).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(
+        r.body.contains("<h1>You're off the list</h1>"),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("href=\"/waitlist\""), "{}", r.body);
+    assert!(!r.body.contains("/auth/logout"));
+    assert!(!r.body.contains("keeps which tool ran"), "{}", r.body);
+    assert!(
+        r.body.contains("https://vitruviansoftware.dev/privacy/"),
+        "{}",
+        r.body
+    );
+    let cleared = set_cookie(&r, "vr_waitlist").expect("the session cookie is cleared");
+    assert!(cleared.contains("Max-Age=0"), "{cleared}");
+    assert!(entry_of(&h, ALICE).await.is_none(), "answers go with it");
+    assert!(entry_of(&h, BOB).await.is_some(), "nobody else is touched");
+    assert_eq!(
+        h.app.dashboard.waitlist_sessions.count(),
+        1,
+        "only Bob's is left"
+    );
+    assert_eq!(other.get(&h, "/waitlist").await.status, StatusCode::OK);
+
+    // The old cookie is no session now: the page starts a sign-in.
+    let r = b.get(&h, "/waitlist").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert!(r
+        .header("location")
+        .unwrap()
+        .contains("client_id=waitlist-client"));
+    // Another browser of hers, still holding a session, does not put her
+    // back on the list by itself.
+    let again = join_waitlist(&h, ALICE).await;
+    let second_browser = join_waitlist(&h, ALICE).await;
+    assert_ne!(again.cookie, second_browser.cookie);
+    let r = second_browser.post(&h, "/waitlist/remove", &[]).await;
+    assert_eq!(r.status, StatusCode::OK);
+    assert!(entry_of(&h, ALICE).await.is_none());
+    let r = again.get(&h, "/waitlist").await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    assert!(r
+        .header("location")
+        .unwrap()
+        .contains("client_id=waitlist-client"));
+    assert!(
+        entry_of(&h, ALICE).await.is_none(),
+        "viewing does not rejoin"
+    );
+    let r = again.post(&h, "/waitlist", &[("ai_app", "gemini")]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER);
+    assert_eq!(r.header("location").as_deref(), Some("/waitlist"));
+    assert!(
+        entry_of(&h, ALICE).await.is_none(),
+        "saving does not rejoin"
+    );
+
+    // Signing in again is a new entry: no answers, a later `joined_at`.
+    WAITLIST_SKEW.store(30, Ordering::SeqCst);
+    let fresh = join_waitlist(&h, ALICE).await;
+    let second = entry_of(&h, ALICE).await.expect("back on the list");
+    assert_eq!(
+        (second.ai_app.clone(), second.use_case.clone()),
+        (None, None)
+    );
+    assert!(
+        second.joined_at > first.joined_at,
+        "{second:?} vs {first:?}"
+    );
+    let page = fresh.get(&h, "/waitlist").await;
+    assert!(!page.body.contains("remote work"), "{}", page.body);
+    WAITLIST_SKEW.store(0, Ordering::SeqCst);
+}
+
+#[tokio::test]
+async fn waitlist_sign_ins_do_not_evict_dashboard_sessions() {
+    let h = waitlist_harness().await;
+    let dash = sign_in(&h, ALICE).await;
+    // ALICE signs in to the waitlist far more often than one store would
+    // keep sessions for one person (8): if the waitlist shared the
+    // dashboard's store, her dashboard session would be the first to go.
+    // Separate stores leave it alone.
+    for i in 0..30 {
+        join_waitlist(&h, ALICE).await;
+        join_waitlist(&h, &format!("visitor-{i}")).await;
+    }
+    assert_eq!(h.app.dashboard.sessions.count(), 1);
+    assert_eq!(dash.get(&h, "/devices").await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn role_missing_page_links_to_waitlist_when_on() {
+    async fn uninvited_page(h: &Harness) -> Reply {
+        let (state, auth, _) = start_sign_in(h).await;
+        h.tokens.give_token(&crate::http::tests::mint_with_role(
+            &h.rsa,
+            crate::http::tests::DASHBOARD_CLIENT,
+            ALICE,
+            Some(crate::http::tests::now_secs() + 600),
+            None,
+        ));
+        h.send(
+            "GET",
+            &format!("/auth/callback?code=c&state={state}"),
+            &[("cookie", auth)],
+            "",
+        )
+        .await
+    }
+    let on = waitlist_harness().await;
+    let r = uninvited_page(&on).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(
+        r.body.contains(
+            "Your account signed in, but it has not been invited to Vitruvian Desktop Relay yet."
+        ),
+        "{}",
+        r.body
+    );
+    assert!(r.body.contains("href=\"/waitlist\""), "{}", r.body);
+    assert!(r.body.contains("Join the waitlist"), "{}", r.body);
+    assert!(set_cookie(&r, "vr_session").is_none());
+
+    // With the waitlist off the page is what it was.
+    let off = harness().await;
+    let r = uninvited_page(&off).await;
+    assert_eq!(r.status, StatusCode::FORBIDDEN, "{}", r.body);
+    assert!(
+        r.body.contains("Ask the person who runs it to invite you"),
+        "{}",
+        r.body
+    );
+    assert!(!r.body.contains("/waitlist"), "{}", r.body);
+    assert!(!r.body.contains("Join the waitlist"), "{}", r.body);
+    assert!(
+        r.body.contains("keeps which tool ran"),
+        "the dashboard keeps its footer"
+    );
+}
+
+// ------------------------------------------------------ the waitlist admin page
+
+/// What the relay says to a path it does not have.
+async fn unknown_path(h: &Harness) -> (StatusCode, Vec<(String, String)>, String) {
+    let r = h.get("/no-such-page").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    shape(&r)
+}
+
+#[tokio::test]
+async fn admin_page_lists_entries_for_admins() {
+    let h = admin_harness(ALICE, true).await;
+    // Newest first: BOB joined last. BOB has added a Mac; CAROL has not.
+    // Joined at fixed, different times, so the order does not depend on the
+    // clock; signing in again keeps the time they joined.
+    let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+    h.store
+        .join_waitlist("carol-sub", at(1_700_000_000))
+        .await
+        .unwrap();
+    h.store.join_waitlist(BOB, at(1_700_000_060)).await.unwrap();
+    let carol = join_waitlist(&h, "carol-sub").await;
+    carol
+        .post(
+            &h,
+            "/waitlist",
+            &[
+                ("ai_app", "gemini"),
+                ("use_case", "Fix my downloads folder"),
+            ],
+        )
+        .await;
+    let bob = join_waitlist(&h, BOB).await;
+    bob.post(&h, "/waitlist", &[("ai_app", "claude")]).await;
+    h.new_device(BOB).await;
+
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for want in [
+        "2 people on the waitlist",
+        "To invite someone, add their sign-in id to <code>inviteUserIds</code> in \
+         <code>infrastructure/pulumi/platform/zitadel-apps-relay</code> and merge.",
+        "<th>Joined</th>",
+        "<th>AI app</th>",
+        "<th>What for</th>",
+        "<th>Added a Mac</th>",
+        "<th>Sign-in id</th>",
+        "<code>carol-sub</code>",
+        &format!("<code>{BOB}</code>"),
+        "Gemini",
+        "Claude",
+        "Fix my downloads folder",
+        "2023-11-14 22:14:20 UTC",
+        "2023-11-14 22:13:20 UTC",
+        // The dashboard's own navigation and footer, not the waitlist's.
+        "href=\"/devices\"",
+        "action=\"/auth/logout\"",
+        "keeps which tool ran",
+    ] {
+        assert!(r.body.contains(want), "missing {want:?}: {}", r.body);
+    }
+    assert!(!r.body.contains("until you remove yourself"), "{}", r.body);
+    // Newest first.
+    let (b, c) = (
+        r.body.find(&format!("<code>{BOB}</code>")).unwrap(),
+        r.body.find("<code>carol-sub</code>").unwrap(),
+    );
+    assert!(b < c, "newest first");
+    // Bob has a Mac, Carol does not.
+    let row_of = |sub: &str| {
+        let at = r.body.find(&format!("<code>{sub}</code>")).unwrap();
+        let start = r.body[..at].rfind("<tr>").unwrap();
+        let end = at + r.body[at..].find("</tr>").unwrap();
+        r.body[start..end].to_string()
+    };
+    assert!(row_of(BOB).contains(">Yes<"), "{}", row_of(BOB));
+    assert!(
+        row_of("carol-sub").contains(">No<"),
+        "{}",
+        row_of("carol-sub")
+    );
+    // Nothing was written by looking, and the page is not a waitlist page.
+    assert_eq!(h.store.waitlist_entries().await.unwrap().len(), 2);
+    assert_eq!(r.header("cache-control").as_deref(), Some("no-store"));
+}
+
+#[tokio::test]
+async fn admin_page_says_so_when_nobody_is_waiting() {
+    let h = admin_harness(ALICE, true).await;
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("0 people on the waitlist"), "{}", r.body);
+    assert!(!r.body.contains("<table"), "{}", r.body);
+    // One is "1 person".
+    join_waitlist(&h, BOB).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert!(r.body.contains("1 person on the waitlist"), "{}", r.body);
+}
+
+#[tokio::test]
+async fn admin_page_is_not_found_for_others() {
+    let h = admin_harness(ALICE, true).await;
+    let unknown = unknown_path(&h).await;
+
+    // Signed in, but not an admin: the same bytes as a path that is not
+    // there, however many entries there are.
+    join_waitlist(&h, BOB).await;
+    let other = sign_in(&h, BOB).await;
+    assert_eq!(shape(&other.get(&h, "/admin/waitlist").await), unknown);
+
+    // No dashboard session: the same answer, not a sign-in redirect.
+    let anon = h.get("/admin/waitlist").await;
+    assert_eq!(shape(&anon), unknown);
+    assert_eq!(anon.status, StatusCode::NOT_FOUND);
+
+    // A waitlist session is not a dashboard one, even for an admin's id.
+    let waiting = join_waitlist(&h, ALICE).await;
+    let r = waiting.get(&h, "/admin/waitlist").await;
+    assert_eq!(shape(&r), shape(&anon));
+
+    // Naming nobody an admin leaves everybody out.
+    let none = admin_harness("", true).await;
+    let unknown = unknown_path(&none).await;
+    let b = sign_in(&none, ALICE).await;
+    assert_eq!(shape(&b.get(&none, "/admin/waitlist").await), unknown);
+
+    // The page answers GET only: a POST is a path that is not there.
+    let r = sign_in(&h, ALICE)
+        .await
+        .post(&h, "/admin/waitlist", &[])
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+}
+
+#[tokio::test]
+async fn admin_page_is_404_when_waitlist_off() {
+    let h = admin_harness(ALICE, false).await;
+    assert!(h.app.waitlist_verifier.get().is_none());
+    let unknown = unknown_path(&h).await;
+    // Signed out, signed in as an admin, signed in as nobody in particular:
+    // all the same as a path that is not there.
+    assert_eq!(shape(&h.get("/admin/waitlist").await), unknown);
+    let admin = sign_in(&h, ALICE).await;
+    assert_eq!(shape(&admin.get(&h, "/admin/waitlist").await), unknown);
+    let other = sign_in(&h, BOB).await;
+    assert_eq!(shape(&other.get(&h, "/admin/waitlist").await), unknown);
+}
+
+#[tokio::test]
+async fn admin_page_escapes_answers() {
+    let h = admin_harness(ALICE, true).await;
+    let evil = "<script>alert(\"x\")</script> & 'y'";
+    let b = join_waitlist(&h, "<b>sub</b>").await;
+    let r = b.post(&h, "/waitlist", &[("use_case", evil)]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(!r.body.contains("<script>"), "{}", r.body);
+    assert!(!r.body.contains("<b>sub</b>"), "{}", r.body);
+    assert!(
+        r.body
+            .contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains("<code>&lt;b&gt;sub&lt;/b&gt;</code>"),
+        "{}",
+        r.body
+    );
 }

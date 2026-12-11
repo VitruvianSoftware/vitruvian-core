@@ -54,12 +54,17 @@ pub fn expected_line(expect: &str, value: &str) -> String {
     expect.replace("{v}", value.rsplit('@').next().unwrap_or(value))
 }
 
-/// Whether any line of `rendered`, trimmed of surrounding whitespace, is
-/// exactly `line`.
+/// Whether `rendered` has `line` as a line, trimmed of surrounding whitespace.
+/// `line` may hold several lines (`\n`-separated, e.g. an env var's `name:`
+/// then its `value:`): then they must appear next to each other, in order, so a
+/// value rendered under the wrong name does not match.
 pub fn has_exact_line(rendered: &[u8], line: &str) -> bool {
-    rendered
+    let want: Vec<&[u8]> = line.split('\n').map(|l| l.as_bytes()).collect();
+    let have: Vec<&[u8]> = rendered
         .split(|&c| c == b'\n')
-        .any(|l| l.trim_ascii() == line.as_bytes())
+        .map(|l| l.trim_ascii())
+        .collect();
+    have.windows(want.len()).any(|w| w == want.as_slice())
 }
 
 /// Chart-dir → value guards beyond `required`. Declared, not derived: an
@@ -113,6 +118,58 @@ pub const VALUE_CONTROLS: &[ValueControl] = &[
         good: &["400000000000000001", "400571151425734985"],
         good_with: &[],
         expect: "value: \"{v}\"",
+    },
+    // The waitlist (waitlist ids in the CI values) is all or nothing: the relay
+    // refuses to start with only some of WAITLIST_CLIENT_ID, WAITLIST_PROJECT_ID
+    // and WAITLIST_ORG_ID, so the chart refuses an empty one of the three while
+    // the others are set (_helpers.tpl waitlistCheck). Each renders as its own
+    // env var: `expect` is the "- name:" line then the value line, so a value under
+    // the wrong variable fails.
+    //
+    // The client id must also be none of the other clients' ids (the relay's own
+    // refusal): bad ids are one in mcpClientIds (claudeV2), the connector's, the
+    // dashboard's and the apps client's (all four are set in the CI values).
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistClientId",
+        bad: &[
+            "",
+            "400571151425734985",
+            "400571151425800521",
+            "400571151492909385",
+            "400000000000000001",
+        ],
+        good: &["400000000000000002", "400000000000000099"],
+        good_with: &[],
+        expect: "- name: WAITLIST_CLIENT_ID\nvalue: \"{v}\"",
+    },
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistProjectId",
+        bad: &[""],
+        good: &["400000000000000003", "400000000000000099"],
+        good_with: &[],
+        expect: "- name: WAITLIST_PROJECT_ID\nvalue: \"{v}\"",
+    },
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.waitlistOrgId",
+        bad: &[""],
+        good: &["400000000000000004", "400000000000000099"],
+        good_with: &[],
+        expect: "- name: WAITLIST_ORG_ID\nvalue: \"{v}\"",
+    },
+    // The waitlist pages use the dashboard's /static/ and /auth/login routes,
+    // which exist only while the dashboard is on, so an empty dashboard client
+    // id refuses the render while the waitlist ids are set (_helpers.tpl
+    // waitlistCheck).
+    ValueControl {
+        chart_dir: "apps/suites/vitruvian-relay/relay/deploy/chart",
+        path: "oidc.dashboardClientId",
+        bad: &[""],
+        good: &["400000000000000050", "400000000000000051"],
+        good_with: &[],
+        expect: "- name: DASHBOARD_CLIENT_ID\nvalue: \"{v}\"",
     },
 ];
 
@@ -602,6 +659,18 @@ mod tests {
             out,
             &expected_line("image: r@{v}", "sha256:a")
         ));
+    }
+
+    #[test]
+    fn multi_line_expect_needs_adjacent_lines_in_order() {
+        let out = b"env:\n  - name: A\n    value: \"1\"\n  - name: B\n    value: \"2\"\n";
+        assert!(has_exact_line(out, "- name: A\nvalue: \"1\""));
+        assert!(has_exact_line(out, "- name: B\nvalue: \"2\""));
+        // The right value under the wrong name, or lines apart, is no match.
+        assert!(!has_exact_line(out, "- name: A\nvalue: \"2\""));
+        assert!(!has_exact_line(out, "- name: B\nvalue: \"1\""));
+        assert!(!has_exact_line(out, "- name: A\nname: B"));
+        assert!(!has_exact_line(out, "value: \"2\"\n- name: B"));
     }
 
     #[test]

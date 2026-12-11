@@ -59,6 +59,11 @@ pub(crate) const BOB: &str = "bob";
 /// The Zitadel role that lets a person in.
 pub(crate) const ROLE: &str = "relay-user";
 pub(crate) const DASHBOARD_CLIENT: &str = "dashboard-client";
+/// The waitlist sign-in's client and Zitadel project (neither is the invited
+/// people's), and the Vitruvian organisation it signs people up in.
+pub(crate) const WAITLIST_CLIENT: &str = "waitlist-client";
+pub(crate) const WAITLIST_PROJECT: &str = "987654321";
+pub(crate) const WAITLIST_ORG: &str = "555555555";
 const ACCEPT: &str = "application/json, text/event-stream";
 
 // A throwaway 2048-bit RSA key (PKCS#8 DER, base64url), the same test-only key
@@ -132,17 +137,46 @@ pub(crate) fn mint_with_role(
     exp: Option<u64>,
     role: Option<&str>,
 ) -> String {
+    mint_in_project(pair, PROJECT_ID, client_id, sub, exp, role)
+}
+
+/// As [`mint_with_role`], for a token whose audience is `project` (the relay's
+/// own project, or the waitlist's).
+pub(crate) fn mint_in_project(
+    pair: &RsaKeyPair,
+    project: &str,
+    client_id: &str,
+    sub: &str,
+    exp: Option<u64>,
+    role: Option<&str>,
+) -> String {
+    mint_in_projects(pair, &[project], project, client_id, sub, exp, role)
+}
+
+/// As [`mint_in_project`], for a token whose audience lists every project in
+/// `audience` (a caller can ask for any project's audience scope), with the
+/// role claim of `role_project`.
+pub(crate) fn mint_in_projects(
+    pair: &RsaKeyPair,
+    audience: &[&str],
+    role_project: &str,
+    client_id: &str,
+    sub: &str,
+    exp: Option<u64>,
+    role: Option<&str>,
+) -> String {
+    let project = role_project;
     let now = now_secs();
     let header = b64url(json!({"alg": "RS256", "kid": "k1"}).to_string().as_bytes());
     let mut claims = json!({
-        "iss": ISSUER, "aud": [PROJECT_ID], "sub": sub, "client_id": client_id,
+        "iss": ISSUER, "aud": audience, "sub": sub, "client_id": client_id,
         "iat": now,
     });
     if let Some(exp) = exp {
         claims["exp"] = json!(exp);
     }
     if let Some(role) = role {
-        claims[format!("urn:zitadel:iam:org:project:{PROJECT_ID}:roles")] =
+        claims[format!("urn:zitadel:iam:org:project:{project}:roles")] =
             json!({ role: { "org-1": "example.test" } });
     }
     let input = format!("{header}.{}", b64url(claims.to_string().as_bytes()));
@@ -377,6 +411,39 @@ pub(crate) async fn app_harness_with(timing: Timing) -> Harness {
     .await
 }
 
+/// A relay with the waitlist sign-in turned on (its client, project and
+/// organisation set), so [`App::waitlist_verifier`] is present.
+pub(crate) async fn waitlist_harness() -> Harness {
+    waitlist_harness_with(Timing::default()).await
+}
+
+/// [`waitlist_harness`] with its own timing.
+pub(crate) async fn waitlist_harness_with(timing: Timing) -> Harness {
+    harness_env(
+        timing,
+        &[
+            ("WAITLIST_CLIENT_ID", WAITLIST_CLIENT.to_string()),
+            ("WAITLIST_PROJECT_ID", WAITLIST_PROJECT.to_string()),
+            ("WAITLIST_ORG_ID", WAITLIST_ORG.to_string()),
+        ],
+    )
+    .await
+}
+
+/// A relay whose `ADMIN_SUBJECTS` are `admins` (comma-separated), with the
+/// waitlist on or off.
+pub(crate) async fn admin_harness(admins: &str, waitlist_on: bool) -> Harness {
+    let mut extra = vec![("ADMIN_SUBJECTS", admins.to_string())];
+    if waitlist_on {
+        extra.extend([
+            ("WAITLIST_CLIENT_ID", WAITLIST_CLIENT.to_string()),
+            ("WAITLIST_PROJECT_ID", WAITLIST_PROJECT.to_string()),
+            ("WAITLIST_ORG_ID", WAITLIST_ORG.to_string()),
+        ]);
+    }
+    harness_env(Timing::default(), &extra).await
+}
+
 /// The standard environment, with `extra` set over it.
 async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
     let rsa = rsa_key();
@@ -417,6 +484,7 @@ async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
         .unwrap()
     };
     let mcp_ids = settings.mcp_client_ids.clone();
+    let waitlist = crate::config::build_waitlist_verifier(&settings, "vitruvian-relay-test");
     let store = Arc::new(MemStore::new());
     let logs = Arc::new(Mutex::new(Vec::new()));
     let sink_logs = logs.clone();
@@ -430,6 +498,10 @@ async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
         timing,
         sink,
     );
+    let app = match waitlist {
+        Some(verifier) => app.with_waitlist(verifier.unwrap()),
+        None => app,
+    };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(serve(listener, app.clone()));
@@ -455,6 +527,35 @@ impl Harness {
 
     pub(crate) fn dashboard_token(&self, sub: &str) -> String {
         mint(&self.rsa, DASHBOARD_CLIENT, sub)
+    }
+
+    /// A token from the waitlist sign-in: its own client, in its own project,
+    /// and no role (nobody is invited to it).
+    pub(crate) fn waitlist_token(&self, sub: &str) -> String {
+        mint_in_project(
+            &self.rsa,
+            WAITLIST_PROJECT,
+            WAITLIST_CLIENT,
+            sub,
+            Some(now_secs() + 600),
+            None,
+        )
+    }
+
+    /// The strongest forgery a waitlist sign-in can make: the waitlist's own
+    /// client, an audience naming both the relay's project and the waitlist's
+    /// (Zitadel hands out any project's audience scope on request), and the
+    /// `relay-user` role claim. Only the client id pin refuses it.
+    pub(crate) fn waitlist_token_claiming_the_relay(&self, sub: &str) -> String {
+        mint_in_projects(
+            &self.rsa,
+            &[PROJECT_ID, WAITLIST_PROJECT],
+            PROJECT_ID,
+            WAITLIST_CLIENT,
+            sub,
+            Some(now_secs() + 600),
+            Some(ROLE),
+        )
     }
 
     pub(crate) fn logs(&self) -> String {
@@ -1583,6 +1684,193 @@ async fn connect_rejects_token_for_another_client() {
         }
         _ => panic!("expected 401"),
     }
+}
+
+#[tokio::test]
+async fn waitlist_token_is_refused_everywhere_else() {
+    let h = waitlist_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    let token = h.waitlist_token(ALICE);
+    let refused =
+        |status: StatusCode| status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN;
+    let bearer = [("authorization", format!("Bearer {token}"))];
+
+    // An AI app's call.
+    let r = h
+        .send(
+            "POST",
+            &format!("/mcp/d/{device}"),
+            &[bearer[0].clone(), ("accept", ACCEPT.into())],
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string(),
+        )
+        .await;
+    assert!(refused(r.status), "/mcp: {} {}", r.status, r.body);
+    // The same request with an AI app's token gets through, so the refusal
+    // above is about the token and nothing else.
+    let r = h
+        .send(
+            "POST",
+            &format!("/mcp/d/{device}"),
+            &[
+                ("authorization", format!("Bearer {}", h.mcp_token(ALICE))),
+                ("accept", ACCEPT.into()),
+            ],
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string(),
+        )
+        .await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
+
+    // The connector registering a device.
+    let key = ed25519();
+    let r = h
+        .send(
+            "POST",
+            "/devices",
+            &bearer,
+            &json!({"public_key": b64(key.public_key().as_ref())}).to_string(),
+        )
+        .await;
+    assert!(refused(r.status), "/devices: {} {}", r.status, r.body);
+    assert_eq!(names_of(&h, ALICE).await.len(), 1, "nothing was registered");
+
+    // The connector's socket.
+    match h.ws(&token).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert!(refused(resp.status()), "/connect: {}", resp.status())
+        }
+        Err(e) => panic!("expected an HTTP refusal, got {e}"),
+        Ok(_) => panic!("a waitlist token must not open /connect"),
+    }
+}
+
+/// The waitlist's client, with both projects in the audience and the
+/// `relay-user` role: everything but the client id says it is the relay's own
+/// token. Each place that takes the relay's tokens still refuses it, and the
+/// same request with the right client's token gets through.
+#[tokio::test]
+async fn waitlist_client_claiming_the_relay_is_refused_everywhere() {
+    let h = waitlist_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    let token = h.waitlist_token_claiming_the_relay(ALICE);
+    let refused =
+        |status: StatusCode| status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN;
+    let init = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"}).to_string();
+
+    // An AI app's call.
+    let call = |token: String| {
+        let h = &h;
+        let device = device.clone();
+        let init = init.clone();
+        async move {
+            h.send(
+                "POST",
+                &format!("/mcp/d/{device}"),
+                &[
+                    ("authorization", format!("Bearer {token}")),
+                    ("accept", ACCEPT.into()),
+                ],
+                &init,
+            )
+            .await
+        }
+    };
+    let r = call(token.clone()).await;
+    assert!(refused(r.status), "/mcp: {} {}", r.status, r.body);
+    let r = call(h.mcp_token(ALICE)).await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
+
+    // The connector registering a device.
+    let key = ed25519();
+    let register = |token: String| {
+        let h = &h;
+        let body = json!({"public_key": b64(key.public_key().as_ref())}).to_string();
+        async move {
+            h.send(
+                "POST",
+                "/devices",
+                &[("authorization", format!("Bearer {token}"))],
+                &body,
+            )
+            .await
+        }
+    };
+    let r = register(token.clone()).await;
+    assert!(refused(r.status), "/devices: {} {}", r.status, r.body);
+    assert_eq!(names_of(&h, ALICE).await.len(), 1, "nothing was registered");
+    let r = register(h.connector_token(ALICE)).await;
+    assert!(!refused(r.status), "control: {} {}", r.status, r.body);
+
+    // The connector's socket.
+    match h.ws(&token).await {
+        Err(tokio_tungstenite::tungstenite::Error::Http(resp)) => {
+            assert!(refused(resp.status()), "/connect: {}", resp.status())
+        }
+        Err(e) => panic!("expected an HTTP refusal, got {e}"),
+        Ok(_) => panic!("a waitlist client's token must not open /connect"),
+    }
+    assert!(
+        h.ws(&h.connector_token(ALICE)).await.is_ok(),
+        "control: the connector's own token opens /connect"
+    );
+}
+
+#[tokio::test]
+async fn other_tokens_are_refused_by_the_waitlist_verifier() {
+    let h = waitlist_harness().await;
+    let verifier = h
+        .app
+        .waitlist_verifier
+        .get()
+        .cloned()
+        .expect("the waitlist is configured");
+    let check = |token: String| {
+        let verifier = verifier.clone();
+        async move {
+            tokio::task::spawn_blocking(move || verifier.verify(&token))
+                .await
+                .unwrap()
+        }
+    };
+    // Its own token passes, for any subject.
+    for sub in [ALICE, BOB, "someone-never-seen"] {
+        let caller = check(h.waitlist_token(sub)).await.expect("its own token");
+        assert_eq!(caller.subject, sub);
+    }
+    // The relay's three tokens do not: wrong client and wrong project.
+    for (why, token) in [
+        ("a dashboard token", h.dashboard_token(ALICE)),
+        ("a connector token", h.connector_token(ALICE)),
+        ("an AI app's token", h.mcp_token(ALICE)),
+    ] {
+        assert!(check(token).await.is_err(), "{why}");
+    }
+    // Each pin on its own is enough: the waitlist's client in the relay's
+    // project, and another client in the waitlist's project.
+    let exp = Some(now_secs() + 600);
+    let wrong_project = mint_in_project(&h.rsa, PROJECT_ID, WAITLIST_CLIENT, ALICE, exp, None);
+    assert!(check(wrong_project).await.is_err(), "wrong project");
+    let wrong_client =
+        mint_in_project(&h.rsa, WAITLIST_PROJECT, DASHBOARD_CLIENT, ALICE, exp, None);
+    assert!(check(wrong_client).await.is_err(), "wrong client");
+}
+
+#[tokio::test]
+async fn a_second_waitlist_verifier_is_ignored_and_logged() {
+    let h = waitlist_harness().await;
+    let first = h.app.waitlist_verifier.get().cloned().unwrap();
+    let settings = h.app.settings.clone();
+    let again = crate::config::build_waitlist_verifier(&settings, "vitruvian-relay-test")
+        .unwrap()
+        .unwrap();
+    let app = h.app.clone().with_waitlist(again);
+    assert!(Arc::ptr_eq(&first, app.waitlist_verifier.get().unwrap()));
+    assert!(h.logs().contains("waitlist_verifier_already_set"));
+}
+
+#[tokio::test]
+async fn the_waitlist_is_off_without_its_settings() {
+    let h = harness().await;
+    assert!(h.app.waitlist_verifier.get().is_none());
 }
 
 #[tokio::test]

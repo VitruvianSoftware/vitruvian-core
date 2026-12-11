@@ -25,7 +25,7 @@ use std::sync::Arc;
 
 use tokio::net::TcpListener;
 use vitruvian_mcp_auth::{verifier_requiring_role, VerifierConfig};
-use vitruvian_relay::config::{wants_version, Settings};
+use vitruvian_relay::config::{build_waitlist_verifier, wants_version, Settings};
 use vitruvian_relay::http::{serve, App, Timing};
 use vitruvian_relay::metrics::start_metrics;
 use vitruvian_relay::store::{purge_activity_forever, PgStore, Store, ACTIVITY_PURGE_EVERY};
@@ -71,6 +71,12 @@ async fn main() {
     let mcp = verifier_for(settings.mcp_client_ids.clone());
     let connector = verifier_for(vec![settings.connector_client_id.clone()]);
     let dashboard = verifier_for(vec![settings.dashboard_client_id.clone()]);
+    // The waitlist's sign-in is its own client in its own Zitadel project.
+    let waitlist = build_waitlist_verifier(
+        &settings,
+        &format!("vitruvian-relay/{}", env!("CARGO_PKG_VERSION")),
+    )
+    .map(|v| v.unwrap_or_else(|e| fail(format!("configuration error: {e}"))));
     let port = settings.port;
     let metrics_port = settings.metrics_port;
     let log = stdout_log();
@@ -93,7 +99,8 @@ async fn main() {
     .unwrap_or_else(|e| fail(format!("cannot open the device store: {e}")));
     log_event(&log, "store_ready", serde_json::json!({}));
     let store: Arc<dyn Store> = Arc::new(store);
-    // Calls are kept for 30 days: this clears the older ones once an hour.
+    // Calls are kept for 30 days and waitlist entries for a year after they
+    // were last touched: this clears the older ones once an hour.
     tokio::spawn(purge_activity_forever(
         store.clone(),
         log.clone(),
@@ -108,6 +115,10 @@ async fn main() {
         Timing::default(),
         log.clone(),
     );
+    let app = match waitlist {
+        Some(verifier) => app.with_waitlist(verifier),
+        None => app,
+    };
     if let Some(mport) = metrics_port {
         start_metrics(mport, app.link_ends.clone(), &log).await;
     }

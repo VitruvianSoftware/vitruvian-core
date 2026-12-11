@@ -65,6 +65,7 @@ _LIB_SRCS = [
     "src/dashboard/pages.rs",
     "src/dashboard/session.rs",
     "src/dashboard/tests.rs",
+    "src/dashboard/waitlist.rs",
     "src/devices.rs",
     "src/http.rs",
     "src/http_tests.rs",
@@ -234,6 +235,8 @@ rust_test(
         "tests/pg_support.rs",
         "tests/store_pg.rs",
     ],
+    # The upgrade test replays the first migration (include_str!).
+    compile_data = glob(["migrations/*.sql"]),
     crate_root = "tests/store_pg.rs",
     edition = "2021",
     tags = ["manual"],

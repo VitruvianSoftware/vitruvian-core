@@ -45,6 +45,17 @@ oidc:
   requiredRole: "relay-user"
   # appsClientId (placeholder, as above)
   appsClientId: "400000000000000001"
+  # The waitlist is rendered ON here so CI exercises its templates and its
+  # "all three or none" refusal. All three ids are PLACEHOLDERS, deliberately
+  # not the live ones (waitlistClientId, waitlistProjectId, waitlistOrgId
+  # outputs of zitadel-apps-relay). The live values
+  # (gitops/argocd/platform/relay) keep it off until a later PR turns it on.
+  waitlistClientId: "400000000000000002"
+  waitlistProjectId: "400000000000000003"
+  waitlistOrgId: "400000000000000004"
+
+# Placeholder admin (a Zitadel user id), so ADMIN_SUBJECTS is rendered too.
+adminSubjects: "400000000000000005"
 
 # App sign-in is rendered ON here so CI exercises its templates, and its
 # "no client id" refusals. The live values (gitops/argocd/platform/relay) keep it

@@ -340,6 +340,12 @@ pub struct App {
     /// Pinned to the dashboard's own client id: its token works only on
     /// `/auth/*`, and no other token works there.
     pub(crate) dashboard_verifier: Arc<Verifier>,
+    /// Checks a token from the waitlist sign-in: its own client, in its own
+    /// Zitadel project, and any person who signs up. `None` while the
+    /// waitlist is off. It is no other verifier, and no other verifier's token
+    /// passes it, so a waitlist token works nowhere else on the relay. Set
+    /// at most once, by [`App::with_waitlist`].
+    pub(crate) waitlist_verifier: std::sync::OnceLock<Arc<Verifier>>,
     /// Dashboard sessions, and the client that exchanges a sign-in code.
     pub(crate) dashboard: Dashboard,
     pub(crate) store: Arc<dyn Store>,
@@ -388,6 +394,17 @@ pub struct App {
 }
 
 impl App {
+    /// Turns the waitlist on: `verifier` checks its sign-in tokens (see
+    /// [`App::waitlist_verifier`]). A separate step so the many callers of
+    /// `new` stay as they are. It sets the verifier once; a second call keeps
+    /// the first and logs a warning.
+    pub fn with_waitlist(self: Arc<App>, verifier: Verifier) -> Arc<App> {
+        if self.waitlist_verifier.set(Arc::new(verifier)).is_err() {
+            self.log("waitlist_verifier_already_set", json!({}));
+        }
+        self
+    }
+
     pub fn new(
         settings: Settings,
         mcp: Verifier,
@@ -418,6 +435,7 @@ impl App {
             mcp_verifier: Arc::new(mcp),
             connector_verifier: Arc::new(connector),
             dashboard_verifier: Arc::new(dashboard_verifier),
+            waitlist_verifier: std::sync::OnceLock::new(),
             dashboard: Dashboard::new(concat!("vitruvian-relay/", env!("CARGO_PKG_VERSION"))),
             store,
             key_generation: AtomicU64::new(0),

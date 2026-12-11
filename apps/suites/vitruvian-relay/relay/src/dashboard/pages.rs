@@ -30,8 +30,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::devices::DEVICE_NAME_MAX;
 use crate::mcp::ago;
-use crate::store::ACTIVITY_RETENTION_DAYS;
+use crate::store::{WaitlistEntry, ACTIVITY_RETENTION_DAYS};
 
+use super::waitlist::{AI_APPS, USE_CASE_MAX};
 use super::ACTIVITY_PAGE;
 
 /// Escapes text for HTML, in a text position or inside a quoted attribute.
@@ -211,6 +212,12 @@ enum Nav {
     None,
     Computers,
     Activity,
+    /// The waitlist's admin page: the dashboard's header and footer, with no
+    /// link in the navigation lit.
+    Admin,
+    /// A waitlist page: no dashboard navigation, and no dashboard sign-out
+    /// (its form token is the waitlist's, not a dashboard session's).
+    Waitlist,
 }
 
 /// The words for an outcome the relay recorded, and how to colour them.
@@ -248,6 +255,7 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
         }
     };
     let header_right = match ctx.csrf {
+        Some(_) if nav == Nav::Waitlist => String::new(),
         Some(csrf) => format!(
             "<nav class=\"nav\" aria-label=\"Main\">\
              <a href=\"/devices\"{}>Computers</a>\
@@ -261,6 +269,18 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
         ),
         None => String::new(),
     };
+    // The waitlist keeps people's answers, not calls: its footer says that.
+    let footer = if nav == Nav::Waitlist {
+        "<footer><p>We keep your answers until you remove yourself, or 12 months after your \
+         last visit. <a href=\"https://vitruviansoftware.dev/privacy/\">Privacy</a></p></footer>"
+            .to_string()
+    } else {
+        format!(
+            "<footer><p>Vitruvian Desktop Relay keeps which tool ran, when, how long it took and \
+             whether it worked, for {ACTIVITY_RETENTION_DAYS} days. It never keeps what your AI app asked \
+             for or what came back.</p></footer>"
+        )
+    };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n\
          <meta charset=\"utf-8\">\n\
@@ -272,9 +292,7 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
          <header class=\"top\"><div class=\"bar\">\
          <a class=\"brand\" href=\"/\">Vitruvian Desktop Relay</a>{header_right}</div></header>\n\
          <main>\n{main}\n</main>\n\
-         <footer><p>Vitruvian Desktop Relay keeps which tool ran, when, how long it took and \
-         whether it worked, for {ACTIVITY_RETENTION_DAYS} days. It never keeps what your AI app asked \
-         for or what came back.</p></footer>\n\
+         {footer}\n\
          </body>\n</html>\n",
         esc(title)
     )
@@ -359,15 +377,78 @@ pub(crate) fn page_shell(title: &str, main: &str) -> String {
 
 /// A page that only says something: an error, or a dead end, with a way on.
 pub fn message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -> String {
-    let main = format!(
+    layout(ctx, Nav::None, title, &message_html(title, text, link))
+}
+
+fn message_html(title: &str, text: &str, link: (&str, &str)) -> String {
+    format!(
         "<section class=\"message\"><h1>{}</h1><p class=\"lead\">{}</p>\
          <p><a class=\"button\" href=\"{}\">{}</a></p></section>",
         esc(title),
         esc(text),
         esc(link.0),
         esc(link.1)
+    )
+}
+
+/// What a person on the waitlist sees: that they are on it, the two
+/// questions with their answers so far, and a way out. `saved` is true just
+/// after the answers were saved. The form token is `ctx.csrf`.
+pub fn waitlist_page(ctx: Ctx<'_>, entry: &WaitlistEntry, saved: bool) -> String {
+    let csrf = esc(ctx.csrf.unwrap_or(""));
+    let note = if saved {
+        "<p class=\"note ok\" role=\"status\">Saved. Thanks.</p>"
+    } else {
+        ""
+    };
+    let options: String = AI_APPS
+        .iter()
+        .map(|(value, label)| {
+            let selected = if entry.ai_app.as_deref() == Some(*value) {
+                " selected"
+            } else {
+                ""
+            };
+            format!(
+                "<option value=\"{}\"{selected}>{}</option>",
+                esc(value),
+                esc(label)
+            )
+        })
+        .collect();
+    let use_case = esc(entry.use_case.as_deref().unwrap_or(""));
+    let main = format!(
+        "<section class=\"hero\">\
+         <h1>You're on the list</h1>{note}\
+         <p class=\"lead\">We'll email you when there's a spot.</p>\
+         <form method=\"post\" action=\"/waitlist\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <p><label for=\"ai_app\">Which AI app do you use most?</label>\
+         <select id=\"ai_app\" name=\"ai_app\"><option value=\"\">Choose one</option>{options}</select></p>\
+         <p><label for=\"use_case\">What would you use Vitruvian Desktop Relay for?</label>\
+         <textarea id=\"use_case\" name=\"use_case\" rows=\"4\" maxlength=\"{USE_CASE_MAX}\">{use_case}</textarea></p>\
+         <p><button type=\"submit\">Save</button></p></form>\
+         <p class=\"meta\">Already invited? <a href=\"/auth/login\">Open your dashboard</a></p>\
+         <form method=\"post\" action=\"/waitlist/remove\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <p><button class=\"link\" type=\"submit\">Remove me from the list</button></p></form>\
+         </section>"
     );
-    layout(ctx, Nav::None, title, &main)
+    layout(ctx, Nav::Waitlist, "You're on the list", &main)
+}
+
+/// What a person sees after taking themselves off the waitlist.
+pub fn left_waitlist_page(ctx: Ctx<'_>) -> String {
+    let main = "<section class=\"message\">\
+         <h1>You're off the list</h1>\
+         <p class=\"lead\">Your place and your answers were deleted.</p>\
+         <p><a class=\"button\" href=\"/waitlist\">Join the list again</a></p></section>";
+    layout(ctx, Nav::Waitlist, "You're off the list", main)
+}
+
+/// [`message_page`] for the waitlist: its footer, and no dashboard header.
+pub fn waitlist_message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -> String {
+    layout(ctx, Nav::Waitlist, title, &message_html(title, text, link))
 }
 
 pub fn devices_page(ctx: Ctx<'_>, devices: &[DeviceView], flash: Option<Flash>) -> String {
@@ -540,6 +621,51 @@ pub fn activity_page(
          This page shows which tool ran, never what it was asked to do.</p>{switch}{body}"
     );
     layout(ctx, Nav::Activity, "Activity", &main)
+}
+
+/// What the people who run the relay see: how many are on the waitlist, and
+/// each one's answers, newest first. `entries` come as the store gives them.
+pub fn admin_waitlist_page(ctx: Ctx<'_>, entries: &[WaitlistEntry]) -> String {
+    let count = match entries.len() {
+        1 => "1 person on the waitlist".to_string(),
+        n => format!("{n} people on the waitlist"),
+    };
+    fn label_of(value: &str) -> &str {
+        AI_APPS
+            .iter()
+            .find(|(v, _)| *v == value)
+            .map_or(value, |(_, label)| *label)
+    }
+    let body = if entries.is_empty() {
+        String::new()
+    } else {
+        let trs: String = entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "<tr><td data-label=\"Joined\">{}</td><td data-label=\"AI app\">{}</td>\
+                     <td data-label=\"What for\">{}</td><td data-label=\"Added a Mac\">{}</td>\
+                     <td data-label=\"Sign-in id\"><code>{}</code></td></tr>",
+                    time_tag(e.joined_at),
+                    esc(e.ai_app.as_deref().map_or("", label_of)),
+                    esc(e.use_case.as_deref().unwrap_or("")),
+                    if e.has_device { "Yes" } else { "No" },
+                    esc(&e.subject),
+                )
+            })
+            .collect();
+        format!(
+            "<table class=\"activity\"><thead><tr><th>Joined</th><th>AI app</th>\
+             <th>What for</th><th>Added a Mac</th><th>Sign-in id</th></tr></thead>\
+             <tbody>{trs}</tbody></table>"
+        )
+    };
+    let main = format!(
+        "<h1>{count}</h1>\
+         <p class=\"lead\">To invite someone, add their sign-in id to <code>inviteUserIds</code> in \
+         <code>infrastructure/pulumi/platform/zitadel-apps-relay</code> and merge. Times are in UTC.</p>{body}"
+    );
+    layout(ctx, Nav::Admin, "Waitlist", &main)
 }
 
 #[cfg(test)]

@@ -39,6 +39,7 @@ pub(crate) mod pages;
 pub mod session;
 #[cfg(test)]
 mod tests;
+mod waitlist;
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -49,7 +50,7 @@ use http::{header, HeaderValue, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use serde_json::{json, Value};
 use tokio::sync::Semaphore;
-use vitruvian_mcp_auth::{audience_scope_for, AuthError};
+use vitruvian_mcp_auth::{audience_scope_for, AuthError, Caller, Verifier};
 
 use crate::devices::{clean_device_name, DeviceRecord, DEVICE_NAME_MAX};
 use crate::http::{header_str, read_body, valid_device_id, App, Body};
@@ -81,6 +82,9 @@ const MAX_TOKEN_ANSWER_BYTES: u64 = 64 * 1024;
 /// What the dashboard keeps in memory, beside the verifier.
 pub struct Dashboard {
     pub sessions: Sessions,
+    /// The waitlist's sessions, kept apart from [`Self::sessions`] so a flood
+    /// of sign-ups cannot push a signed-in person out of the dashboard.
+    pub waitlist_sessions: Sessions,
     /// Calls the identity service to exchange a sign-in code.
     agent: ureq::Agent,
     /// Code exchanges in flight, at most [`MAX_EXCHANGES`]: each holds a
@@ -93,6 +97,7 @@ impl Dashboard {
     pub fn new(user_agent: &str) -> Dashboard {
         Dashboard {
             sessions: Sessions::default(),
+            waitlist_sessions: Sessions::default(),
             exchanges: Arc::new(Semaphore::new(MAX_EXCHANGES)),
             agent: ureq::AgentBuilder::new()
                 .timeout(EXCHANGE_TIMEOUT)
@@ -123,6 +128,13 @@ enum Route<'a> {
     Rename(&'a str),
     Remove(&'a str),
     Activity,
+    /// The waitlist's pages: all of them answer `404` while it is off.
+    Waitlist,
+    WaitlistCallback,
+    WaitlistSave,
+    WaitlistLeave,
+    /// The people who run the relay see who is waiting.
+    AdminWaitlist,
 }
 
 fn route<'a>(method: &Method, path: &'a str) -> Option<Route<'a>> {
@@ -134,6 +146,11 @@ fn route<'a>(method: &Method, path: &'a str) -> Option<Route<'a>> {
         (&Method::GET, "/static/relay.css") => Some(Route::Stylesheet),
         (&Method::GET, "/devices") => Some(Route::Devices),
         (&Method::GET, "/activity") => Some(Route::Activity),
+        (&Method::GET, "/waitlist") => Some(Route::Waitlist),
+        (&Method::GET, "/waitlist/callback") => Some(Route::WaitlistCallback),
+        (&Method::POST, "/waitlist") => Some(Route::WaitlistSave),
+        (&Method::POST, "/waitlist/remove") => Some(Route::WaitlistLeave),
+        (&Method::GET, "/admin/waitlist") => Some(Route::AdminWaitlist),
         _ => {
             let rest = path.strip_prefix("/devices/")?;
             match (method, rest.split_once('/')) {
@@ -159,6 +176,11 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
         return crate::http::not_found();
     };
     match route {
+        Route::Waitlist => waitlist::home(&app, &req).await,
+        Route::WaitlistCallback => waitlist::callback(&app, &req).await,
+        Route::WaitlistSave => waitlist::save(&app, req).await,
+        Route::WaitlistLeave => waitlist::leave(&app, req).await,
+        Route::AdminWaitlist => waitlist::admin(&app, &req).await,
         Route::Stylesheet => styled(StatusCode::OK, "text/css; charset=utf-8", RELAY_CSS.into()),
         Route::Home => home(&app, &req),
         Route::Login => login(&app, &req),
@@ -259,6 +281,21 @@ fn say(
     html(
         status,
         pages::message_page(ctx(app, session), title, text, link),
+    )
+}
+
+/// [`say`] for the waitlist: the waitlist's footer, and never the dashboard's
+/// header, whose sign-out belongs to a dashboard session.
+fn say_waitlist(
+    app: &App,
+    status: StatusCode,
+    title: &str,
+    text: &str,
+    link: (&str, &str),
+) -> Response<Body> {
+    html(
+        status,
+        pages::waitlist_message_page(ctx(app, None), title, text, link),
     )
 }
 
@@ -525,17 +562,48 @@ async fn checked_form(
     req: Request<Incoming>,
     session: &SessionView,
 ) -> Result<HashMap<String, String>, Box<Response<Body>>> {
+    checked_form_with(
+        app,
+        req,
+        &FormRules {
+            csrf: &session.csrf,
+            max_bytes: MAX_FORM_BYTES,
+            log_event: "dashboard_post_refused",
+        },
+        || forbidden(app, session),
+    )
+    .await
+}
+
+/// What a form post is held to, apart from who answers a refusal.
+struct FormRules<'a> {
+    /// The CSRF token the form must carry back.
+    csrf: &'a str,
+    /// The most bytes of form read.
+    max_bytes: usize,
+    /// The log event for a refusal (the reason is its only field).
+    log_event: &'a str,
+}
+
+/// [`checked_form`] for any session store: the checks are the same, and
+/// `refuse` makes the page a refused post is answered with.
+async fn checked_form_with(
+    app: &App,
+    req: Request<Incoming>,
+    rules: &FormRules<'_>,
+    refuse: impl FnOnce() -> Response<Body>,
+) -> Result<HashMap<String, String>, Box<Response<Body>>> {
     if header_str(&req, header::ORIGIN) != Some(app.settings.public_url.as_str()) {
-        app.log("dashboard_post_refused", json!({"why": "origin"}));
-        return Err(Box::new(forbidden(app, session)));
+        app.log(rules.log_event, json!({"why": "origin"}));
+        return Err(Box::new(refuse()));
     }
-    let bytes = read_body(req.into_body(), MAX_FORM_BYTES, app.timing.body_timeout).await?;
+    let bytes = read_body(req.into_body(), rules.max_bytes, app.timing.body_timeout).await?;
     let form = parse_pairs(&String::from_utf8_lossy(&bytes));
     match form.get("csrf") {
-        Some(token) if session::same_secret(token, &session.csrf) => Ok(form),
+        Some(token) if session::same_secret(token, rules.csrf) => Ok(form),
         _ => {
-            app.log("dashboard_post_refused", json!({"why": "csrf"}));
-            Err(Box::new(forbidden(app, session)))
+            app.log(rules.log_event, json!({"why": "csrf"}));
+            Err(Box::new(refuse()))
         }
     }
 }
@@ -626,21 +694,80 @@ async fn remove(app: &App, req: Request<Incoming>, id: &str) -> Response<Body> {
 
 // ---------------------------------------------------------------- signing in
 
-fn authorize_url(app: &App, pkce: &Pkce) -> String {
-    let s = &app.settings;
-    // The project's audience scope puts the project in the token's audience,
-    // which the token check requires; the role comes with it.
-    let scope = format!("openid {}", audience_scope_for(&s.project_id));
-    format!(
-        "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}\
-         &code_challenge={}&code_challenge_method=S256&prompt=select_account",
-        s.authorize_url(),
-        form_encode(&s.dashboard_client_id),
-        form_encode(&s.dashboard_callback_url()),
-        form_encode(&scope),
-        form_encode(&pkce.state),
-        form_encode(&pkce.challenge()),
-    )
+/// What tells the dashboard's sign-in from the waitlist's: who signs in
+/// (client, return address, scope), where the half-finished sign-in is
+/// remembered, and what to say when it does not finish. Everything else
+/// about signing in is shared.
+struct Flow {
+    /// Starts the log events: `dashboard_signin_refused`, and so on.
+    log: &'static str,
+    /// The waitlist's: its pages carry the waitlist's footer.
+    waitlist: bool,
+    client_id: String,
+    redirect_uri: String,
+    scope: String,
+    /// The cookie that carries the sign-in's state and verifier.
+    pkce_cookie: &'static str,
+    /// The `Set-Cookie` that forgets it (given whether cookies are `Secure`).
+    clear_pkce_cookie: fn(bool) -> String,
+    /// The `route` field of the log line for a token that was refused.
+    auth_route: &'static str,
+    /// Where a person whose sign-in failed starts again.
+    start_again: (&'static str, &'static str),
+    /// Said (and where to go on) when the token has no role the page needs.
+    uninvited: (&'static str, (&'static str, &'static str)),
+    /// Said when the sign-in was refused for any other reason.
+    refused: &'static str,
+}
+
+impl Flow {
+    fn dashboard(app: &App) -> Flow {
+        let s = &app.settings;
+        Flow {
+            log: "dashboard",
+            waitlist: false,
+            client_id: s.dashboard_client_id.clone(),
+            redirect_uri: s.dashboard_callback_url(),
+            // The project's audience scope puts the project in the token's
+            // audience, which the token check requires; the role comes with it.
+            scope: format!("openid {}", audience_scope_for(&s.project_id)),
+            pkce_cookie: AUTH_COOKIE,
+            clear_pkce_cookie: session::clear_auth_cookie,
+            auth_route: "auth_callback",
+            start_again: ("/auth/login", "Sign in again"),
+            // With the waitlist on, the way on for somebody who was never
+            // invited is to ask to be.
+            uninvited: if app.waitlist_verifier.get().is_some() {
+                (
+                    "Your account signed in, but it has not been invited to Vitruvian Desktop Relay yet.",
+                    ("/waitlist", "Join the waitlist"),
+                )
+            } else {
+                (
+                    "Your account signed in, but it has not been invited to Vitruvian Desktop Relay. Ask the person who runs it to invite you, then sign in again.",
+                    ("/auth/login", "Sign in again"),
+                )
+            },
+            refused: "Vitruvian Desktop Relay could not accept that sign-in. Start again, and use the account you were invited with.",
+        }
+    }
+
+    fn authorize_url(&self, app: &App, pkce: &Pkce) -> String {
+        format!(
+            "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}\
+             &code_challenge={}&code_challenge_method=S256&prompt=select_account",
+            app.settings.authorize_url(),
+            form_encode(&self.client_id),
+            form_encode(&self.redirect_uri),
+            form_encode(&self.scope),
+            form_encode(&pkce.state),
+            form_encode(&pkce.challenge()),
+        )
+    }
+
+    fn event(&self, what: &str) -> String {
+        format!("{}_signin_{what}", self.log)
+    }
 }
 
 fn login(app: &App, req: &Request<Incoming>) -> Response<Body> {
@@ -649,7 +776,7 @@ fn login(app: &App, req: &Request<Incoming>) -> Response<Body> {
     }
     let pkce = Pkce::new();
     with_cookie(
-        redirect(&authorize_url(app, &pkce)),
+        redirect(&Flow::dashboard(app).authorize_url(app, &pkce)),
         &session::auth_cookie(&pkce, secure_cookies(app)),
     )
 }
@@ -752,30 +879,53 @@ impl Dashboard {
     }
 }
 
-async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
-    let secure = secure_cookies(app);
-    let start_again = ("/auth/login", "Sign in again");
-    // The sign-in cookie is cleared only once the state has matched, so
-    // that a stray or forged request to this URL cannot cancel a sign-in
-    // that is still in progress in the same browser.
-    let said = |status: StatusCode, title: &str, text: &str| {
-        say(app, None, status, title, text, start_again)
-    };
-    let refused = |status: StatusCode, title: &str, text: &str| {
-        with_cookie(
-            said(status, title, text),
-            &session::clear_auth_cookie(secure),
-        )
-    };
-    let query = req.uri().query();
-    let pkce = session::cookie_value(
+/// The cookie `name` of a request.
+fn request_cookie<'a>(req: &'a Request<Incoming>, name: &str) -> Option<&'a str> {
+    session::cookie_value(
         req.headers()
             .get_all(header::COOKIE)
             .iter()
             .filter_map(|v| v.to_str().ok()),
-        AUTH_COOKIE,
+        name,
     )
-    .and_then(Pkce::from_cookie);
+}
+
+/// The return from the identity service, up to a verified caller: the state
+/// matches, the code is traded for a token (one of [`MAX_EXCHANGES`] at a
+/// time) and `verifier` accepts it. Returns the caller and the token's
+/// expiry, or the page to answer with.
+async fn finish_sign_in(
+    app: &Arc<App>,
+    req: &Request<Incoming>,
+    flow: &Flow,
+    verifier: Arc<Verifier>,
+) -> Result<(Caller, Option<u64>), Box<Response<Body>>> {
+    let secure = secure_cookies(app);
+    // The sign-in cookie is cleared only once the state has matched, so
+    // that a stray or forged request to this URL cannot cancel a sign-in
+    // that is still in progress in the same browser.
+    let page = |status, title: &str, text: &str, link| {
+        if flow.waitlist {
+            say_waitlist(app, status, title, text, link)
+        } else {
+            say(app, None, status, title, text, link)
+        }
+    };
+    // Boxed: a `Response` is too big to be an `Err` as it is.
+    let said = |status: StatusCode, title: &str, text: &str| {
+        Box::new(page(status, title, text, flow.start_again))
+    };
+    let refused_to = |link, status: StatusCode, title: &str, text: &str| {
+        Box::new(with_cookie(
+            page(status, title, text, link),
+            &(flow.clear_pkce_cookie)(secure),
+        ))
+    };
+    let refused = |status: StatusCode, title: &str, text: &str| {
+        refused_to(flow.start_again, status, title, text)
+    };
+    let query = req.uri().query();
+    let pkce = request_cookie(req, flow.pkce_cookie).and_then(Pkce::from_cookie);
     // The state sent out comes back unchanged, and only to the browser that
     // asked: a callback anyone else built has no matching cookie.
     let state_ok = match (&pkce, query_param(query, "state")) {
@@ -783,28 +933,28 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
         _ => false,
     };
     let (true, Some(pkce)) = (state_ok, pkce) else {
-        app.log("dashboard_signin_refused", json!({"why": "state"}));
-        return said(
+        app.log(&flow.event("refused"), json!({"why": "state"}));
+        return Err(said(
             StatusCode::BAD_REQUEST,
             "That sign-in did not start here",
             "The sign-in link expired or was not started on this page. Start again.",
-        );
+        ));
     };
     let Some(code) = query_param(query, "code").filter(|c| !c.is_empty()) else {
         // The person said no, or the identity service could not go on.
-        app.log("dashboard_signin_refused", json!({"why": "no_code"}));
-        return refused(
+        app.log(&flow.event("refused"), json!({"why": "no_code"}));
+        return Err(refused(
             StatusCode::BAD_REQUEST,
             "Sign-in did not finish",
             "Nothing was changed. Sign in again when you are ready.",
-        );
+        ));
     };
 
     let form = [
         ("grant_type", "authorization_code"),
         ("code", code.as_str()),
-        ("redirect_uri", &app.settings.dashboard_callback_url()),
-        ("client_id", &app.settings.dashboard_client_id),
+        ("redirect_uri", &flow.redirect_uri),
+        ("client_id", &flow.client_id),
         ("code_verifier", &pkce.verifier),
     ]
     .iter()
@@ -816,31 +966,30 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
     let token = match app.dashboard.exchange(app.settings.token_url(), form).await {
         Ok(tokens) => tokens.access_token,
         Err(ExchangeError::Busy) => {
-            app.log("dashboard_signin_refused", json!({"why": "busy"}));
-            return said(
+            app.log(&flow.event("refused"), json!({"why": "busy"}));
+            return Err(said(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "Signing in is busy",
                 "Signing in is busy right now; try again in a minute.",
-            );
+            ));
         }
         Err(ExchangeError::Failed(why) | ExchangeError::Refused(why)) => {
-            app.log("dashboard_signin_failed", json!({"why": why}));
-            return refused(
+            app.log(&flow.event("failed"), json!({"why": why}));
+            return Err(refused(
                 StatusCode::BAD_GATEWAY,
                 "Sign-in could not finish",
                 "The sign-in service did not give Vitruvian Desktop Relay what it needed. Try again in a minute.",
-            );
+            ));
         }
         Err(ExchangeError::Internal) => {
-            return refused(
+            return Err(refused(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Sign-in could not finish",
                 "Something went wrong on our side. Try again in a minute.",
-            )
+            ))
         }
     };
 
-    let verifier = app.dashboard_verifier.clone();
     let token_exp = crate::http::token_exp(&token);
     let caller = match tokio::task::spawn_blocking(move || verifier.verify(&token)).await {
         Ok(Ok(caller)) => caller,
@@ -848,13 +997,14 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
             // The code only: the checker's message can name the subject.
             app.log(
                 "auth_refused",
-                json!({"route": "auth_callback", "code": e.log_code()}),
+                json!({"route": flow.auth_route, "code": e.log_code()}),
             );
-            return match e {
-                AuthError::RoleMissing { .. } => refused(
+            return Err(match e {
+                AuthError::RoleMissing { .. } => refused_to(
+                    flow.uninvited.1,
                     StatusCode::FORBIDDEN,
                     "You do not have access yet",
-                    "Your account signed in, but it has not been invited to Vitruvian Desktop Relay. Ask the person who runs it to invite you, then sign in again.",
+                    flow.uninvited.0,
                 ),
                 AuthError::IdpUnavailable { .. } => refused(
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -864,19 +1014,28 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
                 _ => refused(
                     StatusCode::FORBIDDEN,
                     "We could not confirm your sign-in",
-                    "Vitruvian Desktop Relay could not accept that sign-in. Start again, and use the account you were invited with.",
+                    flow.refused,
                 ),
-            };
+            });
         }
         Err(_) => {
-            return refused(
+            return Err(refused(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Sign-in could not finish",
                 "Something went wrong on our side. Try again in a minute.",
-            )
+            ))
         }
     };
+    Ok((caller, token_exp))
+}
 
+async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
+    let flow = Flow::dashboard(app);
+    let (caller, token_exp) =
+        match finish_sign_in(app, req, &flow, app.dashboard_verifier.clone()).await {
+            Ok(done) => done,
+            Err(page) => return *page,
+        };
     // The session ends with the token, if that is sooner than its hours: a
     // person whose role is taken away is out when their token runs out.
     let id = app
@@ -884,6 +1043,7 @@ async fn callback(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
         .sessions
         .start(&caller.subject, (app.timing.clock)(), token_exp);
     app.log("dashboard_signin", json!({}));
+    let secure = secure_cookies(app);
     with_cookie(
         with_cookie(redirect("/devices"), &session::session_cookie(&id, secure)),
         &session::clear_auth_cookie(secure),
