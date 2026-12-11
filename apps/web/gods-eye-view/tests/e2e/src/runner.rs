@@ -499,6 +499,32 @@ impl TestContext {
         std::fs::read_to_string(self.path(rel)).ok()
     }
 
+    pub fn read_workflow_with_reusable(&self, rel: &str) -> Option<String> {
+        let primary = self.read_file(rel)?;
+        let mut combined = primary.clone();
+        for line in primary.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('#') {
+                continue;
+            }
+            if let Some(idx) = trimmed.find("uses:") {
+                let target = trimmed[idx + 5..]
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .trim_matches(|c| c == '"' || c == '\'');
+                if let Some(local_path) = target.strip_prefix("./") {
+                    if let Some(reusable) = self.read_file(local_path) {
+                        combined.push('\n');
+                        combined.push_str(&reusable);
+                    }
+                }
+            }
+        }
+        Some(combined)
+    }
+
     pub fn file_contains(&self, rel: &str, needle: &str) -> bool {
         self.read_file(rel)
             .map(|c| c.contains(needle))

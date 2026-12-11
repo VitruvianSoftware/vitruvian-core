@@ -264,7 +264,9 @@ fn scenario_02_container_multiarch_build(ctx: &mut TestContext) {
     }
 
     let df = ctx.read_file(df_path).unwrap_or_default();
-    let wf = ctx.read_file(wf_path).unwrap_or_default();
+    let wf = ctx
+        .read_workflow_with_reusable(wf_path)
+        .unwrap_or_default();
     let mut ok = true;
 
     if !df.lines().any(|l| l.starts_with("FROM node:26")) {
