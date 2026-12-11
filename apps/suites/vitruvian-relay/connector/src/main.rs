@@ -102,6 +102,32 @@ fn cmd_permissions_probe() -> Result<()> {
     Ok(())
 }
 
+/// `vrelay permissions --ask <key>` (not in the usage text): see
+/// [`permissions::ask_one`].
+fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permissions::Failure> {
+    let started = std::time::Instant::now();
+    permissions::ask_one(
+        &cfg.dir,
+        &permissions::SystemStatus { dir: &cfg.dir },
+        key,
+        &now_unix,
+        &|| started.elapsed(),
+        &std::thread::sleep,
+    )
+}
+
+/// Ends the hidden `--report` / `--ask` modes: a failure prints one short
+/// line on stderr and exits with its own code; success exits 0.
+fn finish(r: std::result::Result<(), permissions::Failure>) -> ! {
+    match r {
+        Ok(()) => std::process::exit(0),
+        Err(f) => {
+            eprintln!("vrelay: {}", f.message);
+            std::process::exit(f.code)
+        }
+    }
+}
+
 /// After a successful `vrelay login`, on a terminal: offers to set up the
 /// permissions now. Its failure is printed, not a failed sign-in.
 fn offer_permissions(cfg: &Config) {
@@ -437,6 +463,17 @@ fn main() {
         Some("permissions") => match std::env::args().nth(2) {
             None => cmd_permissions(&cfg),
             Some(a) if a == "--probe" && std::env::args().len() == 3 => cmd_permissions_probe(),
+            Some(a) if a == "--report" && std::env::args().len() == 3 => finish(
+                permissions::report_json(&permissions::SystemStatus { dir: &cfg.dir }, &now_unix)
+                    .map(|line| println!("{line}")),
+            ),
+            Some(a) if a == "--ask" => match (std::env::args().nth(3), std::env::args().len()) {
+                (Some(key), 4) => finish(cmd_permissions_ask(&cfg, &key)),
+                _ => finish(Err(permissions::Failure {
+                    code: permissions::EXIT_BAD_KEY,
+                    message: "usage: vrelay permissions --ask <permission>".into(),
+                })),
+            },
             Some(_) => Err("usage: vrelay permissions (takes no arguments)".into()),
         },
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),

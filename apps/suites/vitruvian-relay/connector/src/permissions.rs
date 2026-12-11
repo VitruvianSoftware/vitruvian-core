@@ -55,7 +55,7 @@ use serde_json::{json, Value};
 use crate::bridge::Log;
 use crate::config::Config;
 use crate::link::ReadAgain;
-use crate::privacy::{self, Asker, AskingNow, Probe, Report, Service, State};
+use crate::privacy::{self, Asker, AskingNow, Probe, Report, Service, State, StateWire};
 use crate::Result;
 
 /// The request's file name, in the state folder.
@@ -548,6 +548,126 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// A report older than this is not taken for how things are now.
+pub const REPORT_FRESH_SECS: u64 = 10;
+
+/// Why `--report` or `--ask` failed: what to print on stderr and the exit
+/// code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub code: i32,
+    pub message: String,
+}
+
+impl Failure {
+    fn new(code: i32, message: &str) -> Failure {
+        Failure {
+            code,
+            message: message.to_string(),
+        }
+    }
+}
+
+/// Exit code: not running.
+pub const EXIT_NOT_RUNNING: i32 = 1;
+/// Exit code: the request was not handled in time.
+pub const EXIT_TIMED_OUT: i32 = 2;
+/// Exit code: not a key `--ask` takes.
+pub const EXIT_BAD_KEY: i32 = 64;
+
+/// `vrelay permissions --report` (for the setup window): asks the agent to
+/// read the permissions again (so the next report is newer), then returns
+/// the latest one at once as one line of JSON, without waiting for the new
+/// read: the window gives up after two seconds.
+///
+/// `{"services":[{"service":"desktop_folder","status":"granted"}, …],
+/// "responsible_path":"…"}`, all seven services, in the window's names
+/// ([`Service::mac_permission_key`]) and words ([`StateWire`]). A report
+/// older than [`REPORT_FRESH_SECS`], or none, says every service is
+/// `unknown` (and names no path). Fails when the agent is not running.
+pub fn report_json(
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+) -> std::result::Result<String, Failure> {
+    let not_running = || Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING);
+    if !agent.running(now()) {
+        return Err(not_running());
+    }
+    if !agent.nudge(now()) {
+        return Err(not_running());
+    }
+    let at = now();
+    let fresh = agent
+        .permissions(at)
+        .filter(|r| at.saturating_sub(r.checked_at) <= REPORT_FRESH_SECS);
+    let services: Vec<Value> = privacy::ALL
+        .into_iter()
+        .map(|s| {
+            let state = fresh.as_ref().map_or(State::Unknown, |r| state_of(r, s));
+            json!({"service": s.mac_permission_key(), "status": state.wire()})
+        })
+        .collect();
+    let mut body = json!({ "services": services });
+    if let Some(path) = fresh.as_ref().and_then(|r| r.responsible.as_deref()) {
+        body["responsible_path"] = json!(path);
+    }
+    Ok(body.to_string())
+}
+
+/// `vrelay permissions --ask <key>` (for the setup window): has the agent
+/// make macOS ask for one permission. Writes a one-item request, nudges, and
+/// waits (at most [`WAIT_SECS`], on `mono`) until a report names the request
+/// as handled. `key` is a `MacPermission` name; Full Disk Access and Screen
+/// Recording are not askable (no dialog exists for them) and are refused
+/// with the unknown ones. Nothing is written for a refused key.
+pub fn ask_one(
+    dir: &Path,
+    agent: &dyn AgentStatus,
+    key: &str,
+    now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
+    sleep: &dyn Fn(Duration),
+) -> std::result::Result<(), Failure> {
+    let service = Service::from_mac_permission_key(key)
+        .filter(|s| !matches!(s, Service::FullDiskAccess | Service::ScreenRecording))
+        .ok_or_else(|| {
+            Failure::new(
+                EXIT_BAD_KEY,
+                &format!(
+                    "can't ask about \"{}\". Use desktop_folder, documents_folder, \
+                     downloads_folder, automation or accessibility.",
+                    key.chars().take(40).collect::<String>()
+                ),
+            )
+        })?;
+    if !agent.running(now()) {
+        return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+    }
+    let id = write_request(dir, &[service], now()).map_err(|e| {
+        Failure::new(
+            EXIT_NOT_RUNNING,
+            &format!("could not write the request: {e}"),
+        )
+    })?;
+    if !agent.nudge(now()) {
+        return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+    }
+    let waiting_since = mono();
+    while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
+        sleep(Duration::from_secs(1));
+        if agent
+            .permissions(now())
+            .is_some_and(|r| r.handled.as_deref() == Some(id.as_str()))
+        {
+            return Ok(());
+        }
+    }
+    Err(Failure::new(
+        EXIT_TIMED_OUT,
+        "macOS wasn't answered in time.",
+    ))
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.

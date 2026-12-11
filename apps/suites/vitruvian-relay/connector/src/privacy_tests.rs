@@ -1083,3 +1083,41 @@ fn hint_for_the_real_applescript_refusal() {
     );
     assert_eq!(blocked("x", json!({}), &outside, None), None);
 }
+
+/// The setup window's names for the services and the states.
+#[test]
+fn the_setup_window_names_every_service_and_state() {
+    let want = [
+        (Service::FullDiskAccess, "full_disk_access"),
+        (Service::Desktop, "desktop_folder"),
+        (Service::Documents, "documents_folder"),
+        (Service::Downloads, "downloads_folder"),
+        (Service::AppleScript, "automation"),
+        (Service::Accessibility, "accessibility"),
+        (Service::ScreenRecording, "screen_recording"),
+    ];
+    assert_eq!(want.len(), ALL.len());
+    for (s, key) in want {
+        assert_eq!(s.mac_permission_key(), key);
+        assert_eq!(Service::from_mac_permission_key(key), Some(s));
+    }
+    // The agent's own names are not the window's.
+    for k in [
+        "desktop",
+        "documents",
+        "downloads",
+        "applescript",
+        "",
+        "Desktop",
+    ] {
+        assert_eq!(Service::from_mac_permission_key(k), None, "{k}");
+    }
+    for (st, w) in [
+        (State::Allowed, "granted"),
+        (State::NotAllowed, "denied"),
+        (State::NotAsked, "not_determined"),
+        (State::Unknown, "unknown"),
+    ] {
+        assert_eq!(st.wire(), w);
+    }
+}

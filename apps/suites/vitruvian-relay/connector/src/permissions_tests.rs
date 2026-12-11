@@ -1614,3 +1614,279 @@ fn mcp_has_no_permission_tool() {
     assert!(!names.is_empty());
     assert!(names.iter().all(|n| !n.contains("permission")), "{names:?}");
 }
+
+// ---- `--report` and `--ask`, for the setup window ----
+
+fn lines(v: &Value) -> Vec<(String, String)> {
+    v["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| {
+            (
+                e["service"].as_str().unwrap().to_string(),
+                e["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+const WINDOW_KEYS: [&str; 7] = [
+    "full_disk_access",
+    "desktop_folder",
+    "documents_folder",
+    "downloads_folder",
+    "automation",
+    "accessibility",
+    "screen_recording",
+];
+
+#[test]
+fn report_maps_every_service_and_state_and_nudges_once() {
+    let agent = FakeAgent::new(|now| {
+        Some(report_with(now - 3, |s| match s {
+            Service::FullDiskAccess => State::Allowed,
+            Service::Desktop => State::NotAllowed,
+            Service::Documents => State::NotAsked,
+            Service::Downloads => State::Unknown,
+            Service::AppleScript => State::Allowed,
+            Service::Accessibility => State::NotAllowed,
+            Service::ScreenRecording => State::NotAsked,
+        }))
+    });
+    let line = report_json(&agent, &|| 5000).unwrap();
+    assert!(!line.contains('\n'), "{line}");
+    let v: Value = serde_json::from_str(&line).unwrap();
+    let got = lines(&v);
+    let want: Vec<(String, String)> = [
+        ("full_disk_access", "granted"),
+        ("desktop_folder", "denied"),
+        ("documents_folder", "not_determined"),
+        ("downloads_folder", "unknown"),
+        ("automation", "granted"),
+        ("accessibility", "denied"),
+        ("screen_recording", "not_determined"),
+    ]
+    .iter()
+    .map(|(a, b)| (a.to_string(), b.to_string()))
+    .collect();
+    assert_eq!(got, want);
+    assert_eq!(
+        v["responsible_path"],
+        "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"
+    );
+    assert_eq!(agent.nudges.get(), 1);
+}
+
+#[test]
+fn report_is_all_unknown_when_stale_or_missing() {
+    // Ten seconds old still counts; eleven does not.
+    for (age, fresh) in [(0, true), (10, true), (11, false), (170, false)] {
+        let agent = FakeAgent::new(move |now| Some(report_with(now - age, |_| State::Allowed)));
+        let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+        let want = if fresh { "granted" } else { "unknown" };
+        let got = lines(&v);
+        assert_eq!(got.len(), 7, "{age}");
+        assert!(got.iter().all(|(_, st)| st == want), "{age}: {got:?}");
+        assert_eq!(v.get("responsible_path").is_some(), fresh, "{age}");
+    }
+    // None at all: every key is still there.
+    let agent = FakeAgent::new(|_| None);
+    let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+    let got = lines(&v);
+    assert_eq!(
+        got.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>(),
+        WINDOW_KEYS
+    );
+    assert!(got.iter().all(|(_, st)| st == "unknown"));
+    // A report from the future is not stale.
+    let agent = FakeAgent::new(|now| Some(report_with(now + 2, |_| State::NotAsked)));
+    let v: Value = serde_json::from_str(&report_json(&agent, &|| 5000).unwrap()).unwrap();
+    assert!(lines(&v).iter().all(|(_, st)| st == "not_determined"));
+}
+
+#[test]
+fn report_does_not_wait_for_the_new_read() {
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let clock = Clock::at(5000);
+    report_json(&agent, &|| clock.now()).unwrap();
+    // Nothing slept, and the report was read once, right after the nudge.
+    assert_eq!(clock.mono(), Duration::from_secs(5000));
+    assert_eq!(agent.polls.get(), 1);
+}
+
+#[test]
+fn report_and_ask_exit_1_when_the_agent_is_not_running() {
+    let mut agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    agent.running = false;
+    let f = report_json(&agent, &|| 5000).unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert_eq!(agent.nudges.get(), 0);
+
+    let (_root, cfg) = setup("ask-not-running", &["~"]);
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "automation",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+    )
+    .unwrap_err();
+    assert_eq!((f.code, f.message.as_str()), (1, NOT_RUNNING));
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+}
+
+#[test]
+fn ask_writes_one_item_and_returns_when_handled() {
+    for (key, item) in [
+        ("desktop_folder", "desktop"),
+        ("documents_folder", "documents"),
+        ("downloads_folder", "downloads"),
+        ("automation", "applescript"),
+        ("accessibility", "accessibility"),
+    ] {
+        let (_root, cfg) = setup(&format!("ask-{key}"), &["~"]);
+        let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)))
+            .answering(&cfg.dir, 3);
+        let clock = Clock::at(5000);
+        ask_one(
+            &cfg.dir,
+            &agent,
+            key,
+            &|| clock.now(),
+            &|| clock.mono(),
+            &|d| clock.sleep(d),
+        )
+        .unwrap();
+        // Exactly the one item was asked, with one nudge.
+        assert_eq!(request_items(&cfg.dir), vec![item.to_string()], "{key}");
+        assert_eq!(agent.nudges.get(), 1, "{key}");
+        // It returned once the report named the request, not before.
+        assert_eq!(clock.mono(), Duration::from_secs(5003), "{key}");
+    }
+}
+
+#[test]
+fn ask_times_out_after_120_seconds_with_exit_2() {
+    let (_root, cfg) = setup("ask-timeout", &["~"]);
+    // An agent that never says it handled the request.
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "documents_folder",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+    )
+    .unwrap_err();
+    assert_eq!(f.code, 2);
+    assert!(!f.message.is_empty() && !f.message.contains('\n'));
+    assert_eq!(clock.mono(), Duration::from_secs(5000 + WAIT_SECS));
+    // A report that names some other request is not the answer.
+    let (_root, cfg) = setup("ask-other-id", &["~"]);
+    let agent = FakeAgent::new(|now| {
+        let mut r = report_with(now, |_| State::Allowed);
+        r.handled = Some("0000000000000000".into());
+        Some(r)
+    });
+    let clock = Clock::at(5000);
+    let f = ask_one(
+        &cfg.dir,
+        &agent,
+        "automation",
+        &|| clock.now(),
+        &|| clock.mono(),
+        &|d| clock.sleep(d),
+    )
+    .unwrap_err();
+    assert_eq!(f.code, 2);
+}
+
+#[test]
+fn ask_refuses_unknown_and_unaskable_keys_with_exit_64() {
+    let (_root, cfg) = setup("ask-bad-key", &["~"]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(5000);
+    for key in [
+        "full_disk_access",
+        "screen_recording",
+        "desktop",
+        "applescript",
+        "camera",
+        "",
+        "desktop_folder,automation",
+    ] {
+        let f = ask_one(
+            &cfg.dir,
+            &agent,
+            key,
+            &|| clock.now(),
+            &|| clock.mono(),
+            &|d| clock.sleep(d),
+        )
+        .unwrap_err();
+        assert_eq!(f.code, 64, "{key:?}");
+        assert!(!f.message.contains('\n'), "{key:?}");
+    }
+    // Nothing was written, nobody was nudged, no time passed.
+    assert!(!cfg.dir.join(REQUEST_FILE).exists());
+    assert_eq!(agent.nudges.get(), 0);
+    assert_eq!(clock.mono(), Duration::from_secs(5000));
+}
+
+/// Through the real signal path: `--report` sends the permissions-only
+/// read-again signal (`SIGUSR1`) to an agent that handles it, and never
+/// `SIGHUP` (which also reloads the rules) to one that does.
+#[test]
+fn report_sends_sigusr1_not_sighup() {
+    use crate::state::{now_unix, write_private};
+    let root = test_dir("perm-report-signal");
+    let dir = root.join("state");
+    std::fs::create_dir_all(&dir).unwrap();
+    let sig = dir.join("sig");
+    let script = format!(
+        "trap 'echo usr1 > {p}' USR1; trap 'echo hup > {p}' HUP; \
+         echo ready > {r}; while :; do sleep 0.05; done",
+        p = sig.display(),
+        r = dir.join("ready").display()
+    );
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", &script])
+        .spawn()
+        .unwrap();
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while !dir.join("ready").exists() && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pid = child.id();
+    let now = now_unix();
+    let r = report_with(now, |_| State::Allowed);
+    let body = serde_json::json!({
+        "state": "connected", "updated_unix": now, "pid": pid,
+        "pid_start": crate::proc::process_start(pid as i32).unwrap(),
+        "sigusr1_reads_permissions": true,
+        "permissions": r.to_json(),
+    });
+    write_private(
+        &crate::state::status_path(&dir),
+        body.to_string().as_bytes(),
+    )
+    .unwrap();
+
+    let line = report_json(&SystemStatus { dir: &dir }, &now_unix).unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert!(lines(&v).iter().all(|(_, st)| st == "granted"), "{line}");
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    let mut seen = String::new();
+    while seen.is_empty() && std::time::Instant::now() < end {
+        seen = std::fs::read_to_string(&sig).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(seen.trim(), "usr1");
+}

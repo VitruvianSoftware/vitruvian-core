@@ -31,6 +31,23 @@
 //! short-lived child ([`ChildProbe`]).
 
 pub use macos_permissions::State;
+
+/// A state as the setup window's wire format spells it.
+pub trait StateWire {
+    /// `granted`, `denied`, `not_determined` or `unknown`.
+    fn wire(self) -> &'static str;
+}
+
+impl StateWire for State {
+    fn wire(self) -> &'static str {
+        match self {
+            State::Allowed => "granted",
+            State::NotAllowed => "denied",
+            State::NotAsked => "not_determined",
+            State::Unknown => "unknown",
+        }
+    }
+}
 pub use macos_permissions::{
     state_from_ae_code as state_from_ae, state_from_preflight_code as state_from_preflight,
 };
@@ -79,6 +96,26 @@ impl Service {
 
     pub fn from_key(key: &str) -> Option<Service> {
         ALL.into_iter().find(|s| s.key() == key)
+    }
+
+    /// The name the setup window (its `MacPermission`) knows it by: the
+    /// folders, and AppleScript as `automation`; the rest as in [`Service::key`].
+    pub fn mac_permission_key(self) -> &'static str {
+        match self {
+            Service::Desktop => "desktop_folder",
+            Service::Documents => "documents_folder",
+            Service::Downloads => "downloads_folder",
+            Service::AppleScript => "automation",
+            Service::FullDiskAccess | Service::Accessibility | Service::ScreenRecording => {
+                self.key()
+            }
+        }
+    }
+
+    /// The reverse of [`Service::mac_permission_key`]: `None` for a name
+    /// that is not one of the seven.
+    pub fn from_mac_permission_key(key: &str) -> Option<Service> {
+        ALL.into_iter().find(|s| s.mac_permission_key() == key)
     }
 
     /// What a person reads.
