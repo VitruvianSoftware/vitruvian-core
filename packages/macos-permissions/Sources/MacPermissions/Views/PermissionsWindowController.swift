@@ -96,13 +96,20 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             osVersion: dropGuide.osVersion)
         super.init(window: window)
 
-        let root = PermissionsOnboardingView(appName: appName, center: center, guide: guide) { [weak self] in
+        // The list isn't capped here: the panel is as tall as everything in
+        // it, up to what its screen has room for, and the list scrolls only
+        // past that (`PanelSizing`).
+        let root = PermissionsOnboardingView(
+            appName: appName, center: center, guide: guide, listMaxHeight: nil
+        ) { [weak self] in
             self?.finish()
         }
             .frame(width: Self.width)
             // The panel's background is clear, so the view draws it.
             .background(Color(nsColor: .windowBackgroundColor))
         let hosting = NSHostingController(rootView: root)
+        let screens = environment.screens
+        window.maximumHeight = { frame in PanelSizing.maximumHeight(for: frame, in: screens()) }
         // The content runs up under the hidden title bar: no safe area, so the
         // panel is exactly as tall as the content.
         hosting.safeAreaRegions = []
@@ -110,7 +117,8 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         hosting.sizingOptions = [.preferredContentSize]
         window.contentViewController = hosting
         // Setting the controller sizes the window to a view that hasn't been laid
-        // out yet; size it to the content now so it opens at its real size.
+        // out yet; size it to the content now so it opens at its real size (the
+        // panel keeps it within its screen).
         window.setContentSize(hosting.view.fittingSize)
         window.delegate = self
 
@@ -180,10 +188,56 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     }
 }
 
+/// How tall the panel is: as tall as its content, so nothing is cut off and
+/// nothing scrolls, unless the content is taller than its screen has room
+/// for. Then it is that tall and the list scrolls.
+enum PanelSizing {
+    /// Kept free of the panel on its screen, above and below together.
+    static let screenMargin: CGFloat = 40
+
+    /// The most the panel may be on the screen that holds most of `frame`
+    /// (or the first screen): the screen's visible height less the margin.
+    /// Nil with no screen.
+    static func maximumHeight(for frame: CGRect, in screens: [ScreenGeometry]) -> CGFloat? {
+        guard let screen = DockGeometry.screen(for: frame, in: screens) else { return nil }
+        return max(screen.visibleFrame.height - screenMargin, 0)
+    }
+
+    /// The height for content that wants `ideal`, at most `maximum`.
+    static func height(fitting ideal: CGFloat, maximum: CGFloat?) -> CGFloat {
+        guard let maximum else { return ideal }
+        return min(ideal, maximum)
+    }
+
+    /// `frame` no taller than `maximum`, keeping its top edge where it was
+    /// asked to be, so a panel that grows past its screen stays put at the top.
+    static func fitted(_ frame: CGRect, maximum: CGFloat?) -> CGRect {
+        let height = Self.height(fitting: frame.height, maximum: maximum)
+        guard height != frame.height else { return frame }
+        return CGRect(x: frame.minX, y: frame.maxY - height, width: frame.width, height: height)
+    }
+}
+
 /// The permissions step's panel: titled and closable but with no title or
 /// traffic lights showing, floating, on every Space, and never activating the
 /// app. SwiftUI draws its background.
 final class PermissionsPanel: NSPanel {
+    /// The tallest the panel may be with `frame`; nil for no limit. Every
+    /// frame it is given is kept within it: the hosted view asks for its
+    /// whole height as the rows' statuses arrive, and past this the list
+    /// scrolls instead.
+    var maximumHeight: (_ frame: CGRect) -> CGFloat? = { _ in nil }
+
+    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+        super.setFrame(PanelSizing.fitted(frameRect, maximum: maximumHeight(frameRect)), display: flag)
+    }
+
+    override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
+        super.setFrame(
+            PanelSizing.fitted(frameRect, maximum: maximumHeight(frameRect)), display: displayFlag,
+            animate: animateFlag)
+    }
+
     init(width: CGFloat) {
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: width, height: 480),

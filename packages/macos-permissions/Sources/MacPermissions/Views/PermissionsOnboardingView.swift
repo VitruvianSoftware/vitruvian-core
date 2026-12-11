@@ -28,16 +28,26 @@ public struct PermissionsOnboardingView: View {
     private let onFinish: () -> Void
     /// The docked panel's drag section; nil outside the panel.
     private let guide: DragGuideModel?
+    /// The tallest the list gets before it scrolls; nil for no cap, when the
+    /// window holding the view keeps it within its screen.
+    private let listMaxHeight: CGFloat?
+
+    /// The list's cap where nothing else limits the view: a height that fits small screens.
+    static let defaultListMaxHeight: CGFloat = 520
 
     /// `onFinish` runs on both "Continue" and "Skip for now".
     public init(appName: String, center: PermissionCenter, onFinish: @escaping () -> Void) {
         self.init(appName: appName, center: center, guide: nil, onFinish: onFinish)
     }
 
-    init(appName: String, center: PermissionCenter, guide: DragGuideModel?, onFinish: @escaping () -> Void) {
+    init(
+        appName: String, center: PermissionCenter, guide: DragGuideModel?,
+        listMaxHeight: CGFloat? = defaultListMaxHeight, onFinish: @escaping () -> Void
+    ) {
         self.appName = appName
         self.center = center
         self.guide = guide
+        self.listMaxHeight = listMaxHeight
         self.onFinish = onFinish
     }
 
@@ -64,8 +74,8 @@ public struct PermissionsOnboardingView: View {
                     .padding(.vertical, 12)
                     .modifier(DragSectionRow(guide: guide))
             }
-            // As tall as the rows, up to a height that fits small screens.
-            .frame(maxHeight: 520)
+            // As tall as the rows, up to the cap if there is one.
+            .frame(maxHeight: listMaxHeight ?? .infinity)
             Divider()
 
             HStack {
