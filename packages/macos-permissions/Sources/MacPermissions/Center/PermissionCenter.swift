@@ -113,7 +113,9 @@ public final class PermissionCenter: ObservableObject {
     public var optionalRequirements: [PermissionRequirement] { requirements.filter(\.isOptional) }
 
     /// Reads every requirement and publishes each result as it arrives, so a
-    /// fast row doesn't wait for a slow one. Returns once every read is done.
+    /// fast row doesn't wait for a slow one. The local rows with a plain check
+    /// are read together, in one child process when the source reads fresh;
+    /// the others each on their own. Returns once every read is done.
     public func refresh() async {
         await refresh(requirements)
     }
@@ -181,6 +183,9 @@ public final class PermissionCenter: ObservableObject {
     /// One result of a refresh, published as soon as it arrives.
     private enum Update: Sendable {
         case row(id: String, status: RequirementStatus)
+        /// The local rows with a plain check, from one read of the source:
+        /// with fresh reads on, one child process per refresh.
+        case plainRows(StatusReport)
         case responsiblePath(String?)
         /// The helper's rows and path, from one read of the helper.
         case helper(StatusReport)
@@ -202,10 +207,14 @@ public final class PermissionCenter: ObservableObject {
         let local = local
         let helper = helper
         let localRows = rows.filter { if case .local = $0.origin { true } else { false } }
+        let plainRows = localRows.filter(\.permission.hasPlainCheck)
         let helperRows = rows.filter { if case .helper = $0.origin { true } else { false } }
         await withTaskGroup(of: Update.self) { group in
             group.addTask { .responsiblePath(await local.responsiblePath()) }
-            for row in localRows {
+            if !plainRows.isEmpty {
+                group.addTask { .plainRows(await local.statuses(for: plainRows)) }
+            }
+            for row in localRows where !row.permission.hasPlainCheck {
                 group.addTask { .row(id: row.id, status: await local.status(for: row)) }
             }
             if !helperRows.isEmpty {
@@ -222,6 +231,7 @@ public final class PermissionCenter: ObservableObject {
                 apply(update, generation: generation)
                 switch update {
                 case .row(let id, _): answered(id)
+                case .plainRows: plainRows.forEach { answered($0.id) }
                 case .helper: helperRows.forEach { answered($0.id) }
                 case .responsiblePath: break
                 }
@@ -237,6 +247,9 @@ public final class PermissionCenter: ObservableObject {
         switch update {
         case .row(let id, let status):
             publish(status, for: id, generation: generation)
+        case .plainRows(let report):
+            // The path comes from its own read above.
+            for (id, status) in report.statuses { publish(status, for: id, generation: generation) }
         case .responsiblePath(let path):
             guard generation > pathGeneration else { return }
             pathGeneration = generation
