@@ -2105,8 +2105,9 @@ struct Status {
     /// How many calls are running right now: `vrelay update` waits for none.
     in_flight: Arc<dyn Fn() -> usize + Send + Sync>,
     /// The last macOS permission report (`privacy::Report::to_json`), once
-    /// one has been read.
-    permissions: Arc<Mutex<Option<Value>>>,
+    /// one has been read. `None` when this link reads none (no
+    /// [`Link::permissions`]): the status then has no `permissions` key.
+    permissions: Option<Arc<Mutex<Option<Value>>>>,
 }
 
 impl Status {
@@ -2145,7 +2146,10 @@ impl Status {
             if let Some(r) = &self.refused {
                 o.insert("refused".into(), json!(r));
             }
-            if let Some(p) = self.permissions.lock().unwrap().clone() {
+            // `null` until the first read lands, so `vrelay status` can tell
+            // "being checked" from an older vrelay that never writes it.
+            if let Some(cell) = &self.permissions {
+                let p = cell.lock().unwrap().clone().unwrap_or(Value::Null);
                 o.insert("permissions".into(), p);
             }
         }
@@ -2163,13 +2167,15 @@ fn own_start() -> Option<u64> {
 /// reload) or `every` has passed, and puts each report in `cell` for
 /// `status.json`, which `rewrite` then writes out at once. Each read runs on
 /// a blocking thread: the macOS calls never hold up the link loop. One that
-/// panics leaves the last report in place.
+/// panics is logged and leaves the last report in place (`vrelay status`
+/// stops showing it once it is too old: `status::PERMISSIONS_STALE_SECS`).
 async fn read_permissions_loop(
     check: PermissionCheck,
     every: Duration,
     again: Arc<tokio::sync::Notify>,
     cell: Arc<Mutex<Option<Value>>>,
     rewrite: Arc<tokio::sync::Notify>,
+    log: Log,
 ) {
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -2179,9 +2185,12 @@ async fn read_permissions_loop(
             _ = again.notified() => {}
         }
         let check = check.clone();
-        if let Ok(report) = tokio::task::spawn_blocking(move || check()).await {
-            *cell.lock().unwrap() = Some(report.to_json());
-            rewrite.notify_one();
+        match tokio::task::spawn_blocking(move || check()).await {
+            Ok(report) => {
+                *cell.lock().unwrap() = Some(report.to_json());
+                rewrite.notify_one();
+            }
+            Err(e) => log(&format!("could not read the macOS permissions: {e}")),
         }
     }
 }
@@ -2505,6 +2514,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 read_permissions.clone(),
                 permissions.clone(),
                 shared.check_now.clone(),
+                self.log.clone(),
             ))
         });
         let p = shared.clone();
@@ -2533,7 +2543,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
                 let s = shared.clone();
                 Arc::new(move || s.calls.lock().unwrap().in_flight())
             },
-            permissions,
+            permissions: self.permissions.is_some().then_some(permissions),
         };
         let mut attempt: u32 = 0;
         let mut conn: u64 = 0;

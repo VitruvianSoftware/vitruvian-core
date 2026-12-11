@@ -613,6 +613,7 @@ struct Parts<A: Asker, K: TokenSource> {
     clock: Clock,
     hooks: Hooks,
     permissions: Option<PermissionCheck>,
+    log: Log,
 }
 
 fn parts() -> Parts<FakeAsker, FakeTokens> {
@@ -628,6 +629,7 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
         clock: Arc::new(now_unix),
         hooks: Hooks::default(),
         permissions: None,
+        log: Arc::new(|s: &str| eprintln!("link: {s}")),
     }
 }
 
@@ -657,7 +659,7 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
         timing: p.timing,
         clock: p.clock,
         rng: p.rng,
-        log: Arc::new(|s: &str| eprintln!("link: {s}")),
+        log: p.log,
         tls: None,
         hooks: p.hooks,
         permissions: p.permissions,
@@ -1218,6 +1220,7 @@ async fn waits_for_token_instead_of_exiting() {
         clock: p.clock,
         hooks: p.hooks,
         permissions: p.permissions,
+        log: p.log,
     };
     let run = start(&dir, &relay.url(), real);
     until("waiting for sign-in", || {
@@ -2044,6 +2047,7 @@ async fn a_slow_token_fetch_keeps_status_fresh_and_stops_promptly() {
         }),
         hooks: p.hooks,
         permissions: p.permissions,
+        log: p.log,
     };
     let run = start(&dir, "http://127.0.0.1:1", parts);
     // The first fetch (1 s, status rewritten every 50 ms) is done, and the
@@ -2928,13 +2932,14 @@ async fn a_refused_link_says_why_until_one_is_welcomed() {
     assert!(status_json(&dir).get("refused").is_none());
 }
 
-/// A check that counts its runs: each report's `checked_at` is its number.
+/// A check that counts its runs: each report, read now, names its number
+/// as the responsible program (`/check/<n>`).
 fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
     Arc::new(move || {
         let i = n.fetch_add(1, Ordering::SeqCst) + 1;
         crate::privacy::Report {
-            checked_at: i,
-            responsible: Some("/x/Vitruvian Relay.app/Contents/MacOS/vrelay".into()),
+            checked_at: now_unix(),
+            responsible: Some(format!("/check/{i}")),
             items: vec![(
                 crate::privacy::Service::Desktop,
                 crate::privacy::State::Allowed,
@@ -2943,8 +2948,13 @@ fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
     })
 }
 
-fn checked_at(dir: &Path) -> Value {
-    status_json(dir)["permissions"]["checked_at"].clone()
+/// Which run of [`counting_check`] the status holds.
+fn check_no(dir: &Path) -> Option<u64> {
+    status_json(dir)["permissions"]["responsible"]
+        .as_str()?
+        .strip_prefix("/check/")?
+        .parse()
+        .ok()
 }
 
 /// Task 4: `status.json` carries the macOS permission state: checked at
@@ -2960,15 +2970,18 @@ async fn status_carries_permissions_from_start_and_after_each_reload() {
     p.permissions = Some(counting_check(n.clone()));
     let run = start(&dir, &relay.url(), p);
     let (_c, _) = relay.welcome().await;
-    until("the first check in the status", || checked_at(&dir) == 1).await;
+    until("the first check in the status", || {
+        check_no(&dir) == Some(1)
+    })
+    .await;
     assert_eq!(
         status_json(&dir)["permissions"]["items"]["desktop"],
         "allowed"
     );
     let r = crate::status::permissions(&dir, now_unix()).expect("a report");
-    assert_eq!(r.checked_at, 1);
+    assert_eq!(r.responsible.as_deref(), Some("/check/1"));
     run.reload.send(()).await.unwrap();
-    until("a new check after the reload", || checked_at(&dir) == 2).await;
+    until("a new check after the reload", || check_no(&dir) == Some(2)).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(
         n.load(Ordering::SeqCst),
@@ -2988,10 +3001,7 @@ async fn permissions_are_checked_again_on_their_own_tick() {
     p.permissions = Some(counting_check(n.clone()));
     let _run = start(&dir, &relay.url(), p);
     let (_c, _) = relay.welcome().await;
-    until("three checks", || {
-        checked_at(&dir).as_u64().is_some_and(|i| i >= 3)
-    })
-    .await;
+    until("three checks", || check_no(&dir).is_some_and(|i| i >= 3)).await;
 }
 
 /// Without a check (a test, or off a Mac) the status has no `permissions`.
@@ -3016,7 +3026,12 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
     let (release, gate) = std::sync::mpsc::channel::<()>();
     let gate = Arc::new(Mutex::new(gate));
     let runs = Arc::new(AtomicU64::new(0));
+    let logged = Arc::new(Mutex::new(Vec::<String>::new()));
     let mut p = parts();
+    p.log = {
+        let logged = logged.clone();
+        Arc::new(move |s: &str| logged.lock().unwrap().push(s.to_string()))
+    };
     p.permissions = Some({
         let runs = runs.clone();
         Arc::new(move || {
@@ -3028,7 +3043,7 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
                 _ => {}
             }
             crate::privacy::Report {
-                checked_at: 7,
+                checked_at: now_unix(),
                 responsible: None,
                 items: vec![],
             }
@@ -3041,7 +3056,13 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
     })
     .await;
     assert_eq!(runs.load(Ordering::SeqCst), 1, "the check is running");
-    assert!(status_json(&dir).get("permissions").is_none());
+    // Until the first check lands the status says one is coming.
+    assert_eq!(status_json(&dir).get("permissions"), Some(&Value::Null));
+    let out = crate::status::render(&dir, now_unix());
+    assert!(
+        out.ends_with("Permissions: being checked; try again in a minute.\n"),
+        "{out}"
+    );
     // The link still answers while the check hangs.
     let before = status_json(&dir)["updated_unix"].as_u64().unwrap();
     until("the status kept fresh", || {
@@ -3062,7 +3083,10 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
     assert!(pong.is_ok(), "no pong while the check hung");
     // Let it finish; a reload then runs the check that panics.
     release.send(()).unwrap();
-    until("the first report", || checked_at(&dir) == 7).await;
+    until("the first report", || {
+        crate::status::permissions(&dir, now_unix()).is_some()
+    })
+    .await;
     run.reload.send(()).await.unwrap();
     until("the panicking check ran", || {
         runs.load(Ordering::SeqCst) >= 2
@@ -3072,6 +3096,15 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
     run.reload.send(()).await.unwrap();
     until("a check after the panic", || {
         runs.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    // The panic is in the agent's log, not dropped.
+    until("the panic logged", || {
+        logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("could not read the macOS permissions") && l.contains("panicked"))
     })
     .await;
     until("still connected", || {

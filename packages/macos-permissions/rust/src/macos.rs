@@ -68,7 +68,10 @@ unsafe extern "C" {
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
-    // `Boolean` is an unsigned char.
+    // Both return the C `Boolean` (an `unsigned char`), not C99 `bool`, so
+    // they are declared as `u8` and read with `!= 0`: declaring them `bool`
+    // would make any byte other than 0 or 1 undefined behaviour in Rust.
+    // (The CoreGraphics calls below do return C99 `bool`.)
     fn AXIsProcessTrusted() -> u8;
     fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> u8;
     static kAXTrustedCheckOptionPrompt: CFStringRef;
