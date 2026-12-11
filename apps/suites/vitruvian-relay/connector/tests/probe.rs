@@ -62,12 +62,18 @@ fn probe_prints_one_line_the_agent_can_read() {
     let text = String::from_utf8(out.stdout).expect("UTF-8");
     assert_eq!(text.trim_end().lines().count(), 1, "{text}");
     let reading = ProbeReading::parse(&text).unwrap_or_else(|| panic!("unreadable: {text}"));
-    // Every TCC service the report reads is named, answered or null.
-    for s in ALL {
-        if let Some(t) = s.tcc_service() {
-            assert!(reading.preflight.contains_key(t), "{t} missing from {text}");
-            let _ = state_from_preflight(reading.preflight[t]);
+    if cfg!(target_os = "macos") {
+        // Every TCC service the report reads is named, answered or null.
+        for s in ALL {
+            if let Some(t) = s.tcc_service() {
+                assert!(reading.preflight.contains_key(t), "{t} missing from {text}");
+                let _ = state_from_preflight(reading.preflight[t]);
+            }
         }
+    } else {
+        // Off macOS there is nothing to read: the probe prints the empty
+        // reading (`ProbeReading::none`), still one parseable line.
+        assert!(reading.preflight.is_empty(), "{text}");
     }
 }
 
