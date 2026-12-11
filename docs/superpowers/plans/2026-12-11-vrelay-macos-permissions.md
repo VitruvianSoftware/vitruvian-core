@@ -295,6 +295,34 @@ unless they start with `docs/` or `.github/`.
 
 ### Task 4: Reading permission state
 
+**Shared crate (ruling 2026-12-11).** Remote's Mac agent needs the same macOS
+calls, so they go in `packages/macos-permissions/rust/`, the
+`macos_permissions` crate (`rust_library`, deps `libc` and `serde_json` from
+`@crates`). This session owns `rust/**` only. The other session owns the
+package's top-level `README.md`, `catalog-info.yaml` and `swift/`; if this PR
+lands first, add only `rust/README.md`.
+
+The crate exposes:
+- `enum Service { FullDiskAccess, DesktopFolder, DocumentsFolder, DownloadsFolder, Accessibility, ScreenCapture, Microphone, Camera }`
+  with `tcc_name()`.
+- `enum State { Allowed, NotAllowed, NotAsked, Unknown }`, with
+  `key()`/`parse()` and the global strings.
+- `preflight(Service) -> State`, with the fallbacks below.
+- `automation(target_bundle_id: &str) -> State`.
+- `responsible_path() -> Option<PathBuf>`.
+- `request_automation(bundle_id)`, `request_accessibility()` and
+  `request_screen_capture()`.
+- `Report { checked_at: u64, responsible: Option<String>, items: BTreeMap<String, State> }`
+  with `to_json()`/`from_json()`.
+
+On other platforms every call returns `Unknown` or `None`.
+
+vrelay's `privacy.rs` keeps the vrelay-specific parts: the service list and
+keys, labels, the `Probe` trait (the system implementation calls the crate),
+`render`, the request file and the hints. The crate's own unit tests cover the
+code mapping (0/1/2 and AE codes). `SystemProbe` and `SystemAsker` in Task 5
+call the crate rather than FFI of their own.
+
 **Files:**
 - Create: `src/privacy.rs`, `src/privacy_tests.rs`, and add `pub mod privacy`
   to `src/lib.rs`.
