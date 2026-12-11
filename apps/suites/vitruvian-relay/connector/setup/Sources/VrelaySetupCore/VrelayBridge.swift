@@ -20,6 +20,7 @@
 
 import Foundation
 import MacPermissions
+import os
 
 /// Why a report couldn't be read.
 public enum VrelayBridgeError: Error, Equatable, Sendable {
@@ -54,6 +55,25 @@ public struct VrelayBridge: Sendable {
         self.vrelayURL = contents.appending(path: "MacOS/vrelay", directoryHint: .notDirectory)
         self.appURL = contents.deletingLastPathComponent()
         self.runner = runner
+    }
+
+    /// A line for the log when `vrelay` isn't where it should be, because the
+    /// setup app was run outside the relay's app bundle (from a build folder,
+    /// say); nil when it is there. Every row then reads "The helper isn't
+    /// running", which says nothing about why.
+    public func missingVrelayNote(
+        isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    ) -> String? {
+        guard !isExecutable(vrelayURL.path) else { return nil }
+        return "vrelay not found at \(vrelayURL.path): the setup app must run from inside "
+            + "Vitruvian Desktop Relay.app/Contents/Helpers/, or no row can be read or asked."
+    }
+
+    /// Logs `missingVrelayNote`, if there is one. A developer aid: the window
+    /// looks the same either way.
+    public func logIfVrelayIsMissing() {
+        guard let note = missingVrelayNote() else { return }
+        Logger(subsystem: "dev.vitruvian.vrelay.setup", category: "bridge").error("\(note, privacy: .public)")
     }
 
     /// The agent's permissions, from `vrelay permissions --report`. Throws when

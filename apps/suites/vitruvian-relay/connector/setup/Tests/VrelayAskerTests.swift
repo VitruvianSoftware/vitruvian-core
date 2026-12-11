@@ -112,6 +112,20 @@ final class VrelayAskerTests: XCTestCase {
         XCTAssertTrue(handled)
     }
 
+    /// `vrelay` notices SIGTERM up to a second after it is sent, then takes
+    /// its request back. Stopping on quit waits long enough for that.
+    func testStoppingWaitsLongEnoughForVrelayToNoticeSIGTERM() async throws {
+        XCTAssertEqual(VrelayAsker.stopWait, 2)
+        let runner = WaitingRunner(endDelay: 1.2)
+        let asker = asker(runner)
+        let desktop = try row("vrelay.desktop")
+        let asking = Task { await asker.askHelper(desktop) }
+        try await waitUntil { runner.startedCount == 1 }
+
+        XCTAssertTrue(asker.stopAsking(), "ended within the default wait")
+        _ = await asking.value
+    }
+
     func testStoppingWithNothingInFlightIsImmediate() {
         let started = Date()
         XCTAssertTrue(asker(FakeRunner(status: 0)).stopAsking(waitingUpTo: 5))

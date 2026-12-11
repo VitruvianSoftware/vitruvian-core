@@ -69,6 +69,8 @@ public final class SetupLifecycle {
 
     private let environment: Environment
     private let stopAsking: @MainActor () -> Void
+    /// SIGTERM's handler, once `quitOnSignal` installs it.
+    private var signalHandler: SignalHandler?
     /// The panel being watched, and the observer of its closing.
     private weak var window: NSWindow?
     private var observer: (any NSObjectProtocol)?
@@ -97,6 +99,20 @@ public final class SetupLifecycle {
         }
         environment.disableAutomaticTermination(Self.keepAliveReason)
         environment.disableSuddenTermination()
+    }
+
+    /// Quits cleanly when `handler`'s signal (SIGTERM unless a test picks
+    /// another) arrives: takes back any ask still waiting on a dialog, so
+    /// `vrelay` withdraws it, then ends the app. Without it SIGTERM ends the
+    /// process at once and the ask stays with `vrelay` for up to 10 minutes.
+    public func quitOnSignal(_ handler: SignalHandler = SignalHandler()) {
+        signalHandler = handler
+        handler.start { [weak self] in self?.signalled() }
+    }
+
+    private func signalled() {
+        stopAsking()
+        environment.terminate()
     }
 
     /// The person closed the panel: take back any ask, let macOS end the app

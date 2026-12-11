@@ -58,7 +58,8 @@ final class ProcessRunnerTests: XCTestCase {
 
     func testCancellingTheTaskStopsTheProgram() async throws {
         let started = Date()
-        let task = Task { try await ProcessRunner().run(self.sh, arguments: ["-c", "exec sleep 30"], timeLimit: 60) }
+        let sh = sh
+        let task = Task { try await ProcessRunner().run(sh, arguments: ["-c", "exec sleep 30"], timeLimit: 60) }
         try await Task.sleep(for: .milliseconds(300))
         task.cancel()
         let output = try await task.value

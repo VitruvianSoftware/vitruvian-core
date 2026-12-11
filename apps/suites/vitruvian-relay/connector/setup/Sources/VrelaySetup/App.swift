@@ -52,15 +52,17 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
     }()
     /// Ends the app when the person closes the panel, and only then.
     private lazy var lifecycle = SetupLifecycle { [asker] in asker.stopAsking() }
+    /// Starts System Events and shows the window, at launch and on reopen.
+    private lazy var presenter: SetupPresenter = {
+        let center = center
+        return SetupPresenter(refresh: { await center.refresh() }) { [weak self] in self?.showWindow() }
+    }()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
-        // The AppleScript row can only be read while System Events runs.
-        // Once a launch from here is done, read the rows again rather than
-        // waiting for the next poll.
-        SystemEventsStarter().startIfNeeded { [center] _ in
-            Task { @MainActor in await center.refresh() }
-        }
+        bridge.logIfVrelayIsMissing()
+        // A plain SIGTERM takes back an ask in flight before the app ends.
+        lifecycle.quitOnSignal()
         present()
     }
 
@@ -86,6 +88,10 @@ final class SetupAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func present() {
+        presenter.present()
+    }
+
+    private func showWindow() {
         if let window = PermissionsWindowController.present(appName: Self.appName, center: center) {
             lifecycle.watch(window)
         }

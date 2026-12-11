@@ -30,6 +30,10 @@ import MacPermissions
 public struct VrelayAsker: PermissionAsker {
     /// `vrelay permissions --ask` exits 64 for a key it can't ask.
     public static let cannotAskStatus: Int32 = 64
+    /// How long `stopAsking` waits for a stopped ask to end. `vrelay` checks
+    /// for SIGTERM about once a second, then takes its request back, so this
+    /// leaves it room to do both.
+    public static let stopWait: TimeInterval = 2
 
     private let bridge: VrelayBridge
     private let openURL: @Sendable (URL) -> Void
@@ -71,7 +75,7 @@ public struct VrelayAsker: PermissionAsker {
     /// up to 10 minutes, and the next open meets "another request is waiting"
     /// or a dialog with no window. Returns whether nothing is left running.
     @discardableResult
-    public func stopAsking(waitingUpTo seconds: TimeInterval = 1) -> Bool {
+    public func stopAsking(waitingUpTo seconds: TimeInterval = VrelayAsker.stopWait) -> Bool {
         inFlight.cancelAll(waitingUpTo: seconds)
     }
 }

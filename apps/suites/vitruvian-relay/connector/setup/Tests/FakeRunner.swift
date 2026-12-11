@@ -60,9 +60,13 @@ final class WaitingRunner: CommandRunning, @unchecked Sendable {
     private var cancelled = 0
     private var waiter: CheckedContinuation<Void, Never>?
     private let exitStatus: Int32
+    private let endDelay: TimeInterval
 
-    init(exitStatus: Int32 = 143) {
+    /// `endDelay` is how long it takes to end once cancelled: `vrelay` notices
+    /// SIGTERM up to a second after it is sent.
+    init(exitStatus: Int32 = 143, endDelay: TimeInterval = 0) {
         self.exitStatus = exitStatus
+        self.endDelay = endDelay
     }
 
     var startedCount: Int { lock.withLock { started } }
@@ -88,6 +92,12 @@ final class WaitingRunner: CommandRunning, @unchecked Sendable {
             waiter = nil
             lock.unlock()
             waiting?.resume()
+        }
+        if endDelay > 0 {
+            let delay = endDelay
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay) { continuation.resume() }
+            }
         }
         return CommandOutput(status: exitStatus)
     }

@@ -36,9 +36,11 @@ load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 # What the window shows and how it reaches vrelay: the rows, the bridge, the asker.
+# Swift 6 mode, as the MacPermissions package and the other Swift apps.
 swift_library(
     name = "VrelaySetupCore",
     srcs = glob(["Sources/VrelaySetupCore/**/*.swift"]),
+    features = ["swift.enable_v6"],
     module_name = "VrelaySetupCore",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = ["//packages/macos-permissions:MacPermissions"],
@@ -48,6 +50,7 @@ swift_library(
 swift_library(
     name = "VrelaySetupLib",
     srcs = glob(["Sources/VrelaySetup/**/*.swift"]),
+    features = ["swift.enable_v6"],
     module_name = "VrelaySetup",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
@@ -61,6 +64,7 @@ swift_test(
     size = "small",
     srcs = glob(["Tests/**/*.swift"]),
     data = ["Info.plist"],
+    features = ["swift.enable_v6"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VrelaySetupCore",

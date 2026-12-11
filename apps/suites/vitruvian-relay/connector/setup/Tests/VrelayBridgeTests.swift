@@ -31,6 +31,19 @@ final class VrelayBridgeTests: XCTestCase {
         XCTAssertEqual(bridge.appURL.pathExtension, "app")
     }
 
+    /// Run outside the relay app (from a build folder), there is no `vrelay`
+    /// beside it: one log line says so. Inside the app there is none.
+    func testAMissingVrelayGetsOneClearLogLine() throws {
+        let bridge = VrelayBridge(setupAppURL: fakeSetupApp, runner: FakeRunner(status: 0))
+        var checked: [String] = []
+        let note = try XCTUnwrap(bridge.missingVrelayNote { checked.append($0); return false })
+        XCTAssertEqual(checked, [bridge.vrelayURL.path])
+        XCTAssertTrue(note.contains(bridge.vrelayURL.path), note)
+        XCTAssertTrue(note.contains("Contents/Helpers"), note)
+        XCTAssertFalse(note.contains("\n"), "one line")
+        XCTAssertNil(bridge.missingVrelayNote { _ in true }, "present: nothing to log")
+    }
+
     func testPathsStillHoldWithATrailingSlash() {
         let bridge = VrelayBridge(
             setupAppURL: URL(fileURLWithPath: fakeSetupApp.path + "/", isDirectory: true), runner: FakeRunner(status: 0))
