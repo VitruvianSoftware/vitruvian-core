@@ -21,7 +21,9 @@
 import Foundation
 import XCTest
 
+import AppKit
 import MacPermissions
+import MacTestSupport
 import VitruvianCodePermissions
 
 /// Code starts AI agents as its own child processes, so macOS asks on Code's
@@ -69,6 +71,7 @@ final class CodePermissionsTests: XCTestCase {
             "NSRemindersFullAccessUsageDescription",
             "NSPhotoLibraryUsageDescription",
             "NSLocationUsageDescription",
+            "NSLocationWhenInUseUsageDescription",
             "NSBluetoothAlwaysUsageDescription",
             "NSAudioCaptureUsageDescription",
             "NSSpeechRecognitionUsageDescription",
@@ -93,6 +96,55 @@ final class CodePermissionsTests: XCTestCase {
     func testInfoPlistDeclaresTheKeysEveryRowNeeds() throws {
         let plist = try resource("Info.plist")
         XCTAssertEqual(missingUsageDescriptionKeys(for: CodePermissions.requirements(), infoDictionary: plist), [])
+    }
+
+    /// The step's own Allow buttons make Code ask for these before any agent
+    /// runs, so their dialogs can't claim an agent is asking right now.
+    func testTheStringsTheStepAsksWithStayTrueBeforeAnyAgentRuns() throws {
+        let plist = try resource("Info.plist")
+        let keys = CodePermissions.requirements().flatMap(\.permission.usageDescriptionKeys)
+        XCTAssertTrue(keys.contains("NSAppleEventsUsageDescription"), "the check looks at the step's keys: \(keys)")
+        for key in keys {
+            let value = plist[key] as? String ?? ""
+            XCTAssertFalse(value.contains("wants to"), "\(key) says an agent is asking right now: \(value)")
+        }
+    }
+
+    /// The launch-time notification ask waits for the step when the step will
+    /// show, and runs at once when it won't.
+    func testTheLaunchNotificationAskWaitsForTheStep() throws {
+        let domain = "com.vitruviansoftware.vitruvian-code.tests.firstrun.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: domain))
+        defer { defaults.removePersistentDomain(forName: domain) }
+        let rows = CodePermissions.requirements()
+
+        XCTAssertEqual(LaunchNotificationAsk.decide(requirements: rows, defaults: defaults), .whenTheStepCloses,
+                       "first launch: the step shows, so the ask waits")
+        PermissionsOnboarding.markShown(rows, defaults: defaults)
+        XCTAssertEqual(LaunchNotificationAsk.decide(requirements: rows, defaults: defaults), .now,
+                       "the step was shown before and won't show again, so ask now")
+        let added = rows + [PermissionRequirement(.camera, reason: "A row a later version adds.")]
+        XCTAssertEqual(LaunchNotificationAsk.decide(requirements: added, defaults: defaults), .whenTheStepCloses,
+                       "a later version adds a row: the step shows again, so the ask waits again")
+    }
+
+    /// The ask after the step runs once, when the step's window closes, and
+    /// not for any other window.
+    @MainActor
+    func testTheStepCloseWatcherRunsOnceForTheStepsWindowOnly() {
+        let notifications = NotificationCenter()
+        let step = NSWindow()
+        let other = NSWindow()
+        var runs = 0
+        let watcher = StepCloseWatcher(notificationCenter: notifications, isStep: { $0 === step }) { runs += 1 }
+
+        notifications.post(name: NSWindow.willCloseNotification, object: other)
+        XCTAssertEqual(runs, 0, "another window closing is not the step")
+        notifications.post(name: NSWindow.willCloseNotification, object: step)
+        XCTAssertEqual(runs, 1, "the step closing runs the action")
+        notifications.post(name: NSWindow.willCloseNotification, object: step)
+        XCTAssertEqual(runs, 1, "only once")
+        withExtendedLifetime(watcher) {}
     }
 
     func testEntitlements() throws {

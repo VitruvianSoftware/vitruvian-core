@@ -246,7 +246,8 @@ task doesn't stop at a dialog nobody is there to answer. The step blocks
 nothing ("Skip for now" is always there), and the same rows are in
 **Settings → Permissions**. It shows again only when a new version adds a
 permission. Checking a status never shows a dialog; only a click on a row's
-button does.
+button does. Code's own notification request waits until the step closes, so
+the two never ask at once, and someone who skips the step is still asked once.
 
 | Permission | Why | Optional |
 |---|---|---|
@@ -260,9 +261,11 @@ button does.
 An agent may touch more than these rows: the camera, the microphone, contacts,
 calendars, reminders, photos, location, Bluetooth, system audio, speech
 recognition, and network or removable volumes. The app's `Info.plist` has a
-usage string for each, worded so the dialog says an agent is asking and that
-Code itself does not use it, and the app carries the matching hardened-runtime
-entitlements (below). Without them macOS refuses an agent silently. The
+usage string for each, worded so the dialog says it is for the agents Code
+runs and that Code does not use it on its own. The strings for the rows the
+step itself can ask for (the three folders and Automation) say what agents
+may need, so they stay true when you allow them before any agent runs. The
+app also carries the matching hardened-runtime entitlements (below). Without them macOS refuses an agent silently. The
 [Atrium tool](./macos/atrium-extension/) form of Code runs under Vitruvian
 Atrium's permissions instead, so it has no step of its own.
 
