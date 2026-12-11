@@ -39,6 +39,15 @@ public protocol PermissionAsker: Sendable {
     func ask(_ requirement: PermissionRequirement) async
     /// Opens the System Settings pane where the person can switch `permission` on.
     func openSettings(_ permission: MacPermission)
+    /// Asks the helper that holds `requirement`'s permission to show its dialog.
+    /// Returns true when the helper took the ask, false when it could not (the
+    /// caller then opens System Settings). The default is false: only an asker
+    /// that can reach a helper overrides it.
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool
+}
+
+extension PermissionAsker {
+    public func askHelper(_ requirement: PermissionRequirement) async -> Bool { false }
 }
 
 /// Asks through the real macOS APIs.

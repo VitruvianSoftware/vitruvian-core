@@ -30,21 +30,26 @@ public struct PermissionRow: View {
     private let requirement: PermissionRequirement
     private let status: RequirementStatus?
     private let isAsking: Bool
+    private let isAnyAsking: Bool
     private let onAllow: () -> Void
     private let onOpenSettings: () -> Void
 
     /// A nil `status` means the first check hasn't finished yet. `isAsking` is
-    /// true while the row's ask runs (`PermissionCenter.asking`).
+    /// true while the row's ask runs (`PermissionCenter.asking`). `isAnyAsking`
+    /// is true while any row's ask runs (`PermissionCenter.isAnyAsking`); it
+    /// disables a helper row's Allow button, since the helper takes one ask at a time.
     public init(
         requirement: PermissionRequirement,
         status: RequirementStatus?,
         isAsking: Bool = false,
+        isAnyAsking: Bool = false,
         onAllow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.requirement = requirement
         self.status = status
         self.isAsking = isAsking
+        self.isAnyAsking = isAnyAsking
         self.onAllow = onAllow
         self.onOpenSettings = onOpenSettings
     }
@@ -98,12 +103,23 @@ public struct PermissionRow: View {
                 if let action = RowAction(requirement: requirement, status: status) {
                     Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
                         .fixedSize()
-                        .disabled(isAsking)
+                        .disabled(Self.isDisabled(
+                            action: action, requirement: requirement, isAsking: isAsking, isAnyAsking: isAnyAsking))
                         .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
                 }
             }
         }
         .padding(.vertical, 6)
+    }
+
+    /// A button is off while its own row asks. A helper row's Allow button is
+    /// also off while any row asks: the helper takes one request at a time.
+    static func isDisabled(
+        action: RowAction, requirement: PermissionRequirement, isAsking: Bool, isAnyAsking: Bool
+    ) -> Bool {
+        if isAsking { return true }
+        guard action == .allow, case .helper = requirement.origin else { return false }
+        return isAnyAsking
     }
 
     @ViewBuilder private var statusView: some View {
@@ -181,12 +197,14 @@ enum RowAction: Equatable {
 
     /// Nil when there is nothing to do: granted, or the first check is still
     /// running. A helper's permission can't be asked for from this app, so a
-    /// helper's row only ever opens Settings.
-    init?(status: RequirementStatus?, origin: StatusOrigin) {
+    /// helper's row opens Settings, unless the helper can ask (`helperCanAsk`)
+    /// and the permission hasn't been asked yet. After a "No" or when the state
+    /// is unknown it is Settings again: macOS never asks twice.
+    init?(status: RequirementStatus?, origin: StatusOrigin, helperCanAsk: Bool = false) {
         switch status?.overall {
         case .notDetermined:
             if case .helper = origin {
-                self = .openSettings
+                self = helperCanAsk ? .allow : .openSettings
             } else {
                 self = .allow
             }
@@ -208,7 +226,7 @@ enum RowAction: Equatable {
     ///   person drags the app in.
     init?(requirement: PermissionRequirement, status: RequirementStatus?) {
         guard case .local = requirement.origin, let status else {
-            self.init(status: status, origin: requirement.origin)
+            self.init(status: status, origin: requirement.origin, helperCanAsk: requirement.helperCanAsk)
             return
         }
         switch requirement.permission {
@@ -226,7 +244,7 @@ enum RowAction: Equatable {
             guard status.overall != .granted else { return nil }
             self = .openSettings
         default:
-            self.init(status: status, origin: requirement.origin)
+            self.init(status: status, origin: requirement.origin, helperCanAsk: requirement.helperCanAsk)
         }
     }
 

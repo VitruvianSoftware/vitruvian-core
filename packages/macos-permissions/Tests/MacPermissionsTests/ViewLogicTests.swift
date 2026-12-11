@@ -78,6 +78,50 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(action(.notDetermined, .helper(appURL: nil)), .openSettings)
     }
 
+    /// A helper's row that can ask offers "Allow…" only while the permission has
+    /// not been asked: macOS never asks again after a No.
+    func testHelperRowThatCanAskOffersAllowOnlyWhenNotDetermined() {
+        func action(_ status: PermissionStatus?, canAsk: Bool, _ origin: StatusOrigin) -> RowAction? {
+            RowAction(status: status.map { RequirementStatus(overall: $0) }, origin: origin, helperCanAsk: canAsk)
+        }
+        let helper = StatusOrigin.helper(appURL: calculator)
+        XCTAssertEqual(action(.notDetermined, canAsk: true, helper), .allow)
+        XCTAssertEqual(action(.denied, canAsk: true, helper), .openSettings)
+        XCTAssertEqual(action(.unknown, canAsk: true, helper), .openSettings)
+        XCTAssertNil(action(.granted, canAsk: true, helper))
+        XCTAssertNil(action(nil, canAsk: true, helper))
+        XCTAssertEqual(action(.notDetermined, canAsk: false, helper), .openSettings, "without the flag: unchanged")
+        XCTAssertEqual(action(.notDetermined, canAsk: true, .local), .allow, "the flag means nothing for a local row")
+
+        // Through the requirement, for a permission with a special rule locally.
+        for permission in [MacPermission.desktopFolder, .automation, .accessibility] {
+            let row = PermissionRequirement(permission, reason: "r", origin: helper, helperCanAsk: true)
+            XCTAssertEqual(
+                RowAction(requirement: row, status: RequirementStatus(overall: .notDetermined)), .allow,
+                "\(permission)")
+            XCTAssertEqual(
+                RowAction(requirement: row, status: RequirementStatus(overall: .denied)), .openSettings,
+                "\(permission)")
+        }
+    }
+
+    /// Ask buttons wait while any row asks: the helper takes one request at a time.
+    func testAllowButtonOfAHelperRowIsOffWhileAnyRowAsks() {
+        func off(_ action: RowAction, _ origin: StatusOrigin, asking: Bool = false, anyAsking: Bool) -> Bool {
+            PermissionRow.isDisabled(
+                action: action, requirement: PermissionRequirement(.desktopFolder, reason: "r", origin: origin),
+                isAsking: asking, isAnyAsking: anyAsking)
+        }
+        let helper = StatusOrigin.helper(appURL: nil)
+        XCTAssertTrue(off(.allow, helper, anyAsking: true))
+        XCTAssertFalse(off(.allow, helper, anyAsking: false))
+        XCTAssertTrue(off(.allow, helper, asking: true, anyAsking: true), "its own ask")
+        XCTAssertFalse(off(.openSettings, helper, anyAsking: true), "Settings is never an ask")
+        // This app's own rows are unchanged: only their own ask disables them.
+        XCTAssertFalse(off(.allow, .local, anyAsking: true))
+        XCTAssertTrue(off(.allow, .local, asking: true, anyAsking: true))
+    }
+
     /// The row's button follows the status rule above for every permission
     /// except Automation and a local Full Disk Access row (tested below). So
     /// Accessibility and Screen Recording still offer "Allow…" when their pill

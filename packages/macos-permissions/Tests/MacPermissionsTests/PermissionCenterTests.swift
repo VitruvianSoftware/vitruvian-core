@@ -178,6 +178,112 @@ final class PermissionCenterTests: XCTestCase {
         XCTAssertEqual(asker.opened, [.accessibility])
     }
 
+    // MARK: Helper rows that can ask
+
+    private func askingHelperRow(_ permission: MacPermission, canAsk: Bool = true) -> PermissionRequirement {
+        PermissionRequirement(permission, reason: "r", origin: .helper(appURL: nil), helperCanAsk: canAsk)
+    }
+
+    private func notAsked() -> RequirementStatus { RequirementStatus(overall: .notDetermined) }
+
+    func testHelperRowThatCanAskCallsAskHelperWhenNotDetermined() async {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = FakeAsker()
+        let helper = FakeSource([row.id: notAsked()])
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: helper, asker: asker, pollInterval: 60)
+        await center.refresh()
+        XCTAssertEqual(helper.calls, [row.id])
+        // The helper's answer once asked: look at the center from inside the ask.
+        nonisolated(unsafe) var askingDuring: Set<String> = []
+        asker.answerHelper(true) { await MainActor.run { askingDuring = center.asking } }
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [row.id], "the helper is asked once")
+        XCTAssertEqual(askingDuring, [row.id], "the row shows it is asking while the helper works")
+        XCTAssertEqual(asker.opened, [], "the helper took the ask: Settings stays closed")
+        XCTAssertEqual(asker.asked, [], "this process never asks for a helper's permission")
+        XCTAssertEqual(helper.calls, [row.id, row.id], "the row is read again after the ask")
+        XCTAssertEqual(center.asking, [], "done asking once the ask and its refresh finish")
+    }
+
+    func testHelperRowThatCanAskOpensSettingsWhenAskHelperReturnsFalse() async {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = FakeAsker()
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: FakeSource([row.id: notAsked()]),
+            asker: asker, pollInterval: 60)
+        await center.refresh()
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [row.id])
+        XCTAssertEqual(asker.opened, [.desktopFolder])
+        XCTAssertEqual(center.asking, [])
+    }
+
+    func testHelperRowThatCanAskOpensSettingsWhenDenied() async {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = FakeAsker()
+        asker.answerHelper(true)
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(),
+            helper: FakeSource([row.id: RequirementStatus(overall: .denied)]), asker: asker, pollInterval: 60)
+        await center.refresh()
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [], "macOS never asks again after a No")
+        XCTAssertEqual(asker.opened, [.desktopFolder])
+    }
+
+    func testHelperRowThatCanAskOpensSettingsBeforeItsFirstRead() async {
+        let row = askingHelperRow(.desktopFolder)
+        let asker = FakeAsker()
+        asker.answerHelper(true)
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: FakeSource(), asker: asker, pollInterval: 60)
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [])
+        XCTAssertEqual(asker.opened, [.desktopFolder])
+    }
+
+    func testHelperRowWithoutTheFlagStillOnlyOpensSettings() async {
+        let row = askingHelperRow(.desktopFolder, canAsk: false)
+        let asker = FakeAsker()
+        asker.answerHelper(true)
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: FakeSource([row.id: notAsked()]),
+            asker: asker, pollInterval: 60)
+        await center.refresh()
+        await center.request(row.id)
+        XCTAssertEqual(asker.askedHelper, [])
+        XCTAssertEqual(asker.opened, [.desktopFolder])
+        XCTAssertEqual(asker.asked, [])
+    }
+
+    /// The helper takes one request at a time, so a click on another row while
+    /// one asks does nothing, and the center says something is asking.
+    func testSecondRequestWhileAskingDoesNothing() async {
+        let first = askingHelperRow(.desktopFolder)
+        let second = askingHelperRow(.documentsFolder)
+        let asker = FakeAsker()
+        let helper = FakeSource([first.id: notAsked(), second.id: notAsked()])
+        let center = PermissionCenter(
+            requirements: [first, second], local: FakeSource(), helper: helper, asker: asker, pollInterval: 60)
+        await center.refresh()
+        XCTAssertFalse(center.isAnyAsking)
+        nonisolated(unsafe) var anyAskingDuring = false
+        asker.answerHelper(true) {
+            await MainActor.run {
+                anyAskingDuring = center.isAnyAsking
+                // Stand in for a click on the other row, which the real window would block.
+                Task { await center.request(second.id) }
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        await center.request(first.id)
+        XCTAssertTrue(anyAskingDuring)
+        XCTAssertEqual(asker.askedHelper, [first.id], "the second row was not asked")
+        XCTAssertEqual(asker.opened, [])
+        XCTAssertFalse(center.isAnyAsking)
+    }
+
     func testRequestForAnUnknownIDDoesNothing() async {
         let asker = FakeAsker()
         let center = PermissionCenter(requirements: [camera], local: FakeSource(), asker: asker, pollInterval: 60)

@@ -38,6 +38,9 @@ public final class PermissionCenter: ObservableObject {
     /// The IDs of the rows whose ask is running now. A row in here shows a
     /// spinner and a disabled button, and `request` ignores a second click.
     @Published public private(set) var asking: Set<String> = []
+    /// True while any row's ask runs. A helper takes one ask at a time (a second
+    /// would replace the first), so the helper rows' Allow buttons read this.
+    public var isAnyAsking: Bool { !asking.isEmpty }
 
     // Internal so tests can see which source and asker the center built.
     let local: any PermissionStatusSource
@@ -119,13 +122,26 @@ public final class PermissionCenter: ObservableObject {
     }
 
     /// The person clicked Allow on a row. A helper's permission can't be asked
-    /// from this process, so that row opens Settings instead. A click on a row
-    /// that is already asking does nothing.
+    /// from this process, so that row opens Settings instead, unless it is
+    /// marked `helperCanAsk` and hasn't been asked yet: then the helper is asked
+    /// (`PermissionAsker.askHelper`), and Settings opens only if it can't. A
+    /// click on a row that is already asking does nothing, and neither does a
+    /// helper ask while any other ask runs.
     public func request(_ id: String) async {
         guard let requirement = requirements.first(where: { $0.id == id }), !asking.contains(id) else { return }
         switch requirement.origin {
         case .helper:
-            asker.openSettings(requirement.permission)
+            // Only a row that has never been asked can show a dialog: macOS
+            // doesn't ask again after a "No", so the rest go to Settings.
+            guard requirement.helperCanAsk, statuses[id]?.overall == .notDetermined else {
+                asker.openSettings(requirement.permission)
+                return
+            }
+            guard asking.isEmpty else { return }
+            asking.insert(id)
+            defer { asking.remove(id) }
+            if !(await asker.askHelper(requirement)) { asker.openSettings(requirement.permission) }
+            await refresh([requirement])
         case .local:
             asking.insert(id)
             // Cleared once the row's new status shows, so the button doesn't

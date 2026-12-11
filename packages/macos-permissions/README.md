@@ -71,6 +71,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 //     LocalStatusSource.recordAutomationAnswer(.granted, for: "com.apple.Music", in: .standard)
 ```
 
+## Helper rows that can ask
+
+A helper row only opens System Settings by default, because this app can't make macOS ask on the helper's behalf. If the helper can show the dialog itself, say so with `helperCanAsk: true` and give the asker a way to reach the helper:
+
+```swift
+PermissionRequirement(
+    .desktopFolder, reason: "Lets Claude read files on your Desktop.",
+    origin: .helper(appURL: Agent.bundleURL), helperCanAsk: true)
+
+struct AgentAsker: PermissionAsker {
+    let live = LivePermissionAsker()
+    func ask(_ requirement: PermissionRequirement) async { await live.ask(requirement) }
+    func openSettings(_ permission: MacPermission) { live.openSettings(permission) }
+    // True when the helper took the ask. False opens System Settings instead.
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool { await Agent.ask(requirement.permission) }
+}
+```
+
+Such a row shows "Allow…" only while its status is "not asked yet". After a "No", or when the status can't be read, it is "Open Settings" again, because macOS never asks twice. While `askHelper` runs the row is in `PermissionCenter.asking`, and the row is read again afterwards. The helper takes one request at a time, so while any row is asking (`PermissionCenter.isAnyAsking`) every helper row's "Allow…" is off, and a click on another row does nothing. `askHelper` defaults to returning `false`, and `helperCanAsk` to `false`, so an app that sets neither behaves as before.
+
 **Every row's usage keys must be in your Info.plist.** Without one, macOS kills the app the moment it asks for camera, microphone, contacts and the like. The package won't ask for a row whose key is missing (it opens Settings instead, and the row's note names the key), but the row is still broken. Check it in a test:
 
 ```swift
