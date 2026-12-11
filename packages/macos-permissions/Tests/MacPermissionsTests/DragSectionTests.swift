@@ -54,6 +54,47 @@ final class DragSectionTests: XCTestCase {
         XCTAssertLessThan(GuideConstants.spotlightLevel.rawValue, NSWindow.Level.modalPanel.rawValue)
     }
 
+    /// Task 6's numbers live in GuideConstants too, and the old names are the same values.
+    func testDockingNumbersAreGuideConstants() {
+        XCTAssertEqual(GuideConstants.settingsMainLayer, 0)
+        XCTAssertEqual(GuideConstants.minimumWindowAlpha, 0.05)
+        XCTAssertEqual(GuideConstants.minimumWindowSize, CGSize(width: 300, height: 200))
+        XCTAssertEqual(GuideConstants.settingsSidebarWidth, 232)
+        XCTAssertEqual(GuideConstants.settingsToolbarHeight, 52)
+        XCTAssertEqual(GuideConstants.settingsPaneInset, 12)
+        XCTAssertEqual(GuideConstants.settlePollInterval, 0.1)
+        XCTAssertEqual(GuideConstants.settleTimeout, 6)
+        XCTAssertEqual(GuideConstants.dockGap, 16)
+        XCTAssertEqual(GuideConstants.dockInDuration, 0.35)
+        XCTAssertEqual(GuideConstants.followDuration, 0.25)
+        XCTAssertEqual(GuideConstants.followInterval, 1.0 / 30, accuracy: 1e-12)
+        XCTAssertEqual(GuideConstants.parkedInterval, 0.1)
+        XCTAssertEqual(GuideConstants.moveGrace, 2)
+        XCTAssertEqual(GuideConstants.frameTolerance, 1)
+        XCTAssertEqual(GuideConstants.coverageGridSize, 12)
+        XCTAssertEqual(GuideConstants.coverageHiddenThreshold, 0.6)
+        XCTAssertEqual(GuideConstants.openPanelWatchInterval, 0.1)
+
+        XCTAssertEqual(SettingsWindowLocator.mainLayer, GuideConstants.settingsMainLayer)
+        XCTAssertEqual(SettingsWindowLocator.minimumAlpha, GuideConstants.minimumWindowAlpha)
+        XCTAssertEqual(SettingsWindowLocator.minimumSize, GuideConstants.minimumWindowSize)
+        XCTAssertEqual(Coverage.sidebarWidth, GuideConstants.settingsSidebarWidth)
+        XCTAssertEqual(Coverage.toolbarHeight, GuideConstants.settingsToolbarHeight)
+        XCTAssertEqual(Coverage.inset, GuideConstants.settingsPaneInset)
+        XCTAssertEqual(Coverage.gridSize, GuideConstants.coverageGridSize)
+        XCTAssertEqual(Coverage.hiddenThreshold, GuideConstants.coverageHiddenThreshold)
+        XCTAssertEqual(SettleDetector.pollInterval, GuideConstants.settlePollInterval)
+        XCTAssertEqual(SettleDetector.timeout, GuideConstants.settleTimeout)
+        XCTAssertEqual(DockGeometry.gap, GuideConstants.dockGap)
+        XCTAssertEqual(DockMove.dockIn.duration, GuideConstants.dockInDuration)
+        XCTAssertEqual(DockMove.home.duration, GuideConstants.dockInDuration)
+        XCTAssertEqual(DockMove.follow.duration, GuideConstants.followDuration)
+        XCTAssertEqual(SidecarEngine.followInterval, GuideConstants.followInterval)
+        XCTAssertEqual(SidecarEngine.parkedInterval, GuideConstants.parkedInterval)
+        XCTAssertEqual(SidecarEngine.grace, GuideConstants.moveGrace)
+        XCTAssertEqual(SidecarEngine.tolerance, GuideConstants.frameTolerance)
+    }
+
     func testTheOpenPanelArrivesWithMacOS27_3() {
         let cases: [(OperatingSystemVersion, Bool)] = [
             (OperatingSystemVersion(majorVersion: 26, minorVersion: 9, patchVersion: 9), false),
@@ -156,6 +197,58 @@ final class DragSectionTests: XCTestCase {
                 ]), "+ is done once its panel is up")
             XCTAssertEqual(panelUp.caption, "Drag the icon into the window that's open, then click Add.")
             XCTAssertTrue(panelUp.wantsDrag)
+        }
+    }
+
+    func testAfterADropIntoTheOpenPanelAddIsTheStepAtHand() {
+        let dropped = Instructions.for(
+            permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: true,
+            droppedIntoOpenPanel: true)
+        XCTAssertEqual(
+            dropped,
+            .steps([
+                Step(number: 1, text: "Click + below the list in System Settings.", state: .done),
+                Step(number: 2, text: "Drag the icon into the window that opens.", state: .done),
+                Step(number: 3, text: "Click Add.", state: .current),
+            ]))
+        XCTAssertEqual(dropped.caption, "Click Add in the window that's open.")
+        // A drop counts only while its Open panel is up, and not before 27.3.
+        XCTAssertEqual(
+            Instructions.for(
+                permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: false,
+                droppedIntoOpenPanel: true),
+            .for(permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: false))
+        XCTAssertEqual(
+            Instructions.for(
+                permission: .fullDiskAccess, status: .notDetermined, osVersion: macOS27_2_1, openPanelVisible: true,
+                droppedIntoOpenPanel: true),
+            .text(Instructions.dragIntoList))
+    }
+
+    func testADropIsTakenWhenTheDestinationDidAnything() {
+        XCTAssertFalse(AppIconDragSource.wasTaken([]), "cancelled or refused")
+        XCTAssertTrue(AppIconDragSource.wasTaken(.copy))
+        XCTAssertTrue(AppIconDragSource.wasTaken(.link))
+        XCTAssertTrue(AppIconDragSource.wasTaken(.generic))
+    }
+
+    // MARK: The row's own hint
+
+    /// The hint under a row's icon says what this macOS does: the list before
+    /// 27.3, "+" and the window it opens from 27.3.
+    func testRowHintFollowsTheMacOSVersion() {
+        for version in [
+            macOS27_2_1, OperatingSystemVersion(majorVersion: 26, minorVersion: 4, patchVersion: 0),
+        ] {
+            XCTAssertEqual(
+                PermissionRow.dragHint(for: version), "Drag the icon into the list in System Settings.", "\(version)")
+        }
+        for version in [macOS27_3, macOS28] {
+            XCTAssertEqual(
+                PermissionRow.dragHint(for: version),
+                "Click + below the list in System Settings, then drag the icon above into the window that opens.",
+                "\(version)")
+            XCTAssertEqual(PermissionRow.dragHint(for: version), PermissionRow.dragHint)
         }
     }
 
@@ -318,30 +411,138 @@ final class DragSectionTests: XCTestCase {
         controller.window?.close()
     }
 
-    func testTheStepsFollowTheOpenPanelTheSidecarFollows() {
+    private let settingsWindow = WindowInfo(
+        number: 7, pid: 100, bounds: CGRect(x: 300, y: 100, width: 800, height: 600))
+    private let openPanelWindow = WindowInfo(
+        number: 9, pid: 100, bounds: CGRect(x: 500, y: 200, width: 600, height: 400), layer: 8)
+
+    /// A panel over fakes with a not-yet-allowed helper Screen Recording row, its pane opened.
+    private func openedPanel(
+        _ version: OperatingSystemVersion, spotlight: FakeSpotlight? = nil
+    ) async -> (PermissionsWindowController, PermissionCenter, ChangingSource) {
         let row = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: relay))
-        let center = PermissionCenter(requirements: [row], local: FakeSource(), asker: FakeAsker(), pollInterval: 60)
+        let helper = ChangingSource([row.id: RequirementStatus(overall: .notDetermined)])
+        let center = PermissionCenter(
+            requirements: [row], local: FakeSource(), helper: helper, asker: FakeAsker(), pollInterval: 60)
+        await center.refresh()
         let controller = PermissionsWindowController(
             appName: "Example", center: center, sidecar: sidecarEnvironment(openPanel: true),
-            dropGuide: dropEnvironment(macOS27_3), spotlight: FakeSpotlight(), onClose: nil)
-        XCTAssertFalse(controller.guide.openPanelVisible)
-        let settings = WindowInfo(number: 7, pid: 100, bounds: CGRect(x: 300, y: 100, width: 800, height: 600))
-        let openPanel = WindowInfo(
-            number: 9, pid: 100, bounds: CGRect(x: 500, y: 200, width: 600, height: 400), layer: 8)
-        controller.sidecar.join(target: .settings)
-        controller.sidecar.apply(snapshot: [settings])
-        controller.sidecar.apply(snapshot: [settings])
-        XCTAssertEqual(controller.sidecar.target, .settings)
-        XCTAssertFalse(controller.guide.openPanelVisible)
-        controller.sidecar.apply(snapshot: [openPanel, settings])
-        XCTAssertEqual(controller.sidecar.target, .openPanel)
-        XCTAssertTrue(controller.guide.openPanelVisible, "up as soon as it is seen, before it settles")
-        controller.sidecar.apply(snapshot: [openPanel, settings])
-        controller.sidecar.apply(snapshot: [openPanel, settings])
-        XCTAssertTrue(controller.guide.openPanelVisible, "docked beside it")
-        controller.sidecar.apply(snapshot: [settings])
-        XCTAssertEqual(controller.sidecar.target, .settings, "the Open panel closed")
-        XCTAssertFalse(controller.guide.openPanelVisible)
+            dropGuide: dropEnvironment(version), spotlight: spotlight ?? FakeSpotlight(), onClose: nil)
+        center.openSettings(row.id)
+        return (controller, center, helper)
+    }
+
+    /// The steps follow the Open panel on screen, not the docking: after the
+    /// person moved the panel (the sidecar left), "+" still ticks off.
+    func testTheStepsFollowTheOpenPanelEvenAfterThePanelWasMoved() async throws {
+        let (controller, _, _) = await openedPanel(macOS27_3)
+        let guide = controller.guide
+        XCTAssertNotNil(guide.section)
+        XCTAssertTrue(guide.dropGuide.isWatching, "the 27.3 steps look for the Open panel")
+        XCTAssertTrue(controller.sidecar.isFollowing)
+        // The person moved the panel: the sidecar leaves it where they put it.
+        controller.sidecar.stop()
+        XCTAssertFalse(controller.sidecar.isFollowing)
+        XCTAssertNil(controller.sidecar.target)
+
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertFalse(guide.openPanelVisible)
+        guide.dropGuide.apply(snapshot: [openPanelWindow, settingsWindow])
+        XCTAssertTrue(guide.openPanelVisible, "the Open panel is up")
+        let section = try XCTUnwrap(guide.section)
+        let steps = DragSection(
+            permission: section.permission, status: section.status, appURL: section.appURL,
+            openPanelVisible: guide.openPanelVisible, osVersion: guide.osVersion
+        ).instructions
+        XCTAssertEqual(
+            steps,
+            .for(permission: .screenRecording, status: .notDetermined, osVersion: macOS27_3, openPanelVisible: true))
+        guard case .steps(let list) = steps else { return XCTFail("steps from 27.3") }
+        XCTAssertEqual(list.map(\.state), [.done, .current, .upcoming], "the steps advanced")
+
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertFalse(guide.openPanelVisible, "the Open panel closed")
+        controller.window?.close()
+        XCTAssertFalse(guide.dropGuide.isWatching, "closing the panel stops looking")
+    }
+
+    /// Before 27.3 there are no steps and no Open panel: nothing to look for.
+    func testNoOpenPanelLookupBefore27_3() async {
+        let (controller, _, _) = await openedPanel(macOS27_2_1)
+        XCTAssertNotNil(controller.guide.section)
+        XCTAssertFalse(controller.guide.dropGuide.isWatching)
+        XCTAssertNil(controller.guide.dropGuide.pollInterval)
+        controller.window?.close()
+    }
+
+    /// A drop into the Open panel makes Add the step at hand. A cancelled drag
+    /// doesn't, and a new Open panel starts over.
+    func testADropIntoTheOpenPanelMakesAddTheNextStep() async throws {
+        let spotlight = FakeSpotlight()
+        let (controller, _, _) = await openedPanel(macOS27_3, spotlight: spotlight)
+        let guide = controller.guide
+        guide.dropGuide.apply(snapshot: [openPanelWindow, settingsWindow])
+        XCTAssertTrue(guide.openPanelVisible)
+
+        guide.dragBegan()
+        XCTAssertEqual(
+            spotlight.log, [.show(CGRect(x: 500, y: 480, width: 600, height: 400), cornerRadius: 14, screens: 1)],
+            "a target already found is lit at once")
+        guide.dragEnded(dropped: false)
+        XCTAssertFalse(guide.droppedIntoOpenPanel, "cancelled: still step 2")
+
+        guide.dragBegan()
+        guide.dragEnded(dropped: true)
+        XCTAssertTrue(guide.droppedIntoOpenPanel)
+        let section = try XCTUnwrap(guide.section)
+        let instructions = DragSection(
+            permission: section.permission, status: section.status, appURL: section.appURL,
+            openPanelVisible: guide.openPanelVisible, droppedIntoOpenPanel: guide.droppedIntoOpenPanel,
+            osVersion: guide.osVersion
+        ).instructions
+        guard case .steps(let steps) = instructions else { return XCTFail("steps from 27.3") }
+        XCTAssertEqual(steps.map(\.state), [.done, .done, .current], "Add is next")
+        XCTAssertEqual(instructions.caption, "Click Add in the window that's open.")
+
+        // Add closes the Open panel; the next "+" starts over.
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertFalse(guide.droppedIntoOpenPanel)
+        guide.dropGuide.apply(snapshot: [openPanelWindow, settingsWindow])
+        XCTAssertFalse(guide.droppedIntoOpenPanel)
+        controller.window?.close()
+    }
+
+    /// Before 27.3 a drop goes into the list, so there is no Add to point at.
+    func testADropIntoTheListIsNotAnOpenPanelDrop() async {
+        let (controller, _, _) = await openedPanel(macOS27_2_1)
+        let guide = controller.guide
+        guide.dragBegan()
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertNotNil(guide.dropGuide.hole)
+        guide.dragEnded(dropped: true)
+        XCTAssertFalse(guide.droppedIntoOpenPanel)
+        controller.window?.close()
+    }
+
+    /// The row turns out to be listed but off (denied) mid-drag: there is
+    /// nothing to drag in any more, so the drag guidance ends.
+    func testADragEndsWhenTheRowTurnsOutToBeListedAlready() async throws {
+        let spotlight = FakeSpotlight()
+        let (controller, center, helper) = await openedPanel(macOS27_2_1, spotlight: spotlight)
+        let row = center.requirements[0]
+        let guide = controller.guide
+        let panel = try XCTUnwrap(controller.window)
+        guide.dragBegan()
+        guide.dropGuide.apply(snapshot: [settingsWindow])
+        XCTAssertTrue(guide.dropGuide.isDragging)
+        XCTAssertEqual(panel.level.rawValue, NSWindow.Level.floating.rawValue + 2)
+
+        helper.set(row.id, RequirementStatus(overall: .denied))
+        await center.refresh()
+        XCTAssertEqual(guide.section?.rowID, row.id, "the same row")
+        XCTAssertFalse(guide.dropGuide.isDragging, "nothing to drag in")
+        XCTAssertEqual(spotlight.log.last, .hide)
+        XCTAssertEqual(panel.level, .floating)
         controller.window?.close()
     }
 

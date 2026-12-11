@@ -38,16 +38,18 @@ enum Instructions: Equatable {
     /// The instruction for a drag permission's row. A `denied` row is in the
     /// list already, so it is switched on rather than added. Otherwise, before
     /// macOS 27.3 the icon goes straight into the list; from 27.3, "+" opens an
-    /// Open panel, and the steps follow whether it is up (`openPanelVisible`).
+    /// Open panel, and the steps follow whether it is up (`openPanelVisible`)
+    /// and whether the icon was dropped into it (`droppedIntoOpenPanel`).
     static func `for`(
         permission: MacPermission, status: PermissionStatus, osVersion: OperatingSystemVersion,
-        openPanelVisible: Bool
+        openPanelVisible: Bool, droppedIntoOpenPanel: Bool = false
     ) -> Instructions {
         if status == .denied { return .text(switchOn) }
         guard GuideConstants.usesOpenPanel(osVersion) else { return .text(dragIntoList) }
         let texts = [clickPlus, dragIntoPanel, clickAdd]
-        // "+" is done once its panel is up; dragging into it is then the step at hand.
-        let current = openPanelVisible ? 1 : 0
+        // "+" is done once its panel is up; dragging into it is then the step at
+        // hand, and once the icon is in it, Add is.
+        let current = !openPanelVisible ? 0 : droppedIntoOpenPanel ? 2 : 1
         return .steps(
             texts.enumerated().map { index, text in
                 Step(
@@ -62,10 +64,11 @@ enum Instructions: Equatable {
         case .text(let text):
             return text
         case .steps(let steps):
-            let panelUp = steps.first?.state == .done
-            return panelUp
-                ? "Drag the icon into the window that's open, then click Add."
-                : "Click + below the list, then drag the icon into the window that opens."
+            switch steps.firstIndex(where: { $0.state == .current }) {
+            case 1: return "Drag the icon into the window that's open, then click Add."
+            case 2: return "Click Add in the window that's open."
+            default: return "Click + below the list, then drag the icon into the window that opens."
+            }
         }
     }
 
@@ -101,19 +104,23 @@ struct DragSection: View {
     let status: PermissionStatus
     let appURL: URL
     let openPanelVisible: Bool
+    let droppedIntoOpenPanel: Bool
     let osVersion: OperatingSystemVersion
     let onDragBegan: () -> Void
-    let onDragEnded: () -> Void
+    /// Says whether the icon was dropped somewhere that took it.
+    let onDragEnded: (_ dropped: Bool) -> Void
 
     init(
         permission: MacPermission, status: PermissionStatus, appURL: URL, openPanelVisible: Bool,
+        droppedIntoOpenPanel: Bool = false,
         osVersion: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion,
-        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping () -> Void = {}
+        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in }
     ) {
         self.permission = permission
         self.status = status
         self.appURL = appURL
         self.openPanelVisible = openPanelVisible
+        self.droppedIntoOpenPanel = droppedIntoOpenPanel
         self.osVersion = osVersion
         self.onDragBegan = onDragBegan
         self.onDragEnded = onDragEnded
@@ -152,7 +159,9 @@ struct DragSection: View {
     }
 
     var instructions: Instructions {
-        .for(permission: permission, status: status, osVersion: osVersion, openPanelVisible: openPanelVisible)
+        .for(
+            permission: permission, status: status, osVersion: osVersion, openPanelVisible: openPanelVisible,
+            droppedIntoOpenPanel: droppedIntoOpenPanel)
     }
 
     var body: some View {

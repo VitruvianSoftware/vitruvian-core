@@ -30,17 +30,18 @@ public struct DraggableAppIcon: View {
     private let destination: String
     private let size: CGFloat
     private let onDragBegan: () -> Void
-    private let onDragEnded: () -> Void
+    private let onDragEnded: (_ dropped: Bool) -> Void
 
     public init(appURL: URL) {
         self.init(appURL: appURL, destination: "the list in System Settings")
     }
 
     /// `destination` says where to drag it, for VoiceOver and the tooltip.
-    /// `onDragBegan` and `onDragEnded` run as a real drag starts and ends.
+    /// `onDragBegan` and `onDragEnded` run as a real drag starts and ends;
+    /// `onDragEnded` says whether the drop was taken.
     init(
         appURL: URL, destination: String, size: CGFloat = GuideConstants.dragIconSize,
-        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping () -> Void = {}
+        onDragBegan: @escaping () -> Void = {}, onDragEnded: @escaping (_ dropped: Bool) -> Void = { _ in }
     ) {
         self.appURL = appURL
         self.destination = destination
@@ -71,7 +72,7 @@ private struct AppIconDragRepresentable: NSViewRepresentable {
     let label: String
     let help: String
     let onDragBegan: () -> Void
-    let onDragEnded: () -> Void
+    let onDragEnded: (_ dropped: Bool) -> Void
 
     func makeNSView(context: Context) -> AppIconDragSource {
         let view = AppIconDragSource(appURL: appURL)
@@ -108,7 +109,8 @@ final class AppIconDragSource: NSImageView, NSDraggingSource {
     }
 
     var onDragBegan: () -> Void = {}
-    var onDragEnded: () -> Void = {}
+    /// Whether the drop was taken: false when it was cancelled or refused.
+    var onDragEnded: (_ dropped: Bool) -> Void = { _ in }
     /// Where the button went down, in this view's coordinates; nil when it isn't down.
     private var pressedAt: CGPoint?
     private(set) var isDragging = false
@@ -193,6 +195,11 @@ final class AppIconDragSource: NSImageView, NSDraggingSource {
         isDragging = false
         NSCursor.arrow.set()
         window?.invalidateCursorRects(for: self)
-        onDragEnded()
+        onDragEnded(Self.wasTaken(operation))
+    }
+
+    /// A drop was taken when the destination did anything with it.
+    static func wasTaken(_ operation: NSDragOperation) -> Bool {
+        !operation.isEmpty
     }
 }

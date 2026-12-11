@@ -43,8 +43,8 @@ enum DockMove: Sendable, Equatable {
 
     var duration: TimeInterval {
         switch self {
-        case .dockIn, .home: 0.35
-        case .follow: 0.25
+        case .dockIn, .home: GuideConstants.dockInDuration
+        case .follow: GuideConstants.followDuration
         case .jump: 0
         }
     }
@@ -71,8 +71,8 @@ enum SidecarAction: Sendable, Equatable {
 /// Waits for a window to finish opening: the same window with the same frame
 /// on two polls in a row. Gives up after `timeout`.
 struct SettleDetector: Sendable, Equatable {
-    static let pollInterval: TimeInterval = 0.1
-    static let timeout: TimeInterval = 6
+    static let pollInterval = GuideConstants.settlePollInterval
+    static let timeout = GuideConstants.settleTimeout
 
     enum Result: Sendable, Equatable {
         case waiting
@@ -106,15 +106,11 @@ struct SettleDetector: Sendable, Equatable {
 /// and stays on screen. While System Settings is minimised or on another
 /// Space, the panel waits at home and docks again when it comes back.
 struct SidecarEngine: Sendable {
-    /// How often to poll while following.
-    static let followInterval: TimeInterval = 1.0 / 30
-    /// How often to look for System Settings coming back while it is off screen.
-    static let parkedInterval: TimeInterval = 0.1
-    /// After each of our own moves, how long the panel's frame isn't taken as
-    /// the person's doing (our animations are still running).
-    static let grace: TimeInterval = 2
-    /// Frames this close count as the same: window frames land on whole pixels.
-    static let tolerance: CGFloat = 1
+    // The numbers are `GuideConstants`'.
+    static let followInterval = GuideConstants.followInterval
+    static let parkedInterval = GuideConstants.parkedInterval
+    static let grace = GuideConstants.moveGrace
+    static let tolerance = GuideConstants.frameTolerance
 
     /// One poll's view of the world.
     struct Inputs: Sendable {

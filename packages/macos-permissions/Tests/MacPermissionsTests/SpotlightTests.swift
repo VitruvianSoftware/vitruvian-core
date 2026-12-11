@@ -166,6 +166,41 @@ final class SpotlightTests: XCTestCase {
         guide.dragEnded()
     }
 
+    /// One lookup: watching for the Open panel at 10 Hz while the steps show,
+    /// 30 Hz during a drag, and nothing otherwise. The spotlight only during a drag.
+    func testWatchingForTheOpenPanelSharesTheLookup() {
+        let spotlight = FakeSpotlight()
+        let primary = primary
+        let guide = guide(FakeLiftedPanel(), spotlight, version: macOS27_3) { [primary] }
+        XCTAssertNil(guide.pollInterval)
+        guide.apply(snapshot: [openPanel, settings()])
+        XCTAssertFalse(guide.openPanelVisible, "not looking yet")
+
+        guide.startWatching()
+        XCTAssertEqual(guide.pollInterval, 0.1)
+        guide.apply(snapshot: [openPanel, settings()])
+        XCTAssertTrue(guide.openPanelVisible)
+        XCTAssertEqual(spotlight.log, [], "no spotlight without a drag")
+
+        guide.dragBegan()
+        XCTAssertEqual(guide.pollInterval ?? 0, 1.0 / 30, accuracy: 1e-12)
+        guide.dragEnded()
+        XCTAssertEqual(guide.pollInterval, 0.1, "back to watching")
+        XCTAssertTrue(guide.openPanelVisible, "still up")
+
+        guide.stopWatching()
+        XCTAssertNil(guide.pollInterval)
+        XCTAssertFalse(guide.openPanelVisible, "forgotten")
+    }
+
+    func testNoWatchingBefore27_3() {
+        let primary = primary
+        let guide = guide(FakeLiftedPanel(), FakeSpotlight()) { [primary] }
+        guide.startWatching()
+        XCTAssertFalse(guide.isWatching)
+        XCTAssertNil(guide.pollInterval)
+    }
+
     func testTheLevelGoesBackToWhatItWasNotJustTwoDown() {
         let panel = FakeLiftedPanel()
         panel.level = .statusBar

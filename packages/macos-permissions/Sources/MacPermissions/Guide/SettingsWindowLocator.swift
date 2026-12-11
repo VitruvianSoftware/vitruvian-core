@@ -98,12 +98,10 @@ struct LiveWindowListSource: WindowListSource {
 /// a window list, with no Accessibility API.
 enum SettingsWindowLocator {
     static let bundleID = "com.apple.systempreferences"
-    /// System Settings' main window sits on the normal layer.
-    static let mainLayer = 0
-    /// Windows this faint or fainter don't count: they are fading in or out.
-    static let minimumAlpha = 0.05
-    /// Smaller windows are sheets, popovers and the like, not the main window.
-    static let minimumSize = CGSize(width: 300, height: 200)
+    // The numbers are `GuideConstants`'.
+    static let mainLayer = GuideConstants.settingsMainLayer
+    static let minimumAlpha = GuideConstants.minimumWindowAlpha
+    static let minimumSize = GuideConstants.minimumWindowSize
 
     /// The layer of the Open panel that "+" shows (the modal-panel level).
     static var openPanelLayer: Int { Int(CGWindowLevelForKey(.modalPanelWindow)) }

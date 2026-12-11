@@ -29,8 +29,8 @@ struct ScreenGeometry: Sendable, Equatable {
 
 /// Where the panel goes beside a target window. Everything in Cocoa coordinates.
 enum DockGeometry {
-    /// The space between the panel and the target.
-    static let gap: CGFloat = 16
+    /// The space between the panel and the target (`GuideConstants.dockGap`).
+    static let gap = GuideConstants.dockGap
 
     /// The panel's frame beside `target`, top edges aligned. The preferred side
     /// if the panel fits there, else the other side if it fits there, else the

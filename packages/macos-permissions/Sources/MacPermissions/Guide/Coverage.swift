@@ -23,16 +23,12 @@ import CoreGraphics
 /// How much of System Settings other windows hide. Everything in Quartz
 /// coordinates (origin top left), as the window list gives them.
 enum Coverage {
-    /// System Settings' sidebar, left of the pane.
-    static let sidebarWidth: CGFloat = 232
-    /// Its toolbar, above the pane.
-    static let toolbarHeight: CGFloat = 52
-    /// Kept clear of the pane's edges.
-    static let inset: CGFloat = 12
-    /// Points per side of the sampling grid.
-    static let gridSize = 12
-    /// At this fraction or more, System Settings counts as hidden.
-    static let hiddenThreshold = 0.6
+    // The numbers are `GuideConstants`'.
+    static let sidebarWidth = GuideConstants.settingsSidebarWidth
+    static let toolbarHeight = GuideConstants.settingsToolbarHeight
+    static let inset = GuideConstants.settingsPaneInset
+    static let gridSize = GuideConstants.coverageGridSize
+    static let hiddenThreshold = GuideConstants.coverageHiddenThreshold
 
     /// The pane area of a System Settings frame: no sidebar, no toolbar, inset.
     /// Empty when the frame is too small to have one.

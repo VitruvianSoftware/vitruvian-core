@@ -79,23 +79,35 @@ struct DropGuideEnvironment {
     static var live: DropGuideEnvironment { DropGuideEnvironment() }
 }
 
-/// While the person really drags the app's icon: lifts the permissions panel
-/// above the spotlight, and keeps the spotlight's hole on the drop target,
-/// 30 times a second, until the drag ends.
+/// Looks for the drop target, and while the person really drags the app's
+/// icon, lifts the permissions panel above the spotlight and keeps the
+/// spotlight's hole on the target until the drag ends.
+///
+/// One lookup serves both jobs: from macOS 27.3, while the steps show
+/// (`startWatching`), it also says whether the Open panel is up, so the steps
+/// follow the screen whether or not the panel is docked.
 @MainActor
-final class DropGuide {
+final class DropGuide: ObservableObject {
+    /// The Open panel "+" shows is on screen (macOS 27.3 and later).
+    @Published private(set) var openPanelVisible = false
+    /// The icon was dropped into the Open panel that is up now.
+    @Published private(set) var droppedIntoOpenPanel = false
+    private(set) var isDragging = false
+    private(set) var isWatching = false
+    /// The drop target as last found; nil when none was.
+    private(set) var target: DropTarget?
+    /// The hole as last shown; nil while none is.
+    private(set) var hole: DropTarget?
     private weak var panel: (any DragLiftedPanel)?
     private let spotlight: any SpotlightPresenting
     private let environment: DropGuideEnvironment
-    private(set) var isDragging = false
     /// The panel's level before the drag lifted it.
     private var restingLevel: NSWindow.Level?
-    /// The hole as last shown, and on which screens; nil while none is.
-    private(set) var hole: DropTarget?
     private var shownOn: [ScreenGeometry] = []
     private var pids: Set<pid_t> = []
     private var lookupInFlight = false
     private let lookups = DispatchQueue(label: "MacPermissions.DropGuide", qos: .userInteractive)
+    private var timerInterval: TimeInterval?
     // Read in deinit to tear down; otherwise only on the main actor.
     nonisolated(unsafe) private var timer: Timer?
 
@@ -109,9 +121,36 @@ final class DropGuide {
         timer?.invalidate()
     }
 
+    var usesOpenPanel: Bool { GuideConstants.usesOpenPanel(environment.osVersion) }
+
+    /// How often it looks now: fast during a drag, slower while only watching
+    /// for the Open panel; nil when it doesn't look at all.
+    var pollInterval: TimeInterval? {
+        if isDragging { return GuideConstants.dropTargetInterval }
+        return isWatching ? GuideConstants.openPanelWatchInterval : nil
+    }
+
     /// The level a panel at `level` goes to while a drag runs.
     static func liftedLevel(_ level: NSWindow.Level) -> NSWindow.Level {
         NSWindow.Level(rawValue: level.rawValue + GuideConstants.dragLevelRaise)
+    }
+
+    /// Starts looking for the Open panel, for the steps. Only from macOS 27.3:
+    /// before it there is no Open panel and no steps.
+    func startWatching() {
+        guard usesOpenPanel, !isWatching else { return }
+        isWatching = true
+        pids = environment.settingsPIDs()
+        synchronize()
+        tick()
+    }
+
+    /// Stops looking, unless a drag runs; the steps go back to the start.
+    func stopWatching() {
+        guard isWatching else { return }
+        isWatching = false
+        if !isDragging { forget() }
+        synchronize()
     }
 
     /// A real drag of the icon started.
@@ -123,54 +162,69 @@ final class DropGuide {
             panel.level = Self.liftedLevel(panel.level)
         }
         pids = environment.settingsPIDs()
-        if environment.schedulesPolls {
-            let timer = Timer(timeInterval: GuideConstants.dropTargetInterval, repeats: true) { [weak self] _ in
-                Task { @MainActor [weak self] in self?.tick() }
-            }
-            // Common modes: a drag runs the main run loop in its event-tracking mode.
-            RunLoop.main.add(timer, forMode: .common)
-            self.timer = timer
-        }
+        // A target already found gets its hole now, not a poll later.
+        if let target { showHole(target, on: environment.screens()) }
+        synchronize()
         tick()
     }
 
-    /// The drag ended, dropped or cancelled: the spotlight goes and the panel
-    /// goes back to its level. Safe to call when no drag runs.
-    func dragEnded() {
+    /// The drag ended: the spotlight goes and the panel goes back to its
+    /// level. `dropped` says whether the drop was taken; taken by the Open
+    /// panel, the next step is Add. Safe to call when no drag runs.
+    func dragEnded(dropped: Bool = false) {
         guard isDragging else { return }
         isDragging = false
-        timer?.invalidate()
-        timer = nil
+        if dropped, usesOpenPanel, hole != nil { droppedIntoOpenPanel = true }
         if hole != nil { spotlight.hide() }
         hole = nil
         shownOn = []
         if let panel, let restingLevel { panel.level = restingLevel }
         restingLevel = nil
+        if !isWatching { forget() }
+        synchronize()
     }
 
     /// One poll with `snapshot`, the window list read just now. The timer
     /// calls it; tests call it directly.
     func apply(snapshot: [WindowInfo]) {
-        guard isDragging else { return }
+        guard isDragging || isWatching else { return }
+        // System Settings may still have been launching when the guide started.
+        if pids.isEmpty { pids = environment.settingsPIDs() }
         let screens = environment.screens()
-        let target = DropTarget.find(
+        let found = DropTarget.find(
             in: snapshot, pids: pids, primaryHeight: screens.first?.frame.height ?? 0,
-            openPanelLayer: environment.openPanelLayer,
-            usesOpenPanel: GuideConstants.usesOpenPanel(environment.osVersion))
-        guard target != hole || screens != shownOn else { return }
-        if let target {
-            spotlight.show(hole: target.frame, cornerRadius: target.cornerRadius, on: screens)
-            shownOn = screens
+            openPanelLayer: environment.openPanelLayer, usesOpenPanel: usesOpenPanel)
+        target = found
+        let visible = usesOpenPanel && found != nil
+        if openPanelVisible != visible { openPanelVisible = visible }
+        // A new Open panel starts over: nothing has been dropped into it.
+        if !visible, droppedIntoOpenPanel { droppedIntoOpenPanel = false }
+        guard isDragging, found != hole || screens != shownOn else { return }
+        if let found {
+            showHole(found, on: screens)
         } else if hole != nil {
             spotlight.hide()
+            hole = nil
             shownOn = []
         }
+    }
+
+    private func showHole(_ target: DropTarget, on screens: [ScreenGeometry]) {
+        spotlight.show(hole: target.frame, cornerRadius: target.cornerRadius, on: screens)
         hole = target
+        shownOn = screens
+    }
+
+    /// Nothing is watched or dragged any more: forget what was seen.
+    private func forget() {
+        target = nil
+        if openPanelVisible { openPanelVisible = false }
+        if droppedIntoOpenPanel { droppedIntoOpenPanel = false }
     }
 
     /// Reads the window list off the main thread, then applies it here.
     private func tick() {
-        guard environment.schedulesPolls, isDragging, !lookupInFlight else { return }
+        guard environment.schedulesPolls, isDragging || isWatching, !lookupInFlight else { return }
         lookupInFlight = true
         let source = environment.windows
         lookups.async { [weak self] in
@@ -183,28 +237,58 @@ final class DropGuide {
         lookupInFlight = false
         apply(snapshot: snapshot)
     }
+
+    /// Sets the timer to match `pollInterval`.
+    private func synchronize() {
+        guard environment.schedulesPolls, pollInterval != timerInterval else { return }
+        timer?.invalidate()
+        timer = nil
+        timerInterval = pollInterval
+        guard let interval = pollInterval else { return }
+        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.tick() }
+        }
+        // Common modes: a drag runs the main run loop in its event-tracking mode.
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
 }
 
-/// The drag section's state for the docked panel: which row it is for, whether
-/// the Open panel is up, and the drop guide its icon drives.
+/// The drag section's state for the docked panel: which row it is for, where
+/// the steps are, and the drop guide its icon drives.
 @MainActor
 final class DragGuideModel: ObservableObject {
     /// The section to show; nil when none.
     @Published private(set) var section: DragSectionState?
-    /// The sidecar follows the Open panel "+" showed (macOS 27.3 and later).
+    /// The Open panel "+" shows is on screen, as the drop guide's lookup finds
+    /// it, whether or not the panel is docked beside it.
     @Published private(set) var openPanelVisible = false
+    /// The icon went into the Open panel that is up: the next step is Add.
+    @Published private(set) var droppedIntoOpenPanel = false
     let osVersion: OperatingSystemVersion
     let dropGuide: DropGuide
     private var subscriptions: Set<AnyCancellable> = []
 
     init(
-        center: PermissionCenter, sidecar: Sidecar, dropGuide: DropGuide, osVersion: OperatingSystemVersion,
+        center: PermissionCenter, dropGuide: DropGuide, osVersion: OperatingSystemVersion,
         localAppURL: URL = Bundle.main.bundleURL
     ) {
         self.dropGuide = dropGuide
         self.osVersion = osVersion
         let requirements = center.requirements
-        // Both publish on the main actor.
+        // All of these publish on the main actor.
+        dropGuide.$openPanelVisible
+            .removeDuplicates()
+            .sink { [weak self] visible in
+                MainActor.assumeIsolated { self?.openPanelVisible = visible }
+            }
+            .store(in: &subscriptions)
+        dropGuide.$droppedIntoOpenPanel
+            .removeDuplicates()
+            .sink { [weak self] dropped in
+                MainActor.assumeIsolated { self?.droppedIntoOpenPanel = dropped }
+            }
+            .store(in: &subscriptions)
         center.$statuses.combineLatest(center.$lastOpenedPane)
             .map { statuses, lastOpened in
                 DragSection.state(
@@ -215,27 +299,35 @@ final class DragGuideModel: ObservableObject {
                 MainActor.assumeIsolated { self?.show(section) }
             }
             .store(in: &subscriptions)
-        sidecar.$target
-            .map { $0 == .openPanel }
-            .removeDuplicates()
-            .sink { [weak self] visible in
-                MainActor.assumeIsolated { self?.openPanelVisible = visible }
-            }
-            .store(in: &subscriptions)
     }
 
     func dragBegan() { dropGuide.dragBegan() }
-    func dragEnded() { dropGuide.dragEnded() }
+    func dragEnded(dropped: Bool = false) { dropGuide.dragEnded(dropped: dropped) }
 
-    /// The panel is closing: end any drag guidance and stop listening.
+    /// The panel is closing: end any drag guidance and stop looking.
     func tearDown() {
         dropGuide.dragEnded()
+        dropGuide.stopWatching()
         subscriptions.removeAll()
     }
 
+    /// Whether `section` offers the icon to drag: not for an app listed already.
+    private func wantsDrag(_ section: DragSectionState?) -> Bool {
+        guard let section else { return false }
+        return Instructions.for(
+            permission: section.permission, status: section.status, osVersion: osVersion, openPanelVisible: false
+        ).wantsDrag
+    }
+
     private func show(_ section: DragSectionState?) {
-        // The row turned on, or another pane opened: no drag to guide any more.
-        if section?.rowID != self.section?.rowID || section == nil { dropGuide.dragEnded() }
+        // The row turned on, another pane opened, or the app turned out to be
+        // listed already: no drag to guide any more.
+        if section?.rowID != self.section?.rowID || !wantsDrag(section) { dropGuide.dragEnded() }
         self.section = section
+        if wantsDrag(section) {
+            dropGuide.startWatching()
+        } else {
+            dropGuide.stopWatching()
+        }
     }
 }

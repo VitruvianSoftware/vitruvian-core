@@ -70,7 +70,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         self.onClose = onClose
         sidecar = Sidecar(panel: window, environment: environment)
         guide = DragGuideModel(
-            center: center, sidecar: sidecar,
+            center: center,
             dropGuide: DropGuide(panel: window, spotlight: spotlight ?? SpotlightPanel(), environment: dropGuide),
             osVersion: dropGuide.osVersion)
         super.init(window: window)

@@ -88,8 +88,9 @@ private struct DragSectionSlot: View {
         if let section = guide.section {
             DragSection(
                 permission: section.permission, status: section.status, appURL: section.appURL,
-                openPanelVisible: guide.openPanelVisible, osVersion: guide.osVersion,
-                onDragBegan: { guide.dragBegan() }, onDragEnded: { guide.dragEnded() })
+                openPanelVisible: guide.openPanelVisible, droppedIntoOpenPanel: guide.droppedIntoOpenPanel,
+                osVersion: guide.osVersion, onDragBegan: { guide.dragBegan() },
+                onDragEnded: { guide.dragEnded(dropped: $0) })
             Divider()
         }
     }
@@ -111,7 +112,9 @@ private struct DragSectionRow: ViewModifier {
         @ObservedObject var guide: DragGuideModel
 
         func body(content: Content) -> some View {
-            content.environment(\.dragSectionRowID, guide.section?.rowID)
+            content
+                .environment(\.dragSectionRowID, guide.section?.rowID)
+                .environment(\.macOSVersion, guide.osVersion)
         }
     }
 }
