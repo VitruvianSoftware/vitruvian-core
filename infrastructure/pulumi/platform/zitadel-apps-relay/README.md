@@ -33,9 +33,30 @@ The Zitadel project and sign-in clients for the Vitruvian Relay
 | `relay-dashboard` | The relay's own web page, where signed-in people see their computers and activity | Authorization code with PKCE, no secret. Callback `https://relay.vitruviansoftware.dev/auth/callback`, after sign-out back to `https://relay.vitruviansoftware.dev/` |
 | `relay-apps` | The relay itself, signing people in for AI apps (Gemini) that connect through the relay's own sign-in endpoints | Authorization code with PKCE, no secret. Callback exactly `https://relay.vitruviansoftware.dev/oauth/callback`. Carries name and email in the id token, so the consent page can say who is approving. Its id is the `appsClientId` output |
 
-All of them are public clients (no secret; PKCE is required), issue JWT access
+All of the relay project's clients are public clients (no secret; PKCE is required), issue JWT access
 tokens, so the relay can check them locally against Zitadel's public keys, and
 put the user's roles in the access token, which the relay requires.
+
+The waitlist has its own project, `relay-waitlist`, with one client:
+
+| Client | Who uses it | How it signs in |
+|---|---|---|
+| `relay-waitlist-web` | The relay's public waitlist page, where someone signs in to ask for an invite | Authorization code with PKCE, no secret. Callback exactly `https://relay.vitruviansoftware.dev/waitlist/callback`. Its id, the project id and the org id are the `waitlistClientId`, `waitlistProjectId` and `waitlistOrgId` outputs, which the relay chart reads |
+
+**Why a second project with no role check.** The `relay` project is invite-only:
+its `projectRoleCheck` is on, so only someone holding `relay-user` can sign in.
+A waitlist is for people who do not hold that role yet, so it cannot share that
+project. `relay-waitlist` has no roles, `projectRoleCheck` off and
+`projectRoleAssertion` off. Signing in there proves who someone is and grants
+nothing: the relay's waitlist page only records the person, and the invite is
+still a `relay-user` grant in `relay`. The relay project and its check are
+unchanged. The waitlist client is `OIDC_APP_TYPE_WEB`, JWT access tokens, and its
+callback goes through the same pinned-path check as the others.
+
+The stack gives `relay-waitlist` no deploy-user member (unlike `relay`): nothing
+reads that project as the CI machine user. The cost is that removing the client
+later would hit the same "ORG_OWNER cannot delete apps" refusal described in
+`main.go` until that member is added.
 
 **Why "-v2".** The first clients (`relay-connector`, `relay-claude`,
 `relay-gemini`, made for the P0 spike and the single-user alpha) had role

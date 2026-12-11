@@ -21,8 +21,15 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"reflect"
+	"sort"
+	"sync"
 	"testing"
+
+	"github.com/pulumi/pulumi/sdk/v3/go/common/resource"
+	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
 
 func TestClientSpecsDefault(t *testing.T) {
@@ -367,5 +374,258 @@ func TestResolveDeployUserID(t *testing.T) {
 func TestDeployMemberIsProjectOwnerOnly(t *testing.T) {
 	if got := deployMemberRoles(); !reflect.DeepEqual(got, []string{"PROJECT_OWNER"}) {
 		t.Errorf("deploy member roles: got %v, want [PROJECT_OWNER]", got)
+	}
+}
+
+// recordedResource is one resource the program declared, as the mock engine saw it.
+type recordedResource struct {
+	Name   string
+	Inputs resource.PropertyMap
+}
+
+// recordingMocks answers every resource with "<name>-id" and keeps what it was
+// asked to create, so a test can read the real program's inputs.
+type recordingMocks struct {
+	mu        sync.Mutex
+	resources map[string][]recordedResource // by resource type token
+}
+
+const (
+	tokProject   = "zitadel:index/project:Project"
+	tokRole      = "zitadel:index/projectRole:ProjectRole"
+	tokGrant     = "zitadel:index/userGrant:UserGrant"
+	tokMember    = "zitadel:index/projectMember:ProjectMember"
+	tokOidcApp   = "zitadel:index/applicationOidc:ApplicationOidc"
+	relayOrgID   = "378818267051001367"
+	deployUserID = "379063537265279324"
+)
+
+func (m *recordingMocks) NewResource(args pulumi.MockResourceArgs) (string, resource.PropertyMap, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resources[args.TypeToken] = append(m.resources[args.TypeToken], recordedResource{Name: args.Name, Inputs: args.Inputs})
+	state := resource.PropertyMap{}
+	for k, v := range args.Inputs {
+		state[k] = v
+	}
+	if args.TypeToken == tokOidcApp {
+		state["clientId"] = resource.NewStringProperty(args.Name + "-client-id")
+	}
+	return args.Name + "-id", state, nil
+}
+
+func (m *recordingMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {
+	return args.Args, nil
+}
+
+// runProgram runs the real stack program over the committed development
+// config (the values that matter to these tests, written out here), under
+// Pulumi's mock engine.
+func runProgram(t *testing.T) *recordingMocks {
+	t.Helper()
+	cfg, err := json.Marshal(map[string]string{
+		"zitadel-apps-relay:projectName":      "relay",
+		"zitadel-apps-relay:orgId":            relayOrgID,
+		"zitadel-apps-relay:roleKey":          "relay-user",
+		"zitadel-apps-relay:projectRoleCheck": "true",
+		"zitadel-apps-relay:grantUserIds":     "378818267051722263",
+		"zitadel-apps-relay:deployUserId":     deployUserID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PULUMI_CONFIG", string(cfg))
+	mocks := &recordingMocks{resources: map[string][]recordedResource{}}
+	if err := pulumi.RunErr(program, pulumi.WithMocks("zitadel-apps-relay", "development", mocks)); err != nil {
+		t.Fatalf("program: %v", err)
+	}
+	return mocks
+}
+
+func (m *recordingMocks) named(t *testing.T, token, name string) resource.PropertyMap {
+	t.Helper()
+	for _, r := range m.resources[token] {
+		if r.Name == name {
+			return r.Inputs
+		}
+	}
+	t.Fatalf("no %s named %q", token, name)
+	return nil
+}
+
+func stringList(p resource.PropertyValue) []string {
+	var out []string
+	for _, v := range p.ArrayValue() {
+		out = append(out, v.StringValue())
+	}
+	return out
+}
+
+// The waitlist is its own project with no role check: anyone with an account
+// may sign up, which the relay project's role check would refuse. Its roles
+// switch is off too, since the project has no roles to assert.
+func TestWaitlistProjectHasNoRoleCheck(t *testing.T) {
+	m := runProgram(t)
+	p := m.named(t, tokProject, "relay-waitlist")
+	if got := p["name"].StringValue(); got != "relay-waitlist" {
+		t.Errorf("project name %q", got)
+	}
+	if v, ok := p["projectRoleCheck"]; !ok || v.BoolValue() {
+		t.Errorf("waitlist projectRoleCheck must be set to false, got %v (present=%v)", v, ok)
+	}
+	if v, ok := p["projectRoleAssertion"]; !ok || v.BoolValue() {
+		t.Errorf("waitlist projectRoleAssertion must be set to false, got %v (present=%v)", v, ok)
+	}
+	if got := p["orgId"].StringValue(); got != relayOrgID {
+		t.Errorf("waitlist org %q, want the relay's org %q", got, relayOrgID)
+	}
+}
+
+// The relay project keeps its role check (invite-only) and role assertion,
+// and gets nothing new: one role, one grant, one deploy member, all on it.
+func TestRelayProjectIsUnchangedByTheWaitlist(t *testing.T) {
+	m := runProgram(t)
+	p := m.named(t, tokProject, "relay")
+	if !p["projectRoleCheck"].BoolValue() {
+		t.Error("the relay project must keep projectRoleCheck from config (true)")
+	}
+	if !p["projectRoleAssertion"].BoolValue() {
+		t.Error("the relay project must keep role assertion on")
+	}
+	if got := p["orgId"].StringValue(); got != relayOrgID {
+		t.Errorf("relay org %q", got)
+	}
+
+	// Every resource, by type: nothing but the new project and app was added,
+	// and nothing about the waitlist hangs off the relay project.
+	want := map[string][]string{
+		tokProject: {"relay", "relay-waitlist"},
+		tokRole:    {"relay-user"},
+		tokGrant:   {"grant-378818267051722263"},
+		tokMember:  {"deploy-owner"},
+		tokOidcApp: {"relay-apps", "relay-claude-v2", "relay-connector-v2", "relay-dashboard", "relay-waitlist-web"},
+	}
+	for tok, names := range want {
+		var got []string
+		for _, r := range m.resources[tok] {
+			got = append(got, r.Name)
+		}
+		sort.Strings(got)
+		if !reflect.DeepEqual(got, names) {
+			t.Errorf("%s: got %v, want %v", tok, got, names)
+		}
+	}
+	for tok := range m.resources {
+		if _, ok := want[tok]; !ok {
+			t.Errorf("unexpected resource type %s", tok)
+		}
+	}
+	for _, tok := range []string{tokRole, tokGrant, tokMember} {
+		for _, r := range m.resources[tok] {
+			if r.Inputs["projectId"].StringValue() != "relay-id" {
+				t.Errorf("%s %s is on project %q, want only the relay project", tok, r.Name, r.Inputs["projectId"].StringValue())
+			}
+		}
+	}
+}
+
+// The waitlist's one client: a public web client (PKCE, no secret) whose only
+// way back is the waitlist callback.
+func TestWaitlistAppIsPublicWithOneCallback(t *testing.T) {
+	const want = "https://relay.vitruviansoftware.dev/waitlist/callback"
+	m := runProgram(t)
+	a := m.named(t, tokOidcApp, "relay-waitlist-web")
+	if got := a["projectId"].StringValue(); got != "relay-waitlist-id" {
+		t.Errorf("app is on project %q, want the waitlist project", got)
+	}
+	if got := a["name"].StringValue(); got != "relay-waitlist-web" {
+		t.Errorf("app name %q", got)
+	}
+	if got := stringList(a["redirectUris"]); !reflect.DeepEqual(got, []string{want}) {
+		t.Errorf("redirects %v, want exactly [%s]", got, want)
+	}
+	if got := stringList(a["grantTypes"]); !reflect.DeepEqual(got, []string{"OIDC_GRANT_TYPE_AUTHORIZATION_CODE"}) {
+		t.Errorf("grant types %v", got)
+	}
+	if got := stringList(a["responseTypes"]); !reflect.DeepEqual(got, []string{"OIDC_RESPONSE_TYPE_CODE"}) {
+		t.Errorf("response types %v", got)
+	}
+	for k, want := range map[string]string{
+		"appType":         "OIDC_APP_TYPE_WEB",
+		"authMethodType":  authNone,
+		"accessTokenType": "OIDC_TOKEN_TYPE_JWT",
+	} {
+		if got := a[resource.PropertyKey(k)].StringValue(); got != want {
+			t.Errorf("%s = %q, want %q", k, got, want)
+		}
+	}
+	if v := a["devMode"]; v.BoolValue() {
+		t.Error("devMode must be off")
+	}
+}
+
+// The callback is pinned like the others: the relay host, one exact path.
+func TestWaitlistCallbackIsPinned(t *testing.T) {
+	const want = "https://relay.vitruviansoftware.dev/waitlist/callback"
+	if waitlistCallback != want {
+		t.Fatalf("waitlist callback is %q, want %q", waitlistCallback, want)
+	}
+	got, err := parseRedirectURIs(waitlistCallback, relayHost, waitlistCallbackPaths)
+	if err != nil || !reflect.DeepEqual(got, []string{want}) {
+		t.Fatalf("the pinned callback must pass: got %v %v", got, err)
+	}
+	for _, raw := range []string{
+		"https://relay.vitruviansoftware.dev/auth/callback",         // the dashboard's
+		"https://relay.vitruviansoftware.dev/waitlist/callback/x",   // extra segment
+		"https://relay.vitruviansoftware.dev/waitlist/callbackx",    // look-alike path
+		"https://relay.vitruviansoftware.dev/waitlist/callback?x=1", // query
+		"http://relay.vitruviansoftware.dev/waitlist/callback",      // not https
+		"https://relay.vitruviansoftware.dev.evil.example/waitlist/callback",
+	} {
+		if _, err := parseRedirectURIs(raw, relayHost, waitlistCallbackPaths); err == nil {
+			t.Errorf("%q: want refusal, got none", raw)
+		}
+	}
+}
+
+// The relay chart reads these three; the names are the contract.
+func TestWaitlistOutputs(t *testing.T) {
+	t.Setenv("PULUMI_CONFIG", "{}")
+	mocks := &recordingMocks{resources: map[string][]recordedResource{}}
+	got := map[string]string{}
+	var mu sync.Mutex
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		outs, err := newWaitlist(ctx, relayOrgID, pulumi.IgnoreChanges([]string{"orgId"}))
+		if err != nil {
+			return err
+		}
+		for name, out := range outs {
+			name := name
+			pulumi.Output(out).ApplyT(func(v any) string {
+				mu.Lock()
+				defer mu.Unlock()
+				switch x := v.(type) {
+				case string:
+					got[name] = x
+				case *string: // the provider's optional outputs
+					got[name] = *x
+				default:
+					got[name] = fmt.Sprintf("unexpected %T", v)
+				}
+				return ""
+			})
+		}
+		return nil
+	}, pulumi.WithMocks("zitadel-apps-relay", "development", mocks))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"waitlistProjectId": "relay-waitlist-id",
+		"waitlistClientId":  "relay-waitlist-web-client-id",
+		"waitlistOrgId":     relayOrgID,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("outputs %v, want %v", got, want)
 	}
 }
