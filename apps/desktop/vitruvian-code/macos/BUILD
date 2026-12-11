@@ -731,6 +731,8 @@ filegroup(
         "README.md",
         "Resources/VitruvianCode.entitlements",
         "Resources/node.entitlements",
+        # The top-level README links the atrium-extension folder.
+        "atrium-extension/vitruvian-tool.json",
     ],
     visibility = ["//apps/desktop/vitruvian-code:__pkg__"],
 )

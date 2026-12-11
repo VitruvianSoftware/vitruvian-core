@@ -265,7 +265,8 @@ usage string for each, worded so the dialog says it is for the agents Code
 runs and that Code does not use it on its own. The strings for the rows the
 step itself can ask for (the three folders and Automation) say what agents
 may need, so they stay true when you allow them before any agent runs. The
-app also carries the matching hardened-runtime entitlements (below). Without them macOS refuses an agent silently. The
+app also carries the matching hardened-runtime entitlements (below). Without
+them macOS refuses an agent silently. The
 [Atrium tool](./macos/atrium-extension/) form of Code runs under Vitruvian
 Atrium's permissions instead, so it has no step of its own.
 
