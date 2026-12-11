@@ -34,9 +34,13 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     /// window invisibly, so they never take focus from the person at the Mac.
     static var bringToFront: @MainActor (NSWindow) -> Void = { window in
         // A menu bar app has no Dock icon; without activating, its window opens
-        // behind the app the person is using.
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        // behind the app the person is using. Since macOS 14 activation is
+        // cooperative: `activate()` is a request the system may decline (and
+        // `activate(ignoringOtherApps:)` is deprecated), so the window is also
+        // ordered front on its own, which needs no activation.
+        NSApplication.shared.activate()
         window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
     }
 
     /// Runs once, when the window closes by Continue, Skip or the close button.

@@ -184,3 +184,71 @@ final class FakeSource: PermissionStatusSource, @unchecked Sendable {
 
     func responsiblePath() async -> String? { path }
 }
+
+/// An Info.plist with every usage key the package knows, so a status read
+/// adds no "missing key" note.
+func infoWithEveryUsageKey() -> [String: Any] {
+    var info: [String: Any] = [:]
+    for key in MacPermission.allCases.flatMap(\.usageDescriptionKeys) { info[key] = "A test reason." }
+    return info
+}
+
+/// A helper fetch that never answers on its own and ignores cancellation, like
+/// a helper stuck mid-reply. `releaseAll` (or the safety valve, so a broken
+/// build fails a test instead of hanging it) makes every waiting fetch throw.
+final class StuckFetch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiting: [CheckedContinuation<HelperPermissionReport, any Error>] = []
+    private var released = false
+    private var count = 0
+
+    init(giveUpAfter: Duration = .seconds(3)) {
+        Task { [weak self] in
+            try? await Task.sleep(for: giveUpAfter)
+            self?.releaseAll()
+        }
+    }
+
+    /// How many fetches have started.
+    var started: Int { lock.withLock { count } }
+
+    func fetch() async throws -> HelperPermissionReport {
+        try await withCheckedThrowingContinuation { continuation in
+            let isReleased = lock.withLock { () -> Bool in
+                count += 1
+                if !released { waiting.append(continuation) }
+                return released
+            }
+            if isReleased { continuation.resume(throwing: CancellationError()) }
+        }
+    }
+
+    func releaseAll() {
+        let all = lock.withLock { () -> [CheckedContinuation<HelperPermissionReport, any Error>] in
+            released = true
+            defer { waiting = [] }
+            return waiting
+        }
+        for continuation in all { continuation.resume(throwing: CancellationError()) }
+    }
+}
+
+/// Counts calls from any thread.
+final class CallCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+
+    var count: Int { lock.withLock { value } }
+
+    func increment() { lock.withLock { value += 1 } }
+}
+
+/// Records the URLs an asker opens instead of opening them.
+final class URLRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var opened: [URL] = []
+
+    var urls: [URL] { lock.withLock { opened } }
+
+    func open(_ url: URL) { lock.withLock { opened.append(url) } }
+}

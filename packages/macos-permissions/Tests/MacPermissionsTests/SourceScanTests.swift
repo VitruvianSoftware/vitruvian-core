@@ -66,6 +66,19 @@ final class SourceScanTests: XCTestCase {
         }
     }
 
+    /// Asks that wait on the person hold their thread while the dialog is up,
+    /// so they run on the asker's own queue, not Swift's small shared pool.
+    func testInputMonitoringAskRunsOnTheWaitingQueue() throws {
+        let code = try Self.source("Sources/MacPermissions/System/PermissionAsker.swift")
+        let calls = code.split(separator: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.contains("IOHIDRequestAccess(")
+        }
+        XCTAssertFalse(calls.isEmpty, "the scan found no Input Monitoring ask")
+        for call in calls {
+            XCTAssertTrue(call.contains("waitingOnPerson"), "runs on the shared pool: \(call)")
+        }
+    }
+
     /// Asking calls in code lines, skipping comment lines.
     private static func askingCalls(in code: String) -> [(line: Int, api: String)] {
         var hits: [(line: Int, api: String)] = []
@@ -91,7 +104,7 @@ final class SourceScanTests: XCTestCase {
         let environment = ProcessInfo.processInfo.environment
         if let runfiles = environment["TEST_SRCDIR"] {
             for workspace in [environment["TEST_WORKSPACE"], "_main"].compactMap({ $0 }) {
-                candidates.append("\(runfiles)/\(workspace)/packages/macos-permissions/swift/\(path)")
+                candidates.append("\(runfiles)/\(workspace)/packages/macos-permissions/\(path)")
             }
         }
         var package = URL(fileURLWithPath: file)

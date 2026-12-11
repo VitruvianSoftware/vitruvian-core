@@ -32,7 +32,7 @@ metadata:
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core
     backstage.io/source-location: url:https://github.com/VitruvianSoftware/vitruvian-core/tree/main/packages/macos-permissions
-    vitruvian.dev/bazel-target: //packages/macos-permissions/swift:MacPermissions
+    vitruvian.dev/bazel-target: //packages/macos-permissions:MacPermissions
 spec:
   type: library
   lifecycle: production

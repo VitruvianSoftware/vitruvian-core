@@ -20,27 +20,34 @@
 
 import Foundation
 
-/// Reads statuses from a helper process's report.
-///
-/// Every call fetches a fresh report: `status(for:)` once per requirement and
-/// `responsiblePath()` once more. Nothing is cached, so callers that check many
-/// requirements make that many fetches.
-public struct HelperStatusSource: PermissionStatusSource {
-    private let fetch: @Sendable () async throws -> HelperPermissionReport
-
-    /// `fetch` asks the helper for its report and throws if it can't be reached.
-    public init(fetch: @escaping @Sendable () async throws -> HelperPermissionReport) {
-        self.fetch = fetch
+/// Waits until `condition` holds, checking every 20 ms, for up to `deadline`.
+/// Returns at the deadline without failing: the caller asserts what it needs.
+@MainActor
+func waitUntil(_ condition: () -> Bool, deadline: Duration = .seconds(2)) async throws {
+    let end = ContinuousClock.now + deadline
+    while !condition(), ContinuousClock.now < end {
+        try await Task.sleep(for: .milliseconds(20))
     }
+}
 
-    public func status(for requirement: PermissionRequirement) async -> RequirementStatus {
-        guard let report = try? await fetch() else {
-            return RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't running")
+/// The count once it has stopped changing for `quiet`; nil if it is still
+/// changing at the deadline.
+@MainActor
+func settledCount(
+    _ count: () -> Int, quiet: Duration = .milliseconds(250), deadline: Duration = .seconds(3)
+) async throws -> Int? {
+    let end = ContinuousClock.now + deadline
+    var last = count()
+    var unchangedSince = ContinuousClock.now
+    while ContinuousClock.now < end {
+        try await Task.sleep(for: .milliseconds(25))
+        let current = count()
+        if current != last {
+            last = current
+            unchangedSince = ContinuousClock.now
+        } else if ContinuousClock.now - unchangedSince >= quiet {
+            return current
         }
-        return RequirementStatus(overall: report.status(for: requirement.permission), targets: [:], note: nil)
     }
-
-    public func responsiblePath() async -> String? {
-        try? await fetch().responsiblePath
-    }
+    return nil
 }

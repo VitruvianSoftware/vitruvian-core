@@ -76,6 +76,65 @@ final class HelperReportTests: XCTestCase {
         XCTAssertEqual(path, "/B.app/Contents/MacOS/b")
     }
 
+    /// A helper that never answers reads "not responding" once the time limit
+    /// is up, instead of holding the caller forever.
+    func testAHelperThatNeverAnswersReadsNotRespondingAfterTheLimit() async {
+        let stuck = StuckFetch()
+        defer { stuck.releaseAll() }
+        let source = HelperStatusSource(timeLimit: .milliseconds(150)) { try await stuck.fetch() }
+        let requirement = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: nil))
+
+        let start = ContinuousClock.now
+        let status = await source.status(for: requirement)
+        let path = await source.responsiblePath()
+        let elapsed = ContinuousClock.now - start
+
+        XCTAssertEqual(status, RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't responding"))
+        XCTAssertNil(path)
+        XCTAssertLessThan(elapsed, .seconds(1), "two reads, each cut off at 150 ms")
+    }
+
+    func testTheDefaultTimeLimitIsTwoSeconds() {
+        XCTAssertEqual(HelperStatusSource.defaultTimeLimit, .seconds(2))
+    }
+
+    /// Several rows and the path, read together, take one fetch.
+    func testReadingSeveralRequirementsTakesOneFetch() async {
+        let fetches = CallCounter()
+        let report = HelperPermissionReport(
+            services: [.init(service: "camera", status: "granted"), .init(service: "accessibility", status: "denied")],
+            responsiblePath: "/B.app/Contents/MacOS/b")
+        let source = HelperStatusSource {
+            fetches.increment()
+            return report
+        }
+        let rows = [
+            PermissionRequirement(.camera, reason: "r", origin: .helper(appURL: nil)),
+            PermissionRequirement(.accessibility, reason: "r", origin: .helper(appURL: nil)),
+            PermissionRequirement(.microphone, reason: "r", origin: .helper(appURL: nil)),
+        ]
+        let read = await source.statuses(for: rows)
+        XCTAssertEqual(fetches.count, 1)
+        XCTAssertEqual(
+            read,
+            StatusReport(
+                statuses: [
+                    "camera": RequirementStatus(overall: .granted),
+                    "accessibility": RequirementStatus(overall: .denied),
+                    "microphone": RequirementStatus(overall: .unknown),
+                ],
+                responsiblePath: "/B.app/Contents/MacOS/b"))
+    }
+
+    func testReadingSeveralFromADownHelper() async {
+        let source = HelperStatusSource(fetch: { throw URLError(.cannotConnectToHost) })
+        let rows = [PermissionRequirement(.camera, reason: "r", origin: .helper(appURL: nil))]
+        let read = await source.statuses(for: rows)
+        XCTAssertEqual(
+            read,
+            StatusReport(statuses: ["camera": RequirementStatus(overall: .unknown, note: "The helper isn't running")]))
+    }
+
     func testPreflightOfBogusServiceIsNotGranted() {
         XCTAssertNotEqual(TCCPreflight.status(service: "kTCCServiceBogusForTest"), .granted)
     }

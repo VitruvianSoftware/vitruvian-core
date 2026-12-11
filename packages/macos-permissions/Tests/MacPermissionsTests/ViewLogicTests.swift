@@ -66,8 +66,6 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(action(.unknown), .openSettings)
         XCTAssertNil(action(.granted))
         XCTAssertNil(action(nil), "no button while the first check runs")
-        // The button doesn't depend on the permission, so Accessibility and
-        // Screen Recording still offer "Allow…" when their pill says "Not allowed".
 
         // This app can't ask on a helper's behalf; its rows only ever open Settings.
         let helper = StatusOrigin.helper(appURL: calculator)
@@ -77,6 +75,85 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertNil(action(.granted, helper))
         XCTAssertNil(action(nil, helper))
         XCTAssertEqual(action(.notDetermined, .helper(appURL: nil)), .openSettings)
+    }
+
+    /// The row's button follows the status rule above for every permission
+    /// except Automation and a local Full Disk Access row (tested below). So
+    /// Accessibility and Screen Recording still offer "Allow…" when their pill
+    /// says "Not allowed".
+    func testRowButtonFollowsTheStatusRule() {
+        let special: Set<MacPermission> = [.automation, .fullDiskAccess]
+        let statuses: [PermissionStatus?] = [.granted, .denied, .notDetermined, .unknown, nil]
+        for permission in MacPermission.allCases where !special.contains(permission) {
+            for origin in [StatusOrigin.local, .helper(appURL: calculator)] {
+                let row = PermissionRequirement(permission, reason: "r", origin: origin)
+                for overall in statuses {
+                    let status = overall.map { RequirementStatus(overall: $0) }
+                    XCTAssertEqual(
+                        RowAction(requirement: row, status: status), RowAction(status: status, origin: origin),
+                        "\(permission), \(origin), \(String(describing: overall))")
+                }
+            }
+        }
+    }
+
+    /// A target that isn't running can't be read, so a fresh install reads
+    /// "Can't check". The Automation pane lists no app that never asked, so
+    /// Settings would be a dead end: "Allow…" launches each target hidden and asks.
+    func testAutomationRowButton() {
+        let music = AutomationTarget(bundleID: "com.apple.Music", name: "Music")
+        let spotify = AutomationTarget(bundleID: "com.spotify.client", name: "Spotify")
+        let row = PermissionRequirement(.automation, reason: "r", automationTargets: [music, spotify])
+        func action(
+            _ targets: [String: PermissionStatus], _ overall: PermissionStatus, note: String? = nil
+        ) -> RowAction? {
+            RowAction(requirement: row, status: RequirementStatus(overall: overall, targets: targets, note: note))
+        }
+        XCTAssertEqual(
+            action([music.bundleID: .unknown, spotify.bundleID: .unknown], .unknown), .allow,
+            "neither app is running: Allow… asks")
+        XCTAssertEqual(action([music.bundleID: .granted, spotify.bundleID: .unknown], .unknown), .allow)
+        XCTAssertEqual(action([music.bundleID: .notDetermined, spotify.bundleID: .granted], .notDetermined), .allow)
+        XCTAssertEqual(action([spotify.bundleID: .unknown], .unknown), .allow, "Music isn't installed")
+        XCTAssertEqual(
+            action([music.bundleID: .denied, spotify.bundleID: .unknown], .denied), .openSettings,
+            "one switched off: macOS won't ask again, so only Settings can change it")
+        XCTAssertEqual(action([music.bundleID: .denied, spotify.bundleID: .granted], .denied), .openSettings)
+        XCTAssertNil(
+            action([:], .unknown, note: "None of these apps are installed"), "nothing installed: nothing to do")
+        XCTAssertNil(action([music.bundleID: .granted, spotify.bundleID: .granted], .granted))
+        XCTAssertNil(RowAction(requirement: row, status: nil), "no button while the first check runs")
+
+        // A helper's Automation row still only opens Settings.
+        let helperRow = PermissionRequirement(
+            .automation, reason: "r", automationTargets: [music], origin: .helper(appURL: nil))
+        let helperStatus = RequirementStatus(overall: .unknown, targets: [music.bundleID: .unknown])
+        XCTAssertEqual(RowAction(requirement: helperRow, status: helperStatus), .openSettings)
+    }
+
+    /// macOS never asks for Full Disk Access: the person adds the app with the
+    /// + button. So a local row offers this app's icon to drag in, and its
+    /// button says what it does: "Open Settings".
+    func testLocalFullDiskAccessOffersThisAppsIconAndOpensSettings() {
+        let app = URL(fileURLWithPath: "/Applications/Example.app")
+        let row = PermissionRequirement(.fullDiskAccess, reason: "r")
+        for overall in [PermissionStatus.notDetermined, .denied, .unknown] {
+            let status = RequirementStatus(overall: overall)
+            XCTAssertEqual(row.draggableAppURL(for: status, localAppURL: app), app, "\(overall)")
+            XCTAssertEqual(RowAction(requirement: row, status: status), .openSettings, "\(overall)")
+        }
+        XCTAssertNil(row.draggableAppURL(for: RequirementStatus(overall: .granted), localAppURL: app))
+        XCTAssertNil(row.draggableAppURL(for: nil, localAppURL: app))
+        XCTAssertNil(RowAction(requirement: row, status: RequirementStatus(overall: .granted)))
+        XCTAssertNil(RowAction(requirement: row, status: nil))
+        // By default the icon is this app's own.
+        XCTAssertEqual(row.draggableAppURL(for: RequirementStatus(overall: .denied)), Bundle.main.bundleURL)
+        // Other local rows don't get one: their ask adds the app to the list itself.
+        for permission in MacPermission.allCases where permission != .fullDiskAccess {
+            let other = PermissionRequirement(permission, reason: "r")
+            XCTAssertNil(
+                other.draggableAppURL(for: RequirementStatus(overall: .denied), localAppURL: app), "\(permission)")
+        }
     }
 
     func testButtonTitles() {
@@ -158,9 +235,7 @@ final class ViewLogicTests: XCTestCase {
     }
 
     func testNoIconWithoutAHelperAppURL() {
-        let local = PermissionRequirement(.fullDiskAccess, reason: "r")
         let noURL = PermissionRequirement(.fullDiskAccess, reason: "r", origin: .helper(appURL: nil))
-        XCTAssertNil(local.draggableAppURL(for: RequirementStatus(overall: .denied)))
         XCTAssertNil(noURL.draggableAppURL(for: RequirementStatus(overall: .denied)))
     }
 
@@ -207,6 +282,32 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertNotEqual(lines.last, "Checked ")
     }
 
+    /// For a helper's rows macOS asks on behalf of the helper, so the footer
+    /// names it too.
+    func testDiagnosticsNameTheHelperForHelperRows() {
+        let now = Date()
+        let app = "/Applications/Example.app/Contents/MacOS/Example"
+        let agent = "/Applications/Example.app/Contents/Helpers/Example Agent.app/Contents/MacOS/agent"
+        func lines(helperPath: String?, titles: [String], hasLocalRows: Bool) -> [String] {
+            PermissionsSettingsView.diagnostics(
+                responsiblePath: app, helperResponsiblePath: helperPath, helperRowTitles: titles,
+                hasLocalRows: hasLocalRows, lastRefreshed: nil, now: now)
+        }
+        XCTAssertEqual(
+            lines(helperPath: agent, titles: ["Screen Recording"], hasLocalRows: false),
+            ["macOS asks on behalf of: Example Agent"], "only helper rows: the app itself isn't asked about")
+        XCTAssertEqual(
+            lines(helperPath: agent, titles: ["Screen Recording", "Accessibility"], hasLocalRows: true),
+            [
+                "macOS asks on behalf of: Example",
+                "For Screen Recording and Accessibility, macOS asks on behalf of: Example Agent",
+            ])
+        XCTAssertEqual(
+            lines(helperPath: nil, titles: ["Screen Recording"], hasLocalRows: true),
+            ["macOS asks on behalf of: Example"], "a helper that hasn't said gets no line")
+        XCTAssertEqual(lines(helperPath: agent, titles: [], hasLocalRows: true), ["macOS asks on behalf of: Example"])
+    }
+
     // MARK: Window
 
     private final class Counter {
@@ -236,34 +337,6 @@ final class ViewLogicTests: XCTestCase {
         PermissionsWindowController.current?.window?.close()
         try await waitUntil { PermissionsWindowController.current == nil }
         XCTAssertNil(PermissionsWindowController.current)
-    }
-
-    private func waitUntil(_ condition: () -> Bool, deadline: Duration = .seconds(2)) async throws {
-        let end = ContinuousClock.now + deadline
-        while !condition(), ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-    }
-
-    /// The count once it has stopped changing for `quiet`; nil if it is still
-    /// changing at the deadline.
-    private func settledCount(
-        _ count: () -> Int, quiet: Duration = .milliseconds(250), deadline: Duration = .seconds(3)
-    ) async throws -> Int? {
-        let end = ContinuousClock.now + deadline
-        var last = count()
-        var unchangedSince = ContinuousClock.now
-        while ContinuousClock.now < end {
-            try await Task.sleep(for: .milliseconds(25))
-            let current = count()
-            if current != last {
-                last = current
-                unchangedSince = ContinuousClock.now
-            } else if ContinuousClock.now - unchangedSince >= quiet {
-                return current
-            }
-        }
-        return nil
     }
 
     func testContinueOrSkipClosesTheWindowAndRunsOnCloseOnce() {
