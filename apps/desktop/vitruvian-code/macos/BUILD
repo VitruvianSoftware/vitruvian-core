@@ -529,6 +529,18 @@ rust_test(
     deps = [":vitruvian_code_scripts_lib"],
 )
 
+# The built app answers a permissions probe and exits (see app_probe_test.rs).
+rust_test(
+    name = "app_probe_test",
+    size = "small",
+    srcs = ["scripts/src/app_probe_test.rs"],
+    data = [":VitruvianCode"],
+    edition = "2021",
+    env = {"ARCHIVE_PATHS": "$(rootpaths :VitruvianCode)"},
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 rust_test(
     name = "app_holds_node_test",
     size = "small",

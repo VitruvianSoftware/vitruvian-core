@@ -34,7 +34,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// step and Settings → Permissions show the same live statuses.
     /// One store: the app's settings, as the step uses (made on first use, after AppState chose it).
     static let permissionCenter = PermissionCenter(
-        requirements: CodePermissions.requirements(), defaults: AppPreferences.defaults)
+        requirements: CodePermissions.requirements(),
+        // Fresh reads: macOS caches a plain answer inside a running app, so a grant would not show until relaunch.
+        // The same store as the center's, so the Local Network "asked" flag lines up.
+        local: LocalStatusSource(defaults: AppPreferences.defaults, freshReads: .thisApp),
+        defaults: AppPreferences.defaults)
     /// Asks for notifications when the permissions step closes, if it showed.
     private static var stepCloseWatcher: StepCloseWatcher?
     private var isTerminating = false
@@ -83,6 +87,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @MainActor
 enum VitruvianCodeLauncher {
     static func main() {
+        // First, before any UI or argument parsing: a permissions read starts this executable as a short-lived child.
+        PermissionProbe.runIfRequested()
         let arguments = ProcessInfo.processInfo.arguments
         switch VitruvianCodeAutomationLaunch.parse(arguments: arguments) {
         case .none:
