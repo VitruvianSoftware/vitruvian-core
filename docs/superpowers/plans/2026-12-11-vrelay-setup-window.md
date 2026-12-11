@@ -143,3 +143,107 @@ First merge PR #6397's latest branch into this one: `bazel run //tools/git:sync 
 - [ ] Implement it.
 - [ ] Run `bazel test //apps/suites/vitruvian-relay/...` until green, then format and `bazel run //:tidy`.
 - [ ] Commit `feat(vrelay): open the setup window from permissions, login and the app`.
+
+---
+
+## Rex-style guidance (Tasks 6–9, package-only)
+
+These four tasks implement the spec section "Rex-style guidance". They touch only
+`packages/macos-permissions/` and keep the public API (`PermissionsWindowController.present` /
+`presentIfNeeded`, `PermissionCenter`, the views' public inits) source-compatible. Put the new code in
+`Sources/MacPermissions/Guide/`. Every constant in the spec goes in one `GuideConstants` enum, so a test can pin
+each value. Logic goes in pure types that take an injected window-list source, clock and screens. AppKit glue
+stays thin. Build and test with `bazel test --config=macos-app //packages/macos-permissions/...`.
+
+### Task 6: Floating panel, finding System Settings, docking
+
+**Files:** `Guide/SettingsWindowLocator.swift`, `Guide/DockGeometry.swift`, `Guide/Coverage.swift`,
+`Guide/Sidecar.swift` (join, follow, hide, leave state machine), `Views/PermissionsWindowController.swift`
+(NSWindow → NSPanel per the spec), tests.
+
+**Interfaces:**
+- Produces:
+  - `protocol WindowListSource { func snapshot() -> [WindowInfo] }`, with the live implementation over
+    `CGWindowListCopyWindowInfo`.
+  - `WindowInfo{number, pid, bounds(Quartz), layer, alpha, onScreen}`.
+  - `SettingsWindowLocator.find(in:pids:layer:knownNumber:) -> WindowInfo?`.
+  - `DockGeometry.frame(panel: CGSize, target: CGRect, visible: CGRect, preferRight: Bool) -> CGRect`.
+  - `Coverage.fraction(target: CGRect, above: [CGRect]) -> Double`.
+  - `Sidecar.join(target: .settings | .openPanel)` and `Sidecar.stop()`, plus an observable `isFollowing`.
+
+- [ ] Tests first:
+  - the filter (pid, layer, alpha 0.05, 300 × 200, largest) and the coordinate flip;
+  - settle detection on a fake clock (same number and frame twice; 6 s give-up);
+  - the dock frame: right, fallback left, roomier side, clamp;
+  - coverage with the grid at 0.59 and 0.60;
+  - leave when the origin moved after the 2 s grace, but not within it;
+  - Open panel gone with System Settings present means re-join; System Settings gone means stop.
+- [ ] Implement it. The panel is created per the spec. `PermissionCenter.openSettings`, and the helper ask path
+  that ends in a pane, tells the controller to join.
+- [ ] Run the tests until green, and check that existing tests stay green unchanged. Commit
+  `feat(macos-permissions): dock the permissions panel beside System Settings`.
+
+### Task 7: The drag section, drop guide and spotlight
+
+**Files:** `Views/DraggableAppIcon.swift` (upgrade), `Views/DragSection.swift`, `Views/PickerSteps.swift`,
+`Guide/SpotlightPanel.swift`, `Guide/DropGuide.swift`, tests.
+
+**Interfaces:**
+- Consumes: Task 6's locator, `Sidecar` and panel.
+- Produces:
+  - `DragSection(permission:status:appURL:openPanelVisible:)`.
+  - `GuideConstants.dragPermissions = [.fullDiskAccess, .screenRecording, .accessibility]`.
+  - `Instructions.for(permission:status:osVersion:openPanelVisible:) -> [Step] | String`.
+  - `SpotlightPanel.show(hole:on:)` and `.hide()`.
+
+- [ ] Tests first:
+  - which permissions get the section, and only while not granted;
+  - the text by version: below 27.3 "drag into the list"; 27.3 and later the three steps, the step state
+    following the Open panel, done steps checked; `denied` gives "switch it on";
+  - the 4 pt drag threshold;
+  - the drag carries the file URL of `appURL`;
+  - the panel level is raised by 2 during a drag and restored after;
+  - the spotlight hole follows the target.
+- [ ] Implement it.
+- [ ] Run the tests until green. Commit `feat(macos-permissions): drag section with a spotlight on the drop target`.
+
+### Task 8: The ghost drag loop
+
+**Files:** `Guide/GhostDrag.swift` (overlay panel and SwiftUI keyframes), `Guide/GhostPath.swift` (pure
+geometry), tests.
+
+**Interfaces:**
+- Consumes: Task 6's target and Task 7's icon frame.
+- Produces: `GhostPath.endPoint(target:osVersion:)`, `GhostPath.control(start:end:visibleTop:iconWidth:)`,
+  `GhostDrag.start(from:to:)` and `.stop()`.
+
+- [ ] Tests first:
+  - the end point for each macOS version, including the 130 pt rule;
+  - the control point: 25 % lift, capped under the top margin;
+  - the keyframe constants (3.65 s; each track's segments as in the spec);
+  - it runs only when not dragging, a target exists and the panel is visible;
+  - it stops on a real drag.
+- [ ] Implement it.
+- [ ] Run the tests until green. Commit `feat(macos-permissions): ghost drag that shows where to drop the app`.
+
+### Task 9: Faster grant detection, and the notifications prompt guide
+
+First, merge the package owner's latest #6394 branch:
+`bazel run //tools/git:sync -- --merge --from origin/claude/mac-permission-onboarding-8abf05`. Their fresh-read
+change also touches `PermissionCenter.refresh`.
+
+**Files:** `Center/PermissionCenter.swift` (refresh triggers), `Guide/PromptGuide.swift`, tests.
+
+**Interfaces:**
+- Produces:
+  - `PermissionCenter` refreshes on `com.apple.tcc.access.changed` (`notify_register_dispatch`), on app
+    activation, and on a 1 s tick while live updates are on.
+  - `PromptGuide.bannerRect(osMajor:osMinor:visible:) -> CGRect`.
+
+- [ ] Tests first:
+  - each trigger causes one refresh, with triggers coalesced so they never stack;
+  - the 1 s tick only runs while live updates are on;
+  - the banner rects for macOS below 26, 26, and 27 and later (sizes, insets, radius 18, grow 4);
+  - the guide goes away on the answer or on a click outside it.
+- [ ] Implement it.
+- [ ] Run the tests until green. Commit `feat(macos-permissions): see grants at once, and guide the notifications prompt`.

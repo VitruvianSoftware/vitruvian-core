@@ -173,3 +173,138 @@ installed location); test seams. Keep all user-facing text plain and short, and 
 
 PR #6394 (the package) and PR #6397 (agent-side reading and asking). This branch merges both until they
 land. The PR opens once both are on `main`.
+
+## Rex-style guidance (added 2026-12-11, James: "the same exact experience as I got from Rex's onboarding")
+
+James's words: Rex "positioned its window next to the macOS dialog that opened so users could drag the app into
+position while ours was hidden behind." A static study of Rex's shipped app (no code, text or art copied) gives
+the behaviour below. This goes into `MacPermissions`, behind the existing `PermissionsWindowController` API, so
+vrelay and every other app that uses the package gets it with no app changes. The numbers are Rex's; keep them
+unless a test on a real Mac shows a reason not to.
+
+### The panel
+
+The permissions window becomes a floating panel that never takes focus:
+- an `NSPanel` (titled, closable, non-activating, full-size content view), title and traffic lights hidden,
+  transparent title bar, clear background (SwiftUI draws the chrome);
+- floating level, `hidesOnDeactivate = false`, `becomesKeyOnlyIfNeeded`, movable by its background;
+- joins all Spaces and works as a full-screen auxiliary;
+- sized to its content and shown with `orderFrontRegardless()`, so System Settings keeps focus.
+
+### Finding System Settings (no permission needed)
+
+- Take System Settings' process ids from `NSRunningApplication` (`com.apple.systempreferences`).
+- Take one `CGWindowListCopyWindowInfo` snapshot (on-screen only, no desktop elements) and keep windows that:
+  - belong to those pids;
+  - are on the wanted layer (0 for the main window; the modal-panel level for the Open panel that "+" opens);
+  - have alpha > 0.05 and are at least 300 × 200 pt.
+- Pick the largest, and convert it to Cocoa coordinates using the primary screen's height.
+- Read only the pid, bounds, layer, alpha, window number and on-screen flag. Never read window names, which
+  would need Screen Recording. Use no Accessibility API.
+
+### Docking beside it (the "sidecar")
+
+- **Join.** Starts when a row opens a privacy pane. Poll every 0.1 s, for up to 6 s, until the same window has
+  the same frame twice in a row (it has finished opening). If it never settles, give up quietly.
+- **Place.** The screen is the one overlapping the window most; use its visible frame.
+  - 16 pt gap, top edges aligned, right side by default.
+  - If that side doesn't fit, try the other side. If neither fits, take the roomier one.
+  - Finally, clamp the panel into the visible frame.
+  - Animate in over 0.35 s, ease-in-out.
+- **Follow.** Every 1/30 s, and on every screen refresh while the left mouse button is down (so it keeps up
+  while the person drags System Settings). Also re-place it when the screens change.
+  - Animated moves take 0.25 s, ease-out. While the button is down, it jumps instead.
+  - Do window lookups off the main thread, on one serial queue.
+- **Hide.** Hide the panel while System Settings is at least 60 % covered by other apps' windows. Measure that
+  with a 12 × 12 grid of points over its content area: the frame minus a 232 pt sidebar and a 52 pt toolbar,
+  inset 12 pt. Bring the panel back when System Settings is uncovered.
+- **Leave.**
+  - If the person moves the panel themselves, stop following and leave it where they put it. Allow 2 s of
+    grace after each of our own moves, so our animations don't count as theirs.
+  - If the target goes away: when the Open panel closed and System Settings is still there, join System Settings
+    again; otherwise hide and stop.
+  - Closing the panel tears everything down.
+
+### The drag section
+
+Shown in the panel while a permission that is granted by adding the app to a list is open and not yet granted:
+Full Disk Access, Screen Recording, and Accessibility. Rex has no Accessibility row; we add it with the same
+flow.
+- **The draggable icon.** The helper app's icon (for vrelay, the outer `Vitruvian Desktop Relay.app`, not the
+  setup app).
+  - Open-hand cursor on hover, closed hand while pressed.
+  - A drag starts after 4 pt of movement and carries the app's file URL.
+  - It animates back to its place if the drag is cancelled.
+  - It has an accessibility label saying what it is and where to drag it.
+- **Instructions by macOS version.**
+  - Before macOS 27.3: drag the icon into the list in System Settings.
+  - On 27.3 and later: numbered steps. 1) Click + below the list. 2) Drag the icon into the window that opens.
+    3) Click Add. Done steps turn into a green check. The step text follows what's on screen: before the Open
+    panel appears it says to click +; once the panel is up, it says to drag into it.
+  - When the row is `denied` (the app is listed but switched off), the instruction is instead to switch on the
+    app in the list.
+- **While the person is really dragging.**
+  - The panel goes above the spotlight (floating level, then +2 while dragging).
+  - On every screen, a click-through spotlight dims everything at 50 % black except the drop target: the list
+    area before 27.3, the Open panel from 27.3. The target gets a rounded hole and a thin bright ring (about
+    2–3 pt, 0.55 opacity). Fade in over 0.18 s.
+  - Track the target at 30 Hz. Tear it down when the drag ends.
+
+### The ghost drag (teaching loop)
+
+While a drag permission is open, not granted, no real drag has started, a drop target exists, and the panel is
+visible, a see-through copy of the app icon flies from the panel's icon to the drop spot.
+- **What you see.** 96 pt, about 0.55 opacity, with the system closed-hand cursor drawn over it.
+- **The window.** A click-through overlay at a level above modal panels, covering only the flight path.
+- **The path.** A quadratic curve.
+  - End point: before 27.3, the list area's horizontal centre, at whichever is higher of its centre and 130 pt
+    below its top. From 27.3, the Open panel's centre.
+  - Control point: halfway across, and above the higher end by 25 % of the distance, kept below the top of the
+    screen minus half the icon width minus 16 pt.
+- **The loop, one 3.65 s cycle:**
+  - opacity: 0→1 over 0.2 s, hold 1.95 s, 1→0 over 0.3 s, hold 1.2 s;
+  - progress: hold 0.15 s, then 0→1 over 2.0 s on a slow-start, soft-landing curve (bezier (0.45, 0), (0.15, 1)),
+    hold 0.3 s, then back to 0 over 1.2 s while invisible;
+  - scale: spring to 1.08 over 0.15 s, ease back to 1.0 over 2.0 s, hold 1.5 s.
+- It stops as soon as the real drag starts, or when any condition fails.
+
+### The notifications prompt guide
+
+For a local Notifications row only. Bring the app forward, then dim every screen except the corner where macOS
+shows its banner, ring it, and draw a short "Options, then Allow" hint under it. The banner rectangle is anchored
+to the primary screen's visible top-right and inset by version:
+- below 26: 344 × 76, 16 pt from the right, 12.5 pt from the top;
+- 26: 343 × 73, 16.5 and 16;
+- 27 and later: 344 × 74, 17 and 12.
+
+All have corner radius 18, and the hole is grown by 4 pt. Remove the guide on the answer, or when the person
+clicks outside it.
+
+### Seeing the grant quickly
+
+Refresh the rows:
+- on the Darwin notification `com.apple.tcc.access.changed`;
+- when the app becomes active;
+- every 1 s while the panel is open.
+
+The row turning granted stops the ghost and drop guide. Nothing opens the next permission by itself; each row
+waits for a click. (This adds to the fresh-read work the package owner is doing for the stale-cache problem, and
+doesn't replace it.)
+
+### Testing
+
+Unit-test the logic with fake window lists, a fake clock and fake screens:
+- the window filter and largest-pick;
+- the coordinate flip;
+- the settle detection;
+- the dock frame: each side, fallback and clamp;
+- the coverage grid;
+- leave-on-move with the grace period;
+- the curve's control point and end points;
+- the keyframe constants;
+- which permissions get the drag section;
+- the instruction text by macOS version and row state;
+- the banner rectangles by version.
+
+The animations and panels themselves are checked live on James's Mac (macOS 27.2.1, so the list-drag path). The
+27.3+ "+" path can only be unit-tested here.
