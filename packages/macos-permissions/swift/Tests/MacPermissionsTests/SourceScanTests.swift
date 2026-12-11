@@ -30,8 +30,9 @@ final class SourceScanTests: XCTestCase {
         "Sources/MacPermissions/Sources/LocalStatusSource.swift",
     ]
 
-    /// Calls that can only ask. The Apple Events call is listed whole: the
-    /// checks reach it through `AppleEventsPermission` with `askUserIfNeeded: false`.
+    /// Calls that can only ask, and the asker types. The Apple Events call is
+    /// listed whole: the checks reach it through `AppleEventsPermission` with
+    /// `askUserIfNeeded: false`. "PermissionAsker" also matches `LivePermissionAsker`.
     private static let askingAPIs = [
         "requestAccess",
         "requestAuthorization",
@@ -43,6 +44,8 @@ final class SourceScanTests: XCTestCase {
         "contentsOfDirectory",
         "askUserIfNeeded: true",
         "AEDeterminePermissionToAutomateTarget",
+        // Holding an asker is a way to ask, too.
+        "PermissionAsker",
     ]
 
     func testStatusCodeCallsNoAskingAPI() throws {
@@ -58,7 +61,7 @@ final class SourceScanTests: XCTestCase {
     func testScanFindsTheAskersCalls() throws {
         let found = Set(Self.askingCalls(in: try Self.source("Sources/MacPermissions/System/PermissionAsker.swift"))
             .map(\.api))
-        for api in ["requestAccess", "askUserIfNeeded: true", "contentsOfDirectory", "CBCentralManager("] {
+        for api in ["requestAccess", "askUserIfNeeded: true", "contentsOfDirectory", "CBCentralManager(", "PermissionAsker"] {
             XCTAssertTrue(found.contains(api), "the scan missed \(api) in PermissionAsker.swift")
         }
     }

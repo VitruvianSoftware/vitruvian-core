@@ -62,7 +62,7 @@ enum LocalNetworkProbe {
         case policyDenied
         /// A service was found, so the local network is reachable.
         case result
-        /// Waiting for some other reason, such as no network.
+        /// Waiting for some other reason, such as no network. Undoes `ready`.
         case waiting
         /// Failed for another reason, or cancelled. Nothing more will come.
         case stopped
@@ -90,8 +90,8 @@ enum LocalNetworkProbe {
     }
 
     /// Turns events into one answer. Denied as soon as macOS refuses; granted
-    /// once a service is found, or at the timeout if the browser got ready and
-    /// was never refused; unknown otherwise.
+    /// once a service is found, or at the timeout if the browser is ready
+    /// (ready seen, not waiting since) and was never refused; unknown otherwise.
     struct Decision {
         private var sawReady = false
         private var answered = false
@@ -105,6 +105,9 @@ enum LocalNetworkProbe {
                 sawReady = true
                 answer = nil
             case .waiting:
+                // No longer ready (network gone, a type the app didn't declare):
+                // only a fresh ready counts toward granted.
+                sawReady = false
                 answer = nil
             case .policyDenied:
                 answer = .denied

@@ -74,6 +74,9 @@ final class StatusMappingTests: XCTestCase {
         XCTAssertEqual(decide([.policyDenied]), .denied)
         XCTAssertEqual(decide([.timeout]), .unknown)
         XCTAssertEqual(decide([.waiting, .timeout]), .unknown)
+        // Waiting for another reason (network gone, an undeclared type) undoes an earlier ready.
+        XCTAssertEqual(decide([.ready, .waiting, .timeout]), .unknown)
+        XCTAssertEqual(decide([.ready, .waiting, .ready, .timeout]), .granted)
         XCTAssertEqual(decide([.ready, .stopped]), .unknown)
     }
 

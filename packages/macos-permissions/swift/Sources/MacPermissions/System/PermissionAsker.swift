@@ -137,7 +137,8 @@ public struct LivePermissionAsker: PermissionAsker {
 
     /// Asks for each installed target not yet granted. macOS can only ask
     /// about a running app, so one that isn't running is launched hidden
-    /// first and quit afterwards. A copy the person already had open is never quit.
+    /// first and quit afterwards, unless the person has picked it up by then
+    /// (see `shouldQuit`). A copy running before the ask is never quit.
     private func askAutomation(_ targets: [AutomationTarget]) async {
         let checks = checks
         for target in targets where checks.isInstalled(bundleID: target.bundleID) {
@@ -151,10 +152,23 @@ public struct LivePermissionAsker: PermissionAsker {
                     AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true)
                 }
             }
-            for app in launched where !alreadyRunning.contains(app.processIdentifier) {
+            for app in launched where Self.shouldQuit(
+                isActive: app.isActive, isHidden: app.isHidden,
+                wasInSnapshot: alreadyRunning.contains(app.processIdentifier))
+            {
                 app.terminate()
             }
         }
+    }
+
+    /// Whether to quit a copy of an Automation target after asking: only one
+    /// this ask launched (not running before it) that is still hidden in the
+    /// background. One the person brought forward, during the launch wait or
+    /// while the dialog was up, is theirs now. Still possible: a copy the
+    /// person opens in the moment before the launch, which macOS then hides,
+    /// looks like ours and is quit.
+    static func shouldQuit(isActive: Bool, isHidden: Bool, wasInSnapshot: Bool) -> Bool {
+        !wasInSnapshot && !isActive && isHidden
     }
 
     private static func runningIDs(bundleID: String) -> Set<pid_t> {
