@@ -162,12 +162,16 @@ final class HelperReportTests: XCTestCase {
     }
 
     /// A fetch that answers in time cancels the timer, which would otherwise
-    /// sit out the whole limit.
+    /// sit out the whole limit. The fetch takes 50 ms, so set-up has stored
+    /// the timer by then and the fetch's own finish is what cancels it.
     @MainActor
     func testAFetchThatAnswersInTimeCancelsTheTimer() async throws {
         let timer = CancellationWatch()
         let report = HelperPermissionReport(services: [.init(service: "screen_recording", status: "granted")])
-        let source = HelperStatusSource(timeLimit: .seconds(5), sleep: { try await timer.wait($0) }) { report }
+        let source = HelperStatusSource(timeLimit: .seconds(5), sleep: { try await timer.wait($0) }) {
+            try await Task.sleep(for: .milliseconds(50))
+            return report
+        }
 
         let start = ContinuousClock.now
         let read = await source.statuses(for: [screenRecordingRow])

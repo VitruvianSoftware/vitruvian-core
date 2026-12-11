@@ -376,6 +376,27 @@ final class LocalStatusSourceTests: XCTestCase {
             LocalStatusSource.AutomationAnswer(status: .denied, date: now + 60))
     }
 
+    /// A running target whose check can't answer (an Apple Events error)
+    /// falls back to its recorded answer, like a closed one, and keeps it.
+    func testARunningTargetThatCantBeCheckedFallsBackToItsRecord() async {
+        LocalStatusSource.recordAutomationAnswer(.granted, for: alpha.bundleID, at: now - 3_600, in: defaults)
+        let checks = FakeChecks()
+        checks.installed = [alpha.bundleID]
+        checks.running = [alpha.bundleID]
+        let requirement = PermissionRequirement(.automation, reason: "r", automationTargets: [alpha])
+
+        let status = await source(checks, at: now).status(for: requirement)
+
+        XCTAssertEqual(
+            status,
+            RequirementStatus(
+                overall: .granted, targets: [alpha.bundleID: .granted], note: "Alpha: allowed as of 1 hour ago"))
+        XCTAssertTrue(checks.calls.contains("automation(\(alpha.bundleID))"), "the running target was checked first")
+        XCTAssertEqual(
+            LocalStatusSource.lastAutomationAnswer(for: alpha.bundleID, in: defaults),
+            LocalStatusSource.AutomationAnswer(status: .granted, date: now - 3_600))
+    }
+
     func testRecordsAreKeptPerTargetUnderThePrefix() {
         LocalStatusSource.recordAutomationAnswer(.granted, for: alpha.bundleID, at: now, in: defaults)
         LocalStatusSource.recordAutomationAnswer(.unknown, for: beta.bundleID, at: now, in: defaults)

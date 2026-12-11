@@ -41,24 +41,27 @@ public struct LocalStatusSource: PermissionStatusSource {
 
     /// Each Automation answer is kept under this prefix plus the target's
     /// bundle ID, so a target that isn't running shows its last answer.
-    public static let automationAnswerKeyPrefix = "MacPermissions.automation."
+    static let automationAnswerKeyPrefix = "MacPermissions.automation."
 
     /// The last Automation answer seen for one target app, and when.
-    public struct AutomationAnswer: Equatable, Sendable {
-        public let status: PermissionStatus
-        public let date: Date
+    struct AutomationAnswer: Equatable, Sendable {
+        let status: PermissionStatus
+        let date: Date
 
-        public init(status: PermissionStatus, date: Date) {
+        init(status: PermissionStatus, date: Date) {
             self.status = status
             self.date = date
         }
     }
 
     /// Remembers `status` as the Automation answer for the app with
-    /// `bundleID`. Unknown is no answer, so it leaves the record alone.
+    /// `bundleID`, in `defaults` under `MacPermissions.automation.<bundleID>`.
+    /// Unknown is no answer, so it leaves the record alone.
     /// `LocalStatusSource` calls it on each check of a running target and
-    /// `LivePermissionAsker` after each ask; an app whose own feature sends
-    /// Apple Events can call it with what that feature learned.
+    /// `LivePermissionAsker` after each ask. An app whose own feature sends
+    /// Apple Events calls it with what that feature learned: `.denied` when
+    /// an event fails with -1743 (`errAEEventNotPermitted`), so a remembered
+    /// "allowed" doesn't outlive the person switching it off.
     public static func recordAutomationAnswer(
         _ status: PermissionStatus, for bundleID: String, at date: Date = Date(), in defaults: UserDefaults
     ) {
@@ -68,7 +71,7 @@ public struct LocalStatusSource: PermissionStatusSource {
     }
 
     /// The last answer recorded for the app with `bundleID`, if any.
-    public static func lastAutomationAnswer(for bundleID: String, in defaults: UserDefaults) -> AutomationAnswer? {
+    static func lastAutomationAnswer(for bundleID: String, in defaults: UserDefaults) -> AutomationAnswer? {
         guard let record = defaults.dictionary(forKey: automationAnswerKeyPrefix + bundleID),
             let raw = record[answerStatusKey] as? String, let status = PermissionStatus(rawValue: raw),
             status != .unknown, let date = record[answerDateKey] as? Date
@@ -147,9 +150,9 @@ public struct LocalStatusSource: PermissionStatusSource {
     }
 
     /// Only installed targets count. A running target is checked, and its
-    /// answer recorded. One that isn't running can't be checked: it shows the
-    /// last recorded answer, with how old it is, or else reads unknown and the
-    /// note says to open it.
+    /// answer recorded. One that isn't running can't be checked, nor can a
+    /// running one whose check fails: it shows the last recorded answer, with
+    /// how old it is, or else reads unknown and the note says to open it.
     private func automationStatus(for targets: [AutomationTarget]) async -> RequirementStatus {
         let checks = checks
         let installed = targets.filter { checks.isInstalled(bundleID: $0.bundleID) }
@@ -167,7 +170,9 @@ public struct LocalStatusSource: PermissionStatusSource {
                 // The Apple Events check can block, so it never runs on the caller's actor.
                 status = await Task.detached { checks.automation(bundleID: bundleID) }.value
                 Self.recordAutomationAnswer(status, for: bundleID, at: now, in: defaults)
-            } else if let answer = Self.lastAutomationAnswer(for: bundleID, in: defaults) {
+            }
+            // Not running, or running but the check couldn't answer.
+            if status == .unknown, let answer = Self.lastAutomationAnswer(for: bundleID, in: defaults) {
                 status = answer.status
                 let age = timeAgo(answer.date, now: now)
                 remembered.append("\(target.name): \(answer.status.rememberedWords) as of \(age)")
