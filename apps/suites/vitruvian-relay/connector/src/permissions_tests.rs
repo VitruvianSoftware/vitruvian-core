@@ -913,24 +913,19 @@ fn accessibility_or_screen_recording_not_on_yet_opens_its_pane_and_says_what_to_
 }
 
 #[test]
-fn both_not_on_yet_open_both_panes_and_show_the_app_once() {
+fn both_not_on_yet_open_the_first_pane_only_and_name_the_other() {
     let (cfg, opener, out) = flow_after("turn-on-both", "n\ny\ny\nn\n", |s| match s {
         Service::Accessibility | Service::ScreenRecording => State::NotAllowed,
         _ => State::Allowed,
     });
-    assert_eq!(
-        *opener.urls.borrow(),
-        vec![ACCESSIBILITY_URL.to_string(), SCREEN_URL.to_string()]
-    );
+    // Only one pane can be showing: the one the line talks about.
+    assert_eq!(*opener.urls.borrow(), vec![ACCESSIBILITY_URL.to_string()]);
     assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
-    assert!(
-        out.ends_with(&format!(
-            "{}\n{}\n",
-            turn_on("Accessibility"),
-            turn_on("Screen & System Audio Recording")
-        )),
-        "{out}"
+    let line = format!(
+        "{} Then do the same under Screen & System Audio Recording (run vrelay permissions again to open it).\n",
+        turn_on("Accessibility")
     );
+    assert!(out.ends_with(&line), "{out}");
     // Only the one still off is opened.
     let (cfg, opener, out) = flow_after("turn-on-one-of-two", "n\ny\ny\nn\n", |s| match s {
         Service::ScreenRecording => State::NotAllowed,
@@ -938,7 +933,43 @@ fn both_not_on_yet_open_both_panes_and_show_the_app_once() {
     });
     assert_eq!(*opener.urls.borrow(), vec![SCREEN_URL.to_string()]);
     assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
-    assert!(!out.contains(&turn_on("Accessibility")), "{out}");
+    assert!(!out.contains("Accessibility in System Settings"), "{out}");
+    assert!(!out.contains("Then do the same"), "{out}");
+}
+
+#[test]
+fn the_app_is_shown_once_in_the_whole_run_even_with_full_disk_access() {
+    // Full Disk Access is chosen (its pane and the app are shown at once),
+    // then Accessibility and Screen Recording stay off.
+    let (cfg, opener, out) = flow_after("reveal-once", "n\ny\ny\ny\n", |s| match s {
+        Service::Accessibility | Service::ScreenRecording => State::NotAllowed,
+        _ => State::Allowed,
+    });
+    assert_eq!(
+        *opener.revealed.borrow(),
+        vec![app_path(&cfg.home)],
+        "{out}"
+    );
+    assert_eq!(
+        *opener.urls.borrow(),
+        vec![
+            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles".to_string(),
+            ACCESSIBILITY_URL.to_string()
+        ]
+    );
+}
+
+#[test]
+fn every_service_has_a_pane_name_and_the_pane_lines_use_them() {
+    // (`pane_name` has no catch-all, so a new service must be named here.)
+    for s in ALL {
+        assert!(!pane_name(s).is_empty(), "{s:?}");
+    }
+    assert_eq!(pane_name(Service::Accessibility), "Accessibility");
+    assert_eq!(
+        pane_name(Service::ScreenRecording),
+        "Screen & System Audio Recording"
+    );
 }
 
 #[test]
@@ -1045,6 +1076,90 @@ fn applescript_still_unknown_after_asking_is_not_an_answer() {
         r.unwrap();
         assert!(!out.contains(NO_SYSTEM_EVENTS), "{answer:?}: {out}");
     }
+}
+
+/// A stand-in for the child process that reads macOS: answers from a queue,
+/// counting its runs.
+struct ScriptedChild {
+    answers: Mutex<std::collections::VecDeque<String>>,
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+impl privacy::ProbeChild for ScriptedChild {
+    fn run(&self) -> std::result::Result<String, String> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .ok_or_else(|| "no more answers".to_string())
+    }
+}
+
+fn reading_line(code: i32) -> String {
+    struct All(i32);
+    impl Probe for All {
+        fn preflight(&self, _: &str) -> Option<i32> {
+            Some(self.0)
+        }
+        fn applescript(&self) -> State {
+            privacy::state_from_preflight(Some(self.0))
+        }
+        fn responsible(&self) -> Option<String> {
+            None
+        }
+    }
+    privacy::ProbeReading::read(&All(code)).to_line()
+}
+
+/// The guard on the root of the stale-reads bug: the agent's check reads
+/// through its child every time, so a change the person makes (a dialog
+/// answered, a switch turned on) shows at the next read, and no read happens
+/// in the agent's own process.
+#[test]
+fn the_agents_check_asks_a_child_for_every_read() {
+    let (_root, cfg) = setup("agent-check", &["~"]);
+    let child = Arc::new(ScriptedChild {
+        answers: Mutex::new([reading_line(2), reading_line(0), "garbage".to_string()].into()),
+        runs: Default::default(),
+    });
+    let (asker, _release) = BlockingAsker::new();
+    let clock = Arc::new(Mutex::new(1000u64));
+    let c = clock.clone();
+    let logged: Arc<Mutex<Vec<String>>> = Default::default();
+    let l = logged.clone();
+    let check = agent_check(
+        cfg.dir.clone(),
+        cfg.home.clone(),
+        asker,
+        child.clone(),
+        Arc::new(move || *c.lock().unwrap()),
+        Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string())),
+    );
+    let again: crate::link::ReadAgain = Arc::new(|| {});
+    let states = |r: &Report| r.items.iter().map(|(_, st)| *st).collect::<Vec<_>>();
+    let runs = || child.runs.load(std::sync::atomic::Ordering::SeqCst);
+
+    let first = check(&again);
+    assert_eq!(runs(), 1);
+    assert!(states(&first).iter().all(|s| *s == State::NotAsked));
+    // The person answered Allow: the next read says so, though nothing in
+    // this process changed.
+    *clock.lock().unwrap() = 1060;
+    let second = check(&again);
+    assert_eq!(runs(), 2);
+    assert!(states(&second).iter().all(|s| *s == State::Allowed));
+    assert_eq!(second.checked_at, 1060);
+    // A child that fails gives unknown, not the reading before it.
+    let third = check(&again);
+    assert_eq!(runs(), 3);
+    assert!(states(&third).iter().all(|s| *s == State::Unknown));
+    assert_eq!(
+        logged.lock().unwrap().len(),
+        1,
+        "{:?}",
+        logged.lock().unwrap()
+    );
 }
 
 #[test]

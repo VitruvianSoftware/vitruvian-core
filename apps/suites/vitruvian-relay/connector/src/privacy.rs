@@ -268,17 +268,49 @@ impl ProbeChild for SystemProbeChild {
         let exe = std::env::current_exe().map_err(|e| format!("no path to itself: {e}"))?;
         let mut cmd = std::process::Command::new(exe);
         cmd.args(["permissions", "--probe"]);
-        let out = crate::proc::output_within(
-            &mut cmd,
-            std::time::Duration::from_secs(PROBE_TIMEOUT_SECS),
-            64 * 1024,
-        )
+        run_probe_command(&mut cmd, std::time::Duration::from_secs(PROBE_TIMEOUT_SECS))
+    }
+}
+
+/// Runs `cmd` and returns what it printed, or why it could not: it did not
+/// start, did not exit within `timeout` (it and its group are killed), exited
+/// non-zero, or printed text that is not UTF-8.
+pub fn run_probe_command(
+    cmd: &mut std::process::Command,
+    timeout: std::time::Duration,
+) -> std::result::Result<String, String> {
+    let out = crate::proc::output_within(cmd, timeout, 64 * 1024)
         .map_err(|e| format!("could not start: {e}"))?
-        .ok_or_else(|| format!("no answer in {PROBE_TIMEOUT_SECS}s"))?;
-        if !out.status.success() {
-            return Err(format!("exited with {}", out.status));
+        .ok_or_else(|| format!("no answer in {timeout:?}"))?;
+    if !out.status.success() {
+        return Err(format!("exited with {}", out.status));
+    }
+    String::from_utf8(out.stdout).map_err(|_| "printed text that is not UTF-8".to_string())
+}
+
+/// Whether the last permission check worked, kept across reads (each read
+/// makes a new [`ChildProbe`]) so a check that fails every minute logs once,
+/// not every minute: when it starts failing, when its reason changes, and
+/// once when it works again.
+#[derive(Default)]
+pub struct ProbeHealth {
+    failing: std::sync::Mutex<Option<String>>,
+}
+
+impl ProbeHealth {
+    fn failed(&self, why: &str, log: &crate::bridge::Log) {
+        let mut last = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_deref() != Some(why) {
+            log(&format!("permission check failed: {why}"));
+            *last = Some(why.to_string());
         }
-        String::from_utf8(out.stdout).map_err(|_| "printed text that is not UTF-8".to_string())
+    }
+
+    fn worked(&self, log: &crate::bridge::Log) {
+        let mut last = self.failing.lock().unwrap_or_else(|e| e.into_inner());
+        if last.take().is_some() {
+            log("permission check works again");
+        }
     }
 }
 
@@ -286,32 +318,42 @@ impl ProbeChild for SystemProbeChild {
 /// own process. Make one for each read; it runs the child at the first
 /// question and answers all of them from that one run. If the child cannot
 /// be run or what it prints does not parse, every answer is "no answer"
-/// (reads as unknown, never an older reading) and `log` gets one line saying
-/// why.
+/// (reads as unknown, never an older reading) and `health` has `log` say why,
+/// once for as long as the reason stays the same.
 pub struct ChildProbe {
     child: std::sync::Arc<dyn ProbeChild>,
     log: crate::bridge::Log,
+    health: std::sync::Arc<ProbeHealth>,
     reading: std::sync::OnceLock<ProbeReading>,
 }
 
 impl ChildProbe {
-    pub fn new(child: std::sync::Arc<dyn ProbeChild>, log: crate::bridge::Log) -> ChildProbe {
+    pub fn new(
+        child: std::sync::Arc<dyn ProbeChild>,
+        log: crate::bridge::Log,
+        health: std::sync::Arc<ProbeHealth>,
+    ) -> ChildProbe {
         ChildProbe {
             child,
             log,
+            health,
             reading: std::sync::OnceLock::new(),
         }
     }
 
     fn reading(&self) -> &ProbeReading {
         self.reading.get_or_init(|| {
-            match self.child.run() {
+            let failure = match self.child.run() {
                 Ok(text) => match ProbeReading::parse(&text) {
-                    Some(r) => return r,
-                    None => (self.log)("permission check: the check printed something unreadable"),
+                    Some(r) => {
+                        self.health.worked(&self.log);
+                        return r;
+                    }
+                    None => "the check printed something unreadable".to_string(),
                 },
-                Err(why) => (self.log)(&format!("permission check failed: {why}")),
-            }
+                Err(why) => why,
+            };
+            self.health.failed(&failure, &self.log);
             ProbeReading::none()
         })
     }

@@ -391,24 +391,17 @@ fn permission_check(
 ) -> Option<vitruvian_relay_connector::link::PermissionCheck> {
     #[cfg(target_os = "macos")]
     {
-        use vitruvian_relay_connector::privacy::{ChildProbe, SystemAsker, SystemProbeChild};
-        let (dir, home) = (cfg.dir.clone(), cfg.home.clone());
-        let asking = Arc::new(permissions::Asking::default());
-        Some(Arc::new(move |done| {
-            // The reading is done by a child of this process, never by this
-            // one: its own answers stop changing after the first read.
-            let probe = ChildProbe::new(Arc::new(SystemProbeChild), log.clone());
-            permissions::ask_and_read(
-                &asking,
-                &dir,
-                &home,
-                Arc::new(SystemAsker),
-                &probe,
-                &now_unix,
-                log.clone(),
-                done,
-            )
-        }))
+        use vitruvian_relay_connector::privacy::{SystemAsker, SystemProbeChild};
+        // `agent_check` reads through a child process of this one, never in
+        // this one (see there); only the asking is this process's.
+        Some(permissions::agent_check(
+            cfg.dir.clone(),
+            cfg.home.clone(),
+            Arc::new(SystemAsker),
+            Arc::new(SystemProbeChild),
+            Arc::new(now_unix),
+            log,
+        ))
     }
     #[cfg(not(target_os = "macos"))]
     {

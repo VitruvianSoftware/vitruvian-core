@@ -507,7 +507,19 @@ fn logging() -> (crate::bridge::Log, Lines) {
 
 /// One read the way the agent does it: a new probe over `child`.
 fn read_through(child: &std::sync::Arc<FakeChild>, log: &crate::bridge::Log) -> Report {
-    report(&ChildProbe::new(child.clone(), log.clone()), 7)
+    read_with(child, log, &Default::default())
+}
+
+/// [`read_through`], with the health kept across reads.
+fn read_with(
+    child: &std::sync::Arc<FakeChild>,
+    log: &crate::bridge::Log,
+    health: &std::sync::Arc<ProbeHealth>,
+) -> Report {
+    report(
+        &ChildProbe::new(child.clone(), log.clone(), health.clone()),
+        7,
+    )
 }
 
 fn every_state(r: &Report) -> Vec<State> {
@@ -625,7 +637,7 @@ fn a_child_probe_runs_its_child_once_per_probe() {
         Ok(ProbeReading::read(&all_codes(0)).to_line()),
         Ok(ProbeReading::read(&all_codes(1)).to_line()),
     ]);
-    let probe = ChildProbe::new(child.clone(), log.clone());
+    let probe = ChildProbe::new(child.clone(), log.clone(), Default::default());
     assert_eq!(probe.preflight("kTCCServiceAccessibility"), Some(0));
     assert_eq!(probe.applescript(), State::Allowed);
     assert_eq!(probe.responsible().as_deref(), Some(APP));
@@ -648,6 +660,120 @@ fn no_answer_reading_is_all_unknown() {
         ProbeReading::parse(&ProbeReading::none().to_line()),
         Some(ProbeReading::none())
     );
+}
+
+#[test]
+fn a_check_that_keeps_failing_logs_once_and_says_when_it_works_again() {
+    let good = ProbeReading::read(&all_codes(0)).to_line();
+    let (log, lines) = logging();
+    let health: std::sync::Arc<ProbeHealth> = Default::default();
+    let timeout = || Err("no answer in 30s".to_string());
+    let child = FakeChild::new(vec![
+        timeout(),
+        timeout(),
+        timeout(),
+        // A new reason is logged.
+        Err("exited with exit status: 1".into()),
+        Err("exited with exit status: 1".into()),
+        Ok(good.clone()),
+        Ok(good.clone()),
+        // And a failure after working is news again.
+        timeout(),
+    ]);
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        read_with(&child, &log, &health);
+        seen.push(lines.lock().unwrap().len());
+    }
+    assert_eq!(
+        seen,
+        vec![1, 1, 1, 2, 2, 3, 3, 4],
+        "{:?}",
+        lines.lock().unwrap()
+    );
+    let lines = lines.lock().unwrap();
+    assert!(lines[0].contains("no answer in 30s"), "{lines:?}");
+    assert!(lines[1].contains("exit status: 1"), "{lines:?}");
+    assert!(lines[2].contains("works again"), "{lines:?}");
+    assert!(lines[3].contains("no answer in 30s"), "{lines:?}");
+}
+
+#[test]
+fn a_check_that_always_works_logs_nothing() {
+    let good = ProbeReading::read(&all_codes(0)).to_line();
+    let (log, lines) = logging();
+    let health: std::sync::Arc<ProbeHealth> = Default::default();
+    let child = FakeChild::new(vec![Ok(good.clone()), Ok(good.clone()), Ok(good)]);
+    for _ in 0..3 {
+        read_with(&child, &log, &health);
+    }
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+// ---------------------------------------------- the real child runner
+
+fn stub(name: &str, body: &str) -> std::process::Command {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = crate::state::test_dir(&format!("probe-stub-{name}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    let p = dir.join("stub.sh");
+    std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::process::Command::new(p)
+}
+
+const QUICK: std::time::Duration = std::time::Duration::from_millis(400);
+
+#[test]
+fn the_real_child_runner_returns_what_the_child_printed() {
+    let good = ProbeReading::none().to_line();
+    let mut cmd = stub("ok", &format!("echo '{good}'"));
+    let text = run_probe_command(&mut cmd, std::time::Duration::from_secs(20)).unwrap();
+    assert_eq!(ProbeReading::parse(&text), Some(ProbeReading::none()));
+}
+
+#[test]
+fn the_real_child_runner_fails_on_a_non_zero_exit_even_with_a_good_line() {
+    let good = ProbeReading::none().to_line();
+    let mut cmd = stub("exit1", &format!("echo '{good}'; exit 1"));
+    let err = run_probe_command(&mut cmd, std::time::Duration::from_secs(20)).unwrap_err();
+    assert!(err.contains("exited with"), "{err}");
+}
+
+#[test]
+fn the_real_child_runner_fails_on_output_that_is_not_text() {
+    let mut cmd = stub("garbage", "printf '\\377\\376\\000{'");
+    let err = run_probe_command(&mut cmd, std::time::Duration::from_secs(20)).unwrap_err();
+    assert!(err.contains("not UTF-8"), "{err}");
+    // Text that is not a reading is the parser's to refuse.
+    let mut cmd = stub("junk", "echo 'hello'");
+    let text = run_probe_command(&mut cmd, std::time::Duration::from_secs(20)).unwrap();
+    assert_eq!(ProbeReading::parse(&text), None);
+}
+
+#[test]
+fn the_real_child_runner_gives_up_on_a_child_that_does_not_answer() {
+    let started = std::time::Instant::now();
+    let mut cmd = stub("hang", "sleep 30");
+    let err = run_probe_command(&mut cmd, QUICK).unwrap_err();
+    assert!(err.contains("no answer in"), "{err}");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(10),
+        "waited {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn the_real_child_runner_fails_when_the_child_cannot_start() {
+    let mut cmd = std::process::Command::new("/nonexistent/vrelay-probe-stub");
+    let err = run_probe_command(&mut cmd, QUICK).unwrap_err();
+    assert!(err.contains("could not start"), "{err}");
+}
+
+#[test]
+fn the_agents_child_has_thirty_seconds() {
+    assert_eq!(PROBE_TIMEOUT_SECS, 30);
 }
 
 // ------------------------------------------------------- blocked_hint

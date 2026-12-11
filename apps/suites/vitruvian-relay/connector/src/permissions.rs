@@ -261,6 +261,37 @@ pub fn ask_and_read(
     r
 }
 
+/// What `vrelay run` reads the permissions with (its `PermissionCheck`): each
+/// call starts asking about a waiting request, then reads through a new
+/// [`privacy::ChildProbe`] over `child`, so the reading is done by a fresh
+/// process every time and never by this one (a long-running process gets the
+/// answers macOS gave it at its first read, whatever changes later). There
+/// is deliberately no way to give it a [`Probe`] of its own.
+pub fn agent_check(
+    dir: PathBuf,
+    home: PathBuf,
+    asker: Arc<dyn Asker + Send + Sync>,
+    child: Arc<dyn privacy::ProbeChild>,
+    now: Arc<dyn Fn() -> u64 + Send + Sync>,
+    log: Log,
+) -> crate::link::PermissionCheck {
+    let asking = Arc::new(Asking::default());
+    let health = Arc::new(privacy::ProbeHealth::default());
+    Arc::new(move |done| {
+        let probe = privacy::ChildProbe::new(child.clone(), log.clone(), health.clone());
+        ask_and_read(
+            &asking,
+            &dir,
+            &home,
+            asker.clone(),
+            &probe,
+            &*now,
+            log.clone(),
+            done,
+        )
+    })
+}
+
 /// Opens things for the person: [`SystemOpener`], or a test's fake.
 pub trait Opener {
     /// Opens a URL (a System Settings pane).
@@ -386,12 +417,14 @@ const OPTIONAL: [(Service, &str); 4] = [
     ),
 ];
 
-/// What the pane is called in System Settings, for the line that says where
-/// to switch it on.
-fn pane_name(s: Service) -> &'static str {
+/// What the pane is called in System Settings → Privacy & Security.
+pub(crate) fn pane_name(s: Service) -> &'static str {
     match s {
+        Service::FullDiskAccess => "Full Disk Access",
+        Service::Desktop | Service::Documents | Service::Downloads => "Files & Folders",
+        Service::AppleScript => "Automation",
+        Service::Accessibility => "Accessibility",
         Service::ScreenRecording => "Screen & System Audio Recording",
-        _ => "Accessibility",
     }
 }
 
@@ -400,10 +433,13 @@ fn pane_name(s: Service) -> &'static str {
 /// AppleScript still unknown means macOS could not ask at all; still not
 /// asked means it showed nothing. Accessibility and Screen Recording cannot
 /// be finished from a dialog (macOS only adds the app to the list switched
-/// off, or shows nothing from a background program), so for each of them
-/// not allowed this opens its pane in System Settings and, once for both,
-/// shows the app in the Finder (as for Full Disk Access) so it can be
-/// dragged in if it is not listed; the line says what to do there.
+/// off, or shows nothing from a background program), so for those still not
+/// allowed this opens the first one's pane in System Settings (only one pane
+/// can be showing, so the line names the others to do after it) and shows
+/// the app in the Finder so it can be dragged in if it is not listed.
+/// `revealed` is whether the app is already showing from earlier in this
+/// run (Full Disk Access): it is shown at most once per run, and this sets
+/// it.
 /// (`answered`: the last report came after the asking was done.)
 fn follow_ups(
     chosen: &[Service],
@@ -411,6 +447,7 @@ fn follow_ups(
     answered: bool,
     opener: &dyn Opener,
     app: &Path,
+    revealed: &mut bool,
 ) -> Vec<String> {
     let st = |s| last.map_or(State::Unknown, |r| state_of(r, s));
     let mut out = Vec::new();
@@ -421,22 +458,31 @@ fn follow_ups(
             State::Allowed | State::NotAllowed => {}
         }
     }
-    let mut revealed = false;
-    for s in [Service::Accessibility, Service::ScreenRecording] {
-        if !chosen.contains(&s) || st(s) == State::Allowed {
-            continue;
-        }
-        opener.open_url(&s.settings_url());
-        if !revealed {
-            opener.reveal(app);
-            revealed = true;
-        }
-        out.push(format!(
-            "Switch on Vitruvian Desktop Relay under {} in System Settings. If it isn't listed, \
-             click + and drag it in from the Finder window.",
-            pane_name(s)
+    let open: Vec<Service> = [Service::Accessibility, Service::ScreenRecording]
+        .into_iter()
+        .filter(|s| chosen.contains(s) && st(*s) != State::Allowed)
+        .collect();
+    let Some(first) = open.first() else {
+        return out;
+    };
+    opener.open_url(&first.settings_url());
+    if !*revealed {
+        opener.reveal(app);
+        *revealed = true;
+    }
+    let mut line = format!(
+        "Switch on Vitruvian Desktop Relay under {} in System Settings. If it isn't listed, \
+         click + and drag it in from the Finder window.",
+        pane_name(*first)
+    );
+    let rest: Vec<&str> = open[1..].iter().map(|s| pane_name(*s)).collect();
+    if !rest.is_empty() {
+        line.push_str(&format!(
+            " Then do the same under {} (run vrelay permissions again to open it).",
+            rest.join(" and ")
         ));
     }
+    out.push(line);
     out
 }
 
@@ -494,6 +540,8 @@ pub fn run_with(
 
     let mut chosen: Vec<Service> = Vec::new();
     let mut offered = false;
+    // The app is shown in the Finder once per run, whoever needs it first.
+    let mut revealed = false;
     let recommended: Vec<Service> = reachable_folders(cfg)
         .into_iter()
         .filter(|s| state_of(&current, *s) == State::NotAsked)
@@ -521,6 +569,7 @@ pub fn run_with(
         if s == Service::FullDiskAccess {
             opener.open_url(&s.settings_url());
             opener.reveal(&app_path(&cfg.home));
+            revealed = true;
             w(
                 out,
                 "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
@@ -570,6 +619,7 @@ pub fn run_with(
         answered,
         opener,
         &app_path(&cfg.home),
+        &mut revealed,
     ) {
         w(out, &format!("{line}\n"))?;
     }
