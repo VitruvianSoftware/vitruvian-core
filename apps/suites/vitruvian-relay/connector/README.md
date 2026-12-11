@@ -144,6 +144,10 @@ check runs in a short-lived process of its own (the hidden
 with what it said the first time, whatever you change later. If that process
 fails or takes more than 30 seconds, every item reads "unknown" and
 the log says why, never an older answer.
+One exception: macOS cannot answer for AppleScript while System Events isn't
+running (it says -600), so the agent keeps the last allowed or not allowed it
+saw (in memory only, for the same app, forgotten at a restart or if the app
+moves) and shows that instead of "unknown".
 
 **A blocked call can say how to fix it.** The result gets one added line:
 where to turn the switch on (System Settings → Privacy & Security → the right

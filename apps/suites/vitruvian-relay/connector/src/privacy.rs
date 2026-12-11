@@ -136,6 +136,13 @@ pub trait Probe {
     fn preflight(&self, tcc_service: &str) -> Option<i32>;
     /// Whether vrelay may drive System Events (Automation).
     fn applescript(&self) -> State;
+    /// The raw code behind [`Probe::applescript`], when the call gave one:
+    /// [`macos_permissions::AE_TARGET_NOT_RUNNING`] means System Events was
+    /// not running, so there was no answer. `None` for a probe that has no
+    /// codes.
+    fn applescript_code(&self) -> Option<i32> {
+        None
+    }
     /// The path of the program macOS decides these for.
     fn responsible(&self) -> Option<String>;
 }
@@ -154,6 +161,9 @@ impl Probe for SystemProbe {
     }
     fn applescript(&self) -> State {
         macos_permissions::automation(APPLESCRIPT_TARGET)
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        macos_permissions::automation_code(APPLESCRIPT_TARGET)
     }
     fn responsible(&self) -> Option<String> {
         macos_permissions::responsible_path().map(|p| p.to_string_lossy().into_owned())
@@ -175,6 +185,8 @@ pub struct ProbeReading {
     /// call gave none.
     pub preflight: std::collections::BTreeMap<String, Option<i32>>,
     pub applescript: State,
+    /// The raw code behind `applescript` ([`Probe::applescript_code`]).
+    pub applescript_code: Option<i32>,
     pub responsible: Option<String>,
 }
 
@@ -184,6 +196,7 @@ impl ProbeReading {
         ProbeReading {
             preflight: std::collections::BTreeMap::new(),
             applescript: State::Unknown,
+            applescript_code: None,
             responsible: None,
         }
     }
@@ -197,6 +210,7 @@ impl ProbeReading {
                 .map(|t| (t.to_string(), probe.preflight(t)))
                 .collect(),
             applescript: probe.applescript(),
+            applescript_code: probe.applescript_code(),
             responsible: probe.responsible(),
         }
     }
@@ -208,6 +222,7 @@ impl ProbeReading {
         serde_json::json!({
             "preflight": self.preflight,
             "applescript": self.applescript.key(),
+            "applescript_code": self.applescript_code,
             "responsible": self.responsible,
         })
         .to_string()
@@ -226,6 +241,11 @@ impl ProbeReading {
             preflight.insert(k.clone(), code);
         }
         let applescript = State::parse(v.get("applescript")?.as_str()?);
+        // Absent in a reading from an older vrelay: no code.
+        let applescript_code = match v.get("applescript_code") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(c) => Some(i32::try_from(c.as_i64()?).ok()?),
+        };
         let responsible = match v.get("responsible")? {
             serde_json::Value::Null => None,
             r => Some(r.as_str()?.to_string()),
@@ -233,6 +253,7 @@ impl ProbeReading {
         Some(ProbeReading {
             preflight,
             applescript,
+            applescript_code,
             responsible,
         })
     }
@@ -244,6 +265,9 @@ impl Probe for ProbeReading {
     }
     fn applescript(&self) -> State {
         self.applescript
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.applescript_code
     }
     fn responsible(&self) -> Option<String> {
         self.responsible.clone()
@@ -366,8 +390,79 @@ impl Probe for ChildProbe {
     fn applescript(&self) -> State {
         self.reading().applescript()
     }
+    fn applescript_code(&self) -> Option<i32> {
+        self.reading().applescript_code()
+    }
     fn responsible(&self) -> Option<String> {
         self.reading().responsible()
+    }
+}
+
+/// The last definite AppleScript answer the agent saw, kept in the agent's
+/// memory (not on disk: it is forgotten at a restart, which only means
+/// "unknown" again until System Events runs; nothing stale outlives the
+/// process).
+///
+/// macOS cannot say whether vrelay may drive System Events while System
+/// Events is not running (`AEDeterminePermissionToAutomateTarget` answers
+/// -600), so a permission that was granted would read "unknown" most of the
+/// time. This holds `allowed` / `not_allowed`, for the program macOS holds
+/// responsible, and gives it back when (and only when) the probe says System
+/// Events was not running. `not_asked` and every other no-answer never
+/// replace it, and a different responsible program forgets it.
+#[derive(Default)]
+pub struct AppleScriptMemory {
+    last: std::sync::Mutex<Option<(String, State)>>,
+}
+
+impl AppleScriptMemory {
+    /// What AppleScript reads as, given what the probe said: `state` and its
+    /// raw `code`, for the program at `identity`.
+    pub fn resolve(&self, identity: Option<&str>, state: State, code: Option<i32>) -> State {
+        // No identity (the read failed): nothing to compare with, so the
+        // memory is neither used, nor changed.
+        let Some(identity) = identity else {
+            return state;
+        };
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
+        if last.as_ref().is_some_and(|(who, _)| who != identity) {
+            *last = None;
+        }
+        match state {
+            State::Allowed | State::NotAllowed => {
+                *last = Some((identity.to_string(), state));
+                state
+            }
+            State::Unknown if code == Some(macos_permissions::AE_TARGET_NOT_RUNNING) => {
+                last.as_ref().map_or(State::Unknown, |(_, s)| *s)
+            }
+            State::NotAsked | State::Unknown => state,
+        }
+    }
+}
+
+/// `inner`, with AppleScript answered through `memory`.
+pub struct RememberingProbe<'a> {
+    pub inner: &'a dyn Probe,
+    pub memory: &'a AppleScriptMemory,
+}
+
+impl Probe for RememberingProbe<'_> {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.inner.preflight(tcc_service)
+    }
+    fn applescript(&self) -> State {
+        self.memory.resolve(
+            self.inner.responsible().as_deref(),
+            self.inner.applescript(),
+            self.inner.applescript_code(),
+        )
+    }
+    fn applescript_code(&self) -> Option<i32> {
+        self.inner.applescript_code()
+    }
+    fn responsible(&self) -> Option<String> {
+        self.inner.responsible()
     }
 }
 

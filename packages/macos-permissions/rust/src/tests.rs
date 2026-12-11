@@ -45,6 +45,7 @@ fn ae_codes() {
     assert_eq!(state_from_ae_code(-1744), State::NotAsked);
     // System Events not running.
     assert_eq!(state_from_ae_code(-600), State::Unknown);
+    assert_eq!(AE_TARGET_NOT_RUNNING, -600);
     assert_eq!(state_from_ae_code(1), State::Unknown);
 }
 
@@ -164,6 +165,7 @@ fn elsewhere_everything_is_unknown() {
         assert_eq!(preflight_code(s.tcc_name()), None);
     }
     assert_eq!(automation("com.apple.systemevents"), State::Unknown);
+    assert_eq!(automation_code("com.apple.systemevents"), None);
     assert_eq!(request_automation("com.apple.systemevents"), State::Unknown);
     assert_eq!(request_accessibility(), State::Unknown);
     assert_eq!(request_screen_capture(), State::Unknown);
@@ -181,6 +183,11 @@ fn the_real_calls_answer() {
     let _ = automation("com.apple.systemevents");
     // A bundle id with a NUL in it cannot be passed on: unknown, not a crash.
     assert_eq!(automation("bad\0id"), State::Unknown);
+    assert_eq!(automation_code("bad\0id"), None);
+    // The code and the state are the same answer.
+    if let Some(c) = automation_code("com.apple.systemevents") {
+        assert_eq!(state_from_ae_code(c), automation("com.apple.systemevents"));
+    }
     let p = responsible_path().expect("a responsible process");
     assert!(p.is_absolute(), "{}", p.display());
 }

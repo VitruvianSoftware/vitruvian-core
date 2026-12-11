@@ -280,8 +280,15 @@ pub fn agent_check(
 ) -> crate::link::PermissionCheck {
     let asking = Arc::new(Asking::default());
     let health = Arc::new(privacy::ProbeHealth::default());
+    // AppleScript's last definite answer, for while System Events is not
+    // running (the check then has none).
+    let memory = privacy::AppleScriptMemory::default();
     Arc::new(move |done| {
         let probe = privacy::ChildProbe::new(child.clone(), log.clone(), health.clone());
+        let probe = privacy::RememberingProbe {
+            inner: &probe,
+            memory: &memory,
+        };
         ask_and_read(
             &asking,
             &dir,

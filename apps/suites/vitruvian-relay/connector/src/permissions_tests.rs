@@ -1589,6 +1589,61 @@ fn the_agents_check_asks_a_child_for_every_read() {
     );
 }
 
+/// The agent's check keeps AppleScript's last definite answer across reads
+/// (each read is a new child): "allowed", then System Events not running
+/// (-600) still says allowed, and a renamed app forgets it.
+#[test]
+fn the_agents_check_keeps_the_applescript_answer_while_system_events_is_off() {
+    let (_root, cfg) = setup("agent-check-applescript", &["~"]);
+    let line = |state: State, code: Option<i32>, who: &str| {
+        let mut r = privacy::ProbeReading::none();
+        r.applescript = state;
+        r.applescript_code = code;
+        r.responsible = Some(who.to_string());
+        r.to_line()
+    };
+    let app = "/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay";
+    let child = Arc::new(ScriptedChild {
+        answers: Mutex::new(
+            [
+                line(State::Allowed, Some(0), app),
+                line(State::Unknown, Some(-600), app),
+                line(State::Unknown, Some(-1), app),
+                line(State::Unknown, Some(-600), app),
+                line(
+                    State::Unknown,
+                    Some(-600),
+                    "/Apps/Renamed.app/Contents/MacOS/vrelay",
+                ),
+            ]
+            .into(),
+        ),
+        runs: Default::default(),
+    });
+    let (asker, _release) = BlockingAsker::new();
+    let check = agent_check(
+        cfg.dir.clone(),
+        cfg.home.clone(),
+        asker,
+        child,
+        Arc::new(|| 1000),
+        Arc::new(|_: &str| {}),
+    );
+    let again: crate::link::ReadAgain = Arc::new(|| {});
+    let script = |r: &Report| {
+        r.items
+            .iter()
+            .find(|(s, _)| *s == Service::AppleScript)
+            .unwrap()
+            .1
+    };
+    assert_eq!(script(&check(&again)), State::Allowed);
+    assert_eq!(script(&check(&again)), State::Allowed, "-600: remembered");
+    assert_eq!(script(&check(&again)), State::Unknown, "another error");
+    assert_eq!(script(&check(&again)), State::Allowed, "-600 again");
+    assert_eq!(script(&check(&again)), State::Unknown, "a different app");
+}
+
 #[test]
 fn login_offer_only_on_a_terminal() {
     let mut out = Vec::new();
