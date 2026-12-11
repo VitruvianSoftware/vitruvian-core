@@ -404,9 +404,11 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertFalse(window.styleMask.contains(.resizable))
         XCTAssertFalse(window.isReleasedWhenClosed)
         XCTAssertEqual(window.frame.width, 560, accuracy: 1)
-        // The area below the title bar holds all of the content: nothing clipped.
+        // The panel holds all of the content: nothing clipped. Its content runs
+        // up under the hidden title bar (a full-size content view), so the
+        // whole frame is the content's.
         let content = try XCTUnwrap(window.contentViewController?.view)
-        XCTAssertEqual(window.contentLayoutRect.height, content.fittingSize.height, accuracy: 1)
+        XCTAssertEqual(window.frame.height, content.fittingSize.height, accuracy: 1)
         window.close()
     }
 
