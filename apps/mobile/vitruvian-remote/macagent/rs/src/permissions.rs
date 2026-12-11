@@ -234,6 +234,8 @@ type Probed = Option<Vec<(&'static str, State)>>;
 #[derive(Default)]
 struct Flight {
     running: bool,
+    /// How many requests are waiting for the run (tests wait on this).
+    waiting: usize,
     /// Counts finished runs; a waiter wants one past the count it saw.
     finished: u64,
     /// The result of run number `finished`, kept only so waiters of that run
@@ -259,6 +261,7 @@ impl Prober {
         Prober {
             flight: std::sync::Mutex::new(Flight {
                 running: false,
+                waiting: 0,
                 finished: 0,
                 result: None,
                 automation: None,
@@ -300,9 +303,11 @@ impl Prober {
             let mut flight = self.flight.lock().unwrap_or_else(|e| e.into_inner());
             if flight.running {
                 let seen = flight.finished;
+                flight.waiting += 1;
                 while flight.finished == seen {
                     flight = self.done.wait(flight).unwrap_or_else(|e| e.into_inner());
                 }
+                flight.waiting -= 1;
                 return flight.result.clone();
             }
             flight.running = true;
@@ -577,40 +582,124 @@ mod tests {
         assert_eq!(logged.len(), 1);
     }
 
-    struct Counting {
+    /// A runner that stays inside `run` until the test releases it, so a test
+    /// decides when callers are waiting instead of racing a timer.
+    struct Gated {
         started: std::sync::atomic::AtomicUsize,
+        entered: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        entered_tx: std::sync::mpsc::Sender<()>,
+        release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+        release_tx: std::sync::mpsc::Sender<()>,
+        panics: std::sync::atomic::AtomicBool,
         line: String,
     }
-    impl ProbeRunner for Counting {
+    impl Gated {
+        fn new(line: &str) -> Gated {
+            let (entered_tx, entered) = std::sync::mpsc::channel();
+            let (release_tx, release) = std::sync::mpsc::channel();
+            Gated {
+                started: Default::default(),
+                entered: entered.into(),
+                entered_tx,
+                release: release.into(),
+                release_tx,
+                panics: Default::default(),
+                line: line.to_string(),
+            }
+        }
+        fn started(&self) -> usize {
+            self.started.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn wait_until_running(&self) {
+            self.entered.lock().unwrap().recv().unwrap();
+        }
+        fn release(&self) {
+            self.release_tx.send(()).unwrap();
+        }
+    }
+    impl ProbeRunner for Gated {
         fn run(&self) -> Result<String, String> {
             self.started
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            std::thread::sleep(Duration::from_millis(300));
+            self.entered_tx.send(()).unwrap();
+            self.release.lock().unwrap().recv().unwrap();
+            if self.panics.load(std::sync::atomic::Ordering::SeqCst) {
+                panic!("the probe runner fell over");
+            }
             Ok(self.line.clone())
         }
     }
 
+    fn wait_for_waiters(prober: &Prober, n: usize) {
+        let start = std::time::Instant::now();
+        while prober.flight.lock().unwrap().waiting != n {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "waiters never arrived"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    const GATED_LINE: &str = r#"{"full_disk_access":"allowed","screen_recording":"not_allowed","accessibility":"not_asked","automation":"unknown"}"#;
+
     #[test]
     fn concurrent_requests_share_one_child() {
-        let runner = Counting {
-            started: Default::default(),
-            line: r#"{"full_disk_access":"allowed","screen_recording":"not_allowed","accessibility":"not_asked","automation":"unknown"}"#.to_string(),
-        };
+        let runner = Gated::new(GATED_LINE);
         let prober = Prober::new();
         let reports: Vec<_> = std::thread::scope(|s| {
-            let handles: Vec<_> = (0..8)
+            let leader = s.spawn(|| prober.report(&runner, None, &|_| {}));
+            // The child is running and held; only now do the others ask.
+            runner.wait_until_running();
+            let others: Vec<_> = (0..7)
                 .map(|_| s.spawn(|| prober.report(&runner, None, &|_| {})))
                 .collect();
-            handles.into_iter().map(|h| h.join().unwrap()).collect()
+            wait_for_waiters(&prober, 7);
+            runner.release();
+            let mut all = vec![leader.join().unwrap()];
+            all.extend(others.into_iter().map(|h| h.join().unwrap()));
+            all
         });
-        assert_eq!(runner.started.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(runner.started(), 1);
         for r in &reports {
             assert_eq!(r.entries, reports[0].entries);
         }
         assert_eq!(reports[0].entries[0], ("full_disk_access", State::Allowed));
         // Nothing is kept past the run: the next request starts a new child.
+        runner.release();
         prober.report(&runner, None, &|_| {});
-        assert_eq!(runner.started.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(runner.started(), 2);
+    }
+
+    #[test]
+    fn a_runner_that_panics_fails_its_waiters_and_the_next_call_starts_afresh() {
+        let runner = Gated::new(GATED_LINE);
+        runner
+            .panics
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        let prober = Prober::new();
+        std::thread::scope(|s| {
+            let leader = s.spawn(|| prober.report(&runner, None, &|_| {}));
+            runner.wait_until_running();
+            let waiters: Vec<_> = (0..2)
+                .map(|_| s.spawn(|| prober.report(&runner, None, &|_| {})))
+                .collect();
+            wait_for_waiters(&prober, 2);
+            runner.release();
+            assert!(leader.join().is_err(), "the leader's thread panicked");
+            for w in waiters {
+                assert_eq!(w.join().unwrap().entries, all_unknown());
+            }
+        });
+        assert_eq!(runner.started(), 1);
+        // Not stuck "running": the next call runs a new child and reads it.
+        runner
+            .panics
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        runner.release();
+        let report = prober.report(&runner, None, &|_| {});
+        assert_eq!(runner.started(), 2);
+        assert_eq!(report.entries[0], ("full_disk_access", State::Allowed));
     }
 
     fn line(automation: &str) -> Result<String, String> {
