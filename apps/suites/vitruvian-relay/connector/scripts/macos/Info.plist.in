@@ -22,7 +22,7 @@
   SOFTWARE.
 -->
 <!--
-  The Info.plist of Vitruvian Relay.app, the bundle vrelay runs from so that
+  The Info.plist of Vitruvian Desktop Relay.app, the bundle vrelay runs from so that
   macOS names a real app in its privacy dialogs. The version is filled in by
   bundle.rs. Every usage string is the sentence in bundle.rs, with one phrase
   changed; the tests check that the two agree.
@@ -32,7 +32,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Vitruvian Relay</string>
+	<string>Vitruvian Desktop Relay</string>
 	<key>CFBundleExecutable</key>
 	<string>vrelay</string>
 	<key>CFBundleIconFile</key>
@@ -42,7 +42,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Vitruvian Relay</string>
+	<string>Vitruvian Desktop Relay</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -54,44 +54,44 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Desktop folder. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Desktop folder. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Documents folder. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Documents folder. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Downloads folder. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files in your Downloads folder. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files on removable drives. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files on removable drives. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files on network drives. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to open files on network drives. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to control other apps with AppleScript. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to control other apps with AppleScript. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your camera. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your camera. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your microphone. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your microphone. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your contacts. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your contacts. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSCalendarsUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your calendars. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your calendars. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read and change your calendars. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read and change your calendars. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSCalendarsWriteOnlyAccessUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to add events to your calendars. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to add events to your calendars. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSRemindersUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your reminders. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read your reminders. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read and change your reminders. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to read and change your reminders. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your photo library. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use your photo library. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSLocationUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to know your location. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to know your location. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to know your location. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to know your location. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use Bluetooth. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to use Bluetooth. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to find and connect to devices on your local network. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to find and connect to devices on your local network. Vitruvian Desktop Relay does not do this by itself.</string>
 	<key>NSAudioCaptureUsageDescription</key>
-	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to record your system's audio. Vitruvian Relay does not do this by itself.</string>
+	<string>A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to record your system's audio. Vitruvian Desktop Relay does not do this by itself.</string>
 </dict>
 </plist>

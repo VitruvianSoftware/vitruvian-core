@@ -20,6 +20,7 @@
 
 import Foundation
 import MacPermissions
+import MacTestSupport
 import XCTest
 
 final class OnboardingRuleTests: XCTestCase {
@@ -29,7 +30,7 @@ final class OnboardingRuleTests: XCTestCase {
     override func setUp() {
         super.setUp()
         suite = "MacPermissionsTests.\(UUID())"
-        defaults = UserDefaults(suiteName: suite)!
+        defaults = ScratchDefaults.suite(named: suite)!
     }
 
     override func tearDown() {

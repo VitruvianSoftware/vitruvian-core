@@ -19,24 +19,47 @@
 // SOFTWARE.
 
 //! `vrelay permissions`: sets up the macOS permissions remote calls are most
-//! likely to need, at this Mac's terminal, before a call runs into them.
+//! likely to need, at this Mac, before a call runs into them.
 //!
-//! The terminal never asks macOS itself: a dialog it caused would be for
-//! the terminal app, not for Vitruvian Relay. It writes a request
-//! ([`write_request`], `permission-request.json` in the state folder, with
-//! an id) and sends the running agent a `SIGHUP`. The agent ([`ask_and_read`],
-//! on each permission read) takes the request and makes macOS ask on a
-//! thread of its own ([`Asking`]), so a dialog nobody answers never holds up
-//! the reads or `status.json`; while it waits, the report says what it is
-//! asking about. When the asking is done the report names the request's id
-//! (`handled`), and this command, which watches `status.json` for it, shows
-//! the answers.
+//! At a screen session (not over SSH), `vrelay permissions` opens the setup
+//! window ([`SetupWindow`]): the setup app shipped in the vrelay app's
+//! [`HELPERS`] folder, which lists the permissions and their status. So does
+//! opening the app itself (`vrelay` with no arguments, as a double-click
+//! does). `--terminal`, an SSH session, a release without the setup app, or a
+//! failed `open` runs the same steps in the terminal instead ([`run`]).
 //!
-//! Only this command (and the offer after `vrelay login`) writes a request:
-//! no remote call and no `vrelay mcp` tool can, and a request names services
-//! (`desktop`, `applescript`, …), never paths. Full Disk Access is never in
-//! one: macOS has no dialog for it, so this command opens System Settings
-//! and shows the app in the Finder instead.
+//! Neither the terminal nor the window asks macOS itself: a dialog they
+//! caused would be for the terminal or the setup app, not for Vitruvian
+//! Desktop Relay. They write a request ([`create_request`],
+//! `permission-request.json` in the state folder, with an id; it never
+//! replaces one that is still waiting) and send the running agent a
+//! `SIGHUP`. The agent ([`ask_and_read`], on each permission read) takes the
+//! request and makes macOS ask on a thread of its own ([`Asking`]), so a
+//! dialog nobody answers never holds up the reads or `status.json`; while it
+//! waits, the report says what it is asking about. When the asking is done
+//! the report names the request's id (`handled`), and whoever wrote it, which
+//! watches `status.json` for it, shows the answers.
+//!
+//! The setup window reaches the agent through two hidden modes of this
+//! command: `--report` ([`report_json`]) nudges the agent and prints its
+//! latest report as one line of JSON at once, and `--ask <key>` ([`ask_one`])
+//! writes a request for one permission and waits until the agent has asked,
+//! withdrawing it if the agent doesn't take it in [`TAKE_SECS`] or if the
+//! command is stopped.
+//!
+//! Only this command (its window, its hidden modes, and the offer after
+//! `vrelay login`) writes a request: no remote call and no `vrelay mcp` tool
+//! can, and a request names services (`desktop`, `applescript`, …), never
+//! paths. Full Disk Access is never in one: macOS has no dialog for it.
+//! Accessibility and Screen Recording can only be finished in System Settings
+//! too (macOS adds the app to the list switched off, or shows nothing from a
+//! background program). So once the dialogs are done, the terminal flow walks
+//! through whichever of the three were chosen and are not allowed, one System
+//! Settings pane at a time (the app shown in the Finder with the first),
+//! asking the agent to read again every two seconds until the item is allowed
+//! or 180 seconds have passed, then moving on. Nothing opens in System
+//! Settings while the questions are asked. The window opens those panes from
+//! its rows instead.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -48,7 +71,7 @@ use serde_json::{json, Value};
 use crate::bridge::Log;
 use crate::config::Config;
 use crate::link::ReadAgain;
-use crate::privacy::{self, Asker, AskingNow, Probe, Report, Service, State};
+use crate::privacy::{self, Asker, AskingNow, Probe, Report, Service, State, StateWire};
 use crate::Result;
 
 /// The request's file name, in the state folder.
@@ -69,12 +92,11 @@ const NOT_A_TERMINAL: &str = "Run this in a terminal on the Mac to set them up."
 const TIMED_OUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
-const TURN_ON_IN_SETTINGS: &str = "If you clicked Open System Settings, turn on Vitruvian Relay \
-                                   there; vrelay sees the change within a minute.";
+const NO_APPLESCRIPT_QUESTION: &str = "macOS didn't show the AppleScript question.";
 
 /// Where the installer puts the app (scripts `Paths.app`), under `home`.
 pub fn app_path(home: &Path) -> PathBuf {
-    home.join(".local/share/vrelay/Vitruvian Relay.app")
+    home.join(".local/share/vrelay/Vitruvian Desktop Relay.app")
 }
 
 /// A request from `vrelay permissions`.
@@ -99,10 +121,9 @@ fn new_id() -> String {
     format!("{nanos:x}{:x}", std::process::id())
 }
 
-/// Writes a request for `items` (0600, through a temporary file and a
-/// rename, so the agent never reads half of one) and returns its id. Only
-/// their keys go in, each once; Full Disk Access is left out.
-pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> {
+/// The request's id and file contents. Only the keys go in, each once; Full
+/// Disk Access is left out.
+fn request_body(items: &[Service], now: u64) -> (String, Vec<u8>) {
     let keys: Vec<&str> = privacy::ALL
         .into_iter()
         .filter(|s| *s != Service::FullDiskAccess && items.contains(s))
@@ -110,8 +131,136 @@ pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> 
         .collect();
     let id = new_id();
     let body = json!({"id": id, "created_at": now, "items": keys});
-    crate::state::write_private(&dir.join(REQUEST_FILE), body.to_string().as_bytes())?;
+    (id, body.to_string().into_bytes())
+}
+
+/// Writes a request for `items` (0600, through a temporary file and a
+/// rename, so the agent never reads half of one) and returns its id. A
+/// request already there is replaced: callers that must not do that use
+/// [`create_request`].
+pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> {
+    let (id, body) = request_body(items, now);
+    crate::state::write_private(&dir.join(REQUEST_FILE), &body)?;
     Ok(id)
+}
+
+/// Why [`create_request`] did not write one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateError {
+    /// A request that has not expired is already waiting for the agent.
+    Busy,
+    /// The file could not be written.
+    Failed(String),
+}
+
+/// Writes a request like [`write_request`], but never over one that is
+/// waiting: the file is made with a hard link, which fails if the name is
+/// taken, so two commands at the same instant cannot both succeed. A file
+/// there that the agent would drop (older than [`REQUEST_MAX_AGE_SECS`], or
+/// damaged) is removed and the write tried once more; otherwise
+/// [`CreateError::Busy`].
+pub fn create_request(
+    dir: &Path,
+    items: &[Service],
+    now: u64,
+) -> std::result::Result<String, CreateError> {
+    let (id, body) = request_body(items, now);
+    let path = dir.join(REQUEST_FILE);
+    for attempt in 0..2 {
+        match create_new_private(&path, &body) {
+            Ok(()) => return Ok(id),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if attempt == 1 || request_pending(dir, now) {
+                    return Err(CreateError::Busy);
+                }
+                // Stale or damaged (or not a file at all): clear it.
+                let gone = match std::fs::symlink_metadata(&path) {
+                    Ok(m) if m.is_dir() => std::fs::remove_dir(&path),
+                    _ => std::fs::remove_file(&path),
+                };
+                if let Err(e) = gone {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(CreateError::Failed(e.to_string()));
+                    }
+                }
+            }
+            Err(e) => return Err(CreateError::Failed(e.to_string())),
+        }
+    }
+    Err(CreateError::Busy)
+}
+
+/// Writes `bytes` to a new file at `path` (0600) if nothing is there: to a
+/// temporary file of its own, synced, then a hard link to `path` (atomic, and
+/// `AlreadyExists` if the name is taken), then the temporary name removed.
+fn create_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent() {
+        crate::state::ensure_dir(dir).map_err(std::io::Error::other)?;
+        remove_stale_temporaries(dir, std::time::SystemTime::now());
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = path.with_file_name(format!(
+        ".{REQUEST_FILE}.{}.{}.{nanos}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let linked = f
+        .write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| std::fs::hard_link(&tmp, path));
+    let _ = std::fs::remove_file(&tmp);
+    if linked.is_ok() {
+        crate::state::sync_dir(path);
+    }
+    linked
+}
+
+/// How old a leftover temporary request file must be before it is removed.
+/// Writing one takes well under a second, so one this old belongs to a
+/// command that was killed (SIGKILL) between making it and removing it.
+pub const STALE_TEMPORARY_SECS: u64 = 60;
+
+/// Removes the temporary request files ([`create_new_private`]'s
+/// `.permission-request.json.*.tmp`) in `dir` last changed more than
+/// [`STALE_TEMPORARY_SECS`] before `now`. Each holds a request nobody will
+/// send, so nothing waits on them. Best effort: what can't be read or
+/// removed stays.
+pub fn remove_stale_temporaries(dir: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{REQUEST_FILE}.");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&prefix) || !name.ends_with(".tmp") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let stale = meta.is_file()
+            && meta
+                .modified()
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age > Duration::from_secs(STALE_TEMPORARY_SECS));
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Takes the request, if there is one: the file is removed whatever it
@@ -161,7 +310,8 @@ pub struct Asking {
 #[derive(Default)]
 struct AskState {
     now: Option<AskingNow>,
-    handled: Option<String>,
+    /// The last [`privacy::HANDLED_KEPT`] finished request ids, oldest first.
+    handled: std::collections::VecDeque<String>,
 }
 
 impl Asking {
@@ -223,13 +373,17 @@ impl Asking {
     fn finish(&self, id: String) {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         st.now = None;
-        st.handled = Some(id);
+        st.handled.push_back(id);
+        while st.handled.len() > privacy::HANDLED_KEPT {
+            st.handled.pop_front();
+        }
     }
 
-    /// What is being asked about, and the last request finished.
-    pub fn snapshot(&self) -> (Option<AskingNow>, Option<String>) {
+    /// What is being asked about, and the requests finished lately (oldest
+    /// first).
+    pub fn snapshot(&self) -> (Option<AskingNow>, Vec<String>) {
         let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        (st.now.clone(), st.handled.clone())
+        (st.now.clone(), st.handled.iter().cloned().collect())
     }
 }
 
@@ -254,8 +408,47 @@ pub fn ask_and_read(
     let (now_asking, handled) = asking.snapshot();
     let mut r = privacy::report(probe, now());
     r.asking = now_asking;
-    r.handled = handled;
+    r.handled = handled.last().cloned();
+    r.handled_recent = handled;
     r
+}
+
+/// What `vrelay run` reads the permissions with (its `PermissionCheck`): each
+/// call starts asking about a waiting request, then reads through a new
+/// [`privacy::ChildProbe`] over `child`, so the reading is done by a fresh
+/// process every time and never by this one (a long-running process gets the
+/// answers macOS gave it at its first read, whatever changes later). There
+/// is deliberately no way to give it a [`Probe`] of its own.
+pub fn agent_check(
+    dir: PathBuf,
+    home: PathBuf,
+    asker: Arc<dyn Asker + Send + Sync>,
+    child: Arc<dyn privacy::ProbeChild>,
+    now: Arc<dyn Fn() -> u64 + Send + Sync>,
+    log: Log,
+) -> crate::link::PermissionCheck {
+    let asking = Arc::new(Asking::default());
+    let health = Arc::new(privacy::ProbeHealth::default());
+    // AppleScript's last definite answer, for while System Events is not
+    // running (the check then has none).
+    let memory = privacy::AppleScriptMemory::default();
+    Arc::new(move |done| {
+        let probe = privacy::ChildProbe::new(child.clone(), log.clone(), health.clone());
+        let probe = privacy::RememberingProbe {
+            inner: &probe,
+            memory: &memory,
+        };
+        ask_and_read(
+            &asking,
+            &dir,
+            &home,
+            asker.clone(),
+            &probe,
+            &*now,
+            log.clone(),
+            done,
+        )
+    })
 }
 
 /// Opens things for the person: [`SystemOpener`], or a test's fake.
@@ -283,12 +476,131 @@ impl Opener for SystemOpener {
     }
 }
 
+/// The setup window's app, inside the vrelay app's [`HELPERS`]. The release
+/// (scripts `bundle.rs`) puts it there under this name, and uses these two.
+pub const SETUP_APP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
+/// Where nested apps go, relative to the app.
+pub const HELPERS: &str = "Contents/Helpers";
+
+/// What is said on stderr when `open` fails, before the fallback.
+pub const COULDNT_OPEN: &str = "Couldn't open the setup window";
+
+/// What `vrelay permissions` prints once the setup window is open.
+pub const OPENED_WINDOW: &str =
+    "Opened the setup window. To do it here instead: vrelay permissions --terminal";
+
+/// Opens an app: [`SystemOpener`], or a test's fake.
+pub trait AppLauncher {
+    /// Opens the app at `app`. False if it did not open.
+    fn open_app(&self, app: &Path) -> bool;
+}
+
+impl AppLauncher for SystemOpener {
+    fn open_app(&self, app: &Path) -> bool {
+        std::process::Command::new("/usr/bin/open")
+            .arg(app)
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+}
+
+/// Where the setup app is: next to this program's own app (`exe` is
+/// `<app>/Contents/MacOS/vrelay`, already resolved through any link, such as
+/// `~/.local/share/vrelay/vrelay`), else in the installed app under `home`.
+/// None when this release ships without it.
+pub fn setup_app_path(
+    exe: Option<&Path>,
+    home: &Path,
+    exists: &dyn Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let own = exe
+        .filter(|e| e.parent().and_then(Path::file_name) == Some("MacOS".as_ref()))
+        .and_then(|e| e.parent()?.parent())
+        .map(|contents| contents.join("Helpers").join(SETUP_APP_NAME));
+    let installed = app_path(home).join(HELPERS).join(SETUP_APP_NAME);
+    own.into_iter().chain([installed]).find(|p| exists(p))
+}
+
+/// Whether someone can be at the Mac's screen: not an SSH session (none of
+/// `SSH_CONNECTION`, `SSH_CLIENT` and `SSH_TTY`, an empty one counting as
+/// unset).
+pub fn screen_session(env: &dyn Fn(&str) -> Option<String>) -> bool {
+    ["SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"]
+        .iter()
+        .all(|k| env(k).is_none_or(|v| v.is_empty()))
+}
+
+/// What finds and opens the setup window: all of it injected, so a test
+/// reaches no real app, file or environment.
+pub struct SetupWindow<'a> {
+    pub env: &'a dyn Fn(&str) -> Option<String>,
+    /// This program's own path, resolved (`current_exe`, links followed).
+    pub exe: Option<PathBuf>,
+    pub home: &'a Path,
+    pub exists: &'a dyn Fn(&Path) -> bool,
+    pub launcher: &'a dyn AppLauncher,
+}
+
+impl SetupWindow<'_> {
+    fn app(&self) -> Option<PathBuf> {
+        setup_app_path(self.exe.as_deref(), self.home, self.exists)
+    }
+
+    /// `vrelay permissions` (and the offer after `vrelay login`): opens the
+    /// setup window and says so, when there is a screen session, the setup
+    /// app exists and `terminal` (`--terminal`) is not given. False means
+    /// run the terminal flow: any of those fails, or `open` did.
+    pub fn open_for_permissions(
+        &self,
+        terminal: bool,
+        out: &mut dyn Write,
+        err: &mut dyn Write,
+    ) -> bool {
+        if terminal || !screen_session(self.env) {
+            return false;
+        }
+        let Some(app) = self.app() else {
+            return false;
+        };
+        if !self.launcher.open_app(&app) {
+            let _ = writeln!(err, "{COULDNT_OPEN}; asking in the terminal instead.");
+            return false;
+        }
+        let _ = writeln!(out, "{OPENED_WINDOW}");
+        let _ = out.flush();
+        true
+    }
+
+    /// `vrelay` with no arguments: it was opened as an app (LaunchServices
+    /// passes none, and launchd's environment, so no SSH variables) when
+    /// stdin, stdout and stderr are all not terminals and this is a screen
+    /// session. A script or cron job, or `ssh mac vrelay` without a tty, is
+    /// not. Then it opens the setup window; true if it did. Otherwise (a
+    /// terminal, SSH, no setup app, or `open` failing, which is said on
+    /// `err`) the caller prints usage.
+    pub fn open_when_launched_as_app(&self, terminals: [bool; 3], err: &mut dyn Write) -> bool {
+        if terminals.iter().any(|t| *t) || !screen_session(self.env) {
+            return false;
+        }
+        let Some(app) = self.app() else {
+            return false;
+        };
+        if self.launcher.open_app(&app) {
+            return true;
+        }
+        let _ = writeln!(err, "{COULDNT_OPEN}.");
+        false
+    }
+}
+
 /// What the command needs from the running agent: [`SystemStatus`] (its
 /// `status.json`), or a test's fake.
 pub trait AgentStatus {
     /// Whether a `vrelay run` is running (a fresh status, its pid alive).
     fn running(&self, now: u64) -> bool;
-    /// Sends it a `SIGHUP`, which makes it look for the request now.
+    /// Makes it read the permissions again now, and take the request if one
+    /// waits (`SIGUSR1`: it does nothing else, so it is safe every two
+    /// seconds; see [`crate::status::nudge_permissions`]).
     fn nudge(&self, now: u64) -> bool;
     /// Its last permission report, while that is recent.
     fn permissions(&self, now: u64) -> Option<Report>;
@@ -304,7 +616,7 @@ impl AgentStatus for SystemStatus<'_> {
         crate::status::agent_pid(self.dir, now).is_some()
     }
     fn nudge(&self, now: u64) -> bool {
-        crate::status::nudge_agent(self.dir, now)
+        crate::status::nudge_permissions(self.dir, now)
     }
     fn permissions(&self, now: u64) -> Option<Report> {
         crate::status::permissions(self.dir, now)
@@ -383,30 +695,542 @@ const OPTIONAL: [(Service, &str); 4] = [
     ),
 ];
 
-/// What to say after the wait about what was chosen and is not allowed
-/// yet: AppleScript still unknown means macOS could not ask at all;
-/// Accessibility and Screen Recording are switched on in System Settings,
-/// after the asking is over.
-/// (`answered`: the last report came after the asking was done.)
-fn follow_ups(chosen: &[Service], last: Option<&Report>, answered: bool) -> Vec<&'static str> {
-    let st = |s| last.map_or(State::Unknown, |r| state_of(r, s));
-    let mut out = Vec::new();
-    if answered
-        && chosen.contains(&Service::AppleScript)
-        && st(Service::AppleScript) == State::Unknown
-    {
-        out.push(NO_SYSTEM_EVENTS);
+/// What the pane is called in System Settings → Privacy & Security.
+pub(crate) fn pane_name(s: Service) -> &'static str {
+    match s {
+        Service::FullDiskAccess => "Full Disk Access",
+        Service::Desktop | Service::Documents | Service::Downloads => "Files & Folders",
+        Service::AppleScript => "Automation",
+        Service::Accessibility => "Accessibility",
+        Service::ScreenRecording => "Screen & System Audio Recording",
     }
-    if [Service::Accessibility, Service::ScreenRecording]
+}
+
+/// What to say after the wait about AppleScript, if it was chosen: still
+/// unknown means macOS could not ask at all; still not asked means it showed
+/// nothing. (`answered`: the last report came after the asking was done.)
+fn applescript_note(chosen: &[Service], last: Option<&Report>, answered: bool) -> Option<String> {
+    if !answered || !chosen.contains(&Service::AppleScript) {
+        return None;
+    }
+    match last.map_or(State::Unknown, |r| state_of(r, Service::AppleScript)) {
+        State::Unknown => Some(NO_SYSTEM_EVENTS.to_string()),
+        State::NotAsked => Some(NO_APPLESCRIPT_QUESTION.to_string()),
+        State::Allowed | State::NotAllowed => None,
+    }
+}
+
+/// The things that are switched on in System Settings, not from a dialog, in
+/// the order the walk takes them. Accessibility and Screen Recording: macOS
+/// only adds the app to the list switched off (or shows nothing from a
+/// background program). Full Disk Access: it has no dialog at all.
+const SETTINGS_WALK: [Service; 3] = [
+    Service::Accessibility,
+    Service::ScreenRecording,
+    Service::FullDiskAccess,
+];
+
+/// How often the walk asks the agent to read again, and how long each item
+/// has.
+pub const WALK_POLL_SECS: u64 = 2;
+pub const WALK_ITEM_SECS: u64 = 180;
+
+const WALK_INTRO: &str =
+    "Now switch these on in System Settings, one at a time. Each one waits up to three minutes.";
+
+fn walk_line(s: Service) -> String {
+    match s {
+        Service::FullDiskAccess => "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
+             Finder window into it. If it's already listed, switch it on."
+            .to_string(),
+        _ => format!(
+            "Switch on Vitruvian Desktop Relay under {}. If it isn't listed, click + and drag it in \
+             from the Finder window.",
+            pane_name(s)
+        ),
+    }
+}
+
+/// The guided walk through `items` (in the order of [`SETTINGS_WALK`], those
+/// not allowed in `known`): one System Settings pane at a time, and the next
+/// only once this one reads allowed or [`WALK_ITEM_SECS`] have passed. The
+/// app is shown in the Finder with the first pane only.
+///
+/// It asks the agent to read again (a `SIGUSR1`, which reads in a fresh child
+/// and does nothing else) every [`WALK_POLL_SECS`], and only a report read at
+/// or after the last nudge (`checked_at`) counts as the answer, so a report
+/// from before the person switched it on is never taken for one. The time
+/// limit is on `mono` (a clock that does not jump or stop with the Mac's
+/// clock), and one last read after it runs out comes before "isn't on yet".
+/// A missing report (the agent restarting after Screen Recording is switched
+/// on) is waited through.
+#[allow(clippy::too_many_arguments)]
+fn walk(
+    items: &[Service],
+    known: &Report,
+    app: &Path,
+    out: &mut dyn Write,
+    opener: &dyn Opener,
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
+    sleep: &dyn Fn(Duration),
+    stop: &Stop,
+) -> Result<()> {
+    let w = |out: &mut dyn Write, s: &str| -> Result<()> {
+        out.write_all(s.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|e| format!("write to the terminal: {e}"))
+    };
+    let mut revealed = false;
+    for s in SETTINGS_WALK
         .into_iter()
-        .any(|s| chosen.contains(&s) && st(s) != State::Allowed)
+        .filter(|s| items.contains(s) && state_of(known, *s) != State::Allowed)
     {
-        out.push(TURN_ON_IN_SETTINGS);
+        if !revealed {
+            w(out, &format!("{WALK_INTRO}\n"))?;
+        }
+        opener.open_url(&s.settings_url());
+        if !revealed {
+            opener.reveal(app);
+            revealed = true;
+        }
+        w(out, &format!("{}\n", walk_line(s)))?;
+        let started = mono();
+        // Whether it is running is not asked: a restarting agent comes back.
+        let mut nudged = now();
+        agent.nudge(nudged);
+        loop {
+            if (stop.code)().is_some() {
+                return Err("interrupted".into());
+            }
+            sleep(Duration::from_secs(WALK_POLL_SECS));
+            let fresh = agent.permissions(now()).filter(|r| r.checked_at >= nudged);
+            if fresh.is_some_and(|r| state_of(&r, s) == State::Allowed) {
+                w(out, &format!("{}: allowed\n", s.label()))?;
+                break;
+            }
+            if mono().saturating_sub(started) >= Duration::from_secs(WALK_ITEM_SECS) {
+                w(
+                    out,
+                    &format!(
+                        "{} isn't on yet. Run vrelay permissions again any time.\n",
+                        s.label()
+                    ),
+                )?;
+                break;
+            }
+            nudged = now();
+            agent.nudge(nudged);
+        }
     }
-    out
+    Ok(())
+}
+
+/// A report older than this is not taken for how things are now.
+pub const REPORT_FRESH_SECS: u64 = 10;
+/// How long `--ask` waits for the agent to take its request, and so how long
+/// the setup window's wait is: a dialog never outlives it unless the agent
+/// has already started asking.
+pub const TAKE_SECS: u64 = WAIT_SECS;
+/// The longest `--ask` waits once the agent is asking (the person may be
+/// reading the dialog).
+pub const ASKING_CAP_SECS: u64 = 600;
+
+/// Exit code of `--report` and `--ask`: not running (or it stopped).
+pub const EXIT_NOT_RUNNING: i32 = 1;
+/// Exit code: not taken in time, or not answered in time.
+pub const EXIT_TIMED_OUT: i32 = 2;
+/// Exit code: not a key `--ask` takes (or a missing or extra argument).
+pub const EXIT_BAD_KEY: i32 = 64;
+/// Exit code: a missing or extra argument to one of `vrelay permissions`'
+/// modes (`--terminal`, `--probe`, `--report`, `--ask`). The same code as
+/// [`EXIT_BAD_KEY`] (`EX_USAGE`).
+pub const EXIT_USAGE: i32 = EXIT_BAD_KEY;
+/// Exit code: `vrelay permissions` with an argument it doesn't know, as for
+/// any other command's usage mistake.
+pub const EXIT_UNKNOWN_ARGUMENT: i32 = 1;
+/// Exit code: the request could not be written.
+pub const EXIT_WRITE_FAILED: i32 = 74;
+/// Exit code: "another permission request is waiting" (one that has not
+/// expired is already in the file for the agent).
+pub const EXIT_BUSY: i32 = 75;
+
+const NOT_TAKEN: &str = "vrelay didn't take the request in time";
+const NOT_ANSWERED: &str = "the macOS question wasn't answered";
+const BUSY: &str = "another permission request is waiting";
+
+/// Why `--report` or `--ask` failed: what to print on stderr and the exit
+/// code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub code: i32,
+    pub message: String,
+}
+
+impl Failure {
+    fn new(code: i32, message: &str) -> Failure {
+        Failure {
+            code,
+            message: message.to_string(),
+        }
+    }
+}
+
+/// What `vrelay permissions` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// No arguments: the setup window, or the terminal flow where it can't open.
+    Window,
+    /// `--terminal`: the terminal flow.
+    Terminal,
+    /// `--probe` (hidden): read macOS once, for the agent.
+    Probe,
+    /// `--report` (hidden): the agent's latest report, for the setup window.
+    Report,
+    /// `--ask <key>` (hidden): have the agent ask about one permission.
+    Ask(String),
+}
+
+/// Reads the arguments after `vrelay permissions`. A mode with an argument
+/// too many, or `--ask` without its key, fails with [`EXIT_USAGE`]; an
+/// argument it doesn't know fails with [`EXIT_UNKNOWN_ARGUMENT`].
+pub fn parse_mode(args: &[String]) -> std::result::Result<Mode, Failure> {
+    let usage = |code, text: &str| Failure::new(code, &format!("usage: {text}"));
+    let Some((first, rest)) = args.split_first() else {
+        return Ok(Mode::Window);
+    };
+    let only = |mode: Mode, text: &str| {
+        if rest.is_empty() {
+            Ok(mode)
+        } else {
+            Err(usage(EXIT_USAGE, text))
+        }
+    };
+    match first.as_str() {
+        "--terminal" => only(Mode::Terminal, "vrelay permissions [--terminal]"),
+        "--probe" => only(Mode::Probe, "vrelay permissions --probe"),
+        "--report" => only(Mode::Report, "vrelay permissions --report"),
+        "--ask" => match rest {
+            [key] => Ok(Mode::Ask(key.clone())),
+            _ => Err(usage(EXIT_USAGE, "vrelay permissions --ask <permission>")),
+        },
+        _ => Err(usage(
+            EXIT_UNKNOWN_ARGUMENT,
+            "vrelay permissions [--terminal]",
+        )),
+    }
+}
+
+/// `--report`: [`report_json`]'s line, written to `out`. A reader that has
+/// gone away (the setup window gave up and closed the pipe) is not an error
+/// worth a panic: the line just isn't read.
+pub fn print_report(
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+    out: &mut dyn Write,
+) -> std::result::Result<(), Failure> {
+    let line = report_json(agent, now)?;
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+    Ok(())
+}
+
+/// `vrelay permissions --report` (for the setup window): asks the agent to
+/// read the permissions again (so the next report is newer), then returns
+/// the latest one at once as one line of JSON, without waiting for the new
+/// read: the window gives up after two seconds.
+///
+/// `{"services":[{"service":"desktop_folder","status":"granted"}, …],
+/// "responsible_path":"…"}`, all seven services, in the window's names
+/// ([`Service::mac_permission_key`]) and words ([`StateWire`]). A report
+/// older than [`REPORT_FRESH_SECS`], or none, says every service is
+/// `unknown`; the path stays whenever there is a report. Fails when the
+/// agent is not running.
+pub fn report_json(
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+) -> std::result::Result<String, Failure> {
+    let not_running = || Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING);
+    if !agent.running(now()) {
+        return Err(not_running());
+    }
+    if !agent.nudge(now()) {
+        return Err(not_running());
+    }
+    let at = now();
+    let latest = agent.permissions(at);
+    let fresh = latest
+        .as_ref()
+        .filter(|r| at.saturating_sub(r.checked_at) <= REPORT_FRESH_SECS);
+    let services: Vec<Value> = privacy::ALL
+        .into_iter()
+        .map(|s| {
+            let state = fresh.map_or(State::Unknown, |r| state_of(r, s));
+            json!({"service": s.mac_permission_key(), "status": state.wire()})
+        })
+        .collect();
+    let mut body = json!({ "services": services });
+    if let Some(path) = latest.as_ref().and_then(|r| r.responsible.as_deref()) {
+        body["responsible_path"] = json!(path);
+    }
+    Ok(body.to_string())
+}
+
+/// The id in the request file, if it is a plain file that holds one.
+fn request_id_on_disk(dir: &Path) -> Option<String> {
+    let path = dir.join(REQUEST_FILE);
+    let meta = std::fs::symlink_metadata(&path).ok()?;
+    let bytes = meta
+        .file_type()
+        .is_file()
+        .then(|| std::fs::read(&path).ok())
+        .flatten()?;
+    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    v.get("id")?.as_str().map(str::to_string)
+}
+
+/// Whether a request still young enough for the agent to take waits in the
+/// file (one the agent would drop unread, or a damaged file, does not count).
+fn request_pending(dir: &Path, now: u64) -> bool {
+    let path = dir.join(REQUEST_FILE);
+    let Some(bytes) = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(|m| m.file_type().is_file())
+        .and_then(|_| std::fs::read(&path).ok())
+    else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+        return false;
+    };
+    let created = v.get("created_at").and_then(Value::as_u64);
+    v.get("id").and_then(Value::as_str).is_some()
+        && created.is_some_and(|c| now.saturating_sub(c) <= REQUEST_MAX_AGE_SECS)
+}
+
+/// Removes the request file if it still holds `id`. True if this call
+/// removed it (so the agent has not taken it, and now never will).
+pub(crate) fn withdraw_request(dir: &Path, id: &str) -> bool {
+    request_id_on_disk(dir).as_deref() == Some(id)
+        && std::fs::remove_file(dir.join(REQUEST_FILE)).is_ok()
+}
+
+/// The signal `vrelay permissions --ask` was stopped by (0: none), set by
+/// [`catch_stop_signals`]'s handler.
+static STOP_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn on_stop_signal(sig: libc::c_int) {
+    // Only an atomic store: all a signal handler may safely do.
+    STOP_SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Has `SIGINT`, `SIGTERM` and `SIGHUP` set a flag ([`stop_exit_code`])
+/// instead of ending the process, so `--ask` can take its request back
+/// first. (`SIGKILL` cannot be caught: a command killed that way leaves its
+/// request in the file for the agent, which drops it unread after
+/// [`REQUEST_MAX_AGE_SECS`] if nothing takes it before then.)
+pub fn catch_stop_signals() {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores into an atomic.
+        unsafe {
+            libc::signal(
+                sig,
+                on_stop_signal as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
+    }
+}
+
+/// The exit code for a stop signal received since [`catch_stop_signals`]:
+/// 128 plus its number (130 for `SIGINT`, 143 for `SIGTERM`, 129 for
+/// `SIGHUP`).
+pub fn stop_exit_code() -> Option<i32> {
+    match STOP_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) {
+        0 => None,
+        sig => Some(128 + sig),
+    }
+}
+
+/// Forgets a stop signal and puts the default handlers back (for tests).
+#[cfg(test)]
+pub(crate) fn reset_stop_signals() {
+    STOP_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: restoring the default action.
+        unsafe {
+            libc::signal(sig, libc::SIG_DFL);
+        }
+    }
+}
+
+/// How a command learns it was stopped: `catch` makes the stop signals set a
+/// flag (instead of ending the process) and `code` reads it (the exit code,
+/// see [`stop_exit_code`]). Tests give their own.
+pub struct Stop<'a> {
+    pub catch: &'a dyn Fn(),
+    pub code: &'a dyn Fn() -> Option<i32>,
+}
+
+impl Stop<'static> {
+    /// The real signals ([`catch_stop_signals`], [`stop_exit_code`]).
+    pub fn system() -> Stop<'static> {
+        Stop {
+            catch: &catch_stop_signals,
+            code: &stop_exit_code,
+        }
+    }
+
+    /// Never stopped.
+    pub fn never() -> Stop<'static> {
+        Stop {
+            catch: &|| {},
+            code: &|| None,
+        }
+    }
+}
+
+/// Takes a request back from the file when dropped, if it still holds this
+/// id: the way out of every early return and error after the request is
+/// written. A request the agent took is not in the file (and is the agent's
+/// from then on), and another command's has another id, so neither is
+/// touched. [`Withdraw::keep`] leaves it be (the agent has answered).
+struct Withdraw<'a> {
+    dir: &'a Path,
+    id: &'a str,
+    armed: bool,
+}
+
+impl Withdraw<'_> {
+    fn keep(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for Withdraw<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            withdraw_request(self.dir, self.id);
+        }
+    }
+}
+
+/// `vrelay permissions --ask <key>` (for the setup window): has the agent
+/// make macOS ask for one permission. Writes a one-item request, nudges, and
+/// waits until a report names the request as handled. `key` is a
+/// `MacPermission` name; Full Disk Access and Screen Recording are not
+/// askable (no dialog exists for them) and are refused with the unknown ones.
+/// Nothing is written for a refused key, or while another request that has not
+/// expired waits ([`EXIT_BUSY`]; the check and the write are one atomic step,
+/// see [`create_request`]).
+///
+/// The waits, on `mono`: while the request is still in the file the agent
+/// may be busy with another dialog, and the window's own wait is
+/// [`TAKE_SECS`], so at that mark the request is withdrawn (removed, but only
+/// if the file still holds this id) and the command fails, so no dialog
+/// appears after the window has given up. If the withdrawal finds the file
+/// gone, the agent took the request an instant ago and is asking about it
+/// now, so the wait goes on as below (unless the report shows it asking about
+/// something else, in which case ours was dropped, not taken). Once the agent
+/// has taken the request and is asking about it (the report's `asking` names
+/// this service, from at or after this request), the person may be reading the
+/// dialog, so it waits on, up to [`ASKING_CAP_SECS`]. It also fails with
+/// [`EXIT_NOT_RUNNING`] as soon as the agent is gone.
+///
+/// `interrupted` says the command was stopped (its exit code, see
+/// [`stop_exit_code`]): the request is withdrawn the same way and that code
+/// is returned.
+pub fn ask_one(
+    dir: &Path,
+    agent: &dyn AgentStatus,
+    key: &str,
+    now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
+    sleep: &dyn Fn(Duration),
+    interrupted: &dyn Fn() -> Option<i32>,
+) -> std::result::Result<(), Failure> {
+    let service = Service::from_mac_permission_key(key)
+        .filter(|s| !matches!(s, Service::FullDiskAccess | Service::ScreenRecording))
+        .ok_or_else(|| {
+            Failure::new(
+                EXIT_BAD_KEY,
+                &format!(
+                    "can't ask about \"{}\". Use desktop_folder, documents_folder, \
+                     downloads_folder, automation or accessibility.",
+                    key.chars().take(40).collect::<String>()
+                ),
+            )
+        })?;
+    if !agent.running(now()) {
+        return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+    }
+    let created = now();
+    let id = create_request(dir, &[service], created).map_err(|e| match e {
+        CreateError::Busy => Failure::new(EXIT_BUSY, BUSY),
+        CreateError::Failed(e) => Failure::new(
+            EXIT_WRITE_FAILED,
+            &format!(
+                "couldn't write the request: {}",
+                e.lines().next().unwrap_or("")
+            ),
+        ),
+    })?;
+    if !agent.nudge(now()) {
+        withdraw_request(dir, &id);
+        return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+    }
+    // Is this what the agent is asking about for this request: our service,
+    // started at or after we wrote it?
+    let ours = |a: &AskingNow| a.items.contains(&service) && a.since >= created;
+    let started = mono();
+    // Whether the agent was seen asking about this request.
+    let mut asked = false;
+    loop {
+        if let Some(code) = interrupted() {
+            withdraw_request(dir, &id);
+            return Err(Failure::new(code, "interrupted"));
+        }
+        sleep(Duration::from_secs(1));
+        if !agent.running(now()) {
+            withdraw_request(dir, &id);
+            return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
+        }
+        let report = agent.permissions(now());
+        if report.as_ref().is_some_and(|r| r.was_handled(&id)) {
+            return Ok(());
+        }
+        let waited = mono().saturating_sub(started);
+        let on_disk = request_id_on_disk(dir).as_deref() == Some(id.as_str());
+        let asking = report.as_ref().and_then(|r| r.asking.as_ref());
+        if !on_disk && asking.is_some_and(ours) {
+            asked = true;
+        }
+        if asked {
+            if waited >= Duration::from_secs(ASKING_CAP_SECS) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_ANSWERED));
+            }
+        } else if waited >= Duration::from_secs(TAKE_SECS) {
+            // Not taken: take it back.
+            if withdraw_request(dir, &id) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+            }
+            // Someone else's dialog is up and ours is gone: dropped.
+            if asking.is_some_and(|a| !ours(a)) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+            }
+            // Gone, and nothing else is being asked: the agent took it just
+            // now, so a dialog is (about to be) up. Wait for the answer.
+            asked = true;
+        }
+    }
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
+/// `now` is the wall clock (it stamps the request and the nudges, which
+/// reports are compared with); `mono` is a clock that only runs forward, from
+/// anywhere, which the waits are timed on, so a clock change or a Mac's sleep
+/// cannot cut one short or stretch it.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     cfg: &Config,
     interactive: bool,
@@ -414,10 +1238,23 @@ pub fn run(
     out: &mut dyn Write,
     opener: &dyn Opener,
     now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    stop: &Stop,
 ) -> Result<()> {
     let agent = SystemStatus { dir: &cfg.dir };
-    run_with(cfg, interactive, input, out, opener, &agent, now, sleep)
+    run_with(
+        cfg,
+        interactive,
+        input,
+        out,
+        opener,
+        &agent,
+        now,
+        mono,
+        sleep,
+        stop,
+    )
 }
 
 /// [`run`] with the agent given.
@@ -430,7 +1267,9 @@ pub fn run_with(
     opener: &dyn Opener,
     agent: &dyn AgentStatus,
     now: &dyn Fn() -> u64,
+    mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    stop: &Stop,
 ) -> Result<()> {
     let w = |out: &mut dyn Write, s: &str| -> Result<()> {
         out.write_all(s.as_bytes())
@@ -460,6 +1299,9 @@ pub fn run_with(
 
     let mut chosen: Vec<Service> = Vec::new();
     let mut offered = false;
+    // Full Disk Access is switched on in System Settings, with the others
+    // after the dialogs: nothing opens while the questions are asked.
+    let mut full_disk_access = false;
     let recommended: Vec<Service> = reachable_folders(cfg)
         .into_iter()
         .filter(|s| state_of(&current, *s) == State::NotAsked)
@@ -485,13 +1327,7 @@ pub fn run_with(
             continue;
         }
         if s == Service::FullDiskAccess {
-            opener.open_url(&s.settings_url());
-            opener.reveal(&app_path(&cfg.home));
-            w(
-                out,
-                "Click + below the list in System Settings, then drag Vitruvian Relay from the \
-                 Finder window into it.\n",
-            )?;
+            full_disk_access = true;
         } else {
             chosen.push(s);
         }
@@ -499,12 +1335,45 @@ pub fn run_with(
     if !offered {
         return w(out, "Nothing left to set up.\n");
     }
+    // From here a stop (Ctrl-C, `kill`) is noticed by the waits below, which
+    // take the request back first. (Not during the questions above: a prompt
+    // waiting for a key must still end on Ctrl-C.)
+    (stop.catch)();
+    let mut settings: Vec<Service> = chosen.clone();
+    if full_disk_access {
+        settings.push(Service::FullDiskAccess);
+    }
     if chosen.is_empty() {
-        return Ok(());
+        // Only Full Disk Access: no dialog to ask, straight to its pane.
+        return walk(
+            &settings,
+            &current,
+            &app_path(&cfg.home),
+            out,
+            opener,
+            agent,
+            now,
+            mono,
+            sleep,
+            stop,
+        );
     }
 
     let asked_at = now();
-    let id = write_request(&cfg.dir, &chosen, asked_at)?;
+    let id = create_request(&cfg.dir, &chosen, asked_at).map_err(|e| match e {
+        CreateError::Busy => format!("{BUSY}. Try again in a minute."),
+        CreateError::Failed(e) => format!("couldn't write the request: {e}"),
+    })?;
+    // From here, whichever way this returns before the agent has answered, the
+    // request is taken back if it is still in the file (the agent may be down,
+    // busy with another dialog, or this stopped): a retry must not meet it
+    // ("another permission request is waiting"), and the agent must not ask
+    // unprompted later.
+    let mut taken_back = Withdraw {
+        dir: &cfg.dir,
+        id: &id,
+        armed: true,
+    };
     if !agent.nudge(now()) {
         return Err(NOT_RUNNING.into());
     }
@@ -516,25 +1385,48 @@ pub fn run_with(
     // finished asking. (A report from the same second may predate that.)
     let mut last = None;
     let mut answered = false;
-    while now().saturating_sub(asked_at) < WAIT_SECS {
+    let waiting_since = mono();
+    while mono().saturating_sub(waiting_since) < Duration::from_secs(WAIT_SECS) {
+        if (stop.code)().is_some() {
+            return Err("interrupted".into());
+        }
         sleep(Duration::from_secs(1));
         let Some(r) = agent.permissions(now()) else {
             continue;
         };
-        answered = r.handled.as_deref() == Some(id.as_str());
+        answered = r.was_handled(&id);
         last = Some(r);
         if answered {
             break;
         }
     }
+    if answered {
+        taken_back.keep();
+    } else {
+        // Not answered in time: take it back now, not when the walk is over.
+        // (If the agent took it and is asking, the file is gone and this
+        // leaves the dialog to the agent.)
+        drop(taken_back);
+    }
     if let Some(r) = &last {
         w(out, &privacy::render(r))?;
     }
-    for line in follow_ups(&chosen, last.as_ref(), answered) {
+    if let Some(line) = applescript_note(&chosen, last.as_ref(), answered) {
         w(out, &format!("{line}\n"))?;
     }
     if !answered {
         w(out, &format!("{TIMED_OUT}\n"))?;
     }
-    Ok(())
+    walk(
+        &settings,
+        last.as_ref().unwrap_or(&current),
+        &app_path(&cfg.home),
+        out,
+        opener,
+        agent,
+        now,
+        mono,
+        sleep,
+        stop,
+    )
 }

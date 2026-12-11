@@ -39,6 +39,15 @@ public protocol PermissionAsker: Sendable {
     func ask(_ requirement: PermissionRequirement) async
     /// Opens the System Settings pane where the person can switch `permission` on.
     func openSettings(_ permission: MacPermission)
+    /// Asks the helper that holds `requirement`'s permission to show its dialog.
+    /// Returns true when the helper took the ask, false when it could not (the
+    /// caller then opens System Settings). The default is false: only an asker
+    /// that can reach a helper overrides it.
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool
+}
+
+extension PermissionAsker {
+    public func askHelper(_ requirement: PermissionRequirement) async -> Bool { false }
 }
 
 /// Asks through the real macOS APIs.
@@ -49,6 +58,7 @@ public struct LivePermissionAsker: PermissionAsker {
     // Read only; an Info.plist dictionary is never changed after loading.
     nonisolated(unsafe) private let infoDictionary: [String: Any]?
     private let openURL: @Sendable (URL) -> Void
+    private let askAppleEvents: @Sendable (String) -> PermissionStatus
 
     /// `checks` tells which Automation targets still need asking. `defaults`
     /// keeps the Local Network asked flag: pass the store `LocalStatusSource` reads.
@@ -64,15 +74,20 @@ public struct LivePermissionAsker: PermissionAsker {
             openURL: { NSWorkspace.shared.open($0) })
     }
 
-    /// Tests pass `openURL` so nothing really opens.
+    /// Tests pass `openURL` so nothing really opens, and `askAppleEvents` so
+    /// no Automation dialog really shows.
     init(
         checks: any PermissionChecks, defaults: UserDefaults, infoDictionary: [String: Any]?,
-        openURL: @escaping @Sendable (URL) -> Void
+        openURL: @escaping @Sendable (URL) -> Void,
+        askAppleEvents: @escaping @Sendable (String) -> PermissionStatus = {
+            AppleEventsPermission.status(bundleID: $0, askUserIfNeeded: true)
+        }
     ) {
         self.checks = checks
         self.defaults = defaults
         self.infoDictionary = infoDictionary
         self.openURL = openURL
+        self.askAppleEvents = askAppleEvents
     }
 
     public func ask(_ requirement: PermissionRequirement) async {
@@ -161,23 +176,30 @@ public struct LivePermissionAsker: PermissionAsker {
         }
     }
 
-    /// Asks for each installed target not yet granted. macOS can only ask
-    /// about a running app, so one that isn't running is launched hidden
-    /// first and quit afterwards, unless the person has picked it up by then
-    /// (see `shouldQuit`). A copy running before the ask is never quit.
+    /// Asks for each installed target not known to be granted: by a check
+    /// now, or, for a target that isn't running, by its last recorded answer.
+    /// macOS can only ask about a running app, so one that isn't running is
+    /// launched hidden first and quit afterwards, unless the person has picked
+    /// it up by then (see `shouldQuit`). A copy running before the ask is
+    /// never quit. Every answer is recorded, so the row can show it once the
+    /// target has quit again (`LocalStatusSource.recordAutomationAnswer`).
     private func askAutomation(_ targets: [AutomationTarget]) async {
         let checks = checks
+        let askAppleEvents = askAppleEvents
         for target in targets where checks.isInstalled(bundleID: target.bundleID) {
             let bundleID = target.bundleID
+            // Unknown unless the target is running.
             let current = await Task.detached { checks.automation(bundleID: bundleID) }.value
-            guard current != .granted else { continue }
+            LocalStatusSource.recordAutomationAnswer(current, for: bundleID, in: defaults)
+            let known = current != .unknown
+                ? current : LocalStatusSource.lastAutomationAnswer(for: bundleID, in: defaults)?.status
+            guard known != .granted else { continue }
             let alreadyRunning = Self.runningIDs(bundleID: bundleID)
             if alreadyRunning.isEmpty { await Self.launchHidden(bundleID: bundleID) }
             // Ask even if the launch wait ran out: if the app really isn't
             // running, the call says so (procNotFound) and nothing is shown.
-            _ = await Self.waitingOnPerson {
-                AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true)
-            }
+            let answer = await Self.waitingOnPerson { askAppleEvents(bundleID) }
+            LocalStatusSource.recordAutomationAnswer(answer, for: bundleID, in: defaults)
             guard alreadyRunning.isEmpty else { continue }
             // Looked up after the ask, so a copy that started late is quit too.
             for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)

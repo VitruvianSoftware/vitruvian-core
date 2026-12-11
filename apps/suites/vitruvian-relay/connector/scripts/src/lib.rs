@@ -24,14 +24,14 @@
 //! (`render_plist`, `launchctl bootout` / `bootstrap gui/<uid>` / `enable`).
 //!
 //! What goes where:
-//! - `~/.local/share/vrelay/Vitruvian Relay.app` ([`bundle`]), the app vrelay
+//! - `~/.local/share/vrelay/Vitruvian Desktop Relay.app` ([`bundle`]), the app vrelay
 //!   runs from, so macOS's privacy dialogs name an app. A checkout install
 //!   assembles it around the freshly built `vrelay` and signs it with the
 //!   Developer ID identity (its identifier is the bundle's,
 //!   `dev.vitruvian.vrelay`). With no such identity the install fails, unless
 //!   `--unsigned` says otherwise (then it is signed ad hoc).
 //! - `~/.local/share/vrelay/vrelay`, a relative link to the executable inside
-//!   the app (`Vitruvian Relay.app/Contents/MacOS/vrelay`). Its path never
+//!   the app (`Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`). Its path never
 //!   changes: it is what people type and what the agents' configs run. Up to
 //!   0.1.5 it was the binary itself, a plain file; an install replaces either.
 //! - `~/.local/share/vrelay/node_modules/`: the pinned desktop-commander and
@@ -107,7 +107,7 @@ pub const RUNFILES_UPDATE_PLIST: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub share: PathBuf,
-    /// `share/Vitruvian Relay.app`.
+    /// `share/Vitruvian Desktop Relay.app`.
     pub app: PathBuf,
     /// The executable inside [`Paths::app`]: what the LaunchAgents run.
     pub app_bin: PathBuf,
@@ -276,7 +276,7 @@ impl Tools {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {
     pub vrelay: PathBuf,
-    /// A release's `Vitruvian Relay.app` (`--from`). `None` under Bazel, where
+    /// A release's `Vitruvian Desktop Relay.app` (`--from`). `None` under Bazel, where
     /// the install assembles the app around [`Inputs::vrelay`].
     pub app: Option<PathBuf>,
     pub node_modules: PathBuf,
@@ -285,6 +285,10 @@ pub struct Inputs {
     /// The unpacked release folder, for `--from`: what the payload hashes are
     /// checked against ([`payload`]). `None` under Bazel.
     pub release_dir: Option<PathBuf>,
+    /// The setup window to put in the app a checkout install assembles
+    /// (`--setup-app`): the zip of `connector/setup`'s `macos_application`, or
+    /// an unpacked `.app`. `None` unless named; a release's app has its own.
+    pub setup_app: Option<PathBuf>,
 }
 
 impl Inputs {
@@ -297,6 +301,7 @@ impl Inputs {
                 plist_template: d.join(RUNFILES_PLIST),
                 update_plist_template: d.join(RUNFILES_UPDATE_PLIST),
                 release_dir: None,
+                setup_app: None,
             })
             .find(|i| {
                 i.vrelay.is_file()
@@ -331,6 +336,7 @@ impl Inputs {
             plist_template: dir.join("com.vitruvian.vrelay.plist"),
             update_plist_template: dir.join("com.vitruvian.vrelay.update.plist"),
             release_dir: Some(dir.to_path_buf()),
+            setup_app: None,
         };
         for (what, path, is_dir) in [
             ("vrelay", &i.vrelay, false),
@@ -604,7 +610,7 @@ struct Prepared {
     /// Who signed a release's binary (`--from`).
     signed_by: Option<String>,
     platform: String,
-    /// The new app, `Vitruvian Relay.app.new`.
+    /// The new app, `Vitruvian Desktop Relay.app.new`.
     app: PathBuf,
     /// Where a checkout install assembles and signs the app under its own
     /// name before it becomes [`Prepared::app`]; gone once staging is done.
@@ -775,7 +781,7 @@ fn utf8(p: &Path) -> Result<&str> {
 }
 
 /// Every check that can fail, and the new copy staged beside the old one
-/// (`Vitruvian Relay.app.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
+/// (`Vitruvian Desktop Relay.app.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
 /// signed, its search working, its plist linted. Nothing running is touched.
 fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     // First, before anything is read from the release or copied: its
@@ -867,7 +873,7 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
             .inputs
             .app
             .as_deref()
-            .ok_or("--from needs the release's Vitruvian Relay.app")?;
+            .ok_or("--from needs the release's Vitruvian Desktop Relay.app")?;
         let (who, team) = verify_prebuilt_signer(&i.tools, &i.inputs.vrelay)?;
         verify_prebuilt_app(&i.tools, app, &team)?;
         Some(who)
@@ -971,11 +977,30 @@ pub fn verify_prebuilt_app(tools: &Tools, app: &Path, team: &str) -> Result<()> 
             String::from_utf8_lossy(&verify.stderr).trim()
         ));
     }
+    // The setup window inside it, when there is one, is held to the same
+    // requirement: the app's seal covers it, but it is what runs on its own.
+    let setup = bundle::setup_app_path(app);
+    if std::fs::symlink_metadata(&setup).is_ok() {
+        let verify = run(Command::new(&tools.codesign)
+            .args(["--verify", "--strict"])
+            .arg(format!("-R={requirement}"))
+            .arg(&setup))?;
+        if !verify.status.success() {
+            return Err(format!(
+                "{} is not signed with a Developer ID Application certificate of team {team}, \
+                 the team that signed its vrelay ({}), so --from will not install it",
+                setup.display(),
+                String::from_utf8_lossy(&verify.stderr).trim()
+            ));
+        }
+    }
     Ok(())
 }
 
 /// The new app at [`Prepared::app`]. A checkout install assembles it around
-/// the runfiles' `vrelay` and signs it (ad hoc under `--unsigned`); `--from`
+/// the runfiles' `vrelay` (with the setup window in `Contents/Helpers/` when
+/// `--setup-app` named one) and signs it, the setup window first, since the
+/// app's signature seals it (ad hoc under `--unsigned`); `--from`
 /// copies the release's, already checked, and holds the copy to the hash this
 /// installer was sealed with, so what is installed is what was checked.
 fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
@@ -998,10 +1023,31 @@ fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
         &i.inputs.vrelay,
         vitruvian_relay_connector::version::VERSION,
     )?;
+    if let Some(setup) = &i.inputs.setup_app {
+        let nested = bundle::place_setup_app(&built, setup)?;
+        match &prep.identity {
+            Some(id) => sign_path(
+                &i.tools,
+                id,
+                &nested,
+                Some(bundle::SETUP_BUNDLE_ID),
+                Entitlements::None,
+                i.timing.sign_backoff,
+            )?,
+            None => package::resign_ad_hoc(&i.tools, &nested)?,
+        }
+    }
     // Signed under its own name, then moved: the signature covers what is
     // inside the bundle, not its folder's name.
     match &prep.identity {
-        Some(id) => sign_path(&i.tools, id, &built, None, i.timing.sign_backoff)?,
+        Some(id) => sign_path(
+            &i.tools,
+            id,
+            &built,
+            None,
+            Entitlements::Vrelay,
+            i.timing.sign_backoff,
+        )?,
         None => package::resign_ad_hoc(&i.tools, &built)?,
     }
     std::fs::rename(&built, &prep.app)
@@ -1353,6 +1399,15 @@ pub(crate) fn find_identity(tools: &Tools) -> Result<Identity> {
     })
 }
 
+/// Whether a signature carries [`bundle::ENTITLEMENTS`]. Everything that
+/// runs vrelay (the app, the top-level `vrelay`) does; the `install` helper
+/// never triggers a prompt, so it does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entitlements {
+    None,
+    Vrelay,
+}
+
 /// Signs as the Mac apps are signed (`codesign_with_timestamp_retry` in
 /// apps/desktop/vitruvian-atrium/build.sh: `--strip-disallowed-xattrs`,
 /// hardened runtime, secure timestamp, 3 tries with a growing wait), then
@@ -1362,9 +1417,10 @@ pub(crate) fn sign(
     id: &Identity,
     bin: &Path,
     identifier: &str,
+    entitlements: Entitlements,
     backoff: Duration,
 ) -> Result<()> {
-    sign_path(tools, id, bin, Some(identifier), backoff)
+    sign_path(tools, id, bin, Some(identifier), entitlements, backoff)
 }
 
 /// [`sign`], for a binary or a bundle. `identifier: None` leaves the
@@ -1375,8 +1431,14 @@ pub(crate) fn sign_path(
     id: &Identity,
     bin: &Path,
     identifier: Option<&str>,
+    entitlements: Entitlements,
     backoff: Duration,
 ) -> Result<()> {
+    // Written once for all the tries, and removed when this returns.
+    let file = match entitlements {
+        Entitlements::Vrelay => Some(bundle::EntitlementsFile::write()?),
+        Entitlements::None => None,
+    };
     let mut last = String::new();
     for attempt in 1..=SIGN_ATTEMPTS {
         let mut cmd = Command::new(&tools.codesign);
@@ -1385,6 +1447,9 @@ pub(crate) fn sign_path(
             "runtime",
             "--timestamp",
         ]);
+        if let Some(f) = &file {
+            cmd.arg("--entitlements").arg(&f.path);
+        }
         if let Some(identifier) = identifier {
             cmd.args(["--identifier", identifier]);
         }
@@ -1553,7 +1618,7 @@ fn run(cmd: &mut Command) -> Result<Output> {
 }
 
 pub const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:install \
-                         [-- [--unsigned] [--node /absolute/path/to/node]]\n       \
+                         [-- [--unsigned] [--node /absolute/path/to/node] [--setup-app <zip or .app>]]\n       \
                          install --from <unpacked release folder> [--node /absolute/path/to/node]\n       \
                          install --verify-payload <unpacked release folder>\n       \
                          install --uninstall";
@@ -1605,10 +1670,12 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
     let mut unsigned = false;
     let mut node = None;
     let mut from = None;
+    let mut setup_app = None;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--unsigned" => unsigned = true,
+            "--setup-app" => setup_app = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             "--node" => node = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             "--from" => from = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
             // Only the check `--from` starts with; nothing is installed.
@@ -1635,9 +1702,15 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
              Developer ID signature it was built with.\n{USAGE}"
         ));
     }
+    if from.is_some() && setup_app.is_some() {
+        return Err(format!(
+            "--from and --setup-app cannot go together: a release's app already holds \
+             what it holds, signed.\n{USAGE}"
+        ));
+    }
     let uid = (e.uid)()?;
     let home = e.home()?;
-    let inputs = match &from {
+    let mut inputs = match &from {
         Some(dir) => Inputs::from_release_dir(dir)?,
         None => {
             let mut runfiles = Vec::new();
@@ -1652,6 +1725,17 @@ pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()
             Inputs::from_runfiles(&runfiles)?
         }
     };
+    // Under `bazel run` the working folder is the runfiles tree: a relative
+    // path means relative to where the person ran it.
+    inputs.setup_app = setup_app.map(|p| {
+        if p.is_absolute() {
+            p
+        } else {
+            e.var("BUILD_WORKING_DIRECTORY")
+                .map_or_else(|| PathBuf::from("."), PathBuf::from)
+                .join(p)
+        }
+    });
     // Under `bazel run`, the checkout: a node from in there would not last.
     let workspace = (e.env)("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
     let path = e.var("PATH");

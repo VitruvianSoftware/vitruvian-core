@@ -414,11 +414,12 @@ fn install_signs_and_loads_in_order() {
     // The app is signed as a bundle: its identifier is its CFBundleIdentifier
     // (dev.vitruvian.vrelay), as the release signs it.
     assert!(
-        lines[sign].ends_with("/Vitruvian Relay.app")
+        lines[sign].ends_with("/Vitruvian Desktop Relay.app")
             && !lines[sign].contains("--identifier")
             && lines[sign].contains("--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98")
             && lines[sign].contains("--options runtime")
             && lines[sign].contains("--timestamp")
+            && lines[sign].contains(" --entitlements ")
             && lines[sign].contains("--strip-disallowed-xattrs"),
         "{}",
         lines[sign]
@@ -1187,7 +1188,7 @@ fn from_installs_a_release_without_signing_it_again() {
     // Against the same requirement `vrelay update` uses: the signer's team.
     let requirement =
         vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
-    for checked in [vrelay, release_of(&w).join("Vitruvian Relay.app")] {
+    for checked in [vrelay, release_of(&w).join("Vitruvian Desktop Relay.app")] {
         assert!(
             calls.contains(&format!(
                 "codesign --verify --strict -R={requirement} {}\n",
@@ -2022,7 +2023,7 @@ fn a_stopping_vrelay_finishes_its_calls_before_launchd_would_kill_it() {
     assert!(Timing::default().bootout(Some(TEMPLATE)) > Duration::from_secs(exit));
 }
 
-// ---- Vitruvian Relay.app: the bundle, the link, upgrade and roll back --------
+// ---- Vitruvian Desktop Relay.app: the bundle, the link, upgrade and roll back --------
 
 /// What is in `~/.local/share/vrelay`, sorted.
 fn share_names(p: &Paths) -> Vec<String> {
@@ -2035,7 +2036,7 @@ fn share_names(p: &Paths) -> Vec<String> {
 }
 
 const NEW_LAYOUT: [&str; 4] = [
-    "Vitruvian Relay.app",
+    "Vitruvian Desktop Relay.app",
     "bridge.json",
     "node_modules",
     "vrelay",
@@ -2056,7 +2057,7 @@ fn assert_new_layout(p: &Paths) {
         .is_symlink());
     assert_eq!(
         std::fs::read_link(&p.bin).unwrap(),
-        Path::new("Vitruvian Relay.app/Contents/MacOS/vrelay")
+        Path::new("Vitruvian Desktop Relay.app/Contents/MacOS/vrelay")
     );
     assert_eq!(
         std::fs::canonicalize(&p.bin).unwrap(),
@@ -2080,11 +2081,11 @@ fn app_paths_are_inside_share() {
     let p = Paths::for_home(Path::new("/Users/a"));
     assert_eq!(
         p.app,
-        Path::new("/Users/a/.local/share/vrelay/Vitruvian Relay.app")
+        Path::new("/Users/a/.local/share/vrelay/Vitruvian Desktop Relay.app")
     );
     assert_eq!(
         p.app_bin,
-        Path::new("/Users/a/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay")
+        Path::new("/Users/a/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay")
     );
     // The stable path agents are given does not move.
     assert_eq!(p.bin, Path::new("/Users/a/.local/share/vrelay/vrelay"));
@@ -2113,15 +2114,20 @@ fn install_lays_out_app_and_link() {
     let calls = w.calls();
     let built = p
         .share
-        .join("Vitruvian Relay.app.build")
-        .join("Vitruvian Relay.app");
+        .join("Vitruvian Desktop Relay.app.build")
+        .join("Vitruvian Desktop Relay.app");
+    // (With the entitlements, from a temporary file whose path is cut out.)
     let sign = calls
-        .find(&format!(
-            "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
-             --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}\n",
-            built.display()
-        ))
+        .find("codesign --force --strip-disallowed-xattrs --options runtime --timestamp --entitlements ")
         .unwrap_or_else(|| panic!("{calls}"));
+    let line = calls[sign..].lines().next().unwrap();
+    assert!(
+        line.ends_with(&format!(
+            "/vrelay.entitlements --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            built.display()
+        )),
+        "{line}"
+    );
     assert!(sign < calls.find("launchctl bootout").unwrap(), "{calls}");
     // A second install replaces it the same way.
     w.run().0.unwrap();
@@ -2138,13 +2144,15 @@ fn unsigned_install_signs_the_app_ad_hoc() {
     let calls = w.calls();
     let built = p
         .share
-        .join("Vitruvian Relay.app.build")
-        .join("Vitruvian Relay.app");
+        .join("Vitruvian Desktop Relay.app.build")
+        .join("Vitruvian Desktop Relay.app");
     assert!(
         calls.contains(&format!("codesign --force --sign - {}\n", built.display())),
         "{calls}"
     );
     assert!(!calls.contains("--timestamp"), "{calls}");
+    // Ad hoc signing carries no entitlements.
+    assert!(!calls.contains("--entitlements"), "{calls}");
     assert!(!calls.contains("security"), "{calls}");
 }
 
@@ -2162,7 +2170,7 @@ fn plists_run_the_bundle() {
     w.run().0.unwrap();
     let p = Paths::for_home(&w.home);
     let want = xml_escape(p.app_bin.to_str().unwrap());
-    assert!(want.contains("Vitruvian Relay.app/"), "{want}");
+    assert!(want.contains("Vitruvian Desktop Relay.app/"), "{want}");
     for path in [&p.plist, &p.update_plist] {
         let plist = std::fs::read_to_string(path).unwrap();
         assert_eq!(program(&plist), want, "{plist}");
@@ -2195,7 +2203,7 @@ fn upgrade_from_regular_file_layout() {
     w.run().0.unwrap();
     assert_new_layout(&p);
     assert!(!p.share.join("vrelay.old").exists());
-    assert!(!p.share.join("Vitruvian Relay.app.old").exists());
+    assert!(!p.share.join("Vitruvian Desktop Relay.app.old").exists());
 }
 
 /// The new version is in and running when the previous one's `.old` copies
@@ -2221,10 +2229,10 @@ fn a_leftover_old_copy_is_reported_not_an_install_failure() {
     // The new version is in place; the old copies are what was left.
     assert_eq!(
         std::fs::read_link(&p.bin).unwrap(),
-        Path::new("Vitruvian Relay.app/Contents/MacOS/vrelay")
+        Path::new("Vitruvian Desktop Relay.app/Contents/MacOS/vrelay")
     );
     assert!(p.app_bin.exists());
-    assert!(p.share.join("Vitruvian Relay.app.old").exists());
+    assert!(p.share.join("Vitruvian Desktop Relay.app.old").exists());
     // Loaded once, by the install; no roll back.
     let calls = w.calls();
     let load = format!("launchctl bootstrap gui/{UID} {}\n", p.plist.display());
@@ -2253,9 +2261,9 @@ fn an_unremovable_old_copy_fails_before_the_agent_is_stopped() {
     let w = ok_world("app-old-stuck");
     w.run().0.unwrap();
     let p = Paths::for_home(&w.home);
-    // `Vitruvian Relay.app.old/locked/file`, with `locked` read-only: the
+    // `Vitruvian Desktop Relay.app.old/locked/file`, with `locked` read-only: the
     // file in it cannot be deleted, so neither can the folder.
-    let old_app = p.share.join("Vitruvian Relay.app.old");
+    let old_app = p.share.join("Vitruvian Desktop Relay.app.old");
     let locked = old_app.join("locked");
     std::fs::create_dir_all(&locked).unwrap();
     std::fs::write(locked.join("file"), "x").unwrap();
@@ -2350,7 +2358,7 @@ fn from_release_requires_signed_app() {
     let (r, out) = w.run();
     let err = r.unwrap_err();
     assert!(
-        err.contains("Vitruvian Relay.app")
+        err.contains("Vitruvian Desktop Relay.app")
             && err.contains("app failed to satisfy")
             && err.contains("TEAM123456"),
         "{err}"
@@ -2361,7 +2369,7 @@ fn from_release_requires_signed_app() {
     // Held to the same requirement as vrelay: the team vrelay is signed by.
     let requirement =
         vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
-    let app = release_of(&w).join("Vitruvian Relay.app");
+    let app = release_of(&w).join("Vitruvian Desktop Relay.app");
     assert!(
         calls.contains(&format!(
             "codesign --verify --strict -R={requirement} {}\n",
@@ -2397,14 +2405,17 @@ fn from_release_installs_the_signed_app() {
 #[test]
 fn from_takes_only_a_release_folder_with_the_app() {
     let w = from_world("from-no-app");
-    std::fs::remove_dir_all(release_of(&w).join("Vitruvian Relay.app")).unwrap();
+    std::fs::remove_dir_all(release_of(&w).join("Vitruvian Desktop Relay.app")).unwrap();
     let err = Inputs::from_release_dir(&release_of(&w)).unwrap_err();
-    assert!(err.contains("Vitruvian Relay.app"), "{err}");
+    assert!(err.contains("Vitruvian Desktop Relay.app"), "{err}");
     // A link in its place is not taken either.
-    std::os::unix::fs::symlink("/Applications", release_of(&w).join("Vitruvian Relay.app"))
-        .unwrap();
+    std::os::unix::fs::symlink(
+        "/Applications",
+        release_of(&w).join("Vitruvian Desktop Relay.app"),
+    )
+    .unwrap();
     let err = Inputs::from_release_dir(&release_of(&w)).unwrap_err();
-    assert!(err.contains("Vitruvian Relay.app"), "{err}");
+    assert!(err.contains("Vitruvian Desktop Relay.app"), "{err}");
 }
 
 #[test]
@@ -2519,9 +2530,199 @@ fn the_install_entry_reads_its_arguments() {
         err.contains("--from") && err.contains("--unsigned"),
         "{err}"
     );
+    // A release carries its own setup app; --setup-app is for a checkout install.
+    let err = run(&["--from", "/x", "--setup-app", "/y"]);
+    assert!(
+        err.contains("--from") && err.contains("--setup-app"),
+        "{err}"
+    );
+    assert!(run(&["--setup-app"]).contains("usage:"));
     // A Bazel build was never sealed: --verify-payload says so.
     let err = run(&["--verify-payload", "/x"]);
     assert!(err.contains("not sealed"), "{err}");
+}
+
+// ---- --setup-app: the setup window inside the app ------------------------------
+
+const SETUP_NESTED: &str = "Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+
+/// `ok_world`/`NO_IDENTITY` world whose checkout install is given the setup app.
+fn setup_world(name: &str, signed: bool) -> World {
+    let mut w = if signed {
+        ok_world(name)
+    } else {
+        let mut w = world(name, NO_IDENTITY, "v22.12.0", 0);
+        w.install.unsigned = true;
+        w
+    };
+    w.install.inputs.setup_app = Some(crate::layout::fake_setup_app(
+        &w.t.join("setup-src"),
+        "arm64",
+    ));
+    w
+}
+
+#[test]
+fn a_checkout_install_puts_the_setup_app_in_the_app_and_signs_it_first() {
+    let w = setup_world("setup-signed", true);
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    // It is in the installed app, where `vrelay permissions` will look.
+    let exe = p
+        .app
+        .join(SETUP_NESTED)
+        .join("Contents/MacOS/VitruvianDesktopRelaySetup");
+    assert!(exe.is_file(), "{}", exe.display());
+    let calls = w.calls();
+    let built = p
+        .share
+        .join("Vitruvian Desktop Relay.app.build")
+        .join("Vitruvian Desktop Relay.app");
+    let nested = built.join(SETUP_NESTED);
+    let forced: Vec<&str> = calls.lines().filter(|l| l.contains("--force")).collect();
+    assert_eq!(forced.len(), 2, "{calls}");
+    // The setup app first: hardened runtime, no entitlements, its identifier.
+    assert!(
+        forced[0].ends_with(&format!(
+            "--identifier dev.vitruvian.vrelay.setup --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            nested.display()
+        )) && forced[0].contains("--options runtime")
+            && forced[0].contains("--timestamp")
+            && !forced[0].contains("--entitlements"),
+        "{}",
+        forced[0]
+    );
+    // Then the app that holds it, with its entitlements.
+    assert!(
+        forced[1].ends_with(&format!(
+            "--sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
+            built.display()
+        )) && forced[1].contains(" --entitlements ")
+            && !forced[1].contains("--identifier"),
+        "{}",
+        forced[1]
+    );
+    assert!(
+        calls.find("codesign --verify --strict ").unwrap() > calls.find(forced[0]).unwrap(),
+        "{calls}"
+    );
+    // All before anything running was stopped.
+    assert!(calls.find(forced[1]).unwrap() < calls.find("launchctl bootout").unwrap());
+}
+
+#[test]
+fn an_unsigned_checkout_install_signs_the_setup_app_ad_hoc_first() {
+    let w = setup_world("setup-unsigned", false);
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    assert!(p.app.join(SETUP_NESTED).is_dir());
+    let calls = w.calls();
+    let built = p
+        .share
+        .join("Vitruvian Desktop Relay.app.build")
+        .join("Vitruvian Desktop Relay.app");
+    let forced: Vec<&str> = calls.lines().filter(|l| l.contains("--force")).collect();
+    assert_eq!(
+        forced,
+        [
+            format!(
+                "codesign --force --sign - {}",
+                built.join(SETUP_NESTED).display()
+            ),
+            format!("codesign --force --sign - {}", built.display()),
+        ],
+        "{calls}"
+    );
+}
+
+#[test]
+fn a_checkout_install_without_the_flag_has_no_setup_app() {
+    let w = ok_world("setup-none");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    assert!(!p.app.join("Contents/Helpers").exists());
+    assert_eq!(
+        w.calls().lines().filter(|l| l.contains("--force")).count(),
+        1
+    );
+}
+
+#[test]
+fn a_setup_app_that_is_not_one_stops_the_install_before_anything_is_touched() {
+    let mut w = setup_world("setup-bad", true);
+    w.install.inputs.setup_app = Some(w.t.join("nowhere.zip"));
+    let (r, out) = w.run();
+    let err = r.unwrap_err();
+    assert!(err.contains("nowhere.zip"), "{err}");
+    assert!(!out.contains("Installed"), "{out}");
+    let calls = w.calls();
+    assert!(!calls.contains("launchctl bootout"), "{calls}");
+    assert!(!calls.contains("--force"), "{calls}");
+    let p = Paths::for_home(&w.home);
+    assert!(std::fs::symlink_metadata(&p.app).is_err());
+    assert!(
+        !p.share.join("Vitruvian Desktop Relay.app.build").exists(),
+        "the half-built app was left"
+    );
+}
+
+/// A release folder whose app holds the setup app, sealed as `package` would.
+fn from_world_with_setup(name: &str) -> World {
+    let mut w = ok_world(name);
+    let dir = release_dir(&w);
+    crate::bundle::place_setup_app(
+        &dir.join("Vitruvian Desktop Relay.app"),
+        &crate::layout::fake_setup_app(&w.t.join("setup-src"), "arm64"),
+    )
+    .unwrap();
+    w.install.inputs = Inputs::from_release_dir(&dir).unwrap();
+    w.install.from_release = true;
+    w.install.payload = Some(crate::payload::compute(&dir).unwrap());
+    w
+}
+
+#[test]
+fn from_installs_a_release_with_the_setup_app_and_checks_it_like_the_app() {
+    let w = from_world_with_setup("from-setup-ok");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    assert_new_layout(&p);
+    assert!(p.app.join(SETUP_NESTED).is_dir());
+    // The app as sealed, nested app and all.
+    assert_eq!(
+        crate::payload::tree_hash(&p.app).unwrap(),
+        w.install.payload.as_ref().unwrap().app
+    );
+    let calls = w.calls();
+    assert!(!calls.contains("--force"), "{calls}");
+    let requirement =
+        vitruvian_relay_connector::update::developer_id_requirement("TEAM123456").unwrap();
+    let nested = release_of(&w)
+        .join("Vitruvian Desktop Relay.app")
+        .join(SETUP_NESTED);
+    assert!(
+        calls.contains(&format!(
+            "codesign --verify --strict -R={requirement} {}\n",
+            nested.display()
+        )),
+        "{calls}"
+    );
+}
+
+#[test]
+fn from_refuses_a_release_whose_setup_app_was_swapped_after_sealing() {
+    let w = from_world_with_setup("from-setup-swapped");
+    let exe = release_of(&w)
+        .join("Vitruvian Desktop Relay.app")
+        .join(SETUP_NESTED)
+        .join("Contents/MacOS/VitruvianDesktopRelaySetup");
+    std::fs::write(&exe, "swapped").unwrap();
+    let err = w.run().0.unwrap_err();
+    assert!(err.contains("does not match"), "{err}");
+    assert!(!w.calls().contains("launchctl"), "{}", w.calls());
 }
 
 // ---- A failure at every step of moving the new copy in -----------------------

@@ -657,6 +657,8 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
 struct Running {
     task: tokio::task::JoinHandle<()>,
     reload: mpsc::Sender<()>,
+    /// `SIGUSR1`'s nudge: read the permissions again, nothing else.
+    read_permissions: Arc<tokio::sync::Notify>,
     _shutdown: watch::Sender<bool>,
 }
 
@@ -667,6 +669,7 @@ impl Drop for Running {
 }
 
 fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Running {
+    let read_permissions = Arc::new(tokio::sync::Notify::new());
     let link = Link {
         dir: dir.to_path_buf(),
         log_dir: dir.join("logs"),
@@ -684,6 +687,7 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
         tls: None,
         hooks: p.hooks,
         permissions: p.permissions,
+        read_permissions: read_permissions.clone(),
         home: PathBuf::from(HOME),
     };
     let (reload, reload_rx) = mpsc::channel(4);
@@ -691,6 +695,7 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
     Running {
         task: tokio::spawn(link.run(reload_rx, shutdown_rx)),
         reload,
+        read_permissions,
         _shutdown: shutdown,
     }
 }
@@ -2968,6 +2973,8 @@ fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
             )],
             asking: None,
             handled: None,
+            handled_recent: Vec::new(),
+            applescript_remembered: false,
         }
     })
 }
@@ -3012,6 +3019,58 @@ async fn status_carries_permissions_from_start_and_after_each_reload() {
         2,
         "checked at start and on the reload only"
     );
+}
+
+/// `SIGUSR1` (main.rs nudges `read_permissions`) reads the permissions and
+/// nothing else: no rules reload (the count, the log line, the tool list),
+/// no sign-in check, however many times it comes, and a burst while a read
+/// runs makes one more read, not one each. (`SIGHUP`, the reload, still reads
+/// them too.)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-usr1");
+    let n = Arc::new(AtomicU64::new(0));
+    let logged: Arc<Mutex<Vec<String>>> = Default::default();
+    let l = logged.clone();
+    let mut p = parts();
+    p.timing.status_every = Duration::from_secs(60);
+    p.log = Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string()));
+    p.permissions = Some(counting_check(n.clone()));
+    let tokens = p.tokens.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("the first check", || check_no(&dir) == Some(1)).await;
+    let before = status_json(&dir)["rules"]["reloads"].clone();
+    // The agent says it has the handler, so the command may send SIGUSR1.
+    assert_eq!(status_json(&dir)["sigusr1_reads_permissions"], true);
+    let sign_in_checks = tokens.sign_in_checks.load(Ordering::SeqCst);
+    for want in 2..=4 {
+        run.read_permissions.notify_one();
+        until("a new check after the nudge", || {
+            check_no(&dir) == Some(want)
+        })
+        .await;
+    }
+    assert_eq!(status_json(&dir)["rules"]["reloads"], before);
+    assert_eq!(tokens.sign_in_checks.load(Ordering::SeqCst), sign_in_checks);
+    assert!(
+        !logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("rules reloaded") || m.contains("rules not reloaded")),
+        "{:?}",
+        logged.lock().unwrap()
+    );
+    // A burst makes at most one read more, not one each.
+    let before = n.load(Ordering::SeqCst);
+    for _ in 0..20 {
+        run.read_permissions.notify_one();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = n.load(Ordering::SeqCst);
+    assert!(after - before <= 2, "{before} -> {after}");
 }
 
 /// ... and on a tick of its own, with no reload.
@@ -3191,6 +3250,8 @@ async fn a_hung_or_panicking_check_never_holds_up_the_link() {
                 items: vec![],
                 asking: None,
                 handled: None,
+                handled_recent: Vec::new(),
+                applescript_remembered: false,
             }
         })
     });
@@ -4467,7 +4528,7 @@ async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
 
 // ------------------------------------------------- blocked-call hint
 
-const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Relay, or run vrelay permissions on the Mac.";
+const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Desktop Relay, or run vrelay permissions on the Mac.";
 
 /// A check that reports the Desktop folder as `state`.
 fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
@@ -4477,6 +4538,8 @@ fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
         items: vec![(crate::privacy::Service::Desktop, state)],
         asking: None,
         handled: None,
+        handled_recent: Vec::new(),
+        applescript_remembered: false,
     })
 }
 

@@ -2,12 +2,12 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** vrelay runs as the app "Vitruvian Relay". You set up its macOS
+**Goal:** vrelay runs as the app "Vitruvian Desktop Relay". You set up its macOS
 permissions once, from the terminal. vrelay always shows their state, and it
 explains a blocked call.
 
 **Architecture:**
-- A release adds a signed `Vitruvian Relay.app`. Its executable is the bare
+- A release adds a signed `Vitruvian Desktop Relay.app`. Its executable is the bare
   `vrelay`, which the release keeps for old updaters. The installer lays out
   the bundle, makes `~/.local/share/vrelay/vrelay` a link into it, and points
   both LaunchAgents at the bundle.
@@ -15,7 +15,7 @@ explains a blocked call.
   (`TCCAccessPreflight`, and `AEDeterminePermissionToAutomateTarget` for
   System Events) and writes them into `status.json`.
 - `vrelay permissions` asks for permissions through a request file that the
-  agent acts on, so every dialog names Vitruvian Relay.
+  agent acts on, so every dialog names Vitruvian Desktop Relay.
 
 **Tech Stack:** Rust (the connector crate and the `scripts` crate), raw macOS
 FFI through `libc` and `extern "C"`, Bazel (`rules_rust`), launchd and
@@ -28,23 +28,23 @@ unless they start with `docs/` or `.github/`.
 
 ## Global constraints
 
-- Bundle file name: `Vitruvian Relay.app`. `CFBundleIdentifier`:
+- Bundle file name: `Vitruvian Desktop Relay.app`. `CFBundleIdentifier`:
   `dev.vitruvian.vrelay`. `CFBundleExecutable`: `vrelay`. `CFBundleName` and
-  `CFBundleDisplayName`: `Vitruvian Relay`. `LSUIElement`: true.
+  `CFBundleDisplayName`: `Vitruvian Desktop Relay`. `LSUIElement`: true.
   `CFBundlePackageType`: `APPL`. `LSMinimumSystemVersion`: `14.0`.
 - Installed layout:
-  - `~/.local/share/vrelay/Vitruvian Relay.app` is the bundle.
+  - `~/.local/share/vrelay/Vitruvian Desktop Relay.app` is the bundle.
   - `~/.local/share/vrelay/vrelay` is a **relative** link to
-    `Vitruvian Relay.app/Contents/MacOS/vrelay`.
+    `Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`.
   - Nothing else under `~/.local/share/vrelay` moves.
 - Both LaunchAgents set `ProgramArguments[0]` to the bundle's executable
   (absolute path) and `AssociatedBundleIdentifiers` to
   `<array><string>dev.vitruvian.vrelay</string></array>`.
 - The release tarball keeps a top-level plain-file, Developer ID signed
-  `vrelay` beside `Vitruvian Relay.app/`. Releases up to 0.1.5 update through
+  `vrelay` beside `Vitruvian Desktop Relay.app/`. Releases up to 0.1.5 update through
   it.
 - Usage strings: every one is
-  `A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to <X>. Vitruvian Relay does not do this by itself.`
+  `A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to <X>. Vitruvian Desktop Relay does not do this by itself.`
   The keys and their `<X>`:
 
 | Key | `<X>` |
@@ -105,7 +105,7 @@ unless they start with `docs/` or `.github/`.
    the agent running from the bundle and still signed in. Tested in Task 2
    (the old checks accept the tarball) and Task 3 (upgrade from a regular-file
    layout).
-2. **The space in "Vitruvian Relay.app".** It goes into a plist (XML), the
+2. **The space in "Vitruvian Desktop Relay.app".** It goes into a plist (XML), the
    one-off launchd `/bin/sh` wrapper (`desktop.rs`) and agent configs. It must
    stay one argument everywhere. Tested in Task 3.
 3. **`vrelay status` or `vrelay permissions` with no running agent, or a stale
@@ -135,14 +135,14 @@ unless they start with `docs/` or `.github/`.
 
 **Interfaces:**
 - Produces:
-  - `pub const APP_NAME: &str = "Vitruvian Relay.app";`
+  - `pub const APP_NAME: &str = "Vitruvian Desktop Relay.app";`
   - `pub const BUNDLE_ID: &str = "dev.vitruvian.vrelay";`
   - `pub const USAGE: &[(&str, &str)]`, the 20 (key, `<X>`) pairs above.
   - `pub fn render_info_plist(version: &str) -> String`
   - `pub fn app_executable(app: &Path) -> PathBuf`, returning
     `app/Contents/MacOS/vrelay`.
   - `pub fn assemble_app(dir: &Path, vrelay: &Path, version: &str) -> Result<PathBuf, String>`.
-    It creates `dir/Vitruvian Relay.app` with `Contents/MacOS/vrelay` (copied,
+    It creates `dir/Vitruvian Desktop Relay.app` with `Contents/MacOS/vrelay` (copied,
     mode 0755), `Contents/Info.plist`, `Contents/PkgInfo` (`APPL????`) and
     `Contents/Resources/AppIcon.icns`, and returns the app path. It refuses if
     the app already exists.
@@ -168,7 +168,7 @@ unless they start with `docs/` or `.github/`.
   then `iconutil -c icns`.
 - [ ] **Step 4: Run** the tests. Expect PASS. Also run `plutil -lint` on a rendered plist
   written to a temp file (on the Mac). Expect `OK`.
-- [ ] **Step 5: Commit** with the message `feat(vrelay): define the Vitruvian Relay app bundle`.
+- [ ] **Step 5: Commit** with the message `feat(vrelay): define the Vitruvian Desktop Relay app bundle`.
 
 ### Task 2: Release package and payload v3
 
@@ -178,7 +178,7 @@ unless they start with `docs/` or `.github/`.
 - Modify: `scripts/src/payload.rs`. The slot goes to v3, and `Expected.app`
   is new.
 - Modify: `src/update.rs`. `check_unpacked` now also requires
-  `Vitruvian Relay.app` to be a directory.
+  `Vitruvian Desktop Relay.app` to be a directory.
 - Test: `scripts/src/package_tests.rs`, `scripts/src/payload_tests.rs`,
   `scripts/src/package_tarball_test.rs`, `src/update_tests.rs`
 
@@ -186,10 +186,10 @@ unless they start with `docs/` or `.github/`.
 - Consumes: `bundle::{assemble_app, APP_NAME, app_executable}` (Task 1).
 - Produces:
   - `pub fn sign_app(tools: &Tools, folder: &Path, backoff: Duration) -> Result<String>`
-    runs `codesign --force --strip-disallowed-xattrs --options runtime --timestamp --sign <sha1> "<folder>/Vitruvian Relay.app"`,
+    runs `codesign --force --strip-disallowed-xattrs --options runtime --timestamp --sign <sha1> "<folder>/Vitruvian Desktop Relay.app"`,
     then `--verify --strict`, with the same 3-try retry as `sign_vrelay`.
   - `Expected { node_modules, plugin, vrelay, app: String }`, where `app` is
-    the `tree_hash` of `Vitruvian Relay.app`. The slot magic is
+    the `tree_hash` of `Vitruvian Desktop Relay.app`. The slot magic is
     `VRELAY-PAYLOAD-SLOT:v3:` with four 64-hex fields. `parse_slot` accepts v3
     only, and `SLOT_LEN` grows to fit.
 - Signing order in `seal_and_sign`:
@@ -205,7 +205,7 @@ unless they start with `docs/` or `.github/`.
   - `payload_detects_changed_app_byte`: flip one byte in
     `Contents/Info.plist`, and `verify` errors naming the app.
   - `assemble_places_app_and_bare_vrelay`: the folder holds `vrelay` (a plain
-    file), `Vitruvian Relay.app/Contents/MacOS/vrelay` with the same bytes
+    file), `Vitruvian Desktop Relay.app/Contents/MacOS/vrelay` with the same bytes
     before signing, `install`, both plists, `node_modules`, `plugin`.
   - `new_release_passes_old_updater_checks`: on an assembled and packed
     tarball, `vitruvian_relay_connector::tarcheck::inspect_file` accepts it.
@@ -214,14 +214,14 @@ unless they start with `docs/` or `.github/`.
     `check_unpacked_v015` to pin it; it lives at
     `src/update.rs:712-744` at base.
   - `check_unpacked_requires_app`: a folder without the app is refused with
-    `"Vitruvian Relay.app is missing"`.
+    `"Vitruvian Desktop Relay.app is missing"`.
   - `package_tarball_test`: extend the expected entry list with the app's
     files.
 - [ ] **Step 2: Run** `bazel test //apps/suites/vitruvian-relay/connector/...`. Expect FAIL.
 - [ ] **Step 3: Implement** the changes in the files listed.
 - [ ] **Step 4: Run** the tests. Expect PASS. On the Mac, run
   `bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- --out <tmp> --sign --expect-version <current>`.
-  Expect `codesign --verify --strict --deep "<tmp>/vrelay-<v>/Vitruvian Relay.app"` to exit 0, and
+  Expect `codesign --verify --strict --deep "<tmp>/vrelay-<v>/Vitruvian Desktop Relay.app"` to exit 0, and
   `codesign -dvv` on it to show `Identifier=dev.vitruvian.vrelay` and
   `Format=app bundle`.
 - [ ] **Step 5: Commit** with the message `feat(vrelay): ship the app bundle in releases`.
@@ -246,15 +246,15 @@ unless they start with `docs/` or `.github/`.
 **Interfaces:**
 - Consumes: Task 1 and Task 2 (`sign_app`, `Expected.app`).
 - Produces:
-  - `Paths.app` = `share/Vitruvian Relay.app`.
+  - `Paths.app` = `share/Vitruvian Desktop Relay.app`.
   - `Paths.app_bin` = `app_executable(&app)`.
   - `Paths.bin` keeps its path. After an install it is a link with the target
-    `Vitruvian Relay.app/Contents/MacOS/vrelay`.
+    `Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`.
   - Plists get `__BIN__` = `app_bin`.
   - `agents install --command` still gets `Paths.bin`.
-- Staging: `Vitruvian Relay.app.new`.
+- Staging: `Vitruvian Desktop Relay.app.new`.
 - `finish` order:
-  1. Move the current `app` to `Vitruvian Relay.app.old`, if any, and the
+  1. Move the current `app` to `Vitruvian Desktop Relay.app.old`, if any, and the
      current `bin` to `vrelay.old` (a file or a link).
   2. Rename the new app in.
   3. Create the link.
@@ -268,7 +268,7 @@ unless they start with `docs/` or `.github/`.
   the existing fake tools and a temp HOME:
   - `install_lays_out_app_and_link`: the app is a directory, `bin` is a
     symlink whose `read_link` equals
-    `Path::new("Vitruvian Relay.app/Contents/MacOS/vrelay")`, and
+    `Path::new("Vitruvian Desktop Relay.app/Contents/MacOS/vrelay")`, and
     `canonicalize(bin) == canonicalize(app_bin)`.
   - `plists_run_the_bundle`: both rendered plists have `ProgramArguments`
     first string = `app_bin`, XML-escaped, with the space intact. They also
@@ -285,13 +285,13 @@ unless they start with `docs/` or `.github/`.
     fake `codesign -R` is refused before anything is copied.
   - `uninstall_removes_app_and_link`.
   - In `desktop_tests.rs`, `one_off_wrapper_quotes_path_with_space`: the
-    wrapper for `/tmp/x/Vitruvian Relay.app/Contents/MacOS/vrelay` runs that
+    wrapper for `/tmp/x/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay` runs that
     path as a single argument. Assert on the rendered script and execute it
     with a fake binary.
 - [ ] **Step 2: Run** the tests. Expect FAIL.
 - [ ] **Step 3: Implement** the changes in the files listed.
 - [ ] **Step 4: Run** `bazel test //apps/suites/vitruvian-relay/connector/...`. Expect PASS.
-- [ ] **Step 5: Commit** with the message `feat(vrelay): install vrelay as Vitruvian Relay.app`.
+- [ ] **Step 5: Commit** with the message `feat(vrelay): install vrelay as Vitruvian Desktop Relay.app`.
 
 ### Task 4: Reading permission state
 
@@ -463,7 +463,7 @@ call the crate rather than FFI of their own.
        `Give remote calls Full Disk Access? This reaches everything, including Mail, Messages and other apps' data. Most people should say no.`
        On a yes it calls `opener.open_url(FullDiskAccess.settings_url())`
        and `opener.reveal(app)`, then prints
-       `Click + below the list in System Settings, then drag Vitruvian Relay from the Finder window into it.`
+       `Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the Finder window into it.`
   6. If anything was chosen (other than Full Disk Access): `write_request`,
      `status::nudge_agent`, then poll `status::permissions` every second for
      up to 120 seconds, until every requested item has left NotAsked. Print
@@ -517,7 +517,7 @@ call the crate rather than FFI of their own.
     3. Containing `screencapture`: Screen Recording.
     4. Else, Full Disk Access.
   - It returns
-    `\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → <pane> → Vitruvian Relay, or run vrelay permissions on the Mac.`
+    `\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → <pane> → Vitruvian Desktop Relay, or run vrelay permissions on the Mac.`
     The panes are `Files & Folders` for folders, `Automation` for
     AppleScript, `Screen & System Audio Recording` for Screen Recording, and
     `Full Disk Access` for the rest.
@@ -571,7 +571,7 @@ call the crate rather than FFI of their own.
 **Files:**
 - Modify: `.github/workflows/vitruvian-relay-connector-release.yaml`. In
   "Notarise vrelay and install":
-  1. Also `ditto -c -k --keepParent "Vitruvian Relay.app"`.
+  1. Also `ditto -c -k --keepParent "Vitruvian Desktop Relay.app"`.
   2. Submit it with `notarytool --wait`.
   3. `xcrun stapler staple` the app before `pack`.
   4. Verify it with `codesign --verify --strict --deep -R="$requirement"`.
@@ -589,7 +589,7 @@ call the crate rather than FFI of their own.
 2. Do a live check on James's Mac:
    1. `bazel run //apps/suites/vitruvian-relay/connector/scripts:install`.
    2. `~/.local/share/vrelay/vrelay status` shows "Signed in", the link
-      connected, and a Permissions block "checked as Vitruvian Relay".
+      connected, and a Permissions block "checked as Vitruvian Desktop Relay".
    3. `launchctl print gui/$(id -u)/com.vitruvian.vrelay` shows the program
       inside the bundle.
    4. `log show` for TCC after a `vrelay permissions` run names

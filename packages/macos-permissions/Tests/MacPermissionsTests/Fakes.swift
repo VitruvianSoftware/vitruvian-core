@@ -146,14 +146,38 @@ final class FakeAsker: PermissionAsker, @unchecked Sendable {
     private let lock = NSLock()
     private var askedIDs: [String] = []
     private var openedPermissions: [MacPermission] = []
+    private var askedHelperIDs: [String] = []
+    private var askHelperResult = false
+    private var onAskHelper: (@Sendable () async -> Void)?
 
     /// The IDs of the requirements asked for, in order.
     var asked: [String] { lock.withLock { askedIDs } }
     /// The permissions whose Settings pane was opened, in order.
     var opened: [MacPermission] { lock.withLock { openedPermissions } }
 
+    /// The IDs the helper was asked for, in order.
+    var askedHelper: [String] { lock.withLock { askedHelperIDs } }
+
+    /// What `askHelper` returns (false by default, like the protocol's default),
+    /// and what runs while it waits, so a test can look at the center mid-ask.
+    func answerHelper(_ result: Bool, during: (@Sendable () async -> Void)? = nil) {
+        lock.withLock {
+            askHelperResult = result
+            onAskHelper = during
+        }
+    }
+
     func ask(_ requirement: PermissionRequirement) async {
         lock.withLock { askedIDs.append(requirement.id) }
+    }
+
+    func askHelper(_ requirement: PermissionRequirement) async -> Bool {
+        let (result, during) = lock.withLock { () -> (Bool, (@Sendable () async -> Void)?) in
+            askedHelperIDs.append(requirement.id)
+            return (askHelperResult, onAskHelper)
+        }
+        await during?()
+        return result
     }
 
     func openSettings(_ permission: MacPermission) {
@@ -251,4 +275,33 @@ final class URLRecorder: @unchecked Sendable {
     var urls: [URL] { lock.withLock { opened } }
 
     func open(_ url: URL) { lock.withLock { opened.append(url) } }
+}
+
+/// Waits, and notes the moment it is cancelled. Stands in for a helper fetch
+/// that stops when cancelled, or for the time limit's own timer.
+final class CancellationWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelledAt: ContinuousClock.Instant?
+
+    /// When the wait was cancelled; nil if it wasn't (yet).
+    var cancelled: ContinuousClock.Instant? { lock.withLock { cancelledAt } }
+
+    func wait(_ duration: Duration) async throws {
+        do {
+            try await Task.sleep(for: duration)
+        } catch {
+            lock.withLock { cancelledAt = ContinuousClock.now }
+            throw error
+        }
+    }
+}
+
+/// Records strings from any thread, in order.
+final class StringLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+
+    var all: [String] { lock.withLock { entries } }
+
+    func append(_ entry: String) { lock.withLock { entries.append(entry) } }
 }

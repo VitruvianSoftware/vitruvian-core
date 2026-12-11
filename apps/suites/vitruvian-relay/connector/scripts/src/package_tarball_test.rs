@@ -170,14 +170,14 @@ fn the_package_target_makes_the_release_tarball() {
         "node_modules/@wonderwhy-er/desktop-commander",
         // The app vrelay runs from, beside the bare vrelay that updaters up
         // to 0.1.5 look for.
-        "Vitruvian Relay.app",
-        "Vitruvian Relay.app/Contents",
-        "Vitruvian Relay.app/Contents/Info.plist",
-        "Vitruvian Relay.app/Contents/PkgInfo",
-        "Vitruvian Relay.app/Contents/MacOS",
-        "Vitruvian Relay.app/Contents/MacOS/vrelay",
-        "Vitruvian Relay.app/Contents/Resources",
-        "Vitruvian Relay.app/Contents/Resources/AppIcon.icns",
+        "Vitruvian Desktop Relay.app",
+        "Vitruvian Desktop Relay.app/Contents",
+        "Vitruvian Desktop Relay.app/Contents/Info.plist",
+        "Vitruvian Desktop Relay.app/Contents/PkgInfo",
+        "Vitruvian Desktop Relay.app/Contents/MacOS",
+        "Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
+        "Vitruvian Desktop Relay.app/Contents/Resources",
+        "Vitruvian Desktop Relay.app/Contents/Resources/AppIcon.icns",
     ] {
         let full = format!("{folder}/{want}");
         assert!(
@@ -384,7 +384,7 @@ fn the_package_target_makes_the_release_tarball() {
         format!("vrelay {version}")
     );
     // So is the app's, which is the same program.
-    let app = unpacked.join(&folder).join("Vitruvian Relay.app");
+    let app = unpacked.join(&folder).join("Vitruvian Desktop Relay.app");
     let said = Command::new(app.join("Contents/MacOS/vrelay"))
         .arg("version")
         .output()
@@ -549,4 +549,161 @@ fn a_release_is_not_built_for_the_wrong_version_or_off_a_mac() {
         assert!(String::from_utf8_lossy(&ran.stderr).contains("Apple silicon"));
         assert!(!out.exists());
     }
+}
+
+/// The same `package` target with `--setup-app`: the setup window (a stand-in
+/// app, since the real one is a macOS-only Bazel target) is inside the app in
+/// the tarball, the installer's seal covers it, and the rest of the listing is
+/// what it is without the flag. Unsigned, so on a Mac it is signed ad hoc, with
+/// the real `codesign`, nested app first.
+#[test]
+fn the_package_target_puts_the_setup_app_inside_the_app_when_given_one() {
+    let rf = runfiles();
+    let package = rf.join("_main/apps/suites/vitruvian-relay/connector/scripts/package");
+    let base = std::env::var_os("TEST_TMPDIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("vrelay-package-setup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    // A stand-in setup app that codesign accepts on a Mac: an Info.plist
+    // naming the executable, and a real Mach-O (the vrelay binary) as it.
+    let app = base.join("src/Vitruvian Desktop Relay Setup.app");
+    std::fs::create_dir_all(app.join("Contents/MacOS")).unwrap();
+    std::fs::write(
+        app.join("Contents/Info.plist"),
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>VitruvianDesktopRelaySetup</string>
+<key>CFBundleIdentifier</key><string>dev.vitruvian.vrelay.setup</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+"#,
+    )
+    .unwrap();
+    std::fs::copy(
+        rf.join("_main/apps/suites/vitruvian-relay/connector/vrelay"),
+        app.join("Contents/MacOS/VitruvianDesktopRelaySetup"),
+    )
+    .unwrap();
+    let run = |out: &Path, setup: Option<&Path>| {
+        let mut cmd = Command::new(&package);
+        cmd.arg("--out")
+            .arg(out)
+            .arg("--allow-any-platform")
+            .env("RUNFILES_DIR", &rf);
+        if let Some(s) = setup {
+            cmd.arg("--setup-app").arg(s);
+        }
+        let ran = cmd.output().unwrap();
+        assert!(
+            ran.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&ran.stdout),
+            String::from_utf8_lossy(&ran.stderr)
+        );
+        String::from_utf8_lossy(&ran.stdout).into_owned()
+    };
+    let tarball_of = |out: &Path| {
+        std::fs::read_dir(out)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .find(|p| p.to_string_lossy().ends_with(".tar.gz"))
+            .expect("a tarball")
+    };
+    let without = base.join("without");
+    run(&without, None);
+    let with = base.join("with");
+    let said = run(&with, Some(&app));
+    assert!(said.contains("Vitruvian Desktop Relay Setup.app"), "{said}");
+    let before = tar_list(&tarball_of(&without));
+    let after = tar_list(&tarball_of(&with));
+    let nested = "Contents/Helpers/Vitruvian Desktop Relay Setup.app";
+    let exe = format!("{nested}/Contents/MacOS/VitruvianDesktopRelaySetup");
+    let folder = before[0].clone();
+    let app_in = format!("{folder}/Vitruvian Desktop Relay.app");
+    assert!(
+        !before
+            .iter()
+            .any(|n| n.starts_with(&format!("{app_in}/Contents/Helpers"))),
+        "the flag was not given, but the app holds a helper"
+    );
+    for want in [nested.to_string(), exe] {
+        let full = format!("{app_in}/{want}");
+        assert!(after.iter().any(|n| n == &full), "{full} not in {after:#?}");
+    }
+    // Everything else is the same entries; only the helper's were added
+    // (the app's signature files, if signed on a Mac, are inside the app's
+    // own folders, so they are left out of the comparison).
+    let helper = format!("{app_in}/Contents/Helpers");
+    let strip = |names: &[String]| -> Vec<String> {
+        names
+            .iter()
+            .filter(|n| !n.contains("/_CodeSignature"))
+            .cloned()
+            .collect()
+    };
+    let added: Vec<String> = strip(&after)
+        .into_iter()
+        .filter(|n| !strip(&before).contains(n))
+        .collect();
+    assert!(
+        added
+            .iter()
+            .all(|n| n == &helper || n.starts_with(&format!("{helper}/"))),
+        "{added:#?}"
+    );
+    assert!(strip(&before).iter().all(|n| after.contains(n)));
+    // The installer in the tarball is sealed with the helper in the app: it
+    // accepts the folder, and not the folder with the helper changed.
+    let unpacked = base.join("unpacked");
+    std::fs::create_dir_all(&unpacked).unwrap();
+    unpack_file(&tarball_of(&with), &unpacked, &LIMITS, &folder).unwrap();
+    let verify = || {
+        Command::new(unpacked.join(&folder).join("install"))
+            .arg("--verify-payload")
+            .arg(unpacked.join(&folder))
+            .output()
+            .unwrap()
+    };
+    let ok = verify();
+    assert!(
+        ok.status.success(),
+        "{}",
+        String::from_utf8_lossy(&ok.stderr)
+    );
+    let helper_exe = unpacked
+        .join(&folder)
+        .join("Vitruvian Desktop Relay.app/Contents/Helpers/Vitruvian Desktop Relay Setup.app/Contents/MacOS/VitruvianDesktopRelaySetup");
+    let mut bytes = std::fs::read(&helper_exe).unwrap();
+    let last = bytes.len() - 1;
+    bytes[last] ^= 1;
+    std::fs::write(&helper_exe, bytes).unwrap();
+    let tampered = verify();
+    assert!(!tampered.status.success());
+    assert!(
+        String::from_utf8_lossy(&tampered.stderr).contains("does not match"),
+        "{}",
+        String::from_utf8_lossy(&tampered.stderr)
+    );
+    // Something that is not a setup app is refused before anything is written.
+    let bad = base.join("bad");
+    let ran = Command::new(&package)
+        .arg("--out")
+        .arg(&bad)
+        .arg("--allow-any-platform")
+        .arg("--setup-app")
+        .arg(base.join("nowhere.zip"))
+        .env("RUNFILES_DIR", &rf)
+        .output()
+        .unwrap();
+    assert!(!ran.status.success());
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("nowhere.zip"));
+    assert!(
+        !std::fs::read_dir(&bad)
+            .map(|d| d.count() > 0)
+            .unwrap_or(false),
+        "a refused package left files behind"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }

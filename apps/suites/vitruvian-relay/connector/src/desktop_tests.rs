@@ -1361,18 +1361,18 @@ fn the_wrapper_stops_the_command_when_launchd_boots_the_job_out() {
     let _ = std::fs::remove_dir_all(&w.dir);
 }
 
-/// vrelay runs from `Vitruvian Relay.app`, whose name has a space: the job
+/// vrelay runs from `Vitruvian Desktop Relay.app`, whose name has a space: the job
 /// must run the executable inside it as one argument, never split in two.
 #[test]
 fn one_off_wrapper_quotes_path_with_space() {
     // The rendered plist names the whole path as one program argument.
-    let exe = PathBuf::from("/tmp/x/Vitruvian Relay.app/Contents/MacOS/vrelay");
+    let exe = PathBuf::from("/tmp/x/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay");
     let dir = PathBuf::from("/s/oneoff-1");
     let args = vec!["status".to_string()];
     let xml = job_plist(&spec(&dir, &args, &[], &exe)).unwrap();
     assert!(
         xml.contains(
-            "<string>/tmp/x/Vitruvian Relay.app/Contents/MacOS/vrelay</string>\n    \
+            "<string>/tmp/x/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay</string>\n    \
              <string>status</string>"
         ),
         "{xml}"
@@ -1383,7 +1383,9 @@ fn one_off_wrapper_quotes_path_with_space() {
     // And run as launchd would run it: the plist's own ProgramArguments, with
     // a fake vrelay at such a path that prints its arguments.
     let w = Wrapper::new("desk-wrap-space");
-    let app_exe = w.dir.join("x/Vitruvian Relay.app/Contents/MacOS/vrelay");
+    let app_exe = w
+        .dir
+        .join("x/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay");
     std::fs::create_dir_all(app_exe.parent().unwrap()).unwrap();
     std::fs::write(
         &app_exe,

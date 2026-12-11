@@ -301,7 +301,7 @@ fn a_damaged_slot_is_an_error_not_unfilled() {
 }
 
 /// A release folder: node_modules, the plists, a fake `install` carrying the
-/// unfilled slot, `Vitruvian Relay.app` around a copy of `vrelay`, and (if
+/// unfilled slot, `Vitruvian Desktop Relay.app` around a copy of `vrelay`, and (if
 /// asked) a plugin folder.
 fn release(name: &str, plugin: bool) -> PathBuf {
     let r = test_dir(name).join("vrelay-9.9.9");
@@ -468,7 +468,7 @@ fn payload_detects_changed_app_byte() {
     std::fs::write(&plist, b).unwrap();
     let err = verify(&r, &e).unwrap_err();
     assert!(
-        err.contains("Vitruvian Relay.app") && err.contains("does not match"),
+        err.contains("Vitruvian Desktop Relay.app") && err.contains("does not match"),
         "{err}"
     );
 }

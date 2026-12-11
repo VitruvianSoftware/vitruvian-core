@@ -39,6 +39,11 @@ program started from Terminal gets Terminal's permissions, not its own.
 - `automation(bundle_id) -> State`: whether this program may control another
   app with Apple Events (AppleScript), for example `com.apple.systemevents`.
   The other app usually has to be running to get an answer.
+- `automation_code(bundle_id) -> Option<i32>`: the raw code behind
+  `automation` (0, -1743, -1744, or an error). `AE_TARGET_NOT_RUNNING` (-600)
+  is what it says when the other app is not running: no answer, which is not a
+  "no". A caller that wants to remember the last answer can tell that case
+  apart from other failures with it.
 - `responsible_path() -> Option<PathBuf>`: the program macOS checks.
 - `request_automation(bundle_id)`, `request_accessibility()` and
   `request_screen_capture()`: these *do* ask. Only call them when the person

@@ -34,6 +34,12 @@ load("//tools/pipeline:defs.bzl", "pipeline_unit")
 #   bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- --out <dir> [--sign]
 # and `:publish` attaches what it wrote to the release.
 
+# The app icon, used by label by the setup app (../setup) so it is not copied.
+exports_files(
+    ["macos/AppIcon.icns"],
+    visibility = ["//apps/suites/vitruvian-relay:__subpackages__"],
+)
+
 _DEPS = [
     "//apps/suites/vitruvian-relay/connector:vitruvian_relay_connector",
     "@crates//:libc",
@@ -64,6 +70,7 @@ rust_library(
         "com.vitruvian.vrelay.update.plist",
         "macos/AppIcon.icns",
         "macos/Info.plist.in",
+        "macos/vrelay.entitlements",
         "src/search_probe.mjs",
     ],
     crate_name = "vrelay_install",
@@ -86,7 +93,7 @@ rust_binary(
     deps = _DEPS + [":vrelay_install"],
 )
 
-# The release tarball: vrelay, Vitruvian Relay.app (src/bundle.rs), install,
+# The release tarball: vrelay, Vitruvian Desktop Relay.app (src/bundle.rs), install,
 # both plists, desktop-commander's node_modules and, once connector/plugin/
 # exists, plugin/. The plugin
 # folder's files come from the connector's `plugin_files` filegroup, so adding

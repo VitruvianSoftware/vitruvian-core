@@ -76,16 +76,25 @@ the Mac (with vrelay running):
 ~/.local/share/vrelay/vrelay permissions
 ```
 
-It asks about Desktop, Documents and Downloads (the ones `allowed_folders`
-reaches into), then makes macOS show its dialogs on the Mac's screen. The
-dialogs name "Vitruvian Relay". Tell the person to click Allow if they want
-remote calls to use that folder. It then asks about AppleScript, Accessibility
-and Screen Recording, each defaulting to no. Skipped items and other folders
+On the Mac's own screen that opens the setup window (the app "Vitruvian Desktop
+Relay Setup") and prints how to do it in the terminal instead. Opening the
+Vitruvian Desktop Relay app does the same. Over SSH, with
+`vrelay permissions --terminal`, or when this release has no setup app, it asks
+in the terminal, as follows.
+
+The terminal flow asks about Desktop, Documents and Downloads (the ones
+`allowed_folders` reaches into), then makes macOS show its dialogs on the Mac's
+screen. The dialogs name "Vitruvian Desktop Relay". Tell the person to click
+Allow if they want remote calls to use that folder. It then asks about
+AppleScript, Accessibility and Screen Recording, each defaulting to no. Skipped items and other folders
 still ask later, the first time a remote call needs them. The call waits for
 an answer, and fails if nobody answers in time (90 seconds at most).
+Accessibility and Screen Recording (and Full Disk Access, if chosen) are
+switched on in System Settings, not in a dialog: the command opens each pane in
+turn, with the app shown in Finder, and waits up to three minutes for each.
 
 The `status` tool shows where each one stands. To change one later: System
-Settings → Privacy & Security → the item's pane → Vitruvian Relay. Don't Allow
+Settings → Privacy & Security → the item's pane → Vitruvian Desktop Relay. Don't Allow
 sticks: the call keeps failing until the person turns it on there.
 
 Do not suggest Full Disk Access unless the person asks for it: it opens every

@@ -22,9 +22,11 @@
 # (apps/suites/vitruvian-relay/relay). Modelled on vitruvian-slack-mcp-image.yaml,
 # which explains each step. The differences: the image name and paths; the build context is the relay
 # WORKSPACE (apps/suites/vitruvian-relay, where Cargo.lock lives) with the
-# Dockerfile named by -f; and the second named build context is `mcpauth`
+# Dockerfile named by -f; and the named build contexts are `mcpauth`
 # (packages/mcp-auth), the shared token checker the relay
-# path-depends on.
+# path-depends on, and `macospermissions` (packages/macos-permissions/rust),
+# whose manifest cargo needs because the connector, a workspace member,
+# path-depends on it (the relay never compiles it).
 #
 # Deploying is automatic: the `main` tag pushed below is watched by
 # argocd-image-updater (gitops/argocd/platform/argocd-image-updater/resources/
@@ -68,6 +70,9 @@ on:
       - '!packages/mcp-auth/**/BUILD.bazel'
       - '!packages/mcp-auth/**/OWNERS'
       - '!packages/mcp-auth/**/*.md'
+      # The connector's path dependency: cargo reads its manifest to load the
+      # workspace; its source never reaches the image.
+      - 'packages/macos-permissions/rust/Cargo.toml'
       - '.github/workflows/vitruvian-relay-image.yaml'
       - '.github/workflows/_rust-image-build.yaml'
   # PR runs BUILD AND VERIFY BUT DO NOT PUSH. This is the only place the image
@@ -111,6 +116,9 @@ on:
       - '!packages/mcp-auth/**/BUILD.bazel'
       - '!packages/mcp-auth/**/OWNERS'
       - '!packages/mcp-auth/**/*.md'
+      # The connector's path dependency: cargo reads its manifest to load the
+      # workspace; its source never reaches the image.
+      - 'packages/macos-permissions/rust/Cargo.toml'
       - '.github/workflows/vitruvian-relay-image.yaml'
       - '.github/workflows/_rust-image-build.yaml'
 
@@ -133,7 +141,7 @@ jobs:
       image-name: vitruvian-relay
       context: apps/suites/vitruvian-relay
       dockerfile: apps/suites/vitruvian-relay/relay/Dockerfile
-      build-contexts: mcpauth=packages/mcp-auth
+      build-contexts: mcpauth=packages/mcp-auth macospermissions=packages/macos-permissions/rust
       # No writable mount at all: the relay keeps devices and calls in Postgres
       # and writes nothing to disk, so the pod gets no volume or emptyDir and
       # this check gets no --tmpfs either. If the relay ever needs to write

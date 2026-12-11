@@ -29,11 +29,10 @@ metadata:
     - permissions
     - tcc
     - swiftui
-    - rust
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core
     backstage.io/source-location: url:https://github.com/VitruvianSoftware/vitruvian-core/tree/main/packages/macos-permissions
-    vitruvian.dev/bazel-target: //packages/macos-permissions:MacPermissions, //packages/macos-permissions/rust:macos_permissions
+    vitruvian.dev/bazel-target: //packages/macos-permissions:MacPermissions
 spec:
   type: library
   lifecycle: production

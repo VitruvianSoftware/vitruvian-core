@@ -32,6 +32,8 @@ public struct HelperStatusSource: PermissionStatusSource {
 
     private let fetch: @Sendable () async throws -> HelperPermissionReport
     private let timeLimit: Duration
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private let beforeStoringTasks: (@Sendable () -> Void)?
 
     /// `fetch` asks the helper for its report and throws if it can't be
     /// reached. One that takes longer than `timeLimit` reads as not responding;
@@ -40,8 +42,22 @@ public struct HelperStatusSource: PermissionStatusSource {
         timeLimit: Duration = HelperStatusSource.defaultTimeLimit,
         fetch: @escaping @Sendable () async throws -> HelperPermissionReport
     ) {
+        self.init(timeLimit: timeLimit, sleep: { try await Task.sleep(for: $0) }, fetch: fetch)
+    }
+
+    /// Tests pass `sleep` to see the timer cancelled, and `beforeStoringTasks`
+    /// to hold set-up between starting the fetch and the timer and storing
+    /// them, which is where a near-zero time limit can already have run out.
+    init(
+        timeLimit: Duration,
+        sleep: @escaping @Sendable (Duration) async throws -> Void,
+        beforeStoringTasks: (@Sendable () -> Void)? = nil,
+        fetch: @escaping @Sendable () async throws -> HelperPermissionReport
+    ) {
         self.fetch = fetch
         self.timeLimit = timeLimit
+        self.sleep = sleep
+        self.beforeStoringTasks = beforeStoringTasks
     }
 
     public func status(for requirement: PermissionRequirement) async -> RequirementStatus {
@@ -89,6 +105,8 @@ public struct HelperStatusSource: PermissionStatusSource {
     private func fetchWithinLimit() async -> Outcome {
         let fetch = fetch
         let timeLimit = timeLimit
+        let sleep = sleep
+        let beforeStoringTasks = beforeStoringTasks
         return await withCheckedContinuation { caller in
             let race = OSAllocatedUnfairLock(initialState: Race(caller: caller))
             @Sendable func finish(_ outcome: Outcome) {
@@ -108,15 +126,22 @@ public struct HelperStatusSource: PermissionStatusSource {
                 }
             }
             let timer = Task {
-                do { try await Task.sleep(for: timeLimit) } catch { return }
+                do { try await sleep(timeLimit) } catch { return }
                 finish(.timedOut)
             }
-            let fetchWon = race.withLock { state in
+            beforeStoringTasks?()
+            let alreadyFinished = race.withLock { state in
                 state.fetching = fetching
                 state.timer = timer
                 return state.caller == nil
             }
-            if fetchWon { timer.cancel() }
+            // One side finished before the tasks were stored, so `finish`
+            // had nothing to cancel: the fetch that answered fast, or a timer
+            // with a near-zero limit. Cancel both; the finished one is done anyway.
+            if alreadyFinished {
+                fetching.cancel()
+                timer.cancel()
+            }
         }
     }
 }
