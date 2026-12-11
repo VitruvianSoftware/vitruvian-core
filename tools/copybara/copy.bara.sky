@@ -853,6 +853,9 @@ COMPONENTS = [
         "extra_exports": {
             "packages/colab-gpu": "colab-gpu",
             "packages/macos-permissions": "macos-permissions",
+            # The permissions package's Package.swift lists it (tests only), and
+            # SwiftPM resolves it beside macos-permissions/ at the mirror root.
+            "packages/macos-test-support": "macos-test-support",
         },
         "export_transformations": [
             core.replace(
