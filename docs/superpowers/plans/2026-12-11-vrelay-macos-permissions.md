@@ -555,7 +555,18 @@ call the crate rather than FFI of their own.
   the README anchors) and `bazel run //tools/format`.
 - [ ] **Step 3: Commit** with the message `docs(vrelay): document vrelay permissions and the app bundle`.
 
-### Task 8 (separate PR, protected path): notarize and staple the app
+### Task 8 (separate PR, protected path): notarize the app
+
+> **Ruling (final review, 2026-12-11): do not staple.** `package` seals the
+> app's tree hash into the signed `install`, so stapling it afterwards (which
+> adds `Contents/CodeResources`) would make every `install --from` fail its
+> hash check. Notarize the zipped app and verify the result, but don't run
+> `stapler`. Releases are fetched with `curl`, so they carry no quarantine
+> flag and macOS never looks for a stapled ticket. The same PR also adds the
+> Cargo path dependency on `packages/macos-permissions/rust`, the relay
+> Dockerfile `COPY`, and the `macospermissions` named context in
+> `vitruvian-relay-image.yaml`. It also corrects the README's notarization
+> line.
 
 **Files:**
 - Modify: `.github/workflows/vitruvian-relay-connector-release.yaml`. In
