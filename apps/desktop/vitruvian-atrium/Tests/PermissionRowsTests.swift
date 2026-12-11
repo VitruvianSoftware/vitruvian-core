@@ -3,6 +3,9 @@
 
 import CoreBluetooth
 import Foundation
+#if canImport(MacPermissions)
+import MacPermissions
+#endif
 import VitruvianAtriumCore
 import VitruvianAtriumServices
 import VitruvianAtriumUI
@@ -19,15 +22,18 @@ enum PermissionRowsTests {
     static func run(_ suite: TestSuite) {
         rows(suite)
         rowText(suite)
+        rowRules(suite)
         prompts(suite)
+        usageDescriptions(suite)
         statusReads(suite)
     }
 
     private static func rows(_ suite: TestSuite) {
         suite.expect(added.allSatisfy { AppPermission.allCases.contains($0) },
                      "Settings › Permissions and the first-run step list Local Network, Bluetooth and System Events")
-        suite.expect(AppPermission.allCases.filter { $0.isUsedByTools } == [.localNetwork, .automationSystemEvents],
-                     "only the rows no feature of Atrium's own uses say the extensions and tools use them")
+        suite.expect(AppPermission.allCases.filter { $0.isUsedByTools }
+                        == [.microphone, .localNetwork, .automationSystemEvents],
+                     "Microphone (Vitruvian Scribe), Local Network and System Events are the grants tools may use")
         suite.expect(AppFeature.dependents(on: .bluetooth) == [.monitorPower],
                      "Bluetooth is used by the Power monitor, which reads the battery of connected devices")
         suite.expect(AppFeature.dependents(on: .localNetwork).isEmpty
@@ -54,16 +60,65 @@ enum PermissionRowsTests {
                          "the Local Network row names the tools that use it in \(language.rawValue)")
             suite.expect(AppPermission.automationSystemEvents.explainer(hub).contains("Vitruvian Remote"),
                          "the System Events row names Vitruvian Remote in \(language.rawValue)")
+            suite.expect(AppPermission.microphone.explainer(hub).contains("Vitruvian Scribe"),
+                         "the Microphone row names Vitruvian Scribe's dictation in \(language.rawValue)")
+            suite.expect(!hub.localNetworkPressRequest.isEmpty && !hub.localNetworkChecking.isEmpty
+                            && hub.localNetworkPressRequest.contains(hub.requestButton),
+                         "the Local Network row's notes have text and name the Request button in \(language.rawValue)")
             suite.expect(!hub.usedByTools.isEmpty && !hub.localNetworkSettingsHint.isEmpty,
                          "the tools line and the Local Network hint have text in \(language.rawValue)")
             if language != .enUS {
                 suite.expect(hub.usedByTools != english.usedByTools
-                                && hub.localNetworkSettingsHint != english.localNetworkSettingsHint,
-                             "the tools line and the Local Network hint are translated in \(language.rawValue)")
+                                && hub.localNetworkSettingsHint != english.localNetworkSettingsHint
+                                && hub.localNetworkPressRequest != english.localNetworkPressRequest
+                                && hub.localNetworkChecking != english.localNetworkChecking
+                                && hub.explainMicrophone != english.explainMicrophone,
+                             "the tools line and the Local Network and Microphone text are translated in \(language.rawValue)")
             }
         }
         suite.expect(english.localNetworkSettingsHint == "In Privacy & Security, open Local Network.",
                      "macOS has no link to the Local Network page, so the row says where it is")
+    }
+
+    /// What the rows show, decided without drawing them.
+    private static func rowRules(_ suite: TestSuite) {
+        let hub = FeatureStrings.hub(.enUS)
+        typealias Rules = PermissionRowRules
+        // Atrium has not looked yet, and a tool may have made macOS ask:
+        // neither granted nor refused, and one press finds out.
+        suite.expect(Rules.chip(for: .notChecked) == .unknown
+                        && Rules.note(for: .notChecked, hub: hub) == "Press Request to check."
+                        && Rules.offersRequest(for: .notChecked),
+                     "Local Network before Atrium asks reads can't check, says to press Request, and offers it")
+        suite.expect(Rules.chip(for: .checking) == .unknown && Rules.note(for: .checking, hub: hub) == "Checking…"
+                        && !Rules.offersRequest(for: .checking),
+                     "while a request waits for its answer the row reads checking, with no second Request")
+        suite.expect(Rules.chip(for: .granted) == .granted && Rules.chip(for: .denied) == .missing
+                        && Rules.note(for: .granted, hub: hub) == nil && Rules.note(for: .denied, hub: hub) == nil
+                        && !Rules.offersRequest(for: .denied),
+                     "an answer reads as granted or not granted, with no note and no Request")
+        // Scribe's use is invisible to Atrium: with the recorder's
+        // microphone off, the row must not call the grant unused.
+        suite.expect(Rules.usageLines(for: .microphone, featureNames: [], hub: hub) == [hub.usedByTools]
+                        && !Rules.suggestsRevoking(.microphone, isGranted: true, featureNames: []),
+                     "Microphone with no feature on says tools can use it and never suggests revoking it")
+        suite.expect(Rules.usageLines(for: .microphone, featureNames: ["Screen recorder"], hub: hub)
+                        == [String(format: hub.usedByFormat, "Screen recorder"), hub.usedByTools],
+                     "Microphone with the recorder's microphone on names the recorder, then the tools")
+        suite.expect(Rules.usageLines(for: .camera, featureNames: [], hub: hub) == [hub.usedByNone]
+                        && Rules.suggestsRevoking(.camera, isGranted: true, featureNames: [])
+                        && !Rules.suggestsRevoking(.camera, isGranted: false, featureNames: [])
+                        && !Rules.suggestsRevoking(.camera, isGranted: true, featureNames: ["Camera preview"]),
+                     "a grant only features use is called unused, and offered for revoking, only when nothing on uses it")
+        // While the macOS dialog is up a read looks refused: only allowed, or
+        // the end of the wait, settles a request.
+        let wait = Permissions.localNetworkAnswerWait
+        suite.expect(wait == .seconds(30), "a request waits up to 30 seconds for the person to answer")
+        suite.expect(Permissions.localNetworkAnswer(after: .granted, waited: .zero) == .granted
+                        && Permissions.localNetworkAnswer(after: .denied, waited: .seconds(2)) == nil
+                        && Permissions.localNetworkAnswer(after: .unknown, waited: .seconds(29)) == nil
+                        && Permissions.localNetworkAnswer(after: .denied, waited: wait) == .denied,
+                     "allowed settles a request at once; refused or unknown only once the wait is over")
     }
 
     /// macOS shows these prompts in the language the person chose, from that
@@ -100,6 +155,24 @@ enum PermissionRowsTests {
                      "Local Network is read by browsing for a service type the app declares")
     }
 
+    /// macOS kills an app that asks for a resource whose usage string its
+    /// Info.plist lacks. Every row Atrium shows that needs one has one.
+    private static func usageDescriptions(_ suite: TestSuite) {
+        #if canImport(MacPermissions)
+        let info = ShippedResource.dictionary("Resources/Info.plist")
+        suite.expect(info != nil, "Info.plist reads back from the app directory")
+        let shown: [MacPermission] = [.bluetooth, .localNetwork, .microphone, .camera, .calendars, .automation,
+                                      .downloadsFolder, .desktopFolder, .documentsFolder]
+        let requirements = shown.map { PermissionRequirement($0, reason: "") }
+        let missing = missingUsageDescriptionKeys(for: requirements, infoDictionary: info)
+        suite.expect(missing.isEmpty, "Info.plist carries a usage string for every row that needs one, missing \(missing)")
+        suite.expect(missingUsageDescriptionKeys(for: requirements, infoDictionary: [:]).count == shown.count,
+                     "the check finds each key when Info.plist has none")
+        #else
+        suite.expect(true, "the usage string check needs the permissions package (Bazel builds only)")
+        #endif
+    }
+
     private static func statusReads(_ suite: TestSuite) {
         suite.expect(Permissions.AutomationTarget.systemEvents.rawValue == "com.apple.systemevents",
                      "System Events is asked about by its bundle id")
@@ -116,8 +189,8 @@ enum PermissionRowsTests {
             guard let scratch = ScratchDefaults.suite(named: name) else { return nil }
             return await Permissions.readLocalNetwork(in: scratch)
         }
-        suite.expect(state == .some(.undetermined),
-                     "Local Network reads not asked until Atrium has asked, got \(String(describing: state))")
+        suite.expect(state == .some(.notChecked),
+                     "Local Network reads not checked until Atrium has asked, got \(String(describing: state))")
         suite.expect(Date().timeIntervalSince(started) < 1, "reading Local Network before asking browses nothing")
     }
 

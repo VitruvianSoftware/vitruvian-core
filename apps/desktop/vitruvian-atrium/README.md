@@ -42,7 +42,9 @@ Reading a status never shows a macOS dialog; only a button press may.
 
 Extensions and tools you add run as Vitruvian Atrium's own child processes, so
 they run with Atrium's permissions: macOS asks on Atrium's behalf and shows
-Atrium's name in the dialog. The rows marked *tools* are there for them.
+Atrium's name in the dialog. The rows marked *tools* are there for them. Atrium
+can't see what a tool uses, so those rows say tools can use them and never
+suggest revoking the grant, even when no feature of Atrium's own is using it.
 
 | Permission | Why | Needed? |
 | --- | --- | --- |
@@ -54,7 +56,7 @@ Atrium's name in the dialog. The rows marked *tools* are there for them.
 | Finder automation | Moving files, emptying the Trash | Optional |
 | Playback automation | Dynamic Island playback controls | Optional |
 | App audio | The mixer, the island's music bars, the Mac's sound in recordings | Optional |
-| Microphone | Screen recordings when you turn it on; Vitruvian Scribe's dictation (*tools*) | Optional |
+| Microphone (*tools*) | Screen recordings when you turn it on; Vitruvian Scribe's dictation | Optional |
 | Camera | The camera preview | Optional |
 | App Management | Updating or removing apps the package manager installed | Optional |
 | Calendars | Upcoming events in the Dynamic Island | Optional |
@@ -64,12 +66,15 @@ Atrium's name in the dialog. The rows marked *tools* are there for them.
 
 Two rows behave differently because of how macOS works:
 
-- **Local Network** reads "Not granted" until you press Request in Atrium.
-  macOS has no call that reads it, so it is checked by browsing the network,
-  and a browse is what makes macOS ask. If a tool already asked, Request reads
-  the answer without a dialog. macOS has no link to the Local Network page
-  either: Open System Settings opens Privacy & Security, and the row says to
-  choose Local Network there.
+- **Local Network** reads "can't check" with "Press Request to check" until
+  you press Request in Atrium. macOS has no call that reads it, so it is
+  checked by browsing the network, and a browse is what makes macOS ask. A
+  tool may already have made macOS ask (Speaker's Cast does), so before that
+  first press Atrium shows neither granted nor not granted. Request reads the
+  answer, with no dialog if macOS already has one; while the dialog is up the
+  row reads "Checking…", for up to 30 seconds. macOS has no link to the Local
+  Network page either: Open System Settings opens Privacy & Security, and the
+  row says to choose Local Network there.
 - **System Events automation** reads "can't check" while System Events is not
   running, which is most of the time. Request starts it, hidden, and asks.
 

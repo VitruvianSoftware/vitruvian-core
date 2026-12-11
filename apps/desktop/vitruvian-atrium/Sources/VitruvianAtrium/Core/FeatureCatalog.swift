@@ -45,9 +45,9 @@ package enum FeatureGroup: String, CaseIterable {
 /// System permissions surfaced by the hub's transparency portal. The raw
 /// value is a stable identity: cases can be added but never renamed.
 ///
-/// The last three are there for the extensions and tools as much as for the
-/// app. Atrium starts each tool as a plain child process, so macOS asks on
-/// Atrium's behalf for whatever a tool touches.
+/// Some are there for the extensions and tools as much as for the app
+/// (`isUsedByTools`). Atrium starts each tool as a plain child process, so
+/// macOS asks on Atrium's behalf for whatever a tool touches.
 package enum AppPermission: String, CaseIterable {
     case accessibility, screenRecording, fullDiskAccess, filesAndFolders, notifications,
          automationFinder, automationPlayback, audioCapture, microphone, camera, appManagement, calendar,
@@ -654,12 +654,16 @@ extension AppPermission {
         }
     }
 
-    /// Used by the extensions and tools people add rather than by any
-    /// feature of the app's own, so no feature can say it needs the grant,
-    /// and the row never suggests taking it back.
+    /// Whether the extensions and tools people add may use this grant. They
+    /// run as the app's child processes, with its permissions, and the app
+    /// cannot see what they use. This is a separate question from whether a
+    /// feature of the app's own uses it (`AppFeature.activeFeatures`): the
+    /// Microphone row is used by the recorder when its microphone is on, and
+    /// by Vitruvian Scribe whenever it dictates. A row for a grant tools may
+    /// use says so, and never suggests taking it back.
     package var isUsedByTools: Bool {
         switch self {
-        case .localNetwork, .automationSystemEvents: return true
+        case .microphone, .localNetwork, .automationSystemEvents: return true
         default: return false
         }
     }

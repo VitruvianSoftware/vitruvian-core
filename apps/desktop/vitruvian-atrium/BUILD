@@ -846,6 +846,8 @@ swift_test(
         # ExternalToolManifestTests names the manifest file's own types.
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
         "//packages/agent-telemetry:AgentTelemetry",
+        # PermissionRowsTests holds Info.plist to the package's usage-string check.
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 

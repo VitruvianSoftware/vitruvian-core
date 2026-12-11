@@ -96,6 +96,7 @@ package final class Permissions: ObservableObject {
     /// is not running, which is most of the time.
     @Published package private(set) var systemEventsAutomation: AutomationStatus = .notDeterminable
     private var checkingLocalNetwork = false
+    private var askingLocalNetwork = false
     private var askingBluetooth: CBCentralManager?
     private var askingSystemEvents = false
 
@@ -112,8 +113,16 @@ package final class Permissions: ObservableObject {
         }
     }
 
-    package enum LocalNetworkPermissionState: Equatable {
-        case granted, denied, undetermined, unknown
+    package enum LocalNetworkPermissionState: Equatable, Sendable {
+        case granted, denied
+        /// Atrium has not asked, so it has not looked: a look browses the
+        /// network, and a browse would make macOS ask. Not the same as not
+        /// asked: a tool's own browse may have made macOS ask on Atrium's
+        /// behalf already, and macOS remembers that answer.
+        case notChecked
+        /// Atrium has just asked and is waiting for the answer.
+        case checking
+        case unknown
     }
 
     // `nonisolated(unsafe)`: `deinit` reads them too, once nothing else holds the object.
@@ -510,7 +519,7 @@ package final class Permissions: ObservableObject {
     /// Local Network as `defaults` remembers it. macOS has no call that reads
     /// it, so it is read by browsing, and a browse would make macOS ask:
     /// until Atrium has asked (the package's flag in `defaults`), this reads
-    /// not asked and browses nothing. Atrium cannot see a tool's own browse,
+    /// not checked and browses nothing. Atrium cannot see a tool's own browse,
     /// so only its Request button sets the flag. Without the package, as in a
     /// SwiftPM build, it cannot be checked.
     package nonisolated static func readLocalNetwork(in defaults: UserDefaults) async -> LocalNetworkPermissionState {
@@ -519,7 +528,7 @@ package final class Permissions: ObservableObject {
         switch status.overall {
         case .granted: return .granted
         case .denied: return .denied
-        case .notDetermined: return .undetermined
+        case .notDetermined: return .notChecked
         case .unknown: return .unknown
         }
         #else
@@ -533,7 +542,8 @@ package final class Permissions: ObservableObject {
     }
 
     package func refreshLocalNetwork() {
-        guard !checkingLocalNetwork else { return }
+        // While a request waits for its answer, its own reads decide.
+        guard !checkingLocalNetwork, !askingLocalNetwork else { return }
         checkingLocalNetwork = true
         Task { @MainActor [weak self] in
             let state = await Self.readLocalNetwork()
@@ -545,18 +555,42 @@ package final class Permissions: ObservableObject {
 
     /// Browses once, which makes macOS ask if nobody asked before (a tool may
     /// have), and remembers that Atrium has asked so later reads are live.
-    /// The dialog can outlast the browse, so the status is read again later.
+    /// The dialog can outlast the browse, and while it is up a read looks
+    /// refused, so the row reads checking and keeps reading
+    /// (`localNetworkAnswer(after:waited:)`) until the answer is in.
     package func requestLocalNetwork() {
         #if canImport(MacPermissions)
+        guard !askingLocalNetwork else { return }
+        askingLocalNetwork = true
+        localNetwork = .checking
         Task { @MainActor [weak self] in
             await LivePermissionAsker(defaults: .standard).ask(Self.localNetworkRequirement)
-            self?.refreshLocalNetwork()
-            try? await Task.sleep(for: .seconds(8))
-            self?.refreshLocalNetwork()
+            let started = ContinuousClock.now
+            var answer: LocalNetworkPermissionState?
+            while answer == nil {
+                let read = await Self.readLocalNetwork()
+                answer = Self.localNetworkAnswer(after: read, waited: ContinuousClock.now - started)
+                if answer == nil { try? await Task.sleep(for: .seconds(2)) }
+            }
+            guard let self else { return }
+            self.askingLocalNetwork = false
+            self.localNetwork = answer ?? .unknown
         }
         #else
         openLocalNetworkSettings()
         #endif
+    }
+
+    /// How long a request waits for the person to answer the macOS dialog.
+    nonisolated package static let localNetworkAnswerWait: Duration = .seconds(30)
+
+    /// What a read taken `waited` after asking says, or nil to read again.
+    /// Allowed is the answer at once. Anything else may only mean the dialog
+    /// is still up, so it counts once the wait is over.
+    nonisolated package static func localNetworkAnswer(after read: LocalNetworkPermissionState,
+                                                        waited: Duration) -> LocalNetworkPermissionState? {
+        if read == .granted { return .granted }
+        return waited >= localNetworkAnswerWait ? read : nil
     }
 
     /// macOS has no link that opens the Local Network page, so this opens

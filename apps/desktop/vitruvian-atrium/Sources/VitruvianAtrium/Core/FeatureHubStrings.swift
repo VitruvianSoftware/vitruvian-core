@@ -142,6 +142,11 @@ package struct FeatureHubStrings {
     package let usedByTools: String
     /// macOS has no link that opens the Local Network page itself.
     package let localNetworkSettingsHint: String
+    /// The Microphone row: the recorder’s use and Vitruvian Scribe’s.
+    package let explainMicrophone: String
+    /// Local Network before Atrium has asked: reading it then would make macOS ask.
+    package let localNetworkPressRequest: String
+    package let localNetworkChecking: String
 }
 
 extension FeatureStrings {
@@ -291,8 +296,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Vitruvian Speaker, Vitruvian Hub, Vitruvian TV, Vitruvian Remote가 이 네트워크에서 스피커, 디스플레이, TV, 휴대폰을 찾을 수 있게 합니다.",
         explainBluetooth: "시스템 모니터가 Bluetooth 마우스, 키보드, 헤드폰의 배터리 잔량을 읽을 수 있게 합니다.",
         explainAutomationSystemEvents: "Vitruvian Remote 에이전트가 System Events를 통해 키를 누르고 미디어 플레이어를 제어할 수 있게 합니다.",
-        usedByTools: "추가한 확장 프로그램과 도구가 사용합니다. 이들은 Vitruvian Atrium의 권한으로 실행됩니다.",
-        localNetworkSettingsHint: "개인정보 보호 및 보안에서 로컬 네트워크를 여세요."
+        usedByTools: "추가한 확장 프로그램과 도구도 사용할 수 있습니다. 이들은 Vitruvian Atrium의 권한으로 실행됩니다.",
+        localNetworkSettingsHint: "개인정보 보호 및 보안에서 로컬 네트워크를 여세요.",
+        explainMicrophone: "켜면 화면 녹화에 음성을 포함하고, Vitruvian Scribe가 받아쓰기하는 동안 음성을 들을 수 있게 합니다.",
+        localNetworkPressRequest: "확인하려면 요청을 누르세요.",
+        localNetworkChecking: "확인 중…"
     )
 }
 
@@ -421,8 +429,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Lets Vitruvian Speaker, Vitruvian Hub, Vitruvian TV and Vitruvian Remote find your speakers, displays, TV and phone on this network.",
         explainBluetooth: "Lets the System monitor read the battery level of your Bluetooth mouse, keyboard and headphones.",
         explainAutomationSystemEvents: "Lets Vitruvian Remote’s agent press keys and control media players through System Events.",
-        usedByTools: "Used by the extensions and tools you add, which run with Vitruvian Atrium’s permissions.",
-        localNetworkSettingsHint: "In Privacy & Security, open Local Network."
+        usedByTools: "Extensions and tools you add can use it, since they run with Vitruvian Atrium’s permissions.",
+        localNetworkSettingsHint: "In Privacy & Security, open Local Network.",
+        explainMicrophone: "Lets screen recordings include your voice when you turn it on, and lets Vitruvian Scribe hear you while you dictate.",
+        localNetworkPressRequest: "Press Request to check.",
+        localNetworkChecking: "Checking…"
     )
 
     package static let ptBR = FeatureHubStrings(
@@ -549,8 +560,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Deixa o Vitruvian Speaker, o Vitruvian Hub, o Vitruvian TV e o Vitruvian Remote encontrarem seus alto-falantes, telas, TV e celular nesta rede.",
         explainBluetooth: "Deixa o Monitor do sistema ler o nível de bateria do seu mouse, teclado e fones Bluetooth.",
         explainAutomationSystemEvents: "Deixa o agente do Vitruvian Remote pressionar teclas e controlar players de mídia pelo System Events.",
-        usedByTools: "Usado pelas extensões e ferramentas que você adiciona, que rodam com as permissões do Vitruvian Atrium.",
-        localNetworkSettingsHint: "Em Privacidade e Segurança, abra Rede Local."
+        usedByTools: "As extensões e ferramentas que você adiciona também podem usá-la, pois rodam com as permissões do Vitruvian Atrium.",
+        localNetworkSettingsHint: "Em Privacidade e Segurança, abra Rede Local.",
+        explainMicrophone: "Permite incluir sua voz nas gravações de tela quando você ativar e deixa o Vitruvian Scribe ouvir você enquanto dita.",
+        localNetworkPressRequest: "Clique em Solicitar para verificar.",
+        localNetworkChecking: "Verificando…"
     )
 
     package static let tr = FeatureHubStrings(
@@ -677,8 +691,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Vitruvian Speaker, Vitruvian Hub, Vitruvian TV ve Vitruvian Remote’un bu ağdaki hoparlörlerinizi, ekranlarınızı, TV’nizi ve telefonunuzu bulmasını sağlar.",
         explainBluetooth: "Sistem monitörünün Bluetooth fare, klavye ve kulaklıklarınızın pil düzeyini okumasını sağlar.",
         explainAutomationSystemEvents: "Vitruvian Remote aracısının System Events üzerinden tuşlara basmasını ve medya oynatıcıları denetlemesini sağlar.",
-        usedByTools: "Eklediğiniz uzantılar ve araçlar kullanır. Bunlar Vitruvian Atrium’ın izinleriyle çalışır.",
-        localNetworkSettingsHint: "Gizlilik ve Güvenlik bölümünde Yerel Ağ’ı açın."
+        usedByTools: "Eklediğiniz uzantılar ve araçlar da kullanabilir, çünkü Vitruvian Atrium’ın izinleriyle çalışırlar.",
+        localNetworkSettingsHint: "Gizlilik ve Güvenlik bölümünde Yerel Ağ’ı açın.",
+        explainMicrophone: "Açtığınızda ekran kayıtlarına sesinizi ekler ve dikte ederken Vitruvian Scribe’ın sizi duymasını sağlar.",
+        localNetworkPressRequest: "Denetlemek için İste’ye basın.",
+        localNetworkChecking: "Denetleniyor…"
     )
 
     package static let ru = FeatureHubStrings(
@@ -805,8 +822,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Позволяет Vitruvian Speaker, Vitruvian Hub, Vitruvian TV и Vitruvian Remote находить ваши колонки, дисплеи, телевизор и телефон в этой сети.",
         explainBluetooth: "Позволяет системному монитору читать заряд ваших Bluetooth-мыши, клавиатуры и наушников.",
         explainAutomationSystemEvents: "Позволяет агенту Vitruvian Remote нажимать клавиши и управлять медиаплеерами через System Events.",
-        usedByTools: "Используется добавленными вами расширениями и инструментами. Они работают с разрешениями Vitruvian Atrium.",
-        localNetworkSettingsHint: "В разделе «Конфиденциальность и безопасность» откройте «Локальная сеть»."
+        usedByTools: "Добавленные вами расширения и инструменты тоже могут его использовать: они работают с разрешениями Vitruvian Atrium.",
+        localNetworkSettingsHint: "В разделе «Конфиденциальность и безопасность» откройте «Локальная сеть».",
+        explainMicrophone: "Добавляет ваш голос в запись экрана, когда вы это включаете, и позволяет Vitruvian Scribe слышать вас во время диктовки.",
+        localNetworkPressRequest: "Нажмите «Запросить», чтобы проверить.",
+        localNetworkChecking: "Проверка…"
     )
 
     package static let es = FeatureHubStrings(
@@ -933,8 +953,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Permite que Vitruvian Speaker, Vitruvian Hub, Vitruvian TV y Vitruvian Remote encuentren tus altavoces, pantallas, televisor y teléfono en esta red.",
         explainBluetooth: "Permite que el Monitor del sistema lea la batería de tu ratón, teclado y auriculares Bluetooth.",
         explainAutomationSystemEvents: "Permite que el agente de Vitruvian Remote pulse teclas y controle reproductores multimedia mediante System Events.",
-        usedByTools: "Lo usan las extensiones y herramientas que añades, que se ejecutan con los permisos de Vitruvian Atrium.",
-        localNetworkSettingsHint: "En Privacidad y seguridad, abre Red local."
+        usedByTools: "Las extensiones y herramientas que añades también pueden usarlo, porque se ejecutan con los permisos de Vitruvian Atrium.",
+        localNetworkSettingsHint: "En Privacidad y seguridad, abre Red local.",
+        explainMicrophone: "Permite incluir tu voz en las grabaciones de pantalla al activarlo y que Vitruvian Scribe te oiga mientras dictas.",
+        localNetworkPressRequest: "Pulsa Solicitar para comprobarlo.",
+        localNetworkChecking: "Comprobando…"
     )
 
     package static let sk = FeatureHubStrings(
@@ -1061,8 +1084,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Umožňuje nástrojom Vitruvian Speaker, Vitruvian Hub, Vitruvian TV a Vitruvian Remote nájsť vaše reproduktory, displeje, televízor a telefón v tejto sieti.",
         explainBluetooth: "Umožňuje Systémovému monitoru čítať stav batérie vašej Bluetooth myši, klávesnice a slúchadiel.",
         explainAutomationSystemEvents: "Umožňuje agentovi Vitruvian Remote stláčať klávesy a ovládať prehrávače médií cez System Events.",
-        usedByTools: "Používajú ho rozšírenia a nástroje, ktoré pridáte. Bežia s povoleniami Vitruvian Atrium.",
-        localNetworkSettingsHint: "V časti Súkromie a bezpečnosť otvorte Lokálna sieť."
+        usedByTools: "Môžu ho používať aj rozšírenia a nástroje, ktoré pridáte, lebo bežia s povoleniami Vitruvian Atrium.",
+        localNetworkSettingsHint: "V časti Súkromie a bezpečnosť otvorte Lokálna sieť.",
+        explainMicrophone: "Po zapnutí umožňuje pridať váš hlas do nahrávok obrazovky a Vitruvian Scribe vás počuje počas diktovania.",
+        localNetworkPressRequest: "Ak to chcete overiť, stlačte Vyžiadať.",
+        localNetworkChecking: "Overuje sa…"
     )
 
     package static let de = FeatureHubStrings(
@@ -1189,8 +1215,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Lässt Vitruvian Speaker, Vitruvian Hub, Vitruvian TV und Vitruvian Remote deine Lautsprecher, Displays, deinen Fernseher und dein Telefon in diesem Netzwerk finden.",
         explainBluetooth: "Lässt den Systemmonitor den Akkustand deiner Bluetooth-Maus, -Tastatur und -Kopfhörer lesen.",
         explainAutomationSystemEvents: "Lässt den Agenten von Vitruvian Remote über System Events Tasten drücken und Mediaplayer steuern.",
-        usedByTools: "Wird von Erweiterungen und Werkzeugen genutzt, die du hinzufügst. Sie laufen mit den Berechtigungen von Vitruvian Atrium.",
-        localNetworkSettingsHint: "Öffne unter Datenschutz & Sicherheit den Bereich Lokales Netzwerk."
+        usedByTools: "Erweiterungen und Werkzeuge, die du hinzufügst, können sie auch nutzen, denn sie laufen mit den Berechtigungen von Vitruvian Atrium.",
+        localNetworkSettingsHint: "Öffne unter Datenschutz & Sicherheit den Bereich Lokales Netzwerk.",
+        explainMicrophone: "Nimmt deine Stimme auf Wunsch in Bildschirmaufnahmen auf und lässt Vitruvian Scribe dich beim Diktieren hören.",
+        localNetworkPressRequest: "Drücke Anfragen, um es zu prüfen.",
+        localNetworkChecking: "Wird geprüft…"
     )
 
     package static let fr = FeatureHubStrings(
@@ -1317,8 +1346,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Permet à Vitruvian Speaker, Vitruvian Hub, Vitruvian TV et Vitruvian Remote de trouver vos enceintes, écrans, téléviseur et téléphone sur ce réseau.",
         explainBluetooth: "Permet au Moniteur système de lire le niveau de batterie de votre souris, clavier et casque Bluetooth.",
         explainAutomationSystemEvents: "Permet à l’agent de Vitruvian Remote d’appuyer sur des touches et de contrôler les lecteurs multimédias via System Events.",
-        usedByTools: "Utilisé par les extensions et outils que vous ajoutez, qui fonctionnent avec les autorisations de Vitruvian Atrium.",
-        localNetworkSettingsHint: "Dans Confidentialité et sécurité, ouvrez Réseau local."
+        usedByTools: "Les extensions et outils que vous ajoutez peuvent aussi l’utiliser, car ils fonctionnent avec les autorisations de Vitruvian Atrium.",
+        localNetworkSettingsHint: "Dans Confidentialité et sécurité, ouvrez Réseau local.",
+        explainMicrophone: "Permet d’ajouter votre voix aux enregistrements d’écran si vous l’activez, et permet à Vitruvian Scribe de vous entendre pendant que vous dictez.",
+        localNetworkPressRequest: "Appuyez sur Demander pour vérifier.",
+        localNetworkChecking: "Vérification…"
     )
 
     package static let it = FeatureHubStrings(
@@ -1445,8 +1477,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Permette a Vitruvian Speaker, Vitruvian Hub, Vitruvian TV e Vitruvian Remote di trovare i tuoi altoparlanti, schermi, TV e telefono su questa rete.",
         explainBluetooth: "Permette al Monitor di sistema di leggere la batteria di mouse, tastiera e cuffie Bluetooth.",
         explainAutomationSystemEvents: "Permette all’agente di Vitruvian Remote di premere tasti e controllare i lettori multimediali tramite System Events.",
-        usedByTools: "Lo usano le estensioni e gli strumenti che aggiungi, che funzionano con i permessi di Vitruvian Atrium.",
-        localNetworkSettingsHint: "In Privacy e sicurezza, apri Rete locale."
+        usedByTools: "Anche le estensioni e gli strumenti che aggiungi possono usarlo, perché funzionano con i permessi di Vitruvian Atrium.",
+        localNetworkSettingsHint: "In Privacy e sicurezza, apri Rete locale.",
+        explainMicrophone: "Include la tua voce nelle registrazioni dello schermo quando lo attivi e permette a Vitruvian Scribe di sentirti mentre detti.",
+        localNetworkPressRequest: "Premi Richiedi per verificare.",
+        localNetworkChecking: "Verifica in corso…"
     )
 
     package static let ja = FeatureHubStrings(
@@ -1573,8 +1608,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Vitruvian Speaker、Vitruvian Hub、Vitruvian TV、Vitruvian Remoteが、このネットワーク上のスピーカー、ディスプレイ、テレビ、電話を見つけられるようにします。",
         explainBluetooth: "システムモニタがBluetoothのマウス、キーボード、ヘッドフォンのバッテリー残量を読み取れるようにします。",
         explainAutomationSystemEvents: "Vitruvian RemoteのエージェントがSystem Events経由でキーを押したりメディアプレーヤーを操作したりできるようにします。",
-        usedByTools: "追加した拡張機能とツールが使用します。これらはVitruvian Atriumの権限で動作します。",
-        localNetworkSettingsHint: "プライバシーとセキュリティで「ローカルネットワーク」を開いてください。"
+        usedByTools: "追加した拡張機能とツールも使用できます。これらはVitruvian Atriumの権限で動作します。",
+        localNetworkSettingsHint: "プライバシーとセキュリティで「ローカルネットワーク」を開いてください。",
+        explainMicrophone: "オンにすると画面収録に声を含められ、Vitruvian Scribeが音声入力中にあなたの声を聞けるようにします。",
+        localNetworkPressRequest: "確認するには「許可を求める」を押してください。",
+        localNetworkChecking: "確認中…"
     )
 
     package static let zhHans = FeatureHubStrings(
@@ -1701,8 +1739,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "让 Vitruvian Speaker、Vitruvian Hub、Vitruvian TV 和 Vitruvian Remote 在此网络上找到你的扬声器、显示屏、电视和手机。",
         explainBluetooth: "让系统监视器读取你的蓝牙鼠标、键盘和耳机的电量。",
         explainAutomationSystemEvents: "让 Vitruvian Remote 的代理通过 System Events 按键并控制媒体播放器。",
-        usedByTools: "由你添加的扩展与工具使用，它们以 Vitruvian Atrium 的权限运行。",
-        localNetworkSettingsHint: "在“隐私与安全性”中打开“本地网络”。"
+        usedByTools: "你添加的扩展与工具也可以使用它，因为它们以 Vitruvian Atrium 的权限运行。",
+        localNetworkSettingsHint: "在“隐私与安全性”中打开“本地网络”。",
+        explainMicrophone: "开启后可在屏幕录制中加入你的声音，并让 Vitruvian Scribe 在你听写时听到你。",
+        localNetworkPressRequest: "点按“申请”进行检查。",
+        localNetworkChecking: "正在检查…"
     )
 
     package static let zhTW = FeatureHubStrings(
@@ -1829,8 +1870,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "讓 Vitruvian Speaker、Vitruvian Hub、Vitruvian TV 和 Vitruvian Remote 在此網路上找到你的揚聲器、顯示器、電視和手機。",
         explainBluetooth: "讓系統監視器讀取你的藍牙滑鼠、鍵盤和耳機的電量。",
         explainAutomationSystemEvents: "讓 Vitruvian Remote 的代理程式透過 System Events 按鍵並控制媒體播放器。",
-        usedByTools: "由你加入的擴充功能與工具使用，它們以 Vitruvian Atrium 的權限執行。",
-        localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網路」。"
+        usedByTools: "你加入的擴充功能與工具也可以使用它，因為它們以 Vitruvian Atrium 的權限執行。",
+        localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網路」。",
+        explainMicrophone: "開啟後可在螢幕錄製中加入你的聲音，並讓 Vitruvian Scribe 在你聽寫時聽到你。",
+        localNetworkPressRequest: "按「要求」來檢查。",
+        localNetworkChecking: "正在檢查…"
     )
 
     package static let zhHK = FeatureHubStrings(
@@ -1957,8 +2001,11 @@ extension FeatureHubStrings {
         explainLocalNetwork: "讓 Vitruvian Speaker、Vitruvian Hub、Vitruvian TV 和 Vitruvian Remote 在此網絡上找到你的喇叭、顯示器、電視和手機。",
         explainBluetooth: "讓系統監察器讀取你的藍牙滑鼠、鍵盤和耳機的電量。",
         explainAutomationSystemEvents: "讓 Vitruvian Remote 的代理程式透過 System Events 按鍵並控制媒體播放器。",
-        usedByTools: "由你加入的擴充功能與工具使用，它們以 Vitruvian Atrium 的權限執行。",
-        localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網絡」。"
+        usedByTools: "你加入的擴充功能與工具亦可以使用它，因為它們以 Vitruvian Atrium 的權限執行。",
+        localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網絡」。",
+        explainMicrophone: "開啟後可在螢幕錄製加入你的聲音，並讓 Vitruvian Scribe 在你聽寫時聽到你。",
+        localNetworkPressRequest: "按「要求」來檢查。",
+        localNetworkChecking: "正在檢查…"
     )
 }
 
@@ -2088,7 +2135,10 @@ extension FeatureHubStrings {
         explainLocalNetwork: "Дозволяє Vitruvian Speaker, Vitruvian Hub, Vitruvian TV і Vitruvian Remote знаходити ваші колонки, дисплеї, телевізор і телефон у цій мережі.",
         explainBluetooth: "Дозволяє системному монітору читати заряд ваших Bluetooth-миші, клавіатури й навушників.",
         explainAutomationSystemEvents: "Дозволяє агенту Vitruvian Remote натискати клавіші й керувати медіаплеєрами через System Events.",
-        usedByTools: "Використовується доданими вами розширеннями та інструментами. Вони працюють із дозволами Vitruvian Atrium.",
-        localNetworkSettingsHint: "У розділі «Приватність і безпека» відкрийте «Локальна мережа»."
+        usedByTools: "Додані вами розширення та інструменти теж можуть його використовувати: вони працюють із дозволами Vitruvian Atrium.",
+        localNetworkSettingsHint: "У розділі «Приватність і безпека» відкрийте «Локальна мережа».",
+        explainMicrophone: "Дозволяє записам екрана включати ваш голос, коли ви це вмикаєте, і дозволяє Vitruvian Scribe чути вас під час диктування.",
+        localNetworkPressRequest: "Натисніть «Запитати», щоб перевірити.",
+        localNetworkChecking: "Перевірка…"
     )
 }
