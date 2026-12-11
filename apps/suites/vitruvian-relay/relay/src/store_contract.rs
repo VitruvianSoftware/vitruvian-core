@@ -379,6 +379,7 @@ pub mod waitlist {
         rejoin_extends_retention(store).await;
         answers_update_updated_at(store).await;
         leave_removes_only_that_subject(store).await;
+        one_entry_is_read_without_touching_it(store).await;
         entries_newest_first(store).await;
         has_device_ignores_revoked_devices(store).await;
         purge_keeps_recently_updated_entries(store).await;
@@ -494,6 +495,40 @@ pub mod waitlist {
             (fresh.joined_at, fresh.ai_app, fresh.use_case),
             (at(1002, 9), None, None)
         );
+        assert_eq!(store.leave_waitlist(&b).await, Ok(true));
+    }
+
+    pub async fn one_entry_is_read_without_touching_it(store: &dyn Store) {
+        let (a, b) = (who("one-a"), who("one-b"));
+        assert_eq!(store.waitlist_entry(&a).await, Ok(None), "never joined");
+        store.join_waitlist(&a, at(1005, 1)).await.unwrap();
+        store.join_waitlist(&b, at(1005, 2)).await.unwrap();
+        store
+            .save_waitlist_answers(&a, Some("gemini"), Some("notes"), at(1005, 7))
+            .await
+            .unwrap();
+        let got = store
+            .waitlist_entry(&a)
+            .await
+            .unwrap()
+            .expect("on the list");
+        assert_eq!(
+            got,
+            WaitlistEntry {
+                subject: a.clone(),
+                joined_at: at(1005, 1),
+                updated_at: at(1005, 7),
+                ai_app: Some("gemini".into()),
+                use_case: Some("notes".into()),
+                has_device: false,
+            }
+        );
+        // Reading twice changes nothing, and finds the same one as the list.
+        assert_eq!(store.waitlist_entry(&a).await, Ok(Some(got.clone())));
+        assert_eq!(entry(store, &a).await, Some(got));
+        assert_eq!(store.leave_waitlist(&a).await, Ok(true));
+        assert_eq!(store.waitlist_entry(&a).await, Ok(None), "left");
+        assert!(store.waitlist_entry(&b).await.unwrap().is_some());
         assert_eq!(store.leave_waitlist(&b).await, Ok(true));
     }
 

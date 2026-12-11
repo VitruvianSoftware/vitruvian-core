@@ -243,6 +243,10 @@ pub trait Store: Send + Sync {
     /// Takes a person off the list, answers and all. `false` if they were not
     /// on it.
     async fn leave_waitlist(&self, subject: &str) -> Result<bool, StoreError>;
+    /// One person's entry, or `None` if they are not on the list (never
+    /// joined, left, or aged out). Reads only; unlike joining it does not
+    /// count as activity.
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError>;
     /// Everyone on the list, newest `joined_at` first.
     async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError>;
     /// Deletes the entries last updated before `t`; how many.
@@ -567,6 +571,15 @@ impl Store for MemStore {
         let before = m.waitlist.len();
         m.waitlist.retain(|w| w.subject != subject);
         Ok(m.waitlist.len() < before)
+    }
+
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError> {
+        self.check()?;
+        let m = self.inner.lock().unwrap();
+        Ok(m.waitlist
+            .iter()
+            .find(|w| w.subject == subject)
+            .map(|w| mem_entry(&m, w)))
     }
 
     async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError> {
@@ -1200,6 +1213,25 @@ impl Store for PgStore {
             )
             .await?;
         Ok(n > 0)
+    }
+
+    async fn waitlist_entry(&self, subject: &str) -> Result<Option<WaitlistEntry>, StoreError> {
+        let c = self.client("waitlist_entry").await?;
+        let row = self
+            .timed(
+                "waitlist_entry",
+                c.deadline,
+                c.query_opt(
+                    "SELECT w.subject, w.joined_at, w.updated_at, w.ai_app, w.use_case, \
+                       EXISTS (SELECT 1 FROM devices d \
+                               WHERE d.owner_sub = w.subject AND d.revoked_at IS NULL) \
+                         AS has_device \
+                     FROM waitlist w WHERE w.subject = $1",
+                    &[&subject],
+                ),
+            )
+            .await?;
+        Ok(row.as_ref().map(waitlist_entry))
     }
 
     async fn waitlist_entries(&self) -> Result<Vec<WaitlistEntry>, StoreError> {
