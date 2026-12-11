@@ -51,6 +51,7 @@
 //! `node`) comes in through [`Tools`] and [`Install::node`], so the tests run
 //! the whole install against fakes in a temporary home.
 
+pub mod bundle;
 pub mod layout;
 pub mod mcpb;
 pub mod package;
@@ -1375,6 +1376,8 @@ pub fn uninstall_with(
     Ok(())
 }
 
+#[cfg(test)]
+mod bundle_tests;
 #[cfg(test)]
 mod mcpb_tests;
 #[cfg(test)]

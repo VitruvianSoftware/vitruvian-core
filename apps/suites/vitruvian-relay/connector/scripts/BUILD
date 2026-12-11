@@ -43,6 +43,8 @@ _DEPS = [
 rust_library(
     name = "vrelay_install",
     srcs = [
+        "src/bundle.rs",
+        "src/bundle_tests.rs",
         "src/layout.rs",
         "src/lib.rs",
         "src/mcpb.rs",
@@ -60,6 +62,8 @@ rust_library(
     compile_data = [
         "com.vitruvian.vrelay.plist",
         "com.vitruvian.vrelay.update.plist",
+        "macos/AppIcon.icns",
+        "macos/Info.plist.in",
         "src/search_probe.mjs",
     ],
     crate_name = "vrelay_install",
