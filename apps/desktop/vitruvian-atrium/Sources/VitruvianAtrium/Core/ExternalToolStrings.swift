@@ -190,6 +190,17 @@ package struct ExternalToolStrings {
     /// The button beside a text setting whose author asked for a folder: it
     /// opens a panel to pick one, and the folder's path is saved.
     package let chooseFolder: String
+    /// The Extensions page's button that fetches the catalog now, to see
+    /// which added extensions have a newer version.
+    package let checkButton: String
+    /// The same button while the catalog is being fetched.
+    package let checkingLabel: String
+    /// The line under the page's header after a check that found no update.
+    package let checkUpToDate: String
+    /// The same line when the check found one update.
+    package let checkOneUpdate: String
+    /// The same line for more than one. `%d` is how many.
+    package let checkUpdatesFormat: String
 
     /// What a panel says in its place when the first page its extension
     /// sent was refused, and why. `tool` is the extension's name.
@@ -252,6 +263,11 @@ package struct ExternalToolStrings {
     /// How many are added, for the Features page's line.
     package func summaryCount(_ count: Int) -> String {
         String(format: summaryCountFormat, locale: Locale.current, count)
+    }
+
+    /// How many updates a check found, for the Extensions page's line.
+    package func checkUpdates(_ count: Int) -> String {
+        count == 1 ? checkOneUpdate : String(format: checkUpdatesFormat, locale: Locale.current, count)
     }
 
     package func installRefused(_ name: String) -> String {
@@ -394,6 +410,11 @@ package struct ExternalToolStrings {
             ("panelTooLargeFormat", panelTooLargeFormat),
             ("panelNotWellFormedFormat", panelNotWellFormedFormat),
             ("chooseFolder", chooseFolder),
+            ("checkButton", checkButton),
+            ("checkingLabel", checkingLabel),
+            ("checkUpToDate", checkUpToDate),
+            ("checkOneUpdate", checkOneUpdate),
+            ("checkUpdatesFormat", checkUpdatesFormat),
         ]
     }
 }
@@ -488,7 +509,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ sent a page Vitruvian Atrium can’t show (%2$@). Updating the extension may fix it.",
         panelTooLargeFormat: "over the %@ size limit",
         panelNotWellFormedFormat: "%@ is not well formed",
-        chooseFolder: "Choose…")
+        chooseFolder: "Choose…",
+        checkButton: "Check for Updates",
+        checkingLabel: "Checking…",
+        checkUpToDate: "All extensions are up to date",
+        checkOneUpdate: "1 update available",
+        checkUpdatesFormat: "%d updates available")
 
     package static let ptBR = ExternalToolStrings(
         sectionTitle: "Extensões e ferramentas",
@@ -579,7 +605,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ enviou uma página que o Vitruvian Atrium não consegue mostrar (%2$@). Atualizar a extensão pode resolver.",
         panelTooLargeFormat: "acima do limite de tamanho de %@",
         panelNotWellFormedFormat: "%@ está malformado",
-        chooseFolder: "Escolher…")
+        chooseFolder: "Escolher…",
+        checkButton: "Procurar atualizações",
+        checkingLabel: "Procurando…",
+        checkUpToDate: "Todas as extensões estão atualizadas",
+        checkOneUpdate: "1 atualização disponível",
+        checkUpdatesFormat: "%d atualizações disponíveis")
 
     package static let tr = ExternalToolStrings(
         sectionTitle: "Uzantılar ve araçlar",
@@ -670,7 +701,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@, Vitruvian Atrium’ın gösteremediği bir sayfa gönderdi (%2$@). Uzantıyı güncellemek sorunu çözebilir.",
         panelTooLargeFormat: "%@ boyut sınırının üzerinde",
         panelNotWellFormedFormat: "%@ hatalı biçimde",
-        chooseFolder: "Seç…")
+        chooseFolder: "Seç…",
+        checkButton: "Güncellemeleri denetle",
+        checkingLabel: "Denetleniyor…",
+        checkUpToDate: "Tüm uzantılar güncel",
+        checkOneUpdate: "1 güncelleme var",
+        checkUpdatesFormat: "%d güncelleme var")
 
     package static let ru = ExternalToolStrings(
         sectionTitle: "Расширения и инструменты",
@@ -761,7 +797,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ прислал страницу, которую Vitruvian Atrium не может показать (%2$@). Обновление расширения может помочь.",
         panelTooLargeFormat: "больше предела в %@",
         panelNotWellFormedFormat: "%@ имеет неверный формат",
-        chooseFolder: "Выбрать…")
+        chooseFolder: "Выбрать…",
+        checkButton: "Проверить обновления",
+        checkingLabel: "Проверка…",
+        checkUpToDate: "Все расширения обновлены",
+        checkOneUpdate: "Доступно 1 обновление",
+        checkUpdatesFormat: "Доступно обновлений: %d")
 
     package static let es = ExternalToolStrings(
         sectionTitle: "Extensiones y herramientas",
@@ -852,7 +893,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ ha enviado una página que Vitruvian Atrium no puede mostrar (%2$@). Actualizar la extensión puede solucionarlo.",
         panelTooLargeFormat: "supera el límite de tamaño de %@",
         panelNotWellFormedFormat: "%@ no tiene un formato válido",
-        chooseFolder: "Elegir…")
+        chooseFolder: "Elegir…",
+        checkButton: "Buscar actualizaciones",
+        checkingLabel: "Buscando…",
+        checkUpToDate: "Todas las extensiones están actualizadas",
+        checkOneUpdate: "1 actualización disponible",
+        checkUpdatesFormat: "%d actualizaciones disponibles")
 
     package static let sk = ExternalToolStrings(
         sectionTitle: "Rozšírenia a nástroje",
@@ -943,7 +989,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ poslal stránku, ktorú Vitruvian Atrium nevie zobraziť (%2$@). Aktualizácia rozšírenia to môže vyriešiť.",
         panelTooLargeFormat: "nad limitom veľkosti %@",
         panelNotWellFormedFormat: "%@ nemá správny formát",
-        chooseFolder: "Vybrať…")
+        chooseFolder: "Vybrať…",
+        checkButton: "Skontrolovať aktualizácie",
+        checkingLabel: "Kontroluje sa…",
+        checkUpToDate: "Všetky rozšírenia sú aktuálne",
+        checkOneUpdate: "K dispozícii je 1 aktualizácia",
+        checkUpdatesFormat: "Dostupné aktualizácie: %d")
 
     package static let de = ExternalToolStrings(
         sectionTitle: "Erweiterungen und Werkzeuge",
@@ -1034,7 +1085,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ hat eine Seite gesendet, die Vitruvian Atrium nicht anzeigen kann (%2$@). Ein Update der Erweiterung kann das beheben.",
         panelTooLargeFormat: "größer als die Grenze von %@",
         panelNotWellFormedFormat: "%@ ist nicht wohlgeformt",
-        chooseFolder: "Auswählen…")
+        chooseFolder: "Auswählen…",
+        checkButton: "Nach Aktualisierungen suchen",
+        checkingLabel: "Wird gesucht…",
+        checkUpToDate: "Alle Erweiterungen sind aktuell",
+        checkOneUpdate: "1 Aktualisierung verfügbar",
+        checkUpdatesFormat: "%d Aktualisierungen verfügbar")
 
     package static let fr = ExternalToolStrings(
         sectionTitle: "Extensions et outils",
@@ -1125,7 +1181,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ a envoyé une page que Vitruvian Atrium ne peut pas afficher (%2$@). Mettre à jour le module d’extension peut corriger cela.",
         panelTooLargeFormat: "au-delà de la limite de taille de %@",
         panelNotWellFormedFormat: "%@ est mal formé",
-        chooseFolder: "Choisir…")
+        chooseFolder: "Choisir…",
+        checkButton: "Rechercher des mises à jour",
+        checkingLabel: "Recherche…",
+        checkUpToDate: "Tous les modules d’extension sont à jour",
+        checkOneUpdate: "1 mise à jour disponible",
+        checkUpdatesFormat: "%d mises à jour disponibles")
 
     package static let it = ExternalToolStrings(
         sectionTitle: "Estensioni e strumenti",
@@ -1216,7 +1277,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ ha inviato una pagina che Vitruvian Atrium non può mostrare (%2$@). Aggiornare l’estensione potrebbe risolvere.",
         panelTooLargeFormat: "oltre il limite di dimensione di %@",
         panelNotWellFormedFormat: "%@ non è ben formato",
-        chooseFolder: "Scegli…")
+        chooseFolder: "Scegli…",
+        checkButton: "Cerca aggiornamenti",
+        checkingLabel: "Ricerca…",
+        checkUpToDate: "Tutte le estensioni sono aggiornate",
+        checkOneUpdate: "1 aggiornamento disponibile",
+        checkUpdatesFormat: "%d aggiornamenti disponibili")
 
     package static let ja = ExternalToolStrings(
         sectionTitle: "拡張機能とツール",
@@ -1307,7 +1373,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ から、Vitruvian Atrium で表示できないページが送られてきました（%2$@）。拡張機能をアップデートすると直る場合があります。",
         panelTooLargeFormat: "上限の %@ を超えています",
         panelNotWellFormedFormat: "%@ の形式が正しくありません",
-        chooseFolder: "選択…")
+        chooseFolder: "選択…",
+        checkButton: "アップデートを確認",
+        checkingLabel: "確認中…",
+        checkUpToDate: "すべての拡張機能は最新です",
+        checkOneUpdate: "1件のアップデートがあります",
+        checkUpdatesFormat: "%d件のアップデートがあります")
 
     package static let ko = ExternalToolStrings(
         sectionTitle: "확장 프로그램 및 도구",
@@ -1398,7 +1469,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@에서 Vitruvian Atrium이 표시할 수 없는 페이지를 보냈습니다(%2$@). 확장 프로그램을 업데이트하면 해결될 수 있습니다.",
         panelTooLargeFormat: "크기 한도 %@ 초과",
         panelNotWellFormedFormat: "%@의 형식이 올바르지 않음",
-        chooseFolder: "선택…")
+        chooseFolder: "선택…",
+        checkButton: "업데이트 확인",
+        checkingLabel: "확인하는 중…",
+        checkUpToDate: "모든 확장 프로그램이 최신 상태입니다",
+        checkOneUpdate: "업데이트 1개 있음",
+        checkUpdatesFormat: "업데이트 %d개 있음")
 
     package static let uk = ExternalToolStrings(
         sectionTitle: "Розширення та інструменти",
@@ -1489,7 +1565,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ надіслав сторінку, яку Vitruvian Atrium не може показати (%2$@). Оновлення розширення може допомогти.",
         panelTooLargeFormat: "більше за межу в %@",
         panelNotWellFormedFormat: "%@ має неправильний формат",
-        chooseFolder: "Вибрати…")
+        chooseFolder: "Вибрати…",
+        checkButton: "Перевірити оновлення",
+        checkingLabel: "Перевірка…",
+        checkUpToDate: "Усі розширення оновлено",
+        checkOneUpdate: "Доступне 1 оновлення",
+        checkUpdatesFormat: "Доступно оновлень: %d")
 
     package static let zhHans = ExternalToolStrings(
         sectionTitle: "扩展与工具",
@@ -1580,7 +1661,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ 发送了 Vitruvian Atrium 无法显示的页面（%2$@）。更新该扩展可能会解决此问题。",
         panelTooLargeFormat: "超过 %@ 的大小上限",
         panelNotWellFormedFormat: "%@ 格式不正确",
-        chooseFolder: "选取…")
+        chooseFolder: "选取…",
+        checkButton: "检查更新",
+        checkingLabel: "检查中…",
+        checkUpToDate: "所有扩展都是最新的",
+        checkOneUpdate: "有 1 个可用更新",
+        checkUpdatesFormat: "有 %d 个可用更新")
 
     package static let zhTW = ExternalToolStrings(
         sectionTitle: "擴充功能與工具",
@@ -1671,7 +1757,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ 傳送了 Vitruvian Atrium 無法顯示的頁面（%2$@）。更新此擴充功能可能會解決問題。",
         panelTooLargeFormat: "超過 %@ 的大小上限",
         panelNotWellFormedFormat: "%@ 格式不正確",
-        chooseFolder: "選擇…")
+        chooseFolder: "選擇…",
+        checkButton: "檢查更新",
+        checkingLabel: "檢查中…",
+        checkUpToDate: "所有擴充功能都是最新版本",
+        checkOneUpdate: "有 1 個可用的更新",
+        checkUpdatesFormat: "有 %d 個可用的更新")
 
     package static let zhHK = ExternalToolStrings(
         sectionTitle: "擴充功能與工具",
@@ -1762,7 +1853,12 @@ extension ExternalToolStrings {
         panelRefusedFormat: "%1$@ 傳送了 Vitruvian Atrium 無法顯示的頁面（%2$@）。更新此擴充功能或可解決問題。",
         panelTooLargeFormat: "超過 %@ 的大小上限",
         panelNotWellFormedFormat: "%@ 格式不正確",
-        chooseFolder: "選擇…")
+        chooseFolder: "選擇…",
+        checkButton: "檢查更新",
+        checkingLabel: "檢查中…",
+        checkUpToDate: "所有擴充功能都是最新版本",
+        checkOneUpdate: "有 1 個可用的更新",
+        checkUpdatesFormat: "有 %d 個可用的更新")
 }
 
 extension FeatureStrings {

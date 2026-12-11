@@ -16,6 +16,7 @@ enum ExtensionsPageTests {
         featuresLine(suite)
         catalog(suite)
         updateCount(suite)
+        checkForUpdates(suite)
         waysIn(suite)
         theIslandPaneShowsThePageAndItsSettings(suite)
         aToolAsksForItsSettings(suite)
@@ -371,6 +372,59 @@ enum ExtensionsPageTests {
                          && two == 2 && sameFolder == 1 && none == 0,
                      "the sidebar counts a tool added from a folder whose newer version the catalog lists too, "
                          + "and not one at the same or an older version")
+    }
+
+    /// The page's Check for Updates button and the line under its header,
+    /// as plain values: the button while a check runs, and what the check
+    /// came to in words.
+    static func checkForUpdates(_ suite: TestSuite) {
+        let idle = ExtensionsPageContent.checkButton(checking: false, strings: english)
+        let busy = ExtensionsPageContent.checkButton(checking: true, strings: english)
+        suite.expect(idle == .init(title: "Check for Updates", busy: false)
+                         && busy == .init(title: "Checking…", busy: true),
+                     "the header's button says Check for Updates, and while a check runs it says Checking… beside a "
+                         + "spinner and does nothing")
+
+        func status(_ checking: Bool, _ checked: CatalogueWatch.Checked?, _ updates: Int)
+            -> ExtensionsPageContent.CheckStatus? {
+            ExtensionsPageContent.checkStatus(checking: checking, checked: checked, updates: updates, strings: english)
+        }
+        suite.expect(status(false, nil, 2) == nil && status(true, .done, 2) == nil,
+                     "no line is shown before the person asks, nor while the check runs")
+        suite.expect(status(false, .done, 0) == .init(kind: .upToDate, text: "All extensions are up to date")
+                         && status(false, .done, 1) == .init(kind: .updates, text: "1 update available")
+                         && status(false, .done, 2) == .init(kind: .updates, text: "2 updates available"),
+                     "a check that worked says all extensions are up to date, or how many updates are available")
+        suite.expect(status(false, .unreachable, 1) == .init(kind: .failed, text: english.catalogUnreachable)
+                         && status(false, .notOurs, 0) == .init(kind: .failed, text: english.catalogNotOurs)
+                         && english.catalogUnreachable
+                         == "Vitruvian Atrium could not reach the catalog. Check your connection and try again.",
+                     "a check that failed says so in plain words, whatever the list kept from before offers")
+
+        let upToDate = status(false, .done, 0)
+        let two = status(false, .done, 2)
+        suite.expect(ExtensionsPageContent.checkAnnouncement(from: nil, to: upToDate) == "All extensions are up to date"
+                         && ExtensionsPageContent.checkAnnouncement(from: nil, to: two) == "2 updates available"
+                         && ExtensionsPageContent.checkAnnouncement(from: two, to: two) == nil
+                         && ExtensionsPageContent.checkAnnouncement(from: two, to: nil) == nil,
+                     "VoiceOver is told what a check came to when the line appears, and nothing when it goes")
+        suite.expect(ExtensionsPageContent.checkAnnouncement(from: two, to: status(false, .done, 1)) == nil
+                         && ExtensionsPageContent.checkAnnouncement(from: status(false, .done, 1), to: upToDate) == nil,
+                     "nor when its count drops because the person installed an update: only a press makes it speak")
+
+        // End to end: the shared watch's answer, and the count the sidebar shows.
+        let rig = CatalogueWatchTests.Rig()
+        defer { rig.close() }
+        rig.install()
+        rig.serve([CatalogueFixtures.entry(["version": "1.3.0"])])
+        rig.watch.checkNow()
+        let line = ExtensionsPageContent.checkStatus(
+            checking: rig.watch.checking, checked: rig.watch.checked,
+            updates: ExtensionsPageContent.updates(store: rig.bench.store, watch: rig.watch), strings: english)
+        let row = ExternalToolRow.all(store: rig.bench.store, language: .enUS, strings: english, watch: rig.watch).first
+        suite.expect(line?.text == "1 update available" && row?.updateText == "Update available",
+                     "after Check for Updates finds a newer version, the line says 1 update available and the row "
+                         + "says Update available")
     }
 
     /// What the Dynamic Island page's pane shows for an extension, in

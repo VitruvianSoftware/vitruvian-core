@@ -18,6 +18,12 @@ enum CatalogueWatchTests {
         keptAcrossLaunches(suite)
         updates(suite)
         aToolAddedFromAFolder(suite)
+        aCheckThePersonAsksFor(suite)
+        oneCheckAtATime(suite)
+        whatACheckCameTo(suite)
+        everyWayAFetchEnds(suite)
+        aLaterFetchClearsTheLine(suite)
+        aCheckPutsOffTheDailyOne(suite)
     }
 
     final class Rig {
@@ -27,16 +33,24 @@ enum CatalogueWatchTests {
         var kept: URL { bench.root.appendingPathComponent("Catalog.json") }
         private(set) var watch: CatalogueWatch!
 
-        init(appVersion: String = "3.43.0") {
-            watch = makeWatch(appVersion: appVersion)
+        /// With `held`, what the network hands back to the main thread waits
+        /// until the test calls `held.finish()`: a fetch still under way.
+        init(appVersion: String = "3.43.0", held: ExtensionsPageTests.Held? = nil) {
+            watch = makeWatch(appVersion: appVersion, held: held)
         }
 
         /// A watch as the app makes one at its next launch: the same files.
-        func makeWatch(appVersion: String = "3.43.0") -> CatalogueWatch {
+        func makeWatch(appVersion: String = "3.43.0", held: ExtensionsPageTests.Held? = nil) -> CatalogueWatch {
             let bench = self.bench
+            let toMain: @Sendable (@escaping @Sendable @MainActor () -> Void) -> Void
+            if let held {
+                toMain = { @Sendable work in held.work.append(work) }
+            } else {
+                toMain = { @Sendable work in MainActor.assumeIsolated { work() } }
+            }
             return CatalogueWatch(parts: .init(fetcher: fetcher, source: CatalogueFixtures.source, clock: clock,
                                                kept: kept, appVersion: appVersion, listed: { bench.store.listed },
-                                               toMain: { work in MainActor.assumeIsolated { work() } }))
+                                               toMain: toMain))
         }
 
         /// Serves a list, signed by `signer`, with an ETag.
@@ -224,5 +238,170 @@ enum CatalogueWatchTests {
                          && next.store.listed.first.flatMap(rig.watch.update(for:)) == nil,
                      "a held-back tool added from a folder is not offered the catalog's version: only its folder "
                          + "brings it back")
+    }
+
+    /// The person's "Check for Updates" on the Extensions page runs the very
+    /// fetch the app makes at launch, once a day and when the page opens:
+    /// the list with the ETag kept, its signature, verified and kept, and
+    /// then the rows offer what is newer.
+    static func aCheckThePersonAsksFor(_ suite: TestSuite) {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.install()
+        rig.serve([CatalogueFixtures.entry(["version": "1.3.0"])])
+        rig.watch.refresh()
+        suite.expect(rig.watch.checked == nil,
+                     "a fetch the person did not ask for, at launch, daily or when the page opens, answers nothing")
+        let listed = { rig.bench.store.listed[0] }
+        let fresh = Rig()
+        defer { fresh.close() }
+        fresh.install()
+        fresh.serve([CatalogueFixtures.entry(["version": "1.3.0"])])
+        fresh.watch.checkNow()
+        suite.expect(fresh.asked == ["tools.json", "tools.json.sig"] && fresh.bench.exists(fresh.kept)
+                         && fresh.watch.update(for: fresh.bench.store.listed[0])?.version == "1.3.0"
+                         && fresh.watch.checked == .done && !fresh.watch.checking,
+                     "Check for Updates fetches the list and its signature, keeps the list that verified, and the "
+                         + "installed row offers the newer version, as the fetch at launch does")
+        rig.watch.checkNow()
+        suite.expect(rig.asked == ["tools.json", "tools.json.sig", "tools.json \"a\""]
+                         && rig.watch.update(for: listed())?.version == "1.3.0" && rig.watch.checked == .done,
+                     "a check after an earlier fetch sends the ETag of the list kept, and an unchanged list costs one "
+                         + "answer, as the daily fetch does")
+    }
+
+    /// Pressing twice, or pressing while the page's own fetch is under way,
+    /// starts no second fetch: the one in flight answers the press.
+    static func oneCheckAtATime(_ suite: TestSuite) {
+        let held = ExtensionsPageTests.Held()
+        let rig = Rig(held: held)
+        defer { rig.close() }
+        rig.serve([CatalogueFixtures.entry()])
+        rig.watch.checkNow()
+        let checking = rig.watch.checking
+        rig.watch.checkNow()
+        rig.watch.refresh()
+        suite.expect(checking && rig.watch.checking && rig.asked == ["tools.json"] && rig.watch.checked == nil,
+                     "while a check is under way a second press, or the page opening, starts no second fetch")
+        held.finish()
+        held.finish()
+        suite.expect(rig.asked == ["tools.json", "tools.json.sig"] && !rig.watch.checking && rig.watch.checked == .done,
+                     "the one check finishes, fetches the signature once, and says what it came to")
+
+        rig.watch.refresh()
+        rig.watch.checkNow()
+        let during = rig.watch.checked
+        held.finish()
+        suite.expect(rig.asked == ["tools.json", "tools.json.sig", "tools.json \"a\""] && during == nil
+                         && rig.watch.checked == .done && !rig.watch.checking,
+                     "a press while the page's own fetch is under way waits for that fetch, which answers it")
+    }
+
+    /// What a check comes to: done, or the list out of reach, or a list the
+    /// app refuses. The kept list stays in use either way.
+    static func whatACheckCameTo(_ suite: TestSuite) {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.watch.checkNow()
+        suite.expect(rig.watch.checked == .unreachable && rig.watch.state == .unreachable && !rig.watch.checking,
+                     "a check that cannot reach the catalog says so")
+        rig.serve([CatalogueFixtures.entry()])
+        rig.watch.checkNow()
+        let done = rig.watch.checked
+        rig.fetcher.answers = [:]
+        rig.watch.checkNow()
+        suite.expect(done == .done && rig.watch.checked == .unreachable && ready(rig.watch) != nil,
+                     "a check that cannot reach the catalog says so even when the list kept from before is still "
+                         + "shown")
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-03T10:00:00Z",
+                  signer: Curve25519.Signing.PrivateKey(), etag: "\"b\"")
+        rig.watch.checkNow()
+        suite.expect(rig.watch.checked == .notOurs,
+                     "a check that fetches a list not signed with the app's key says so: the key is checked as ever")
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-01T10:00:00Z", etag: "\"c\"")
+        rig.watch.checkNow()
+        suite.expect(rig.watch.checked == .notOurs, "so does one that fetches a list older than the one kept")
+        rig.watch.forgetCheck()
+        suite.expect(rig.watch.checked == nil, "what a check came to is forgotten when the page opens again")
+    }
+
+    /// Every way a fetch can end lets the next one start and answers the
+    /// press: the signature out of reach, a signed list the app cannot
+    /// read, and a list too large to take.
+    static func everyWayAFetchEnds(_ suite: TestSuite) {
+        let cases: [(String, (Rig) -> Void)] = [
+            ("its signature cannot be fetched", { rig in
+                rig.serve([CatalogueFixtures.entry()])
+                rig.fetcher.answers[CatalogueFixtures.source.signature] = .failed
+            }),
+            ("the signed list cannot be read", { rig in
+                let list = Data("not a list".utf8)
+                rig.fetcher.answers[CatalogueFixtures.source.list] = .body(list, etag: nil)
+                rig.fetcher.answers[CatalogueFixtures.source.signature] = .body(CatalogueFixtures.signature(list),
+                                                                                etag: nil)
+            }),
+            ("the list is too large", { rig in
+                rig.fetcher.answers[CatalogueFixtures.source.list] = .body(Data(count: Catalogue.mostBytes + 1),
+                                                                           etag: nil)
+            }),
+        ]
+        var wrong: [String] = []
+        for (reason, serve) in cases {
+            let rig = Rig()
+            defer { rig.close() }
+            serve(rig)
+            rig.watch.checkNow()
+            let first = rig.fetcher.asked.count
+            if rig.watch.checking || rig.watch.checked != .unreachable { wrong.append(reason) }
+            rig.watch.checkNow()
+            if rig.fetcher.asked.count == first { wrong.append(reason + ", and no second check starts") }
+        }
+        suite.expect(wrong.isEmpty, "a check whose fetch ends any way says the catalog could not be reached, and "
+                         + "the next press checks again (\(wrong.joined(separator: "; ")))")
+    }
+
+    /// The line answers the person's press. A fetch the app makes later on
+    /// its own, daily or on opening the page, takes it away, so it never
+    /// says something the list no longer shows.
+    static func aLaterFetchClearsTheLine(_ suite: TestSuite) {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.serve([CatalogueFixtures.entry()])
+        rig.watch.checkNow()
+        let done = rig.watch.checked
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-03T10:00:00Z",
+                  signer: Curve25519.Signing.PrivateKey(), etag: "\"b\"")
+        rig.watch.refresh()
+        suite.expect(done == .done && rig.watch.state == .notOurs && rig.watch.checked == nil,
+                     "a later fetch the person did not ask for takes away what the last check came to")
+        rig.fetcher.answers = [:]
+        rig.watch.checkNow()
+        let unreachable = rig.watch.checked
+        rig.serve([CatalogueFixtures.entry()], generated: "2026-11-04T10:00:00Z", etag: "\"c\"")
+        rig.watch.refresh()
+        suite.expect(unreachable == .unreachable && ready(rig.watch) != nil && rig.watch.checked == nil,
+                     "so a failed check's line goes once a later fetch works")
+    }
+
+    /// A check the person asked for counts as the day's: the daily fetch
+    /// comes a day after it, not soon after.
+    static func aCheckPutsOffTheDailyOne(_ suite: TestSuite) {
+        let rig = Rig()
+        defer { rig.close() }
+        rig.install()
+        rig.serve([CatalogueFixtures.entry()])
+        rig.watch.start()
+        rig.clock.advance(by: CatalogueWatch.day - 3_600)
+        rig.watch.checkNow()
+        let checked = rig.fetcher.asked.count
+        rig.clock.advance(by: 3_600)
+        let atTheOldTime = rig.fetcher.asked.count
+        rig.clock.advance(by: CatalogueWatch.day - 3_600 - 1)
+        let justBefore = rig.fetcher.asked.count
+        rig.clock.advance(by: 1)
+        suite.expect(checked == 3 && atTheOldTime == 3 && justBefore == 3 && rig.fetcher.asked.count == 4
+                         && rig.clock.waiting == 1,
+                     "a check the person asks for puts the daily fetch a day after it, so it does not run again an "
+                         + "hour later")
     }
 }

@@ -12,7 +12,7 @@ import VitruvianToolProtocol
 enum ExternalToolStringsTests {
     /// How many texts the screens for tools from outside add. A text added
     /// or taken away changes this number on purpose, with the plan's table.
-    static let count = 89
+    static let count = 94
 
     static func run(_ suite: TestSuite) {
         let english = FeatureStrings.externalTools(.enUS).all
@@ -97,6 +97,9 @@ enum ExternalToolStringsTests {
         suite.expect(strings.summaryCount(3) == "3 extensions installed"
                          && FeatureStrings.externalTools(.ru).summaryCount(12) == "Установлено расширений: 12",
                      "the Features page's count is filled with how many are added")
+        suite.expect(strings.checkUpdates(1) == "1 update available" && strings.checkUpdates(3) == "3 updates available"
+                         && FeatureStrings.externalTools(.ru).checkUpdates(12) == "Доступно обновлений: 12",
+                     "the Extensions page's check says how many updates it found, one in the singular")
         // Some extensions add only a Settings part or a window, so the card's
         // words name every place a page can go, not the island alone.
         suite.expect(["Dynamic Island", "Settings", "window", "commands"].allSatisfy(strings.sectionEmpty.contains),
