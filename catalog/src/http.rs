@@ -30,15 +30,18 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::Duration;
 
+use vitruvian_pycompat::http::{connect_any, host_port, unbracket};
+pub use vitruvian_pycompat::http::{file_url_path, split_type};
+
 use crate::pyerr::{Crash, Res};
 
 /// `urlopen(url, timeout=60).read(limit)`: the bytes, None where urlopen
 /// raises an OSError, or the crash where it raises anything else.
 pub fn fetch(url: &str, limit: usize) -> Res<Option<Vec<u8>>> {
     let url = url.trim();
-    let scheme = match url.find(':') {
-        Some(i) if i > 0 && !url[..i].contains('/') => url[..i].to_ascii_lowercase(),
-        _ => {
+    let scheme = match split_type(url) {
+        Some(s) => s.to_ascii_lowercase(),
+        None => {
             return Err(Crash::new(
                 "ValueError",
                 format!("unknown url type: {}", crate::pystr::repr_str(url)),
@@ -55,37 +58,8 @@ pub fn fetch(url: &str, limit: usize) -> Res<Option<Vec<u8>>> {
 }
 
 fn file(url: &str, limit: usize) -> Option<Vec<u8>> {
-    let rest = &url[5..];
-    let path = if let Some(r) = rest.strip_prefix("//") {
-        let slash = r.find('/').unwrap_or(r.len());
-        let host = &r[..slash];
-        if !host.is_empty() && host != "localhost" {
-            return None;
-        }
-        &r[slash..]
-    } else {
-        rest
-    };
-    let data = std::fs::read(unquote(path)).ok()?;
+    let data = std::fs::read(file_url_path(url)?).ok()?;
     Some(data.into_iter().take(limit).collect())
-}
-
-fn unquote(text: &str) -> String {
-    let b = text.as_bytes();
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&text[i + 1..i + 3], 16) {
-                out.push(v);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
 }
 
 fn curl(url: &str, limit: usize) -> Option<Vec<u8>> {
@@ -150,14 +124,8 @@ fn parse_http(url: &str) -> Option<Url> {
     if authority.is_empty() {
         return None;
     }
-    let (host, port) = match authority.rfind(':') {
-        Some(i) if !authority[i + 1..].contains(']') => {
-            let p = &authority[i + 1..];
-            let port = if p.is_empty() { 80 } else { p.parse().ok()? };
-            (authority[..i].to_string(), port)
-        }
-        _ => (authority.to_string(), 80),
-    };
+    let (host, port) = host_port(authority, 80).ok()?;
+    let host = host.to_string();
     let mut target = rest[slash..].to_string();
     if target.is_empty() || target.starts_with('?') {
         target = format!("/{}", target);
@@ -167,18 +135,7 @@ fn parse_http(url: &str) -> Option<Url> {
 
 fn http_get(url: &str, limit: usize, hops: usize) -> Option<Vec<u8>> {
     let u = parse_http(url)?;
-    let host = u
-        .host
-        .trim_start_matches('[')
-        .trim_end_matches(']')
-        .to_string();
-    let mut stream = TcpStream::connect((host.as_str(), u.port)).ok()?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(60)))
-        .ok()?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(60)))
-        .ok()?;
+    let mut stream = connect_any((unbracket(&u.host), u.port), Duration::from_secs(60)).ok()?;
     let host_header = if u.port == 80 {
         u.host.clone()
     } else {

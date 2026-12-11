@@ -27,7 +27,9 @@
 //! Redirects are not followed.
 
 pub use vitruvian_pycompat::http::Request;
-use vitruvian_pycompat::http::{os_error_reason, send_with, Options, TransportError};
+use vitruvian_pycompat::http::{
+    header_not_latin1, invalid_request_line, send_with, Options, TransportError, HEADER_NOT_LATIN1,
+};
 
 /// Why a request failed: `Url` is urllib.error.URLError (HTTPError
 /// included), which the script catches; `Value` is the ValueError urllib
@@ -44,29 +46,13 @@ pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
     // urllib drops a #fragment; http.client then refuses a path with a
     // space or control character, and one that is not ASCII.
     let url = req.url.split('#').next().unwrap_or("");
-    if url.chars().any(|c| (c as u32) <= 0x20 || c == '\u{7f}') {
-        return Err(Error::Invalid(
-            "http.client.InvalidURL",
-            format!(
-                "URL can't contain control characters. {}",
-                crate::pystr::repr_str(url)
-            ),
-        ));
+    if let Some((class, msg)) = invalid_request_line(url) {
+        return Err(Error::Invalid(class, msg));
     }
-    if !url.is_ascii() {
+    if req.headers.iter().any(|(_, v)| header_not_latin1(v)) {
         return Err(Error::Invalid(
             "UnicodeEncodeError",
-            "'ascii' codec can't encode characters in the request line".into(),
-        ));
-    }
-    if req
-        .headers
-        .iter()
-        .any(|(_, v)| v.chars().any(|c| (c as u32) > 0xFF))
-    {
-        return Err(Error::Invalid(
-            "UnicodeEncodeError",
-            "'latin-1' codec can't encode characters in a header".into(),
+            HEADER_NOT_LATIN1.into(),
         ));
     }
     if !url.starts_with("http://") && !url.starts_with("https://") {
@@ -99,27 +85,10 @@ pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
         timeout: None,
     };
     let resp = send_with(&inner, &opts).map_err(|e| match e {
-        TransportError::NoHost => Error::Url("<urlopen error no host given>".into()),
-        TransportError::Resolve(e)
-        | TransportError::Connect { err: e, .. }
-        | TransportError::Io(e)
-        | TransportError::CurlSpawn(e)
-        | TransportError::CurlWait(e) => {
-            Error::Url(format!("<urlopen error {}>", os_error_reason(&e)))
-        }
-        TransportError::NoAddress => Error::Url("<urlopen error no address>".into()),
-        TransportError::NoResponse => {
-            Error::Url("<urlopen error Remote end closed connection without response>".into())
-        }
-        TransportError::BadStatusLine(s) => {
-            Error::Url(format!("<urlopen error bad status line {:?}>", s))
-        }
-        TransportError::CurlFailed { stderr, .. } | TransportError::NoStatus { stderr } => {
-            Error::Url(format!("<urlopen error {}>", stderr))
-        }
         TransportError::InvalidScheme => {
             Error::Value(format!("unknown url type: {}", crate::pystr::repr_str(url)))
         }
+        e => Error::Url(format!("<urlopen error {}>", e.reason())),
     })?;
 
     if !(200..300).contains(&resp.status) {

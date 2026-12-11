@@ -21,32 +21,26 @@
 //! The jq filters the gitops tools run, implemented as thin filters over
 //! `vitruvian_jq` (matching jq 1.8.2).
 
-use vitruvian_jq::{alt, any, each, one, or_empty, run, OutputOptions, RunOptions, Value};
+use vitruvian_jq::{alt, any, one, or_empty, run, OutputOptions, RunOptions, Value};
+pub use vitruvian_jq::{field, field_or_empty, iter_opt, run_raw, select_each};
 
 /// `jq -r '.KEY'`.
 pub fn field_r(input: &[u8], key: &str) -> (Vec<u8>, bool) {
-    let res = run(input, RunOptions::raw(), |v| one(v.index(key)));
+    let res = run_raw(input, field(key));
     (res.stdout, res.status == 0)
 }
 
 /// `jq -r '.KEY // empty'`.
 pub fn field_or_empty_r(input: &[u8], key: &str) -> (Vec<u8>, bool) {
-    let res = run(input, RunOptions::raw(), |v| or_empty(one(v.index(key))));
+    let res = run_raw(input, field_or_empty(key));
     (res.stdout, res.status == 0)
 }
 
 /// `jq -r --arg f FILE '.attachments[]? | select(.fileName == $f) | .id'`:
 /// the matching ids, one per line.
 pub fn attachment_ids(input: &[u8], file: &str) -> (Vec<u8>, bool) {
-    let res = run(input, RunOptions::raw(), |v| {
-        each(
-            v.index("attachments").map(|a| a.iterate_opt()),
-            |a| match a.index("fileName") {
-                Ok(f) if f.is_str(file) => one(a.index("id")),
-                Ok(_) => (Vec::new(), None),
-                Err(e) => (Vec::new(), Some(e)),
-            },
-        )
+    let res = run_raw(input, |v| {
+        select_each(v, "attachments", "fileName", file, "id")
     });
     (res.stdout, res.status == 0)
 }
@@ -61,7 +55,7 @@ pub fn has_attachment(input: &[u8], file: &str) -> bool {
             exit_status: true,
         },
         |v| {
-            any(v.index("attachments").map(|a| a.iterate_opt()), |a| {
+            any(iter_opt(v, "attachments"), |a| {
                 Ok(a.index("fileName")?.is_str(file))
             })
         },
@@ -98,7 +92,7 @@ pub fn count_secrets(input: &[u8]) -> Option<Vec<usize>> {
 
 /// `jq -r '.data.result[0].value[1] // "0"'` (Prometheus' instant query).
 pub fn prom_value(input: &[u8]) -> (Vec<u8>, bool) {
-    let res = run(input, RunOptions::raw(), |v| {
+    let res = run_raw(input, |v| {
         alt(
             one(v
                 .index("data")
@@ -114,7 +108,7 @@ pub fn prom_value(input: &[u8]) -> (Vec<u8>, bool) {
 
 /// `jq -r '.traces[0].traceID // empty'` (Tempo's search).
 pub fn first_trace_id(input: &[u8]) -> Vec<u8> {
-    run(input, RunOptions::raw(), |v| {
+    run_raw(input, |v| {
         or_empty(one(v
             .index("traces")
             .and_then(|d| d.index_num(0))

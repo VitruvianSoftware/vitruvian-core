@@ -23,7 +23,9 @@
 //! `.token` and `.pem` (with `-re`), convert's summary line, the
 //! installations table, and the repository list (with `-r`).
 
-use vitruvian_jq::{each, interpolate, one, run as jq_run, Produced, RunOptions, RunResult, Value};
+use vitruvian_jq::{each, field, interpolate, one, run as jq_run, Produced, RunOptions, Value};
+
+pub use vitruvian_jq::RunResult;
 
 /// The jq programs agent-app.sh runs.
 pub enum Prog<'a> {
@@ -39,7 +41,7 @@ pub enum Prog<'a> {
 
 fn eval(prog: &Prog, v: &Value) -> Produced {
     match prog {
-        Prog::Field(k) => one(v.index(k)),
+        Prog::Field(k) => field(k)(v),
         // jq evaluates a string's interpolations right-to-left, so when two
         // would fail, the error is the later one's.
         Prog::Convert(out) => one((|| -> Result<Value, String> {
@@ -62,7 +64,7 @@ fn eval(prog: &Prog, v: &Value) -> Produced {
         }),
         Prog::Repos => each(
             v.index("repositories").and_then(|r| r.iterate_redacted()),
-            |x| one(x.index("full_name")),
+            field("full_name"),
         ),
     }
 }

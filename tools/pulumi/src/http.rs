@@ -28,7 +28,8 @@
 
 pub use vitruvian_pycompat::http::Request;
 use vitruvian_pycompat::http::{
-    illegal_header_value, os_error_reason, send_with, Options, TransportError,
+    control_chars_error, has_control_chars, header_not_latin1, illegal_header_value, send_with,
+    split_type, Options, TransportError, HEADER_NOT_LATIN1, REQUEST_LINE_NOT_ASCII,
 };
 
 #[derive(Debug, PartialEq)]
@@ -42,23 +43,11 @@ pub enum Error {
     Invalid(&'static str, String),
 }
 
-/// `urllib.parse._splittype`: the scheme before the first ':' when nothing
-/// before it is '/' or ':'.
-fn scheme(url: &str) -> Option<&str> {
-    let i = url.find(':')?;
-    let s = &url[..i];
-    if s.is_empty() || s.contains('/') {
-        None
-    } else {
-        Some(s)
-    }
-}
-
 pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
     // Request() refuses a URL with no scheme; the opener then has no handler
     // for a scheme other than http(s) (this port does not do ftp:, file: or
     // data:).
-    let kind = match scheme(req.url) {
+    let kind = match split_type(req.url) {
         None => {
             return Err(Error::Invalid(
                 "ValueError",
@@ -82,26 +71,21 @@ pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
     if host_end == 0 {
         return Err(Error::Url("no host given".into()));
     }
-    if url.chars().any(|c| (c as u32) <= 0x20 || c == '\u{7f}') {
-        return Err(Error::Invalid(
-            "http.client.InvalidURL",
-            format!(
-                "URL can't contain control characters. {}",
-                crate::pystr::repr_str(&rest[host_end..])
-            ),
-        ));
+    if has_control_chars(url) {
+        let (class, msg) = control_chars_error(&rest[host_end..]);
+        return Err(Error::Invalid(class, msg));
     }
     if !url.is_ascii() {
         return Err(Error::Invalid(
             "UnicodeEncodeError",
-            "'ascii' codec can't encode characters in the request line".into(),
+            REQUEST_LINE_NOT_ASCII.into(),
         ));
     }
     for (k, v) in req.headers {
-        if v.chars().any(|c| (c as u32) > 0xFF) {
+        if header_not_latin1(v) {
             return Err(Error::Invalid(
                 "UnicodeEncodeError",
-                "'latin-1' codec can't encode characters in a header".into(),
+                HEADER_NOT_LATIN1.into(),
             ));
         }
         if illegal_header_value(v) {
@@ -122,21 +106,8 @@ pub fn send(req: &Request) -> Result<Vec<u8>, Error> {
         timeout: None,
     };
     let resp = send_with(&inner, &opts).map_err(|e| match e {
-        TransportError::NoHost => Error::Url("no host given".into()),
-        TransportError::Resolve(e)
-        | TransportError::Connect { err: e, .. }
-        | TransportError::Io(e)
-        | TransportError::CurlSpawn(e)
-        | TransportError::CurlWait(e) => Error::Url(os_error_reason(&e)),
-        TransportError::NoAddress => Error::Url("no address".into()),
-        TransportError::NoResponse => {
-            Error::Url("Remote end closed connection without response".into())
-        }
-        TransportError::BadStatusLine(s) => Error::Url(format!("bad status line {:?}", s)),
-        TransportError::CurlFailed { stderr, .. } | TransportError::NoStatus { stderr } => {
-            Error::Url(stderr)
-        }
         TransportError::InvalidScheme => Error::Url(format!("unknown url type: {}", kind)),
+        e => Error::Url(e.reason()),
     })?;
 
     if !(200..300).contains(&resp.status) {

@@ -25,6 +25,7 @@
 //! truncation, and jq 1.8 stream exit-status semantics.
 
 pub mod error;
+pub mod filters;
 pub mod format;
 pub mod order;
 pub mod parse;
@@ -34,6 +35,9 @@ pub mod value;
 pub use error::{
     cannot_index_number, cannot_index_string, cannot_iterate, cannot_iterate_redacted,
     format_parse_error, format_runtime_error,
+};
+pub use filters::{
+    field, field_or_empty, iter_opt, run_raw, select_each, select_eq_then, sorted_compact_without,
 };
 pub use format::{
     compact, compact_sorted, dump_string, dump_trunc, format_value, interpolate, pretty,

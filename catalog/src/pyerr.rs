@@ -73,22 +73,12 @@ pub fn finish(c: &Crash) -> i32 {
 /// with the same byte range and reason. `surrogatepass` lets an encoded
 /// surrogate through (as U+FFFD, which a Rust string can hold).
 pub fn decode_utf8_py(bytes: &[u8], surrogatepass: bool) -> Res<String> {
-    vitruvian_pycompat::pystr::decode_utf8_py(bytes, surrogatepass)
-        .map_err(|e| Crash::new("UnicodeDecodeError", e.message()))
+    vitruvian_pycompat::pyerr::decode_utf8(bytes, surrogatepass)
 }
 
 /// `bytes.decode("ascii")`.
 pub fn decode_ascii(bytes: &[u8]) -> Res<String> {
-    match bytes.iter().position(|b| *b >= 0x80) {
-        None => Ok(bytes.iter().map(|b| *b as char).collect()),
-        Some(at) => Err(Crash::new(
-            "UnicodeDecodeError",
-            format!(
-                "'ascii' codec can't decode byte 0x{:02x} in position {}: ordinal not in range(128)",
-                bytes[at], at
-            ),
-        )),
-    }
+    vitruvian_pycompat::pyerr::decode_ascii(bytes)
 }
 
 /// `path.read_text(encoding="utf-8")`: the file's text, newlines as they

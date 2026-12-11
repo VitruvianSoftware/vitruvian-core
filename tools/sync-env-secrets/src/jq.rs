@@ -21,52 +21,41 @@
 //! The five `jq -r` filters sync-env-secrets.sh runs over `bw` output,
 //! implemented as thin filters over `vitruvian_jq` (matching jq 1.8.2).
 
-use vitruvian_jq::{each, first, one, or_empty, run, Produced, RunOptions, RunResult, Value};
+use vitruvian_jq::{field, first, iter_opt, one, or_empty, run_raw, select_each, select_eq_then};
 
 /// What `jq -r FILTER` printed and its exit status.
-pub type JqOut = RunResult;
-
-fn match_attachment<'a>(name: &'a str) -> impl Fn(&Value) -> Produced + 'a {
-    move |e: &Value| match e.index("fileName") {
-        Ok(fname) if fname.is_str(name) => one(e.index("id")),
-        Ok(_) => (Vec::new(), None),
-        Err(err) => (Vec::new(), Some(err)),
-    }
-}
+pub use vitruvian_jq::RunResult as JqOut;
 
 /// `jq -r '.status'`.
 pub fn status(input: &[u8]) -> JqOut {
-    run(input, RunOptions::raw(), |v| one(v.index("status")))
+    run_raw(input, field("status"))
 }
 
 /// `jq -r '.id'`.
 pub fn id(input: &[u8]) -> JqOut {
-    run(input, RunOptions::raw(), |v| one(v.index("id")))
+    run_raw(input, field("id"))
 }
 
 /// `jq -r '.[0].id // empty'`.
 pub fn first_id_or_empty(input: &[u8]) -> JqOut {
-    run(input, RunOptions::raw(), |v| {
+    run_raw(input, |v| {
         or_empty(one(v.index_num(0).and_then(|x| x.index("id"))))
     })
 }
 
 /// `jq -r --arg n NAME '.attachments[]? | select(.fileName==$n) | .id'`.
 pub fn attachment_ids(input: &[u8], name: &str) -> JqOut {
-    run(input, RunOptions::raw(), |v| {
-        each(
-            v.index("attachments").map(|a| a.iterate_opt()),
-            match_attachment(name),
-        )
+    run_raw(input, |v| {
+        select_each(v, "attachments", "fileName", name, "id")
     })
 }
 
 /// `jq -r --arg n NAME 'first(.attachments[]? | select(.fileName==$n) | .id) // empty'`.
 pub fn first_attachment_id_or_empty(input: &[u8], name: &str) -> JqOut {
-    run(input, RunOptions::raw(), |v| {
+    run_raw(input, |v| {
         or_empty(first(
-            v.index("attachments").map(|a| a.iterate_opt()),
-            match_attachment(name),
+            iter_opt(v, "attachments"),
+            select_eq_then("fileName", name, "id"),
         ))
     })
 }

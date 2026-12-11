@@ -29,7 +29,9 @@
 //! a recording can never stand in for a registry in a real run.
 
 use std::io::Write;
-use std::process::{Command, Stdio};
+
+pub use vitruvian_pycompat::http::config_quote;
+use vitruvian_pycompat::http::{run_curl, split_status_marker, TransportError};
 
 use crate::json::{self, Value};
 use crate::py;
@@ -128,23 +130,6 @@ pub fn http_fetch_with(
     }
 }
 
-/// A value inside double quotes in a curl config file.
-fn config_quote(text: &str) -> String {
-    let mut out = String::from("\"");
-    for c in text.chars() {
-        match c {
-            '\\' => out.push_str("\\\\"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
 /// The curl config that makes one request: what goes on its stdin.
 pub fn curl_config(request: &Request) -> String {
     let mut lines = vec![
@@ -184,20 +169,12 @@ pub fn curl_config(request: &Request) -> String {
 
 /// One request, made by curl. Err is "no answer", with curl's reason.
 pub fn curl_open(request: &Request) -> Result<Answer, String> {
-    let mut child = Command::new("curl")
-        .args(["-q", "--config", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("curl could not be run: {e}"))?;
-    let config = curl_config(request);
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(config.as_bytes());
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("curl failed: {e}"))?;
+    let output =
+        run_curl(&["-q", "--config", "-"], &curl_config(request)).map_err(|e| match e {
+            TransportError::CurlSpawn(e) => format!("curl could not be run: {e}"),
+            TransportError::CurlWait(e) | TransportError::Io(e) => format!("curl failed: {e}"),
+            other => other.reason(),
+        })?;
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if !output.status.success() {
         return Err(if stderr.is_empty() {
@@ -206,12 +183,8 @@ pub fn curl_open(request: &Request) -> Result<Answer, String> {
             stderr
         });
     }
-    let stdout = output.stdout;
-    let cut = stdout
-        .iter()
-        .rposition(|&b| b == b'\n')
-        .ok_or("curl gave no status")?;
-    let code: u16 = std::str::from_utf8(&stdout[cut + 1..])
+    let (body, tail) = split_status_marker(&output.stdout, b"\n").ok_or("curl gave no status")?;
+    let code: u16 = std::str::from_utf8(tail)
         .ok()
         .and_then(|c| c.trim().parse().ok())
         .filter(|&c| c != 0)
@@ -222,7 +195,7 @@ pub fn curl_open(request: &Request) -> Result<Answer, String> {
                 stderr.clone()
             }
         })?;
-    Ok((code, stdout[..cut].to_vec()))
+    Ok((code, body.to_vec()))
 }
 
 /// The real fetch: curl, retried, with real sleeps.

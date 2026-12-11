@@ -25,9 +25,8 @@
 use crate::pyerr::Exc;
 use crate::pystr::{BigInt, PyStr, MAX_STR_DIGITS};
 use crate::value::{Dict, Value};
-use vitruvian_pycompat::json::{
-    loads_codepoints, CodepointLoadOptions, CodepointValue, JsonError, JsonErrorKind,
-};
+use vitruvian_pycompat::json::{loads_codepoints, CodepointLoadOptions};
+pub use vitruvian_pycompat::json::{JsonBuilder, JsonError};
 
 /// How deep arrays and objects may nest before the C scanner's recursion
 /// guard stops it: what is left of CPython 3.12's C recursion budget (10000)
@@ -36,104 +35,46 @@ use vitruvian_pycompat::json::{
 /// edge. (`python3 gen_tokens.py`, with no launcher, allows 9997.)
 pub const MAX_DEPTH: usize = 9_994;
 
-enum ConvertFrame {
-    List {
-        out: Vec<Value>,
-        rem: std::vec::IntoIter<CodepointValue>,
-    },
-    Dict {
-        out: Dict,
-        key: PyStr,
-        rem: std::vec::IntoIter<(Vec<u32>, CodepointValue)>,
-    },
-}
+/// Builds gen_tokens's own value (a `Dict` with its index, `PyStr` code
+/// points, an unbounded `BigInt`) from the shared parser's tree.
+struct ToValue;
 
-fn convert_value(mut current: CodepointValue) -> Value {
-    let mut stack: Vec<ConvertFrame> = Vec::new();
-    loop {
-        let mut produced = match &mut current {
-            CodepointValue::Null => Value::Null,
-            CodepointValue::Bool(b) => Value::Bool(*b),
-            CodepointValue::Int(text) => {
-                let (neg, digits) = match text.strip_prefix('-') {
-                    Some(d) => (true, d),
-                    None => (false, text.as_str()),
-                };
-                Value::Int(BigInt::from_digits(neg, digits))
-            }
-            CodepointValue::Float(f) => Value::Float(*f),
-            CodepointValue::Str(cps) => Value::Str(std::mem::take(cps)),
-            CodepointValue::Arr(items) => {
-                let mut iter = std::mem::take(items).into_iter();
-                match iter.next() {
-                    None => Value::List(Vec::new()),
-                    Some(first) => {
-                        stack.push(ConvertFrame::List {
-                            out: Vec::with_capacity(iter.len() + 1),
-                            rem: iter,
-                        });
-                        current = first;
-                        continue;
-                    }
-                }
-            }
-            CodepointValue::Obj(entries) => {
-                let mut iter = std::mem::take(entries).into_iter();
-                match iter.next() {
-                    None => Value::Dict(Dict::new()),
-                    Some((key, first)) => {
-                        stack.push(ConvertFrame::Dict {
-                            out: Dict::new(),
-                            key,
-                            rem: iter,
-                        });
-                        current = first;
-                        continue;
-                    }
-                }
-            }
+impl JsonBuilder<PyStr> for ToValue {
+    type Out = Value;
+    fn null(&mut self) -> Value {
+        Value::Null
+    }
+    fn bool(&mut self, b: bool) -> Value {
+        Value::Bool(b)
+    }
+    fn int(&mut self, text: &str) -> Value {
+        let (neg, digits) = match text.strip_prefix('-') {
+            Some(d) => (true, d),
+            None => (false, text),
         };
-
-        loop {
-            match stack.last_mut() {
-                None => return produced,
-                Some(ConvertFrame::List { out, rem }) => {
-                    out.push(produced);
-                    if let Some(next) = rem.next() {
-                        current = next;
-                        break;
-                    }
-                    let Some(ConvertFrame::List { out, .. }) = stack.pop() else {
-                        unreachable!();
-                    };
-                    produced = Value::List(out);
-                }
-                Some(ConvertFrame::Dict { out, key, rem }) => {
-                    out.insert(std::mem::take(key), produced);
-                    if let Some((next_key, next_val)) = rem.next() {
-                        *key = next_key;
-                        current = next_val;
-                        break;
-                    }
-                    let Some(ConvertFrame::Dict { out, .. }) = stack.pop() else {
-                        unreachable!();
-                    };
-                    produced = Value::Dict(out);
-                }
-            }
+        Value::Int(BigInt::from_digits(neg, digits))
+    }
+    fn float(&mut self, f: f64) -> Value {
+        Value::Float(f)
+    }
+    fn str(&mut self, s: PyStr) -> Value {
+        Value::Str(s)
+    }
+    fn arr(&mut self, items: Vec<Value>) -> Value {
+        Value::List(items)
+    }
+    fn obj(&mut self, entries: Vec<(PyStr, Value)>) -> Value {
+        let mut out = Dict::new();
+        for (k, v) in entries {
+            out.insert(k, v);
         }
+        Value::Dict(out)
     }
 }
 
 fn convert_error(err: JsonError) -> Exc {
-    match err.kind() {
-        JsonErrorKind::Decode => Exc::new("json.decoder.JSONDecodeError", err.python_str()),
-        JsonErrorKind::IntDigitLimit => Exc::value_error(err.msg),
-        JsonErrorKind::Recursion => Exc::new(
-            "RecursionError",
-            err.recursion_message().unwrap_or(&err.msg),
-        ),
-    }
+    let (class, msg) = err.python_exception();
+    Exc::new(class, msg)
 }
 
 /// `json.loads(text)`.
@@ -143,7 +84,7 @@ pub fn loads(text: &[u32]) -> Result<Value, Exc> {
         max_int_digits: Some(MAX_STR_DIGITS),
     };
     loads_codepoints(text, &opts)
-        .map(convert_value)
+        .map(|v| v.convert(&mut ToValue))
         .map_err(convert_error)
 }
 
