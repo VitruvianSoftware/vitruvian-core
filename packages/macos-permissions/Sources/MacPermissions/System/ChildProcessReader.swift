@@ -76,27 +76,27 @@ struct ChildProcessReader: Sendable {
     /// Each permission's status as the child read it, or nil if there was no
     /// usable answer. A permission the child left out is missing.
     func read(_ permissions: [MacPermission]) async -> [MacPermission: PermissionStatus]? {
-        guard !insideProbe, breaker.readStarted() else { return nil }
+        guard !insideProbe, let started = breaker.readStarted() else { return nil }
         let arguments = [PermissionProbe.argument] + permissions.map(\.rawValue)
         switch await launchWithinLimit(arguments) {
         case .cancelled:
             // The caller gave up; that says nothing about the child.
-            breaker.readEnded(.cancelled)
+            breaker.readEnded(started, .cancelled)
             return nil
         case .timedOut:
-            breaker.readEnded(.failed("the child took longer than \(timeLimit)"))
+            breaker.readEnded(started, .failed("the child took longer than \(timeLimit)"))
             return nil
         case .output(let output):
             guard let output else {
                 breaker.readEnded(
-                    .failed("the child couldn't start, didn't exit cleanly, or printed more than 64 KiB"))
+                    started, .failed("the child couldn't start, didn't exit cleanly, or printed more than 64 KiB"))
                 return nil
             }
             guard let statuses = Self.parse(output) else {
-                breaker.readEnded(.failed("the child exited without printing the probe's answer"))
+                breaker.readEnded(started, .failed("the child exited without printing the probe's answer"))
                 return nil
             }
-            breaker.readEnded(.answered)
+            breaker.readEnded(started, .answered)
             return statuses
         }
     }
@@ -195,9 +195,12 @@ struct ChildProcessReader: Sendable {
 /// count again, so one slow start, such as the first launch after an install
 /// or update while macOS scans the app, doesn't turn them off.
 ///
-/// Reads that overlap in time (an Allow click re-reads its row while a
-/// refresh's read is still running) share one stretch, and its failures count
-/// once: two children slowed by the same first launch are one slow start.
+/// A failure counts only if its read started at least `window` (the time
+/// limit) after the start of the read behind the last counted failure. So
+/// reads that overlap a counted one, such as an Allow click re-reading its row
+/// while a refresh's read runs, or a second center polling at another time,
+/// never count twice; and failures that keep coming for more than one time
+/// limit still turn child reads off, whoever started them.
 final class ChildReadBreaker: Sendable {
     /// The one every live reader in the process shares.
     static let shared = ChildReadBreaker()
@@ -218,52 +221,61 @@ final class ChildReadBreaker: Sendable {
         case cancelled
     }
 
+    /// One child read, from `readStarted` to its `readEnded`.
+    struct Read: Sendable {
+        let started: ContinuousClock.Instant
+    }
+
     private struct State {
         var failuresInARow = 0
         var tripped = false
-        /// Child reads running now. While any runs, the reads share one stretch.
-        var running = 0
-        /// Whether the current stretch's failure is already counted.
-        var stretchFailureCounted = false
+        /// When the read behind the last counted failure started.
+        var lastCountedStart: ContinuousClock.Instant?
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
+    private let window: Duration
+    private let now: @Sendable () -> ContinuousClock.Instant
     private let log: @Sendable (String) -> Void
 
-    /// Tests pass `log` to see the message.
-    init(log: @escaping @Sendable (String) -> Void = { ChildReadBreaker.logger.error("\($0, privacy: .public)") }) {
+    /// Tests pass `now` to move time without waiting, and `log` to see the message.
+    init(
+        window: Duration = ChildProcessReader.defaultTimeLimit,
+        now: @escaping @Sendable () -> ContinuousClock.Instant = { ContinuousClock.now },
+        log: @escaping @Sendable (String) -> Void = { ChildReadBreaker.logger.error("\($0, privacy: .public)") }
+    ) {
+        self.window = window
+        self.now = now
         self.log = log
     }
 
     var isTripped: Bool { state.withLock { $0.tripped } }
 
-    /// A child read is about to start. False once child reads are off: start
-    /// nothing. Every true is followed by one `readEnded`.
-    func readStarted() -> Bool {
-        state.withLock { state in
-            guard !state.tripped else { return false }
-            if state.running == 0 { state.stretchFailureCounted = false }
-            state.running += 1
-            return true
-        }
+    /// A child read is about to start. Nil once child reads are off: start
+    /// nothing. Hand what it returns to `readEnded`.
+    func readStarted() -> Read? {
+        let started = now()
+        return state.withLock { $0.tripped ? nil : Read(started: started) }
     }
 
-    /// A child read ended. A good one starts the count again. A failure
-    /// counts once per stretch of overlapping reads; the one that makes
+    /// A child read ended. A good one starts everything again; a cancelled
+    /// one counts neither way. A failure counts if its read started at least
+    /// `window` after the last counted one's; the one that makes
     /// `failuresToTrip` in a row turns child reads off and logs why.
-    func readEnded(_ end: ReadEnd) {
+    func readEnded(_ read: Read, _ end: ReadEnd) {
+        let window = window
         let message = state.withLock { state -> String? in
-            state.running = max(0, state.running - 1)
             switch end {
             case .cancelled:
                 return nil
             case .answered:
                 state.failuresInARow = 0
-                state.stretchFailureCounted = false
+                state.lastCountedStart = nil
                 return nil
             case .failed(let reason):
-                guard !state.tripped, !state.stretchFailureCounted else { return nil }
-                state.stretchFailureCounted = true
+                guard !state.tripped else { return nil }
+                if let last = state.lastCountedStart, read.started < last + window { return nil }
+                state.lastCountedStart = read.started
                 state.failuresInARow += 1
                 guard state.failuresInARow >= Self.failuresToTrip else { return nil }
                 state.tripped = true
