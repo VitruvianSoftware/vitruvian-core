@@ -18,8 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-import MacPermissions
+import Foundation
 import XCTest
+
+@testable import MacPermissions
 
 /// The helper's JSON report and the source that reads it.
 final class HelperReportTests: XCTestCase {
@@ -133,6 +135,68 @@ final class HelperReportTests: XCTestCase {
         XCTAssertEqual(
             read,
             StatusReport(statuses: ["camera": RequirementStatus(overall: .unknown, note: "The helper isn't running")]))
+    }
+
+    // MARK: The time limit cancels whichever side loses
+
+    private let screenRecordingRow = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: nil))
+    private let notResponding = RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't responding")
+
+    /// A fetch still running at the time limit is cancelled, not left to run.
+    @MainActor
+    func testAFetchPastTheLimitIsCancelled() async throws {
+        let fetch = CancellationWatch()
+        let source = HelperStatusSource(timeLimit: .milliseconds(150)) {
+            try await fetch.wait(.seconds(5))
+            return HelperPermissionReport(services: [], responsiblePath: nil)
+        }
+
+        let start = ContinuousClock.now
+        let read = await source.statuses(for: [screenRecordingRow])
+        try await waitUntil { fetch.cancelled != nil }
+
+        XCTAssertEqual(read.statuses["screen_recording"], notResponding)
+        let cancelled = try XCTUnwrap(fetch.cancelled, "the fetch was left running past the limit")
+        XCTAssertGreaterThanOrEqual(cancelled - start, .milliseconds(150), "cancelled before the limit")
+        XCTAssertLessThan(cancelled - start, .seconds(1), "cancelled at the limit")
+    }
+
+    /// A fetch that answers in time cancels the timer, which would otherwise
+    /// sit out the whole limit.
+    @MainActor
+    func testAFetchThatAnswersInTimeCancelsTheTimer() async throws {
+        let timer = CancellationWatch()
+        let report = HelperPermissionReport(services: [.init(service: "screen_recording", status: "granted")])
+        let source = HelperStatusSource(timeLimit: .seconds(5), sleep: { try await timer.wait($0) }) { report }
+
+        let start = ContinuousClock.now
+        let read = await source.statuses(for: [screenRecordingRow])
+        try await waitUntil { timer.cancelled != nil }
+
+        XCTAssertEqual(read.statuses["screen_recording"], RequirementStatus(overall: .granted))
+        let cancelled = try XCTUnwrap(timer.cancelled, "the timer was left running after the answer")
+        XCTAssertLessThan(cancelled - start, .seconds(1))
+    }
+
+    /// With a time limit near zero the timer can run out before set-up has
+    /// stored the fetch, so the timer has nothing to cancel yet. Set-up
+    /// cancels it then. The pause before storing makes that order certain.
+    @MainActor
+    func testANearZeroLimitThatRunsOutDuringSetUpStillCancelsTheFetch() async throws {
+        let fetch = CancellationWatch()
+        let source = HelperStatusSource(
+            timeLimit: .zero, sleep: { try await Task.sleep(for: $0) },
+            beforeStoringTasks: { Thread.sleep(forTimeInterval: 0.2) }
+        ) {
+            try await fetch.wait(.seconds(5))
+            return HelperPermissionReport(services: [], responsiblePath: nil)
+        }
+
+        let read = await source.statuses(for: [screenRecordingRow])
+        try await waitUntil { fetch.cancelled != nil }
+
+        XCTAssertEqual(read.statuses["screen_recording"], notResponding)
+        XCTAssertNotNil(fetch.cancelled, "the fetch was left running")
     }
 
     func testPreflightOfBogusServiceIsNotGranted() {

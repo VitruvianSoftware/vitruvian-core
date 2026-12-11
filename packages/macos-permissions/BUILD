@@ -37,7 +37,10 @@ swift_library(
 # beside themselves.
 filegroup(
     name = "mirror_files",
-    srcs = ["Package.swift"] + glob([
+    srcs = [
+        "Package.swift",
+        "README.md",
+    ] + glob([
         "Sources/**",
         "Tests/**",
     ]),
@@ -52,12 +55,9 @@ filegroup(
 swift_test(
     name = "MacPermissionsTests",
     srcs = glob(["Tests/MacPermissionsTests/**/*.swift"]),
-    # SourceScanTests reads these to check that status code calls nothing that asks.
-    data = [
-        "Sources/MacPermissions/Sources/LocalStatusSource.swift",
-        "Sources/MacPermissions/System/PermissionAsker.swift",
-        "Sources/MacPermissions/System/PermissionChecks.swift",
-    ],
+    # SourceScanTests reads the sources to check that status code calls
+    # nothing that asks, and that the README names every framework they import.
+    data = ["README.md"] + glob(["Sources/MacPermissions/**/*.swift"]),
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [":MacPermissions"],
 )

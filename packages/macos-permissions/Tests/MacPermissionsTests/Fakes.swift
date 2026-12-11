@@ -252,3 +252,32 @@ final class URLRecorder: @unchecked Sendable {
 
     func open(_ url: URL) { lock.withLock { opened.append(url) } }
 }
+
+/// Waits, and notes the moment it is cancelled. Stands in for a helper fetch
+/// that stops when cancelled, or for the time limit's own timer.
+final class CancellationWatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelledAt: ContinuousClock.Instant?
+
+    /// When the wait was cancelled; nil if it wasn't (yet).
+    var cancelled: ContinuousClock.Instant? { lock.withLock { cancelledAt } }
+
+    func wait(_ duration: Duration) async throws {
+        do {
+            try await Task.sleep(for: duration)
+        } catch {
+            lock.withLock { cancelledAt = ContinuousClock.now }
+            throw error
+        }
+    }
+}
+
+/// Records strings from any thread, in order.
+final class StringLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String] = []
+
+    var all: [String] { lock.withLock { entries } }
+
+    func append(_ entry: String) { lock.withLock { entries.append(entry) } }
+}
