@@ -154,6 +154,10 @@ text answer.
 
 ## Who decides what
 
+On the Mac, vrelay runs inside an app called Vitruvian Relay. macOS permissions
+(your folders, AppleScript, the screen) are asked once, during setup, with
+`vrelay permissions`, and the dialogs name that app.
+
 Every safety decision has one place where it is made.
 
 | Question | Decided by | Where |
