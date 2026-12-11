@@ -35,12 +35,15 @@
 //! Only this command (and the offer after `vrelay login`) writes a request:
 //! no remote call and no `vrelay mcp` tool can, and a request names services
 //! (`desktop`, `applescript`, …), never paths. Full Disk Access is never in
-//! one: macOS has no dialog for it, so this command opens System Settings
-//! and shows the app in the Finder instead. Accessibility and Screen
-//! Recording can only be finished there too (macOS adds the app to the list
-//! switched off, or shows nothing from a background program), so when either
-//! is chosen and still not allowed after the wait, this command opens its
-//! pane and shows the app in the Finder as well.
+//! one: macOS has no dialog for it. Accessibility and Screen Recording can
+//! only be finished in System Settings too (macOS adds the app to the list
+//! switched off, or shows nothing from a background program). So once the
+//! dialogs are done, this command walks through whichever of the three were
+//! chosen and are not allowed, one System Settings pane at a time (the app
+//! shown in the Finder with the first), asking the agent to read again every
+//! two seconds until the item is allowed or 180 seconds have passed, then
+//! moving on. Nothing opens in System Settings while the questions are
+//! asked.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -428,62 +431,108 @@ pub(crate) fn pane_name(s: Service) -> &'static str {
     }
 }
 
-/// What to say after the wait about what was chosen and is not allowed yet.
-///
-/// AppleScript still unknown means macOS could not ask at all; still not
-/// asked means it showed nothing. Accessibility and Screen Recording cannot
-/// be finished from a dialog (macOS only adds the app to the list switched
-/// off, or shows nothing from a background program), so for those still not
-/// allowed this opens the first one's pane in System Settings (only one pane
-/// can be showing, so the line names the others to do after it) and shows
-/// the app in the Finder so it can be dragged in if it is not listed.
-/// `revealed` is whether the app is already showing from earlier in this
-/// run (Full Disk Access): it is shown at most once per run, and this sets
-/// it.
-/// (`answered`: the last report came after the asking was done.)
-fn follow_ups(
-    chosen: &[Service],
-    last: Option<&Report>,
-    answered: bool,
-    opener: &dyn Opener,
+/// What to say after the wait about AppleScript, if it was chosen: still
+/// unknown means macOS could not ask at all; still not asked means it showed
+/// nothing. (`answered`: the last report came after the asking was done.)
+fn applescript_note(chosen: &[Service], last: Option<&Report>, answered: bool) -> Option<String> {
+    if !answered || !chosen.contains(&Service::AppleScript) {
+        return None;
+    }
+    match last.map_or(State::Unknown, |r| state_of(r, Service::AppleScript)) {
+        State::Unknown => Some(NO_SYSTEM_EVENTS.to_string()),
+        State::NotAsked => Some(NO_APPLESCRIPT_QUESTION.to_string()),
+        State::Allowed | State::NotAllowed => None,
+    }
+}
+
+/// The things that are switched on in System Settings, not from a dialog, in
+/// the order the walk takes them. Accessibility and Screen Recording: macOS
+/// only adds the app to the list switched off (or shows nothing from a
+/// background program). Full Disk Access: it has no dialog at all.
+const SETTINGS_WALK: [Service; 3] = [
+    Service::Accessibility,
+    Service::ScreenRecording,
+    Service::FullDiskAccess,
+];
+
+/// How often the walk asks the agent to read again, and how long each item
+/// has.
+pub const WALK_POLL_SECS: u64 = 2;
+pub const WALK_ITEM_SECS: u64 = 180;
+
+fn walk_line(s: Service) -> String {
+    match s {
+        Service::FullDiskAccess => "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
+             Finder window into it."
+            .to_string(),
+        _ => format!(
+            "Switch on Vitruvian Desktop Relay under {}. If it isn't listed, click + and drag it in \
+             from the Finder window.",
+            pane_name(s)
+        ),
+    }
+}
+
+/// The guided walk through `items` (in the order given, those not allowed
+/// in `known`): one System Settings pane at a time, and the next only once
+/// this one reads allowed or [`WALK_ITEM_SECS`] have passed. The app is
+/// shown in the Finder with the first pane only. While it waits it asks the
+/// agent to read again every [`WALK_POLL_SECS`] (a `SIGHUP`: the agent reads
+/// in a fresh child, so a switch just turned on shows at once) and reads its
+/// report; a missing report (the agent restarting after Screen Recording is
+/// switched on) is waited through.
+#[allow(clippy::too_many_arguments)]
+fn walk(
+    items: &[Service],
+    known: &Report,
     app: &Path,
-    revealed: &mut bool,
-) -> Vec<String> {
-    let st = |s| last.map_or(State::Unknown, |r| state_of(r, s));
-    let mut out = Vec::new();
-    if answered && chosen.contains(&Service::AppleScript) {
-        match st(Service::AppleScript) {
-            State::Unknown => out.push(NO_SYSTEM_EVENTS.to_string()),
-            State::NotAsked => out.push(NO_APPLESCRIPT_QUESTION.to_string()),
-            State::Allowed | State::NotAllowed => {}
+    out: &mut dyn Write,
+    opener: &dyn Opener,
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+    sleep: &dyn Fn(Duration),
+) -> Result<()> {
+    let w = |out: &mut dyn Write, s: &str| -> Result<()> {
+        out.write_all(s.as_bytes())
+            .and_then(|()| out.flush())
+            .map_err(|e| format!("write to the terminal: {e}"))
+    };
+    let mut revealed = false;
+    for s in SETTINGS_WALK
+        .into_iter()
+        .filter(|s| items.contains(s) && state_of(known, *s) != State::Allowed)
+    {
+        opener.open_url(&s.settings_url());
+        if !revealed {
+            opener.reveal(app);
+            revealed = true;
+        }
+        w(out, &format!("{}\n", walk_line(s)))?;
+        let started = now();
+        loop {
+            sleep(Duration::from_secs(WALK_POLL_SECS));
+            // Whether it is running is not asked: a restarting agent comes back.
+            agent.nudge(now());
+            if agent
+                .permissions(now())
+                .is_some_and(|r| state_of(&r, s) == State::Allowed)
+            {
+                w(out, &format!("{}: allowed\n", s.label()))?;
+                break;
+            }
+            if now().saturating_sub(started) >= WALK_ITEM_SECS {
+                w(
+                    out,
+                    &format!(
+                        "{} isn't on yet. Run vrelay permissions again any time.\n",
+                        s.label()
+                    ),
+                )?;
+                break;
+            }
         }
     }
-    let open: Vec<Service> = [Service::Accessibility, Service::ScreenRecording]
-        .into_iter()
-        .filter(|s| chosen.contains(s) && st(*s) != State::Allowed)
-        .collect();
-    let Some(first) = open.first() else {
-        return out;
-    };
-    opener.open_url(&first.settings_url());
-    if !*revealed {
-        opener.reveal(app);
-        *revealed = true;
-    }
-    let mut line = format!(
-        "Switch on Vitruvian Desktop Relay under {} in System Settings. If it isn't listed, \
-         click + and drag it in from the Finder window.",
-        pane_name(*first)
-    );
-    let rest: Vec<&str> = open[1..].iter().map(|s| pane_name(*s)).collect();
-    if !rest.is_empty() {
-        line.push_str(&format!(
-            " Then do the same under {} (run vrelay permissions again to open it).",
-            rest.join(" and ")
-        ));
-    }
-    out.push(line);
-    out
+    Ok(())
 }
 
 /// `vrelay permissions`, reading the agent's `status.json` in `cfg.dir`.
@@ -540,8 +589,9 @@ pub fn run_with(
 
     let mut chosen: Vec<Service> = Vec::new();
     let mut offered = false;
-    // The app is shown in the Finder once per run, whoever needs it first.
-    let mut revealed = false;
+    // Full Disk Access is switched on in System Settings, with the others
+    // after the dialogs: nothing opens while the questions are asked.
+    let mut full_disk_access = false;
     let recommended: Vec<Service> = reachable_folders(cfg)
         .into_iter()
         .filter(|s| state_of(&current, *s) == State::NotAsked)
@@ -567,14 +617,7 @@ pub fn run_with(
             continue;
         }
         if s == Service::FullDiskAccess {
-            opener.open_url(&s.settings_url());
-            opener.reveal(&app_path(&cfg.home));
-            revealed = true;
-            w(
-                out,
-                "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
-                 Finder window into it.\n",
-            )?;
+            full_disk_access = true;
         } else {
             chosen.push(s);
         }
@@ -582,8 +625,22 @@ pub fn run_with(
     if !offered {
         return w(out, "Nothing left to set up.\n");
     }
+    let mut settings: Vec<Service> = chosen.clone();
+    if full_disk_access {
+        settings.push(Service::FullDiskAccess);
+    }
     if chosen.is_empty() {
-        return Ok(());
+        // Only Full Disk Access: no dialog to ask, straight to its pane.
+        return walk(
+            &settings,
+            &current,
+            &app_path(&cfg.home),
+            out,
+            opener,
+            agent,
+            now,
+            sleep,
+        );
     }
 
     let asked_at = now();
@@ -613,18 +670,20 @@ pub fn run_with(
     if let Some(r) = &last {
         w(out, &privacy::render(r))?;
     }
-    for line in follow_ups(
-        &chosen,
-        last.as_ref(),
-        answered,
-        opener,
-        &app_path(&cfg.home),
-        &mut revealed,
-    ) {
+    if let Some(line) = applescript_note(&chosen, last.as_ref(), answered) {
         w(out, &format!("{line}\n"))?;
     }
     if !answered {
         w(out, &format!("{TIMED_OUT}\n"))?;
     }
-    Ok(())
+    walk(
+        &settings,
+        last.as_ref().unwrap_or(&current),
+        &app_path(&cfg.home),
+        out,
+        opener,
+        agent,
+        now,
+        sleep,
+    )
 }

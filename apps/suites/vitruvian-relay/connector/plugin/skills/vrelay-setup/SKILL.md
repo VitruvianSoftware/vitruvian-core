@@ -83,6 +83,9 @@ remote calls to use that folder. It then asks about AppleScript, Accessibility
 and Screen Recording, each defaulting to no. Skipped items and other folders
 still ask later, the first time a remote call needs them. The call waits for
 an answer, and fails if nobody answers in time (90 seconds at most).
+Accessibility and Screen Recording (and Full Disk Access, if chosen) are
+switched on in System Settings, not in a dialog: the command opens each pane in
+turn, with the app shown in Finder, and waits up to three minutes for each.
 
 The `status` tool shows where each one stands. To change one later: System
 Settings → Privacy & Security → the item's pane → Vitruvian Desktop Relay. Don't Allow

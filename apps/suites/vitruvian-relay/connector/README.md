@@ -102,17 +102,25 @@ question at a time:
     anything you could.
   - Accessibility: lets remote calls press keys and click. Risk: it also lets
     them read what apps show. macOS only adds the app to the list switched
-    off, so vrelay opens the pane in System Settings and shows Vitruvian
-    Desktop Relay in Finder. Switch it on there, or click + and drag the app
-    in if it isn't listed.
+    off, so it is switched on in System Settings (see below).
   - Screen Recording (its pane is called Screen & System Audio Recording):
     lets remote calls see your screen. Risk: they can see
-    everything on it. macOS often shows no dialog for it, so it is finished
-    the same way as Accessibility, in System Settings.
+    everything on it. macOS often shows no dialog for it, so it is switched on
+    in System Settings too (see below).
   - Full Disk Access: reaches everything, including Mail, Messages and other
-    apps' data. Most people should say no. macOS has no dialog for this one,
-    so vrelay opens System Settings and shows Vitruvian Desktop Relay in Finder. Click
-    + under the list and drag the app in.
+    apps' data. Most people should say no. macOS has no dialog for this one
+    (see below).
+
+Once the dialogs are done, it walks you through the ones you chose that are
+still off, in this order: Accessibility, Screen Recording, Full Disk Access.
+One System Settings pane at a time: it opens the pane, shows Vitruvian Desktop
+Relay in Finder (once, with the first), and says what to do: switch it on, or
+click + and drag the app in if it isn't listed (for Full Disk Access, click +
+below the list and drag the app in). It then checks every two seconds, and
+when the item reads allowed it prints it and opens the next pane. Each item
+gets three minutes; after that it says the item isn't on yet and moves on
+(run `vrelay permissions` again any time). If vrelay restarts in between
+(macOS can offer "Quit & Reopen" after Screen Recording), the walk waits.
 
 It never asks anything with no terminal to answer in, and it stops with an
 error if vrelay is not running. If some dialogs are still unanswered after

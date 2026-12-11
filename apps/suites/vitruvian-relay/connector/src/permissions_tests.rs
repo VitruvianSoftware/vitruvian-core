@@ -127,9 +127,11 @@ impl AgentStatus for FakeAgent {
     fn nudge(&self, now: u64) -> bool {
         self.nudges.set(self.nudges.get() + 1);
         if let Some(dir) = &self.dir {
-            let v: Value =
-                serde_json::from_slice(&std::fs::read(dir.join(REQUEST_FILE)).unwrap()).unwrap();
-            *self.pending.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), now));
+            // (No file once nothing is being asked: the walk's nudges.)
+            if let Ok(bytes) = std::fs::read(dir.join(REQUEST_FILE)) {
+                let v: Value = serde_json::from_slice(&bytes).unwrap();
+                *self.pending.borrow_mut() = Some((v["id"].as_str().unwrap().to_string(), now));
+            }
         }
         self.running
     }
@@ -715,8 +717,9 @@ fn optional_questions_say_exactly_this_and_default_to_no() {
 }
 
 #[test]
-fn full_disk_access_opens_settings_and_reveals() {
+fn full_disk_access_alone_opens_only_its_pane_and_reveals() {
     let (_root, cfg) = setup("fda", &[]);
+    // It never turns on: the walk gives up on it after its time.
     let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
     let opener = FakeOpener::default();
     let clock = Clock::at(1000);
@@ -735,9 +738,9 @@ fn full_disk_access_opens_settings_and_reveals() {
             .join(".local/share/vrelay/Vitruvian Desktop Relay.app")]
     );
     assert!(out.contains(FDA_DONE), "{out}");
-    // Nothing else was chosen: no request, no nudge.
+    assert!(out.ends_with(&not_on_yet("Full Disk Access")), "{out}");
+    // Nothing else was chosen: no request, and no wait for dialogs.
     assert!(!cfg.dir.join(REQUEST_FILE).exists());
-    assert_eq!(agent.nudges.get(), 0);
     // With something else chosen too, the request still never names it.
     let opener = FakeOpener::default();
     let mut input = Cursor::new("y\nn\nn\ny\n");
@@ -837,18 +840,315 @@ const ACCESSIBILITY_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility";
 const SCREEN_URL: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
+const FDA_URL: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles";
 
 fn turn_on(pane: &str) -> String {
     format!(
-        "Switch on Vitruvian Desktop Relay under {pane} in System Settings. If it isn't listed, \
-         click + and drag it in from the Finder window."
+        "Switch on Vitruvian Desktop Relay under {pane}. If it isn't listed, click + and drag it \
+         in from the Finder window."
     )
 }
 
+fn not_on_yet(label: &str) -> String {
+    format!("{label} isn't on yet. Run vrelay permissions again any time.\n")
+}
+
+/// An opener that notes the time (the test's clock) of each pane it opens
+/// and each time it shows the app.
+struct StampedOpener<'a> {
+    clock: &'a Clock,
+    urls: RefCell<Vec<(u64, String)>>,
+    revealed: RefCell<Vec<(u64, PathBuf)>>,
+}
+
+impl<'a> StampedOpener<'a> {
+    fn new(clock: &'a Clock) -> StampedOpener<'a> {
+        StampedOpener {
+            clock,
+            urls: RefCell::new(Vec::new()),
+            revealed: RefCell::new(Vec::new()),
+        }
+    }
+    /// The panes, in the order opened.
+    fn panes(&self) -> Vec<String> {
+        self.urls.borrow().iter().map(|(_, u)| u.clone()).collect()
+    }
+}
+
+impl Opener for StampedOpener<'_> {
+    fn open_url(&self, url: &str) {
+        self.urls
+            .borrow_mut()
+            .push((self.clock.now(), url.to_string()));
+    }
+    fn reveal(&self, path: &Path) {
+        self.revealed
+            .borrow_mut()
+            .push((self.clock.now(), path.to_path_buf()));
+    }
+}
+
+/// The whole flow with an agent that finishes asking one second after the
+/// nudge (the request is read at 1000, so the dialogs are done at 1001) and
+/// whose reports say `state(now, service)`, or nothing when `gone(now)`.
+/// `answers` go to the questions (AppleScript, Accessibility, Screen
+/// Recording, Full Disk Access; no folders are offered).
+struct Walked {
+    cfg: Config,
+    out: String,
+    panes: Vec<String>,
+    opened: Vec<u64>,
+    revealed: Vec<u64>,
+    ended: u64,
+}
+
+fn walk_flow(
+    name: &str,
+    answers: &str,
+    gone: impl Fn(u64) -> bool + 'static,
+    state: impl Fn(u64, Service) -> State + 'static,
+) -> Walked {
+    let (_root, cfg) = setup(name, &[]);
+    let agent =
+        FakeAgent::new(move |now| (!gone(now)).then(|| report_with(now, |s| state(now, s))))
+            .answering(&cfg.dir, 1);
+    let clock = Clock::at(1000);
+    let opener = StampedOpener::new(&clock);
+    let mut input = Cursor::new(answers.to_string());
+    let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
+    r.unwrap();
+    let opened: Vec<u64> = opener.urls.borrow().iter().map(|(t, _)| *t).collect();
+    let revealed: Vec<u64> = opener.revealed.borrow().iter().map(|(t, _)| *t).collect();
+    let panes = opener.panes();
+    Walked {
+        panes,
+        opened,
+        revealed,
+        ended: clock.now(),
+        out,
+        cfg,
+    }
+}
+
+#[test]
+fn the_walk_takes_one_pane_at_a_time_each_after_the_one_before_is_allowed() {
+    // All four chosen. Accessibility turns on at 1030, Screen Recording at
+    // 1050, Full Disk Access at 1070.
+    let on = |s: Service| match s {
+        Service::Accessibility => 1030,
+        Service::ScreenRecording => 1050,
+        Service::FullDiskAccess => 1070,
+        // (Still to be asked at the start, so its question comes first.)
+        _ => u64::MAX,
+    };
+    let w = walk_flow(
+        "walk-order",
+        "n\ny\ny\ny\n",
+        |_| false,
+        move |now, s| {
+            if now >= on(s) {
+                State::Allowed
+            } else {
+                State::NotAllowed
+            }
+        },
+    );
+    assert_eq!(
+        w.panes,
+        vec![ACCESSIBILITY_URL, SCREEN_URL, FDA_URL],
+        "{}",
+        w.out
+    );
+    // The first after the dialogs (1001), then each only once the one before
+    // reads allowed, and within a poll (2 s) of it.
+    assert!((1001..1005).contains(&w.opened[0]), "{:?}", w.opened);
+    assert!((1030..1034).contains(&w.opened[1]), "{:?}", w.opened);
+    assert!((1050..1054).contains(&w.opened[2]), "{:?}", w.opened);
+    // The app is shown once, with the first pane.
+    assert_eq!(w.revealed, vec![w.opened[0]]);
+    // Said in order, one line each.
+    let order = [
+        turn_on("Accessibility"),
+        "Accessibility (keys and clicks): allowed".to_string(),
+        turn_on("Screen & System Audio Recording"),
+        "Screen Recording: allowed".to_string(),
+        FDA_DONE.to_string(),
+        "Full Disk Access: allowed".to_string(),
+    ];
+    let mut from = 0;
+    for line in &order {
+        let at = w.out[from..]
+            .find(line.as_str())
+            .unwrap_or_else(|| panic!("{line:?} not in order in {}", w.out));
+        from += at + line.len();
+    }
+    assert!(!w.out.contains("isn't on yet"), "{}", w.out);
+}
+
+#[test]
+fn an_item_gets_180_seconds_then_the_walk_moves_on_with_a_line() {
+    // Accessibility never turns on; Screen Recording is on as soon as it is
+    // asked for.
+    let w = walk_flow(
+        "walk-timeout",
+        "n\ny\ny\nn\n",
+        |_| false,
+        |now, s| match s {
+            Service::ScreenRecording if now > 1000 => State::Allowed,
+            _ => State::NotAllowed,
+        },
+    );
+    // (Screen Recording reads allowed once the dialogs are done, so it is
+    // skipped: only Accessibility is walked, and it times out.)
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL], "{}", w.out);
+    assert!(
+        w.out
+            .ends_with(&not_on_yet("Accessibility (keys and clicks)")),
+        "{}",
+        w.out
+    );
+    assert!(
+        (180..=183).contains(&(w.ended - w.opened[0])),
+        "walked {} s",
+        w.ended - w.opened[0]
+    );
+    // And when one times out and the next is waiting, it opens after it.
+    let w = walk_flow(
+        "walk-timeout-next",
+        "n\ny\ny\nn\n",
+        |_| false,
+        |now, s| match s {
+            Service::Accessibility => State::NotAllowed,
+            Service::ScreenRecording if now >= 1200 => State::Allowed,
+            _ => State::NotAllowed,
+        },
+    );
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL, SCREEN_URL], "{}", w.out);
+    assert!(
+        (180..=183).contains(&(w.opened[1] - w.opened[0])),
+        "{:?}",
+        w.opened
+    );
+    assert_eq!(w.revealed.len(), 1);
+    let timed_out = w
+        .out
+        .find(&not_on_yet("Accessibility (keys and clicks)"))
+        .unwrap();
+    let screen_line = w
+        .out
+        .find(&turn_on("Screen & System Audio Recording"))
+        .unwrap();
+    assert!(timed_out < screen_line, "{}", w.out);
+    assert!(w.out.ends_with("Screen Recording: allowed\n"), "{}", w.out);
+}
+
+#[test]
+fn an_item_that_is_already_allowed_is_skipped() {
+    let w = walk_flow(
+        "walk-skip",
+        "n\ny\ny\ny\n",
+        |_| false,
+        |now, s| match s {
+            Service::Accessibility | Service::FullDiskAccess if now > 1000 => State::Allowed,
+            Service::ScreenRecording if now >= 1010 => State::Allowed,
+            _ => State::NotAllowed,
+        },
+    );
+    assert_eq!(w.panes, vec![SCREEN_URL], "{}", w.out);
+    assert_eq!(w.revealed.len(), 1);
+    assert!(!w.out.contains(&turn_on("Accessibility")), "{}", w.out);
+}
+
+#[test]
+fn nothing_opens_while_the_questions_are_asked_or_the_dialogs_wait() {
+    // AppleScript's dialog and Full Disk Access chosen: Settings only opens
+    // once the dialogs are done (1001), and then only Full Disk Access.
+    let w = walk_flow(
+        "walk-after-dialogs",
+        "y\nn\nn\ny\n",
+        |_| false,
+        |now, s| match s {
+            Service::AppleScript if now > 1000 => State::Allowed,
+            Service::FullDiskAccess if now >= 1020 => State::Allowed,
+            _ => State::NotAllowed,
+        },
+    );
+    assert_eq!(request_items(&w.cfg.dir), vec!["applescript"]);
+    assert_eq!(w.panes, vec![FDA_URL], "{}", w.out);
+    assert!(
+        w.opened[0] > 1000,
+        "opened during the questions: {:?}",
+        w.opened
+    );
+    assert_eq!(w.revealed.len(), 1);
+    assert!(
+        w.out.contains("Answer the questions macOS shows")
+            && w.out.find("Answer the questions").unwrap() < w.out.find(FDA_DONE).unwrap(),
+        "{}",
+        w.out
+    );
+}
+
+#[test]
+fn an_agent_that_restarts_in_the_middle_does_not_end_the_walk() {
+    // No report at all from 1005 to 1040 (the agent quits and reopens after
+    // Screen Recording is switched on), then Accessibility reads allowed.
+    let w = walk_flow(
+        "walk-restart",
+        "n\ny\nn\nn\n",
+        |now| (1005..1040).contains(&now),
+        |now, s| match s {
+            Service::Accessibility if now >= 1040 => State::Allowed,
+            _ => State::NotAllowed,
+        },
+    );
+    assert_eq!(w.panes, vec![ACCESSIBILITY_URL]);
+    assert!(
+        w.out
+            .ends_with("Accessibility (keys and clicks): allowed\n"),
+        "{}",
+        w.out
+    );
+    assert!(!w.out.contains("isn't on yet"), "{}", w.out);
+    assert!((1040..1044).contains(&w.ended), "{}", w.ended);
+}
+
+#[test]
+fn the_walk_asks_the_agent_to_read_again_every_two_seconds() {
+    let (_root, cfg) = setup("walk-nudges", &[]);
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::NotAsked)));
+    let clock = Clock::at(1000);
+    let mut input = Cursor::new("n\nn\nn\ny\n");
+    let (r, _) = run_flow(
+        &cfg,
+        true,
+        &mut input,
+        &agent,
+        &FakeOpener::default(),
+        &clock,
+    );
+    r.unwrap();
+    // 180 s of 2 s polls, one nudge each (clock jumps in whole seconds).
+    assert_eq!(agent.nudges.get(), 90);
+    assert_eq!(clock.now(), 1180);
+}
+
+#[test]
+fn every_service_has_a_pane_name_and_the_pane_lines_use_them() {
+    // (`pane_name` has no catch-all, so a new service must be named here.)
+    for s in ALL {
+        assert!(!pane_name(s).is_empty(), "{s:?}");
+    }
+    assert_eq!(pane_name(Service::Accessibility), "Accessibility");
+    assert_eq!(
+        pane_name(Service::ScreenRecording),
+        "Screen & System Audio Recording"
+    );
+}
+
 /// Runs the flow with an agent that finishes asking after a second and then
-/// reports `after` for each service (everything allowed except what `after`
-/// says), the questions answered by `answers` (in the order: folders if
-/// offered, AppleScript, Accessibility, Screen Recording, Full Disk Access).
+/// reports `after` for each service (what it says from 1001 on; unknown
+/// before), the questions answered by `answers`.
 fn flow_after(
     name: &str,
     answers: &str,
@@ -871,105 +1171,6 @@ fn flow_after(
     let (r, out) = run_flow(&cfg, true, &mut input, &agent, &opener, &clock);
     r.unwrap();
     (cfg, opener, out)
-}
-
-#[test]
-fn accessibility_or_screen_recording_not_on_yet_opens_its_pane_and_says_what_to_do() {
-    // Asked about, but switched on only in System Settings: still not
-    // allowed when the asking is done (or never even listed).
-    for (answers, chosen, url, pane) in [
-        (
-            "n\ny\nn\nn\n",
-            "accessibility",
-            ACCESSIBILITY_URL,
-            "Accessibility",
-        ),
-        (
-            "n\nn\ny\nn\n",
-            "screen_recording",
-            SCREEN_URL,
-            "Screen & System Audio Recording",
-        ),
-    ] {
-        for stuck in [State::NotAllowed, State::NotAsked, State::Unknown] {
-            let (cfg, opener, out) = flow_after("turn-on", answers, move |s| match s {
-                Service::Accessibility | Service::ScreenRecording => stuck,
-                _ => State::Allowed,
-            });
-            assert_eq!(request_items(&cfg.dir), vec![chosen]);
-            assert!(
-                out.ends_with(&format!("{}\n", turn_on(pane))),
-                "{chosen} {stuck:?}: {out}"
-            );
-            assert!(!out.contains(TIMEOUT), "{out}");
-            assert_eq!(*opener.urls.borrow(), vec![url.to_string()], "{chosen}");
-            assert_eq!(
-                *opener.revealed.borrow(),
-                vec![app_path(&cfg.home)],
-                "{chosen}"
-            );
-        }
-    }
-}
-
-#[test]
-fn both_not_on_yet_open_the_first_pane_only_and_name_the_other() {
-    let (cfg, opener, out) = flow_after("turn-on-both", "n\ny\ny\nn\n", |s| match s {
-        Service::Accessibility | Service::ScreenRecording => State::NotAllowed,
-        _ => State::Allowed,
-    });
-    // Only one pane can be showing: the one the line talks about.
-    assert_eq!(*opener.urls.borrow(), vec![ACCESSIBILITY_URL.to_string()]);
-    assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
-    let line = format!(
-        "{} Then do the same under Screen & System Audio Recording (run vrelay permissions again to open it).\n",
-        turn_on("Accessibility")
-    );
-    assert!(out.ends_with(&line), "{out}");
-    // Only the one still off is opened.
-    let (cfg, opener, out) = flow_after("turn-on-one-of-two", "n\ny\ny\nn\n", |s| match s {
-        Service::ScreenRecording => State::NotAllowed,
-        _ => State::Allowed,
-    });
-    assert_eq!(*opener.urls.borrow(), vec![SCREEN_URL.to_string()]);
-    assert_eq!(*opener.revealed.borrow(), vec![app_path(&cfg.home)]);
-    assert!(!out.contains("Accessibility in System Settings"), "{out}");
-    assert!(!out.contains("Then do the same"), "{out}");
-}
-
-#[test]
-fn the_app_is_shown_once_in_the_whole_run_even_with_full_disk_access() {
-    // Full Disk Access is chosen (its pane and the app are shown at once),
-    // then Accessibility and Screen Recording stay off.
-    let (cfg, opener, out) = flow_after("reveal-once", "n\ny\ny\ny\n", |s| match s {
-        Service::Accessibility | Service::ScreenRecording => State::NotAllowed,
-        _ => State::Allowed,
-    });
-    assert_eq!(
-        *opener.revealed.borrow(),
-        vec![app_path(&cfg.home)],
-        "{out}"
-    );
-    assert_eq!(
-        *opener.urls.borrow(),
-        vec![
-            "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles".to_string(),
-            ACCESSIBILITY_URL.to_string()
-        ]
-    );
-}
-
-#[test]
-fn every_service_has_a_pane_name_and_the_pane_lines_use_them() {
-    // (`pane_name` has no catch-all, so a new service must be named here.)
-    for s in ALL {
-        assert!(!pane_name(s).is_empty(), "{s:?}");
-    }
-    assert_eq!(pane_name(Service::Accessibility), "Accessibility");
-    assert_eq!(
-        pane_name(Service::ScreenRecording),
-        "Screen & System Audio Recording"
-    );
 }
 
 #[test]
