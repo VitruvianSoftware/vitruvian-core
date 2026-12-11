@@ -398,7 +398,7 @@ struct SettingsWindow: View {
                 highlightedSettingID: navigation.highlightedSettingID
             )
         case .permissions:
-            PermissionsSettingsPane(center: permissionCenter)
+            PermissionsSettingsPane(center: permissionCenter, highlightedSettingID: navigation.highlightedSettingID)
         case .about:
             AboutSettingsPane(
                 lifecycle: lifecycle,

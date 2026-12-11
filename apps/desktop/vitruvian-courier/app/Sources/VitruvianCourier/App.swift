@@ -38,7 +38,6 @@ struct CourierApp: App {
                           hotkeys: delegate.hotkeys,
                           hotkeyDispatcher: delegate.hotkeyDispatcher,
                           updates: delegate.updates,
-                    permissionCenter: delegate.permissionCenter,
                           windowOpener: delegate.windowOpener)
             ConversationCommands(conversation: delegate.conversation, chatComposer: delegate.conversation.composer,
                                  paneComposer: delegate.conversation.thread.composer,
@@ -156,6 +155,7 @@ struct CourierApp: App {
                     storage: delegate.storage,
                     integrations: delegate.integrations,
                     updates: delegate.updates,
+                    permissionCenter: delegate.permissionCenter,
                     onRestartNotificationCenter: {
                         delegate.notifier.restartNotificationCenter()
                     }

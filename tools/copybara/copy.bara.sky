@@ -821,7 +821,7 @@ COMPONENTS = [
         "extra_exports": {
             "packages/syntax-highlight": "syntax-highlight",
             "packages/macos-test-support": "macos-test-support",
-            "packages/macos-permissions/swift": "macos-permissions",
+            "packages/macos-permissions": "macos-permissions",
         },
         "export_transformations": [
             core.replace(
@@ -834,16 +834,9 @@ COMPONENTS = [
                 after = 'path: "../macos-test-support"',
                 paths = glob(["app/Package.swift"]),
             ),
-            # The package's folder is swift/ in the monorepo, so SwiftPM names it "swift" there; in the mirror it
-            # is macos-permissions/, and the products name it by that.
             core.replace(
-                before = 'path: "../../../../packages/macos-permissions/swift"',
+                before = 'path: "../../../../packages/macos-permissions"',
                 after = 'path: "../macos-permissions"',
-                paths = glob(["app/Package.swift"]),
-            ),
-            core.replace(
-                before = 'package: "swift"',
-                after = 'package: "macos-permissions"',
                 paths = glob(["app/Package.swift"]),
             ),
         ],

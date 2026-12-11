@@ -1119,6 +1119,8 @@ public final class SettingsNavigationModel: ObservableObject {
         "integrations.browserExtension",
         "integrations.mobileApps",
         "integrations.developer",
+        // PermissionsSettingsPane
+        "permissions.list",
         // AboutSettingsPane
         "about.version",
         "about.updates",

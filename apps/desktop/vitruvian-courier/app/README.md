@@ -211,7 +211,7 @@ After you link your first chat account, Courier shows one window that lists the 
 | Speech Recognition | Turns your speech into text on this Mac for Talk to Type and voice-note transcripts. | Yes |
 | Downloads folder | Saves the attachments you download to your Downloads folder. | Yes |
 
-The rows live in `Sources/VitruvianCourierCore/CourierPermissions.swift`; the step itself is the shared `//packages/macos-permissions/swift` package. The window opens again only if a later version adds a permission to the list.
+The rows live in `Sources/VitruvianCourierCore/CourierPermissions.swift`; the step itself is the shared `//packages/macos-permissions` package. The window opens again only if a later version adds a permission to the list.
 
 ## Using Vitruvian Courier
 

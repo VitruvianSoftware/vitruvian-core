@@ -27,11 +27,7 @@ final class CourierPermissionsTests: XCTestCase {
     /// request would crash or never show.
     func testInfoPlistCarriesUsageKeysForEveryListedPermission() throws {
         let plist = try XCTUnwrap(NSDictionary(contentsOfFile: Self.infoPlistPath()) as? [String: Any])
-        for requirement in CourierPermissions.requirements() {
-            for key in requirement.permission.usageDescriptionKeys {
-                XCTAssertNotNil(plist[key], "Info.plist lacks \(key) for \(requirement.permission)")
-            }
-        }
+        XCTAssertEqual(missingUsageDescriptionKeys(for: CourierPermissions.requirements(), infoDictionary: plist), [])
     }
 
     private static func infoPlistPath() -> String {

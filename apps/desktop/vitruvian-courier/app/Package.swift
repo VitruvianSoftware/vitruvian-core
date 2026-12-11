@@ -19,8 +19,8 @@ let package = Package(
         // //packages/syntax-highlight:SyntaxHighlight).
         .package(path: "../../../../packages/syntax-highlight"),
         // The first-run permissions step and Settings ▸ Permissions, shared with the other Mac apps (BUILD's
-        // //packages/macos-permissions/swift:MacPermissions).
-        .package(path: "../../../../packages/macos-permissions/swift"),
+        // //packages/macos-permissions:MacPermissions).
+        .package(path: "../../../../packages/macos-permissions"),
         // The tests' scratch UserDefaults suites and light and dark snapshots, shared with Vitruvian Code and
         // Speaker (BUILD's //packages/macos-test-support:MacTestSupport).
         .package(path: "../../../../packages/macos-test-support"),
@@ -29,7 +29,7 @@ let package = Package(
         .target(
             name: "VitruvianCourierCore",
             dependencies: [
-                .product(name: "MacPermissions", package: "swift"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
             ],
             path: "Sources/VitruvianCourierCore"
         ),
@@ -37,7 +37,7 @@ let package = Package(
             name: "VitruvianCourier",
             dependencies: [
                 "VitruvianCourierCore",
-                .product(name: "MacPermissions", package: "swift"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
                 .product(name: "SyntaxHighlight", package: "syntax-highlight"),
             ],
             path: "Sources/VitruvianCourier"
@@ -46,7 +46,7 @@ let package = Package(
             name: "VitruvianCourierCoreTests",
             dependencies: [
                 "VitruvianCourierCore",
-                .product(name: "MacPermissions", package: "swift"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests/VitruvianCourierCoreTests"
@@ -56,7 +56,7 @@ let package = Package(
             dependencies: [
                 "VitruvianCourier",
                 "VitruvianCourierCore",
-                .product(name: "MacPermissions", package: "swift"),
+                .product(name: "MacPermissions", package: "macos-permissions"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests/VitruvianCourierViewTests"
