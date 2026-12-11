@@ -661,6 +661,18 @@ impl Rules {
         self.guard = guard;
     }
 
+    /// Whether the file tools can reach into `folder` (`~` as in a call):
+    /// it is inside one of `allowed_folders`, or one of them is inside it
+    /// (an allowed `~/Documents/work` needs the Documents permission too).
+    /// Resolved as a call's paths are, so only after [`Rules::set_guard`];
+    /// before that there is no limit, and every folder counts.
+    pub fn reaches_into(&self, folder: &str) -> bool {
+        match &self.limit {
+            None => true,
+            Some(l) => l.under(folder) || l.at_or_above(folder),
+        }
+    }
+
     /// Never shown and never callable: named in `hidden` (ignoring case and
     /// surrounding spaces), or any other tool whose name contains "config"
     /// unless `config_allow` names it exactly. The explicit list wins over

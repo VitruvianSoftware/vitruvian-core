@@ -27,6 +27,10 @@ import Foundation
 /// A row whose usage string is missing from the app's Info.plist gets a note
 /// naming the key: macOS kills an app that asks without one, so
 /// `LivePermissionAsker` opens Settings for that row instead of asking.
+///
+/// Inside an app bundle macOS caches the plain reads (`MacPermission.hasPlainCheck`)
+/// for the life of the process, so a permission switched on later never shows.
+/// Pass `freshReads: .thisApp` to read those rows in a short-lived child instead.
 public struct LocalStatusSource: PermissionStatusSource {
     /// Set once this app has made macOS ask about Local Network. Until then
     /// the status reads "not asked" without browsing, because a browse would ask.
@@ -89,60 +93,127 @@ public struct LocalStatusSource: PermissionStatusSource {
     // Read only; an Info.plist dictionary is never changed after loading.
     nonisolated(unsafe) private let infoDictionary: [String: Any]?
     private let now: @Sendable () -> Date
+    /// Reads the plain rows in a child; nil reads them here. Internal so tests
+    /// can see what `freshReads` built.
+    let childReader: ChildProcessReader?
 
     /// `infoDictionary` is the app's Info.plist: where the usage strings and
-    /// the declared Bonjour types are looked up.
+    /// the declared Bonjour types are looked up. `freshReads` says where the
+    /// plain rows are read; a child reads through the live checks, not `checks`,
+    /// and a row it can't answer is read here.
     public init(
         checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard,
-        infoDictionary: [String: Any]? = Bundle.main.infoDictionary
+        infoDictionary: [String: Any]? = Bundle.main.infoDictionary, freshReads: FreshReads = .inProcess
     ) {
-        self.init(checks: checks, defaults: defaults, infoDictionary: infoDictionary, now: { Date() })
+        let childReader: ChildProcessReader? =
+            switch freshReads {
+            case .inProcess: nil
+            case .childProcess(let executableURL): ChildProcessReader(executableURL: executableURL)
+            }
+        self.init(
+            checks: checks, defaults: defaults, infoDictionary: infoDictionary, childReader: childReader,
+            now: { Date() })
     }
 
-    /// Tests pass `now` to fix the clock the "as of" notes count from.
+    /// Tests pass `now` to fix the clock the "as of" notes count from, and
+    /// `childReader` to stand in for the child.
     init(
         checks: any PermissionChecks, defaults: UserDefaults, infoDictionary: [String: Any]?,
-        now: @escaping @Sendable () -> Date
+        childReader: ChildProcessReader? = nil, now: @escaping @Sendable () -> Date
     ) {
         self.checks = checks
         self.defaults = defaults
         self.infoDictionary = infoDictionary
+        self.childReader = childReader
         self.now = now
     }
 
+    /// A plain row is read in a child when `freshReads` says so.
     public nonisolated func status(for requirement: PermissionRequirement) async -> RequirementStatus {
-        var status = await checkedStatus(for: requirement)
-        let missing = missingUsageDescriptionKeys(for: [requirement], infoDictionary: infoDictionary)
-        if !missing.isEmpty {
-            let note = "This app's Info.plist is missing \(joinedNames(missing))"
-            status.note = [note, status.note].compactMap { $0 }.joined(separator: "\n")
+        if requirement.permission.hasPlainCheck {
+            return await plainStatuses(for: [requirement])[requirement.id] ?? RequirementStatus(overall: .unknown)
         }
+        return noted(await checkedStatus(for: requirement), requirement)
+    }
+
+    /// True with `freshReads: .childProcess`, where one read of every plain
+    /// row costs one child and a read per row would cost one each.
+    public var readsPlainRowsTogether: Bool { childReader != nil }
+
+    /// Every plain row from one read (one child, with `freshReads: .childProcess`),
+    /// the other rows each as `status(for:)` reads them, all at once, then the path.
+    public func statuses(for requirements: [PermissionRequirement]) async -> StatusReport {
+        var statuses: [String: RequirementStatus] = [:]
+        await withTaskGroup(of: [String: RequirementStatus].self) { group in
+            let plain = requirements.filter(\.permission.hasPlainCheck)
+            if !plain.isEmpty { group.addTask { await self.plainStatuses(for: plain) } }
+            for requirement in requirements where !requirement.permission.hasPlainCheck {
+                group.addTask { [requirement.id: await self.status(for: requirement)] }
+            }
+            for await part in group { statuses.merge(part) { first, _ in first } }
+        }
+        return StatusReport(statuses: statuses, responsiblePath: await responsiblePath())
+    }
+
+    /// The plain rows' statuses: from one child read if there is a child
+    /// reader, else (and for any row the child didn't answer) read here.
+    private func plainStatuses(for requirements: [PermissionRequirement]) async -> [String: RequirementStatus] {
+        var fromChild: [MacPermission: PermissionStatus] = [:]
+        if let childReader {
+            var permissions: [MacPermission] = []
+            for requirement in requirements where !permissions.contains(requirement.permission) {
+                permissions.append(requirement.permission)
+            }
+            fromChild = await childReader.read(permissions) ?? [:]
+        }
+        var statuses: [String: RequirementStatus] = [:]
+        for requirement in requirements where statuses[requirement.id] == nil {
+            let overall = fromChild[requirement.permission]
+                ?? Self.plainStatus(requirement.permission, checks: checks) ?? .unknown
+            statuses[requirement.id] = noted(RequirementStatus(overall: overall), requirement)
+        }
+        return statuses
+    }
+
+    /// `status` with a note naming any usage key the app's Info.plist lacks.
+    private func noted(_ status: RequirementStatus, _ requirement: PermissionRequirement) -> RequirementStatus {
+        let missing = missingUsageDescriptionKeys(for: [requirement], infoDictionary: infoDictionary)
+        guard !missing.isEmpty else { return status }
+        var status = status
+        let note = "This app's Info.plist is missing \(joinedNames(missing))"
+        status.note = [note, status.note].compactMap { $0 }.joined(separator: "\n")
         return status
     }
 
-    private func checkedStatus(for requirement: PermissionRequirement) async -> RequirementStatus {
-        let overall: PermissionStatus
-        switch requirement.permission {
-        case .automation:
-            return await automationStatus(for: requirement.automationTargets)
-        case .localNetwork:
-            return await localNetworkStatus(for: requirement)
+    /// A plain permission's status through `checks`; nil when it has no plain
+    /// check. The one mapping both this source and `PermissionProbe` use.
+    static func plainStatus(_ permission: MacPermission, checks: any PermissionChecks) -> PermissionStatus? {
+        switch permission {
+        case .automation, .localNetwork, .notifications: return nil
         case .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder:
-            overall = requirement.permission.tccService.map(checks.tcc) ?? .unknown
-        case .accessibility: overall = checks.accessibility()
-        case .screenRecording: overall = checks.screenRecording()
-        case .notifications: overall = await checks.notifications()
-        case .contacts: overall = checks.contacts()
-        case .calendars: overall = checks.calendars()
-        case .reminders: overall = checks.reminders()
-        case .photos: overall = checks.photos()
-        case .microphone: overall = checks.microphone()
-        case .camera: overall = checks.camera()
-        case .speechRecognition: overall = checks.speechRecognition()
-        case .bluetooth: overall = checks.bluetooth()
-        case .inputMonitoring: overall = checks.inputMonitoring()
+            return permission.tccService.map(checks.tcc) ?? .unknown
+        case .accessibility: return checks.accessibility()
+        case .screenRecording: return checks.screenRecording()
+        case .contacts: return checks.contacts()
+        case .calendars: return checks.calendars()
+        case .reminders: return checks.reminders()
+        case .photos: return checks.photos()
+        case .microphone: return checks.microphone()
+        case .camera: return checks.camera()
+        case .speechRecognition: return checks.speechRecognition()
+        case .bluetooth: return checks.bluetooth()
+        case .inputMonitoring: return checks.inputMonitoring()
         }
-        return RequirementStatus(overall: overall)
+    }
+
+    /// The rows without a plain check; a plain one reads through `plainStatus`.
+    private func checkedStatus(for requirement: PermissionRequirement) async -> RequirementStatus {
+        switch requirement.permission {
+        case .automation: return await automationStatus(for: requirement.automationTargets)
+        case .localNetwork: return await localNetworkStatus(for: requirement)
+        case .notifications: return RequirementStatus(overall: await checks.notifications())
+        default: return RequirementStatus(overall: Self.plainStatus(requirement.permission, checks: checks) ?? .unknown)
+        }
     }
 
     public func responsiblePath() async -> String? {
@@ -201,6 +272,32 @@ public struct LocalStatusSource: PermissionStatusSource {
         if statuses.contains(.notDetermined) { return .notDetermined }
         if !statuses.isEmpty, statuses.allSatisfy({ $0 == .granted }) { return .granted }
         return .unknown
+    }
+}
+
+/// Where `LocalStatusSource` reads the plain rows (`MacPermission.hasPlainCheck`).
+public enum FreshReads: Sendable {
+    /// In this process. Inside an app bundle macOS answers from a cache after
+    /// the first read, so a change made in System Settings doesn't show.
+    case inProcess
+    /// In a short-lived child: `executableURL` started with
+    /// `PermissionProbe.argument`. Its `main` must call
+    /// `PermissionProbe.runIfRequested()` first, before any UI. Once two
+    /// child reads in a row fail (nothing usable printed, or past 5 seconds),
+    /// this process starts no more and reads here, logging why once.
+    case childProcess(executableURL: URL)
+
+    /// This app's own executable; `.inProcess` when it can't be found, or
+    /// when this process is itself a probe child. Pass it only once `main`
+    /// calls `PermissionProbe.runIfRequested()` first: otherwise a refresh
+    /// starts a second copy of the app (twice, then child reads turn off).
+    public static var thisApp: FreshReads {
+        thisApp(environment: ProcessInfo.processInfo.environment, executableURL: Bundle.main.executableURL)
+    }
+
+    static func thisApp(environment: [String: String], executableURL: URL?) -> FreshReads {
+        guard !PermissionProbe.isProbeChild(environment: environment), let executableURL else { return .inProcess }
+        return .childProcess(executableURL: executableURL)
     }
 }
 

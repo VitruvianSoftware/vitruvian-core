@@ -221,6 +221,39 @@ pub(crate) fn test_dir(name: &str) -> PathBuf {
     dir
 }
 
+/// The header of a 64-bit Mach-O for `cpu` (`arm64` or `x86_64`), the 8 bytes
+/// `macho_arch` reads, followed by a few bytes of pretend program.
+#[cfg(test)]
+pub(crate) fn macho(cpu: &str) -> Vec<u8> {
+    let mut b = vec![0xcf, 0xfa, 0xed, 0xfe];
+    b.extend(
+        match cpu {
+            "arm64" => 0x0100_000cu32,
+            _ => 0x0100_0007u32,
+        }
+        .to_le_bytes(),
+    );
+    b.extend(b" pretend program");
+    b
+}
+
+/// What Bazel's `macos_application` makes, unpacked: `dir/Vitruvian Desktop
+/// Relay Setup.app` with an Info.plist, an executable for `cpu` and an icon.
+/// Returns the app's path.
+#[cfg(test)]
+pub(crate) fn fake_setup_app(dir: &Path, cpu: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let app = dir.join("Vitruvian Desktop Relay Setup.app");
+    let exe = app.join("Contents/MacOS/VitruvianDesktopRelaySetup");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(app.join("Contents/Resources")).unwrap();
+    std::fs::write(&exe, macho(cpu)).unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(app.join("Contents/Info.plist"), "<plist/>").unwrap();
+    std::fs::write(app.join("Contents/Resources/AppIcon.icns"), "icns").unwrap();
+    app
+}
+
 /// A pnpm-shaped `node_modules` with desktop-commander, `@vscode/ripgrep`
 /// and its `platform` package holding an `rg` that prints `ripgrep 0.0.0`.
 #[cfg(test)]

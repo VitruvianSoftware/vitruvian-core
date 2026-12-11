@@ -78,6 +78,46 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(action(.notDetermined, .helper(appURL: nil)), .openSettings)
     }
 
+    /// A helper's row that can ask offers "Allow…" only while the permission has
+    /// not been asked: macOS never asks again after a No.
+    func testHelperRowThatCanAskOffersAllowOnlyWhenNotDetermined() {
+        func action(_ status: PermissionStatus?, canAsk: Bool, _ origin: StatusOrigin) -> RowAction? {
+            RowAction(status: status.map { RequirementStatus(overall: $0) }, origin: origin, helperCanAsk: canAsk)
+        }
+        let helper = StatusOrigin.helper(appURL: calculator)
+        XCTAssertEqual(action(.notDetermined, canAsk: true, helper), .allow)
+        XCTAssertEqual(action(.denied, canAsk: true, helper), .openSettings)
+        XCTAssertEqual(action(.unknown, canAsk: true, helper), .openSettings)
+        XCTAssertNil(action(.granted, canAsk: true, helper))
+        XCTAssertNil(action(nil, canAsk: true, helper))
+        XCTAssertEqual(action(.notDetermined, canAsk: false, helper), .openSettings, "without the flag: unchanged")
+        XCTAssertEqual(action(.notDetermined, canAsk: true, .local), .allow, "the flag means nothing for a local row")
+
+        // Through the requirement, for a permission with a special rule locally.
+        for permission in [MacPermission.desktopFolder, .automation, .accessibility] {
+            let row = PermissionRequirement(permission, reason: "r", origin: helper, helperCanAsk: true)
+            XCTAssertEqual(
+                RowAction(requirement: row, status: RequirementStatus(overall: .notDetermined)), .allow,
+                "\(permission)")
+            XCTAssertEqual(
+                RowAction(requirement: row, status: RequirementStatus(overall: .denied)), .openSettings,
+                "\(permission)")
+        }
+    }
+
+    /// Ask buttons wait while any row asks, whoever's row it is: asks go one at a
+    /// time. Open Settings never waits.
+    func testEveryAllowButtonIsOffWhileAnyRowAsks() {
+        func off(_ action: RowAction, asking: Bool = false, anyAsking: Bool) -> Bool {
+            PermissionRow.isDisabled(action: action, isAsking: asking, isAnyAsking: anyAsking)
+        }
+        XCTAssertTrue(off(.allow, anyAsking: true))
+        XCTAssertFalse(off(.allow, anyAsking: false))
+        XCTAssertTrue(off(.allow, asking: true, anyAsking: true), "its own ask")
+        XCTAssertFalse(off(.openSettings, anyAsking: true), "Settings is never an ask")
+        XCTAssertTrue(off(.openSettings, asking: true, anyAsking: true), "its own row's spinner still disables it")
+    }
+
     /// The row's button follows the status rule above for every permission
     /// except Automation and a local Full Disk Access row (tested below). So
     /// Accessibility and Screen Recording still offer "Allow…" when their pill
@@ -349,6 +389,95 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(closes.count, 1, "a second close must not run it again")
     }
 
+    /// Counts the termination holds a panel takes and lets go. Locked: the
+    /// hold's calls aren't tied to the main actor (the deinit may end it).
+    private final class HoldCounter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _begins = 0
+        private var _ends = 0
+        var begins: Int { lock.withLock { _begins } }
+        var ends: Int { lock.withLock { _ends } }
+        func begin() { lock.withLock { _begins += 1 } }
+        func end() { lock.withLock { _ends += 1 } }
+    }
+
+    /// Swaps in a counting termination hold until the returned closure runs.
+    private func countHolds() -> (HoldCounter, () -> Void) {
+        let counter = HoldCounter()
+        let saved = PermissionsWindowController.terminationHold
+        PermissionsWindowController.terminationHold = TerminationHold(
+            begin: { counter.begin() }, end: { counter.end() })
+        return (counter, { PermissionsWindowController.terminationHold = saved })
+    }
+
+    /// The panel can hide itself, so while it exists it keeps the app from
+    /// being terminated automatically, and lets go exactly once when it closes.
+    func testAPanelHoldsOffTerminationUntilItClosesAndLetsGoOnce() {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+        XCTAssertEqual(holds.begins, 1, "held while the panel exists")
+        XCTAssertEqual(holds.ends, 0)
+        controller.finish()
+        XCTAssertEqual(holds.ends, 1, "let go when it closes")
+        controller.window?.close()
+        controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 1, "never let go twice")
+    }
+
+    /// A controller freed with its window never closed still lets go of its
+    /// hold, once, so the host isn't kept from terminating for good.
+    func testAControllerFreedWithoutClosingLetsGoOfItsHold() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        weak var freed: PermissionsWindowController?
+        autoreleasepool {
+            let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+            freed = controller
+            XCTAssertEqual(holds.begins, 1)
+        }
+        try await waitUntil { freed == nil && holds.ends == 1 }
+        XCTAssertNil(freed, "the controller went")
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 1, "its hold went with it")
+    }
+
+    /// Closed first, then freed: the hold ends once, not twice.
+    func testAClosedControllerFreedLaterDoesNotLetGoTwice() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        weak var freed: PermissionsWindowController?
+        autoreleasepool {
+            let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+            freed = controller
+            controller.finish()
+            XCTAssertEqual(holds.ends, 1)
+        }
+        try await waitUntil { freed == nil }
+        XCTAssertNil(freed)
+        XCTAssertEqual(holds.ends, 1)
+    }
+
+    /// Presenting an open panel again reuses it, so it takes no second hold;
+    /// the next panel takes its own.
+    func testPresentingAgainTakesNoSecondHold() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        let restoreWindows = quietWindows()
+        defer { restoreWindows() }
+        let center = center()
+        PermissionsWindowController.present(appName: "Example", center: center)
+        PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertEqual(holds.begins, 1)
+        try await closePresented()
+        XCTAssertEqual(holds.ends, 1)
+        PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertEqual(holds.begins, 2)
+        try await closePresented()
+        XCTAssertEqual(holds.ends, 2, "balanced")
+    }
+
     func testCloseButtonRunsOnCloseOnce() {
         let closes = Counter()
         let controller = PermissionsWindowController(appName: "Example", center: center()) { closes.count += 1 }
@@ -364,9 +493,11 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertFalse(window.styleMask.contains(.resizable))
         XCTAssertFalse(window.isReleasedWhenClosed)
         XCTAssertEqual(window.frame.width, 560, accuracy: 1)
-        // The area below the title bar holds all of the content: nothing clipped.
+        // The panel holds all of the content: nothing clipped. Its content runs
+        // up under the hidden title bar (a full-size content view), so the
+        // whole frame is the content's.
         let content = try XCTUnwrap(window.contentViewController?.view)
-        XCTAssertEqual(window.contentLayoutRect.height, content.fittingSize.height, accuracy: 1)
+        XCTAssertEqual(window.frame.height, content.fittingSize.height, accuracy: 1)
         window.close()
     }
 
@@ -479,7 +610,8 @@ final class ViewLogicTests: XCTestCase {
         let window = try XCTUnwrap(first.window)
 
         window.orderOut(nil)
-        PermissionsWindowController.present(appName: "Example", center: center)
+        let presented = PermissionsWindowController.present(appName: "Example", center: center)
+        XCTAssertTrue(presented === window, "present hands back the window, so an app can watch it close")
         XCTAssertTrue(PermissionsWindowController.current === first, "the same controller")
         XCTAssertTrue(first.window === window, "the same window")
         XCTAssertTrue(window.isVisible)

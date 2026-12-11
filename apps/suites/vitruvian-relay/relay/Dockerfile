@@ -25,6 +25,7 @@
 #
 #   docker buildx build -f apps/suites/vitruvian-relay/relay/Dockerfile \
 #     --build-context mcpauth=packages/mcp-auth \
+#     --build-context macospermissions=packages/macos-permissions/rust \
 #     apps/suites/vitruvian-relay
 #
 # The context is the relay WORKSPACE (apps/suites/vitruvian-relay), not this
@@ -33,7 +34,10 @@
 # (`mcpauth`), because relay/Cargo.toml path-depends on
 # ../../../../packages/mcp-auth. The layout under /src mirrors
 # the repo, so that path resolves unchanged. vitruvian-mcp-auth has no lock of
-# its own: the workspace's lock covers it.
+# its own: the workspace's lock covers it. The connector path-depends on
+# packages/macos-permissions/rust the same way, so its manifest comes in as a
+# third named context (`macospermissions`) with a stub source: cargo needs the
+# manifest to load the workspace, and the relay never compiles it.
 #
 # Every workspace member's manifest is copied because cargo loads the whole
 # workspace even for `-p vitruvian-relay`. Connector crates stay dummy stubs
@@ -68,6 +72,9 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 COPY --from=mcpauth Cargo.toml /src/packages/mcp-auth/
 RUN mkdir -p /src/packages/mcp-auth/src && \
     printf '// stub for dependency prebuild\n' > /src/packages/mcp-auth/src/lib.rs
+COPY --from=macospermissions Cargo.toml /src/packages/macos-permissions/rust/
+RUN mkdir -p /src/packages/macos-permissions/rust/src && \
+    printf '// stub for workspace member\n' > /src/packages/macos-permissions/rust/src/lib.rs
 WORKDIR /src/apps/suites/vitruvian-relay
 COPY Cargo.toml Cargo.lock ./
 COPY relay/Cargo.toml relay/

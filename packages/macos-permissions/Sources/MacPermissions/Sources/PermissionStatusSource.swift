@@ -30,6 +30,12 @@ public protocol PermissionStatusSource: Sendable {
     /// A source that reads everything at once (a helper's report) answers from
     /// one read; the default reads each requirement, then the path.
     func statuses(for requirements: [PermissionRequirement]) async -> StatusReport
+    /// Whether `PermissionCenter` should read this source's plain local rows
+    /// (`MacPermission.hasPlainCheck`) with one `statuses(for:)` call per
+    /// refresh instead of one `status(for:)` each. One call means those rows
+    /// show together, so only a source where it is much cheaper says yes.
+    /// False by default.
+    var readsPlainRowsTogether: Bool { get }
 }
 
 /// What `PermissionStatusSource.statuses(for:)` returns.
@@ -45,6 +51,8 @@ public struct StatusReport: Equatable, Sendable {
 }
 
 extension PermissionStatusSource {
+    public var readsPlainRowsTogether: Bool { false }
+
     public func statuses(for requirements: [PermissionRequirement]) async -> StatusReport {
         var statuses: [String: RequirementStatus] = [:]
         await withTaskGroup(of: (String, RequirementStatus).self) { group in
