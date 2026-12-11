@@ -1,0 +1,165 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import AppKit
+import ApplicationServices
+import AVFoundation
+import Contacts
+import CoreBluetooth
+import CoreGraphics
+import EventKit
+import Foundation
+import IOKit.hid
+import Photos
+import Speech
+import UserNotifications
+
+/// Makes macOS ask for a permission. The only code in the package that can
+/// show a permission dialog, so call it only when the person clicks.
+public protocol PermissionAsker: Sendable {
+    /// Asks for `requirement`'s permission. Returns once macOS has answered, or
+    /// once the ask has handed the person to System Settings.
+    func ask(_ requirement: PermissionRequirement) async
+    /// Opens the System Settings pane where the person can switch `permission` on.
+    func openSettings(_ permission: MacPermission)
+}
+
+/// Asks through the real macOS APIs.
+public struct LivePermissionAsker: PermissionAsker {
+    private let checks: any PermissionChecks
+    // UserDefaults is documented as thread-safe but isn't marked Sendable.
+    nonisolated(unsafe) private let defaults: UserDefaults
+
+    /// `checks` tells which Automation targets still need asking. `defaults`
+    /// keeps the Local Network asked flag: pass the store `LocalStatusSource` reads.
+    public init(checks: any PermissionChecks = LivePermissionChecks(), defaults: UserDefaults = .standard) {
+        self.checks = checks
+        self.defaults = defaults
+    }
+
+    public func ask(_ requirement: PermissionRequirement) async {
+        switch requirement.permission {
+        case .accessibility:
+            // The value of kAXTrustedCheckOptionPrompt; Swift 6 won't read the C global.
+            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+            openSettings(.accessibility)
+        case .screenRecording:
+            _ = CGRequestScreenCaptureAccess()
+            openSettings(.screenRecording)
+        case .fullDiskAccess:
+            // macOS never asks for Full Disk Access: the person adds the app in Settings.
+            openSettings(.fullDiskAccess)
+        case .desktopFolder:
+            await Self.listFolder(.desktopDirectory)
+        case .documentsFolder:
+            await Self.listFolder(.documentDirectory)
+        case .downloadsFolder:
+            await Self.listFolder(.downloadsDirectory)
+        case .automation:
+            await askAutomation(requirement.automationTargets)
+        case .notifications:
+            // The same guard as the check: an unresolvable bundle would be killed.
+            guard LivePermissionChecks.canAskNotificationCenter(
+                bundleID: Bundle.main.bundleIdentifier, bundlePath: Bundle.main.bundlePath)
+            else { return }
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .badge, .sound])
+        case .contacts:
+            _ = try? await CNContactStore().requestAccess(for: .contacts)
+        case .calendars:
+            _ = try? await EKEventStore().requestFullAccessToEvents()
+        case .reminders:
+            _ = try? await EKEventStore().requestFullAccessToReminders()
+        case .photos:
+            _ = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        case .microphone:
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+        case .camera:
+            _ = await AVCaptureDevice.requestAccess(for: .video)
+        case .speechRecognition:
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                SFSpeechRecognizer.requestAuthorization { _ in continuation.resume() }
+            }
+        case .bluetooth:
+            await Self.askBluetooth()
+        case .inputMonitoring:
+            _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
+        case .localNetwork:
+            let serviceType = resolvedBonjourServiceType(
+                requirement: requirement, infoDictionary: Bundle.main.infoDictionary)
+            _ = await LocalNetworkProbe.run(serviceType: serviceType)
+            LocalStatusSource.markLocalNetworkAsked(in: defaults)
+        }
+    }
+
+    public func openSettings(_ permission: MacPermission) {
+        NSWorkspace.shared.open(permission.settingsURL)
+    }
+
+    /// Listing a protected folder is what makes macOS ask. The listing waits
+    /// while the dialog is up, so it runs off the main actor.
+    private static func listFolder(_ directory: FileManager.SearchPathDirectory) async {
+        await Task.detached {
+            guard let url = FileManager.default.urls(for: directory, in: .userDomainMask).first else { return }
+            _ = try? FileManager.default.contentsOfDirectory(atPath: url.path)
+        }.value
+    }
+
+    /// Asks for each installed target not yet granted. macOS can only ask
+    /// about a running app, so one that isn't running is launched hidden
+    /// first and quit afterwards.
+    private func askAutomation(_ targets: [AutomationTarget]) async {
+        let checks = checks
+        for target in targets where checks.isInstalled(bundleID: target.bundleID) {
+            let bundleID = target.bundleID
+            let current = await Task.detached { checks.automation(bundleID: bundleID) }.value
+            guard current != .granted else { continue }
+            let launched = checks.isRunning(bundleID: bundleID) ? nil : await launchHidden(bundleID: bundleID)
+            _ = await Task.detached { AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true) }.value
+            launched?.terminate()
+        }
+    }
+
+    /// Launches the app without bringing it forward, then waits up to 5
+    /// seconds for it to show up as running. Nil if it couldn't be launched.
+    private func launchHidden(bundleID: String) async -> NSRunningApplication? {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.hides = true
+        guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        else { return nil }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !checks.isRunning(bundleID: bundleID), ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        }
+        return app
+    }
+
+    /// Creating a Bluetooth manager is what makes macOS ask. It is kept
+    /// alive until the person answers, for up to 10 seconds.
+    private static func askBluetooth() async {
+        let manager = CBCentralManager(delegate: nil, queue: DispatchQueue(label: "MacPermissions.Bluetooth"))
+        let deadline = ContinuousClock.now + .seconds(10)
+        while CBManager.authorization == .notDetermined, ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { break }
+        }
+        withExtendedLifetime(manager) {}
+    }
+}
