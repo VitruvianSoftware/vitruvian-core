@@ -588,7 +588,8 @@ func TestWaitlistCallbackIsPinned(t *testing.T) {
 	}
 }
 
-// The relay chart reads these three; the names are the contract.
+// The relay chart reads the first three; the access token type is exported
+// like every other client's.
 func TestWaitlistOutputs(t *testing.T) {
 	t.Setenv("PULUMI_CONFIG", "{}")
 	mocks := &recordingMocks{resources: map[string][]recordedResource{}}
@@ -599,9 +600,14 @@ func TestWaitlistOutputs(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for name, out := range outs {
+		for name, out := range map[string]pulumi.Output{
+			"waitlistProjectId":       outs.ProjectID,
+			"waitlistClientId":        outs.ClientID,
+			"waitlistOrgId":           outs.OrgID,
+			"waitlistAccessTokenType": outs.AccessTokenType,
+		} {
 			name := name
-			pulumi.Output(out).ApplyT(func(v any) string {
+			out.ApplyT(func(v any) string {
 				mu.Lock()
 				defer mu.Unlock()
 				switch x := v.(type) {
@@ -621,11 +627,81 @@ func TestWaitlistOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := map[string]string{
-		"waitlistProjectId": "relay-waitlist-id",
-		"waitlistClientId":  "relay-waitlist-web-client-id",
-		"waitlistOrgId":     relayOrgID,
+		"waitlistProjectId":       "relay-waitlist-id",
+		"waitlistClientId":        "relay-waitlist-web-client-id",
+		"waitlistOrgId":           relayOrgID,
+		"waitlistAccessTokenType": "OIDC_TOKEN_TYPE_JWT",
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("outputs %v, want %v", got, want)
+	}
+}
+
+// Every pre-existing client is declared exactly as clientSpecs says. A change
+// inside newOidcApp (shared by all of them) would otherwise only show up in
+// CI's plan, as a replace of a live client.
+func TestExistingAppsMatchTheirSpecs(t *testing.T) {
+	m := runProgram(t)
+	specs, err := clientSpecs("") // the test config sets no chatgptRedirectUris
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(specs) == 0 {
+		t.Fatal("no specs")
+	}
+	if got := len(m.resources[tokOidcApp]); got != len(specs)+1 { // +1: the waitlist's
+		t.Fatalf("%d apps declared, want %d specs plus the waitlist", got, len(specs))
+	}
+	for _, s := range specs {
+		name := "relay-" + s.Key
+		a := m.named(t, tokOidcApp, name)
+		if got := a["projectId"].StringValue(); got != "relay-id" {
+			t.Errorf("%s: project %q, want relay-id", name, got)
+		}
+		if got := a["name"].StringValue(); got != name {
+			t.Errorf("%s: name %q", name, got)
+		}
+		lists := map[string][]string{
+			"redirectUris":  s.RedirectURIs,
+			"grantTypes":    s.GrantTypes,
+			"responseTypes": {"OIDC_RESPONSE_TYPE_CODE"},
+		}
+		for k, want := range lists {
+			if got := stringList(a[resource.PropertyKey(k)]); !reflect.DeepEqual(append([]string{}, got...), append([]string{}, want...)) {
+				t.Errorf("%s: %s = %v, want %v", name, k, got, want)
+			}
+		}
+		strs := map[string]string{
+			"appType":         s.AppType,
+			"authMethodType":  s.AuthMethod,
+			"accessTokenType": "OIDC_TOKEN_TYPE_JWT",
+			"version":         "OIDC_VERSION_1_0",
+		}
+		for k, want := range strs {
+			if got := a[resource.PropertyKey(k)].StringValue(); got != want {
+				t.Errorf("%s: %s = %q, want %q", name, k, got, want)
+			}
+		}
+		bools := map[string]bool{
+			"accessTokenRoleAssertion": s.AccessTokenRoleAssertion,
+			"idTokenRoleAssertion":     false,
+			"idTokenUserinfoAssertion": s.IDTokenUserinfoAssertion,
+			"devMode":                  false,
+		}
+		for k, want := range bools {
+			v, ok := a[resource.PropertyKey(k)]
+			if !ok || v.BoolValue() != want {
+				t.Errorf("%s: %s = %v (present=%v), want %v", name, k, v, ok, want)
+			}
+		}
+		// Only set where the spec has one, so other clients' plans do not move.
+		v, has := a["postLogoutRedirectUris"]
+		if len(s.PostLogoutURIs) == 0 {
+			if has && !v.IsNull() {
+				t.Errorf("%s: postLogoutRedirectUris = %v, want unset", name, v)
+			}
+		} else if got := stringList(v); !reflect.DeepEqual(got, s.PostLogoutURIs) {
+			t.Errorf("%s: postLogoutRedirectUris = %v, want %v", name, got, s.PostLogoutURIs)
+		}
 	}
 }

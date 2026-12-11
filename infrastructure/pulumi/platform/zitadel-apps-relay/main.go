@@ -446,8 +446,23 @@ func newOidcApp(ctx *pulumi.Context, project *zitadel.Project, projectName strin
 	return zitadel.NewApplicationOidc(ctx, projectName+"-"+s.Key, appArgs, clientOpts)
 }
 
+// waitlistOutputs are the waitlist's stack outputs. The relay chart reads the
+// first three; AccessTokenType is exported for the same reason as the other
+// clients' (the project ignores that field, so Pulumi never reconciles it).
+type waitlistOutputs struct {
+	ProjectID, ClientID, OrgID, AccessTokenType pulumi.Output
+}
+
+// export writes the outputs in a fixed order, under the names the chart uses.
+func (o waitlistOutputs) export(ctx *pulumi.Context) {
+	ctx.Export("waitlistProjectId", o.ProjectID)
+	ctx.Export("waitlistClientId", o.ClientID)
+	ctx.Export("waitlistOrgId", o.OrgID)
+	ctx.Export("waitlistAccessTokenType", o.AccessTokenType)
+}
+
 // newWaitlist declares the waitlist's project and its one client, and returns
-// the outputs the relay chart needs, keyed by stack output name.
+// the outputs the relay chart needs.
 //
 // The project is separate from the relay's on purpose: the relay project has
 // projectRoleCheck on (invite-only), and a waitlist is for people who have no
@@ -455,7 +470,7 @@ func newOidcApp(ctx *pulumi.Context, project *zitadel.Project, projectName strin
 // can sign in to ask for an invite; signing in grants nothing on the relay.
 // The relay never reads this project as the deploy user, so there is no
 // deploy-owner member here (see README).
-func newWaitlist(ctx *pulumi.Context, orgID string, clientOpts pulumi.ResourceOption) (map[string]pulumi.Output, error) {
+func newWaitlist(ctx *pulumi.Context, orgID string, clientOpts pulumi.ResourceOption) (waitlistOutputs, error) {
 	projectArgs := &zitadel.ProjectArgs{
 		Name: pulumi.String(waitlistProjectName),
 		// Both off, and set explicitly so the plan shows them: no roles exist
@@ -468,21 +483,22 @@ func newWaitlist(ctx *pulumi.Context, orgID string, clientOpts pulumi.ResourceOp
 	}
 	project, err := zitadel.NewProject(ctx, waitlistProjectName, projectArgs, pulumi.IgnoreChanges([]string{"orgId"}))
 	if err != nil {
-		return nil, err
+		return waitlistOutputs{}, err
 	}
 	spec, err := waitlistSpec()
 	if err != nil {
-		return nil, err
+		return waitlistOutputs{}, err
 	}
 	app, err := newOidcApp(ctx, project, waitlistProjectName, spec, clientOpts)
 	if err != nil {
-		return nil, err
+		return waitlistOutputs{}, err
 	}
-	return map[string]pulumi.Output{
-		"waitlistProjectId": project.ID().ToStringOutput(),
+	return waitlistOutputs{
+		ProjectID: project.ID().ToStringOutput(),
 		// Plain text, like the other client ids: it is not a credential.
-		"waitlistClientId": pulumi.Unsecret(app.ClientId),
-		"waitlistOrgId":    project.OrgId,
+		ClientID:        pulumi.Unsecret(app.ClientId),
+		OrgID:           project.OrgId,
+		AccessTokenType: app.AccessTokenType,
 	}, nil
 }
 
@@ -616,9 +632,7 @@ func program(ctx *pulumi.Context) error {
 	if err != nil {
 		return err
 	}
-	for name, out := range waitlistOuts {
-		ctx.Export(name, out)
-	}
+	waitlistOuts.export(ctx)
 
 	ctx.Export("projectId", project.ID())
 	ctx.Export("roleClaim", project.ID().ApplyT(func(id pulumi.ID) string {
