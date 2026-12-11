@@ -22,16 +22,40 @@ import XCTest
 
 @testable import MacPermissions
 
-/// The Automation ask quits only a copy of the target app it launched itself
-/// and the person never picked up.
+/// The Automation ask's two small decisions: when a copy it launched is ready
+/// to be asked about, and whether to quit it afterwards.
 final class AutomationAskTests: XCTestCase {
+    private func shouldQuit(active: Bool = false, hidden: Bool, regular: Bool, inSnapshot: Bool = false) -> Bool {
+        LivePermissionAsker.shouldQuit(
+            isActive: active, isHidden: hidden, isRegularApp: regular, wasInSnapshot: inSnapshot)
+    }
+
     func testQuitsOnlyAnUntouchedCopyItLaunched() {
-        XCTAssertTrue(LivePermissionAsker.shouldQuit(isActive: false, isHidden: true, wasInSnapshot: false))
+        // A regular app it launched, still hidden in the background.
+        XCTAssertTrue(shouldQuit(hidden: true, regular: true))
+        // A background app (System Events reads accessory and not hidden) has
+        // no window to bring forward, so not hidden doesn't mean picked up.
+        XCTAssertTrue(shouldQuit(hidden: false, regular: false))
         // Running before the ask: the person's own copy.
-        XCTAssertFalse(LivePermissionAsker.shouldQuit(isActive: false, isHidden: true, wasInSnapshot: true))
-        // Brought forward during the wait or while the dialog was up.
-        XCTAssertFalse(LivePermissionAsker.shouldQuit(isActive: true, isHidden: true, wasInSnapshot: false))
-        XCTAssertFalse(LivePermissionAsker.shouldQuit(isActive: false, isHidden: false, wasInSnapshot: false))
-        XCTAssertFalse(LivePermissionAsker.shouldQuit(isActive: true, isHidden: false, wasInSnapshot: false))
+        XCTAssertFalse(shouldQuit(hidden: true, regular: true, inSnapshot: true))
+        XCTAssertFalse(shouldQuit(hidden: false, regular: false, inSnapshot: true))
+        // A regular app brought forward during the wait or while the dialog was up.
+        XCTAssertFalse(shouldQuit(hidden: false, regular: true))
+        XCTAssertFalse(shouldQuit(active: true, hidden: true, regular: true))
+        XCTAssertFalse(shouldQuit(active: true, hidden: false, regular: true))
+        // A background app the person is using (its menu or window is in front).
+        XCTAssertFalse(shouldQuit(active: true, hidden: false, regular: false))
+    }
+
+    func testReadyToAsk() {
+        XCTAssertTrue(LivePermissionAsker.isReadyToAsk(
+            isFinishedLaunching: true, isRegularApp: true, runningFor: .zero))
+        XCTAssertFalse(LivePermissionAsker.isReadyToAsk(
+            isFinishedLaunching: false, isRegularApp: true, runningFor: .seconds(3)))
+        // Background apps never report finished launching: half a second running will do.
+        XCTAssertFalse(LivePermissionAsker.isReadyToAsk(
+            isFinishedLaunching: false, isRegularApp: false, runningFor: .milliseconds(200)))
+        XCTAssertTrue(LivePermissionAsker.isReadyToAsk(
+            isFinishedLaunching: false, isRegularApp: false, runningFor: .milliseconds(500)))
     }
 }

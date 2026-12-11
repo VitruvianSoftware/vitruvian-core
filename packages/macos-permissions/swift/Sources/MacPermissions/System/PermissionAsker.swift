@@ -146,14 +146,17 @@ public struct LivePermissionAsker: PermissionAsker {
             let current = await Task.detached { checks.automation(bundleID: bundleID) }.value
             guard current != .granted else { continue }
             let alreadyRunning = Self.runningIDs(bundleID: bundleID)
-            let launched = alreadyRunning.isEmpty ? await Self.launchHidden(bundleID: bundleID) : []
-            if !alreadyRunning.isEmpty || !launched.isEmpty {
-                _ = await Self.waitingOnPerson {
-                    AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true)
-                }
+            if alreadyRunning.isEmpty { await Self.launchHidden(bundleID: bundleID) }
+            // Ask even if the launch wait ran out: if the app really isn't
+            // running, the call says so (procNotFound) and nothing is shown.
+            _ = await Self.waitingOnPerson {
+                AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true)
             }
-            for app in launched where Self.shouldQuit(
-                isActive: app.isActive, isHidden: app.isHidden,
+            guard alreadyRunning.isEmpty else { continue }
+            // Looked up after the ask, so a copy that started late is quit too.
+            for app in NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            where Self.shouldQuit(
+                isActive: app.isActive, isHidden: app.isHidden, isRegularApp: app.activationPolicy == .regular,
                 wasInSnapshot: alreadyRunning.contains(app.processIdentifier))
             {
                 app.terminate()
@@ -161,38 +164,56 @@ public struct LivePermissionAsker: PermissionAsker {
         }
     }
 
-    /// Whether to quit a copy of an Automation target after asking: only one
-    /// this ask launched (not running before it) that is still hidden in the
-    /// background. One the person brought forward, during the launch wait or
-    /// while the dialog was up, is theirs now. Still possible: a copy the
-    /// person opens in the moment before the launch, which macOS then hides,
-    /// looks like ours and is quit.
-    static func shouldQuit(isActive: Bool, isHidden: Bool, wasInSnapshot: Bool) -> Bool {
-        !wasInSnapshot && !isActive && isHidden
+    /// Whether to quit a copy of an Automation target after asking. Only one
+    /// this ask launched (not running before it) and the person hasn't picked
+    /// up: not active, and, for a regular app, still hidden. A background app
+    /// (accessory or prohibited, such as System Events) has no window to bring
+    /// forward and reads not hidden even when launched hidden, so only being
+    /// active counts for it. Still possible: a copy the person opens in the
+    /// moment before the launch, which macOS then hides, looks like ours.
+    static func shouldQuit(isActive: Bool, isHidden: Bool, isRegularApp: Bool, wasInSnapshot: Bool) -> Bool {
+        guard !wasInSnapshot, !isActive else { return false }
+        return isRegularApp ? isHidden : true
+    }
+
+    /// Whether a copy just launched is ready to be asked about: it finished
+    /// launching, or it is a background app, which never reports that, and has
+    /// been running for half a second.
+    static func isReadyToAsk(isFinishedLaunching: Bool, isRegularApp: Bool, runningFor: Duration) -> Bool {
+        isFinishedLaunching || (!isRegularApp && runningFor >= .milliseconds(500))
     }
 
     private static func runningIDs(bundleID: String) -> Set<pid_t> {
         Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
     }
 
-    /// Launches the app without bringing it forward and waits up to 5 seconds
-    /// for it to finish launching. Returns the copies running afterwards, found
-    /// by bundle ID, so a copy that started even though `openApplication`
-    /// reported an error is still returned (and quit). Background-only apps
-    /// never report finished launching, so for them this waits the full 5 seconds.
-    private static func launchHidden(bundleID: String) async -> [NSRunningApplication] {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return [] }
+    /// Launches the app without bringing it forward, then waits up to 5
+    /// seconds for a copy to be ready to ask about (`isReadyToAsk`). Returns
+    /// at once if the launch failed and nothing started.
+    private static func launchHidden(bundleID: String) async {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.hides = true
         let opened = (try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)) != nil
         let deadline = ContinuousClock.now + .seconds(5)
-        while true {
+        var firstSeen: ContinuousClock.Instant?
+        while ContinuousClock.now < deadline {
+            let now = ContinuousClock.now
             let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-            if running.contains(where: \.isFinishedLaunching) || ContinuousClock.now >= deadline { return running }
-            // The launch failed and nothing started: nothing to wait for.
-            if !opened, running.isEmpty { return [] }
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { return running }
+            if running.isEmpty {
+                if !opened { return }
+            } else {
+                let since = firstSeen ?? now
+                firstSeen = since
+                let ready = running.contains {
+                    isReadyToAsk(
+                        isFinishedLaunching: $0.isFinishedLaunching, isRegularApp: $0.activationPolicy == .regular,
+                        runningFor: now - since)
+                }
+                if ready { return }
+            }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
         }
     }
 
