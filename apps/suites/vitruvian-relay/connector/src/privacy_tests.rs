@@ -52,7 +52,7 @@ impl Probe for FakeProbe {
     }
 }
 
-const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay";
+const APP: &str = "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay";
 
 fn fixed() -> Report {
     Report {
@@ -249,7 +249,7 @@ fn json_round_trip() {
 fn render_exact() {
     assert_eq!(
         render(&fixed()),
-        "Permissions (checked as Vitruvian Relay):\n\
+        "Permissions (checked as Vitruvian Desktop Relay):\n\
          \x20 Full Disk Access: not allowed\n\
          \x20 Desktop folder: allowed\n\
          \x20 Documents folder: not asked yet\n\
@@ -453,7 +453,7 @@ const HOME: &str = "/Users/me";
 
 fn hint(pane: &str) -> String {
     format!(
-        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Desktop Relay, or run vrelay permissions on the Mac."
     )
 }
 

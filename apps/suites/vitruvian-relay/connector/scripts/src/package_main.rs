@@ -124,7 +124,7 @@ fn run(args: &[String]) -> Result<()> {
         if !a.any_platform {
             for name in [
                 "vrelay",
-                "Vitruvian Relay.app/Contents/MacOS/vrelay",
+                "Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
                 "install",
             ] {
                 let mut head = [0u8; 8];

@@ -281,8 +281,8 @@ fn describe(state: State) -> &'static str {
 }
 
 /// The name to show for the responsible program: the app's name for a
-/// program inside an app (`…/Vitruvian Relay.app/Contents/MacOS/vrelay` is
-/// "Vitruvian Relay"), else the file's name.
+/// program inside an app (`…/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay` is
+/// "Vitruvian Desktop Relay"), else the file's name.
 fn app_name(path: &str) -> String {
     let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
     if let Some(app) = parts.iter().find_map(|p| p.strip_suffix(".app")) {
@@ -296,7 +296,7 @@ fn app_name(path: &str) -> String {
 /// What `vrelay status` prints:
 ///
 /// ```text
-/// Permissions (checked as Vitruvian Relay):
+/// Permissions (checked as Vitruvian Desktop Relay):
 ///   Desktop folder: allowed
 ///   …
 /// ```
@@ -334,7 +334,7 @@ pub fn render(r: &Report) -> String {
 /// Each call may show one of macOS's own dialogs, so only the running
 /// agent (`vrelay run`) uses it, and only for a request the person made at
 /// this Mac's terminal (`vrelay permissions`): macOS then asks for
-/// Vitruvian Relay, not for the terminal.
+/// Vitruvian Desktop Relay, not for the terminal.
 pub trait Asker {
     /// Opens a protected folder, which makes macOS ask about it once.
     fn list_folder(&self, path: &std::path::Path);
@@ -572,7 +572,7 @@ pub fn blocked_hint(
         Service::FullDiskAccess | Service::Accessibility => "Full Disk Access",
     };
     let hint = format!(
-        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Desktop Relay, or run vrelay permissions on the Mac."
     );
     (!text.contains(hint.trim_start())).then_some(hint)
 }

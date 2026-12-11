@@ -170,14 +170,14 @@ fn the_package_target_makes_the_release_tarball() {
         "node_modules/@wonderwhy-er/desktop-commander",
         // The app vrelay runs from, beside the bare vrelay that updaters up
         // to 0.1.5 look for.
-        "Vitruvian Relay.app",
-        "Vitruvian Relay.app/Contents",
-        "Vitruvian Relay.app/Contents/Info.plist",
-        "Vitruvian Relay.app/Contents/PkgInfo",
-        "Vitruvian Relay.app/Contents/MacOS",
-        "Vitruvian Relay.app/Contents/MacOS/vrelay",
-        "Vitruvian Relay.app/Contents/Resources",
-        "Vitruvian Relay.app/Contents/Resources/AppIcon.icns",
+        "Vitruvian Desktop Relay.app",
+        "Vitruvian Desktop Relay.app/Contents",
+        "Vitruvian Desktop Relay.app/Contents/Info.plist",
+        "Vitruvian Desktop Relay.app/Contents/PkgInfo",
+        "Vitruvian Desktop Relay.app/Contents/MacOS",
+        "Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
+        "Vitruvian Desktop Relay.app/Contents/Resources",
+        "Vitruvian Desktop Relay.app/Contents/Resources/AppIcon.icns",
     ] {
         let full = format!("{folder}/{want}");
         assert!(
@@ -384,7 +384,7 @@ fn the_package_target_makes_the_release_tarball() {
         format!("vrelay {version}")
     );
     // So is the app's, which is the same program.
-    let app = unpacked.join(&folder).join("Vitruvian Relay.app");
+    let app = unpacked.join(&folder).join("Vitruvian Desktop Relay.app");
     let said = Command::new(app.join("Contents/MacOS/vrelay"))
         .arg("version")
         .output()

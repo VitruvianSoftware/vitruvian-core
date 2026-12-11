@@ -41,7 +41,8 @@ const NOT_RUNNING: &str =
 const TIMEOUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
 const FDA_Q: &str = "Give remote calls Full Disk Access? This reaches everything, including \
                      Mail, Messages and other apps' data. Most people should say no.";
-const FDA_DONE: &str = "Click + below the list in System Settings, then drag Vitruvian Relay \
+const FDA_DONE: &str =
+    "Click + below the list in System Settings, then drag Vitruvian Desktop Relay \
                         from the Finder window into it.";
 
 /// A home and a state folder under a fresh scratch folder, and the rules
@@ -75,7 +76,8 @@ fn report_with(checked_at: u64, f: impl Fn(Service) -> State) -> Report {
     Report {
         checked_at,
         responsible: Some(
-            "/Users/me/.local/share/vrelay/Vitruvian Relay.app/Contents/MacOS/vrelay".into(),
+            "/Users/me/.local/share/vrelay/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"
+                .into(),
         ),
         items: ALL.into_iter().map(|s| (s, f(s))).collect(),
         asking: None,
@@ -604,7 +606,7 @@ fn non_interactive_never_asks() {
     let (r, out) = run_flow(&cfg, false, &mut NoInput, &agent, &opener, &clock);
     r.unwrap();
     assert!(
-        out.starts_with("Permissions (checked as Vitruvian Relay):\n"),
+        out.starts_with("Permissions (checked as Vitruvian Desktop Relay):\n"),
         "{out}"
     );
     assert!(
@@ -728,7 +730,9 @@ fn full_disk_access_opens_settings_and_reveals() {
     );
     assert_eq!(
         *opener.revealed.borrow(),
-        vec![cfg.home.join(".local/share/vrelay/Vitruvian Relay.app")]
+        vec![cfg
+            .home
+            .join(".local/share/vrelay/Vitruvian Desktop Relay.app")]
     );
     assert!(out.contains(FDA_DONE), "{out}");
     // Nothing else was chosen: no request, no nudge.
@@ -826,7 +830,8 @@ fn a_report_from_the_same_second_is_not_an_answer() {
     assert!(out.ends_with(&format!("{TIMEOUT}\n")), "{out}");
 }
 
-const TURN_ON: &str = "If you clicked Open System Settings, turn on Vitruvian Relay there; \
+const TURN_ON: &str =
+    "If you clicked Open System Settings, turn on Vitruvian Desktop Relay there; \
                        vrelay sees the change within a minute.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";

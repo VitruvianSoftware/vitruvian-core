@@ -23,14 +23,14 @@ vrelay has been allowed to do.
    lets remote calls do, and its state: allowed, not allowed, or not asked yet.
 3. **Recommended** (asked now if not decided): Desktop, Documents and Downloads,
    only those inside `allowed_folders`. vrelay touches each folder from the
-   running agent, so macOS shows its dialog now, naming **Vitruvian Relay**.
+   running agent, so macOS shows its dialog now, naming **Vitruvian Desktop Relay**.
 4. **Optional**, each asked yes/no with its risk in one line:
    - control other apps with AppleScript (System Events),
    - Accessibility (press keys, click),
    - Screen Recording (see the screen),
    - Full Disk Access (everything, including Mail, Messages and other apps'
      data). macOS has no dialog for this one, so vrelay opens the right
-     Settings page and shows Vitruvian Relay in Finder to drag into the list.
+     Settings page and shows Vitruvian Desktop Relay in Finder to drag into the list.
 5. The command waits for the answers and prints the final states.
 6. `vrelay status` and the MCP `status` tool gain a **Permissions** block.
    Reading it never makes macOS ask anything.
@@ -38,14 +38,14 @@ vrelay has been allowed to do.
    gets says which switch to turn on, instead of a bare "Operation not
    permitted".
 
-Dialogs and System Settings show **Vitruvian Relay** with an icon, not
+Dialogs and System Settings show **Vitruvian Desktop Relay** with an icon, not
 `vrelay`.
 
 ## How it works
 
 ### The app bundle
 
-vrelay ships inside `Vitruvian Relay.app`: bundle id `dev.vitruvian.vrelay`
+vrelay ships inside `Vitruvian Desktop Relay.app`: bundle id `dev.vitruvian.vrelay`
 (the identifier vrelay is signed with today), executable `vrelay`,
 `LSUIElement` (no Dock icon), and an icon made from `marketing/mark.jpg`.
 
@@ -66,9 +66,9 @@ asking, as Rex does ("A program running in a Rex terminal wants to …").
 
 Installed layout:
 
-- `~/.local/share/vrelay/Vitruvian Relay.app`: the bundle.
+- `~/.local/share/vrelay/Vitruvian Desktop Relay.app`: the bundle.
 - `~/.local/share/vrelay/vrelay`: a relative link to
-  `Vitruvian Relay.app/Contents/MacOS/vrelay`. Every existing reference keeps
+  `Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`. Every existing reference keeps
   working: agent configs, plugin launchers, docs, and the six site data files.
 - Both LaunchAgents run the bundle's executable directly, which is what makes
   macOS hold the bundle responsible (Rex's `Rex Server.app/Contents/MacOS/rex`
@@ -78,7 +78,7 @@ Installed layout:
 
 ### Release, update and compatibility
 
-The tarball adds the signed `Vitruvian Relay.app/` and **keeps** the top-level
+The tarball adds the signed `Vitruvian Desktop Relay.app/` and **keeps** the top-level
 signed `vrelay`. vrelay 0.1.5 and older update by checking that `vrelay` and
 `install` are plain Developer ID signed files, running `vrelay version`, then
 running the new `install --from`. `update::check_unpacked` allows extra entries,
@@ -124,7 +124,7 @@ writes the result into `status.json`:
 
 ### Asking
 
-Every dialog must come from the agent, so that macOS names Vitruvian Relay.
+Every dialog must come from the agent, so that macOS names Vitruvian Desktop Relay.
 `vrelay permissions` writes a request file into the state folder, which is
 0700 and one of the folders remote calls are refused, then nudges the agent.
 The agent acts on each named item:

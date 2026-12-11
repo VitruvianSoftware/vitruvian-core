@@ -21,7 +21,7 @@
 //! The release's unsigned payload, pinned by the signed installer.
 //!
 //! A release tarball holds two signed binaries (`vrelay`, `install`), the
-//! signed app vrelay runs from (`Vitruvian Relay.app`), and things no
+//! signed app vrelay runs from (`Vitruvian Desktop Relay.app`), and things no
 //! signature covers: `node_modules/` (the code that actually runs
 //! remote calls), `plugin/` (once it exists) and the two plist templates. The
 //! release's `.sha256` does not protect them: whoever can replace the release's
@@ -79,7 +79,7 @@ const SLOT_LEN: usize = MAGIC_LEN + FIELDS * FIELD;
 
 /// The slot `package` fills in: the magic, then the hash of `node_modules/`,
 /// the hash of `plugin/`, the SHA-256 of the signed `vrelay` that ships with
-/// this installer and the tree hash of the signed `Vitruvian Relay.app`, 64
+/// this installer and the tree hash of the signed `Vitruvian Desktop Relay.app`, 64
 /// hex characters each. Unfilled, the fields are dashes. `#[used]` keeps it
 /// in the binary; [`baked`] reads it at run time, so it cannot be folded into
 /// a constant. (v2, before the app, had three fields; v3 reads v3 only.)
@@ -105,7 +105,7 @@ pub struct Expected {
     /// installer to that one `vrelay`: pairing it with another validly signed
     /// build, an older one say, is refused.
     pub vrelay: String,
-    /// The [`tree_hash`] of the release's `Vitruvian Relay.app` (as signed),
+    /// The [`tree_hash`] of the release's `Vitruvian Desktop Relay.app` (as signed),
     /// which ties this installer to that one app the same way.
     pub app: String,
 }

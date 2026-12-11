@@ -30,7 +30,7 @@ desktop-commander (`dc/`), within the rules in `rules.toml`.
 
 There are two ways in. Both end the same way: vrelay as a LaunchAgent, with
 desktop-commander next to it. vrelay itself lives inside an app,
-`Vitruvian Relay.app`, so that macOS permission dialogs have a proper name.
+`Vitruvian Desktop Relay.app`, so that macOS permission dialogs have a proper name.
 
 **From a release (no checkout, no Bazel).** Needs an Apple silicon Mac and
 Node.js 22.12 or newer (`brew install node`). Pick the version from the
@@ -45,7 +45,7 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 ```
 
 The two bare binaries in a release (`vrelay` and `install`) are signed with
-our Developer ID and notarized. The app bundle (`Vitruvian Relay.app`) is
+our Developer ID and notarized. The app bundle (`Vitruvian Desktop Relay.app`) is
 signed too; notarizing it is coming in a separate change to the release
 workflow. A release fetched with `curl`, as above, is not marked as
 downloaded, so macOS does not check notarization for it either way.
@@ -81,9 +81,9 @@ A new install ends by suggesting `vrelay permissions` (see macOS permissions).
 ## macOS permissions
 
 macOS asks before a program opens some folders or controls another app. vrelay
-runs inside an app called **Vitruvian Relay**, so those dialogs say "Vitruvian
-Relay", not "vrelay" or Terminal. The best time to answer them is once, at
-setup, not in the middle of a remote call.
+runs inside an app called **Vitruvian Desktop Relay**, so those dialogs say
+"Vitruvian Desktop Relay", not "vrelay" or Terminal. The best time to answer
+them is once, at setup, not in the middle of a remote call.
 
 ```
 ~/.local/share/vrelay/vrelay permissions
@@ -107,7 +107,7 @@ question at a time:
     everything on it.
   - Full Disk Access: reaches everything, including Mail, Messages and other
     apps' data. Most people should say no. macOS has no dialog for this one,
-    so vrelay opens System Settings and shows Vitruvian Relay in Finder. Click
+    so vrelay opens System Settings and shows Vitruvian Desktop Relay in Finder. Click
     + under the list and drag the app in.
 
 It never asks anything with no terminal to answer in, and it stops with an
@@ -127,7 +127,7 @@ block is refreshed every minute, so it can lag a change by that long.
 
 **A blocked call can say how to fix it.** The result gets one added line:
 where to turn the switch on (System Settings → Privacy & Security → the right
-pane → Vitruvian Relay), or to run `vrelay permissions` on the Mac. It is added
+pane → Vitruvian Desktop Relay), or to run `vrelay permissions` on the Mac. It is added
 only when all of these hold:
 
 - the first 512 bytes of the result contain `EPERM` as a whole word,
@@ -155,12 +155,12 @@ Good to know:
 - **Don't Allow sticks.** macOS does not ask again, and the call fails. Turn it
   on in System Settings → Privacy & Security, under the pane for that item
   (Files & Folders, Automation, Accessibility, Screen & System Audio Recording, or Full Disk
-  Access) → Vitruvian Relay.
+  Access) → Vitruvian Desktop Relay.
 - **Other apps' data may be refused with no dialog.** When vrelay tried to read
   another app's data on a Mac running macOS 27, macOS refused it without asking.
   Full Disk Access is the switch macOS provides for that. Turn it on only if you
   want remote calls to reach everything on the Mac.
-- **Updates keep your answers.** macOS recognises Vitruvian Relay by where it is
+- **Updates keep your answers.** macOS recognises Vitruvian Desktop Relay by where it is
   installed and by our signature, and every release keeps both. A copy signed
   any other way (`--unsigned`, or by another developer) looks like a new program
   to macOS, so it asks again.
@@ -431,7 +431,7 @@ session.
 |---|---|
 | `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens` and `device_key`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
 | `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated), `vrelay.log` (the agent's own output, cut back past 10 MiB), `update.log` (one line per update attempt, 256 KiB then rotated), `update-agent.log` (what the update agent printed) and `agents.log` (one line per `vrelay agents` run, 256 KiB then rotated) |
-| `~/.local/share/vrelay/` | `Vitruvian Relay.app` (the program), `vrelay` (a link into the app, so the path stays the same), desktop-commander and `bridge.json` |
+| `~/.local/share/vrelay/` | `Vitruvian Desktop Relay.app` (the program), `vrelay` (a link into the app, so the path stays the same), desktop-commander and `bridge.json` |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent (runs the program inside the app) |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.update.plist` | The update agent (`vrelay update` at login and every 6 hours) |
 | `<state folder>/auto-update-off` | Present while `vrelay update --disable` is in force |

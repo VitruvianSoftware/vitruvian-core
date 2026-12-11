@@ -25,7 +25,7 @@
 //! vrelay-<v>-darwin-arm64.tar.gz       one folder, vrelay-<v>/:
 //!   vrelay                               the connector, a plain file (updaters
 //!                                        up to 0.1.5 check and run this one)
-//!   Vitruvian Relay.app/                 the app vrelay runs from (crate::bundle)
+//!   Vitruvian Desktop Relay.app/                 the app vrelay runs from (crate::bundle)
 //!   install                              the installer (`install --from .`)
 //!   com.vitruvian.vrelay.plist           the agent's plist template
 //!   com.vitruvian.vrelay.update.plist    the update agent's template
@@ -302,7 +302,7 @@ pub fn sign_vrelay(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
     Ok(id.name)
 }
 
-/// Signs `Vitruvian Relay.app` in `folder` with the keychain's Developer ID
+/// Signs `Vitruvian Desktop Relay.app` in `folder` with the keychain's Developer ID
 /// identity: the bundle as a whole, its executable included, under the
 /// identifier its Info.plist names ([`crate::bundle::BUNDLE_ID`]). Returns who
 /// signed. Like [`sign_vrelay`] it comes before [`crate::payload::seal`],

@@ -710,7 +710,7 @@ mod permissions_tests {
         write_private(&status_path(dir), body.as_bytes()).unwrap();
     }
 
-    const PERMS: &str = r#"{"checked_at":990,"responsible":"/Apps/Vitruvian Relay.app/Contents/MacOS/vrelay","items":{"desktop":"allowed","documents":"not_asked","downloads":"not_allowed"}}"#;
+    const PERMS: &str = r#"{"checked_at":990,"responsible":"/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay","items":{"desktop":"allowed","documents":"not_asked","downloads":"not_allowed"}}"#;
 
     #[test]
     fn permissions_read_when_fresh() {
@@ -741,7 +741,7 @@ mod permissions_tests {
         let out = render(&dir, 1000);
         assert!(
             out.ends_with(
-                "Permissions (checked as Vitruvian Relay):\n  \
+                "Permissions (checked as Vitruvian Desktop Relay):\n  \
                  Desktop folder: allowed\n  \
                  Documents folder: not asked yet\n  \
                  Downloads folder: not allowed\n"

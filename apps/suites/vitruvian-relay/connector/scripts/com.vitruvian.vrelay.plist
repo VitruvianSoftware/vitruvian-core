@@ -37,7 +37,7 @@
 		<string>__BIN__</string>
 __ARGS__
 	</array>
-	<!-- The program is the executable inside Vitruvian Relay.app: this ties the
+	<!-- The program is the executable inside Vitruvian Desktop Relay.app: this ties the
 	     agent to the app, so macOS names the app (in Login Items, say) and
 	     not a bare binary. -->
 	<key>AssociatedBundleIdentifiers</key>

@@ -708,7 +708,7 @@ fn hex(bytes: &[u8]) -> String {
 
 /// The app a release carries beside `vrelay` (the scripts crate's
 /// `bundle::APP_NAME`; this crate cannot depend on that one).
-pub const RELEASE_APP: &str = "Vitruvian Relay.app";
+pub const RELEASE_APP: &str = "Vitruvian Desktop Relay.app";
 
 /// The staged release folder after unpacking: exactly `vrelay-<v>/`, holding
 /// real files (not links) for the two binaries, a real folder for the app,

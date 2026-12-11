@@ -4467,7 +4467,7 @@ async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
 
 // ------------------------------------------------- blocked-call hint
 
-const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Relay, or run vrelay permissions on the Mac.";
+const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Desktop Relay, or run vrelay permissions on the Mac.";
 
 /// A check that reports the Desktop folder as `state`.
 fn desktop_check(state: crate::privacy::State) -> PermissionCheck {

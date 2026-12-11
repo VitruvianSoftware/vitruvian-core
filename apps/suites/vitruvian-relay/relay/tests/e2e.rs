@@ -688,6 +688,10 @@ async fn start_connector_as(
             l.lock().unwrap().push(s.to_string());
         }),
         tls: None,
+        // No macOS permission check: the status says nothing about it.
+        permissions: None,
+        // The temp folder stands in for HOME.
+        home: dir.clone(),
     };
     let (reload, reload_rx) = mpsc::channel(4);
     let (stop, stop_rx) = watch::channel(false);

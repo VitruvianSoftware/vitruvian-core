@@ -22,7 +22,7 @@
 //! likely to need, at this Mac's terminal, before a call runs into them.
 //!
 //! The terminal never asks macOS itself: a dialog it caused would be for
-//! the terminal app, not for Vitruvian Relay. It writes a request
+//! the terminal app, not for Vitruvian Desktop Relay. It writes a request
 //! ([`write_request`], `permission-request.json` in the state folder, with
 //! an id) and sends the running agent a `SIGHUP`. The agent ([`ask_and_read`],
 //! on each permission read) takes the request and makes macOS ask on a
@@ -69,12 +69,13 @@ const NOT_A_TERMINAL: &str = "Run this in a terminal on the Mac to set them up."
 const TIMED_OUT: &str = "Some questions weren't answered. Run vrelay permissions again any time.";
 const NO_SYSTEM_EVENTS: &str =
     "Couldn't ask about AppleScript: System Events didn't start. Try again in a minute.";
-const TURN_ON_IN_SETTINGS: &str = "If you clicked Open System Settings, turn on Vitruvian Relay \
+const TURN_ON_IN_SETTINGS: &str =
+    "If you clicked Open System Settings, turn on Vitruvian Desktop Relay \
                                    there; vrelay sees the change within a minute.";
 
 /// Where the installer puts the app (scripts `Paths.app`), under `home`.
 pub fn app_path(home: &Path) -> PathBuf {
-    home.join(".local/share/vrelay/Vitruvian Relay.app")
+    home.join(".local/share/vrelay/Vitruvian Desktop Relay.app")
 }
 
 /// A request from `vrelay permissions`.
@@ -489,7 +490,7 @@ pub fn run_with(
             opener.reveal(&app_path(&cfg.home));
             w(
                 out,
-                "Click + below the list in System Settings, then drag Vitruvian Relay from the \
+                "Click + below the list in System Settings, then drag Vitruvian Desktop Relay from the \
                  Finder window into it.\n",
             )?;
         } else {

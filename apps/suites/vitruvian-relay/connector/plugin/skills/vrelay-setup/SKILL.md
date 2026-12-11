@@ -78,14 +78,14 @@ the Mac (with vrelay running):
 
 It asks about Desktop, Documents and Downloads (the ones `allowed_folders`
 reaches into), then makes macOS show its dialogs on the Mac's screen. The
-dialogs name "Vitruvian Relay". Tell the person to click Allow if they want
+dialogs name "Vitruvian Desktop Relay". Tell the person to click Allow if they want
 remote calls to use that folder. It then asks about AppleScript, Accessibility
 and Screen Recording, each defaulting to no. Skipped items and other folders
 still ask later, the first time a remote call needs them. The call waits for
 an answer, and fails if nobody answers in time (90 seconds at most).
 
 The `status` tool shows where each one stands. To change one later: System
-Settings → Privacy & Security → the item's pane → Vitruvian Relay. Don't Allow
+Settings → Privacy & Security → the item's pane → Vitruvian Desktop Relay. Don't Allow
 sticks: the call keeps failing until the person turns it on there.
 
 Do not suggest Full Disk Access unless the person asks for it: it opens every

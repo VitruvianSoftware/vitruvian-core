@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! The `Vitruvian Relay.app` bundle: the Info.plist's identity and usage
+//! The `Vitruvian Desktop Relay.app` bundle: the Info.plist's identity and usage
 //! strings, and the layout `assemble_app` makes.
 
 use crate::bundle::*;
@@ -86,7 +86,7 @@ const EXPECTED: [(&str, &str); 20] = [
 fn sentence(x: &str) -> String {
     format!(
         "A program that an AI app runs on this Mac through Vitruvian Desktop Relay wants to {x}. \
-         Vitruvian Relay does not do this by itself."
+         Vitruvian Desktop Relay does not do this by itself."
     )
 }
 
@@ -139,7 +139,7 @@ fn the_pair_reader_ignores_whitespace() {
 
 #[test]
 fn the_constants_are_the_planned_ones() {
-    assert_eq!(APP_NAME, "Vitruvian Relay.app");
+    assert_eq!(APP_NAME, "Vitruvian Desktop Relay.app");
     assert_eq!(BUNDLE_ID, "dev.vitruvian.vrelay");
     assert_eq!(USAGE, EXPECTED.as_slice());
 }
@@ -150,8 +150,8 @@ fn info_plist_has_identity() {
     for (key, want) in [
         ("CFBundleIdentifier", BUNDLE_ID),
         ("CFBundleExecutable", "vrelay"),
-        ("CFBundleName", "Vitruvian Relay"),
-        ("CFBundleDisplayName", "Vitruvian Relay"),
+        ("CFBundleName", "Vitruvian Desktop Relay"),
+        ("CFBundleDisplayName", "Vitruvian Desktop Relay"),
         ("CFBundlePackageType", "APPL"),
         ("LSMinimumSystemVersion", "14.0"),
         ("CFBundleIconFile", "AppIcon"),
@@ -206,7 +206,7 @@ fn assemble_app_lays_out_bundle() {
     std::fs::create_dir_all(&out).unwrap();
 
     let app = assemble_app(&out, &vrelay, "0.2.0").unwrap();
-    assert_eq!(app, out.join("Vitruvian Relay.app"));
+    assert_eq!(app, out.join("Vitruvian Desktop Relay.app"));
 
     let exe = app_executable(&app);
     assert_eq!(exe, app.join("Contents/MacOS/vrelay"));

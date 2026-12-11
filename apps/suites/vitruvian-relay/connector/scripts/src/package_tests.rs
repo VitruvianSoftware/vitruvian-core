@@ -429,9 +429,11 @@ fn vrelay_is_signed_before_it_is_sealed_and_install_after() {
     );
     // What was signed as the app was a complete bundle around vrelay's code.
     assert!(
-        std::fs::read(t.join("snapshots/Vitruvian Relay.app.when-signed/Contents/MacOS/vrelay"))
-            .unwrap()
-            .starts_with(b"#!/bin/sh\necho vrelay\n"),
+        std::fs::read(
+            t.join("snapshots/Vitruvian Desktop Relay.app.when-signed/Contents/MacOS/vrelay")
+        )
+        .unwrap()
+        .starts_with(b"#!/bin/sh\necho vrelay\n"),
         "the app's executable is not vrelay"
     );
     // vrelay, then the app, then install, each once.
@@ -440,7 +442,7 @@ fn vrelay_is_signed_before_it_is_sealed_and_install_after() {
     assert_eq!(forced.len(), 3, "{calls}");
     assert!(
         forced[0].ends_with("/vrelay")
-            && forced[1].ends_with("/Vitruvian Relay.app")
+            && forced[1].ends_with("/Vitruvian Desktop Relay.app")
             && forced[2].ends_with("/install"),
         "{calls}"
     );
@@ -460,7 +462,7 @@ fn an_unsigned_package_on_a_mac_resigns_install_ad_hoc_after_the_seal() {
     assert_eq!(lines.len(), 2, "{calls}");
     // The app first (its hash, as signed, goes in the seal), install last.
     assert!(
-        lines[0].contains("--force --sign -") && lines[0].ends_with("/Vitruvian Relay.app"),
+        lines[0].contains("--force --sign -") && lines[0].ends_with("/Vitruvian Desktop Relay.app"),
         "{calls}"
     );
     assert!(
@@ -902,7 +904,7 @@ fn a_tar_that_exits_zero_with_an_entry_missing_is_caught_by_the_count() {
     assert!(!t.join("out2").join(tarball_name(&v())).exists());
 }
 
-// ---- Vitruvian Relay.app in the release --------------------------------------
+// ---- Vitruvian Desktop Relay.app in the release --------------------------------------
 
 #[test]
 fn assemble_places_app_and_bare_vrelay() {
@@ -951,14 +953,14 @@ fn assemble_places_app_and_bare_vrelay() {
     let p = pack(&folder, &v(), &t.join("out"), Path::new("tar")).unwrap();
     let names = listing(&p.tarball);
     for want in [
-        "vrelay-0.3.1/Vitruvian Relay.app",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/Info.plist",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/PkgInfo",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/MacOS",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/MacOS/vrelay",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/Resources",
-        "vrelay-0.3.1/Vitruvian Relay.app/Contents/Resources/AppIcon.icns",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/Info.plist",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/PkgInfo",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/MacOS",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/Resources",
+        "vrelay-0.3.1/Vitruvian Desktop Relay.app/Contents/Resources/AppIcon.icns",
     ] {
         assert!(
             names.iter().any(|n| n == want),
@@ -1063,14 +1065,14 @@ fn sign_app_signs_the_bundle_with_hardened_runtime_and_verifies_it() {
         format!(
             "codesign --force --strip-disallowed-xattrs --options runtime --timestamp \
              --sign FEDCBA9876543210FEDCBA9876543210FEDCBA98 {}",
-            folder.join("Vitruvian Relay.app").display()
+            folder.join("Vitruvian Desktop Relay.app").display()
         )
     );
     assert_eq!(
         lines[1],
         format!(
             "codesign --verify --strict {}",
-            folder.join("Vitruvian Relay.app").display()
+            folder.join("Vitruvian Desktop Relay.app").display()
         )
     );
 }

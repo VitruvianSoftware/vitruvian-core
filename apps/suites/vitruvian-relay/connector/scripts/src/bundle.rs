@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! `Vitruvian Relay.app`: the bundle vrelay runs from, so that the macOS
+//! `Vitruvian Desktop Relay.app`: the bundle vrelay runs from, so that the macOS
 //! privacy dialogs (Files and Folders, Automation, and the rest) name a real
 //! app instead of a bare binary.
 //!
@@ -31,7 +31,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// The bundle's folder name.
-pub const APP_NAME: &str = "Vitruvian Relay.app";
+pub const APP_NAME: &str = "Vitruvian Desktop Relay.app";
 /// `CFBundleIdentifier`. The same as the code-signing identifier
 /// ([`crate::IDENTIFIER`]), so a grant follows the signed app.
 pub const BUNDLE_ID: &str = "dev.vitruvian.vrelay";
@@ -42,7 +42,7 @@ const ICON: &[u8] = include_bytes!("../macos/AppIcon.icns");
 
 /// Every privacy usage key in the Info.plist, with the phrase that ends its
 /// sentence: "A program that an AI app runs on this Mac through Vitruvian
-/// Desktop Relay wants to `<phrase>`. Vitruvian Relay does not do this by
+/// Desktop Relay wants to `<phrase>`. Vitruvian Desktop Relay does not do this by
 /// itself." The template carries the full sentences; a test checks that they
 /// agree with this table.
 pub const USAGE: &[(&str, &str)] = &[
@@ -111,7 +111,7 @@ pub fn app_executable(app: &Path) -> PathBuf {
     app.join("Contents/MacOS/vrelay")
 }
 
-/// Makes `dir/Vitruvian Relay.app` around a copy of `vrelay`: the executable
+/// Makes `dir/Vitruvian Desktop Relay.app` around a copy of `vrelay`: the executable
 /// (mode 0755), `Info.plist`, `PkgInfo` and `Resources/AppIcon.icns`. Returns
 /// the app's path. Refuses if the app is already there, so a half-replaced
 /// bundle is never mixed with a new one.

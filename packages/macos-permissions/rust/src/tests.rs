@@ -106,7 +106,7 @@ fn state_keys_round_trip() {
 fn report_json_round_trip() {
     let r = Report {
         checked_at: 1_700_000_000,
-        responsible: Some("/Applications/Vitruvian Relay.app/Contents/MacOS/vrelay".into()),
+        responsible: Some("/Applications/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay".into()),
         items: BTreeMap::from([
             ("desktop".to_string(), State::Allowed),
             ("documents".to_string(), State::NotAsked),
@@ -118,7 +118,7 @@ fn report_json_round_trip() {
         v,
         json!({
             "checked_at": 1_700_000_000u64,
-            "responsible": "/Applications/Vitruvian Relay.app/Contents/MacOS/vrelay",
+            "responsible": "/Applications/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay",
             "items": {"desktop": "allowed", "documents": "not_asked", "screen_recording": "unknown"},
         })
     );

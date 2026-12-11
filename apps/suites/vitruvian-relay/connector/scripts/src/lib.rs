@@ -24,14 +24,14 @@
 //! (`render_plist`, `launchctl bootout` / `bootstrap gui/<uid>` / `enable`).
 //!
 //! What goes where:
-//! - `~/.local/share/vrelay/Vitruvian Relay.app` ([`bundle`]), the app vrelay
+//! - `~/.local/share/vrelay/Vitruvian Desktop Relay.app` ([`bundle`]), the app vrelay
 //!   runs from, so macOS's privacy dialogs name an app. A checkout install
 //!   assembles it around the freshly built `vrelay` and signs it with the
 //!   Developer ID identity (its identifier is the bundle's,
 //!   `dev.vitruvian.vrelay`). With no such identity the install fails, unless
 //!   `--unsigned` says otherwise (then it is signed ad hoc).
 //! - `~/.local/share/vrelay/vrelay`, a relative link to the executable inside
-//!   the app (`Vitruvian Relay.app/Contents/MacOS/vrelay`). Its path never
+//!   the app (`Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`). Its path never
 //!   changes: it is what people type and what the agents' configs run. Up to
 //!   0.1.5 it was the binary itself, a plain file; an install replaces either.
 //! - `~/.local/share/vrelay/node_modules/`: the pinned desktop-commander and
@@ -107,7 +107,7 @@ pub const RUNFILES_UPDATE_PLIST: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub share: PathBuf,
-    /// `share/Vitruvian Relay.app`.
+    /// `share/Vitruvian Desktop Relay.app`.
     pub app: PathBuf,
     /// The executable inside [`Paths::app`]: what the LaunchAgents run.
     pub app_bin: PathBuf,
@@ -276,7 +276,7 @@ impl Tools {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {
     pub vrelay: PathBuf,
-    /// A release's `Vitruvian Relay.app` (`--from`). `None` under Bazel, where
+    /// A release's `Vitruvian Desktop Relay.app` (`--from`). `None` under Bazel, where
     /// the install assembles the app around [`Inputs::vrelay`].
     pub app: Option<PathBuf>,
     pub node_modules: PathBuf,
@@ -604,7 +604,7 @@ struct Prepared {
     /// Who signed a release's binary (`--from`).
     signed_by: Option<String>,
     platform: String,
-    /// The new app, `Vitruvian Relay.app.new`.
+    /// The new app, `Vitruvian Desktop Relay.app.new`.
     app: PathBuf,
     /// Where a checkout install assembles and signs the app under its own
     /// name before it becomes [`Prepared::app`]; gone once staging is done.
@@ -775,7 +775,7 @@ fn utf8(p: &Path) -> Result<&str> {
 }
 
 /// Every check that can fail, and the new copy staged beside the old one
-/// (`Vitruvian Relay.app.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
+/// (`Vitruvian Desktop Relay.app.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
 /// signed, its search working, its plist linted. Nothing running is touched.
 fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     // First, before anything is read from the release or copied: its
@@ -867,7 +867,7 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
             .inputs
             .app
             .as_deref()
-            .ok_or("--from needs the release's Vitruvian Relay.app")?;
+            .ok_or("--from needs the release's Vitruvian Desktop Relay.app")?;
         let (who, team) = verify_prebuilt_signer(&i.tools, &i.inputs.vrelay)?;
         verify_prebuilt_app(&i.tools, app, &team)?;
         Some(who)
