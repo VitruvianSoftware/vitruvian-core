@@ -50,7 +50,8 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
     /// Runs once, when the window closes by Continue, Skip or the close button.
     private var onClose: (() -> Void)?
-    /// The hold this panel took, until the window closes and lets it go.
+    /// The hold this panel took, until the window closes or the controller
+    /// goes, whichever comes first, and lets it go.
     private var heldTermination: TerminationHold?
     /// Set as the window closes, so presenting again opens a fresh window
     /// rather than reviving this one.
@@ -153,6 +154,11 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
     required init?(coder: NSCoder) { nil }
 
+    /// A controller freed with its window never closed still lets go of its hold.
+    isolated deinit {
+        releaseTerminationHold()
+    }
+
     /// Shows the permissions step, or brings it to the front if it is open.
     /// Returns its window, so an app that lives only while the step is open
     /// can watch for it closing (`NSWindow.willCloseNotification`).
@@ -190,6 +196,14 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         return controller.window
     }
 
+    /// Lets go of the termination hold this panel took, once: whichever of
+    /// the window closing and the controller going comes first.
+    private func releaseTerminationHold() {
+        guard let hold = heldTermination else { return }
+        heldTermination = nil
+        hold.end()
+    }
+
     /// "Continue" and "Skip for now".
     func finish() {
         close()
@@ -206,10 +220,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         // The pane a row opened belongs to this panel: a panel opened later
         // starts with no drag steps, and nothing looks for its windows.
         center.clearLastOpenedPane()
-        if let hold = heldTermination {
-            heldTermination = nil
-            hold.end()
-        }
+        releaseTerminationHold()
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {

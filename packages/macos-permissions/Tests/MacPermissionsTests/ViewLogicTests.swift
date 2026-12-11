@@ -421,6 +421,39 @@ final class ViewLogicTests: XCTestCase {
         XCTAssertEqual(holds.ends, 1, "never let go twice")
     }
 
+    /// A controller freed with its window never closed still lets go of its
+    /// hold, once, so the host isn't kept from terminating for good.
+    func testAControllerFreedWithoutClosingLetsGoOfItsHold() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        weak var freed: PermissionsWindowController?
+        autoreleasepool {
+            let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+            freed = controller
+            XCTAssertEqual(holds.begins, 1)
+        }
+        try await waitUntil { freed == nil && holds.ends == 1 }
+        XCTAssertNil(freed, "the controller went")
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 1, "its hold went with it")
+    }
+
+    /// Closed first, then freed: the hold ends once, not twice.
+    func testAClosedControllerFreedLaterDoesNotLetGoTwice() async throws {
+        let (holds, restore) = countHolds()
+        defer { restore() }
+        weak var freed: PermissionsWindowController?
+        autoreleasepool {
+            let controller = PermissionsWindowController(appName: "Example", center: center(), onClose: nil)
+            freed = controller
+            controller.finish()
+            XCTAssertEqual(holds.ends, 1)
+        }
+        try await waitUntil { freed == nil }
+        XCTAssertNil(freed)
+        XCTAssertEqual(holds.ends, 1)
+    }
+
     /// Presenting an open panel again reuses it, so it takes no second hold;
     /// the next panel takes its own.
     func testPresentingAgainTakesNoSecondHold() async throws {
