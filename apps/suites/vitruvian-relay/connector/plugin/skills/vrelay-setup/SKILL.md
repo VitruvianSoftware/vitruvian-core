@@ -69,20 +69,22 @@ connected.
 
 ## macOS permission dialogs
 
-The first time a remote call reads a protected folder or drives another app,
-macOS shows a dialog on the Mac and the call waits for an answer (with nobody
-there, until it times out). Tell the person to expect these two, and to click
-Allow if they want calls to do that:
+The first time a remote call opens a protected folder or drives another app,
+macOS shows a dialog on the Mac. The call waits for an answer, and fails if
+nobody answers within 90 seconds. Tell the person to expect these two, and to
+click Allow if they want remote calls to do that:
 
-- "vrelay" would like to access files in your Desktop folder (Documents,
-  Downloads and other protected folders each ask the same way). Changed later
-  in System Settings → Privacy & Security → Files & Folders → vrelay.
-- "vrelay" wants access to control "System Events" (AppleScript). Changed
-  later in Privacy & Security → Automation → vrelay.
+- "vrelay" would like to access files in your Desktop folder. Documents,
+  Downloads and other protected folders each ask the same way. To change it
+  later: System Settings → Privacy & Security → Files & Folders → vrelay.
+- "vrelay" wants access to control "System Events", for AppleScript. To change
+  it later: Privacy & Security → Automation → vrelay. Pressing keys also needs
+  Accessibility, and capturing the screen needs Screen Recording; each asks
+  separately.
 
-Don't Allow sticks: the call fails until the person turns it on in that pane.
-Do not suggest Full Disk Access unless the person asks for it: it opens every
-folder and every app's data to remote calls.
+Don't Allow sticks: the call keeps failing until the person turns it on in that
+pane. Do not suggest Full Disk Access unless the person asks for it: it opens
+every folder and every app's data to remote calls.
 
 ## Rules
 

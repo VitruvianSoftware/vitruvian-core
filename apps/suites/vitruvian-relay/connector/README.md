@@ -74,36 +74,44 @@ back and starts it. Uninstall keeps your sign-in, device key, rules and logs.
 
 ## macOS permissions
 
-macOS asks before a program reads some folders or controls another app.
-vrelay starts desktop-commander, and desktop-commander starts every command a
-remote call runs, so macOS asks on vrelay's behalf ("vrelay" would like to
-...), the first time a remote call needs one of these. The dialog appears on
-the Mac, and **the call waits until someone answers it**: with nobody at the
-Mac it waits until the call times out.
+macOS asks before a program opens some folders or controls another app. Every
+command a remote call runs is started by vrelay, so macOS asks about vrelay:
+"vrelay" would like to ... The dialog appears on the Mac the first time a
+remote call needs it.
+
+**The call waits until someone answers.** A call gets 90 seconds in all
+(`CALL_BUDGET_SECS`). If nobody is at the Mac to click, it fails.
 
 The two you are most likely to see:
 
 | The dialog | What sets it off | Where to change it later |
 |---|---|---|
 | "vrelay" would like to access files in your Desktop folder | The first call that lists or reads something in `~/Desktop` | System Settings → Privacy & Security → Files & Folders → vrelay |
-| "vrelay" wants access to control "System Events" | The first call that runs AppleScript (`osascript`) against System Events, for example to read what is on screen or press keys | System Settings → Privacy & Security → Automation → vrelay |
+| "vrelay" wants access to control "System Events" | The first call that runs AppleScript (`osascript`) that talks to System Events | System Settings → Privacy & Security → Automation → vrelay |
 
-Others work the same way and each asks once: Documents, Downloads, iCloud
-Drive, removable and network volumes, and AppleScript aimed at another app
-(Finder, Safari, Mail and so on, one app at a time).
+Others work the same way, and each asks once:
 
-- **Don't Allow sticks.** macOS does not ask again; the call fails instead.
-  Turn it on in the pane named above.
-- **Data inside other apps is refused without a dialog.** Reading another
-  app's container (under `~/Library/Containers`, for instance) is turned down
-  silently unless you give vrelay Full Disk Access (Privacy & Security → Full
-  Disk Access). vrelay never asks for that; it is a switch you turn on only if
-  you want remote calls to reach everything.
-- **Updates keep them.** macOS records vrelay by its path and its signature
-  (identifier `dev.vitruvian.vrelay`, our Developer ID Team), and every
-  release keeps both. A build signed any other way (`--unsigned`, or with
-  another team's Developer ID) is a different program to macOS and asks
-  again.
+- **Other folders:** Documents, Downloads, iCloud Drive, and removable and
+  network drives.
+- **Other apps:** AppleScript aimed at Finder, Safari, Mail and so on, one app
+  at a time.
+- **Typing and the screen:** pressing keys or clicking through AppleScript also
+  needs Accessibility, and capturing the screen needs Screen Recording. Each
+  has its own dialog and its own pane under Privacy & Security.
+
+Good to know:
+
+- **Don't Allow sticks.** macOS does not ask again, and the call fails. Turn it
+  on in the pane named above.
+- **Other apps' data may be refused with no dialog.** When vrelay tried to read
+  another app's data on a Mac running macOS 27, macOS refused it without asking.
+  Full Disk Access (Privacy & Security → Full Disk Access) is the one switch that
+  covers it. vrelay never asks for that; turn it on only if you want remote
+  calls to reach everything on the Mac.
+- **Updates keep your answers.** macOS recognises vrelay by where it is
+  installed and by our signature, and every release keeps both. A copy signed
+  any other way (`--unsigned`, or by another developer) looks like a new program
+  to macOS, so it asks again.
 
 ## Releases and updates
 
