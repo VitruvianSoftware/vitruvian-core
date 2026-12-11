@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.6...vitruvian-relay-connector-v0.1.7) (2026-12-11)
+
+
+### Bug Fixes
+
+* **vrelay:** releases ship the setup window and notarize the app ([#6418](https://github.com/VitruvianSoftware/vitruvian-core/issues/6418)) ([aef6895](https://github.com/VitruvianSoftware/vitruvian-core/commit/aef6895f2bb1318958ce8e63dfb4264dd66e5141))
+
 ## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.5...vitruvian-relay-connector-v0.1.6) (2026-12-11)
 
 
