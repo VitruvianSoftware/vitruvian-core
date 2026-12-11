@@ -443,3 +443,97 @@ pub fn act_on_request(items: &[Service], home: &std::path::Path, asker: &dyn Ask
         }
     }
 }
+
+/// The words in a tool's text that mean macOS refused it.
+const BLOCKED_MARKERS: [&str; 2] = ["Operation not permitted", "EPERM"];
+
+/// The arguments that name a path, in the order they are looked at.
+const PATH_ARGS: [&str; 4] = ["path", "source", "destination", "directory"];
+
+/// `path` with `~` as `home`, and `.` and `..` worked out as words (nothing
+/// on disk is read, so a link can not change the answer).
+fn lexical(path: &str, home: &std::path::Path) -> std::path::PathBuf {
+    use std::path::{Component, PathBuf};
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if path == "~" => home.to_path_buf(),
+        None => PathBuf::from(path),
+    };
+    let mut out = PathBuf::new();
+    for c in full.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Which service a blocked call most likely ran into, from what it was
+/// given: a path in one of the three folders, else `osascript`, else
+/// `screencapture`, else Full Disk Access.
+fn blamed(args: &serde_json::Value, home: &std::path::Path) -> Service {
+    for name in PATH_ARGS {
+        let Some(p) = args.get(name).and_then(serde_json::Value::as_str) else {
+            continue;
+        };
+        let p = lexical(p, home);
+        for (dir, s) in [
+            ("Desktop", Service::Desktop),
+            ("Documents", Service::Documents),
+            ("Downloads", Service::Downloads),
+        ] {
+            if p.starts_with(home.join(dir)) {
+                return s;
+            }
+        }
+    }
+    let command = args
+        .get("command")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    if command.contains("osascript") {
+        Service::AppleScript
+    } else if command.contains("screencapture") {
+        Service::ScreenRecording
+    } else {
+        Service::FullDiskAccess
+    }
+}
+
+/// What to add to a tool's text when macOS refused it (`Operation not
+/// permitted`, `EPERM`) and the switch it needs is not on (or there is no
+/// report to say): where in System Settings to turn it on. `None` for any
+/// other text, for a switch that is on, and for text that already says it.
+/// The caller appends it to the text only, never changing `is_error`.
+pub fn blocked_hint(
+    _tool: &str,
+    args: &serde_json::Value,
+    text: &str,
+    report: Option<&Report>,
+    home: &std::path::Path,
+) -> Option<String> {
+    if !BLOCKED_MARKERS.iter().any(|m| text.contains(m)) {
+        return None;
+    }
+    let service = blamed(args, home);
+    let allowed = report
+        .and_then(|r| r.items.iter().find(|(s, _)| *s == service))
+        .is_some_and(|(_, st)| *st == State::Allowed);
+    if allowed {
+        return None;
+    }
+    let pane = match service {
+        Service::Desktop | Service::Documents | Service::Downloads => "Files & Folders",
+        Service::AppleScript => "Automation",
+        Service::ScreenRecording => "Screen & System Audio Recording",
+        Service::FullDiskAccess | Service::Accessibility => "Full Disk Access",
+    };
+    let hint = format!(
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+    );
+    (!text.contains(hint.trim_start())).then_some(hint)
+}

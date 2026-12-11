@@ -446,3 +446,187 @@ fn system_probe_reads_every_service() {
     let who = probe.responsible().expect("a responsible program");
     assert!(who.starts_with('/'), "{who}");
 }
+
+// ------------------------------------------------------- blocked_hint
+
+const HOME: &str = "/Users/me";
+
+fn hint(pane: &str) -> String {
+    format!(
+        "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → {pane} → Vitruvian Relay, or run vrelay permissions on the Mac."
+    )
+}
+
+fn blocked(tool: &str, args: serde_json::Value, text: &str, r: Option<&Report>) -> Option<String> {
+    blocked_hint(tool, &args, text, r, std::path::Path::new(HOME))
+}
+
+/// A report in which everything is switched on.
+fn all_allowed() -> Report {
+    let mut r = fixed();
+    for (_, st) in &mut r.items {
+        *st = State::Allowed;
+    }
+    r
+}
+
+#[test]
+fn hint_for_desktop_path() {
+    let got = blocked(
+        "read_file",
+        json!({"path": "/Users/me/Desktop/notes.txt"}),
+        "Error: EPERM: operation not permitted, open '/Users/me/Desktop/notes.txt'",
+        Some(&fixed_with(Service::Desktop, State::NotAllowed)),
+    );
+    assert_eq!(got, Some(hint("Files & Folders")));
+    // Each of the arguments and each of the three folders counts.
+    for (arg, dir) in [
+        ("source", "Documents"),
+        ("destination", "Downloads"),
+        ("directory", "Desktop"),
+    ] {
+        let a = json!({ arg: format!("{HOME}/{dir}/x") });
+        assert_eq!(
+            blocked("move_file", a, "Operation not permitted", None),
+            Some(hint("Files & Folders")),
+            "{arg}"
+        );
+    }
+    // A leading `~/` is the home folder, as the tools read it.
+    assert_eq!(
+        blocked("read_file", json!({"path": "~/Documents/a"}), "EPERM", None),
+        Some(hint("Files & Folders"))
+    );
+}
+
+#[test]
+fn hint_for_osascript() {
+    let got = blocked(
+        "start_process",
+        json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        "Operation not permitted",
+        Some(&fixed()),
+    );
+    assert_eq!(got, Some(hint("Automation")));
+}
+
+#[test]
+fn hint_for_screencapture() {
+    let got = blocked(
+        "start_process",
+        json!({"command": "screencapture -x /tmp/a.png"}),
+        "screencapture: Operation not permitted",
+        Some(&fixed_with(Service::ScreenRecording, State::NotAllowed)),
+    );
+    assert_eq!(got, Some(hint("Screen & System Audio Recording")));
+}
+
+#[test]
+fn hint_falls_back_to_full_disk() {
+    // A path outside the three folders, a command that is neither, and no
+    // arguments at all.
+    for args in [
+        json!({"path": "/Users/me/Library/Mail/x"}),
+        json!({"path": "/Users/me/Desktopish/x"}),
+        json!({"command": "ls ~/Library/Messages"}),
+        json!({}),
+        json!({"path": 7}),
+    ] {
+        assert_eq!(
+            blocked("x", args.clone(), "ls: Operation not permitted", None),
+            Some(hint("Full Disk Access")),
+            "{args}"
+        );
+    }
+    // A path that climbs out of Desktop is not in it.
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/../Library/x"}),
+            "EPERM",
+            None
+        ),
+        Some(hint("Full Disk Access"))
+    );
+}
+
+#[test]
+fn hint_goes_by_the_matched_service_only() {
+    // Desktop is allowed but Full Disk Access is not: a Desktop path is
+    // not blamed on anything.
+    let r = fixed_with(Service::Desktop, State::Allowed);
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a"}),
+            "EPERM",
+            Some(&r)
+        ),
+        None
+    );
+    // Every state but allowed still gets the hint.
+    for st in [State::NotAllowed, State::NotAsked, State::Unknown] {
+        let r = fixed_with(Service::Desktop, st);
+        assert!(
+            blocked(
+                "read_file",
+                json!({"path": "/Users/me/Desktop/a"}),
+                "EPERM",
+                Some(&r)
+            )
+            .is_some(),
+            "{st:?}"
+        );
+    }
+}
+
+#[test]
+fn no_hint_when_allowed() {
+    let r = all_allowed();
+    for args in [
+        json!({"path": "/Users/me/Desktop/a"}),
+        json!({"command": "osascript -e 1"}),
+        json!({"command": "screencapture a.png"}),
+        json!({}),
+    ] {
+        assert_eq!(
+            blocked("x", args.clone(), "Operation not permitted", Some(&r)),
+            None,
+            "{args}"
+        );
+    }
+}
+
+#[test]
+fn no_hint_without_eperm() {
+    assert_eq!(
+        blocked(
+            "read_file",
+            json!({"path": "/Users/me/Desktop/a"}),
+            "No such file or directory",
+            None
+        ),
+        None
+    );
+    assert_eq!(blocked("x", json!({}), "", None), None);
+}
+
+#[test]
+fn hint_appended_once() {
+    let text = format!("EPERM: nope{}", hint("Full Disk Access"));
+    assert_eq!(blocked("x", json!({}), &text, None), None);
+    // Even when the person's own words sit after it.
+    let text = format!("{text}\nmore");
+    assert_eq!(blocked("x", json!({}), &text, None), None);
+}
+
+/// [`fixed`] with every service allowed except `s`, which is `st`.
+fn fixed_with(s: Service, st: State) -> Report {
+    let mut r = all_allowed();
+    for (k, v) in &mut r.items {
+        if *k == s {
+            *v = st;
+        }
+    }
+    r
+}

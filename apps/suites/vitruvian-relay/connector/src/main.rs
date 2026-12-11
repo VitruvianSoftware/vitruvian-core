@@ -295,6 +295,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         log: log.clone(),
         tls: None,
         permissions: permission_check(cfg, log.clone()),
+        home: cfg.home.clone(),
     };
     let ran: Result<()> = rt.block_on(async {
         use tokio::signal::unix::{signal, SignalKind};

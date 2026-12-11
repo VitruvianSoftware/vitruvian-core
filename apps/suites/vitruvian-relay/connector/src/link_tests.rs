@@ -44,6 +44,8 @@ use vitruvian_relay_protocol::{
 /// waits this long; it is generous so 8 copies of the suite at once (a
 /// loaded CI runner) do not fail on a slow step.
 const WAIT: Duration = Duration::from_secs(15);
+/// The home folder the link under test is given.
+const HOME: &str = "/Users/me";
 
 // ------------------------------------------------------------ the fake relay
 
@@ -373,6 +375,8 @@ struct FakeTools {
     /// If set, each call waits here before it asks whether it is still
     /// wanted, as the bridge does while desktop-commander restarts.
     restart: Mutex<Option<Gate>>,
+    /// If set, each call answers with this text (as an error if `.1`).
+    reply: Mutex<Option<(String, bool)>>,
 }
 
 impl FakeTools {
@@ -435,13 +439,18 @@ impl FakeTools {
             .lock()
             .unwrap()
             .push((tool.to_string(), args.clone()));
-        let text = format!("{tool} ran with {args}");
+        let (text, is_error) = self
+            .reply
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| (format!("{tool} ran with {args}"), false));
         let sleep = args.get("sleep_ms").and_then(Value::as_u64).unwrap_or(0);
         async move {
             tokio::time::sleep(Duration::from_millis(sleep)).await;
             BridgeOutput {
                 content: json!([{"type": "text", "text": text}]),
-                is_error: false,
+                is_error,
                 truncated: false,
             }
         }
@@ -663,6 +672,7 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
         tls: None,
         hooks: p.hooks,
         permissions: p.permissions,
+        home: PathBuf::from(HOME),
     };
     let (reload, reload_rx) = mpsc::channel(4);
     let (shutdown, shutdown_rx) = watch::channel(false);
@@ -4403,4 +4413,90 @@ async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
     assert!(done);
     assert_eq!(sink.0.len(), 3);
     assert!(rx.try_recv().is_err());
+}
+
+// ------------------------------------------------- blocked-call hint
+
+const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Relay, or run vrelay permissions on the Mac.";
+
+/// A check that reports the Desktop folder as `state`.
+fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
+    Arc::new(move |_| crate::privacy::Report {
+        checked_at: now_unix(),
+        responsible: None,
+        items: vec![(crate::privacy::Service::Desktop, state)],
+        asking: None,
+        handled: None,
+    })
+}
+
+/// Task 6: a result that says macOS refused the call gets a line saying
+/// which switch to turn on, whether the tool called it an error or not
+/// (desktop-commander often puts EPERM in a normal result). `is_error` is
+/// left as the tool had it, and the line is added once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_result_says_which_switch_it_needs() {
+    for is_error in [false, true] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-{is_error}"));
+        let mut p = parts();
+        *p.tools.reply.lock().unwrap() = Some((
+            "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'".into(),
+            is_error,
+        ));
+        p.permissions = Some(desktop_check(crate::privacy::State::NotAllowed));
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        until("the first report", || {
+            crate::status::permissions(&dir, now_unix()).is_some()
+        })
+        .await;
+        c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+        let r = c.result().await;
+        assert_eq!(r.is_error, is_error);
+        assert_eq!(
+            text(&r),
+            format!(
+                "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'{BLOCKED_HINT}"
+            )
+        );
+        assert_eq!(r.content.as_array().unwrap().len(), 1);
+    }
+}
+
+/// With no report to read (no check on this link), the hint is still added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_result_gets_the_hint_without_a_report() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-noreport");
+    let p = parts();
+    *p.tools.reply.lock().unwrap() = Some(("Operation not permitted".into(), false));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    let r = c.result().await;
+    assert_eq!(text(&r), format!("Operation not permitted{BLOCKED_HINT}"));
+    assert!(!r.is_error);
+}
+
+/// A switch that is on, or a result that is not a refusal, is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_switch_or_an_ordinary_result_gets_no_hint() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-allowed");
+    let mut p = parts();
+    *p.tools.reply.lock().unwrap() = Some(("EPERM".into(), false));
+    p.permissions = Some(desktop_check(crate::privacy::State::Allowed));
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    until("the first report", || {
+        crate::status::permissions(&dir, now_unix()).is_some()
+    })
+    .await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    assert_eq!(text(&c.result().await), "EPERM");
+    *tools.reply.lock().unwrap() = Some(("no such file".into(), true));
+    c.call("c2", "read_file", json!({"path": "/Users/me/Desktop/b"}));
+    assert_eq!(text(&c.result().await), "no such file");
 }

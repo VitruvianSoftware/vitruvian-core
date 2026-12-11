@@ -530,6 +530,9 @@ pub struct Link<T, A, K> {
     /// every `SIGHUP` and every `timing.permissions_every`, each time on a
     /// blocking thread. `None`: the status says nothing about permissions.
     pub permissions: Option<PermissionCheck>,
+    /// `HOME` (`Config::home`): where the folders a blocked call is blamed on
+    /// are ([`crate::privacy::blocked_hint`]).
+    pub home: PathBuf,
     #[cfg(test)]
     pub(crate) hooks: Hooks,
 }
@@ -1118,6 +1121,12 @@ struct Shared<T, A> {
     /// and `logout` send): rewrite the status at once and check that the
     /// sign-in is still there.
     check_now: Arc<tokio::sync::Notify>,
+    /// The last macOS permission report, as the reader keeps it for
+    /// `status.json`: what a blocked call is explained from, with no disk
+    /// read. Empty until the first read lands, or if this link reads none.
+    permissions: Arc<Mutex<Option<Value>>>,
+    /// `HOME`, for [`crate::privacy::blocked_hint`].
+    home: PathBuf,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -1133,6 +1142,41 @@ fn rules_state(r: &Rules, reloads: u64, error: Option<&str>) -> Value {
 }
 
 impl<T: Tools, A: Asker> Shared<T, A> {
+    /// Adds [`crate::privacy::blocked_hint`] to the last text item of a
+    /// tool's result when macOS refused the call. Only text changes: never
+    /// `is_error`, and never more than one hint. A report too old to trust
+    /// (`status::PERMISSIONS_STALE_SECS`) counts as none.
+    fn explain_blocked(&self, tool: &str, args: &Value, content: &mut Value) {
+        let Some(items) = content.as_array_mut() else {
+            return;
+        };
+        let text: String = items
+            .iter()
+            .filter_map(|i| i.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let now = (self.clock)();
+        let report = self
+            .permissions
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(crate::privacy::Report::from_json)
+            .filter(|r| now.saturating_sub(r.checked_at) <= crate::status::PERMISSIONS_STALE_SECS);
+        let Some(hint) =
+            crate::privacy::blocked_hint(tool, args, &text, report.as_ref(), &self.home)
+        else {
+            return;
+        };
+        let last = items
+            .iter_mut()
+            .rev()
+            .find(|i| i.get("text").is_some_and(Value::is_string));
+        if let Some(Value::String(t)) = last.and_then(|i| i.get_mut("text")) {
+            t.push_str(&hint);
+        }
+    }
+
     fn log_line(
         &self,
         call_id: &str,
@@ -1858,9 +1902,11 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 return;
             }
         };
+        let mut content = output.content;
+        self.explain_blocked(&tool, &args, &mut content);
         let r = CallResult {
             call_id: call_id.clone(),
-            content: output.content,
+            content,
             is_error: output.is_error,
             truncated: output.truncated,
         };
@@ -2478,6 +2524,8 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             #[cfg(test)]
             self.hooks.hold_log.clone(),
         );
+        // The macOS permission state, read again on every reload too.
+        let permissions = Arc::new(Mutex::new(None));
         let shared = Arc::new(Shared {
             tools: self.tools.clone(),
             asker: self.asker.clone(),
@@ -2497,6 +2545,8 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules_state: Arc::new(Mutex::new(rules_state(&self.rules, 0, None))),
             reloads: AtomicU64::new(0),
             check_now: Arc::new(tokio::sync::Notify::new()),
+            permissions: permissions.clone(),
+            home: self.home.clone(),
             #[cfg(test)]
             hooks: self.hooks.clone(),
         });
@@ -2504,8 +2554,6 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
         if let Err(e) = shared.compact_seen() {
             (self.log)(&format!("could not tidy the record of started calls: {e}"));
         }
-        // The macOS permission state, read again on every reload too.
-        let permissions = Arc::new(Mutex::new(None));
         let read_permissions = Arc::new(tokio::sync::Notify::new());
         let r = shared.clone();
         let again = read_permissions.clone();
