@@ -101,9 +101,12 @@ public struct LivePermissionAsker: PermissionAsker {
         case .inputMonitoring:
             _ = IOHIDRequestAccess(kIOHIDRequestTypeListenEvent)
         case .localNetwork:
-            let serviceType = resolvedBonjourServiceType(
+            // With no Bonjour type the app may browse for, a browse can't make
+            // macOS ask, so there is nothing to do (and the row reads unknown).
+            guard let serviceType = resolvedBonjourServiceType(
                 requirement: requirement, infoDictionary: Bundle.main.infoDictionary)
-            _ = await LocalNetworkProbe.run(serviceType: serviceType)
+            else { return }
+            _ = await checks.localNetworkProbe(serviceType: serviceType)
             LocalStatusSource.markLocalNetworkAsked(in: defaults)
         }
     }
@@ -112,44 +115,71 @@ public struct LivePermissionAsker: PermissionAsker {
         NSWorkspace.shared.open(permission.settingsURL)
     }
 
-    /// Listing a protected folder is what makes macOS ask. The listing waits
-    /// while the dialog is up, so it runs off the main actor.
+    /// Asks that wait on the person (an Apple Events ask, a folder listing)
+    /// hold their thread for as long as the dialog is up. They run here rather
+    /// than on Swift's small shared pool of concurrency threads.
+    private static let waitingQueue = DispatchQueue(
+        label: "MacPermissions.LivePermissionAsker", qos: .userInitiated, attributes: .concurrent)
+
+    private static func waitingOnPerson<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            waitingQueue.async { continuation.resume(returning: work()) }
+        }
+    }
+
+    /// Listing a protected folder is what makes macOS ask.
     private static func listFolder(_ directory: FileManager.SearchPathDirectory) async {
-        await Task.detached {
+        await waitingOnPerson {
             guard let url = FileManager.default.urls(for: directory, in: .userDomainMask).first else { return }
             _ = try? FileManager.default.contentsOfDirectory(atPath: url.path)
-        }.value
+        }
     }
 
     /// Asks for each installed target not yet granted. macOS can only ask
     /// about a running app, so one that isn't running is launched hidden
-    /// first and quit afterwards.
+    /// first and quit afterwards. A copy the person already had open is never quit.
     private func askAutomation(_ targets: [AutomationTarget]) async {
         let checks = checks
         for target in targets where checks.isInstalled(bundleID: target.bundleID) {
             let bundleID = target.bundleID
             let current = await Task.detached { checks.automation(bundleID: bundleID) }.value
             guard current != .granted else { continue }
-            let launched = checks.isRunning(bundleID: bundleID) ? nil : await launchHidden(bundleID: bundleID)
-            _ = await Task.detached { AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true) }.value
-            launched?.terminate()
+            let alreadyRunning = Self.runningIDs(bundleID: bundleID)
+            let launched = alreadyRunning.isEmpty ? await Self.launchHidden(bundleID: bundleID) : []
+            if !alreadyRunning.isEmpty || !launched.isEmpty {
+                _ = await Self.waitingOnPerson {
+                    AppleEventsPermission.status(bundleID: bundleID, askUserIfNeeded: true)
+                }
+            }
+            for app in launched where !alreadyRunning.contains(app.processIdentifier) {
+                app.terminate()
+            }
         }
     }
 
-    /// Launches the app without bringing it forward, then waits up to 5
-    /// seconds for it to show up as running. Nil if it couldn't be launched.
-    private func launchHidden(bundleID: String) async -> NSRunningApplication? {
-        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return nil }
+    private static func runningIDs(bundleID: String) -> Set<pid_t> {
+        Set(NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).map(\.processIdentifier))
+    }
+
+    /// Launches the app without bringing it forward and waits up to 5 seconds
+    /// for it to finish launching. Returns the copies running afterwards, found
+    /// by bundle ID, so a copy that started even though `openApplication`
+    /// reported an error is still returned (and quit). Background-only apps
+    /// never report finished launching, so for them this waits the full 5 seconds.
+    private static func launchHidden(bundleID: String) async -> [NSRunningApplication] {
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return [] }
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = false
         configuration.hides = true
-        guard let app = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
-        else { return nil }
+        let opened = (try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)) != nil
         let deadline = ContinuousClock.now + .seconds(5)
-        while !checks.isRunning(bundleID: bundleID), ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(100)) } catch { break }
+        while true {
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+            if running.contains(where: \.isFinishedLaunching) || ContinuousClock.now >= deadline { return running }
+            // The launch failed and nothing started: nothing to wait for.
+            if !opened, running.isEmpty { return [] }
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return running }
         }
-        return app
     }
 
     /// Creating a Bluetooth manager is what makes macOS ask. It is kept

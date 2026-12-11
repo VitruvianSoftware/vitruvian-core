@@ -56,7 +56,8 @@ final class LocalStatusSourceTests: XCTestCase {
         checks.localNetworkResult = .granted
         let source = LocalStatusSource(checks: checks, defaults: defaults)
 
-        let status = await source.status(for: PermissionRequirement(.localNetwork, reason: "r"))
+        let status = await source.status(
+            for: PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_googlecast._tcp"))
 
         XCTAssertEqual(status, RequirementStatus(overall: .notDetermined))
         XCTAssertFalse(checks.calls.contains { $0.hasPrefix("localNetworkProbe") }, "\(checks.calls)")
@@ -82,12 +83,31 @@ final class LocalStatusSourceTests: XCTestCase {
         let info: [String: Any] = ["NSBonjourServices": ["_airplay._tcp", "_raop._tcp"]]
 
         XCTAssertEqual(resolvedBonjourServiceType(requirement: declared, infoDictionary: info), "_googlecast._tcp")
+        XCTAssertEqual(resolvedBonjourServiceType(requirement: declared, infoDictionary: nil), "_googlecast._tcp")
         XCTAssertEqual(resolvedBonjourServiceType(requirement: undeclared, infoDictionary: info), "_airplay._tcp")
-        XCTAssertEqual(resolvedBonjourServiceType(requirement: undeclared, infoDictionary: [:]), "_http._tcp")
-        XCTAssertEqual(
-            resolvedBonjourServiceType(requirement: undeclared, infoDictionary: ["NSBonjourServices": [String]()]),
-            "_http._tcp")
-        XCTAssertEqual(resolvedBonjourServiceType(requirement: undeclared, infoDictionary: nil), "_http._tcp")
+        // No type anywhere: there is nothing macOS would let the app browse for.
+        XCTAssertNil(resolvedBonjourServiceType(requirement: undeclared, infoDictionary: [:]))
+        XCTAssertNil(resolvedBonjourServiceType(
+            requirement: undeclared, infoDictionary: ["NSBonjourServices": [String]()]))
+        XCTAssertNil(resolvedBonjourServiceType(requirement: undeclared, infoDictionary: nil))
+    }
+
+    func testLocalNetworkWithoutServiceTypeCantBeChecked() async {
+        // The test runner declares no Bonjour services, so only the requirement could name one.
+        XCTAssertNil(Bundle.main.object(forInfoDictionaryKey: "NSBonjourServices"))
+        let checks = FakeChecks()
+        checks.localNetworkResult = .denied
+        let source = LocalStatusSource(checks: checks, defaults: defaults)
+        let requirement = PermissionRequirement(.localNetwork, reason: "r")
+        let cantCheck = RequirementStatus(overall: .unknown, targets: [:], note: "Can't check from here")
+
+        let neverAsked = await source.status(for: requirement)
+        LocalStatusSource.markLocalNetworkAsked(in: defaults)
+        let asked = await source.status(for: requirement)
+
+        XCTAssertEqual(neverAsked, cantCheck)
+        XCTAssertEqual(asked, cantCheck)
+        XCTAssertEqual(checks.calls, [])
     }
 
     func testAutomationHidesUninstalledAndUnknownWhenNotRunning() async {
@@ -158,12 +178,29 @@ final class LocalStatusSourceTests: XCTestCase {
         XCTAssertEqual(checks.calls, ["tcc(kTCCServiceSystemPolicyDownloadsFolder)"])
     }
 
-    func testNotificationGuard() {
-        XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(bundleID: nil, bundlePath: "/tmp"))
+    func testNotificationGuard() throws {
+        let scratch = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacPermissionsTests-\(UUID().uuidString)")
+        let app = scratch.appendingPathComponent("Example.app")
+        let appex = scratch.appendingPathComponent("Example.appex")
+        let plain = scratch.appendingPathComponent("tool")
+        for folder in [app, appex, plain] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let id = "com.example.app"
+
+        XCTAssertTrue(LivePermissionChecks.canAskNotificationCenter(bundleID: id, bundlePath: app.path))
+        XCTAssertTrue(LivePermissionChecks.canAskNotificationCenter(bundleID: id, bundlePath: appex.path))
+        XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(bundleID: nil, bundlePath: app.path))
+        XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(bundleID: "", bundlePath: app.path))
+        // A command-line tool with an embedded Info.plist has an ID, and its
+        // "bundle" is the existing folder it sits in: still not safe.
+        XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(bundleID: id, bundlePath: plain.path))
+        XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(bundleID: id, bundlePath: NSTemporaryDirectory()))
+        // A moved or deleted app.
         XCTAssertFalse(LivePermissionChecks.canAskNotificationCenter(
-            bundleID: "com.example.app", bundlePath: "/nonexistent/\(UUID().uuidString)/Example.app"))
-        XCTAssertTrue(LivePermissionChecks.canAskNotificationCenter(
-            bundleID: "com.example.app", bundlePath: NSTemporaryDirectory()))
+            bundleID: id, bundlePath: scratch.appendingPathComponent("Gone.app").path))
     }
 
     func testStatusPathNeverAsks() async {
@@ -172,19 +209,18 @@ final class LocalStatusSourceTests: XCTestCase {
         let checks = FakeChecks()
         checks.installed = [alpha.bundleID]
         checks.running = [alpha.bundleID]
-        let asker = FakeAsker()
         let source = LocalStatusSource(checks: checks, defaults: defaults)
 
         for permission in MacPermission.allCases {
-            let requirement = PermissionRequirement(permission, reason: "r", automationTargets: [alpha])
+            let requirement = PermissionRequirement(
+                permission, reason: "r", automationTargets: [alpha], bonjourServiceType: "_http._tcp")
             let before = checks.calls.count
             _ = await source.status(for: requirement)
             XCTAssertGreaterThan(checks.calls.count, before, "\(permission) read nothing through PermissionChecks")
         }
 
-        XCTAssertEqual(asker.asked, [])
-        XCTAssertEqual(asker.opened, [])
-        // The source cannot ask: it holds nothing that can.
+        // The source cannot ask: it holds nothing that can. SourceScanTests
+        // checks the code itself.
         let askers = Mirror(reflecting: source).children.filter { $0.value is any PermissionAsker }
         XCTAssertTrue(askers.isEmpty, "LocalStatusSource holds a PermissionAsker: \(askers.map(\.label))")
     }

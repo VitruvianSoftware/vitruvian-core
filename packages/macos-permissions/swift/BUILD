@@ -52,6 +52,12 @@ filegroup(
 swift_test(
     name = "MacPermissionsTests",
     srcs = glob(["Tests/MacPermissionsTests/**/*.swift"]),
+    # SourceScanTests reads these to check that status code calls nothing that asks.
+    data = [
+        "Sources/MacPermissions/Sources/LocalStatusSource.swift",
+        "Sources/MacPermissions/System/PermissionAsker.swift",
+        "Sources/MacPermissions/System/PermissionChecks.swift",
+    ],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [":MacPermissions"],
 )

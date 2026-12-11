@@ -92,10 +92,14 @@ public struct LivePermissionChecks: PermissionChecks {
         return PermissionStatus(settings.authorizationStatus)
     }
 
-    /// Whether `UNUserNotificationCenter` is safe to touch: the process has a
-    /// bundle ID and its bundle is still where it was launched from.
+    /// Whether `UNUserNotificationCenter` is safe to touch: the process is an
+    /// app or app extension (`.app`, `.appex`) with a bundle ID, still where it
+    /// was launched from. A command-line tool with an embedded Info.plist has
+    /// an ID too, but its "bundle" is just its folder, and it would be killed.
     public static func canAskNotificationCenter(bundleID: String?, bundlePath: String) -> Bool {
         guard let bundleID, !bundleID.isEmpty else { return false }
+        let pathExtension = URL(fileURLWithPath: bundlePath).pathExtension.lowercased()
+        guard pathExtension == "app" || pathExtension == "appex" else { return false }
         return FileManager.default.fileExists(atPath: bundlePath)
     }
 

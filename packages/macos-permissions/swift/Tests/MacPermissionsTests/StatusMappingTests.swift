@@ -41,16 +41,48 @@ final class StatusMappingTests: XCTestCase {
         XCTAssertEqual(PermissionStatus(appleEventResult: -1), .unknown)
     }
 
-    func testLocalNetworkBrowserStates() {
+    func testBrowserStatesBecomeProbeEvents() {
+        typealias Event = LocalNetworkProbe.Event
         let policyDenied = DNSServiceErrorType(kDNSServiceErr_PolicyDenied)
         XCTAssertEqual(policyDenied, -65570)
-        XCTAssertNil(LocalNetworkProbe.status(for: .setup), "setup keeps waiting")
-        XCTAssertEqual(LocalNetworkProbe.status(for: .ready), .granted)
-        XCTAssertEqual(LocalNetworkProbe.status(for: .waiting(.dns(policyDenied))), .denied)
-        XCTAssertEqual(LocalNetworkProbe.status(for: .waiting(.dns(DNSServiceErrorType(kDNSServiceErr_NoAuth)))), .unknown)
-        XCTAssertEqual(LocalNetworkProbe.status(for: .waiting(.posix(.ENETDOWN))), .unknown)
-        XCTAssertEqual(LocalNetworkProbe.status(for: .failed(.dns(policyDenied))), .unknown)
-        XCTAssertEqual(LocalNetworkProbe.status(for: .cancelled), .unknown)
+        XCTAssertNil(Event(.setup))
+        XCTAssertEqual(Event(.ready), .ready)
+        XCTAssertEqual(Event(.waiting(.dns(policyDenied))), .policyDenied)
+        XCTAssertEqual(Event(.failed(.dns(policyDenied))), .policyDenied)
+        XCTAssertEqual(Event(.waiting(.dns(DNSServiceErrorType(kDNSServiceErr_NoAuth)))), .waiting)
+        XCTAssertEqual(Event(.waiting(.posix(.ENETDOWN))), .waiting)
+        XCTAssertEqual(Event(.failed(.posix(.ENETDOWN))), .stopped)
+        XCTAssertEqual(Event(.cancelled), .stopped)
+    }
+
+    /// The first answer a run of probe events settles on, or nil if none yet.
+    private func decide(_ events: [LocalNetworkProbe.Event]) -> PermissionStatus? {
+        var decision = LocalNetworkProbe.Decision()
+        for event in events {
+            if let answer = decision.handle(event) { return answer }
+        }
+        return nil
+    }
+
+    func testReadyIsOnlyProvisional() {
+        // A denied browser can report ready before the PolicyDenied error.
+        XCTAssertEqual(decide([.ready, .policyDenied]), .denied)
+        XCTAssertNil(decide([.ready]), "ready alone keeps waiting")
+        XCTAssertEqual(decide([.ready, .timeout]), .granted)
+        XCTAssertEqual(decide([.ready, .result]), .granted)
+        XCTAssertEqual(decide([.result]), .granted)
+        XCTAssertEqual(decide([.policyDenied]), .denied)
+        XCTAssertEqual(decide([.timeout]), .unknown)
+        XCTAssertEqual(decide([.waiting, .timeout]), .unknown)
+        XCTAssertEqual(decide([.ready, .stopped]), .unknown)
+    }
+
+    func testProbeAnswersOnlyOnce() {
+        var decision = LocalNetworkProbe.Decision()
+        XCTAssertNil(decision.handle(.ready))
+        XCTAssertEqual(decision.handle(.policyDenied), .denied)
+        XCTAssertNil(decision.handle(.timeout))
+        XCTAssertNil(decision.handle(.result))
     }
 
     func testFrameworkStatuses() {

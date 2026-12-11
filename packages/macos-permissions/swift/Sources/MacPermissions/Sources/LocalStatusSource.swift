@@ -50,7 +50,7 @@ public struct LocalStatusSource: PermissionStatusSource {
         case .automation:
             return await automationStatus(for: requirement.automationTargets)
         case .localNetwork:
-            overall = await localNetworkStatus(for: requirement)
+            return await localNetworkStatus(for: requirement)
         case .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder:
             overall = requirement.permission.tccService.map(checks.tcc) ?? .unknown
         case .accessibility: overall = checks.accessibility()
@@ -97,11 +97,14 @@ public struct LocalStatusSource: PermissionStatusSource {
         return RequirementStatus(overall: Self.combined(Array(statuses.values)), targets: statuses, note: note)
     }
 
-    private func localNetworkStatus(for requirement: PermissionRequirement) async -> PermissionStatus {
-        guard defaults.bool(forKey: Self.localNetworkAskedKey) else { return .notDetermined }
-        let serviceType = resolvedBonjourServiceType(
+    /// Without a Bonjour type to browse for there is no way to tell, asked or
+    /// not. Never asked: not determined, without browsing, since a browse would ask.
+    private func localNetworkStatus(for requirement: PermissionRequirement) async -> RequirementStatus {
+        guard let serviceType = resolvedBonjourServiceType(
             requirement: requirement, infoDictionary: Bundle.main.infoDictionary)
-        return await checks.localNetworkProbe(serviceType: serviceType)
+        else { return RequirementStatus(overall: .unknown, note: "Can't check from here") }
+        guard defaults.bool(forKey: Self.localNetworkAskedKey) else { return RequirementStatus(overall: .notDetermined) }
+        return RequirementStatus(overall: await checks.localNetworkProbe(serviceType: serviceType))
     }
 
     /// One status for several targets: any denied wins, then any not asked,
@@ -121,12 +124,13 @@ public struct LocalStatusSource: PermissionStatusSource {
 }
 
 /// The Bonjour service type to browse for Local Network: the requirement's
-/// own, else the first one the app declares in `NSBonjourServices`, else
-/// `_http._tcp`. macOS only lets an app browse for types it declares.
-public func resolvedBonjourServiceType(requirement: PermissionRequirement, infoDictionary: [String: Any]?) -> String {
+/// own, else the first one the app declares in `NSBonjourServices`. Nil if
+/// neither names one: macOS only lets an app browse for types it declares, so
+/// a browse for anything else would be refused whatever the setting.
+public func resolvedBonjourServiceType(requirement: PermissionRequirement, infoDictionary: [String: Any]?) -> String? {
     if let declared = requirement.bonjourServiceType, !declared.isEmpty { return declared }
-    if let services = infoDictionary?["NSBonjourServices"] as? [String], let first = services.first {
+    if let services = infoDictionary?["NSBonjourServices"] as? [String], let first = services.first, !first.isEmpty {
         return first
     }
-    return "_http._tcp"
+    return nil
 }
