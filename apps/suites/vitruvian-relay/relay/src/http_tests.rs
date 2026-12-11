@@ -398,8 +398,13 @@ pub(crate) async fn app_harness_with(timing: Timing) -> Harness {
 /// A relay with the waitlist sign-in turned on (its client, project and
 /// organisation set), so [`App::waitlist_verifier`] is present.
 pub(crate) async fn waitlist_harness() -> Harness {
+    waitlist_harness_with(Timing::default()).await
+}
+
+/// [`waitlist_harness`] with its own timing.
+pub(crate) async fn waitlist_harness_with(timing: Timing) -> Harness {
     harness_env(
-        Timing::default(),
+        timing,
         &[
             ("WAITLIST_CLIENT_ID", WAITLIST_CLIENT.to_string()),
             ("WAITLIST_PROJECT_ID", WAITLIST_PROJECT.to_string()),

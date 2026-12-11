@@ -41,6 +41,11 @@ pub const DASHBOARD_SESSION_HOURS: u64 = 12;
 pub const AUTH_COOKIE_SECS: u64 = 10 * 60;
 pub const SESSION_COOKIE: &str = "vr_session";
 pub const AUTH_COOKIE: &str = "vr_auth";
+/// The waitlist's own cookies, named and scoped apart from the dashboard's:
+/// a waitlist session is no dashboard session, and the dashboard's cookies
+/// never reach the waitlist.
+pub const WAITLIST_SESSION_COOKIE: &str = "vr_waitlist";
+pub const WAITLIST_AUTH_COOKIE: &str = "vr_waitlist_auth";
 
 /// Sessions one person may hold at once (one per browser they use); past
 /// this their oldest ends, so nobody can push out someone else's.
@@ -211,6 +216,36 @@ pub fn auth_cookie(pkce: &Pkce, secure: bool) -> String {
         AUTH_COOKIE_SECS,
         secure,
     )
+}
+
+/// [`session_cookie`] for the waitlist; only `/waitlist` sees it.
+pub fn waitlist_session_cookie(value: &str, secure: bool) -> String {
+    cookie(
+        WAITLIST_SESSION_COOKIE,
+        value,
+        "/waitlist",
+        DASHBOARD_SESSION_HOURS * 3600,
+        secure,
+    )
+}
+
+/// [`auth_cookie`] for the waitlist's sign-in.
+pub fn waitlist_auth_cookie(pkce: &Pkce, secure: bool) -> String {
+    cookie(
+        WAITLIST_AUTH_COOKIE,
+        &format!("{}.{}", pkce.state, pkce.verifier),
+        "/waitlist",
+        AUTH_COOKIE_SECS,
+        secure,
+    )
+}
+
+pub fn clear_waitlist_session_cookie(secure: bool) -> String {
+    cookie(WAITLIST_SESSION_COOKIE, "", "/waitlist", 0, secure)
+}
+
+pub fn clear_waitlist_auth_cookie(secure: bool) -> String {
+    cookie(WAITLIST_AUTH_COOKIE, "", "/waitlist", 0, secure)
 }
 
 pub fn clear_session_cookie(secure: bool) -> String {

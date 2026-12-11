@@ -30,8 +30,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::devices::DEVICE_NAME_MAX;
 use crate::mcp::ago;
-use crate::store::ACTIVITY_RETENTION_DAYS;
+use crate::store::{WaitlistEntry, ACTIVITY_RETENTION_DAYS};
 
+use super::waitlist::{AI_APPS, USE_CASE_MAX};
 use super::ACTIVITY_PAGE;
 
 /// Escapes text for HTML, in a text position or inside a quoted attribute.
@@ -211,6 +212,9 @@ enum Nav {
     None,
     Computers,
     Activity,
+    /// A waitlist page: no dashboard navigation, and no dashboard sign-out
+    /// (its form token is the waitlist's, not a dashboard session's).
+    Waitlist,
 }
 
 /// The words for an outcome the relay recorded, and how to colour them.
@@ -248,6 +252,7 @@ fn layout(ctx: Ctx<'_>, nav: Nav, title: &str, main: &str) -> String {
         }
     };
     let header_right = match ctx.csrf {
+        Some(_) if nav == Nav::Waitlist => String::new(),
         Some(csrf) => format!(
             "<nav class=\"nav\" aria-label=\"Main\">\
              <a href=\"/devices\"{}>Computers</a>\
@@ -368,6 +373,61 @@ pub fn message_page(ctx: Ctx<'_>, title: &str, text: &str, link: (&str, &str)) -
         esc(link.1)
     );
     layout(ctx, Nav::None, title, &main)
+}
+
+/// What a person on the waitlist sees: that they are on it, the two
+/// questions with their answers so far, and a way out. `saved` is true just
+/// after the answers were saved. The form token is `ctx.csrf`.
+pub fn waitlist_page(ctx: Ctx<'_>, entry: &WaitlistEntry, saved: bool) -> String {
+    let csrf = esc(ctx.csrf.unwrap_or(""));
+    let note = if saved {
+        "<p class=\"note ok\" role=\"status\">Saved. Thanks.</p>"
+    } else {
+        ""
+    };
+    let options: String = AI_APPS
+        .iter()
+        .map(|(value, label)| {
+            let selected = if entry.ai_app.as_deref() == Some(*value) {
+                " selected"
+            } else {
+                ""
+            };
+            format!(
+                "<option value=\"{}\"{selected}>{}</option>",
+                esc(value),
+                esc(label)
+            )
+        })
+        .collect();
+    let use_case = esc(entry.use_case.as_deref().unwrap_or(""));
+    let main = format!(
+        "<section class=\"hero\">\
+         <h1>You're on the list</h1>{note}\
+         <p class=\"lead\">We'll email you when there's a spot.</p>\
+         <form method=\"post\" action=\"/waitlist\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <p><label for=\"ai_app\">Which AI app do you use most?</label>\
+         <select id=\"ai_app\" name=\"ai_app\"><option value=\"\">Choose one</option>{options}</select></p>\
+         <p><label for=\"use_case\">What would you use Vitruvian Desktop Relay for?</label>\
+         <textarea id=\"use_case\" name=\"use_case\" rows=\"4\" maxlength=\"{USE_CASE_MAX}\">{use_case}</textarea></p>\
+         <p><button type=\"submit\">Save</button></p></form>\
+         <p class=\"meta\">Already invited? <a href=\"/auth/login\">Open your dashboard</a></p>\
+         <form method=\"post\" action=\"/waitlist/remove\">\
+         <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+         <p><button class=\"link\" type=\"submit\">Remove me from the list</button></p></form>\
+         </section>"
+    );
+    layout(ctx, Nav::Waitlist, "You're on the list", &main)
+}
+
+/// What a person sees after taking themselves off the waitlist.
+pub fn left_waitlist_page(ctx: Ctx<'_>) -> String {
+    let main = "<section class=\"message\">\
+         <h1>You're off the list</h1>\
+         <p class=\"lead\">Your place and your answers were deleted.</p>\
+         <p><a class=\"button\" href=\"/waitlist\">Join the list again</a></p></section>";
+    layout(ctx, Nav::Waitlist, "You're off the list", main)
 }
 
 pub fn devices_page(ctx: Ctx<'_>, devices: &[DeviceView], flash: Option<Flash>) -> String {

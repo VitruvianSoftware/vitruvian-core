@@ -65,6 +65,7 @@ _LIB_SRCS = [
     "src/dashboard/pages.rs",
     "src/dashboard/session.rs",
     "src/dashboard/tests.rs",
+    "src/dashboard/waitlist.rs",
     "src/devices.rs",
     "src/http.rs",
     "src/http_tests.rs",
