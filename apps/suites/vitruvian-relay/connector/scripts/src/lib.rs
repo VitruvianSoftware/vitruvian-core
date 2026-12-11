@@ -1121,6 +1121,7 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         }
         std::fs::rename(&prep.app, &p.app)
             .map_err(|e| format!("move {} into place: {e}", p.app.display()))?;
+        fail_point("link")?;
         std::os::unix::fs::symlink(bin_link_target(), &p.bin)
             .map_err(|e| format!("link {} to the app: {e}", p.bin.display()))?;
         if had_nm {
@@ -1129,6 +1130,7 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         }
         std::fs::rename(&prep.node_modules, &p.node_modules)
             .map_err(|e| format!("move {} into place: {e}", p.node_modules.display()))?;
+        fail_point("bridge")?;
         let bridge = serde_json::json!({"node": utf8(&i.node)?, "entry": utf8(&p.entry)?});
         write_private(&p.bridge_json, format!("{bridge:#}\n").as_bytes())?;
         let plist_dir = p.plist.parent().expect("the plist has a folder");
@@ -1142,6 +1144,25 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         Ok(()) => old.remove(),
         Err(e) => Err(roll_back(i, p, prep, &before, e, wait)),
     }
+}
+
+// Test-only: the step at which [`finish`] fails, for the steps no fake
+// command can break (creating the link; writing `bridge.json`, whose temp file
+// has a random name). Per thread, so parallel tests do not see each other's.
+#[cfg(test)]
+thread_local! {
+    static FAIL_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Fails when a test asked [`finish`] to fail at `step`; nothing in a real
+/// build, where the check is compiled out.
+fn fail_point(step: &'static str) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_AT.with(|f| f.get()) == Some(step) {
+        return Err(format!("injected failure at {step}"));
+    }
+    let _ = step;
+    Ok(())
 }
 
 /// What was installed before this one, for [`roll_back`].
@@ -1196,6 +1217,7 @@ fn roll_back(
     let restored = restore();
     // Whatever of the new copy did not get moved in.
     prep.discard();
+    // Not the app: a 0.1.5 install had none, and its plain vrelay ran on its own.
     if !(before.had_bin && before.had_nm) {
         return format!("{err}\n{STOPPED}");
     }

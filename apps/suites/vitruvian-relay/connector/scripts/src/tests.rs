@@ -107,7 +107,10 @@ case "$1" in
   esac ;;
   bootout) case "$2" in
     *.update) rm -f {t}/loaded-update ;;
-    *) if [ -e {t}/slow-bootout ]; then ( sleep 0.7; rm -f {loaded} ) >/dev/null 2>&1 & else rm -f {loaded}; fi ;;
+    *) if [ -e {t}/slow-bootout ]; then ( sleep 0.7; rm -f {loaded} ) >/dev/null 2>&1 & else rm -f {loaded}; fi
+       # Between staging and moving in: the staged plist goes missing, so
+       # moving it into place fails.
+       [ -e {t}/lose-staged-plist ] && rm -f "{staged_plist}" ;;
   esac ;;
   enable) rm -f {t}/disabled ;;
   bootstrap)
@@ -126,7 +129,11 @@ esac"#,
             loaded = loaded.display(),
             logs = logs_dir.display(),
             t = t.display(),
-            share = home.join(SHARE_REL).join("node_modules").display()
+            share = home.join(SHARE_REL).join("node_modules").display(),
+            staged_plist = home
+                .join(SHARE_REL)
+                .join(format!("{LABEL}.plist.new"))
+                .display()
         ),
     );
     script(
@@ -2408,4 +2415,156 @@ fn the_install_entry_reads_its_arguments() {
     // A Bazel build was never sealed: --verify-payload says so.
     let err = run(&["--verify-payload", "/x"]);
     assert!(err.contains("not sealed"), "{err}");
+}
+
+// ---- A failure at every step of moving the new copy in -----------------------
+
+/// Makes [`finish`] fail at `step` on this thread until dropped.
+struct FailAt;
+
+impl FailAt {
+    fn set(step: &'static str) -> FailAt {
+        FAIL_AT.with(|f| f.set(Some(step)));
+        FailAt
+    }
+}
+
+impl Drop for FailAt {
+    fn drop(&mut self) {
+        FAIL_AT.with(|f| f.set(None));
+    }
+}
+
+/// Where the install is made to fail, after the old agent was stopped.
+#[derive(Debug, Clone, Copy)]
+enum Step {
+    /// The new app is in place; `vrelay` (moved aside) is not linked yet.
+    Link,
+    /// The app, the link and `node_modules` are in; `bridge.json` is next.
+    Bridge,
+    /// All that and `bridge.json`; moving the plist in fails (the fake
+    /// `launchctl bootout` makes the staged plist go missing).
+    Plist,
+}
+
+/// What was there before the failed install.
+#[derive(Debug, Clone, Copy)]
+enum Previous {
+    /// vrelay 0.1.5: a plain `vrelay` file, no app.
+    PlainFile,
+    /// An older app and the link to it.
+    AppAndLink,
+}
+
+fn fail_at_step(step: Step, previous: Previous) {
+    let name = format!("step-{step:?}-{previous:?}").to_lowercase();
+    let w = ok_world(&name);
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    match previous {
+        Previous::PlainFile => make_0_1_5_layout(&p),
+        Previous::AppAndLink => {
+            std::fs::write(&p.app_bin, "#!/bin/sh\necho OLD APP\n").unwrap();
+            std::fs::write(p.app.join("Contents/Resources/old-marker"), "old").unwrap();
+        }
+    }
+    std::fs::write(p.node_modules.join("old-marker"), "old").unwrap();
+    // The old bridge.json and plist differ from what the new install writes.
+    std::fs::write(&p.bridge_json, "{\"old\": true}\n").unwrap();
+    let old_plist = format!(
+        "{}<!-- old -->\n",
+        std::fs::read_to_string(&p.plist).unwrap()
+    );
+    std::fs::write(&p.plist, &old_plist).unwrap();
+    std::fs::write(w.t.join("calls.log"), "").unwrap();
+    let _fail = match step {
+        Step::Link => Some(FailAt::set("link")),
+        Step::Bridge => Some(FailAt::set("bridge")),
+        Step::Plist => {
+            std::fs::write(w.t.join("lose-staged-plist"), "").unwrap();
+            None
+        }
+    };
+    let err = w.run().0.unwrap_err();
+    let what = format!("{step:?} from {previous:?}");
+    assert!(
+        err.contains("previous vrelay is back and running again"),
+        "{what}: {err}"
+    );
+    match step {
+        Step::Link | Step::Bridge => assert!(err.contains("injected failure"), "{what}: {err}"),
+        Step::Plist => assert!(err.contains("into place"), "{what}: {err}"),
+    }
+    // Exactly the previous layout and bytes, with nothing .old or .new left.
+    match previous {
+        Previous::PlainFile => {
+            assert_eq!(share_names(&p), OLD_LAYOUT, "{what}");
+            assert!(
+                std::fs::symlink_metadata(&p.bin)
+                    .unwrap()
+                    .file_type()
+                    .is_file(),
+                "{what}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&p.bin).unwrap(),
+                "#!/bin/sh\necho OLD\n",
+                "{what}"
+            );
+            assert!(std::fs::symlink_metadata(&p.app).is_err(), "{what}");
+        }
+        Previous::AppAndLink => {
+            assert_new_layout(&p);
+            assert_eq!(
+                std::fs::read_to_string(&p.bin).unwrap(),
+                "#!/bin/sh\necho OLD APP\n",
+                "{what}"
+            );
+            assert!(
+                p.app.join("Contents/Resources/old-marker").exists(),
+                "{what}"
+            );
+        }
+    }
+    assert!(p.node_modules.join("old-marker").exists(), "{what}");
+    assert_eq!(
+        std::fs::read_to_string(&p.bridge_json).unwrap(),
+        "{\"old\": true}\n",
+        "{what}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&p.plist).unwrap(),
+        old_plist,
+        "{what}"
+    );
+    // The old agent was stopped, then loaded again, once, by the roll back.
+    let calls = w.calls();
+    let load = format!("launchctl bootstrap gui/{UID} {}\n", p.plist.display());
+    assert_eq!(calls.matches(&load).count(), 1, "{what}: {calls}");
+    assert!(
+        calls
+            .find("launchctl bootout gui/501/com.vitruvian.vrelay\n")
+            .unwrap()
+            < calls.find(&load).unwrap(),
+        "{what}: {calls}"
+    );
+    assert!(w.t.join("loaded").exists(), "{what}");
+}
+
+#[test]
+fn rollback_after_the_app_is_in_but_before_the_link() {
+    fail_at_step(Step::Link, Previous::PlainFile);
+    fail_at_step(Step::Link, Previous::AppAndLink);
+}
+
+#[test]
+fn rollback_after_the_link_at_bridge_json() {
+    fail_at_step(Step::Bridge, Previous::PlainFile);
+    fail_at_step(Step::Bridge, Previous::AppAndLink);
+}
+
+#[test]
+fn rollback_after_the_link_at_the_plist() {
+    fail_at_step(Step::Plist, Previous::PlainFile);
+    fail_at_step(Step::Plist, Previous::AppAndLink);
 }
