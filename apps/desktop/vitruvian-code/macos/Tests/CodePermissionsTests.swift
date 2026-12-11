@@ -162,6 +162,14 @@ final class CodePermissionsTests: XCTestCase {
         }
     }
 
+    /// Every usage string has the entitlement the hardened runtime needs, or
+    /// macOS refuses its prompt silently.
+    func testEntitlementsCoverEveryUsageString() throws {
+        let plist = try resource("Info.plist")
+        let entitlements = try resource("VitruvianCode.entitlements")
+        XCTAssertEqual(missingHardenedRuntimeEntitlements(infoDictionary: plist, entitlements: entitlements), [])
+    }
+
     /// A file of `Resources/`, from the test's runfiles under Bazel or beside
     /// the tests under SwiftPM (the mirror lays Resources/ out beside Tests/).
     private func resource(_ name: String, filePath: String = #filePath) throws -> [String: Any] {
