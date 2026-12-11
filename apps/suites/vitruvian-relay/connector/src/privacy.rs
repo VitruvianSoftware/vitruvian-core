@@ -27,7 +27,8 @@
 //! (packages/macos-permissions/rust). `vrelay run` reads them on a blocking
 //! thread at start, on every `SIGHUP` and once a minute, and writes the
 //! [`Report`] into `status.json` as `"permissions"`. Reading never opens a
-//! dialog.
+//! dialog, and never happens in the agent's own process: each read runs a
+//! short-lived child ([`ChildProbe`]).
 
 pub use macos_permissions::State;
 pub use macos_permissions::{
@@ -156,6 +157,175 @@ impl Probe for SystemProbe {
     }
     fn responsible(&self) -> Option<String> {
         macos_permissions::responsible_path().map(|p| p.to_string_lossy().into_owned())
+    }
+}
+
+/// One reading of every answer a [`Probe`] gives, as a short-lived
+/// `vrelay permissions --probe` prints it (one line of JSON) and the agent
+/// reads it back. The mapping to states stays in [`report`]: this holds raw
+/// answers only.
+///
+/// The running agent never reads macOS itself: inside one long-running
+/// process the answers stop changing after the first read (confirmed on a
+/// Mac, 2026-12-11: the agent kept saying `not_asked` for folders the person
+/// had allowed), while a fresh child process gets the current ones.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeReading {
+    /// `TCCAccessPreflight`'s code for each TCC service name; `None` when the
+    /// call gave none.
+    pub preflight: std::collections::BTreeMap<String, Option<i32>>,
+    pub applescript: State,
+    pub responsible: Option<String>,
+}
+
+impl ProbeReading {
+    /// No answer to anything: every item reads as unknown.
+    pub fn none() -> ProbeReading {
+        ProbeReading {
+            preflight: std::collections::BTreeMap::new(),
+            applescript: State::Unknown,
+            responsible: None,
+        }
+    }
+
+    /// Asks `probe` once about every TCC service [`report`] needs.
+    pub fn read(probe: &dyn Probe) -> ProbeReading {
+        ProbeReading {
+            preflight: ALL
+                .into_iter()
+                .filter_map(Service::tcc_service)
+                .map(|t| (t.to_string(), probe.preflight(t)))
+                .collect(),
+            applescript: probe.applescript(),
+            responsible: probe.responsible(),
+        }
+    }
+
+    /// The one line `vrelay permissions --probe` prints:
+    /// `{"preflight": {"kTCCService…": 0, "…": null}, "applescript": "allowed",
+    /// "responsible": "/path" | null}`.
+    pub fn to_line(&self) -> String {
+        serde_json::json!({
+            "preflight": self.preflight,
+            "applescript": self.applescript.key(),
+            "responsible": self.responsible,
+        })
+        .to_string()
+    }
+
+    /// The reverse of [`ProbeReading::to_line`]. `None` for anything that is
+    /// not exactly that shape.
+    pub fn parse(text: &str) -> Option<ProbeReading> {
+        let v: serde_json::Value = serde_json::from_str(text.trim()).ok()?;
+        let mut preflight = std::collections::BTreeMap::new();
+        for (k, c) in v.get("preflight")?.as_object()? {
+            let code = match c {
+                serde_json::Value::Null => None,
+                c => Some(i32::try_from(c.as_i64()?).ok()?),
+            };
+            preflight.insert(k.clone(), code);
+        }
+        let applescript = State::parse(v.get("applescript")?.as_str()?);
+        let responsible = match v.get("responsible")? {
+            serde_json::Value::Null => None,
+            r => Some(r.as_str()?.to_string()),
+        };
+        Some(ProbeReading {
+            preflight,
+            applescript,
+            responsible,
+        })
+    }
+}
+
+impl Probe for ProbeReading {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.preflight.get(tcc_service).copied().flatten()
+    }
+    fn applescript(&self) -> State {
+        self.applescript
+    }
+    fn responsible(&self) -> Option<String> {
+        self.responsible.clone()
+    }
+}
+
+/// How long the child of [`ChildProbe`] has to answer.
+pub const PROBE_TIMEOUT_SECS: u64 = 30;
+
+/// Runs the child that reads macOS once and returns what it printed, or why
+/// it could not: [`SystemProbeChild`], or a test's fake.
+pub trait ProbeChild: Send + Sync {
+    fn run(&self) -> std::result::Result<String, String>;
+}
+
+/// `vrelay permissions --probe`, run as a child of this process (so macOS
+/// still decides for this app), with [`PROBE_TIMEOUT_SECS`] to answer.
+pub struct SystemProbeChild;
+
+impl ProbeChild for SystemProbeChild {
+    fn run(&self) -> std::result::Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("no path to itself: {e}"))?;
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(["permissions", "--probe"]);
+        let out = crate::proc::output_within(
+            &mut cmd,
+            std::time::Duration::from_secs(PROBE_TIMEOUT_SECS),
+            64 * 1024,
+        )
+        .map_err(|e| format!("could not start: {e}"))?
+        .ok_or_else(|| format!("no answer in {PROBE_TIMEOUT_SECS}s"))?;
+        if !out.status.success() {
+            return Err(format!("exited with {}", out.status));
+        }
+        String::from_utf8(out.stdout).map_err(|_| "printed text that is not UTF-8".to_string())
+    }
+}
+
+/// A [`Probe`] for the running agent: one child process per read, never its
+/// own process. Make one for each read; it runs the child at the first
+/// question and answers all of them from that one run. If the child cannot
+/// be run or what it prints does not parse, every answer is "no answer"
+/// (reads as unknown, never an older reading) and `log` gets one line saying
+/// why.
+pub struct ChildProbe {
+    child: std::sync::Arc<dyn ProbeChild>,
+    log: crate::bridge::Log,
+    reading: std::sync::OnceLock<ProbeReading>,
+}
+
+impl ChildProbe {
+    pub fn new(child: std::sync::Arc<dyn ProbeChild>, log: crate::bridge::Log) -> ChildProbe {
+        ChildProbe {
+            child,
+            log,
+            reading: std::sync::OnceLock::new(),
+        }
+    }
+
+    fn reading(&self) -> &ProbeReading {
+        self.reading.get_or_init(|| {
+            match self.child.run() {
+                Ok(text) => match ProbeReading::parse(&text) {
+                    Some(r) => return r,
+                    None => (self.log)("permission check: the check printed something unreadable"),
+                },
+                Err(why) => (self.log)(&format!("permission check failed: {why}")),
+            }
+            ProbeReading::none()
+        })
+    }
+}
+
+impl Probe for ChildProbe {
+    fn preflight(&self, tcc_service: &str) -> Option<i32> {
+        self.reading().preflight(tcc_service)
+    }
+    fn applescript(&self) -> State {
+        self.reading().applescript()
+    }
+    fn responsible(&self) -> Option<String> {
+        self.reading().responsible()
     }
 }
 

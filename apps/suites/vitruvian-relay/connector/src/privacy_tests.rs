@@ -447,6 +447,209 @@ fn system_probe_reads_every_service() {
     assert!(who.starts_with('/'), "{who}");
 }
 
+// ------------------------------------------------------- the child probe
+
+/// Every TCC service name the report reads.
+fn tcc_names() -> Vec<&'static str> {
+    ALL.into_iter().filter_map(Service::tcc_service).collect()
+}
+
+/// A probe that answers `code` for every TCC service.
+fn all_codes(code: i32) -> FakeProbe {
+    FakeProbe {
+        codes: tcc_names().into_iter().map(|t| (t, code)).collect(),
+        applescript: Some(State::Allowed),
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    }
+}
+
+/// A stand-in for the child: answers from a queue, one per run, and counts
+/// the runs.
+struct FakeChild {
+    answers: std::sync::Mutex<std::collections::VecDeque<Result<String, String>>>,
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+impl FakeChild {
+    fn new(answers: Vec<Result<String, String>>) -> std::sync::Arc<FakeChild> {
+        std::sync::Arc::new(FakeChild {
+            answers: std::sync::Mutex::new(answers.into()),
+            runs: std::sync::atomic::AtomicUsize::new(0),
+        })
+    }
+    fn runs(&self) -> usize {
+        self.runs.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl ProbeChild for FakeChild {
+    fn run(&self) -> Result<String, String> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err("no more answers".into()))
+    }
+}
+
+type Lines = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+fn logging() -> (crate::bridge::Log, Lines) {
+    let lines: Lines = Default::default();
+    let l = lines.clone();
+    (
+        std::sync::Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string())),
+        lines,
+    )
+}
+
+/// One read the way the agent does it: a new probe over `child`.
+fn read_through(child: &std::sync::Arc<FakeChild>, log: &crate::bridge::Log) -> Report {
+    report(&ChildProbe::new(child.clone(), log.clone()), 7)
+}
+
+fn every_state(r: &Report) -> Vec<State> {
+    r.items.iter().map(|(_, st)| *st).collect()
+}
+
+#[test]
+fn probe_line_round_trips_and_reports_like_the_probe_itself() {
+    let probe = FakeProbe {
+        codes: vec![
+            ("kTCCServiceSystemPolicyDesktopFolder", 0),
+            ("kTCCServiceSystemPolicyDocumentsFolder", 2),
+            ("kTCCServiceSystemPolicyDownloadsFolder", 1),
+        ],
+        applescript: Some(State::NotAsked),
+        responsible: Some(APP.into()),
+        ..FakeProbe::default()
+    };
+    let reading = ProbeReading::read(&probe);
+    // Every service the report needs is in it, answered or null.
+    assert_eq!(reading.preflight.len(), tcc_names().len());
+    let line = reading.to_line();
+    assert!(!line.contains('\n'), "{line}");
+    assert_eq!(ProbeReading::parse(&line), Some(reading.clone()));
+    assert_eq!(ProbeReading::parse(&format!("{line}\n")), Some(reading));
+    assert_eq!(
+        report(&ProbeReading::parse(&line).unwrap(), 7),
+        report(&probe, 7)
+    );
+}
+
+#[test]
+fn a_good_child_line_maps_through_report() {
+    let line = r#"{"preflight": {
+        "kTCCServiceSystemPolicyAllFiles": 1,
+        "kTCCServiceSystemPolicyDesktopFolder": 0,
+        "kTCCServiceSystemPolicyDocumentsFolder": 2,
+        "kTCCServiceSystemPolicyDownloadsFolder": 0,
+        "kTCCServiceAccessibility": 1,
+        "kTCCServiceScreenCapture": null},
+      "applescript": "not_asked", "responsible": "/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay"}"#;
+    let (log, lines) = logging();
+    let child = FakeChild::new(vec![Ok(line.to_string())]);
+    let r = read_through(&child, &log);
+    assert_eq!(
+        every_state(&r),
+        vec![
+            State::NotAllowed, // Full Disk Access
+            State::Allowed,    // Desktop
+            State::NotAsked,   // Documents
+            State::Allowed,    // Downloads
+            State::NotAsked,   // AppleScript
+            State::NotAllowed, // Accessibility
+            State::Unknown,    // Screen Recording: null
+        ]
+    );
+    assert_eq!(
+        r.responsible.as_deref(),
+        Some("/Apps/Vitruvian Desktop Relay.app/Contents/MacOS/vrelay")
+    );
+    assert_eq!(child.runs(), 1, "one child per read, however many items");
+    assert!(lines.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_failed_child_makes_everything_unknown_never_the_last_reading() {
+    let good = ProbeReading::read(&all_codes(0)).to_line();
+    let failures: Vec<(&str, Result<String, String>)> = vec![
+        ("bad JSON", Ok("not json at all".into())),
+        ("empty", Ok(String::new())),
+        ("wrong shape", Ok(r#"{"preflight": 3}"#.into())),
+        (
+            "a code that is no number",
+            Ok(good.replace(":0", ":\"zero\"")),
+        ),
+        ("non-zero exit", Err("exited with exit status: 1".into())),
+        ("timeout", Err("no answer in 30s".into())),
+        ("spawn failure", Err("could not start: No such file".into())),
+    ];
+    for (what, failure) in failures {
+        let (log, lines) = logging();
+        // The first read is good; the second fails and must not repeat it.
+        let child = FakeChild::new(vec![Ok(good.clone()), failure]);
+        let first = read_through(&child, &log);
+        assert!(
+            every_state(&first).iter().all(|s| *s == State::Allowed),
+            "{what}: {first:?}"
+        );
+        assert_eq!(first.responsible.as_deref(), Some(APP));
+        let second = read_through(&child, &log);
+        assert!(
+            every_state(&second).iter().all(|s| *s == State::Unknown),
+            "{what}: {second:?}"
+        );
+        assert_eq!(second.responsible, None, "{what}");
+        assert_eq!(child.runs(), 2, "{what}");
+        assert_eq!(lines.lock().unwrap().len(), 1, "{what}: one log line");
+    }
+}
+
+#[test]
+fn the_failure_reason_is_logged() {
+    let (log, lines) = logging();
+    let child = FakeChild::new(vec![Err("no answer in 30s".into())]);
+    read_through(&child, &log);
+    let lines = lines.lock().unwrap();
+    assert_eq!(lines.len(), 1);
+    assert!(lines[0].contains("no answer in 30s"), "{lines:?}");
+}
+
+#[test]
+fn a_child_probe_runs_its_child_once_per_probe() {
+    let (log, _) = logging();
+    let child = FakeChild::new(vec![
+        Ok(ProbeReading::read(&all_codes(0)).to_line()),
+        Ok(ProbeReading::read(&all_codes(1)).to_line()),
+    ]);
+    let probe = ChildProbe::new(child.clone(), log.clone());
+    assert_eq!(probe.preflight("kTCCServiceAccessibility"), Some(0));
+    assert_eq!(probe.applescript(), State::Allowed);
+    assert_eq!(probe.responsible().as_deref(), Some(APP));
+    assert_eq!(child.runs(), 1);
+    // The next read gets a new answer, not the first one.
+    let r = read_through(&child, &log);
+    assert!(every_state(&r)
+        .iter()
+        .zip(ALL)
+        .all(|(st, s)| s == Service::AppleScript || *st == State::NotAllowed));
+    assert_eq!(child.runs(), 2);
+}
+
+#[test]
+fn no_answer_reading_is_all_unknown() {
+    let r = report(&ProbeReading::none(), 1);
+    assert!(every_state(&r).iter().all(|s| *s == State::Unknown));
+    assert_eq!(r.responsible, None);
+    assert_eq!(
+        ProbeReading::parse(&ProbeReading::none().to_line()),
+        Some(ProbeReading::none())
+    );
+}
+
 // ------------------------------------------------------- blocked_hint
 
 const HOME: &str = "/Users/me";

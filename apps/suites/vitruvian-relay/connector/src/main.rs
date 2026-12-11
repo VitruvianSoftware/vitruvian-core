@@ -87,6 +87,19 @@ fn cmd_permissions(cfg: &Config) -> Result<()> {
     )
 }
 
+/// `vrelay permissions --probe` (not in the usage text): reads macOS once,
+/// in this fresh process, and prints one line of JSON for the agent, which
+/// never reads in its own long-running one. Asks nothing.
+fn cmd_permissions_probe() -> Result<()> {
+    use vitruvian_relay_connector::privacy::ProbeReading;
+    #[cfg(target_os = "macos")]
+    let reading = ProbeReading::read(&vitruvian_relay_connector::privacy::SystemProbe);
+    #[cfg(not(target_os = "macos"))]
+    let reading = ProbeReading::none();
+    println!("{}", reading.to_line());
+    Ok(())
+}
+
 /// After a successful `vrelay login`, on a terminal: offers to set up the
 /// permissions now. Its failure is printed, not a failed sign-in.
 fn offer_permissions(cfg: &Config) {
@@ -378,16 +391,19 @@ fn permission_check(
 ) -> Option<vitruvian_relay_connector::link::PermissionCheck> {
     #[cfg(target_os = "macos")]
     {
-        use vitruvian_relay_connector::privacy::{SystemAsker, SystemProbe};
+        use vitruvian_relay_connector::privacy::{ChildProbe, SystemAsker, SystemProbeChild};
         let (dir, home) = (cfg.dir.clone(), cfg.home.clone());
         let asking = Arc::new(permissions::Asking::default());
         Some(Arc::new(move |done| {
+            // The reading is done by a child of this process, never by this
+            // one: its own answers stop changing after the first read.
+            let probe = ChildProbe::new(Arc::new(SystemProbeChild), log.clone());
             permissions::ask_and_read(
                 &asking,
                 &dir,
                 &home,
                 Arc::new(SystemAsker),
-                &SystemProbe,
+                &probe,
                 &now_unix,
                 log.clone(),
                 done,
@@ -413,6 +429,7 @@ fn main() {
         Some("status") => cmd_status(&cfg),
         Some("permissions") => match std::env::args().nth(2) {
             None => cmd_permissions(&cfg),
+            Some(a) if a == "--probe" && std::env::args().len() == 3 => cmd_permissions_probe(),
             Some(_) => Err("usage: vrelay permissions (takes no arguments)".into()),
         },
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
