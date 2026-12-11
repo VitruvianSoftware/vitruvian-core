@@ -106,6 +106,9 @@ fn cmd_permissions_probe() -> Result<()> {
 /// [`permissions::ask_one`].
 fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permissions::Failure> {
     let started = std::time::Instant::now();
+    // The setup window may stop this on its own timeout: take the request
+    // back first (see `permissions::ask_one`).
+    permissions::catch_stop_signals();
     permissions::ask_one(
         &cfg.dir,
         &permissions::SystemStatus { dir: &cfg.dir },
@@ -113,6 +116,7 @@ fn cmd_permissions_ask(cfg: &Config, key: &str) -> std::result::Result<(), permi
         &now_unix,
         &|| started.elapsed(),
         &std::thread::sleep,
+        &permissions::stop_exit_code,
     )
 }
 
@@ -469,7 +473,8 @@ fn permission_check(
 /// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
 /// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument |
 /// | 74 | the request could not be written |
-/// | 75 | another permission request is already waiting |
+/// | 75 | "another permission request is waiting": one that has not expired is already in the file |
+/// | 129, 130, 143 | `--ask` was stopped by SIGHUP, SIGINT or SIGTERM and took its request back (SIGKILL cannot be caught) |
 fn main() {
     let cfg = Config::from_env();
     let result = match std::env::args().nth(1).as_deref() {

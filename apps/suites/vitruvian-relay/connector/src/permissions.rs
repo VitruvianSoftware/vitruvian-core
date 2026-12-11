@@ -105,10 +105,9 @@ fn new_id() -> String {
     format!("{nanos:x}{:x}", std::process::id())
 }
 
-/// Writes a request for `items` (0600, through a temporary file and a
-/// rename, so the agent never reads half of one) and returns its id. Only
-/// their keys go in, each once; Full Disk Access is left out.
-pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> {
+/// The request's id and file contents. Only the keys go in, each once; Full
+/// Disk Access is left out.
+fn request_body(items: &[Service], now: u64) -> (String, Vec<u8>) {
     let keys: Vec<&str> = privacy::ALL
         .into_iter()
         .filter(|s| *s != Service::FullDiskAccess && items.contains(s))
@@ -116,8 +115,97 @@ pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> 
         .collect();
     let id = new_id();
     let body = json!({"id": id, "created_at": now, "items": keys});
-    crate::state::write_private(&dir.join(REQUEST_FILE), body.to_string().as_bytes())?;
+    (id, body.to_string().into_bytes())
+}
+
+/// Writes a request for `items` (0600, through a temporary file and a
+/// rename, so the agent never reads half of one) and returns its id. A
+/// request already there is replaced: callers that must not do that use
+/// [`create_request`].
+pub fn write_request(dir: &Path, items: &[Service], now: u64) -> Result<String> {
+    let (id, body) = request_body(items, now);
+    crate::state::write_private(&dir.join(REQUEST_FILE), &body)?;
     Ok(id)
+}
+
+/// Why [`create_request`] did not write one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CreateError {
+    /// A request that has not expired is already waiting for the agent.
+    Busy,
+    /// The file could not be written.
+    Failed(String),
+}
+
+/// Writes a request like [`write_request`], but never over one that is
+/// waiting: the file is made with a hard link, which fails if the name is
+/// taken, so two commands at the same instant cannot both succeed. A file
+/// there that the agent would drop (older than [`REQUEST_MAX_AGE_SECS`], or
+/// damaged) is removed and the write tried once more; otherwise
+/// [`CreateError::Busy`].
+pub fn create_request(
+    dir: &Path,
+    items: &[Service],
+    now: u64,
+) -> std::result::Result<String, CreateError> {
+    let (id, body) = request_body(items, now);
+    let path = dir.join(REQUEST_FILE);
+    for attempt in 0..2 {
+        match create_new_private(&path, &body) {
+            Ok(()) => return Ok(id),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if attempt == 1 || request_pending(dir, now) {
+                    return Err(CreateError::Busy);
+                }
+                // Stale or damaged (or not a file at all): clear it.
+                let gone = match std::fs::symlink_metadata(&path) {
+                    Ok(m) if m.is_dir() => std::fs::remove_dir(&path),
+                    _ => std::fs::remove_file(&path),
+                };
+                if let Err(e) = gone {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(CreateError::Failed(e.to_string()));
+                    }
+                }
+            }
+            Err(e) => return Err(CreateError::Failed(e.to_string())),
+        }
+    }
+    Err(CreateError::Busy)
+}
+
+/// Writes `bytes` to a new file at `path` (0600) if nothing is there: to a
+/// temporary file of its own, synced, then a hard link to `path` (atomic, and
+/// `AlreadyExists` if the name is taken), then the temporary name removed.
+fn create_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent() {
+        crate::state::ensure_dir(dir).map_err(std::io::Error::other)?;
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = path.with_file_name(format!(
+        ".{REQUEST_FILE}.{}.{}.{nanos}.tmp",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let linked = f
+        .write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .and_then(|()| std::fs::hard_link(&tmp, path));
+    let _ = std::fs::remove_file(&tmp);
+    if linked.is_ok() {
+        crate::state::sync_dir(path);
+    }
+    linked
 }
 
 /// Takes the request, if there is one: the file is removed whatever it
@@ -574,7 +662,8 @@ pub const EXIT_TIMED_OUT: i32 = 2;
 pub const EXIT_BAD_KEY: i32 = 64;
 /// Exit code: the request could not be written.
 pub const EXIT_WRITE_FAILED: i32 = 74;
-/// Exit code: another request is already waiting for the agent.
+/// Exit code: "another permission request is waiting" (one that has not
+/// expired is already in the file for the agent).
 pub const EXIT_BUSY: i32 = 75;
 
 const NOT_TAKEN: &str = "vrelay didn't take the request in time";
@@ -678,22 +767,79 @@ pub(crate) fn withdraw_request(dir: &Path, id: &str) -> bool {
         && std::fs::remove_file(dir.join(REQUEST_FILE)).is_ok()
 }
 
+/// The signal `vrelay permissions --ask` was stopped by (0: none), set by
+/// [`catch_stop_signals`]'s handler.
+static STOP_SIGNAL: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+extern "C" fn on_stop_signal(sig: libc::c_int) {
+    // Only an atomic store: all a signal handler may safely do.
+    STOP_SIGNAL.store(sig, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Has `SIGINT`, `SIGTERM` and `SIGHUP` set a flag ([`stop_exit_code`])
+/// instead of ending the process, so `--ask` can take its request back
+/// first. (`SIGKILL` cannot be caught: a command killed that way leaves its
+/// request in the file for the agent, which drops it unread after
+/// [`REQUEST_MAX_AGE_SECS`] if nothing takes it before then.)
+pub fn catch_stop_signals() {
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler only stores into an atomic.
+        unsafe {
+            libc::signal(
+                sig,
+                on_stop_signal as extern "C" fn(libc::c_int) as libc::sighandler_t,
+            );
+        }
+    }
+}
+
+/// The exit code for a stop signal received since [`catch_stop_signals`]:
+/// 128 plus its number (130 for `SIGINT`, 143 for `SIGTERM`, 129 for
+/// `SIGHUP`).
+pub fn stop_exit_code() -> Option<i32> {
+    match STOP_SIGNAL.load(std::sync::atomic::Ordering::SeqCst) {
+        0 => None,
+        sig => Some(128 + sig),
+    }
+}
+
+/// Forgets a stop signal and puts the default handlers back (for tests).
+#[cfg(test)]
+pub(crate) fn reset_stop_signals() {
+    STOP_SIGNAL.store(0, std::sync::atomic::Ordering::SeqCst);
+    for sig in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: restoring the default action.
+        unsafe {
+            libc::signal(sig, libc::SIG_DFL);
+        }
+    }
+}
+
 /// `vrelay permissions --ask <key>` (for the setup window): has the agent
 /// make macOS ask for one permission. Writes a one-item request, nudges, and
 /// waits until a report names the request as handled. `key` is a
 /// `MacPermission` name; Full Disk Access and Screen Recording are not
 /// askable (no dialog exists for them) and are refused with the unknown ones.
-/// Nothing is written for a refused key, or while another fresh request
-/// waits ([`EXIT_BUSY`]).
+/// Nothing is written for a refused key, or while another request that has not
+/// expired waits ([`EXIT_BUSY`]; the check and the write are one atomic step,
+/// see [`create_request`]).
 ///
 /// The waits, on `mono`: while the request is still in the file the agent
 /// may be busy with another dialog, and the window's own wait is
 /// [`TAKE_SECS`], so at that mark the request is withdrawn (removed, but only
 /// if the file still holds this id) and the command fails, so no dialog
-/// appears after the window has given up. Once the agent has taken it and is
-/// asking, the person may be reading the dialog, so it waits on, up to
-/// [`ASKING_CAP_SECS`]. It also fails with [`EXIT_NOT_RUNNING`] as soon as
-/// the agent is gone.
+/// appears after the window has given up. If the withdrawal finds the file
+/// gone, the agent took the request an instant ago and is asking about it
+/// now, so the wait goes on as below (unless the report shows it asking about
+/// something else, in which case ours was dropped, not taken). Once the agent
+/// has taken the request and is asking about it (the report's `asking` names
+/// this service, from at or after this request), the person may be reading the
+/// dialog, so it waits on, up to [`ASKING_CAP_SECS`]. It also fails with
+/// [`EXIT_NOT_RUNNING`] as soon as the agent is gone.
+///
+/// `interrupted` says the command was stopped (its exit code, see
+/// [`stop_exit_code`]): the request is withdrawn the same way and that code
+/// is returned.
 pub fn ask_one(
     dir: &Path,
     agent: &dyn AgentStatus,
@@ -701,6 +847,7 @@ pub fn ask_one(
     now: &dyn Fn() -> u64,
     mono: &dyn Fn() -> Duration,
     sleep: &dyn Fn(Duration),
+    interrupted: &dyn Fn() -> Option<i32>,
 ) -> std::result::Result<(), Failure> {
     let service = Service::from_mac_permission_key(key)
         .filter(|s| !matches!(s, Service::FullDiskAccess | Service::ScreenRecording))
@@ -717,26 +864,32 @@ pub fn ask_one(
     if !agent.running(now()) {
         return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
     }
-    if request_pending(dir, now()) {
-        return Err(Failure::new(EXIT_BUSY, BUSY));
-    }
-    let id = write_request(dir, &[service], now()).map_err(|e| {
-        Failure::new(
+    let created = now();
+    let id = create_request(dir, &[service], created).map_err(|e| match e {
+        CreateError::Busy => Failure::new(EXIT_BUSY, BUSY),
+        CreateError::Failed(e) => Failure::new(
             EXIT_WRITE_FAILED,
             &format!(
                 "couldn't write the request: {}",
                 e.lines().next().unwrap_or("")
             ),
-        )
+        ),
     })?;
     if !agent.nudge(now()) {
         withdraw_request(dir, &id);
         return Err(Failure::new(EXIT_NOT_RUNNING, NOT_RUNNING));
     }
+    // Is this what the agent is asking about for this request: our service,
+    // started at or after we wrote it?
+    let ours = |a: &AskingNow| a.items.contains(&service) && a.since >= created;
     let started = mono();
-    // Whether the agent was seen asking after taking the request.
+    // Whether the agent was seen asking about this request.
     let mut asked = false;
     loop {
+        if let Some(code) = interrupted() {
+            withdraw_request(dir, &id);
+            return Err(Failure::new(code, "interrupted"));
+        }
         sleep(Duration::from_secs(1));
         if !agent.running(now()) {
             withdraw_request(dir, &id);
@@ -748,7 +901,8 @@ pub fn ask_one(
         }
         let waited = mono().saturating_sub(started);
         let on_disk = request_id_on_disk(dir).as_deref() == Some(id.as_str());
-        if !on_disk && report.as_ref().is_some_and(|r| r.asking.is_some()) {
+        let asking = report.as_ref().and_then(|r| r.asking.as_ref());
+        if !on_disk && asking.is_some_and(ours) {
             asked = true;
         }
         if asked {
@@ -756,10 +910,17 @@ pub fn ask_one(
                 return Err(Failure::new(EXIT_TIMED_OUT, NOT_ANSWERED));
             }
         } else if waited >= Duration::from_secs(TAKE_SECS) {
-            // Not taken: take it back. (If the file is already gone and no
-            // report shows the agent asking, it was dropped, not asked.)
-            withdraw_request(dir, &id);
-            return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+            // Not taken: take it back.
+            if withdraw_request(dir, &id) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+            }
+            // Someone else's dialog is up and ours is gone: dropped.
+            if asking.is_some_and(|a| !ours(a)) {
+                return Err(Failure::new(EXIT_TIMED_OUT, NOT_TAKEN));
+            }
+            // Gone, and nothing else is being asked: the agent took it just
+            // now, so a dialog is (about to be) up. Wait for the answer.
+            asked = true;
         }
     }
 }
@@ -891,7 +1052,10 @@ pub fn run_with(
     }
 
     let asked_at = now();
-    let id = write_request(&cfg.dir, &chosen, asked_at)?;
+    let id = create_request(&cfg.dir, &chosen, asked_at).map_err(|e| match e {
+        CreateError::Busy => format!("{BUSY}. Try again in a minute."),
+        CreateError::Failed(e) => format!("couldn't write the request: {e}"),
+    })?;
     if !agent.nudge(now()) {
         return Err(NOT_RUNNING.into());
     }
