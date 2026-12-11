@@ -47,7 +47,14 @@ pub const AGENT_APP_REL_PATH: &str =
 pub const AGENT_APP_BIN_REL: &str = "Contents/MacOS/vitruvian-remote-agent";
 pub const AGENT_BUNDLE_ID: &str = "com.vitruviansoftware.remote.agent";
 pub const AGENT_ICON_FILE: &str = "AppIcon.icns";
+/// The bundle's Info.plist, with `__VERSION__` where the agent's version goes.
 pub const AGENT_INFO_PLIST: &str = include_str!("../../Resources/AgentInfo.plist");
+/// The agent's source holding `VERSION`, the version it reports in /healthz
+/// and release-please bumps; the bundle's version is read from it.
+const AGENT_SERVER_RS: &str = include_str!("../../rs/src/server.rs");
+/// Folders an install leaves beside the bundle only if it was interrupted.
+const STAGING_PREFIX: &str = ".staging-";
+const REPLACED_PREFIX: &str = ".replaced-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallerPaths {
@@ -108,7 +115,8 @@ pub fn stage_agent_bundle(
     if let Some(parent) = bin.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(contents.join("Info.plist"), AGENT_INFO_PLIST)?;
+    let info_plist = agent_info_plist().map_err(std::io::Error::other)?;
+    fs::write(contents.join("Info.plist"), info_plist)?;
     fs::copy(agent_bin, &bin)?;
     fs::set_permissions(&bin, fs::Permissions::from_mode(0o755))?;
     if let Some(icon) = icon {
@@ -119,19 +127,116 @@ pub fn stage_agent_bundle(
     Ok(())
 }
 
-/// Moves the signed bundle at `staged` to `dest`, replacing an older one. A
-/// running agent keeps its open binary until launchd restarts it.
+/// The string in `pub const VERSION: &str = "…";`.
+pub fn parse_agent_version(server_rs: &str) -> Option<&str> {
+    const MARKER: &str = "pub const VERSION: &str = \"";
+    let line = server_rs
+        .lines()
+        .map(str::trim_start)
+        .find(|l| l.starts_with(MARKER))?;
+    let rest = &line[MARKER.len()..];
+    let version = &rest[..rest.find('"')?];
+    (!version.is_empty()).then_some(version)
+}
+
+/// The version of the agent this installer was built with.
+pub fn agent_version() -> Option<&'static str> {
+    parse_agent_version(AGENT_SERVER_RS)
+}
+
+/// [`AGENT_INFO_PLIST`] with the agent's version filled in.
+pub fn agent_info_plist() -> Result<String, String> {
+    let version = agent_version().ok_or("the agent's VERSION was not found in server.rs")?;
+    Ok(AGENT_INFO_PLIST.replace("__VERSION__", &xml_escape(version)))
+}
+
+/// Removes the `.staging-*` and `.replaced-*` entries an interrupted install
+/// left in `app_dir`; returns how many. Nothing else there is touched.
+pub fn sweep_leftovers(app_dir: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(app_dir) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !name.starts_with(STAGING_PREFIX) && !name.starts_with(REPLACED_PREFIX) {
+            continue;
+        }
+        let path = entry.path();
+        let gone = match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path).is_ok(),
+            Ok(_) => fs::remove_file(&path).is_ok(),
+            Err(_) => false,
+        };
+        if gone {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// The summary's signing line.
+pub fn signing_message(signed_with_identity: bool) -> String {
+    if signed_with_identity {
+        format!("signed as \"{SIGN_ID}\" (TCC grants survive reinstalls)")
+    } else {
+        format!(
+            "ad-hoc signed: Accessibility, Full Disk Access, Automation and Screen Recording must be granted again after EVERY reinstall, or create the \"{SIGN_ID}\" identity (see README)"
+        )
+    }
+}
+
+/// The summary's "remove" line, every path quoted for the shell.
+pub fn uninstall_line(service_target: &str, paths: &InstallerPaths) -> String {
+    format!(
+        "launchctl bootout {service_target}; rm {} {}; rm -r {}",
+        shell_quote(&paths.plist.to_string_lossy()),
+        shell_quote(&paths.bin.to_string_lossy()),
+        shell_quote(&paths.app.to_string_lossy())
+    )
+}
+
+/// Moves the signed bundle at `staged` to `dest`, replacing an older one.
+/// The old bundle is moved aside first and deleted only once the new one is
+/// in, so the path is never empty for long, and a failed move puts the old
+/// bundle back. A running agent keeps its open binary until launchd
+/// restarts it.
 pub fn put_bundle_in_place(staged: &Path, dest: &Path) -> std::io::Result<()> {
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    match fs::symlink_metadata(dest) {
-        Ok(meta) if meta.is_dir() => fs::remove_dir_all(dest)?,
-        Ok(_) => fs::remove_file(dest)?,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    let aside = parent.join(format!("{REPLACED_PREFIX}{}", std::process::id()));
+    let had_old = match fs::symlink_metadata(dest) {
+        Ok(_) => {
+            remove_any(&aside);
+            fs::rename(dest, &aside)?;
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(e),
+    };
+    if let Err(e) = fs::rename(staged, dest) {
+        if had_old {
+            let _ = fs::rename(&aside, dest);
+        }
+        return Err(e);
     }
-    fs::rename(staged, dest)
+    if had_old {
+        // Left behind only if this fails; the next install sweeps it.
+        remove_any(&aside);
+    }
+    Ok(())
+}
+
+fn remove_any(path: &Path) {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => {
+            let _ = fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
 }
 
 /// Makes `link` (`~/.local/bin/vitruvian-remote-agent`) a symlink to the
@@ -407,9 +512,10 @@ pub fn run_install(args: &[String]) -> i32 {
 
     // Build and sign the bundle beside its final place, then swap it in, so a
     // failed build never leaves half a bundle where launchd looks.
+    sweep_leftovers(&paths.app_dir);
     let staging = paths
         .app_dir
-        .join(format!(".staging-{}", std::process::id()));
+        .join(format!("{STAGING_PREFIX}{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     let staged_app = staging.join(AGENT_APP_NAME);
     let icon = find_icon(&src_dir);
@@ -444,13 +550,7 @@ pub fn run_install(args: &[String]) -> i32 {
         let _ = fs::remove_dir_all(&staging);
         return 1;
     }
-    let signed_msg = if has_sign_id {
-        format!("signed as \"{SIGN_ID}\" (TCC grants survive reinstalls)")
-    } else {
-        format!(
-            "ad-hoc signed: re-grant Screen Recording after EVERY reinstall, or create the \"{SIGN_ID}\" identity (see README)"
-        )
-    };
+    let signed_msg = signing_message(has_sign_id);
 
     let replaced_old = paths.app.exists();
     if let Err(e) = put_bundle_in_place(&staged_app, &paths.app) {
@@ -596,12 +696,7 @@ pub fn run_install(args: &[String]) -> i32 {
             println!(
                 "            --header \"Authorization: Bearer $(cat ~/.config/vitruvian-remote-agent/mcp-token)\""
             );
-            println!(
-                "  remove: launchctl bootout {service_target}; rm {} {}; rm -r {}",
-                paths.plist.display(),
-                paths.bin.display(),
-                shell_quote(&paths.app.to_string_lossy())
-            );
+            println!("  remove: {}", uninstall_line(&service_target, &paths));
             return 0;
         }
         thread::sleep(Duration::from_millis(500));
@@ -688,8 +783,36 @@ mod tests {
     }
 
     #[test]
+    fn agent_version_comes_from_the_agents_own_constant() {
+        let version = agent_version().expect("server.rs names VERSION");
+        assert!(
+            !version.is_empty() && version.split('.').all(|p| p.parse::<u32>().is_ok()),
+            "{version}"
+        );
+        assert_eq!(
+            parse_agent_version(
+                "x\npub const VERSION: &str = \"1.2.3\"; // x-release-please-version\n"
+            ),
+            Some("1.2.3")
+        );
+        assert_eq!(parse_agent_version("no version here"), None);
+    }
+
+    #[test]
     fn agent_info_plist_describes_the_bundle() {
-        let plist = AGENT_INFO_PLIST;
+        assert!(AGENT_INFO_PLIST.contains("__VERSION__"));
+        let rendered = agent_info_plist().unwrap();
+        let plist = rendered.as_str();
+        assert!(!plist.contains("__VERSION__"));
+        let version = agent_version().unwrap();
+        assert_eq!(
+            plist_value(plist, "CFBundleShortVersionString").as_deref(),
+            Some(version)
+        );
+        assert_eq!(
+            plist_value(plist, "CFBundleVersion").as_deref(),
+            Some(version)
+        );
         assert_eq!(
             plist_value(plist, "CFBundleIdentifier").as_deref(),
             Some(AGENT_BUNDLE_ID)
@@ -768,7 +891,7 @@ mod tests {
         assert!(is_executable(&bin));
         assert_eq!(
             fs::read_to_string(app.join("Contents/Info.plist")).unwrap(),
-            AGENT_INFO_PLIST
+            agent_info_plist().unwrap()
         );
         assert_eq!(
             fs::read(app.join("Contents/Resources").join(AGENT_ICON_FILE)).unwrap(),
@@ -807,7 +930,86 @@ mod tests {
         fs::create_dir_all(staged2.join("Contents")).unwrap();
         put_bundle_in_place(&staged2, &fresh_dest).unwrap();
         assert!(fresh_dest.join("Contents").is_dir());
+
+        // The old bundle was moved aside, not deleted first, and is gone now.
+        let leftovers: Vec<_> = fs::read_dir(dir.join("Agent"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(leftovers, vec![AGENT_APP_NAME.to_string()]);
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn put_bundle_in_place_keeps_the_old_bundle_when_the_new_one_cannot_move_in() {
+        let dir = make_temp_dir("bundle-restore");
+        let dest = dir.join("Agent").join(AGENT_APP_NAME);
+        fs::create_dir_all(dest.join("Contents")).unwrap();
+        fs::write(dest.join("Contents/Info.plist"), b"old").unwrap();
+        let missing = dir.join("staging").join(AGENT_APP_NAME);
+
+        assert!(put_bundle_in_place(&missing, &dest).is_err());
+        assert_eq!(fs::read(dest.join("Contents/Info.plist")).unwrap(), b"old");
+        let names: Vec<_> = fs::read_dir(dir.join("Agent"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, vec![AGENT_APP_NAME.to_string()]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sweep_leftovers_clears_what_an_interrupted_install_left() {
+        let dir = make_temp_dir("sweep");
+        let app_dir = dir.join("Agent");
+        fs::create_dir_all(app_dir.join(".staging-123").join(AGENT_APP_NAME)).unwrap();
+        fs::create_dir_all(app_dir.join(".replaced-456")).unwrap();
+        fs::write(app_dir.join(".staging-789"), b"a stray file").unwrap();
+        fs::create_dir_all(app_dir.join(AGENT_APP_NAME).join("Contents")).unwrap();
+        fs::write(app_dir.join("notes.txt"), b"someone else's").unwrap();
+
+        assert_eq!(sweep_leftovers(&app_dir), 3);
+        let mut names: Vec<_> = fs::read_dir(&app_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            vec![AGENT_APP_NAME.to_string(), "notes.txt".to_string()]
+        );
+
+        // No Agent folder yet (a first install): nothing to do.
+        assert_eq!(sweep_leftovers(&dir.join("missing")), 0);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ad_hoc_message_names_every_permission_to_grant_again() {
+        let msg = signing_message(false);
+        for name in [
+            "Accessibility",
+            "Full Disk Access",
+            "Automation",
+            "Screen Recording",
+        ] {
+            assert!(msg.contains(name), "{msg}");
+        }
+        assert!(msg.contains("EVERY reinstall"), "{msg}");
+        assert!(signing_message(true).contains("survive reinstalls"));
+    }
+
+    #[test]
+    fn uninstall_line_quotes_every_path() {
+        let p = InstallerPaths::for_home(Path::new("/Users/Jo Smith"));
+        let line = uninstall_line("gui/501/com.vitruvian.remote-agent", &p);
+        assert_eq!(
+            line,
+            "launchctl bootout gui/501/com.vitruvian.remote-agent; \
+             rm '/Users/Jo Smith/Library/LaunchAgents/com.vitruvian.remote-agent.plist' \
+             '/Users/Jo Smith/.local/bin/vitruvian-remote-agent'; \
+             rm -r '/Users/Jo Smith/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app'"
+        );
     }
 
     #[test]

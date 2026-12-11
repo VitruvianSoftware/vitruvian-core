@@ -32,6 +32,9 @@
   phone runs through /v1/exec: macOS asks on the agent's behalf, so they say
   who wants it, honestly. The menu app's Info.plist carries the same strings
   for when it runs the agent as its child (RemotePermissionsTests checks).
+
+  The installer fills in __VERSION__ with the agent's VERSION from
+  rs/src/server.rs, the version /healthz reports.
 -->
 <plist version="1.0">
 <dict>
@@ -51,6 +54,10 @@
 	<string>Vitruvian Remote Agent</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>__VERSION__</string>
+	<key>CFBundleVersion</key>
+	<string>__VERSION__</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

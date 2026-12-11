@@ -44,8 +44,12 @@ pipeline_unit(
 rust_library(
     name = "macagent_scripts_lib",
     srcs = ["scripts/src/lib.rs"],
-    # The bundle's Info.plist, built into the installer.
-    compile_data = ["Resources/AgentInfo.plist"],
+    # The bundle's Info.plist, built into the installer, and the agent's
+    # VERSION it fills in.
+    compile_data = [
+        "Resources/AgentInfo.plist",
+        "rs/src/server.rs",
+    ],
     crate_name = "macagent_scripts_lib",
     edition = "2021",
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],

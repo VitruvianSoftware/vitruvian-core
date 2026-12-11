@@ -49,17 +49,111 @@ final class RemotePermissionsTests: XCTestCase {
         XCTAssertEqual(PermissionCenter.duplicateIDs(in: rows), [])
     }
 
-    func testTheDraggableAppIsTheOneAroundTheAgentBinary() {
+    func testTheDragInAppIsTheOneMacOSHoldsResponsible() {
+        let agentBinary = agentApp.path + "/Contents/MacOS/vitruvian-remote-agent"
+        XCTAssertEqual(RemotePermissions.enclosingApp(ofPath: agentBinary)?.path, agentApp.path)
+        // Child mode: the menu app runs the agent, so macOS holds the menu app responsible.
+        let menuApp = "/Applications/VitruvianRemote.app/Contents/MacOS/VitruvianRemote"
+        XCTAssertEqual(RemotePermissions.enclosingApp(ofPath: menuApp)?.path, "/Applications/VitruvianRemote.app")
         XCTAssertEqual(
-            RemotePermissions.agentAppURL(forAgentBinary: agentApp.appendingPathComponent("Contents/MacOS/vitruvian-remote-agent"))?.path,
-            agentApp.path)
-        // The menu app's own copy runs as its child, so the menu app is the one macOS asks about.
+            RemotePermissions.enclosingApp(ofPath: "/A.app/Contents/Library/LoginItems/B.app/Contents/MacOS/b")?.path,
+            "/A.app/Contents/Library/LoginItems/B.app")
         XCTAssertEqual(
-            RemotePermissions.agentAppURL(
-                forAgentBinary: URL(fileURLWithPath: "/Applications/VitruvianRemote.app/Contents/MacOS/vitruvian-remote-agent"))?.path,
+            RemotePermissions.enclosingApp(ofPath: "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal")?.path,
+            "/System/Applications/Utilities/Terminal.app")
+        XCTAssertNil(RemotePermissions.enclosingApp(ofPath: "/Users/x/.local/bin/vitruvian-remote-agent"))
+
+        let installed: (String) -> Bool = { _ in true }
+        let missing: (String) -> Bool = { _ in false }
+        // The responsible app wins, even with the agent app installed.
+        XCTAssertEqual(
+            RemotePermissions.dragInAppURL(responsiblePath: menuApp, agentApp: agentApp, fileExists: installed)?.path,
             "/Applications/VitruvianRemote.app")
-        // A bare binary from an install before the app: nothing to drag.
-        XCTAssertNil(RemotePermissions.agentAppURL(forAgentBinary: URL(fileURLWithPath: "/Users/x/.local/bin/vitruvian-remote-agent")))
+        // A bare responsible binary, or none known: the agent app, if it is there.
+        XCTAssertEqual(
+            RemotePermissions.dragInAppURL(
+                responsiblePath: "/Users/x/.local/bin/vitruvian-remote-agent", agentApp: agentApp, fileExists: installed)?.path,
+            agentApp.path)
+        XCTAssertEqual(
+            RemotePermissions.dragInAppURL(responsiblePath: nil, agentApp: agentApp, fileExists: installed)?.path,
+            agentApp.path)
+        XCTAssertNil(RemotePermissions.dragInAppURL(responsiblePath: nil, agentApp: agentApp, fileExists: missing))
+    }
+
+    func testAnOldAgentReadsTooOldAndADownOneNotRunning() async {
+        let rows = RemotePermissions.requirements(agentAppURL: agentApp)
+        let old = RemoteHelperSource { throw AgentClient.PermissionReportError(status: 404) }
+        let oldReport = await old.statuses(for: rows)
+        let down = RemoteHelperSource { throw URLError(.cannotConnectToHost) }
+        let downReport = await down.statuses(for: rows)
+        for row in rows {
+            XCTAssertEqual(oldReport.statuses[row.id]?.overall, .unknown, row.id)
+            XCTAssertEqual(oldReport.statuses[row.id]?.note, RemotePermissions.tooOldNote, row.id)
+            XCTAssertEqual(downReport.statuses[row.id]?.overall, .unknown, row.id)
+            XCTAssertEqual(downReport.statuses[row.id]?.note, "The helper isn't running", row.id)
+        }
+        XCTAssertEqual(RemotePermissions.tooOldNote, "This Mac helper is too old to report its permissions — update it")
+
+        let working = RemoteHelperSource { try AgentClient.decodePermissionReport(Data(self.agentReport.utf8), status: 200) }
+        let report = await working.statuses(for: rows)
+        XCTAssertEqual(report.statuses["agent.screen_recording"]?.overall, .granted)
+        XCTAssertNil(report.statuses["agent.screen_recording"]?.note)
+    }
+
+    func testFetchOutcomesTellAnOldAgentFromADownOne() async {
+        XCTAssertEqual(AgentClient.permissionFetch(for: AgentClient.PermissionReportError(status: 404)), .tooOld)
+        XCTAssertEqual(AgentClient.permissionFetch(for: AgentClient.PermissionReportError(status: 403)), .unreachable)
+        XCTAssertEqual(AgentClient.permissionFetch(for: URLError(.cannotConnectToHost)), .unreachable)
+        let client = AgentClient(baseURL: URL(string: "http://127.0.0.1:9")!, binaryURL: URL(fileURLWithPath: "/nonexistent"))
+        let outcome = await client.fetchPermissions()
+        XCTAssertEqual(outcome, .unreachable)
+    }
+
+    @MainActor
+    func testFirstRunWaitsForAReportAndHappensOnce() throws {
+        let model = RemotePermissionsModel(
+            source: RemoteHelperSource { throw URLError(.cannotConnectToHost) }, agentApp: agentApp,
+            fileExists: { _ in true })
+        XCTAssertFalse(model.update(with: .unreachable))
+        // An agent from before /v1/permissions: no window yet, so it isn't used up.
+        XCTAssertFalse(model.update(with: .tooOld))
+        let report = try AgentClient.decodePermissionReport(Data(agentReport.utf8), status: 200)
+        XCTAssertTrue(model.update(with: .report(report)))
+        XCTAssertFalse(model.update(with: .report(report)))
+    }
+
+    @MainActor
+    func testRowsFollowTheAppMacOSHoldsResponsible() throws {
+        let model = RemotePermissionsModel(
+            source: RemoteHelperSource { throw URLError(.cannotConnectToHost) }, agentApp: agentApp,
+            fileExists: { _ in true })
+        XCTAssertEqual(model.appURL?.path, agentApp.path)
+        XCTAssertEqual(helperApps(model.center), [agentApp.path])
+
+        // Child mode: the agent reports the menu app as responsible.
+        let child = HelperPermissionReport(
+            services: [], responsiblePath: "/Applications/VitruvianRemote.app/Contents/MacOS/VitruvianRemote")
+        let before = model.center
+        _ = model.update(with: .report(child))
+        XCTAssertFalse(model.center === before)
+        XCTAssertEqual(helperApps(model.center), ["/Applications/VitruvianRemote.app"])
+        // The rows' hints name the app from its location, as the package does.
+        XCTAssertEqual(model.appURL?.deletingPathExtension().lastPathComponent, "VitruvianRemote")
+
+        // Losing the agent for a moment keeps the rows where they are.
+        let current = model.center
+        _ = model.update(with: .unreachable)
+        XCTAssertTrue(model.center === current)
+        _ = model.update(with: .report(child))
+        XCTAssertTrue(model.center === current)
+    }
+
+    @MainActor
+    private func helperApps(_ center: PermissionCenter) -> Set<String> {
+        Set(center.requirements.compactMap { requirement -> String? in
+            guard case .helper(let url?) = requirement.origin else { return nil }
+            return url.path
+        })
     }
 
     func testTheAgentsReportDecodes() throws {

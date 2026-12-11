@@ -36,22 +36,26 @@ screen, presses keys and opens files for the phone. **Permissions…** opens a
 window that lists its permissions and keeps them live while it is open:
 Screen Recording, Accessibility, Full Disk Access (optional), Automation of
 System Events, and Local Network (optional). The window also opens by itself
-once, the first time this app finds the helper running (and again only if a
-later version adds a row).
+once, the first time the helper answers with its permissions (and again only
+if a later version adds a row). A helper from before it could report them
+doesn't count: its rows say "This Mac helper is too old to report its
+permissions — update it", and the window waits until it can.
 
 - **Where the rows come from.** An app can't read another app's permissions,
   so this app asks the helper: `GET /v1/permissions` on `127.0.0.1:7411`,
   which only this Mac may call. Reading it never makes macOS ask. While the
-  helper is down or too old to answer, every row reads "can't check: the
-  helper isn't running", never allowed.
-- **Who to grant.** With the developer install, launchd runs the helper inside
-  `Vitruvian Remote Agent.app`; rows that only System Settings can change
-  (Screen Recording, Accessibility, Full Disk Access) open the right pane and
-  show that app's icon to drag into the list. Automation and Local Network say
-  macOS asks the first time the helper uses them. When this app runs its own
-  copy of the helper as its child, macOS asks about this app instead, so its
-  `Info.plist` carries the same reasons as the helper's (a test keeps them
-  word for word the same).
+  helper is down every row reads "can't check: the helper isn't running", and
+  for a helper too old to report, the note above; never allowed.
+- **Who to grant.** The app macOS holds responsible for the helper, which the
+  helper reports with its permissions. With the developer install launchd runs
+  it inside `Vitruvian Remote Agent.app`, so that is the app; when this app runs
+  the helper as its child, macOS asks about this app instead. Rows that only
+  System Settings can change (Screen Recording, Accessibility, Full Disk
+  Access) open the right pane and show that app's icon to drag into the list,
+  and follow it if it changes. Automation and Local Network say macOS asks
+  the first time the helper uses them. For child mode this app's `Info.plist`
+  carries the same reasons as the helper's (a test keeps them word for word
+  the same).
 - **After upgrading from an install before the helper became an app**, grant
   them once more: macOS sees a new app.
 

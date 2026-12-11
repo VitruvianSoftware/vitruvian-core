@@ -550,7 +550,7 @@ bazel run //apps/mobile/vitruvian-remote/macagent:install
 That builds `Vitruvian Remote Agent.app` around the built binary in
 `~/Library/Application Support/com.vitruviansoftware.remote/Agent/` (its
 `Info.plist` is [`Resources/AgentInfo.plist`](Resources/AgentInfo.plist), with
-Remote's icon), signs it, links `~/.local/bin/vitruvian-remote-agent` to the
+the agent's version and Remote's icon), signs it, links `~/.local/bin/vitruvian-remote-agent` to the
 binary inside it, writes a LaunchAgent to `~/Library/LaunchAgents` that starts
 that binary, starts it, and **proves it answers** before reporting success.
 An install from before the app had a copy of the binary at
@@ -607,7 +607,9 @@ for today's). The installer therefore signs the app with a self-signed
 "Vitruvian Remote Agent" identity when one is in the login keychain, which
 makes the requirement *identifier + certificate* and stable across rebuilds.
 Without that identity it signs the app ad hoc, which still binds the
-`Info.plist` to it but changes with every build.
+`Info.plist` to it but changes with every build, so Accessibility, Full Disk
+Access, Automation and Screen Recording must all be granted again after every
+reinstall.
 Create it once (no admin rights, no trust settings needed):
 
 ```sh

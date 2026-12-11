@@ -113,6 +113,33 @@ public struct AgentClient: Sendable {
 
     public struct PermissionReportError: Error, Equatable {
         public let status: Int
+
+        public init(status: Int) {
+            self.status = status
+        }
+    }
+
+    /// One read of `/v1/permissions`, told apart enough for the menu: a
+    /// report, an agent from before the route (it answers 404), or no answer.
+    public enum PermissionFetch: Equatable, Sendable {
+        case report(HelperPermissionReport)
+        case tooOld
+        case unreachable
+    }
+
+    public func fetchPermissions() async -> PermissionFetch {
+        do {
+            return .report(try await permissionReport())
+        } catch {
+            return Self.permissionFetch(for: error)
+        }
+    }
+
+    /// What a failed read means: a 404 is an agent too old to have the route;
+    /// anything else (refused, timed out, a garbled reply) is no answer.
+    public static func permissionFetch(for error: Error) -> PermissionFetch {
+        if let refused = error as? PermissionReportError, refused.status == 404 { return .tooOld }
+        return .unreachable
     }
 
     /// The report in a `/v1/permissions` reply; an error for any status but 200.
