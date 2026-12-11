@@ -4,11 +4,10 @@ title: Privacy
 permalink: /privacy/
 # DRAFT: not built until the owner approves the text and removes this line.
 # Before publishing (see the PR description for the full list):
-#   - fill in the contact address (search for CONTACT) and the server location
-#     (search for LOCATION);
+#   - create the privacy@vitruviansoftware.dev mailbox or group, so mail to it
+#     reaches someone;
 #   - add a scheduled purge for Umami statistics and recordings, or change the
 #     "30 days" below to what is actually true;
-#   - publish only after the relay waitlist code has merged;
 #   - have a lawyer review it, including whether session recordings need consent
 #     where EU or UK visitors are concerned.
 published: false
@@ -153,7 +152,7 @@ computer and the password you type when signing in. Cloudflare handles it under
 - **Your AI app:** what it asks your computer to do.
 
 Everything else (relay data, sign-in data, statistics, recordings, error reports)
-is stored on servers we run ourselves, in LOCATION.
+is stored on servers we run ourselves, in the United States.
 
 We would disclose information if the law required it.
 
@@ -170,7 +169,8 @@ We would disclose information if the law required it.
 ## Your choices
 
 You can ask us what we hold about you, ask us to correct it, or ask us to delete
-your account, computers, activity and waitlist entry, by emailing CONTACT. We'll
+your account, computers, activity and waitlist entry, by emailing
+[privacy@vitruviansoftware.dev](mailto:privacy@vitruviansoftware.dev). We'll
 answer within 30 days. Deleted data can stay in backups for up to 7 more days.
 Our sign-in service keeps a security history of account changes that may still
 show your account existed after it is deleted.
@@ -191,7 +191,8 @@ it takes effect.
 
 ## Contact
 
-Vitruvian Software, LLC: CONTACT
+Vitruvian Software, LLC:
+[privacy@vitruviansoftware.dev](mailto:privacy@vitruviansoftware.dev)
 
 </div>
 </section>
