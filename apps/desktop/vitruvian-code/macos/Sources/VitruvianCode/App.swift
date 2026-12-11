@@ -22,13 +22,34 @@
 import SentryLite
 #endif
 import AppKit
+import MacPermissions
 import SwiftUI
 import VitruvianCodeCore
+import VitruvianCodePermissions
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     static weak var botManager: BotManager?
+    /// The permissions Code and its agents use: one center, so the first-run
+    /// step and Settings → Permissions show the same live statuses.
+    static let permissionCenter = PermissionCenter(requirements: CodePermissions.requirements())
     private var isTerminating = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Code has no setup flow to wait for (the bot token is a field in
+        // Settings), so the permissions step opens once launch has finished,
+        // on the next turn of the main queue. It opens only when the list
+        // holds a permission it hasn't shown before, and records what it
+        // showed, with the app's settings, when the window closes: a
+        // `--state-dir` test copy keeps its own record (AppState picks the
+        // settings when SwiftUI builds the menu bar scene, before this runs).
+        // The window brings itself to the front: Code is a menu bar app with
+        // no Dock icon.
+        DispatchQueue.main.async {
+            PermissionsWindowController.presentIfNeeded(
+                appName: "Vitruvian Code", center: Self.permissionCenter, defaults: AppPreferences.defaults)
+        }
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !isTerminating, let botManager = Self.botManager else {

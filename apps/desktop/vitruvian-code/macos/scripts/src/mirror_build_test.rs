@@ -47,14 +47,20 @@ fn test_mirror_build() {
         .expect("cp macos sources");
     assert!(status.success(), "cp macos sources failed");
 
-    // The syntax highlighter and the test helpers live outside this folder
-    // (packages/syntax-highlight, packages/macos-test-support), so the mirror
-    // carries its own copy of each beside macos/, and the export rewrites
-    // Package.swift's paths to them. Lay the files out the same way, with the
-    // same rewrites (tools/copybara/copy.bara.sky, "vitruvian-code").
+    // The syntax highlighter, the test helpers and the permissions package
+    // live outside this folder (packages/syntax-highlight,
+    // packages/macos-test-support, packages/macos-permissions/swift), so the
+    // mirror carries its own copy of each beside macos/, and the export
+    // rewrites Package.swift's paths to them. Lay the files out the same way,
+    // with the same rewrites (tools/copybara/copy.bara.sky, "vitruvian-code").
+    // Each pair is the folder under packages/ and its name in the mirror.
     let manifest_path = work.join("Package.swift");
     let mut manifest = fs::read_to_string(&manifest_path).expect("read Package.swift");
-    for package in ["syntax-highlight", "macos-test-support"] {
+    for (package, mirrored) in [
+        ("syntax-highlight", "syntax-highlight"),
+        ("macos-test-support", "macos-test-support"),
+        ("macos-permissions/swift", "macos-permissions"),
+    ] {
         let src = PathBuf::from(&test_srcdir)
             .join(&test_workspace)
             .join("packages")
@@ -62,7 +68,7 @@ fn test_mirror_build() {
         let status = Command::new("cp")
             .arg("-RL")
             .arg(&src)
-            .arg(mirror.join(package))
+            .arg(mirror.join(mirrored))
             .status()
             .unwrap_or_else(|e| panic!("cp {package}: {e}"));
         assert!(status.success(), "cp {package} failed");
@@ -71,7 +77,7 @@ fn test_mirror_build() {
             manifest.contains(&monorepo_path),
             "Package.swift no longer names {monorepo_path}; tools/copybara/copy.bara.sky rewrites exactly that"
         );
-        manifest = manifest.replace(&monorepo_path, &format!(r#"path: "../{package}""#));
+        manifest = manifest.replace(&monorepo_path, &format!(r#"path: "../{mirrored}""#));
     }
     fs::write(&manifest_path, manifest).expect("write Package.swift");
 

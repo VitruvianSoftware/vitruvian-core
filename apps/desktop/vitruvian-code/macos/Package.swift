@@ -46,6 +46,13 @@ let package = Package(
         // Courier (packages/macos-test-support); the mirror gets its own copy
         // at ../macos-test-support the same way.
         .package(path: "../../../../packages/macos-test-support"),
+        // The permissions step and Settings tab, shared with Vitruvian
+        // Courier and Speaker (packages/macos-permissions/swift); the mirror
+        // gets its own copy at ../macos-permissions the same way. Named, because
+        // a path package is otherwise known by its folder's name, which is
+        // `swift` here and `macos-permissions` in the mirror: the name keeps
+        // the `.product(…, package: "MacPermissions")` lines below the same in both.
+        .package(name: "MacPermissions", path: "../../../../packages/macos-permissions/swift"),
     ],
     targets: [
         // MUST MIRROR apps/desktop/vitruvian-code/macos/BUILD. These sources have TWO build
@@ -105,9 +112,22 @@ let package = Package(
             // nothing reads them at run time. `-x` alone leaves the debug map in.
             linkerSettings: [.unsafeFlags(["-Xlinker", "-x", "-Xlinker", "-S"], .when(configuration: .release))]
         ),
+        // The permissions the app shows up front and in Settings. A module of
+        // its own so the core and the tool stay free of the package. Swift 6
+        // mode, as the package.
+        .target(
+            name: "VitruvianCodePermissions",
+            dependencies: [.product(name: "MacPermissions", package: "MacPermissions")],
+            path: "Sources/VitruvianCodePermissions"
+        ),
         .executableTarget(
             name: "VitruvianCode",
-            dependencies: ["VitruvianCodeCore", "VitruvianCodeUI"],
+            dependencies: [
+                "VitruvianCodeCore",
+                "VitruvianCodePermissions",
+                "VitruvianCodeUI",
+                .product(name: "MacPermissions", package: "MacPermissions"),
+            ],
             path: "Sources/VitruvianCode",
             // The app shell is Swift 5 code. Only the shared core is Swift 6.
             swiftSettings: [.swiftLanguageMode(.v5)]
@@ -131,7 +151,9 @@ let package = Package(
             name: "VitruvianCodeTests",
             dependencies: [
                 "VitruvianCodeCore",
+                "VitruvianCodePermissions",
                 "VitruvianCodeUI",
+                .product(name: "MacPermissions", package: "MacPermissions"),
                 .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests",
