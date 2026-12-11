@@ -24,10 +24,13 @@
 #    apps/suites/vitruvian-relay/connector/.
 # 2. When the release PR merges, cuts the GitHub Release
 #    (tag: vitruvian-relay-connector-vX.Y.Z).
-# 3. On an Apple silicon Mac, builds
-#    //apps/suites/vitruvian-relay/connector/scripts:package (vrelay, its
-#    installer and desktop-commander), signs vrelay and install with the
-#    Developer ID, has Apple notarise them, and attaches
+# 3. On an Apple silicon Mac, builds the setup window
+#    (//apps/suites/vitruvian-relay/connector/setup) and
+#    //apps/suites/vitruvian-relay/connector/scripts:package (vrelay,
+#    Vitruvian Desktop Relay.app with the setup window inside it, the
+#    installer and desktop-commander), signs vrelay, both apps and install
+#    with the Developer ID, has Apple notarise the binaries and the app, and
+#    attaches
 #    vrelay-<version>-darwin-arm64.tar.gz, its .sha256 and the Claude Desktop
 #    extension vitruvian-desktop-relay-mcp-<version>.mcpb to the release.
 #    A last job lists the extension in the Official MCP Registry (see it).
@@ -40,8 +43,8 @@
 # VITRUVIAN_SIGNING_CERT_P12, VITRUVIAN_SIGNING_CERT_PASSWORD,
 # VITRUVIAN_NOTARY_API_KEY_P8, VITRUVIAN_NOTARY_KEY_ID and
 # VITRUVIAN_NOTARY_ISSUER_ID (the ones every Mac app here is released with).
-# Notarising is for the binaries: a bare executable cannot carry a stapled
-# ticket, and Gatekeeper looks the ticket up by the binary's hash.
+# Nothing is stapled (see the notarise step): Gatekeeper looks a ticket up
+# by the code's hash.
 name: vitruvian-relay-connector-release
 
 on:
@@ -202,10 +205,16 @@ jobs:
           REQUIRE_SIGNING: "1"
         run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
 
-      # -c opt: the connector that ships is the optimised build. --sign signs
-      # vrelay and install with the Developer ID (hardened runtime, secure
-      # timestamp). --expect-version fails the build when the tag's version is
-      # not the one in src/version.rs: the release PR moves both.
+      # -c opt: the connector that ships is the optimised build. The setup
+      # window (connector/setup) is a macOS-only app, so it is built here and
+      # handed to `package` with --setup-app; `bazel cquery` names the zip that
+      # build wrote (the same flags, so the same output). An optimised build's
+      # zip is compressed and `package` reads stored zips only, so it gets the
+      # app unpacked by ditto (which keeps the file modes). --sign signs
+      # vrelay, the setup window, then the app around it, then install, with
+      # the Developer ID (hardened runtime, secure timestamp). --expect-version
+      # fails the build when the tag's version is not the one in
+      # src/version.rs: the release PR moves both.
       - name: Build and sign the release package
         id: package
         env:
@@ -219,20 +228,45 @@ jobs:
           fi
           out="$RUNNER_TEMP/vrelay-release"
           rm -rf "$out"
+          bazel build -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup
+          files="$(bazel cquery -c opt --config=macos-app --output=files \
+            //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup)"
+          setup_zip="$(printf '%s\n' "$files" | grep -E '\.zip$' || true)"
+          if [ -z "$setup_zip" ] || [ "$(printf '%s\n' "$setup_zip" | wc -l | tr -d ' ')" != 1 ]; then
+            echo "::error::bazel cquery names no single setup app zip: $files"
+            exit 1
+          fi
+          # cquery's paths are the execution root's.
+          setup_zip="$(bazel info execution_root)/$setup_zip"
+          if [ ! -s "$setup_zip" ]; then
+            echo "::error::the setup app zip is not there: $setup_zip"
+            exit 1
+          fi
+          setup_dir="$RUNNER_TEMP/vrelay-setup"
+          rm -rf "$setup_dir"
+          ditto -x -k "$setup_zip" "$setup_dir"
+          setup_app="$setup_dir/Vitruvian Desktop Relay Setup.app"
           bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- \
-            --out "$out" --sign --expect-version "$version"
+            --out "$out" --sign --expect-version "$version" --setup-app "$setup_app"
           {
             echo "version=$version"
             echo "out=$out"
             echo "tarball=$out/vrelay-$version-darwin-arm64.tar.gz"
           } >> "$GITHUB_OUTPUT"
 
-      # Apple notarises the two signed binaries (the only Mach-O files that are
-      # ours; node_modules holds upstream's). A bare binary cannot be stapled:
-      # Gatekeeper finds the ticket by the binary's hash. notarytool exits 0
-      # even when Apple says Invalid, so the status is read, and Apple's log is
-      # printed when it is not Accepted.
-      - name: Notarise vrelay and install
+      # Apple notarises the two signed binaries and Vitruvian Desktop Relay.app
+      # with the setup window inside it (the only Mach-O files that are ours;
+      # node_modules holds upstream's). The app goes as `ditto --keepParent`
+      # makes it, so the bundle and its signatures reach Apple as they ship.
+      # notarytool exits 0 even when Apple says Invalid, so the status is read,
+      # and Apple's log is printed when it is not Accepted.
+      #
+      # Do not staple. `package` seals the app's tree hash into the signed
+      # `install`, and stapling adds Contents/CodeResources to the app, so every
+      # `install --from` would then fail its hash check. Releases are fetched
+      # with curl, which sets no quarantine flag, so macOS never looks for a
+      # stapled ticket; a bare binary cannot hold one anyway.
+      - name: Notarise vrelay, install and the app
         env:
           NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}
@@ -261,6 +295,14 @@ jobs:
             cp "$folder/$f" "$work/submit/$f"
           done
           ditto -c -k "$work/submit" "$work/vrelay-binaries.zip"
+          app="$folder/Vitruvian Desktop Relay.app"
+          setup="$app/Contents/Helpers/Vitruvian Desktop Relay Setup.app"
+          if [ ! -d "$setup" ]; then
+            echo "::error::the release's app has no setup window: $setup"
+            exit 1
+          fi
+          codesign --verify --strict --deep "$app"
+          ditto -c -k --keepParent "$app" "$work/vrelay-app.zip"
           key="$work/AuthKey.p8"
           if printf '%s' "$NOTARY_API_KEY_P8" | grep -q -- '-----BEGIN'; then
             printf '%s\n' "$NOTARY_API_KEY_P8" > "$key"
@@ -268,22 +310,25 @@ jobs:
             printf '%s' "$NOTARY_API_KEY_P8" | tr -d ' \r\n' | base64 --decode > "$key"
           fi
           grep -q -- '-----BEGIN' "$key" || { echo "::error::NOTARY_API_KEY_P8 is neither a PEM key nor base64 of one"; exit 1; }
-          result="$work/result.json"
-          xcrun notarytool submit "$work/vrelay-binaries.zip" \
-            --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
-            --wait --output-format json > "$result"
-          cat "$result"
-          status="$(plutil -extract status raw -o - "$result")"
-          id="$(plutil -extract id raw -o - "$result")"
-          if [ "$status" != "Accepted" ]; then
-            xcrun notarytool log "$id" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
-            echo "::error::Apple did not accept the binaries (status: $status, submission $id)"
-            exit 1
-          fi
+          for zip in vrelay-binaries.zip vrelay-app.zip; do
+            result="$work/${zip%.zip}.json"
+            xcrun notarytool submit "$work/$zip" \
+              --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" \
+              --wait --output-format json > "$result"
+            cat "$result"
+            status="$(plutil -extract status raw -o - "$result")"
+            id="$(plutil -extract id raw -o - "$result")"
+            if [ "$status" != "Accepted" ]; then
+              xcrun notarytool log "$id" --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID" || true
+              echo "::error::Apple did not accept $zip (status: $status, submission $id)"
+              exit 1
+            fi
+          done
           # What ships is what was signed, by exactly the identity that was
-          # imported: both binaries carry its certificate and its team and
-          # satisfy the code requirement the updater holds them to (a Developer
-          # ID Application certificate of that team), and vrelay reports its version.
+          # imported: both binaries and both apps carry its certificate and its
+          # team and satisfy the code requirement the updater holds them to (a
+          # Developer ID Application certificate of that team), and vrelay
+          # reports its version.
           line="$(security find-identity -v -p codesigning | grep -m1 'Developer ID Application:')"
           authority="$(printf '%s' "$line" | sed -E 's/^[^"]*"(Developer ID Application: [^"]*)".*$/\1/')"
           team="$(printf '%s' "$authority" | sed -E 's/^.*\(([A-Z0-9]{10})\)$/\1/')"
@@ -298,6 +343,18 @@ jobs:
             got_team="$(printf '%s\n' "$info" | sed -n 's/^TeamIdentifier=//p')"
             if [ "$got_authority" != "$authority" ] || [ "$got_team" != "$team" ]; then
               echo "::error::$f is signed by '$got_authority' ($got_team), not by '$authority' ($team)"
+              exit 1
+            fi
+          done
+          # The app and the setup window inside it, with everything nested in
+          # each (--deep).
+          for a in "$app" "$setup"; do
+            codesign --verify --strict --deep -R="$requirement" "$a"
+            info="$(codesign -dvv "$a" 2>&1)"
+            got_authority="$(printf '%s\n' "$info" | sed -n 's/^Authority=//p' | head -n 1)"
+            got_team="$(printf '%s\n' "$info" | sed -n 's/^TeamIdentifier=//p')"
+            if [ "$got_authority" != "$authority" ] || [ "$got_team" != "$team" ]; then
+              echo "::error::$a is signed by '$got_authority' ($got_team), not by '$authority' ($team)"
               exit 1
             fi
           done

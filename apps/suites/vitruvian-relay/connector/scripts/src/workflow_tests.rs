@@ -236,7 +236,7 @@ fn permissions_are_given_per_job_and_id_token_only_to_the_registry_job() {
 #[test]
 fn the_apple_key_is_written_under_a_private_umask() {
     let j = job(&workflow(), "publish-package");
-    let notarise = at(&j, "name: Notarise vrelay and install");
+    let notarise = at(&j, &format!("name: {NOTARISE_STEP}"));
     let umask = j
         .lines()
         .position(|l| l.trim() == "umask 077")
@@ -259,7 +259,7 @@ fn both_binaries_are_held_to_the_identity_that_signed_them_not_to_a_pattern() {
     let j = job(&workflow(), "publish-package");
     let step: String = j
         .lines()
-        .skip(at(&j, "name: Notarise vrelay and install"))
+        .skip(at(&j, &format!("name: {NOTARISE_STEP}")))
         .collect::<Vec<_>>()
         .join("\n");
     // Not a grep for any of two words.
@@ -284,4 +284,171 @@ fn both_binaries_are_held_to_the_identity_that_signed_them_not_to_a_pattern() {
         "the workflow's requirement is not the updater's:\n{in_workflow}\n{shipped}"
     );
     assert!(step.contains(r#"codesign --verify --strict -R="$requirement" "$folder/$f""#));
+}
+
+/// The text of the step of `job` named `name`, from its `- name:` line to the
+/// next step's.
+fn step(job: &str, name: &str) -> String {
+    let lines: Vec<&str> = job.lines().collect();
+    let start = at(job, &format!("- name: {name}"));
+    let end = lines[start + 1..]
+        .iter()
+        .position(|l| {
+            l.trim_start().starts_with("- name:") || l.trim_start().starts_with("- uses:")
+        })
+        .map_or(lines.len(), |i| start + 1 + i);
+    lines[start..end].join("\n")
+}
+
+/// The shell commands of `text` with `\`-continued lines joined into one.
+fn commands(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for line in text.lines() {
+        let t = line.trim();
+        if let Some(head) = t.strip_suffix('\\') {
+            cur.push_str(head);
+            cur.push(' ');
+        } else {
+            cur.push_str(t);
+            out.push(std::mem::take(&mut cur));
+        }
+    }
+    out
+}
+
+const SETUP_TARGET: &str =
+    "//apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup";
+const NOTARISE_STEP: &str = "Notarise vrelay, install and the app";
+
+#[test]
+fn the_setup_window_is_built_and_packaged_into_the_release() {
+    let j = job(&workflow(), "publish-package");
+    let s = step(&j, "Build and sign the release package");
+    let cmds = commands(&s);
+    // Built with the same flags the path is then asked for with, so the zip
+    // named is the one this build wrote; and before `package` runs.
+    let build = format!("bazel build -c opt --config=macos-app {SETUP_TARGET}");
+    let built = cmds
+        .iter()
+        .position(|c| c.contains(&build))
+        .unwrap_or_else(|| panic!("the setup app is not built with {build:?}:\n{s}"));
+    let asked = cmds
+        .iter()
+        .position(|c| {
+            c.contains("bazel cquery -c opt --config=macos-app --output=files")
+                && c.contains(SETUP_TARGET)
+        })
+        .unwrap_or_else(|| panic!("the zip's path is not asked of bazel cquery:\n{s}"));
+    let packaged = cmds
+        .iter()
+        .position(|c| {
+            c.contains("bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package")
+        })
+        .expect("the package command");
+    // An optimised build's zip is compressed (`package` reads stored zips
+    // only), so the app is unpacked from it and `package` gets the folder.
+    let unpacked = cmds
+        .iter()
+        .position(|c| c == r#"ditto -x -k "$setup_zip" "$setup_dir""#)
+        .unwrap_or_else(|| panic!("the setup zip is not unpacked with ditto:\n{s}"));
+    assert!(s.contains(r#"setup_app="$setup_dir/Vitruvian Desktop Relay Setup.app""#));
+    assert!(
+        built < asked && asked < unpacked && unpacked < packaged,
+        "{built} {asked} {unpacked} {packaged}"
+    );
+    // `package` is given it, and still signs and checks the version.
+    let pkg = &cmds[packaged];
+    for flag in [
+        "--setup-app \"$setup_app\"",
+        "--sign",
+        "--expect-version \"$version\"",
+    ] {
+        assert!(pkg.contains(flag), "{flag} is not passed to package: {pkg}");
+    }
+    // No guessed bazel-bin path.
+    assert!(
+        !s.contains("bazel-bin/"),
+        "a hard-coded bazel-bin path:\n{s}"
+    );
+}
+
+#[test]
+fn the_app_is_notarised_as_a_bundle_and_held_to_the_identity_that_signed_it() {
+    let j = job(&workflow(), "publish-package");
+    let s = step(&j, NOTARISE_STEP);
+    let cmds = commands(&s);
+    // The app goes to Apple whole: ditto keeps the bundle and its signatures.
+    assert!(
+        cmds.iter()
+            .any(|c| c.starts_with("ditto -c -k --keepParent \"$app\" ")),
+        "the app is not zipped with ditto --keepParent:\n{s}"
+    );
+    assert!(s.contains("app=\"$folder/Vitruvian Desktop Relay.app\""));
+    assert!(s.contains("setup=\"$app/Contents/Helpers/Vitruvian Desktop Relay Setup.app\""));
+    // Every submission waits for Apple's answer, and both zips are submitted.
+    let submits: Vec<&String> = cmds
+        .iter()
+        .filter(|c| c.contains("notarytool submit"))
+        .collect();
+    assert!(!submits.is_empty(), "no notarytool submit:\n{s}");
+    for c in &submits {
+        assert!(c.contains("--wait"), "a submission that does not wait: {c}");
+    }
+    assert!(s.contains("for zip in vrelay-binaries.zip vrelay-app.zip; do"));
+    // Apple's log is printed when it is not Accepted.
+    assert!(s.contains("xcrun notarytool log \"$id\""));
+    // Both apps, everything nested in them, against the updater's requirement.
+    assert!(s.contains(r#"for a in "$app" "$setup"; do"#), "{s}");
+    assert!(
+        s.contains(r#"codesign --verify --strict --deep -R="$requirement" "$a""#),
+        "the apps are not verified with --deep against the requirement:\n{s}"
+    );
+    let verify_apps = at(
+        &s,
+        r#"codesign --verify --strict --deep -R="$requirement" "$a""#,
+    );
+    assert!(at(&s, "requirement=") < verify_apps);
+    // And, like the binaries, each is signed by exactly the imported identity.
+    let after: String = s.lines().skip(verify_apps).collect::<Vec<_>>().join("\n");
+    assert!(
+        after.contains(r#"info="$(codesign -dvv "$a" 2>&1)""#),
+        "{after}"
+    );
+    assert!(
+        after.contains(r#"[ "$got_authority" != "$authority" ]"#),
+        "{after}"
+    );
+    assert!(after.contains(r#"[ "$got_team" != "$team" ]"#), "{after}");
+}
+
+#[test]
+fn nothing_is_stapled_and_the_workflow_says_why() {
+    let w = workflow();
+    // Stapling writes Contents/CodeResources into the app after `package`
+    // sealed its tree hash into `install`: every `install --from` would fail.
+    assert!(!w.contains("stapler"), "the release staples something");
+    let j = job(&w, "publish-package");
+    let s = step(&j, NOTARISE_STEP);
+    // The comment block right above the step.
+    let lines: Vec<&str> = j.lines().collect();
+    let mut comment: Vec<&str> = lines[..at(&j, &format!("- name: {NOTARISE_STEP}"))]
+        .iter()
+        .rev()
+        .take_while(|l| l.trim_start().starts_with('#'))
+        .copied()
+        .collect();
+    comment.reverse();
+    let comment = comment.join("\n");
+    for why in [
+        "staple",
+        "Contents/CodeResources",
+        "install --from",
+        "quarantine",
+    ] {
+        assert!(
+            comment.contains(why) || s.contains(why),
+            "the reason for not stapling does not mention {why:?}"
+        );
+    }
 }

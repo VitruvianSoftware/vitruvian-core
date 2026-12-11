@@ -44,11 +44,14 @@ shasum -a 256 -c "vrelay-$v-darwin-arm64.tar.gz.sha256" && tar -xzf "vrelay-$v-d
 "vrelay-$v/install" --from "vrelay-$v"
 ```
 
-The two bare binaries in a release (`vrelay` and `install`) are signed with
-our Developer ID and notarized. The app bundle (`Vitruvian Desktop Relay.app`) is
-signed too; notarizing it is coming in a separate change to the release
-workflow. A release fetched with `curl`, as above, is not marked as
-downloaded, so macOS does not check notarization for it either way.
+The two bare binaries in a release (`vrelay` and `install`) and the app
+bundle (`Vitruvian Desktop Relay.app`, with the setup window inside it) are
+signed with our Developer ID and notarized. Nothing is stapled, on purpose:
+stapling writes the ticket into the app (`Contents/CodeResources`), and the
+signed `install` holds the app's hash as it was built, so every `install
+--from` would then refuse the app. A release fetched with `curl`, as above,
+is not marked as downloaded, so macOS never looks for a stapled ticket; it
+can still look the ticket up online by the code's hash.
 `install --from` checks the signature and refuses a binary that does not
 have one; it never signs anything itself. The rest of the tarball is not
 signed, so it is pinned by the signed `install`: when the release is built,
