@@ -5,9 +5,10 @@ permalink: /privacy/
 # DRAFT: not built until the owner approves the text and removes this line.
 # Before publishing (see the PR description for the full list):
 #   - create the privacy@vitruviansoftware.dev mailbox or group, so mail to it
-#     reaches someone;
-#   - add a scheduled purge for Umami statistics and recordings, or change the
-#     "30 days" below to what is actually true;
+#     reaches someone (a group must let anyone on the web post: groups made
+#     through the Cloud Identity API only accept mail from inside the org);
+#   - statistics and recordings have no automatic deletion yet, and the page
+#     says so; once a scheduled purge exists, state its period instead;
 #   - have a lawyer review it, including whether session recordings need consent
 #     where EU or UK visitors are concerned.
 published: false
@@ -67,7 +68,8 @@ Whatever you type into a form field is masked before it leaves your browser, so
 we never see it. Recordings are stored only on our own Umami server.
 
 Umami can't tell us who a visitor is, so we can't look up or delete one person's
-statistics or recordings. We keep them for 30 days.
+statistics or recordings. We don't delete them on a schedule yet, so they stay
+until we delete them ourselves.
 
 **Error reports.** If a page hits an error, your browser sends a report to our
 own error tracker (Sentry, which we run ourselves): the page, your browser and
@@ -162,7 +164,7 @@ We would disclose information if the law required it.
 |---|---|
 | Relay activity records | 30 days |
 | Waitlist entries | Until you remove yourself, or 12 months after your last visit |
-| Statistics and session recordings | 30 days |
+| Statistics and session recordings | Until we delete them (no automatic deletion yet) |
 | Your account and computers | Until you ask us to delete them |
 | Backups of the relay, sign-in and statistics databases | 7 days |
 
