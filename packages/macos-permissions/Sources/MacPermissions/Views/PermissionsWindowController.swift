@@ -19,10 +19,13 @@
 // SOFTWARE.
 
 import AppKit
+import Combine
 import SwiftUI
 
-/// The window that shows the permissions step. One at a time: presenting again
-/// while it is open brings the same window to the front.
+/// The window that shows the permissions step: a floating panel that never
+/// takes focus, so it stays in view beside System Settings while the person
+/// works there. One at a time: presenting again while it is open brings the
+/// same panel to the front.
 @MainActor
 public final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     static let width: CGFloat = 560
@@ -33,14 +36,12 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     /// Brings the window to the front. Tests swap it for one that shows the
     /// window invisibly, so they never take focus from the person at the Mac.
     static var bringToFront: @MainActor (NSWindow) -> Void = { window in
-        // A menu bar app has no Dock icon; without activating, its window opens
-        // behind the app the person is using. Since macOS 14 activation is
-        // cooperative: `activate()` is a request the system may decline (and
-        // `activate(ignoringOtherApps:)` is deprecated), so the window is also
-        // ordered front on its own, which needs no activation.
-        NSApplication.shared.activate()
-        window.makeKeyAndOrderFront(nil)
+        // The panel floats above other apps' windows without the app being
+        // active, so it doesn't activate: whatever app the person is in (System
+        // Settings, once a row opens it) keeps focus. A non-activating panel
+        // can still be key, so its buttons' keyboard shortcuts work.
         window.orderFrontRegardless()
+        window.makeKey()
     }
 
     /// Runs once, when the window closes by Continue, Skip or the close button.
@@ -48,24 +49,42 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     /// Set as the window closes, so presenting again opens a fresh window
     /// rather than reviving this one.
     private var isClosing = false
+    /// Docks the panel beside System Settings when a row opens it.
+    let sidecar: Sidecar
+    /// The drag section, and the spotlight while its icon is dragged.
+    let guide: DragGuideModel
+    private var paneOpened: AnyCancellable?
 
-    init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
-        let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: Self.width, height: 480),
-            styleMask: [.titled, .closable],
-            backing: .buffered,
-            defer: true)
-        window.title = "Grant System Permissions"
-        window.titleVisibility = .hidden
-        window.titlebarAppearsTransparent = true
-        window.isReleasedWhenClosed = false
-        window.isRestorable = false
+    convenience init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
+        self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
+    }
+
+    /// Tests pass a `sidecar` environment that reads fake windows, and a drop
+    /// guide environment and spotlight that never touch the screen.
+    init(
+        appName: String, center: PermissionCenter, sidecar environment: SidecarEnvironment,
+        dropGuide: DropGuideEnvironment = .live, spotlight: (any SpotlightPresenting)? = nil,
+        onClose: (() -> Void)?
+    ) {
+        let window = PermissionsPanel(width: Self.width)
         self.onClose = onClose
+        sidecar = Sidecar(panel: window, environment: environment)
+        guide = DragGuideModel(
+            center: center,
+            dropGuide: DropGuide(panel: window, spotlight: spotlight ?? SpotlightPanel(), environment: dropGuide),
+            osVersion: dropGuide.osVersion)
         super.init(window: window)
 
-        let root = PermissionsOnboardingView(appName: appName, center: center) { [weak self] in self?.finish() }
+        let root = PermissionsOnboardingView(appName: appName, center: center, guide: guide) { [weak self] in
+            self?.finish()
+        }
             .frame(width: Self.width)
+            // The panel's background is clear, so the view draws it.
+            .background(Color(nsColor: .windowBackgroundColor))
         let hosting = NSHostingController(rootView: root)
+        // The content runs up under the hidden title bar: no safe area, so the
+        // panel is exactly as tall as the content.
+        hosting.safeAreaRegions = []
         // The window follows the content's height as the rows' statuses arrive.
         hosting.sizingOptions = [.preferredContentSize]
         window.contentViewController = hosting
@@ -73,6 +92,12 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         // out yet; size it to the content now so it opens at its real size.
         window.setContentSize(hosting.view.fittingSize)
         window.delegate = self
+
+        // A row opened a System Settings pane: dock beside it. Sent on the
+        // main actor, so this runs there.
+        paneOpened = center.settingsPaneOpened.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.sidecar.join(target: .settings) }
+        }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -116,6 +141,9 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
     public func windowWillClose(_ notification: Notification) {
         isClosing = true
+        paneOpened = nil
+        sidecar.stop()
+        guide.tearDown()
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {
@@ -125,5 +153,61 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             }
         }
         onClose?()
+    }
+}
+
+/// The permissions step's panel: titled and closable but with no title or
+/// traffic lights showing, floating, on every Space, and never activating the
+/// app. SwiftUI draws its background.
+final class PermissionsPanel: NSPanel {
+    init(width: CGFloat) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: width, height: 480),
+            styleMask: [.titled, .closable, .nonactivatingPanel, .fullSizeContentView],
+            backing: .buffered,
+            defer: true)
+        title = "Grant System Permissions"
+        titleVisibility = .hidden
+        titlebarAppearsTransparent = true
+        for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            standardWindowButton(button)?.isHidden = true
+        }
+        isFloatingPanel = true
+        level = .floating
+        hidesOnDeactivate = false
+        becomesKeyOnlyIfNeeded = true
+        isMovableByWindowBackground = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        isOpaque = false
+        backgroundColor = .clear
+        isReleasedWhenClosed = false
+        isRestorable = false
+    }
+}
+
+extension PermissionsPanel: DockablePanel {
+    func sidecarMove(to frame: CGRect, by move: DockMove) {
+        guard move != .jump else {
+            setFrame(frame, display: true)
+            return
+        }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = move.duration
+            context.timingFunction = CAMediaTimingFunction(name: move.timing)
+            animator().setFrame(frame, display: true)
+        }
+    }
+
+    func sidecarHide() {
+        orderOut(nil)
+    }
+
+    func sidecarShow() {
+        // Front without focus: System Settings stays the active app.
+        orderFrontRegardless()
+    }
+
+    func sidecarDisplayLink(target: Any, selector: Selector) -> CADisplayLink? {
+        displayLink(target: target, selector: selector)
     }
 }

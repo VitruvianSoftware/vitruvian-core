@@ -42,6 +42,19 @@ public final class PermissionCenter: ObservableObject {
     /// request at a time, and two macOS dialogs shouldn't stack), so every
     /// Allow button reads this.
     public var isAnyAsking: Bool { !asking.isEmpty }
+    /// Sends a permission each time a row hands the person to its System
+    /// Settings pane: Open Settings, a helper row that can't ask, and an ask
+    /// that ends in Settings (Accessibility, Screen Recording, Full Disk
+    /// Access). The permissions window docks beside System Settings on it.
+    /// Sent on the main actor.
+    public var settingsPaneOpened: AnyPublisher<MacPermission, Never> { paneOpened.eraseToAnyPublisher() }
+    private let paneOpened = PassthroughSubject<MacPermission, Never>()
+    /// The ID of the row whose System Settings pane opened last, as
+    /// `settingsPaneOpened` says. The docked panel's drag section follows it.
+    @Published private(set) var lastOpenedPane: String?
+    /// The permissions macOS doesn't ask for in a dialog of its own: asking
+    /// opens their Settings pane (see `LivePermissionAsker.ask`).
+    static let askEndsInSettings: Set<MacPermission> = [.accessibility, .screenRecording, .fullDiskAccess]
 
     // Internal so tests can see which source and asker the center built.
     let local: any PermissionStatusSource
@@ -138,7 +151,7 @@ public final class PermissionCenter: ObservableObject {
             // Only a row that has never been asked can show a dialog: macOS
             // doesn't ask again after a "No", so the rest go to Settings.
             guard requirement.helperCanAsk, statuses[id]?.overall == .notDetermined else {
-                asker.openSettings(requirement.permission)
+                openPane(requirement)
                 return
             }
             guard asking.isEmpty else { return }
@@ -146,7 +159,7 @@ public final class PermissionCenter: ObservableObject {
             defer { asking.remove(id) }
             let taken = await asker.askHelper(requirement)
             // A cancelled task never got an answer from the person, so it isn't a "No".
-            if !taken, !Task.isCancelled { asker.openSettings(requirement.permission) }
+            if !taken, !Task.isCancelled { openPane(requirement) }
             await refresh([requirement])
         case .local:
             // One dialog at a time, whoever asks: a second ask while another
@@ -159,6 +172,7 @@ public final class PermissionCenter: ObservableObject {
             // spinner going after the answer is in.
             defer { asking.remove(id) }
             await asker.ask(requirement)
+            if Self.askEndsInSettings.contains(requirement.permission) { notePaneOpened(requirement) }
             await refresh([requirement])
         }
     }
@@ -166,7 +180,19 @@ public final class PermissionCenter: ObservableObject {
     /// The person clicked Open Settings on a row.
     public func openSettings(_ id: String) {
         guard let requirement = requirements.first(where: { $0.id == id }) else { return }
+        openPane(requirement)
+    }
+
+    /// Opens `requirement`'s pane and says so.
+    private func openPane(_ requirement: PermissionRequirement) {
         asker.openSettings(requirement.permission)
+        notePaneOpened(requirement)
+    }
+
+    /// `requirement`'s pane is open: on `settingsPaneOpened`, and in `lastOpenedPane`.
+    private func notePaneOpened(_ requirement: PermissionRequirement) {
+        lastOpenedPane = requirement.id
+        paneOpened.send(requirement.permission)
     }
 
     /// Starts polling for as long as at least one view holds a token. Polling
