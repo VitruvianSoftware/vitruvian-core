@@ -27,24 +27,43 @@ public struct PermissionRow: View {
     static let dragHint =
         "Click + below the list in System Settings, then drag the icon above into the window that opens."
 
+    /// The hint under a row's icon on `osVersion`, for the app at `appURL`:
+    /// "+" opens a window to drag into only from macOS 27.3; before, the icon
+    /// goes straight into the list, or "+" adds the app. Either way the app may
+    /// be listed already, switched off: a `denied` status doesn't say whether
+    /// it is, so the hint covers both.
+    static func dragHint(for osVersion: OperatingSystemVersion, appURL: URL) -> String {
+        let name = Instructions.appName(appURL)
+        guard GuideConstants.usesOpenPanel(osVersion) else { return Instructions.dragOrPlus(appName: name) }
+        return dragHint + " " + Instructions.alreadyListed(appName: name)
+    }
+
     private let requirement: PermissionRequirement
     private let status: RequirementStatus?
     private let isAsking: Bool
+    private let isAnyAsking: Bool
     private let onAllow: () -> Void
     private let onOpenSettings: () -> Void
+    /// The row the docked panel's drag section is for: that row leaves the icon to the section.
+    @Environment(\.dragSectionRowID) private var dragSectionRowID
+    @Environment(\.macOSVersion) private var osVersion
 
     /// A nil `status` means the first check hasn't finished yet. `isAsking` is
-    /// true while the row's ask runs (`PermissionCenter.asking`).
+    /// true while the row's ask runs (`PermissionCenter.asking`). `isAnyAsking`
+    /// is true while any row's ask runs (`PermissionCenter.isAnyAsking`); it
+    /// disables every Allow button, since asks go one at a time.
     public init(
         requirement: PermissionRequirement,
         status: RequirementStatus?,
         isAsking: Bool = false,
+        isAnyAsking: Bool = false,
         onAllow: @escaping () -> Void,
         onOpenSettings: @escaping () -> Void
     ) {
         self.requirement = requirement
         self.status = status
         self.isAsking = isAsking
+        self.isAnyAsking = isAnyAsking
         self.onAllow = onAllow
         self.onOpenSettings = onOpenSettings
     }
@@ -79,10 +98,10 @@ public struct PermissionRow: View {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let appURL = requirement.draggableAppURL(for: status) {
+                if let appURL = requirement.draggableAppURL(for: status), dragSectionRowID != requirement.id {
                     VStack(alignment: .leading, spacing: 6) {
                         DraggableAppIcon(appURL: appURL)
-                        Text(Self.dragHint).font(.caption).foregroundStyle(.secondary)
+                        Text(Self.dragHint(for: osVersion, appURL: appURL)).font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(.top, 4)
@@ -98,12 +117,18 @@ public struct PermissionRow: View {
                 if let action = RowAction(requirement: requirement, status: status) {
                     Button(action.title, action: action == .allow ? onAllow : onOpenSettings)
                         .fixedSize()
-                        .disabled(isAsking)
+                        .disabled(Self.isDisabled(action: action, isAsking: isAsking, isAnyAsking: isAnyAsking))
                         .accessibilityLabel(action.accessibilityLabel(for: requirement.permission))
                 }
             }
         }
         .padding(.vertical, 6)
+    }
+
+    /// A button is off while its own row asks. Every Allow button is also off
+    /// while any row asks: asks go one at a time. Open Settings still works.
+    static func isDisabled(action: RowAction, isAsking: Bool, isAnyAsking: Bool) -> Bool {
+        isAsking || (action == .allow && isAnyAsking)
     }
 
     @ViewBuilder private var statusView: some View {
@@ -135,6 +160,29 @@ private struct PillView: View {
 }
 
 // MARK: - What a row shows, worked out without drawing
+
+/// Which row the drag section above the list is for (`dragSectionRowID`).
+private struct DragSectionRowKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+private struct MacOSVersionKey: EnvironmentKey {
+    static let defaultValue = ProcessInfo.processInfo.operatingSystemVersion
+}
+
+extension EnvironmentValues {
+    /// The ID of the row the drag section above the list is for, if one shows.
+    var dragSectionRowID: String? {
+        get { self[DragSectionRowKey.self] }
+        set { self[DragSectionRowKey.self] = newValue }
+    }
+
+    /// The macOS version the rows word their hints for: the running one, unless a test sets another.
+    var macOSVersion: OperatingSystemVersion {
+        get { self[MacOSVersionKey.self] }
+        set { self[MacOSVersionKey.self] = newValue }
+    }
+}
 
 /// The words and colour on a status pill.
 struct StatusPill: Equatable {
@@ -181,12 +229,14 @@ enum RowAction: Equatable {
 
     /// Nil when there is nothing to do: granted, or the first check is still
     /// running. A helper's permission can't be asked for from this app, so a
-    /// helper's row only ever opens Settings.
-    init?(status: RequirementStatus?, origin: StatusOrigin) {
+    /// helper's row opens Settings, unless the helper can ask (`helperCanAsk`)
+    /// and the permission hasn't been asked yet. After a "No" or when the state
+    /// is unknown it is Settings again: macOS never asks twice.
+    init?(status: RequirementStatus?, origin: StatusOrigin, helperCanAsk: Bool = false) {
         switch status?.overall {
         case .notDetermined:
             if case .helper = origin {
-                self = .openSettings
+                self = helperCanAsk ? .allow : .openSettings
             } else {
                 self = .allow
             }
@@ -208,7 +258,7 @@ enum RowAction: Equatable {
     ///   person drags the app in.
     init?(requirement: PermissionRequirement, status: RequirementStatus?) {
         guard case .local = requirement.origin, let status else {
-            self.init(status: status, origin: requirement.origin)
+            self.init(status: status, origin: requirement.origin, helperCanAsk: requirement.helperCanAsk)
             return
         }
         switch requirement.permission {
@@ -226,7 +276,7 @@ enum RowAction: Equatable {
             guard status.overall != .granted else { return nil }
             self = .openSettings
         default:
-            self.init(status: status, origin: requirement.origin)
+            self.init(status: status, origin: requirement.origin, helperCanAsk: requirement.helperCanAsk)
         }
     }
 

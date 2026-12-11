@@ -1,6 +1,6 @@
 {
   "name": "vitruvian-desktop-relay-mcp",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "Check on and control Vitruvian Desktop Relay on this Mac. Needs the vrelay connector installed.",
   "author": {
     "name": "VitruvianSoftware",

@@ -270,10 +270,28 @@ fn le32(b: &[u8], at: usize) -> Result<u32> {
 /// Reads a zip [`zip`] wrote (stored files only), checking every CRC. Refuses
 /// absolute paths, `..`, and a name twice.
 pub fn unzip(bytes: &[u8]) -> Result<Vec<Entry>> {
+    read_zip(bytes, false)
+}
+
+/// [`unzip`] for a zip of an app bundle (what `macos_application` writes):
+/// folder entries (`Name.app/`, a name ending in `/`) are allowed and left
+/// out, since a file's folders are made when it is written, and a link is
+/// refused. Stored files only, as [`unzip`]. Everything else is as strict.
+pub fn unzip_tree(bytes: &[u8]) -> Result<Vec<Entry>> {
+    read_zip(bytes, true)
+}
+
+fn read_zip(bytes: &[u8], tree: bool) -> Result<Vec<Entry>> {
     let end = bytes
         .windows(4)
         .rposition(|w| w == [0x50, 0x4b, 0x05, 0x06])
         .ok_or("not a zip: no end-of-directory record")?;
+    // A zip64 archive says so with a locator just before the end record, and
+    // with counts or an offset that are all ones there. Nothing here reads one.
+    let zip64_locator = end >= 20 && bytes[end - 20..end - 16] == [0x50, 0x4b, 0x06, 0x07];
+    if zip64_locator || le16(bytes, end + 10)? == 0xffff || le32(bytes, end + 16)? == 0xffff_ffff {
+        return Err("it is a zip64 archive, which this reader does not support".into());
+    }
     let count = le16(bytes, end + 10)? as usize;
     let mut at = le32(bytes, end + 16)? as usize;
     let mut out: Vec<Entry> = Vec::new();
@@ -299,8 +317,22 @@ pub fn unzip(bytes: &[u8]) -> Result<Vec<Entry>> {
         if method != 0 {
             return Err(format!("{name} is compressed: this reads stored zips only"));
         }
-        if name.starts_with('/') || name.split('/').any(|p| p == ".." || p.is_empty()) {
+        // A folder entry of a bundle's zip: nothing to read.
+        let folder = tree && name.ends_with('/');
+        let plain = if folder {
+            &name[..name.len() - 1]
+        } else {
+            &name
+        };
+        if plain.starts_with('/') || plain.split('/').any(|p| p == ".." || p.is_empty()) {
             return Err(format!("{name} is not a plain relative path"));
+        }
+        if folder {
+            at += 46 + name_len + extra_len + comment_len;
+            continue;
+        }
+        if tree && (attrs >> 16) & 0o170000 == 0o120000 {
+            return Err(format!("{name} is a link: a bundle's zip holds files"));
         }
         if out.iter().any(|e| e.path == name) {
             return Err(format!("{name} is in the zip twice"));
