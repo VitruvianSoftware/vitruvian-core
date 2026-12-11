@@ -501,7 +501,7 @@ fn permission_check(
 /// | 0 | done: the report was printed, or the request was handled |
 /// | 1 | vrelay is not running (or stopped while waiting) |
 /// | 2 | `--ask` timed out: not taken in 120 s (the request is withdrawn), or taken but not answered in 600 s |
-/// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument |
+/// | 64 | usage: an unknown key, or one that cannot be asked about (Full Disk Access, Screen Recording), or a missing or extra argument (after `--terminal` and `--probe` too) |
 /// | 74 | the request could not be written |
 /// | 75 | "another permission request is waiting": one that has not expired is already in the file |
 /// | 129, 130, 143 | `--ask` was stopped by SIGHUP, SIGINT or SIGTERM and took its request back (SIGKILL cannot be caught) |
@@ -515,25 +515,21 @@ fn main() {
                 .map(|()| offer_permissions(&cfg))
         }
         Some("status") => cmd_status(&cfg),
-        Some("permissions") => match std::env::args().nth(2) {
-            None => cmd_permissions(&cfg, false),
-            Some(a) if a == "--terminal" && std::env::args().len() == 3 => {
-                cmd_permissions(&cfg, true)
+        Some("permissions") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            match permissions::parse_mode(&rest) {
+                Ok(permissions::Mode::Window) => cmd_permissions(&cfg, false),
+                Ok(permissions::Mode::Terminal) => cmd_permissions(&cfg, true),
+                Ok(permissions::Mode::Probe) => cmd_permissions_probe(),
+                Ok(permissions::Mode::Report) => finish(permissions::print_report(
+                    &permissions::SystemStatus { dir: &cfg.dir },
+                    &now_unix,
+                    &mut std::io::stdout(),
+                )),
+                Ok(permissions::Mode::Ask(key)) => finish(cmd_permissions_ask(&cfg, &key)),
+                Err(f) => finish(Err(f)),
             }
-            Some(a) if a == "--probe" && std::env::args().len() == 3 => cmd_permissions_probe(),
-            Some(a) if a == "--report" && std::env::args().len() == 3 => finish(
-                permissions::report_json(&permissions::SystemStatus { dir: &cfg.dir }, &now_unix)
-                    .map(|line| println!("{line}")),
-            ),
-            Some(a) if a == "--ask" => match (std::env::args().nth(3), std::env::args().len()) {
-                (Some(key), 4) => finish(cmd_permissions_ask(&cfg, &key)),
-                _ => finish(Err(permissions::Failure {
-                    code: permissions::EXIT_BAD_KEY,
-                    message: "usage: vrelay permissions --ask <permission>".into(),
-                })),
-            },
-            Some(_) => Err("usage: vrelay permissions [--terminal]".into()),
-        },
+        }
         Some("logout") => in_desktop_if_refused(&cfg, "logout", || cmd_logout(&cfg)),
         Some("pause") => cmd_pause(&cfg, true),
         Some("resume") => cmd_pause(&cfg, false),

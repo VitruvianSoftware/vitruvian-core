@@ -91,8 +91,9 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
   returns `false`. For a `.helper` row, `PermissionCenter.request` calls it first. On `true` it refreshes the
   row; on `false` it opens Settings exactly as today. Remote and the other apps are unchanged.
 - **`VrelayAsker`** (in the setup app): `askHelper` runs `<vrelay> permissions --ask <key>`, a new hidden mode
-  that writes a one-item request (`write_request`), nudges the agent, waits until the agent names the request
-  as handled (at most 120 s) and exits 0. On a non-zero exit it returns `false`. `openSettings` opens the
+  that writes a one-item request (`create_request`, which never replaces a request still waiting), nudges the
+  agent, waits until the agent names the request as handled and exits 0. It waits up to 120 s for the agent to
+  take the request (then withdraws it), and once the agent is asking, up to 600 s for the person to answer. On a non-zero exit it returns `false`. `openSettings` opens the
   pane URL like `LivePermissionAsker`.
 - Per row:
   - Desktop, Documents, Downloads and AppleScript ask through the agent. The macOS dialog names Vitruvian
@@ -105,8 +106,8 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
 
 ### Where it opens
 
-- `vrelay permissions` on a Mac with a screen session (no `SSH_CONNECTION`/`SSH_TTY`, and the setup app is
-  present) opens the window and prints one line: "Opened the setup window. To do it here instead: vrelay
+- `vrelay permissions` on a Mac with a screen session (none of `SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY`
+  set, and the setup app is present) opens the window and prints one line: "Opened the setup window. To do it here instead: vrelay
   permissions --terminal". Otherwise, and with `--terminal`, it runs the existing terminal flow.
 - After `vrelay login`, the existing "Set up macOS permissions now? [Y/n]" opens the window under the same
   conditions.
@@ -154,8 +155,9 @@ Files & Folders and Automation have no "+" in System Settings. So a click must r
   vrelay's AppleScript read gets a real answer instead of "Can't check".
 - **Which vrelay the setup app runs:** `../../MacOS/vrelay` relative to the setup app, which is always the same
   version.
-- **Screen session test:** no `SSH_CONNECTION` or `SSH_TTY`, and the setup app is present. If `open` fails, fall
-  back to the terminal flow. The no-arguments path also requires that stdin, stdout and stderr are not terminals.
+- **Screen session test:** none of `SSH_CONNECTION`, `SSH_CLIENT` or `SSH_TTY` set (an empty one counts as
+  unset), and the setup app is present. If `open` fails, `vrelay permissions` falls back to the terminal flow;
+  the no-arguments path prints a line and its usage on stderr instead. The no-arguments path also requires that stdin, stdout and stderr are not terminals.
 - **Opening the app while the agent runs** starts a new `vrelay` with no arguments: checked on James's Mac on
   2026-12-11 with `open`, which printed vrelay's usage. So double-clicking can open the setup window.
 - **Packaging:** the setup app is an optional input, `--setup-app <macos_application zip>`, on `scripts:package`

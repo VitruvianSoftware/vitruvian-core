@@ -19,31 +19,47 @@
 // SOFTWARE.
 
 //! `vrelay permissions`: sets up the macOS permissions remote calls are most
-//! likely to need, at this Mac's terminal, before a call runs into them.
+//! likely to need, at this Mac, before a call runs into them.
 //!
-//! The terminal never asks macOS itself: a dialog it caused would be for
-//! the terminal app, not for Vitruvian Desktop Relay. It writes a request
-//! ([`write_request`], `permission-request.json` in the state folder, with
-//! an id) and sends the running agent a `SIGHUP`. The agent ([`ask_and_read`],
-//! on each permission read) takes the request and makes macOS ask on a
-//! thread of its own ([`Asking`]), so a dialog nobody answers never holds up
-//! the reads or `status.json`; while it waits, the report says what it is
-//! asking about. When the asking is done the report names the request's id
-//! (`handled`), and this command, which watches `status.json` for it, shows
-//! the answers.
+//! At a screen session (not over SSH), `vrelay permissions` opens the setup
+//! window ([`SetupWindow`]): the setup app shipped in the vrelay app's
+//! [`HELPERS`] folder, which lists the permissions and their status. So does
+//! opening the app itself (`vrelay` with no arguments, as a double-click
+//! does). `--terminal`, an SSH session, a release without the setup app, or a
+//! failed `open` runs the same steps in the terminal instead ([`run`]).
 //!
-//! Only this command (and the offer after `vrelay login`) writes a request:
-//! no remote call and no `vrelay mcp` tool can, and a request names services
-//! (`desktop`, `applescript`, …), never paths. Full Disk Access is never in
-//! one: macOS has no dialog for it. Accessibility and Screen Recording can
-//! only be finished in System Settings too (macOS adds the app to the list
-//! switched off, or shows nothing from a background program). So once the
-//! dialogs are done, this command walks through whichever of the three were
-//! chosen and are not allowed, one System Settings pane at a time (the app
-//! shown in the Finder with the first), asking the agent to read again every
-//! two seconds until the item is allowed or 180 seconds have passed, then
-//! moving on. Nothing opens in System Settings while the questions are
-//! asked.
+//! Neither the terminal nor the window asks macOS itself: a dialog they
+//! caused would be for the terminal or the setup app, not for Vitruvian
+//! Desktop Relay. They write a request ([`create_request`],
+//! `permission-request.json` in the state folder, with an id; it never
+//! replaces one that is still waiting) and send the running agent a
+//! `SIGHUP`. The agent ([`ask_and_read`], on each permission read) takes the
+//! request and makes macOS ask on a thread of its own ([`Asking`]), so a
+//! dialog nobody answers never holds up the reads or `status.json`; while it
+//! waits, the report says what it is asking about. When the asking is done
+//! the report names the request's id (`handled`), and whoever wrote it, which
+//! watches `status.json` for it, shows the answers.
+//!
+//! The setup window reaches the agent through two hidden modes of this
+//! command: `--report` ([`report_json`]) nudges the agent and prints its
+//! latest report as one line of JSON at once, and `--ask <key>` ([`ask_one`])
+//! writes a request for one permission and waits until the agent has asked,
+//! withdrawing it if the agent doesn't take it in [`TAKE_SECS`] or if the
+//! command is stopped.
+//!
+//! Only this command (its window, its hidden modes, and the offer after
+//! `vrelay login`) writes a request: no remote call and no `vrelay mcp` tool
+//! can, and a request names services (`desktop`, `applescript`, …), never
+//! paths. Full Disk Access is never in one: macOS has no dialog for it.
+//! Accessibility and Screen Recording can only be finished in System Settings
+//! too (macOS adds the app to the list switched off, or shows nothing from a
+//! background program). So once the dialogs are done, the terminal flow walks
+//! through whichever of the three were chosen and are not allowed, one System
+//! Settings pane at a time (the app shown in the Finder with the first),
+//! asking the agent to read again every two seconds until the item is allowed
+//! or 180 seconds have passed, then moving on. Nothing opens in System
+//! Settings while the questions are asked. The window opens those panes from
+//! its rows instead.
 
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
@@ -183,6 +199,7 @@ fn create_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(dir) = path.parent() {
         crate::state::ensure_dir(dir).map_err(std::io::Error::other)?;
+        remove_stale_temporaries(dir, std::time::SystemTime::now());
     }
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -206,6 +223,44 @@ fn create_new_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         crate::state::sync_dir(path);
     }
     linked
+}
+
+/// How old a leftover temporary request file must be before it is removed.
+/// Writing one takes well under a second, so one this old belongs to a
+/// command that was killed (SIGKILL) between making it and removing it.
+pub const STALE_TEMPORARY_SECS: u64 = 60;
+
+/// Removes the temporary request files ([`create_new_private`]'s
+/// `.permission-request.json.*.tmp`) in `dir` last changed more than
+/// [`STALE_TEMPORARY_SECS`] before `now`. Each holds a request nobody will
+/// send, so nothing waits on them. Best effort: what can't be read or
+/// removed stays.
+pub fn remove_stale_temporaries(dir: &Path, now: std::time::SystemTime) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let prefix = format!(".{REQUEST_FILE}.");
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&prefix) || !name.ends_with(".tmp") {
+            continue;
+        }
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let stale = meta.is_file()
+            && meta
+                .modified()
+                .ok()
+                .and_then(|m| now.duration_since(m).ok())
+                .is_some_and(|age| age > Duration::from_secs(STALE_TEMPORARY_SECS));
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Takes the request, if there is one: the file is removed whatever it
@@ -421,9 +476,11 @@ impl Opener for SystemOpener {
     }
 }
 
-/// The setup window's app, inside the vrelay app's `Contents/Helpers`.
+/// The setup window's app, inside the vrelay app's [`HELPERS`]. The release
+/// (scripts `bundle.rs`) puts it there under this name, and uses these two.
 pub const SETUP_APP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
-const HELPERS: &str = "Contents/Helpers";
+/// Where nested apps go, relative to the app.
+pub const HELPERS: &str = "Contents/Helpers";
 
 /// What is said on stderr when `open` fails, before the fallback.
 pub const COULDNT_OPEN: &str = "Couldn't open the setup window";
@@ -786,6 +843,13 @@ pub const EXIT_NOT_RUNNING: i32 = 1;
 pub const EXIT_TIMED_OUT: i32 = 2;
 /// Exit code: not a key `--ask` takes (or a missing or extra argument).
 pub const EXIT_BAD_KEY: i32 = 64;
+/// Exit code: a missing or extra argument to one of `vrelay permissions`'
+/// modes (`--terminal`, `--probe`, `--report`, `--ask`). The same code as
+/// [`EXIT_BAD_KEY`] (`EX_USAGE`).
+pub const EXIT_USAGE: i32 = EXIT_BAD_KEY;
+/// Exit code: `vrelay permissions` with an argument it doesn't know, as for
+/// any other command's usage mistake.
+pub const EXIT_UNKNOWN_ARGUMENT: i32 = 1;
 /// Exit code: the request could not be written.
 pub const EXIT_WRITE_FAILED: i32 = 74;
 /// Exit code: "another permission request is waiting" (one that has not
@@ -811,6 +875,65 @@ impl Failure {
             message: message.to_string(),
         }
     }
+}
+
+/// What `vrelay permissions` was asked to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    /// No arguments: the setup window, or the terminal flow where it can't open.
+    Window,
+    /// `--terminal`: the terminal flow.
+    Terminal,
+    /// `--probe` (hidden): read macOS once, for the agent.
+    Probe,
+    /// `--report` (hidden): the agent's latest report, for the setup window.
+    Report,
+    /// `--ask <key>` (hidden): have the agent ask about one permission.
+    Ask(String),
+}
+
+/// Reads the arguments after `vrelay permissions`. A mode with an argument
+/// too many, or `--ask` without its key, fails with [`EXIT_USAGE`]; an
+/// argument it doesn't know fails with [`EXIT_UNKNOWN_ARGUMENT`].
+pub fn parse_mode(args: &[String]) -> std::result::Result<Mode, Failure> {
+    let usage = |code, text: &str| Failure::new(code, &format!("usage: {text}"));
+    let Some((first, rest)) = args.split_first() else {
+        return Ok(Mode::Window);
+    };
+    let only = |mode: Mode, text: &str| {
+        if rest.is_empty() {
+            Ok(mode)
+        } else {
+            Err(usage(EXIT_USAGE, text))
+        }
+    };
+    match first.as_str() {
+        "--terminal" => only(Mode::Terminal, "vrelay permissions [--terminal]"),
+        "--probe" => only(Mode::Probe, "vrelay permissions --probe"),
+        "--report" => only(Mode::Report, "vrelay permissions --report"),
+        "--ask" => match rest {
+            [key] => Ok(Mode::Ask(key.clone())),
+            _ => Err(usage(EXIT_USAGE, "vrelay permissions --ask <permission>")),
+        },
+        _ => Err(usage(
+            EXIT_UNKNOWN_ARGUMENT,
+            "vrelay permissions [--terminal]",
+        )),
+    }
+}
+
+/// `--report`: [`report_json`]'s line, written to `out`. A reader that has
+/// gone away (the setup window gave up and closed the pipe) is not an error
+/// worth a panic: the line just isn't read.
+pub fn print_report(
+    agent: &dyn AgentStatus,
+    now: &dyn Fn() -> u64,
+    out: &mut dyn Write,
+) -> std::result::Result<(), Failure> {
+    let line = report_json(agent, now)?;
+    let _ = writeln!(out, "{line}");
+    let _ = out.flush();
+    Ok(())
 }
 
 /// `vrelay permissions --report` (for the setup window): asks the agent to

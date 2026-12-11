@@ -3088,3 +3088,104 @@ fn started_with_no_arguments_without_the_app_or_with_open_failing_it_prints_usag
     );
     assert_eq!(scene.opened(), vec![OWN_SETUP.to_string()]);
 }
+
+fn args(a: &[&str]) -> Vec<String> {
+    a.iter().map(|s| s.to_string()).collect()
+}
+
+#[test]
+fn each_mode_is_read_from_its_arguments() {
+    assert_eq!(parse_mode(&[]), Ok(Mode::Window));
+    assert_eq!(parse_mode(&args(&["--terminal"])), Ok(Mode::Terminal));
+    assert_eq!(parse_mode(&args(&["--probe"])), Ok(Mode::Probe));
+    assert_eq!(parse_mode(&args(&["--report"])), Ok(Mode::Report));
+    assert_eq!(
+        parse_mode(&args(&["--ask", "desktop_folder"])),
+        Ok(Mode::Ask("desktop_folder".into()))
+    );
+}
+
+#[test]
+fn an_extra_or_missing_argument_is_a_usage_error_with_exit_64() {
+    assert_eq!(EXIT_USAGE, 64);
+    for bad in [
+        &["--report", "x"][..],
+        &["--terminal", "x"],
+        &["--probe", "x"],
+        &["--ask"],
+        &["--ask", "desktop_folder", "x"],
+    ] {
+        let f = parse_mode(&args(bad)).unwrap_err();
+        assert_eq!(f.code, EXIT_USAGE, "{bad:?}");
+        assert!(
+            f.message.starts_with("usage: vrelay permissions"),
+            "{bad:?}: {}",
+            f.message
+        );
+    }
+    // An argument it doesn't know is the usual usage mistake, exit 1.
+    let f = parse_mode(&args(&["--bogus"])).unwrap_err();
+    assert_eq!(
+        (f.code, f.message.as_str()),
+        (1, "usage: vrelay permissions [--terminal]")
+    );
+}
+
+/// A writer whose reader has gone: every write fails, as with a closed pipe.
+struct GonePipe;
+
+impl std::io::Write for GonePipe {
+    fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Err(std::io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+#[test]
+fn the_report_goes_out_as_one_line_and_a_gone_reader_is_no_panic() {
+    let agent = FakeAgent::new(|now| Some(report_with(now, |_| State::Allowed)));
+    let mut out = Vec::new();
+    print_report(&agent, &|| 5000, &mut out).unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert_eq!(text.matches('\n').count(), 1, "{text}");
+    assert_eq!(text.trim_end(), report_json(&agent, &|| 5000).unwrap());
+    // The setup window gave up and closed the pipe: no panic (exit 101).
+    assert_eq!(print_report(&agent, &|| 5000, &mut GonePipe), Ok(()));
+    // The agent not running still fails as before.
+    let mut stopped = FakeAgent::new(|_| None);
+    stopped.running = false;
+    assert_eq!(
+        print_report(&stopped, &|| 5000, &mut Vec::new())
+            .unwrap_err()
+            .code,
+        EXIT_NOT_RUNNING
+    );
+}
+
+#[test]
+fn creating_a_request_clears_temporary_files_a_killed_command_left() {
+    let (_root, cfg) = setup("stale-tmp", &["~"]);
+    let dir = &cfg.dir;
+    let old = dir.join(format!(".{REQUEST_FILE}.111.0.5.tmp"));
+    let recent = dir.join(format!(".{REQUEST_FILE}.222.0.6.tmp"));
+    let unrelated = dir.join("other.tmp");
+    for p in [&old, &recent, &unrelated] {
+        std::fs::write(p, b"{}").unwrap();
+    }
+    let long_ago = std::time::SystemTime::now() - Duration::from_secs(STALE_TEMPORARY_SECS + 30);
+    for p in [&old, &unrelated] {
+        std::fs::File::options()
+            .write(true)
+            .open(p)
+            .unwrap()
+            .set_modified(long_ago)
+            .unwrap();
+    }
+    create_request(dir, &[Service::Desktop], 5000).unwrap();
+    assert!(!old.exists(), "a leftover over a minute old is removed");
+    assert!(recent.exists(), "one being written now is left alone");
+    assert!(unrelated.exists(), "only the request's own temporary files");
+    assert_eq!(STALE_TEMPORARY_SECS, 60);
+}

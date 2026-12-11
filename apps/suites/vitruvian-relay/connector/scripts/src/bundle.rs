@@ -36,15 +36,15 @@ pub const APP_NAME: &str = "Vitruvian Desktop Relay.app";
 /// ([`crate::IDENTIFIER`]), so a grant follows the signed app.
 pub const BUNDLE_ID: &str = "dev.vitruvian.vrelay";
 
-/// The setup window's bundle folder name: what the Bazel `macos_application`
-/// (`connector/setup`) zips, and what it is called inside [`APP_NAME`].
-pub const SETUP_APP_NAME: &str = "Vitruvian Desktop Relay Setup.app";
+/// The setup window's bundle folder name (what the Bazel `macos_application`
+/// in `connector/setup` zips, and what it is called inside [`APP_NAME`]), and
+/// where nested apps go, relative to the app. Defined once, in the connector,
+/// which finds the setup app at run time by the same names.
+pub use vitruvian_relay_connector::permissions::{HELPERS, SETUP_APP_NAME};
 /// The setup app's `CFBundleIdentifier`, and the identifier it is signed with.
 pub const SETUP_BUNDLE_ID: &str = "dev.vitruvian.vrelay.setup";
 /// Its executable, in `Contents/MacOS/` (`CFBundleExecutable`).
 pub const SETUP_EXECUTABLE: &str = "VitruvianDesktopRelaySetup";
-/// Where nested apps go, relative to the app.
-pub const HELPERS: &str = "Contents/Helpers";
 
 /// The Info.plist template; `@VERSION@` appears twice.
 const INFO_PLIST_IN: &str = include_str!("../macos/Info.plist.in");

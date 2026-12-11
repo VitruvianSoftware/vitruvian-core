@@ -102,8 +102,11 @@ instead, as described below. That needs a terminal on the Mac, with vrelay
 running. Opening Vitruvian Desktop Relay itself (a double-click, or `open`)
 also opens the setup window: `vrelay` with no arguments opens it only when it is
 opened as an app (no terminal, and not over SSH); in a terminal, or from a script
-or over SSH, it prints its usage as before. If opening the window fails, it says
-so on stderr and asks in the terminal instead. Vrelay tells SSH by `SSH_CONNECTION`,
+or over SSH, it prints its usage as before. If `vrelay permissions` can't open the
+window, it says so on stderr and asks in the terminal instead. `vrelay` with no
+arguments has no terminal to fall back to: if it can't open the window, it prints
+"Couldn't open the setup window." and its usage on stderr and exits 1, so a failed
+double-click shows nothing at all. Vrelay tells SSH by `SSH_CONNECTION`,
 `SSH_CLIENT` and `SSH_TTY`, so a tmux pane started at the Mac and used later over
 SSH may still count as a screen session: use `vrelay permissions --terminal`
 there. (The installer ends by suggesting `vrelay permissions`, and
