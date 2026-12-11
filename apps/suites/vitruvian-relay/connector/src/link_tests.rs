@@ -44,6 +44,8 @@ use vitruvian_relay_protocol::{
 /// waits this long; it is generous so 8 copies of the suite at once (a
 /// loaded CI runner) do not fail on a slow step.
 const WAIT: Duration = Duration::from_secs(15);
+/// The home folder the link under test is given.
+const HOME: &str = "/Users/me";
 
 // ------------------------------------------------------------ the fake relay
 
@@ -373,6 +375,10 @@ struct FakeTools {
     /// If set, each call waits here before it asks whether it is still
     /// wanted, as the bridge does while desktop-commander restarts.
     restart: Mutex<Option<Gate>>,
+    /// If set, each call answers with this text (as an error if `.1`).
+    reply: Mutex<Option<(String, bool)>>,
+    /// If not 0, each answer also holds an image item of this many bytes.
+    pad_image: Mutex<usize>,
 }
 
 impl FakeTools {
@@ -435,13 +441,25 @@ impl FakeTools {
             .lock()
             .unwrap()
             .push((tool.to_string(), args.clone()));
-        let text = format!("{tool} ran with {args}");
+        let (text, is_error) = self
+            .reply
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| (format!("{tool} ran with {args}"), false));
         let sleep = args.get("sleep_ms").and_then(Value::as_u64).unwrap_or(0);
+        let pad = *self.pad_image.lock().unwrap();
         async move {
             tokio::time::sleep(Duration::from_millis(sleep)).await;
+            let mut content = json!([{"type": "text", "text": text}]);
+            if pad > 0 {
+                content.as_array_mut().unwrap().push(
+                    json!({"type": "image", "mimeType": "image/png", "data": "A".repeat(pad)}),
+                );
+            }
             BridgeOutput {
-                content: json!([{"type": "text", "text": text}]),
-                is_error: false,
+                content,
+                is_error,
                 truncated: false,
             }
         }
@@ -502,13 +520,15 @@ impl Asker for FakeAsker {
 }
 
 /// Hands out `tok-1`, `tok-2`, ... (or nothing, while `none` is set; or
-/// "sign in again", while `refused` is set). `asked` counts every call.
+/// "sign in again", while `refused` is set). `asked` counts every call;
+/// `sign_in_checks` counts every [`TokenSource::signed_in`].
 #[derive(Default)]
 struct FakeTokens {
     n: AtomicUsize,
     asked: AtomicUsize,
     none: AtomicBool,
     refused: AtomicBool,
+    sign_in_checks: AtomicUsize,
 }
 
 impl TokenSource for FakeTokens {
@@ -530,6 +550,7 @@ impl TokenSource for FakeTokens {
 
     /// `none` stands for `vrelay logout` (no token.json).
     fn signed_in(&self) -> bool {
+        self.sign_in_checks.fetch_add(1, Ordering::SeqCst);
         !self.none.load(Ordering::SeqCst)
     }
 }
@@ -563,6 +584,7 @@ fn fast() -> Timing {
         reconnect_grace: Duration::from_secs(vitruvian_relay_protocol::RECONNECT_GRACE_SECS),
         drain_wait: Duration::from_secs(5),
         flush_wait: Duration::from_secs(2),
+        permissions_every: Duration::from_secs(60),
     }
 }
 
@@ -611,6 +633,8 @@ struct Parts<A: Asker, K: TokenSource> {
     awake: Arc<Awake>,
     clock: Clock,
     hooks: Hooks,
+    permissions: Option<PermissionCheck>,
+    log: Log,
 }
 
 fn parts() -> Parts<FakeAsker, FakeTokens> {
@@ -625,12 +649,16 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
         awake: Arc::new(Awake::new("/nonexistent/caffeinate")),
         clock: Arc::new(now_unix),
         hooks: Hooks::default(),
+        permissions: None,
+        log: Arc::new(|s: &str| eprintln!("link: {s}")),
     }
 }
 
 struct Running {
     task: tokio::task::JoinHandle<()>,
     reload: mpsc::Sender<()>,
+    /// `SIGUSR1`'s nudge: read the permissions again, nothing else.
+    read_permissions: Arc<tokio::sync::Notify>,
     _shutdown: watch::Sender<bool>,
 }
 
@@ -641,6 +669,7 @@ impl Drop for Running {
 }
 
 fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Running {
+    let read_permissions = Arc::new(tokio::sync::Notify::new());
     let link = Link {
         dir: dir.to_path_buf(),
         log_dir: dir.join("logs"),
@@ -654,15 +683,19 @@ fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Run
         timing: p.timing,
         clock: p.clock,
         rng: p.rng,
-        log: Arc::new(|s: &str| eprintln!("link: {s}")),
+        log: p.log,
         tls: None,
         hooks: p.hooks,
+        permissions: p.permissions,
+        read_permissions: read_permissions.clone(),
+        home: PathBuf::from(HOME),
     };
     let (reload, reload_rx) = mpsc::channel(4);
     let (shutdown, shutdown_rx) = watch::channel(false);
     Running {
         task: tokio::spawn(link.run(reload_rx, shutdown_rx)),
         reload,
+        read_permissions,
         _shutdown: shutdown,
     }
 }
@@ -1213,6 +1246,8 @@ async fn waits_for_token_instead_of_exiting() {
         awake: p.awake,
         clock: p.clock,
         hooks: p.hooks,
+        permissions: p.permissions,
+        log: p.log,
     };
     let run = start(&dir, &relay.url(), real);
     until("waiting for sign-in", || {
@@ -2038,6 +2073,8 @@ async fn a_slow_token_fetch_keeps_status_fresh_and_stops_promptly() {
             now_unix()
         }),
         hooks: p.hooks,
+        permissions: p.permissions,
+        log: p.log,
     };
     let run = start(&dir, "http://127.0.0.1:1", parts);
     // The first fetch (1 s, status rewritten every 50 ms) is done, and the
@@ -2920,6 +2957,365 @@ async fn a_refused_link_says_why_until_one_is_welcomed() {
     let out = crate::status::render(&dir, now_unix());
     assert!(!out.contains("Refused"), "{out}");
     assert!(status_json(&dir).get("refused").is_none());
+}
+
+/// A check that counts its runs: each report, read now, names its number
+/// as the responsible program (`/check/<n>`).
+fn counting_check(n: Arc<AtomicU64>) -> PermissionCheck {
+    Arc::new(move |_| {
+        let i = n.fetch_add(1, Ordering::SeqCst) + 1;
+        crate::privacy::Report {
+            checked_at: now_unix(),
+            responsible: Some(format!("/check/{i}")),
+            items: vec![(
+                crate::privacy::Service::Desktop,
+                crate::privacy::State::Allowed,
+            )],
+            asking: None,
+            handled: None,
+            applescript_remembered: false,
+        }
+    })
+}
+
+/// Which run of [`counting_check`] the status holds.
+fn check_no(dir: &Path) -> Option<u64> {
+    status_json(dir)["permissions"]["responsible"]
+        .as_str()?
+        .strip_prefix("/check/")?
+        .parse()
+        .ok()
+}
+
+/// Task 4: `status.json` carries the macOS permission state: checked at
+/// start and again on every reload (`SIGHUP`), each written out at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn status_carries_permissions_from_start_and_after_each_reload() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    // No status tick in time: a finished check must write the status itself.
+    p.timing.status_every = Duration::from_secs(60);
+    p.permissions = Some(counting_check(n.clone()));
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("the first check in the status", || {
+        check_no(&dir) == Some(1)
+    })
+    .await;
+    assert_eq!(
+        status_json(&dir)["permissions"]["items"]["desktop"],
+        "allowed"
+    );
+    let r = crate::status::permissions(&dir, now_unix()).expect("a report");
+    assert_eq!(r.responsible.as_deref(), Some("/check/1"));
+    run.reload.send(()).await.unwrap();
+    until("a new check after the reload", || check_no(&dir) == Some(2)).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        n.load(Ordering::SeqCst),
+        2,
+        "checked at start and on the reload only"
+    );
+}
+
+/// `SIGUSR1` (main.rs nudges `read_permissions`) reads the permissions and
+/// nothing else: no rules reload (the count, the log line, the tool list),
+/// no sign-in check, however many times it comes, and a burst while a read
+/// runs makes one more read, not one each. (`SIGHUP`, the reload, still reads
+/// them too.)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-usr1");
+    let n = Arc::new(AtomicU64::new(0));
+    let logged: Arc<Mutex<Vec<String>>> = Default::default();
+    let l = logged.clone();
+    let mut p = parts();
+    p.timing.status_every = Duration::from_secs(60);
+    p.log = Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string()));
+    p.permissions = Some(counting_check(n.clone()));
+    let tokens = p.tokens.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("the first check", || check_no(&dir) == Some(1)).await;
+    let before = status_json(&dir)["rules"]["reloads"].clone();
+    // The agent says it has the handler, so the command may send SIGUSR1.
+    assert_eq!(status_json(&dir)["sigusr1_reads_permissions"], true);
+    let sign_in_checks = tokens.sign_in_checks.load(Ordering::SeqCst);
+    for want in 2..=4 {
+        run.read_permissions.notify_one();
+        until("a new check after the nudge", || {
+            check_no(&dir) == Some(want)
+        })
+        .await;
+    }
+    assert_eq!(status_json(&dir)["rules"]["reloads"], before);
+    assert_eq!(tokens.sign_in_checks.load(Ordering::SeqCst), sign_in_checks);
+    assert!(
+        !logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|m| m.contains("rules reloaded") || m.contains("rules not reloaded")),
+        "{:?}",
+        logged.lock().unwrap()
+    );
+    // A burst makes at most one read more, not one each.
+    let before = n.load(Ordering::SeqCst);
+    for _ in 0..20 {
+        run.read_permissions.notify_one();
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let after = n.load(Ordering::SeqCst);
+    assert!(after - before <= 2, "{before} -> {after}");
+}
+
+/// ... and on a tick of its own, with no reload.
+#[tokio::test(flavor = "multi_thread")]
+async fn permissions_are_checked_again_on_their_own_tick() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-tick");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some(counting_check(n.clone()));
+    let _run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("three checks", || check_no(&dir).is_some_and(|i| i >= 3)).await;
+}
+
+/// A finished permission read rewrites `status.json` and nothing else: it
+/// never runs the sign-in check, which takes the link down when the
+/// Keychain answers "no" for a moment. A reload still runs it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_permission_read_never_checks_the_sign_in() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-no-sign-in-check");
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    // No status tick (it checks the sign-in too) in the test's time: each
+    // read must write the status itself.
+    p.timing.status_every = Duration::from_secs(60);
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some(counting_check(n.clone()));
+    let tokens = p.tokens.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    until("four reads in the status", || {
+        check_no(&dir).is_some_and(|i| i >= 4)
+    })
+    .await;
+    assert_eq!(
+        tokens.sign_in_checks.load(Ordering::SeqCst),
+        0,
+        "a permission read checked the sign-in"
+    );
+    // A reload (`vrelay logout` sends one) still checks it.
+    run.reload.send(()).await.unwrap();
+    until("the reload's sign-in check", || {
+        tokens.sign_in_checks.load(Ordering::SeqCst) >= 1
+    })
+    .await;
+}
+
+/// A `vrelay permissions` request whose AppleScript dialog nobody answers
+/// (the asker waits until the test lets it go): the reads go on, on their
+/// own tick, and the status says what waits for an answer. Once answered,
+/// a read follows at once (no tick in time) and names the request.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialog_nobody_answers_never_stops_the_permission_reads() {
+    use crate::permissions::{ask_and_read, write_request, Asking};
+    use crate::privacy::{Asker, Probe, Service, State};
+
+    struct Gate(Mutex<std::sync::mpsc::Receiver<()>>);
+    impl Asker for Gate {
+        fn list_folder(&self, _: &Path) {}
+        fn ask_applescript(&self) {
+            let _ = self.0.lock().unwrap().recv();
+        }
+        fn ask_accessibility(&self) {}
+        fn ask_screen_recording(&self) {}
+    }
+    struct Probed;
+    impl Probe for Probed {
+        fn preflight(&self, _: &str) -> Option<i32> {
+            Some(0)
+        }
+        fn applescript(&self) -> State {
+            State::Allowed
+        }
+        fn responsible(&self) -> Option<String> {
+            None
+        }
+    }
+
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-asking");
+    let id = write_request(&dir, &[Service::AppleScript], now_unix()).unwrap();
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let asker: Arc<dyn Asker + Send + Sync> = Arc::new(Gate(Mutex::new(gate)));
+    let asking = Arc::new(Asking::default());
+    let n = Arc::new(AtomicU64::new(0));
+    let mut p = parts();
+    p.timing.permissions_every = Duration::from_millis(50);
+    p.permissions = Some({
+        let (dir, n) = (dir.clone(), n.clone());
+        Arc::new(move |done| {
+            let i = n.fetch_add(1, Ordering::SeqCst) + 1;
+            let mut r = ask_and_read(
+                &asking,
+                &dir,
+                Path::new("/nonexistent-home"),
+                asker.clone(),
+                &Probed,
+                &now_unix,
+                Arc::new(|_| {}),
+                done,
+            );
+            r.responsible = Some(format!("/check/{i}"));
+            r
+        })
+    });
+    let _run = start(&dir, &relay.url(), p);
+    let (_c, _) = relay.welcome().await;
+    until("three reads while the dialog waits", || {
+        check_no(&dir).is_some_and(|i| i >= 3)
+    })
+    .await;
+    assert_eq!(
+        status_json(&dir)["permissions"]["asking"]["items"],
+        json!(["applescript"])
+    );
+    let out = crate::status::render(&dir, now_unix());
+    assert!(
+        out.ends_with("  Waiting for an answer on the Mac: Control other apps (AppleScript)\n"),
+        "{out}"
+    );
+    release.send(()).unwrap();
+    until("the request named as handled", || {
+        status_json(&dir)["permissions"]["handled"] == json!(id)
+    })
+    .await;
+    assert!(status_json(&dir)["permissions"].get("asking").is_none());
+}
+
+/// Without a check (a test, or off a Mac) the status has no `permissions`.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_check_no_permissions_in_the_status() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-none");
+    let _run = start(&dir, &relay.url(), parts());
+    let (_c, _) = relay.welcome().await;
+    until("connected", || status_json(&dir)["state"] == "connected").await;
+    assert!(status_json(&dir).get("permissions").is_none());
+    assert_eq!(crate::status::permissions(&dir, now_unix()), None);
+}
+
+/// The macOS calls run on a blocking thread, never on the link loop: one
+/// that hangs leaves the link connected and its status fresh, and one that
+/// panics takes nothing down with it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hung_or_panicking_check_never_holds_up_the_link() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-perms-hung");
+    let (release, gate) = std::sync::mpsc::channel::<()>();
+    let gate = Arc::new(Mutex::new(gate));
+    let runs = Arc::new(AtomicU64::new(0));
+    let logged = Arc::new(Mutex::new(Vec::<String>::new()));
+    let mut p = parts();
+    p.log = {
+        let logged = logged.clone();
+        Arc::new(move |s: &str| logged.lock().unwrap().push(s.to_string()))
+    };
+    p.permissions = Some({
+        let runs = runs.clone();
+        Arc::new(move |_| {
+            match runs.fetch_add(1, Ordering::SeqCst) {
+                0 => {
+                    let _ = gate.lock().unwrap().recv();
+                }
+                1 => panic!("a check that panics"),
+                _ => {}
+            }
+            crate::privacy::Report {
+                checked_at: now_unix(),
+                responsible: None,
+                items: vec![],
+                asking: None,
+                handled: None,
+                applescript_remembered: false,
+            }
+        })
+    });
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    until("connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    assert_eq!(runs.load(Ordering::SeqCst), 1, "the check is running");
+    // Until the first check lands the status says one is coming.
+    assert_eq!(status_json(&dir).get("permissions"), Some(&Value::Null));
+    let out = crate::status::render(&dir, now_unix());
+    assert!(
+        out.ends_with("Permissions: being checked; try again in a minute.\n"),
+        "{out}"
+    );
+    // The link still answers while the check hangs.
+    let before = status_json(&dir)["updated_unix"].as_u64().unwrap();
+    until("the status kept fresh", || {
+        status_json(&dir)["updated_unix"].as_u64() > Some(before)
+    })
+    .await;
+    c.send(ToConnector::Ping { n: 41 });
+    let pong = tokio::time::timeout(WAIT, async {
+        loop {
+            match c.from.recv().await {
+                Some(ToRelay::Pong { n: 41 }) => return,
+                Some(_) => {}
+                None => panic!("the link closed"),
+            }
+        }
+    })
+    .await;
+    assert!(pong.is_ok(), "no pong while the check hung");
+    // Let it finish; a reload then runs the check that panics.
+    release.send(()).unwrap();
+    until("the first report", || {
+        crate::status::permissions(&dir, now_unix()).is_some()
+    })
+    .await;
+    run.reload.send(()).await.unwrap();
+    until("the panicking check ran", || {
+        runs.load(Ordering::SeqCst) >= 2
+    })
+    .await;
+    // The next one still runs and the link is still up.
+    run.reload.send(()).await.unwrap();
+    until("a check after the panic", || {
+        runs.load(Ordering::SeqCst) >= 3
+    })
+    .await;
+    // The panic is in the agent's log, not dropped.
+    until("the panic logged", || {
+        logged
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l.contains("could not read the macOS permissions") && l.contains("panicked"))
+    })
+    .await;
+    until("still connected", || {
+        link_state(&dir, now_unix()) == LinkState::Connected
+    })
+    .await;
+    assert!(!run.task.is_finished());
 }
 
 /// Final-wave deferred item 7b: a moved-aside record whose refusal window
@@ -4126,4 +4522,188 @@ async fn the_flush_at_a_stop_sends_everything_queued_when_the_socket_is_fine() {
     assert!(done);
     assert_eq!(sink.0.len(), 3);
     assert!(rx.try_recv().is_err());
+}
+
+// ------------------------------------------------- blocked-call hint
+
+const BLOCKED_HINT: &str = "\n\nmacOS blocked this on the Mac. To allow it: System Settings → Privacy & Security → Files & Folders → Vitruvian Desktop Relay, or run vrelay permissions on the Mac.";
+
+/// A check that reports the Desktop folder as `state`.
+fn desktop_check(state: crate::privacy::State) -> PermissionCheck {
+    Arc::new(move |_| crate::privacy::Report {
+        checked_at: now_unix(),
+        responsible: None,
+        items: vec![(crate::privacy::Service::Desktop, state)],
+        asking: None,
+        handled: None,
+        applescript_remembered: false,
+    })
+}
+
+/// Task 6: a result that says macOS refused the call gets a line saying
+/// which switch to turn on, whether the tool called it an error or not
+/// (desktop-commander often puts EPERM in a normal result). `is_error` is
+/// left as the tool had it, and the line is added once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_result_says_which_switch_it_needs() {
+    for is_error in [false, true] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-{is_error}"));
+        let mut p = parts();
+        *p.tools.reply.lock().unwrap() = Some((
+            "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'".into(),
+            is_error,
+        ));
+        p.permissions = Some(desktop_check(crate::privacy::State::NotAllowed));
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        until("the first report", || {
+            crate::status::permissions(&dir, now_unix()).is_some()
+        })
+        .await;
+        c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+        let r = c.result().await;
+        assert_eq!(r.is_error, is_error);
+        assert_eq!(
+            text(&r),
+            format!(
+                "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'{BLOCKED_HINT}"
+            )
+        );
+        assert_eq!(r.content.as_array().unwrap().len(), 1);
+    }
+}
+
+/// With no report to read (no check on this link), the hint is still added.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_blocked_result_gets_the_hint_without_a_report() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-noreport");
+    let p = parts();
+    *p.tools.reply.lock().unwrap() = Some(("Operation not permitted".into(), false));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    let r = c.result().await;
+    assert_eq!(text(&r), format!("Operation not permitted{BLOCKED_HINT}"));
+    assert!(!r.is_error);
+}
+
+/// A switch that is on, or a result that is not a refusal, is left alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_allowed_switch_or_an_ordinary_result_gets_no_hint() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-allowed");
+    let mut p = parts();
+    *p.tools.reply.lock().unwrap() = Some(("EPERM".into(), false));
+    p.permissions = Some(desktop_check(crate::privacy::State::Allowed));
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    until("the first report", || {
+        crate::status::permissions(&dir, now_unix()).is_some()
+    })
+    .await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    assert_eq!(text(&c.result().await), "EPERM");
+    *tools.reply.lock().unwrap() = Some(("no such file".into(), true));
+    c.call("c2", "read_file", json!({"path": "/Users/me/Desktop/b"}));
+    assert_eq!(text(&c.result().await), "no such file");
+}
+
+/// osascript's refusal (-1743) gets AppleScript's switch, within the same
+/// 4096-byte limit as any other refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_applescript_refusal_says_to_turn_on_automation() {
+    let refusal = "36:52: execution error: Not authorized to send Apple events to Finder. (-1743)";
+    let automation = BLOCKED_HINT.replace("Files & Folders", "Automation");
+    let long = format!("{refusal}\n{}", "line of output\n".repeat(400));
+    assert!(long.len() > 4096);
+    for (name, reply, want) in [
+        (
+            "short",
+            refusal.to_string(),
+            format!("{refusal}{automation}"),
+        ),
+        ("long", long.clone(), long.clone()),
+    ] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-applescript-{name}"));
+        let p = parts();
+        *p.tools.reply.lock().unwrap() = Some((reply, true));
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        c.call(
+            "c1",
+            "start_process",
+            json!({"command": "osascript -e 'tell application \"Finder\" to quit'"}),
+        );
+        let r = c.result().await;
+        assert!(r.is_error, "{name}");
+        assert_eq!(text(&r), want, "{name}");
+    }
+}
+
+/// Long output that holds the words (a listing, a file) is not a refusal.
+#[tokio::test(flavor = "multi_thread")]
+async fn long_output_with_the_words_in_it_gets_no_hint() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hint-long");
+    let p = parts();
+    let long = format!(
+        "Operation not permitted\n{}",
+        "line of output\n".repeat(400)
+    );
+    assert!(long.len() > 5 * 1024);
+    *p.tools.reply.lock().unwrap() = Some((long.clone(), false));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/Users/me/Desktop/a"}));
+    assert_eq!(text(&c.result().await), long);
+}
+
+/// The bridge fits a result to the frame without the hint. When the hint
+/// would take it over, it is left off and the call is still delivered, not
+/// swapped for TOO_BIG.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hint_that_would_not_fit_the_frame_is_left_off() {
+    use vitruvian_relay_protocol::{encode, MAX_FRAME_BYTES};
+    let id = "i".repeat(200);
+    let refusal = "Error: EPERM: operation not permitted, open '/Users/me/Desktop/a'";
+    let frame_with = |pad: usize| {
+        encode(&ToRelay::Result(CallResult {
+            call_id: id.clone(),
+            content: json!([
+                {"type": "text", "text": refusal},
+                {"type": "image", "mimeType": "image/png", "data": "A".repeat(pad)},
+            ]),
+            is_error: false,
+            truncated: false,
+        }))
+        .map(|s| s.len())
+    };
+    // Fill the frame to 40 bytes under the cap: it fits, the hint (about
+    // 180 bytes) would not.
+    let pad = MAX_FRAME_BYTES - 40 - frame_with(0).unwrap();
+    assert_eq!(frame_with(pad).unwrap(), MAX_FRAME_BYTES - 40);
+    for (name, pad) in [("small", 0), ("near-cap", pad)] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-hint-frame-{name}"));
+        let p = parts();
+        *p.tools.reply.lock().unwrap() = Some((refusal.into(), false));
+        *p.tools.pad_image.lock().unwrap() = pad;
+        let _run = start(&dir, &relay.url(), p);
+        let (mut c, _) = relay.welcome().await;
+        c.call(&id, "read_file", json!({"path": "/Users/me/Desktop/a"}));
+        let r = c.result().await;
+        assert_eq!(r.call_id, id);
+        assert!(!r.is_error, "{name}: swapped for an error");
+        let t = text(&r);
+        assert_ne!(t, TOO_BIG, "{name}");
+        if pad == 0 {
+            assert_eq!(t, format!("{refusal}{BLOCKED_HINT}"), "{name}");
+        } else {
+            assert_eq!(t, refusal, "{name}: the hint stayed on");
+        }
+    }
 }

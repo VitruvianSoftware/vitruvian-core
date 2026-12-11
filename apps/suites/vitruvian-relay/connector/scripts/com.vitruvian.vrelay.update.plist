@@ -23,7 +23,7 @@
 -->
 <!--
   The update agent: `vrelay update` at load and then every 6 hours, filled in by
-  the installer (the binary, its arguments, the log and PATH). Not kept alive:
+  the installer (the app's executable, its arguments, the log and PATH). Not kept alive:
   it runs, finishes and waits for the next interval. PATH starts with node's
   folder like the main agent's, because the update runs the installer, which
   finds node. Turned off with `vrelay update --disable` or by running vrelay
@@ -37,6 +37,13 @@
 	<array>
 		<string>__BIN__</string>
 __ARGS__
+	</array>
+	<!-- The program is the executable inside Vitruvian Desktop Relay.app: this ties the
+	     agent to the app, so macOS names the app (in Login Items, say) and
+	     not a bare binary. -->
+	<key>AssociatedBundleIdentifiers</key>
+	<array>
+		<string>dev.vitruvian.vrelay</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>

@@ -23,7 +23,9 @@
 //!
 //! ```text
 //! vrelay-<v>-darwin-arm64.tar.gz       one folder, vrelay-<v>/:
-//!   vrelay                               the connector
+//!   vrelay                               the connector, a plain file (updaters
+//!                                        up to 0.1.5 check and run this one)
+//!   Vitruvian Desktop Relay.app/                 the app vrelay runs from (crate::bundle)
 //!   install                              the installer (`install --from .`)
 //!   com.vitruvian.vrelay.plist           the agent's plist template
 //!   com.vitruvian.vrelay.update.plist    the update agent's template
@@ -32,15 +34,17 @@
 //! vrelay-<v>-darwin-arm64.tar.gz.sha256  `<sha256>  <tarball name>`
 //! ```
 //!
-//! Before anything is signed the release is sealed ([`crate::payload`]): the
-//! hashes of `node_modules/` and `plugin/` go into `install`, so that
-//! `install --from` can refuse a release whose unsigned files were swapped.
+//! Before `install` is signed the release is sealed ([`crate::payload`]): the
+//! hashes of `node_modules/`, `plugin/`, the signed `vrelay` and the signed
+//! app go into `install`, so that `install --from` can refuse a release whose
+//! files were swapped.
 //!
-//! With `--sign` the two binaries are signed with the Developer ID identity in
-//! the keychain (hardened runtime, secure timestamp), as the installer signs
-//! a local build. Without it nothing is signed, which is what the tests use.
-//! The workflow signs, then notarizes the signed binaries; notarizing is not
-//! done here because it needs the Apple credentials.
+//! With `--sign`, `vrelay`, the app and `install` are signed with the
+//! Developer ID identity in the keychain (hardened runtime, secure
+//! timestamp), as the installer signs a local build. Without it they are
+//! signed ad hoc on a Mac (the app and `install`) or not at all, which is what
+//! the tests use. The workflow signs, then notarizes; notarizing is not done
+//! here because it needs the Apple credentials.
 //!
 //! To add the agent plugins, put the folder at `connector/plugin/`: it goes
 //! into the tarball as it is, with no change here (the BUILD file's
@@ -125,6 +129,9 @@ pub fn assemble(i: &PackageInputs, version: &Version, stage: &Path) -> Result<Pa
             .map_err(|e| format!("chmod {}: {e}", to.display()))
     };
     put(&i.vrelay, "vrelay", 0o755)?;
+    // The app, around its own copy of the same vrelay: both are signed
+    // separately, and the bare one stays for updaters up to 0.1.5.
+    crate::bundle::assemble_app(&folder, &i.vrelay, &version.to_string())?;
     put(&i.install, "install", 0o755)?;
     put(&i.plist, "com.vitruvian.vrelay.plist", 0o644)?;
     put(&i.update_plist, "com.vitruvian.vrelay.update.plist", 0o644)?;
@@ -257,10 +264,12 @@ pub fn shorten_store_links(nm: &Path) -> Result<usize> {
     Err("too many store folders needed shortening".into())
 }
 
-/// Gives `install` an ad hoc signature (`codesign --force --sign -`). Filling
-/// its payload slot ([`crate::payload::seal`]) breaks the one the linker put
-/// on it, and an arm64 Mac kills a binary whose signature is broken. For an
-/// unsigned package only (tests and checks); a release is signed properly.
+/// Gives `install`, or the app, an ad hoc signature (`codesign --force --sign
+/// -`). Filling `install`'s payload slot ([`crate::payload::seal`]) breaks the
+/// one the linker put on it, and an arm64 Mac kills a binary whose signature
+/// is broken; the app, freshly assembled, has none that covers the bundle.
+/// For an unsigned package (tests and checks) and the app of an
+/// `install --unsigned` only; a release is signed properly.
 pub fn resign_ad_hoc(tools: &Tools, binary: &Path) -> Result<()> {
     let out = Command::new(&tools.codesign)
         .args(["--force", "--sign", "-"])
@@ -288,6 +297,25 @@ pub fn sign_vrelay(tools: &Tools, folder: &Path, backoff: std::time::Duration) -
         &id,
         &folder.join("vrelay"),
         crate::IDENTIFIER,
+        crate::Entitlements::Vrelay,
+        backoff,
+    )?;
+    Ok(id.name)
+}
+
+/// Signs `Vitruvian Desktop Relay.app` in `folder` with the keychain's Developer ID
+/// identity: the bundle as a whole, its executable included, under the
+/// identifier its Info.plist names ([`crate::bundle::BUNDLE_ID`]). Returns who
+/// signed. Like [`sign_vrelay`] it comes before [`crate::payload::seal`],
+/// which pins the signed app's tree hash, and after the bundle is complete.
+pub fn sign_app(tools: &Tools, folder: &Path, backoff: std::time::Duration) -> Result<String> {
+    let id = crate::find_identity(tools)?;
+    crate::sign_path(
+        tools,
+        &id,
+        &folder.join(crate::bundle::APP_NAME),
+        None,
+        crate::Entitlements::Vrelay,
         backoff,
     )?;
     Ok(id.name)
@@ -302,20 +330,22 @@ pub fn sign_install(tools: &Tools, folder: &Path, backoff: std::time::Duration) 
         &id,
         &folder.join("install"),
         INSTALL_IDENTIFIER,
+        crate::Entitlements::None,
         backoff,
     )?;
     Ok(id.name)
 }
 
-/// What happens to the two binaries around the seal.
+/// What happens to the binaries and the app around the seal.
 pub enum Signing<'a> {
-    /// A release: sign `vrelay`, seal, then sign `install`.
+    /// A release: sign `vrelay`, then the app, seal, then sign `install`.
     DeveloperId {
         tools: &'a Tools,
         backoff: std::time::Duration,
     },
-    /// An unsigned package on a Mac (tests, checks): sealing breaks the
-    /// linker's signature on `install`, so it gets an ad hoc one.
+    /// An unsigned package on a Mac (tests, checks): the app is signed ad hoc
+    /// before the seal, and sealing breaks the linker's signature on
+    /// `install`, so it gets an ad hoc one after.
     AdHoc(&'a Tools),
     /// An unsigned package elsewhere: nothing.
     Leave,
@@ -329,14 +359,19 @@ pub struct Sealed {
     pub signer: Option<String>,
 }
 
-/// The one order that works: `vrelay` is signed first, because its hash, as
-/// signed, goes into `install`'s payload slot with the hashes of what is
-/// unsigned; `install` is signed after, because the seal writes into it and
-/// the signature must cover what it wrote.
+/// The one order that works: `vrelay` and then the app are signed first,
+/// because their hashes, as signed, go into `install`'s payload slot with the
+/// hashes of what is unsigned; `install` is signed after, because the seal
+/// writes into it and the signature must cover what it wrote.
 pub fn seal_and_sign(folder: &Path, signing: Signing<'_>) -> Result<Sealed> {
     let mut signer = None;
-    if let Signing::DeveloperId { tools, backoff } = &signing {
-        signer = Some(sign_vrelay(tools, folder, *backoff)?);
+    match &signing {
+        Signing::DeveloperId { tools, backoff } => {
+            signer = Some(sign_vrelay(tools, folder, *backoff)?);
+            sign_app(tools, folder, *backoff)?;
+        }
+        Signing::AdHoc(tools) => resign_ad_hoc(tools, &folder.join(crate::bundle::APP_NAME))?,
+        Signing::Leave => {}
     }
     let expected = crate::payload::seal(folder)?;
     match &signing {

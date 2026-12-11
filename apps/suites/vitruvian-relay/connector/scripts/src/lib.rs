@@ -24,9 +24,16 @@
 //! (`render_plist`, `launchctl bootout` / `bootstrap gui/<uid>` / `enable`).
 //!
 //! What goes where:
-//! - `~/.local/share/vrelay/vrelay`, signed with the Developer ID identity
-//!   (identifier `dev.vitruvian.vrelay`). With no such identity the install
-//!   fails, unless `--unsigned` says otherwise.
+//! - `~/.local/share/vrelay/Vitruvian Desktop Relay.app` ([`bundle`]), the app vrelay
+//!   runs from, so macOS's privacy dialogs name an app. A checkout install
+//!   assembles it around the freshly built `vrelay` and signs it with the
+//!   Developer ID identity (its identifier is the bundle's,
+//!   `dev.vitruvian.vrelay`). With no such identity the install fails, unless
+//!   `--unsigned` says otherwise (then it is signed ad hoc).
+//! - `~/.local/share/vrelay/vrelay`, a relative link to the executable inside
+//!   the app (`Vitruvian Desktop Relay.app/Contents/MacOS/vrelay`). Its path never
+//!   changes: it is what people type and what the agents' configs run. Up to
+//!   0.1.5 it was the binary itself, a plain file; an install replaces either.
 //! - `~/.local/share/vrelay/node_modules/`: the pinned desktop-commander and
 //!   everything it imports, ripgrep's `rg` included (see [`layout`]).
 //! - `~/.local/share/vrelay/bridge.json`: the absolute `node` (22.12 or
@@ -42,27 +49,32 @@
 //!   launchd does not make it, and the agent would never start.
 //!
 //! `--from <dir>` installs from an unpacked release (`vrelay-<v>/`) instead of
-//! the Bazel runfiles. Binaries there must already carry a valid Developer ID
-//! signature: they are checked, never re-signed, and an unsigned one is
-//! refused ([`verify_prebuilt`]). If loading the new copy fails, the old one is
-//! put back and started again ([`finish`]).
+//! the Bazel runfiles. Its `vrelay` and its app must already carry a valid
+//! Developer ID signature of the same team: they are checked, never
+//! re-signed, and an unsigned one is refused ([`verify_prebuilt`],
+//! [`verify_prebuilt_app`]), before anything is copied. The release's own
+//! `vrelay` is not installed (it is there for updaters up to 0.1.5); the app
+//! is. If loading the new copy fails, the old one is put back and started
+//! again ([`finish`]).
 //!
 //! Every command it runs (`launchctl`, `codesign`, `security`, `plutil`,
 //! `node`) comes in through [`Tools`] and [`Install::node`], so the tests run
 //! the whole install against fakes in a temporary home.
 
+pub mod bundle;
 pub mod layout;
 pub mod mcpb;
 pub mod package;
 pub mod payload;
 pub mod publish;
 
+use std::ffi::OsString;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-use vitruvian_relay_connector::bridge::check_node;
+use vitruvian_relay_connector::bridge::{check_node, dc_home};
 use vitruvian_relay_connector::config::Config;
 use vitruvian_relay_connector::proc::output_within;
 use vitruvian_relay_connector::rules;
@@ -95,6 +107,11 @@ pub const RUNFILES_UPDATE_PLIST: &str =
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     pub share: PathBuf,
+    /// `share/Vitruvian Desktop Relay.app`.
+    pub app: PathBuf,
+    /// The executable inside [`Paths::app`]: what the LaunchAgents run.
+    pub app_bin: PathBuf,
+    /// The stable path: a relative link to [`Paths::app_bin`].
     pub bin: PathBuf,
     pub node_modules: PathBuf,
     pub entry: PathBuf,
@@ -112,7 +129,10 @@ impl Paths {
         let share = home.join(SHARE_REL);
         let node_modules = share.join("node_modules");
         let log_dir = home.join(LOG_REL);
+        let app = share.join(bundle::APP_NAME);
         Paths {
+            app_bin: bundle::app_executable(&app),
+            app,
             bin: share.join("vrelay"),
             entry: node_modules.join(layout::DC_PACKAGE).join(layout::DC_ENTRY),
             bridge_json: home.join(vitruvian_relay_connector::bridge::BRIDGE_JSON),
@@ -256,6 +276,9 @@ impl Tools {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Inputs {
     pub vrelay: PathBuf,
+    /// A release's `Vitruvian Desktop Relay.app` (`--from`). `None` under Bazel, where
+    /// the install assembles the app around [`Inputs::vrelay`].
+    pub app: Option<PathBuf>,
     pub node_modules: PathBuf,
     pub plist_template: PathBuf,
     pub update_plist_template: PathBuf,
@@ -269,6 +292,7 @@ impl Inputs {
         dirs.iter()
             .map(|d| Inputs {
                 vrelay: d.join(RUNFILES_VRELAY),
+                app: None,
                 node_modules: d.join(RUNFILES_NODE_MODULES),
                 plist_template: d.join(RUNFILES_PLIST),
                 update_plist_template: d.join(RUNFILES_UPDATE_PLIST),
@@ -299,8 +323,10 @@ impl Inputs {
 impl Inputs {
     /// An unpacked release folder (`vrelay-<v>/`): what `package` lays out.
     pub fn from_release_dir(dir: &Path) -> Result<Inputs> {
+        let app = dir.join(bundle::APP_NAME);
         let i = Inputs {
             vrelay: dir.join("vrelay"),
+            app: Some(app.clone()),
             node_modules: dir.join("node_modules"),
             plist_template: dir.join("com.vitruvian.vrelay.plist"),
             update_plist_template: dir.join("com.vitruvian.vrelay.update.plist"),
@@ -315,6 +341,7 @@ impl Inputs {
                 &i.update_plist_template,
                 false,
             ),
+            (bundle::APP_NAME, &app, true),
         ] {
             let ok = std::fs::symlink_metadata(path).is_ok_and(|m| {
                 let t = m.file_type();
@@ -577,7 +604,11 @@ struct Prepared {
     /// Who signed a release's binary (`--from`).
     signed_by: Option<String>,
     platform: String,
-    bin: PathBuf,
+    /// The new app, `Vitruvian Desktop Relay.app.new`.
+    app: PathBuf,
+    /// Where a checkout install assembles and signs the app under its own
+    /// name before it becomes [`Prepared::app`]; gone once staging is done.
+    app_build: PathBuf,
     node_modules: PathBuf,
     plist: PathBuf,
     update_plist: PathBuf,
@@ -585,19 +616,24 @@ struct Prepared {
 
 impl Prepared {
     fn discard(&self) {
-        for p in [
-            &self.bin,
+        for p in self.staged() {
+            let _ = remove_path(p);
+        }
+    }
+
+    fn staged(&self) -> [&PathBuf; 5] {
+        [
+            &self.app,
+            &self.app_build,
             &self.node_modules,
             &self.plist,
             &self.update_plist,
-        ] {
-            let _ = remove_path(p);
-        }
+        ]
     }
 }
 
 /// Holds the lock `vrelay update` holds, so an install, an uninstall and an
-/// update never run at once (they share `vrelay.new`, `node_modules.old` and
+/// update never run at once (they share the `.new` and `.old` copies and
 /// the agents' state). Waits up to `wait` for the other to finish.
 fn take_lock(
     state_dir: &Path,
@@ -625,12 +661,17 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
     let wait = i
         .timing
         .bootout(std::fs::read_to_string(&p.plist).ok().as_deref());
+    // Copies an earlier install left aside go now, while the running agent
+    // still runs: [`finish`] needs those names free once it has stopped it.
+    Old::of(&p)
+        .clear()
+        .map_err(|e| format!("{e}\n{UNTOUCHED}"))?;
     let prep = prepare(i, &p, out).map_err(|e| format!("{e}\n{UNTOUCHED}"))?;
     if let Err(e) = bootout(&i.tools, i.uid, wait) {
         prep.discard();
         return Err(format!("{e}\n{NOT_REPLACED}"));
     }
-    finish(i, &p, &prep, wait)?;
+    finish(i, &p, &prep, wait, out)?;
     // It passed in staging, and a rename keeps pnpm's relative links, so
     // this should not fail; if it does, the agent is already running.
     let rg = layout::find_rg(&p.node_modules, &prep.platform).map_err(|e| {
@@ -654,7 +695,11 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
         (None, Some(who)) => format!("signed by {who}"),
         (None, None) => "unsigned".to_string(),
     };
-    say(out, &format!("  Binary:  {} ({signed})", p.bin.display()));
+    say(out, &format!("  App:     {} ({signed})", p.app.display()));
+    say(
+        out,
+        &format!("  Binary:  {} (a link to the app's)", p.bin.display()),
+    );
     say(out, &format!("  Node:    {}", i.node.display()));
     say(out, &format!("  Search:  {}", rg.display()));
     say(out, &format!("  Log:     {}", p.log.display()));
@@ -709,6 +754,14 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
     for w in rules::file_warnings(&state.dir) {
         say(out, &format!("warning: {w}"));
     }
+    // A new install's next step. An update has nobody at a terminal, and
+    // the permissions it had carry over.
+    if !i.updating {
+        say(
+            out,
+            "Next: run ~/.local/share/vrelay/vrelay permissions to set up macOS permissions.",
+        );
+    }
     Ok(())
 }
 
@@ -722,7 +775,7 @@ fn utf8(p: &Path) -> Result<&str> {
 }
 
 /// Every check that can fail, and the new copy staged beside the old one
-/// (`vrelay.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
+/// (`Vitruvian Desktop Relay.app.new`, `node_modules.new`, `com.vitruvian.vrelay.plist.new`):
 /// signed, its search working, its plist linted. Nothing running is touched.
 fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     // First, before anything is read from the release or copied: its
@@ -746,7 +799,7 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
         return Err(format!("{why}. Instead, {STABLE_NODE_ADVICE}"));
     }
     check_node(&i.node)?;
-    for path in [&i.node, &p.bin, &p.entry, &p.log, &p.plist] {
+    for path in [&i.node, &p.bin, &p.app_bin, &p.entry, &p.log, &p.plist] {
         utf8(path)?;
     }
     let path_env = plist_path_env(&i.node)?;
@@ -776,9 +829,10 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
         }
         Ok(embedded.to_string())
     };
+    // The agents run the app's executable, so macOS sees the app.
     let plist_text = render_plist(
         &template(&i.inputs.plist_template, payload::EMBEDDED_PLIST)?,
-        &p.bin,
+        &p.app_bin,
         &["run"],
         &p.log,
         &path_env,
@@ -788,7 +842,7 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
             &i.inputs.update_plist_template,
             payload::EMBEDDED_UPDATE_PLIST,
         )?,
-        &p.bin,
+        &p.app_bin,
         &["update"],
         &p.update_log,
         &path_env,
@@ -798,39 +852,49 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
     } else if i.unsigned {
         say(
             out,
-            "warning: installing unsigned (--unsigned). macOS ties what you allow vrelay \
-             to do to its signature, so you may be asked again after every reinstall.",
+            "warning: installing unsigned (--unsigned; the app is signed ad hoc). macOS ties \
+             what you allow vrelay to do to its signature, so you may be asked again after \
+             every reinstall.",
         );
         None
     } else {
         Some(find_identity(&i.tools)?)
     };
+    // A release's vrelay and app are checked where they are, before anything
+    // is copied: the app must be signed by the team that signed vrelay.
+    let signed_by = if i.from_release {
+        let app = i
+            .inputs
+            .app
+            .as_deref()
+            .ok_or("--from needs the release's Vitruvian Desktop Relay.app")?;
+        let (who, team) = verify_prebuilt_signer(&i.tools, &i.inputs.vrelay)?;
+        verify_prebuilt_app(&i.tools, app, &team)?;
+        Some(who)
+    } else {
+        None
+    };
 
     std::fs::create_dir_all(&p.share).map_err(|e| format!("create {}: {e}", p.share.display()))?;
-    let mut prep = Prepared {
+    let prep = Prepared {
         identity,
-        signed_by: None,
+        signed_by,
         platform,
-        bin: p.share.join("vrelay.new"),
+        app: p.share.join(format!("{}.new", bundle::APP_NAME)),
+        app_build: p.share.join(format!("{}.build", bundle::APP_NAME)),
         node_modules: p.share.join("node_modules.new"),
         plist: p.share.join(format!("{LABEL}.plist.new")),
         update_plist: p.share.join(format!("{UPDATE_LABEL}.plist.new")),
     };
-    // Left over from an install that was cut short.
-    for s in [
-        &prep.bin,
-        &prep.node_modules,
-        &prep.plist,
-        &prep.update_plist,
-    ] {
+    // Left over from an install that was cut short (`vrelay.new` from one
+    // before the app).
+    remove_path(&p.share.join("vrelay.new"))?;
+    for s in prep.staged() {
         remove_path(s)?;
     }
-    match stage(i, &prep, &plist_text, &update_plist_text, &p.log_dir) {
-        Ok(signed_by) => prep.signed_by = signed_by,
-        Err(e) => {
-            prep.discard();
-            return Err(e);
-        }
+    if let Err(e) = stage(i, &prep, &plist_text, &update_plist_text, &p.log_dir) {
+        prep.discard();
+        return Err(e);
     }
     Ok(prep)
 }
@@ -839,6 +903,11 @@ fn prepare(i: &Install, p: &Paths, out: &mut dyn Write) -> Result<Prepared> {
 /// --strict`), by a Developer ID Application certificate, with a Team ID.
 /// Returns who signed it. Never signs anything.
 pub fn verify_prebuilt(tools: &Tools, bin: &Path) -> Result<String> {
+    verify_prebuilt_signer(tools, bin).map(|(who, _)| who)
+}
+
+/// [`verify_prebuilt`], and the Team ID that signed it.
+fn verify_prebuilt_signer(tools: &Tools, bin: &Path) -> Result<(String, String)> {
     use vitruvian_relay_connector::update::parse_signing_info;
     let verify = run(Command::new(&tools.codesign)
         .args(["--verify", "--strict"])
@@ -874,7 +943,7 @@ pub fn verify_prebuilt(tools: &Tools, bin: &Path) -> Result<String> {
                     String::from_utf8_lossy(&strict.stderr).trim()
                 ));
             }
-            Ok(format!("{who} [{team}]"))
+            Ok((format!("{who} [{team}]"), team))
         }
         (_, _, who) => Err(format!(
             "{} is signed, but not with a Developer ID Application certificate and a Team ID \
@@ -885,25 +954,76 @@ pub fn verify_prebuilt(tools: &Tools, bin: &Path) -> Result<String> {
     }
 }
 
+/// What a release's app must be: signed so that it satisfies the same
+/// Developer ID requirement as its `vrelay`, for the same `team`. Never signs
+/// anything.
+pub fn verify_prebuilt_app(tools: &Tools, app: &Path, team: &str) -> Result<()> {
+    let requirement = vitruvian_relay_connector::update::developer_id_requirement(team)?;
+    let verify = run(Command::new(&tools.codesign)
+        .args(["--verify", "--strict"])
+        .arg(format!("-R={requirement}"))
+        .arg(app))?;
+    if !verify.status.success() {
+        return Err(format!(
+            "{} is not signed with a Developer ID Application certificate of team {team}, the \
+             team that signed its vrelay ({}), so --from will not install it",
+            app.display(),
+            String::from_utf8_lossy(&verify.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// The new app at [`Prepared::app`]. A checkout install assembles it around
+/// the runfiles' `vrelay` and signs it (ad hoc under `--unsigned`); `--from`
+/// copies the release's, already checked, and holds the copy to the hash this
+/// installer was sealed with, so what is installed is what was checked.
+fn stage_app(i: &Install, prep: &Prepared) -> Result<()> {
+    if i.from_release {
+        let src = i.inputs.app.as_deref().ok_or("--from needs the app")?;
+        layout::copy_tree_standalone(src, &prep.app)?;
+        let expected = i.payload.as_ref().ok_or(payload::NOT_SEALED)?;
+        if payload::tree_hash(&prep.app)? != expected.app {
+            return Err(format!(
+                "the copy of {} is not what this installer was built with",
+                src.display()
+            ));
+        }
+        return Ok(());
+    }
+    std::fs::create_dir(&prep.app_build)
+        .map_err(|e| format!("create {}: {e}", prep.app_build.display()))?;
+    let built = bundle::assemble_app(
+        &prep.app_build,
+        &i.inputs.vrelay,
+        vitruvian_relay_connector::version::VERSION,
+    )?;
+    // Signed under its own name, then moved: the signature covers what is
+    // inside the bundle, not its folder's name.
+    match &prep.identity {
+        Some(id) => sign_path(
+            &i.tools,
+            id,
+            &built,
+            None,
+            Entitlements::Vrelay,
+            i.timing.sign_backoff,
+        )?,
+        None => package::resign_ad_hoc(&i.tools, &built)?,
+    }
+    std::fs::rename(&built, &prep.app)
+        .map_err(|e| format!("move {} to {}: {e}", built.display(), prep.app.display()))?;
+    remove_path(&prep.app_build)
+}
+
 fn stage(
     i: &Install,
     prep: &Prepared,
     plist_text: &str,
     update_plist_text: &str,
     log_dir: &Path,
-) -> Result<Option<String>> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::copy(&i.inputs.vrelay, &prep.bin)
-        .map_err(|e| format!("copy {}: {e}", i.inputs.vrelay.display()))?;
-    std::fs::set_permissions(&prep.bin, std::fs::Permissions::from_mode(0o755))
-        .map_err(|e| format!("make {} executable: {e}", prep.bin.display()))?;
-    let mut signed_by = None;
-    if let Some(id) = &prep.identity {
-        sign(&i.tools, id, &prep.bin, IDENTIFIER, i.timing.sign_backoff)?;
-    } else if i.from_release {
-        // The copy, so what is checked is what is installed.
-        signed_by = Some(verify_prebuilt(&i.tools, &prep.bin)?);
-    }
+) -> Result<()> {
+    stage_app(i, prep)?;
     if i.from_release {
         layout::copy_tree_standalone(&i.inputs.node_modules, &prep.node_modules)?;
     } else {
@@ -926,8 +1046,7 @@ fn stage(
         }
     }
     // Harmless for a running agent, and launchd will not make it.
-    make_log_dir(log_dir)?;
-    Ok(signed_by)
+    make_log_dir(log_dir)
 }
 
 /// The installed `node` finds `rg` from desktop-commander's real entry
@@ -962,38 +1081,102 @@ pub fn probe_search(node: &Path, node_modules: &Path) -> Result<PathBuf> {
     ))
 }
 
-/// After the old agent is stopped: move the staged copy into place, write
-/// `bridge.json`, and load the agent. If any of that fails and there was an
-/// install before, it is put back and started again: an update must never
-/// leave the Mac with no working connector.
-fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()> {
-    let old_bin = p.share.join("vrelay.old");
-    let old_nm = p.share.join("node_modules.old");
-    remove_path(&old_bin)?;
-    remove_path(&old_nm)?;
-    let had_bin = std::fs::symlink_metadata(&p.bin).is_ok();
-    let had_nm = std::fs::symlink_metadata(&p.node_modules).is_ok();
+/// Where the previous install's app, `vrelay` and `node_modules` wait while
+/// the new ones go in ([`finish`]), and come back from ([`roll_back`]).
+struct Old {
+    app: PathBuf,
+    bin: PathBuf,
+    node_modules: PathBuf,
+}
+
+impl Old {
+    fn of(p: &Paths) -> Old {
+        Old {
+            app: p.share.join(format!("{}.old", bundle::APP_NAME)),
+            bin: p.share.join("vrelay.old"),
+            node_modules: p.share.join("node_modules.old"),
+        }
+    }
+
+    fn remove(&self) -> Result<()> {
+        for o in [&self.app, &self.bin, &self.node_modules] {
+            remove_path(o)?;
+        }
+        Ok(())
+    }
+
+    /// Removes what an earlier install left, before the agent is stopped.
+    /// Says which copy would not go, and how to get past it.
+    fn clear(&self) -> Result<()> {
+        // An injected failure reads as a real one: it names the path.
+        fail_point("clear-old")
+            .map_err(|e| format!("remove {}: {e}", self.app.display()))
+            .and_then(|()| self.remove())
+            .map_err(|e| {
+                format!(
+                    "a copy an earlier install left behind could not be removed: {e}. Remove \
+                     it (or make it writable) and run the install again."
+                )
+            })
+    }
+}
+
+/// What `Paths::bin` links to: the app's executable, relative to the folder
+/// both are in, so the link survives the folder being moved.
+pub fn bin_link_target() -> PathBuf {
+    bundle::app_executable(Path::new(bundle::APP_NAME))
+}
+
+/// After the old agent is stopped: move the old app and `vrelay` (a plain
+/// file up to 0.1.5, a link since) aside, the new app in, link `vrelay` to it,
+/// then the package, `bridge.json` and the plist, and load the agent. If any
+/// of that fails and there was an install before, it is put back and started
+/// again: an update must never leave the Mac with no working connector. Once
+/// the new one is running, failing to remove the old copies is only a warning
+/// in `out`.
+fn finish(
+    i: &Install,
+    p: &Paths,
+    prep: &Prepared,
+    wait: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
+    // `install` cleared the `.old` names before the agent was stopped
+    // ([`Old::clear`]), and the lock keeps them clear.
+    let old = Old::of(p);
+    let exists = |path: &Path| std::fs::symlink_metadata(path).is_ok();
     let before = Before {
         bridge: std::fs::read(&p.bridge_json).ok(),
         plist: std::fs::read(&p.plist).ok(),
-        had_bin,
-        had_nm,
+        had_app: exists(&p.app),
+        had_bin: exists(&p.bin),
+        had_nm: exists(&p.node_modules),
     };
+    let had_nm = before.had_nm;
     let placed = (|| -> Result<()> {
-        if had_bin {
-            std::fs::rename(&p.bin, &old_bin)
-                .map_err(|e| format!("move the old {} aside: {e}", p.bin.display()))?;
+        for (now, aside, had) in [
+            (&p.app, &old.app, before.had_app),
+            (&p.bin, &old.bin, before.had_bin),
+        ] {
+            if had {
+                std::fs::rename(now, aside)
+                    .map_err(|e| format!("move the old {} aside: {e}", now.display()))?;
+            }
         }
-        std::fs::rename(&prep.bin, &p.bin)
-            .map_err(|e| format!("move {} into place: {e}", p.bin.display()))?;
+        std::fs::rename(&prep.app, &p.app)
+            .map_err(|e| format!("move {} into place: {e}", p.app.display()))?;
+        fail_point("link")?;
+        std::os::unix::fs::symlink(bin_link_target(), &p.bin)
+            .map_err(|e| format!("link {} to the app: {e}", p.bin.display()))?;
         if had_nm {
-            std::fs::rename(&p.node_modules, &old_nm)
+            std::fs::rename(&p.node_modules, &old.node_modules)
                 .map_err(|e| format!("move the old {} aside: {e}", p.node_modules.display()))?;
         }
         std::fs::rename(&prep.node_modules, &p.node_modules)
             .map_err(|e| format!("move {} into place: {e}", p.node_modules.display()))?;
         let bridge = serde_json::json!({"node": utf8(&i.node)?, "entry": utf8(&p.entry)?});
         write_private(&p.bridge_json, format!("{bridge:#}\n").as_bytes())?;
+        fail_point("bridge")?;
         let plist_dir = p.plist.parent().expect("the plist has a folder");
         std::fs::create_dir_all(plist_dir)
             .map_err(|e| format!("create {}: {e}", plist_dir.display()))?;
@@ -1002,33 +1185,73 @@ fn finish(i: &Install, p: &Paths, prep: &Prepared, wait: Duration) -> Result<()>
         load(&i.tools, i.uid, LABEL, &p.plist, &p.log)
     })();
     match placed {
+        // The new version is running: a leftover `.old` is not worth a roll
+        // back (that would stop a working agent). The next install removes it.
         Ok(()) => {
-            remove_path(&old_bin)?;
-            remove_path(&old_nm)
+            if let Err(e) = fail_point("clean").and_then(|()| old.remove()) {
+                say(
+                    out,
+                    &format!(
+                        "warning: could not remove the previous version's copy ({e}). The new \
+                         version is installed and running; the next install removes it."
+                    ),
+                );
+            }
+            Ok(())
         }
-        Err(e) => Err(roll_back(i, p, &before, e, wait)),
+        Err(e) => Err(roll_back(i, p, prep, &before, e, wait)),
     }
+}
+
+// Test-only: the step at which [`finish`] fails, for the steps no fake
+// command can break (creating the link; just after writing `bridge.json`,
+// whose temp file has a random name; removing the `.old` copies, before the
+// agent is stopped and after the new one runs). Per thread, so parallel tests do not see each other's.
+#[cfg(test)]
+thread_local! {
+    static FAIL_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Fails when a test asked [`finish`] to fail at `step`; nothing in a real
+/// build, where the check is compiled out.
+fn fail_point(step: &'static str) -> Result<()> {
+    #[cfg(test)]
+    if FAIL_AT.with(|f| f.get()) == Some(step) {
+        return Err(format!("injected failure at {step}"));
+    }
+    let _ = step;
+    Ok(())
 }
 
 /// What was installed before this one, for [`roll_back`].
 struct Before {
     bridge: Option<Vec<u8>>,
     plist: Option<Vec<u8>>,
+    had_app: bool,
     had_bin: bool,
     had_nm: bool,
 }
 
 /// Puts the previous install back and starts it, and says what happened.
 /// With no previous install there is nothing to put back.
-fn roll_back(i: &Install, p: &Paths, before: &Before, err: String, wait: Duration) -> String {
-    let old_bin = p.share.join("vrelay.old");
-    let old_nm = p.share.join("node_modules.old");
+/// The app and `vrelay` come back exactly as they were: a plain `vrelay`
+/// with no app (up to 0.1.5), or the older app and its link.
+fn roll_back(
+    i: &Install,
+    p: &Paths,
+    prep: &Prepared,
+    before: &Before,
+    err: String,
+    wait: Duration,
+) -> String {
+    let old = Old::of(p);
     // Whatever half-loaded, stop it before its files move.
     let _ = bootout_label(&i.tools, i.uid, LABEL, wait);
     let restore = || -> Result<()> {
         for (now, old, had) in [
-            (&p.bin, &old_bin, before.had_bin),
-            (&p.node_modules, &old_nm, before.had_nm),
+            (&p.app, &old.app, before.had_app),
+            (&p.bin, &old.bin, before.had_bin),
+            (&p.node_modules, &old.node_modules, before.had_nm),
         ] {
             if !had {
                 remove_path(now)?;
@@ -1050,7 +1273,9 @@ fn roll_back(i: &Install, p: &Paths, before: &Before, err: String, wait: Duratio
         Ok(())
     };
     let restored = restore();
-    let _ = remove_path(&p.share.join(format!("{UPDATE_LABEL}.plist.new")));
+    // Whatever of the new copy did not get moved in.
+    prep.discard();
+    // Not the app: a 0.1.5 install had none, and its plain vrelay ran on its own.
     if !(before.had_bin && before.had_nm) {
         return format!("{err}\n{STOPPED}");
     }
@@ -1135,6 +1360,15 @@ pub(crate) fn find_identity(tools: &Tools) -> Result<Identity> {
     })
 }
 
+/// Whether a signature carries [`bundle::ENTITLEMENTS`]. Everything that
+/// runs vrelay (the app, the top-level `vrelay`) does; the `install` helper
+/// never triggers a prompt, so it does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entitlements {
+    None,
+    Vrelay,
+}
+
 /// Signs as the Mac apps are signed (`codesign_with_timestamp_retry` in
 /// apps/desktop/vitruvian-atrium/build.sh: `--strip-disallowed-xattrs`,
 /// hardened runtime, secure timestamp, 3 tries with a growing wait), then
@@ -1144,15 +1378,43 @@ pub(crate) fn sign(
     id: &Identity,
     bin: &Path,
     identifier: &str,
+    entitlements: Entitlements,
     backoff: Duration,
 ) -> Result<()> {
+    sign_path(tools, id, bin, Some(identifier), entitlements, backoff)
+}
+
+/// [`sign`], for a binary or a bundle. `identifier: None` leaves the
+/// signing identifier to codesign, which for a bundle is its
+/// `CFBundleIdentifier`.
+pub(crate) fn sign_path(
+    tools: &Tools,
+    id: &Identity,
+    bin: &Path,
+    identifier: Option<&str>,
+    entitlements: Entitlements,
+    backoff: Duration,
+) -> Result<()> {
+    // Written once for all the tries, and removed when this returns.
+    let file = match entitlements {
+        Entitlements::Vrelay => Some(bundle::EntitlementsFile::write()?),
+        Entitlements::None => None,
+    };
     let mut last = String::new();
     for attempt in 1..=SIGN_ATTEMPTS {
-        let signed = run(Command::new(&tools.codesign)
-            .args(["--force", "--strip-disallowed-xattrs"])
-            .args(["--options", "runtime", "--timestamp"])
-            .args(["--identifier", identifier, "--sign", &id.hash])
-            .arg(bin))?;
+        let mut cmd = Command::new(&tools.codesign);
+        cmd.args(["--force", "--strip-disallowed-xattrs"]).args([
+            "--options",
+            "runtime",
+            "--timestamp",
+        ]);
+        if let Some(f) = &file {
+            cmd.arg("--entitlements").arg(&f.path);
+        }
+        if let Some(identifier) = identifier {
+            cmd.args(["--identifier", identifier]);
+        }
+        let signed = run(cmd.args(["--sign", &id.hash]).arg(bin))?;
         if signed.status.success() {
             let verify = run(Command::new(&tools.codesign)
                 .args(["--verify", "--strict"])
@@ -1316,8 +1578,152 @@ fn run(cmd: &mut Command) -> Result<Output> {
         .map_err(|e| format!("cannot run {}: {e}", cmd.get_program().to_string_lossy()))
 }
 
-/// Stops and unloads both agents and removes `~/.local/share/vrelay` and the
-/// plists. Keeps the sign-in, the device key, the rules and the logs.
+pub const USAGE: &str = "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:install \
+                         [-- [--unsigned] [--node /absolute/path/to/node]]\n       \
+                         install --from <unpacked release folder> [--node /absolute/path/to/node]\n       \
+                         install --verify-payload <unpacked release folder>\n       \
+                         install --uninstall";
+
+/// What the `install` and `uninstall` binaries take from their process. The
+/// binaries pass the real ones; a test passes fakes and runs the same entry
+/// point, arguments and environment included.
+pub struct Entry<'a> {
+    /// The environment: `HOME`, `PATH`, `VRELAY_UPDATING` ([`UPDATING_ENV`]),
+    /// `VRELAY_HOME`, `RUNFILES_DIR`, `BUILD_WORKSPACE_DIRECTORY`.
+    pub env: &'a dyn Fn(&str) -> Option<OsString>,
+    /// The person running it; an error off macOS or as root.
+    pub uid: &'a dyn Fn() -> Result<u32>,
+    /// The running binary, beside which Bazel puts its runfiles.
+    pub exe: Option<PathBuf>,
+    pub tools: Tools,
+    /// The hashes this installer was sealed with ([`payload::baked`]).
+    pub payload: Result<Option<payload::Expected>>,
+    pub timing: Timing,
+}
+
+impl Entry<'_> {
+    fn var(&self, k: &str) -> Option<String> {
+        (self.env)(k).and_then(|v| v.into_string().ok())
+    }
+
+    fn home(&self) -> Result<PathBuf> {
+        dc_home((self.env)("HOME"))
+    }
+
+    /// vrelay's state folder as `vrelay` itself sees it (`VRELAY_HOME`, else
+    /// under this home): the lock `vrelay update` holds is in it.
+    fn state_dir(&self, home: &Path) -> PathBuf {
+        Config::from_lookup(|k| {
+            if k == "HOME" {
+                Some(home.to_string_lossy().into_owned())
+            } else {
+                self.var(k)
+            }
+        })
+        .dir
+    }
+}
+
+/// `install [--unsigned] [--node <path>]`, `install --from <dir> [--node
+/// <path>]` (what `vrelay update` runs, with `VRELAY_UPDATING=1`), `install
+/// --verify-payload <dir>` and `install --uninstall`.
+pub fn run_install(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()> {
+    let mut unsigned = false;
+    let mut node = None;
+    let mut from = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--unsigned" => unsigned = true,
+            "--node" => node = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            "--from" => from = Some(PathBuf::from(it.next().ok_or(USAGE)?)),
+            // Only the check `--from` starts with; nothing is installed.
+            "--verify-payload" if args.len() == 2 => {
+                let dir = PathBuf::from(it.next().ok_or(USAGE)?);
+                let expected = e.payload.clone()?.ok_or(payload::NOT_SEALED)?;
+                payload::verify(&dir, &expected)?;
+                say(
+                    out,
+                    &format!(
+                        "{}: the payload is what this installer was built with",
+                        dir.display()
+                    ),
+                );
+                return Ok(());
+            }
+            "--uninstall" if args.len() == 1 => return run_uninstall(&[], e, out),
+            _ => return Err(USAGE.into()),
+        }
+    }
+    if from.is_some() && unsigned {
+        return Err(format!(
+            "--from and --unsigned cannot go together: a release is installed only with the \
+             Developer ID signature it was built with.\n{USAGE}"
+        ));
+    }
+    let uid = (e.uid)()?;
+    let home = e.home()?;
+    let inputs = match &from {
+        Some(dir) => Inputs::from_release_dir(dir)?,
+        None => {
+            let mut runfiles = Vec::new();
+            if let Some(d) = (e.env)("RUNFILES_DIR") {
+                runfiles.push(PathBuf::from(d));
+            }
+            if let Some(exe) = &e.exe {
+                let mut d = exe.clone().into_os_string();
+                d.push(".runfiles");
+                runfiles.push(PathBuf::from(d));
+            }
+            Inputs::from_runfiles(&runfiles)?
+        }
+    };
+    // Under `bazel run`, the checkout: a node from in there would not last.
+    let workspace = (e.env)("BUILD_WORKSPACE_DIRECTORY").map(PathBuf::from);
+    let path = e.var("PATH");
+    let node = resolve_node(node.as_deref(), path.as_deref(), workspace.as_deref())?;
+    let state_dir = e.state_dir(&home);
+    install(
+        &Install {
+            home,
+            state_dir,
+            uid,
+            inputs,
+            tools: e.tools.clone(),
+            node,
+            unsigned,
+            from_release: from.is_some(),
+            payload: match &e.payload {
+                Ok(p) => p.clone(),
+                // A damaged slot only matters to an install that needs it.
+                Err(err) if from.is_some() => return Err(err.clone()),
+                Err(_) => None,
+            },
+            // `vrelay update` runs this, from its own LaunchAgent.
+            updating: (e.env)(UPDATING_ENV).is_some_and(|v| v == "1"),
+            workspace,
+            timing: e.timing,
+        },
+        out,
+    )
+}
+
+/// `uninstall` (and `install --uninstall`).
+pub fn run_uninstall(args: &[String], e: &Entry, out: &mut dyn Write) -> Result<()> {
+    if !args.is_empty() {
+        return Err(
+            "usage: bazel run //apps/suites/vitruvian-relay/connector/scripts:uninstall".into(),
+        );
+    }
+    let uid = (e.uid)()?;
+    let home = e.home()?;
+    let state_dir = e.state_dir(&home);
+    uninstall_with(&home, &state_dir, uid, &e.tools, &e.timing, out)
+}
+
+/// Stops and unloads both agents and removes `~/.local/share/vrelay` (the
+/// app, the link to it and the package) and the plists. Keeps the sign-in,
+/// the device key, the rules and the logs.
 pub fn uninstall(
     home: &Path,
     state_dir: &Path,
@@ -1375,6 +1781,8 @@ pub fn uninstall_with(
     Ok(())
 }
 
+#[cfg(test)]
+mod bundle_tests;
 #[cfg(test)]
 mod mcpb_tests;
 #[cfg(test)]
