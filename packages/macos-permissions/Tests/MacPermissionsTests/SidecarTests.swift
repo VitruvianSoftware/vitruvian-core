@@ -339,6 +339,77 @@ final class SidecarTests: XCTestCase {
         XCTAssertFalse(engine.isEngaged)
     }
 
+    /// A closed window macOS keeps off screen looks like a minimised one. The
+    /// panel waits at home for at most 10 minutes, then the sidecar stops polling.
+    func testParkedGivesUpAfterTenMinutes() {
+        XCTAssertEqual(GuideConstants.parkedTimeout, 600)
+        var engine = following()
+        _ = engine.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        XCTAssertEqual(engine.phase, .parked)
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: start, at: 600.9)), [])
+        XCTAssertEqual(engine.phase, .parked, "just under 10 minutes: still waiting")
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: start, at: 601)), [], "no move: it's home")
+        XCTAssertFalse(engine.isEngaged)
+        XCTAssertNil(engine.pollInterval, "no more polling")
+    }
+
+    /// Each time the panel parks, the 10 minutes start again.
+    func testTheParkedClockStartsAgainEachTimeItParks() {
+        var engine = following()
+        _ = engine.update(inputs([offScreen(settings())], panel: docked, at: 1))
+        // Back on screen at 5 minutes: settle and dock.
+        _ = engine.update(inputs([settings()], panel: start, at: 300))
+        _ = engine.update(inputs([settings()], panel: start, at: 300.1))
+        XCTAssertEqual(engine.update(inputs([settings()], panel: start, at: 300.2)), [.move(docked, .dockIn), .show])
+        // Off screen again at 6 minutes: the wait is counted from here.
+        XCTAssertEqual(
+            engine.update(inputs([offScreen(settings())], panel: docked, at: 360)), [.move(start, .home)])
+        _ = engine.update(inputs([offScreen(settings())], panel: start, at: 900))
+        XCTAssertEqual(engine.phase, .parked, "9 minutes into the second wait")
+        _ = engine.update(inputs([offScreen(settings())], panel: start, at: 960))
+        XCTAssertFalse(engine.isEngaged)
+    }
+
+    /// The screen the panel waits on goes away: the panel moves back inside a
+    /// visible frame, once, and that isn't taken as the person moving it.
+    func testScreenChangeWhileParkedReclampsHomeOntoAScreen() {
+        let both = [
+            screens[0],
+            ScreenGeometry(
+                frame: CGRect(x: 1920, y: 0, width: 1920, height: 1080),
+                visibleFrame: CGRect(x: 1920, y: 0, width: 1920, height: 1055)),
+        ]
+        let home = CGRect(x: 2100, y: 100, width: 500, height: 400)
+        var engine = engine()
+        engine.join(.settings, now: 0)
+        _ = engine.update(inputs([settings()], panel: home, screens: both, at: 0))
+        XCTAssertEqual(
+            engine.update(inputs([settings()], panel: home, screens: both, at: 0.1)), [.move(docked, .dockIn), .show])
+        XCTAssertEqual(
+            engine.update(inputs([offScreen(settings())], panel: docked, screens: both, at: 1)),
+            [.move(home, .home)], "home on the second screen")
+        XCTAssertEqual(engine.phase, .parked)
+
+        // Without a screen change, nothing moves, even with the screens different.
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: home, at: 1.5)), [])
+
+        // The second screen is unplugged; macOS drops the panel somewhere on the first.
+        let dropped = CGRect(x: 700, y: 300, width: 500, height: 400)
+        engine.screensChanged()
+        let reclamped = CGRect(x: 1420, y: 100, width: 500, height: 400)
+        XCTAssertEqual(
+            engine.update(inputs([offScreen(settings())], panel: dropped, at: 2)), [.move(reclamped, .home)],
+            "home pulled inside the first screen's visible frame")
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: reclamped, at: 2.1)), [], "once")
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: reclamped, at: 5)), [])
+        XCTAssertEqual(engine.phase, .parked, "still waiting: our move isn't the person's")
+
+        // A screen change that leaves home visible moves nothing.
+        engine.screensChanged()
+        XCTAssertEqual(engine.update(inputs([offScreen(settings())], panel: reclamped, at: 6)), [])
+        XCTAssertEqual(engine.phase, .parked)
+    }
+
     func testOffScreenWindowsNeverCountAsCoveringOrAsTheTarget() {
         var engine = following()
         let hidden = WindowInfo(number: 50, pid: 300, bounds: settings().bounds, isOnScreen: false)

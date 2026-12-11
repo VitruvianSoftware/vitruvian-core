@@ -157,6 +157,10 @@ struct SidecarEngine: Sendable {
     /// the person moving the panel, and makes the next poll place it again.
     private var placed: (frame: CGRect, at: TimeInterval)?
     private var preferRight = true
+    /// When the panel last went home to wait for System Settings to come back on screen.
+    private var parkedSince: TimeInterval?
+    /// The screens changed since the last poll.
+    private var screensMoved = false
 
     init(openPanelLayer: Int, openPanelSupported: Bool) {
         self.openPanelLayer = openPanelLayer
@@ -197,12 +201,16 @@ struct SidecarEngine: Sendable {
         targetFrame = nil
         placed = nil
         home = nil
+        parkedSince = nil
+        screensMoved = false
     }
 
     /// The screens changed: macOS may have moved the panel itself. That isn't
     /// the person moving it, so skip that check and place it again next poll.
+    /// While parked, the next poll puts the panel back inside a screen's visible frame.
     mutating func screensChanged() {
         placed = nil
+        screensMoved = true
     }
 
     /// One poll. Returns what to do with the panel, in order.
@@ -232,11 +240,29 @@ struct SidecarEngine: Sendable {
                 join(.settings, now: inputs.now)
                 return []
             }
-            if settingsIsOffScreen(inputs) { return [] }
+            // A closed window macOS keeps off screen while System Settings runs
+            // looks the same as a minimised one: stop waiting after a while.
+            if let parkedSince, inputs.now - parkedSince >= GuideConstants.parkedTimeout {
+                stop()
+                return []
+            }
+            if settingsIsOffScreen(inputs) { return reclampHome(inputs) }
             // Its process ended or the window closed: the panel is home already.
             stop()
             return []
         }
+    }
+
+    /// After a screen change while parked: home moved back inside the visible
+    /// frame of the screen it overlaps most, if it isn't there already.
+    private mutating func reclampHome(_ inputs: Inputs) -> [SidecarAction] {
+        guard screensMoved else { return [] }
+        screensMoved = false
+        guard let home, let screen = DockGeometry.screen(for: home, in: inputs.screens) else { return [] }
+        let frame = DockGeometry.clamp(
+            CGRect(origin: home.origin, size: inputs.panelFrame.size), into: screen.visibleFrame)
+        placed = (frame, inputs.now)
+        return Self.same(frame, inputs.panelFrame) ? [] : [.move(frame, .home)]
     }
 
     private mutating func dock(
@@ -313,6 +339,8 @@ struct SidecarEngine: Sendable {
         }
         if thenPark {
             phase = .parked
+            parkedSince = inputs.now
+            screensMoved = false
             isHiddenByCover = false
             targetFrame = nil
         } else {

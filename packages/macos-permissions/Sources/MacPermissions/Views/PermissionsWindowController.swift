@@ -51,20 +51,33 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     private var isClosing = false
     /// Docks the panel beside System Settings when a row opens it.
     let sidecar: Sidecar
+    /// The drag section, and the spotlight while its icon is dragged.
+    let guide: DragGuideModel
     private var paneOpened: AnyCancellable?
 
     convenience init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
     }
 
-    /// Tests pass a `sidecar` environment that reads fake windows.
-    init(appName: String, center: PermissionCenter, sidecar environment: SidecarEnvironment, onClose: (() -> Void)?) {
+    /// Tests pass a `sidecar` environment that reads fake windows, and a drop
+    /// guide environment and spotlight that never touch the screen.
+    init(
+        appName: String, center: PermissionCenter, sidecar environment: SidecarEnvironment,
+        dropGuide: DropGuideEnvironment = .live, spotlight: (any SpotlightPresenting)? = nil,
+        onClose: (() -> Void)?
+    ) {
         let window = PermissionsPanel(width: Self.width)
         self.onClose = onClose
         sidecar = Sidecar(panel: window, environment: environment)
+        guide = DragGuideModel(
+            center: center, sidecar: sidecar,
+            dropGuide: DropGuide(panel: window, spotlight: spotlight ?? SpotlightPanel(), environment: dropGuide),
+            osVersion: dropGuide.osVersion)
         super.init(window: window)
 
-        let root = PermissionsOnboardingView(appName: appName, center: center) { [weak self] in self?.finish() }
+        let root = PermissionsOnboardingView(appName: appName, center: center, guide: guide) { [weak self] in
+            self?.finish()
+        }
             .frame(width: Self.width)
             // The panel's background is clear, so the view draws it.
             .background(Color(nsColor: .windowBackgroundColor))
@@ -130,6 +143,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         isClosing = true
         paneOpened = nil
         sidecar.stop()
+        guide.tearDown()
         let onClose = onClose
         self.onClose = nil
         if Self.current === self {

@@ -33,6 +33,8 @@ public struct PermissionRow: View {
     private let isAnyAsking: Bool
     private let onAllow: () -> Void
     private let onOpenSettings: () -> Void
+    /// The row the docked panel's drag section is for: that row leaves the icon to the section.
+    @Environment(\.dragSectionRowID) private var dragSectionRowID
 
     /// A nil `status` means the first check hasn't finished yet. `isAsking` is
     /// true while the row's ask runs (`PermissionCenter.asking`). `isAnyAsking`
@@ -84,7 +86,7 @@ public struct PermissionRow: View {
                     Text(note).font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if let appURL = requirement.draggableAppURL(for: status) {
+                if let appURL = requirement.draggableAppURL(for: status), dragSectionRowID != requirement.id {
                     VStack(alignment: .leading, spacing: 6) {
                         DraggableAppIcon(appURL: appURL)
                         Text(Self.dragHint).font(.caption).foregroundStyle(.secondary)
@@ -148,6 +150,18 @@ private struct PillView: View {
 // MARK: - What a row shows, worked out without drawing
 
 /// The words and colour on a status pill.
+private struct DragSectionRowKey: EnvironmentKey {
+    static let defaultValue: String? = nil
+}
+
+extension EnvironmentValues {
+    /// The ID of the row the drag section above the list is for, if one shows.
+    var dragSectionRowID: String? {
+        get { self[DragSectionRowKey.self] }
+        set { self[DragSectionRowKey.self] = newValue }
+    }
+}
+
 struct StatusPill: Equatable {
     enum Tint: Equatable {
         case green, orange, grey
