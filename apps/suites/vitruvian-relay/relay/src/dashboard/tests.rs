@@ -2145,12 +2145,11 @@ async fn admin_page_is_not_found_for_others() {
     assert_eq!(shape(&b.get(&none, "/admin/waitlist").await), unknown);
 
     // The page answers GET only: a POST is a path that is not there.
-    let r = admin_post(&h, &sign_in(&h, ALICE).await).await;
+    let r = sign_in(&h, ALICE)
+        .await
+        .post(&h, "/admin/waitlist", &[])
+        .await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
-}
-
-async fn admin_post(h: &Harness, b: &Browser) -> Reply {
-    b.post(h, "/admin/waitlist", &[]).await
 }
 
 #[tokio::test]
