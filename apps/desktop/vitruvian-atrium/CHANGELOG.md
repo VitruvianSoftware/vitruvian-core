@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.109.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.108.0...vitruvian-atrium-v3.109.0) (2026-12-11)
+
+
+### Features
+
+* **vitruvian-atrium:** add Check for Updates to the Extensions page ([#6376](https://github.com/VitruvianSoftware/vitruvian-core/issues/6376)) ([a3b6902](https://github.com/VitruvianSoftware/vitruvian-core/commit/a3b690253e9f9cfdd1a9782a11b2b0145f3fc6af))
+
 ## [3.108.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.107.0...vitruvian-atrium-v3.108.0) (2026-12-09)
 
 
