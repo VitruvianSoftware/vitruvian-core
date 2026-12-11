@@ -1,5 +1,5 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atrium utilise Automatisation pour déplacer des fichiers, placer des éléments dans la Corbeille, ouvrir les commandes demandées et contrôler la lecture dans vos apps multimédias.";
+"NSAppleEventsUsageDescription" = "Vitruvian Atrium utilise Automatisation pour déplacer des fichiers, placer des éléments dans la Corbeille, ouvrir les commandes demandées et contrôler la lecture dans vos apps multimédias. Les outils que vous ajoutez l’utilisent aussi. Vitruvian Speaker met en pause vos navigateurs et lecteurs multimédias pendant qu’il parle, et l’agent de Vitruvian Remote contrôle la lecture et appuie sur des touches via System Events.";
 
 /* macOS Screen & System Audio Recording permission prompt. */
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium utilise le son de chaque app pour régler son volume dans le mixeur, pour animer les barres de musique de Dynamic Island et pour inclure le son du Mac dans les enregistrements d'écran que vous lancez. Rien ne quitte votre Mac.";
@@ -7,8 +7,11 @@
 /* macOS Bluetooth permission prompt. */
 "NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium utilise le Bluetooth uniquement pour lire la batterie des périphériques connectés. Rien ne quitte votre Mac.";
 
+/* macOS Local Network permission prompt. */
+"NSLocalNetworkUsageDescription" = "Les outils que vous ajoutez à Vitruvian Atrium utilisent votre réseau local. Vitruvian Speaker trouve vos enceintes Google Home et Nest pour diffuser des annonces, Vitruvian Hub affiche des tableaux de bord sur vos écrans Nest Hub, Vitruvian TV contrôle votre téléviseur et Vitruvian Remote se connecte à votre téléphone.";
+
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atrium enregistre votre micro uniquement quand vous l’activez pour un enregistrement d’écran. Le son reste sur votre Mac, sauf si vous créez un lien temporaire.";
+"NSMicrophoneUsageDescription" = "Vitruvian Atrium enregistre votre micro uniquement quand vous l’activez pour un enregistrement d’écran. Le son reste sur votre Mac, sauf si vous créez un lien temporaire. Vitruvian Scribe, un outil que vous ajoutez à Vitruvian Atrium, l’utilise aussi pendant que vous dictez, et ce son reste sur votre Mac.";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atrium affiche votre caméra uniquement dans la fenêtre d'aperçu que vous ouvrez, pour vérifier votre apparence avant un appel. Rien n'est enregistré et rien ne quitte votre Mac.";

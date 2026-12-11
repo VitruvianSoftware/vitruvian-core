@@ -978,10 +978,23 @@ package struct PermissionsPortalSections: View {
                     automation = [.finder: finder]
                 }
             }
+            refreshToolPermissions()
         }
         .onDisappear {
             permissions.setActivePermissionSurface(pollingDemandID, visible: false)
         }
+        // Back from System Settings: Permissions refreshes the rest itself on
+        // activation; these two are read only while a surface shows them.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshToolPermissions()
+        }
+    }
+
+    /// Local Network and System Events, read only when their rows show:
+    /// once Atrium has asked, the Local Network read browses the network.
+    private func refreshToolPermissions() {
+        if visiblePermissions.contains(.localNetwork) { permissions.refreshLocalNetwork() }
+        if visiblePermissions.contains(.automationSystemEvents) { permissions.refreshSystemEventsAutomation() }
     }
 
     private func status(for permission: AppPermission) -> PermissionPortalRow.Status {
@@ -1032,14 +1045,32 @@ package struct PermissionsPortalSections: View {
             // macOS has no public preflight API for this permission. The
             // system records the app only after its first protected write.
             return .unknown
+        case .localNetwork:
+            switch permissions.localNetwork {
+            case .granted: return .granted
+            case .denied, .undetermined: return .missing
+            case .unknown: return .unknown
+            }
+        case .bluetooth:
+            switch permissions.bluetooth {
+            case .granted: return .granted
+            case .denied, .undetermined: return .missing
+            case .unknown: return .unknown
+            }
+        // Not running, which is most of the time, reads as can't check.
+        case .automationSystemEvents: return Self.rowStatus(permissions.systemEventsAutomation)
         }
     }
 
     private func automationStatus(_ target: Permissions.AutomationTarget) -> PermissionPortalRow.Status {
-        switch automation[target] {
+        automation[target].map(Self.rowStatus) ?? .unknown
+    }
+
+    private static func rowStatus(_ status: Permissions.AutomationStatus) -> PermissionPortalRow.Status {
+        switch status {
         case .granted: return .granted
         case .denied, .undetermined: return .missing
-        case .notDeterminable, .none: return .unknown
+        case .notDeterminable: return .unknown
         }
     }
 }
@@ -1077,7 +1108,9 @@ private struct PermissionPortalRow: View {
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
-                if status == .granted, activeFeatures.isEmpty {
+                // A tool's use is invisible to the app, so a grant only a
+                // tool needs is never called unused.
+                if status == .granted, activeFeatures.isEmpty, !permission.isUsedByTools {
                     unusedCard
                 }
                 HStack(spacing: 8) {
@@ -1088,6 +1121,12 @@ private struct PermissionPortalRow: View {
                 }
                 .controlSize(.small)
                 .padding(.top, 2)
+                if permission == .localNetwork {
+                    Text(hub.localNetworkSettingsHint)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -1101,7 +1140,7 @@ private struct PermissionPortalRow: View {
 
     private var usedByLine: String {
         let names = activeFeatures.map { $0.hubTitle(l10n.s, hub: hub) }
-        guard !names.isEmpty else { return hub.usedByNone }
+        guard !names.isEmpty else { return permission.isUsedByTools ? hub.usedByTools : hub.usedByNone }
         return String(format: hub.usedByFormat, names.joined(separator: ", "))
     }
 
@@ -1153,6 +1192,15 @@ private struct PermissionPortalRow: View {
             || Permissions.shared.calendarAccess == .writeOnly
         case .camera: return Permissions.shared.camera == .undetermined
         case .microphone: return Permissions.shared.microphone == .undetermined
+        case .bluetooth: return Permissions.shared.bluetooth == .undetermined
+        // Atrium reads "not asked" until it has asked itself, so a tool may
+        // have asked already; the request then reads the answer silently.
+        case .localNetwork: return Permissions.shared.localNetwork == .undetermined
+        // Not determinable mostly means System Events is not running; the
+        // request starts it, so it can be asked about.
+        case .automationSystemEvents:
+            return Permissions.shared.systemEventsAutomation == .undetermined
+                || Permissions.shared.systemEventsAutomation == .notDeterminable
         case .filesAndFolders, .automationFinder, .automationPlayback, .audioCapture,
              .appManagement: return false
         }
@@ -1171,6 +1219,9 @@ private struct PermissionPortalRow: View {
         case .calendar: Permissions.shared.requestCalendar()
         case .camera: Permissions.shared.requestCamera()
         case .microphone: Permissions.shared.requestMicrophone()
+        case .bluetooth: Permissions.shared.requestBluetooth()
+        case .localNetwork: Permissions.shared.requestLocalNetwork()
+        case .automationSystemEvents: Permissions.shared.requestSystemEventsAutomation()
         case .filesAndFolders, .automationFinder, .automationPlayback, .audioCapture,
              .appManagement:
             break
@@ -1184,12 +1235,15 @@ private struct PermissionPortalRow: View {
         case .fullDiskAccess: Permissions.shared.openFullDiskAccessSettings()
         case .filesAndFolders: Permissions.shared.openFilesAndFoldersSettings()
         case .notifications: Permissions.shared.openNotificationSettings()
-        case .automationFinder, .automationPlayback: Permissions.shared.openAutomationSettings()
+        case .automationFinder, .automationPlayback, .automationSystemEvents:
+            Permissions.shared.openAutomationSettings()
         case .audioCapture: Permissions.shared.openAudioCaptureSettings()
         case .microphone: Permissions.shared.openMicrophoneSettings()
         case .calendar: Permissions.shared.openCalendarSettings()
         case .camera: Permissions.shared.openCameraSettings()
         case .appManagement: Permissions.shared.openAppManagementSettings()
+        case .localNetwork: Permissions.shared.openLocalNetworkSettings()
+        case .bluetooth: Permissions.shared.openBluetoothSettings()
         }
     }
 }
@@ -1225,6 +1279,9 @@ extension AppPermission {
         case .calendar: return FeatureStrings.notchCalendar(L10n.shared.language).title
         case .camera: return FeatureStrings.cameraPreview(L10n.shared.language).permName
         case .appManagement: return FeatureStrings.settingsCategories(L10n.shared.language).appManagement
+        case .localNetwork: return hub.permLocalNetwork
+        case .bluetooth: return hub.permBluetooth
+        case .automationSystemEvents: return hub.permAutomationSystemEvents
         }
     }
 
@@ -1243,6 +1300,9 @@ extension AppPermission {
         case .calendar: return FeatureStrings.notchCalendar(L10n.shared.language).permission
         case .camera: return FeatureStrings.cameraPreview(L10n.shared.language).permExplain
         case .appManagement: return hub.explainAppManagement
+        case .localNetwork: return hub.explainLocalNetwork
+        case .bluetooth: return hub.explainBluetooth
+        case .automationSystemEvents: return hub.explainAutomationSystemEvents
         }
     }
 }

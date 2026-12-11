@@ -13,7 +13,7 @@ The model is `MacPermission` (the 18 permissions, with the name people see, an S
 
 ## When not to use it
 
-- Vitruvian Atrium. It keeps its own localized permissions system and is not a consumer.
+- Vitruvian Atrium's permission rows. Atrium keeps its own localized permissions system; it uses only this package's Local Network read (`LocalStatusSource`) and ask (`LivePermissionAsker`).
 - Other platforms. It is macOS only (14 or later).
 - Asking for a permission at a surprising moment. The package reports status; when to ask is the app's call.
 

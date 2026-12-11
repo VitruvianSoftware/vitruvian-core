@@ -1,5 +1,5 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atriumは、ファイルの移動、項目をゴミ箱に入れる操作、要求されたコマンドの実行、お使いのメディアアプリの再生操作にオートメーションを使用します。";
+"NSAppleEventsUsageDescription" = "Vitruvian Atriumは、ファイルの移動、項目をゴミ箱に入れる操作、要求されたコマンドの実行、お使いのメディアアプリの再生操作にオートメーションを使用します。追加したツールもオートメーションを使用します。Vitruvian Speakerは読み上げ中にブラウザやメディアプレーヤーを一時停止し、Vitruvian RemoteのエージェントはSystem Events経由で再生を操作したりキーを押したりします。";
 
 /* macOS Screen & System Audio Recording permission prompt. */
 "NSAudioCaptureUsageDescription" = "Vitruvian Atriumは、ミキサーで各アプリの音量を調整するため、Dynamic Islandの音楽バーを動かすため、また開始した画面収録にMacの音声を含めるために、各アプリの音声を使用します。Macの外に送信されることはありません。";
@@ -7,8 +7,11 @@
 /* macOS Bluetooth permission prompt. */
 "NSBluetoothAlwaysUsageDescription" = "Vitruvian Atriumは、接続済み周辺機器のバッテリー残量を読み取るためだけにBluetoothを使用します。データがMacの外に送信されることはありません。";
 
+/* macOS Local Network permission prompt. */
+"NSLocalNetworkUsageDescription" = "Vitruvian Atriumに追加したツールはローカルネットワークを使用します。Vitruvian SpeakerはアナウンスのためにGoogle HomeとNestのスピーカーを探し、Vitruvian HubはNest Hubのディスプレイにダッシュボードを表示し、Vitruvian TVはテレビを操作し、Vitruvian Remoteは電話に接続します。";
+
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atriumは、画面収録でマイクをオンにしたときだけ音声を収録します。一時リンクを作成しない限り、音声はMac上に保存されます。";
+"NSMicrophoneUsageDescription" = "Vitruvian Atriumは、画面収録でマイクをオンにしたときだけ音声を収録します。一時リンクを作成しない限り、音声はMac上に保存されます。Vitruvian Atriumに追加したツールであるVitruvian Scribeも、音声入力中にマイクを使用します。その音声もMac上に保存されます。";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atriumは、開いたプレビューウインドウにのみカメラを表示し、通話前に自分の映りを確認できるようにします。何も録画されず、Macの外に送信されることもありません。";

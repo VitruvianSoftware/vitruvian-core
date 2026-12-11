@@ -42,10 +42,16 @@ package enum FeatureGroup: String, CaseIterable {
     case windowsDock, mouseKeyboard, clipboardFiles, sound, energyDisplay, tools, dynamicIsland, monitor
 }
 
-/// System permissions surfaced by the hub's transparency portal.
+/// System permissions surfaced by the hub's transparency portal. The raw
+/// value is a stable identity: cases can be added but never renamed.
+///
+/// The last three are there for the extensions and tools as much as for the
+/// app. Atrium starts each tool as a plain child process, so macOS asks on
+/// Atrium's behalf for whatever a tool touches.
 package enum AppPermission: String, CaseIterable {
     case accessibility, screenRecording, fullDiskAccess, filesAndFolders, notifications,
-         automationFinder, automationPlayback, audioCapture, microphone, camera, appManagement, calendar
+         automationFinder, automationPlayback, audioCapture, microphone, camera, appManagement, calendar,
+         localNetwork, bluetooth, automationSystemEvents
 }
 
 package enum PermissionPollingSupport {
@@ -383,7 +389,9 @@ extension AppFeature {
         case .diskImageInstaller: return [.appManagement]
         case .mixer: return [.audioCapture, .accessibility]
         case .musicBlock: return [.accessibility]
-        case .monitorCPU, .monitorMemory, .monitorDisk, .monitorPower: return [.notifications]
+        case .monitorCPU, .monitorMemory, .monitorDisk: return [.notifications]
+        // Peripheral batteries are read over Bluetooth (PeripheralBatterySampler).
+        case .monitorPower: return [.notifications, .bluetooth]
         case .clipboardHistory, .shelf, .urlCleaner,
              .soundOutputSwitcher, .audioPriority,
              .extraBrightness, .bluetoothSleep, .quickLauncher, .colorPicker, .micMute, .mediaTools,
@@ -635,12 +643,24 @@ extension AppPermission {
         case .fullDiskAccess: return "externaldrive.badge.person.crop"
         case .filesAndFolders: return "folder.badge.person.crop"
         case .notifications: return "bell.badge"
-        case .automationFinder, .automationPlayback: return "gearshape.2"
+        case .automationFinder, .automationPlayback, .automationSystemEvents: return "gearshape.2"
         case .audioCapture: return "waveform"
         case .microphone: return "mic"
         case .calendar: return "calendar"
         case .camera: return "camera"
         case .appManagement: return "app.badge"
+        case .localNetwork: return "network"
+        case .bluetooth: return "dot.radiowaves.left.and.right"
+        }
+    }
+
+    /// Used by the extensions and tools people add rather than by any
+    /// feature of the app's own, so no feature can say it needs the grant,
+    /// and the row never suggests taking it back.
+    package var isUsedByTools: Bool {
+        switch self {
+        case .localNetwork, .automationSystemEvents: return true
+        default: return false
         }
     }
 }

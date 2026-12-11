@@ -5,8 +5,14 @@ import AppKit
 import ApplicationServices
 import AVFoundation
 import Combine
+import CoreBluetooth
 import CoreGraphics
 import EventKit
+#if canImport(MacPermissions)
+// The shared package's Local Network check (packages/macos-permissions).
+// Bazel only, as SentryLite is: the mirror's Package.swift does not list it.
+import MacPermissions
+#endif
 import UserNotifications
 import VitruvianAtriumCore
 import VitruvianAtriumDesign
@@ -73,6 +79,40 @@ package final class Permissions: ObservableObject {
     }
 
     package enum MicrophonePermissionState {
+        case granted, denied, undetermined, unknown
+    }
+
+    // MARK: What extensions and tools use
+
+    /// Bluetooth, which the Power monitor reads peripheral batteries over.
+    /// `CBManager.authorization` never asks, so it rides refresh() like the camera.
+    @Published package private(set) var bluetooth: BluetoothPermissionState = .unknown
+    /// Local Network, which Vitruvian Speaker, Hub, TV and Remote use. Read
+    /// when a permissions surface shows, never at launch: once Atrium has
+    /// asked, reading it browses the network for a couple of seconds.
+    @Published package private(set) var localNetwork: LocalNetworkPermissionState = .unknown
+    /// Automation of System Events, which Vitruvian Remote's agent uses. Read
+    /// when a permissions surface shows. Not determinable while System Events
+    /// is not running, which is most of the time.
+    @Published package private(set) var systemEventsAutomation: AutomationStatus = .notDeterminable
+    private var checkingLocalNetwork = false
+    private var askingBluetooth: CBCentralManager?
+    private var askingSystemEvents = false
+
+    package enum BluetoothPermissionState: Equatable {
+        case granted, denied, undetermined, unknown
+
+        package init(_ authorization: CBManagerAuthorization) {
+            switch authorization {
+            case .allowedAlways: self = .granted
+            case .denied, .restricted: self = .denied
+            case .notDetermined: self = .undetermined
+            @unknown default: self = .unknown
+            }
+        }
+    }
+
+    package enum LocalNetworkPermissionState: Equatable {
         case granted, denied, undetermined, unknown
     }
 
@@ -166,6 +206,7 @@ package final class Permissions: ObservableObject {
         refreshCameraPermission()
         calendarAccess = EKEventStore.authorizationStatus(for: .event)
         refreshMicrophonePermission()
+        refreshBluetoothPermission()
         // Checking Full Disk Access means asking the system about protected
         // folders, and every refused answer costs time. Doing that where the
         // app is starting up holds back the menu bar icon, so it moves off
@@ -202,6 +243,11 @@ package final class Permissions: ObservableObject {
         DispatchQueue.main.async {
             if self.microphone != state { self.microphone = state }
         }
+    }
+
+    private func refreshBluetoothPermission() {
+        let state = BluetoothPermissionState(CBManager.authorization)
+        if bluetooth != state { bluetooth = state }
     }
 
     private func refreshNotificationPermission() {
@@ -420,6 +466,106 @@ package final class Permissions: ObservableObject {
         open(pane: "Privacy_Microphone")
     }
 
+    package func openBluetoothSettings() {
+        open(pane: "Privacy_Bluetooth")
+    }
+
+    /// Creating a Bluetooth manager is what makes macOS ask. It is kept until
+    /// the person answers, for up to a minute, then the status is read again.
+    package func requestBluetooth() {
+        guard askingBluetooth == nil else { return }
+        guard BluetoothPermissionState(CBManager.authorization) == .undetermined else {
+            refreshBluetoothPermission()
+            return
+        }
+        askingBluetooth = CBCentralManager(delegate: nil,
+                                           queue: DispatchQueue(label: "com.vitruviansoftware.vitruvian.bluetooth-ask"),
+                                           options: [CBCentralManagerOptionShowPowerAlertKey: false])
+        Task { @MainActor [weak self] in
+            let deadline = ContinuousClock.now + .seconds(60)
+            while CBManager.authorization == .notDetermined, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            self?.askingBluetooth = nil
+            self?.refreshBluetoothPermission()
+        }
+    }
+
+    // MARK: - Local Network
+
+    /// The Bonjour service type Local Network is read with, which
+    /// Info.plist declares in NSBonjourServices: macOS refuses a browse for a
+    /// type the app does not declare, whatever the setting.
+    nonisolated package static let localNetworkServiceType = "_googlecast._tcp"
+
+    #if canImport(MacPermissions)
+    private nonisolated static var localNetworkRequirement: PermissionRequirement {
+        PermissionRequirement(.localNetwork,
+                              reason: "Extensions and tools find devices on this network.",
+                              isOptional: true,
+                              bonjourServiceType: localNetworkServiceType)
+    }
+    #endif
+
+    /// Local Network as `defaults` remembers it. macOS has no call that reads
+    /// it, so it is read by browsing, and a browse would make macOS ask:
+    /// until Atrium has asked (the package's flag in `defaults`), this reads
+    /// not asked and browses nothing. Atrium cannot see a tool's own browse,
+    /// so only its Request button sets the flag. Without the package, as in a
+    /// SwiftPM build, it cannot be checked.
+    package nonisolated static func readLocalNetwork(in defaults: UserDefaults) async -> LocalNetworkPermissionState {
+        #if canImport(MacPermissions)
+        let status = await LocalStatusSource(defaults: defaults).status(for: localNetworkRequirement)
+        switch status.overall {
+        case .granted: return .granted
+        case .denied: return .denied
+        case .notDetermined: return .undetermined
+        case .unknown: return .unknown
+        }
+        #else
+        return .unknown
+        #endif
+    }
+
+    /// Local Network as the app's own defaults remember it.
+    package nonisolated static func readLocalNetwork() async -> LocalNetworkPermissionState {
+        await readLocalNetwork(in: .standard)
+    }
+
+    package func refreshLocalNetwork() {
+        guard !checkingLocalNetwork else { return }
+        checkingLocalNetwork = true
+        Task { @MainActor [weak self] in
+            let state = await Self.readLocalNetwork()
+            guard let self else { return }
+            self.checkingLocalNetwork = false
+            if self.localNetwork != state { self.localNetwork = state }
+        }
+    }
+
+    /// Browses once, which makes macOS ask if nobody asked before (a tool may
+    /// have), and remembers that Atrium has asked so later reads are live.
+    /// The dialog can outlast the browse, so the status is read again later.
+    package func requestLocalNetwork() {
+        #if canImport(MacPermissions)
+        Task { @MainActor [weak self] in
+            await LivePermissionAsker(defaults: .standard).ask(Self.localNetworkRequirement)
+            self?.refreshLocalNetwork()
+            try? await Task.sleep(for: .seconds(8))
+            self?.refreshLocalNetwork()
+        }
+        #else
+        openLocalNetworkSettings()
+        #endif
+    }
+
+    /// macOS has no link that opens the Local Network page, so this opens
+    /// Privacy & Security and the row says where to go from there.
+    package func openLocalNetworkSettings() {
+        let url = URL(string: "x-apple.systempreferences:com.apple.preference.security")!
+        NSWorkspace.shared.open(url)
+    }
+
     package func openNotificationSettings() {
         let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
         NSWorkspace.shared.open(url)
@@ -453,6 +599,8 @@ package final class Permissions: ObservableObject {
 
     package enum AutomationTarget: String, CaseIterable {
         case finder = "com.apple.finder"
+        /// Vitruvian Remote's agent scripts it to press keys and drive players.
+        case systemEvents = "com.apple.systemevents"
     }
 
     package enum AutomationStatus {
@@ -463,6 +611,18 @@ package final class Permissions: ObservableObject {
     /// cannot be checked and reads as notDeterminable. Call off the main
     /// thread; the check can block briefly.
     nonisolated package static func automationStatus(for target: AutomationTarget) -> AutomationStatus {
+        determineAutomation(target, askUserIfNeeded: false)
+    }
+
+    /// The same check, but undetermined shows the system prompt, attributed
+    /// to this app, and the answer comes back. Blocks until the person
+    /// answers: call off the main thread.
+    nonisolated private static func askToAutomate(_ target: AutomationTarget) -> AutomationStatus {
+        determineAutomation(target, askUserIfNeeded: true)
+    }
+
+    nonisolated private static func determineAutomation(_ target: AutomationTarget,
+                                                        askUserIfNeeded: Bool) -> AutomationStatus {
         var descriptor = AEAddressDesc()
         let bundleID = target.rawValue
         let created = bundleID.withCString { pointer in
@@ -470,11 +630,65 @@ package final class Permissions: ObservableObject {
         }
         guard created == noErr else { return .notDeterminable }
         defer { AEDisposeDesc(&descriptor) }
-        switch AEDeterminePermissionToAutomateTarget(&descriptor, typeWildCard, typeWildCard, false) {
+        switch AEDeterminePermissionToAutomateTarget(&descriptor, typeWildCard, typeWildCard, askUserIfNeeded) {
         case noErr: return .granted
         case OSStatus(errAEEventNotPermitted): return .denied
         case OSStatus(errAEEventWouldRequireUserConsent): return .undetermined
         default: return .notDeterminable
+        }
+    }
+
+    /// System Events as it stands, checked off the main thread.
+    package func refreshSystemEventsAutomation() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let status = Self.automationStatus(for: .systemEvents)
+            DispatchQueue.main.async {
+                if self.systemEventsAutomation != status { self.systemEventsAutomation = status }
+            }
+        }
+    }
+
+    /// macOS can only ask about an app that is running, and System Events
+    /// usually is not, so it is started first, hidden. It is a background
+    /// app with no window, and it quits on its own when idle.
+    package func requestSystemEventsAutomation() {
+        guard !askingSystemEvents else { return }
+        askingSystemEvents = true
+        Task { @MainActor [weak self] in
+            await Self.startSystemEventsIfNeeded()
+            let status = await withCheckedContinuation { (answered: CheckedContinuation<AutomationStatus, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    answered.resume(returning: Self.askToAutomate(.systemEvents))
+                }
+            }
+            guard let self else { return }
+            self.askingSystemEvents = false
+            self.systemEventsAutomation = status
+        }
+    }
+
+    /// Starts System Events without bringing anything forward, then waits up
+    /// to five seconds for it to run. A background app never reports that it
+    /// finished launching, so running for half a second counts as ready.
+    private static func startSystemEventsIfNeeded() async {
+        let bundleID = AutomationTarget.systemEvents.rawValue
+        guard NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty,
+              let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = false
+        configuration.hides = true
+        guard (try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)) != nil else {
+            return
+        }
+        let deadline = ContinuousClock.now + .seconds(5)
+        var firstSeen: ContinuousClock.Instant?
+        while ContinuousClock.now < deadline {
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).isEmpty {
+                let seen = firstSeen ?? ContinuousClock.now
+                firstSeen = seen
+                if ContinuousClock.now - seen >= .milliseconds(500) { return }
+            }
+            try? await Task.sleep(for: .milliseconds(100))
         }
     }
 }

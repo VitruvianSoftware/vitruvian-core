@@ -1,5 +1,5 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atrium používa Automatizáciu na presúvanie súborov, presun položiek do Koša, otváranie vyžiadaných príkazov a na ovládanie prehrávania vo vašich mediálnych aplikáciách.";
+"NSAppleEventsUsageDescription" = "Vitruvian Atrium používa Automatizáciu na presúvanie súborov, presun položiek do Koša, otváranie vyžiadaných príkazov a na ovládanie prehrávania vo vašich mediálnych aplikáciách. Používajú ju aj nástroje, ktoré pridáte: Vitruvian Speaker pozastaví vaše prehliadače a prehrávače médií, kým hovorí, a agent Vitruvian Remote ovláda prehrávanie a stláča klávesy cez System Events.";
 
 /* macOS Screen & System Audio Recording permission prompt. */
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium používa zvuk každej aplikácie na nastavenie jej hlasitosti v mixéri, na rozpohybovanie hudobných stĺpcov Dynamic Island a na pridanie zvuku Macu do nahrávok obrazovky, ktoré spustíte. Nič neopustí váš Mac.";
@@ -7,8 +7,11 @@
 /* macOS Bluetooth permission prompt. */
 "NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium používa Bluetooth len na načítanie stavu batérie pripojeného príslušenstva. Nič neopustí váš Mac.";
 
+/* macOS Local Network permission prompt. */
+"NSLocalNetworkUsageDescription" = "Nástroje, ktoré pridáte do Vitruvian Atrium, používajú vašu lokálnu sieť: Vitruvian Speaker nájde vaše reproduktory Google Home a Nest na prehrávanie oznámení, Vitruvian Hub zobrazuje panely na vašich displejoch Nest Hub, Vitruvian TV ovláda váš televízor a Vitruvian Remote sa pripája k vášmu telefónu.";
+
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atrium nahráva váš mikrofón len vtedy, keď ho zapnete pre nahrávanie obrazovky. Zvuk ostáva na vašom Macu, pokiaľ sa nerozhodnete vytvoriť dočasný odkaz.";
+"NSMicrophoneUsageDescription" = "Vitruvian Atrium nahráva váš mikrofón len vtedy, keď ho zapnete pre nahrávanie obrazovky. Zvuk ostáva na vašom Macu, pokiaľ sa nerozhodnete vytvoriť dočasný odkaz. Vitruvian Scribe, nástroj, ktorý pridáte do Vitruvian Atrium, ho používa aj počas diktovania a tento zvuk ostáva na vašom Macu.";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atrium zobrazuje vašu kameru len v okne náhľadu, ktoré otvoríte, aby ste pred hovorom videli, ako vyzeráte. Nič sa nenahráva a nič neopustí váš Mac.";
