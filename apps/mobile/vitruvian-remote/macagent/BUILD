@@ -198,6 +198,17 @@ rust_test(
     ],
 )
 
+# The real agent's hidden `--permissions-probe` (tests/probe.rs): the mode
+# /v1/permissions reads macOS through, one short-lived child per request.
+rust_test(
+    name = "macagent_probe_test",
+    size = "small",
+    srcs = ["tests/probe.rs"],
+    data = [":macagent"],
+    edition = "2021",
+    deps = [":macagent_lib"],
+)
+
 rust_binary(
     name = "dump_golden_speaker",
     srcs = ["rs/src/dump_golden.rs"],

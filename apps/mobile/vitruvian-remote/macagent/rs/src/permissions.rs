@@ -29,11 +29,20 @@
 //! vrelay's status-file shape). Every check only looks; reading this never
 //! makes macOS ask. Answered to this Mac only (loopback), with no token: it
 //! says which permissions the agent holds, which is nobody else's business.
+//!
+//! The agent never reads macOS in its own process. A long-running app gets
+//! the answers macOS gave it at its first read (measured on macOS 27.2,
+//! 2026-12-11), so a grant would never turn green. Each request runs the
+//! agent's own executable as `--permissions-probe`, a short-lived child that
+//! reads once and prints one line of JSON ([`probe_line`]); if the child
+//! fails, every service reads unknown, never an older answer.
+
+use std::time::Duration;
 
 use macos_permissions::{self as perms, Service, State};
 use vitruvian_remote_macagent_metrics::json::{JsonObject, JsonValue};
 
-use crate::http_util::{is_loopback_addr, HttpRequest, HttpResponse};
+use crate::http_util::{is_loopback_addr, log_line, HttpRequest, HttpResponse};
 use crate::mcp::is_loopback_host;
 
 /// The app the agent scripts for key presses (presenter mode, IINA, the
@@ -106,6 +115,23 @@ impl PermissionsReport {
     }
 }
 
+/// The hidden flag that makes the agent binary read its permissions once,
+/// print [`probe_line`] and exit.
+pub const PROBE_FLAG: &str = "--permissions-probe";
+
+/// How long the child has to answer before it is killed.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The permissions the child reads, by the menu app's names, in the order the
+/// menu app lists them. Local Network is not one: no API reads it without
+/// risking a prompt, so it is always unknown.
+pub const PROBED: [&str; 4] = [
+    "full_disk_access",
+    "screen_recording",
+    "accessibility",
+    "automation",
+];
+
 /// The five permissions the agent uses, in the order the menu app lists them.
 pub fn report_with(checks: &dyn Checks) -> PermissionsReport {
     PermissionsReport {
@@ -116,6 +142,8 @@ pub fn report_with(checks: &dyn Checks) -> PermissionsReport {
             ),
             ("screen_recording", checks.preflight(Service::ScreenCapture)),
             ("accessibility", checks.preflight(Service::Accessibility)),
+            // Read in the child with the rest (one place, one process), not
+            // because Automation is cached: it asks macOS afresh every time.
             ("automation", checks.automation(SYSTEM_EVENTS_BUNDLE_ID)),
             // No API reads Local Network, and the probe that could makes
             // macOS ask; the menu app says macOS asks on first use.
@@ -125,8 +153,95 @@ pub fn report_with(checks: &dyn Checks) -> PermissionsReport {
     }
 }
 
+/// What `--permissions-probe` prints: one line of JSON mapping each of
+/// [`PROBED`] to its state key (`allowed`, `not_allowed`, `not_asked`,
+/// `unknown`). Reads through `checks`, here, in this fresh process.
+pub fn probe_line(checks: &dyn Checks) -> String {
+    let report = report_with(checks);
+    let mut obj = JsonObject::new();
+    for (name, state) in report.entries.iter().filter(|(n, _)| PROBED.contains(n)) {
+        obj.push(*name, JsonValue::Str(state.key().to_string()));
+    }
+    obj.into_value().to_json_string()
+}
+
+/// The reverse of [`probe_line`]: `None` unless it is exactly a JSON object
+/// naming every one of [`PROBED`] with a state key.
+pub fn parse_probe_line(text: &str) -> Option<Vec<(&'static str, State)>> {
+    let value = JsonValue::parse(text.trim()).ok()?;
+    let obj = value.as_object()?;
+    PROBED
+        .iter()
+        .map(|name| {
+            let key = obj.get(name)?.as_str()?;
+            let state = State::parse(key);
+            // `State::parse` maps anything unrecognised to unknown; refuse
+            // those, so garbage is told apart from a real "unknown".
+            (state.key() == key).then_some((*name, state))
+        })
+        .collect()
+}
+
+/// Runs the child and returns what it printed, or why it could not: the real
+/// one is [`SystemProbeRunner`], a test passes its own.
+pub trait ProbeRunner {
+    fn run(&self) -> Result<String, String>;
+}
+
+/// This executable with [`PROBE_FLAG`], as a child (so macOS still decides
+/// for this app), killed after [`PROBE_TIMEOUT`].
+pub struct SystemProbeRunner;
+
+impl ProbeRunner for SystemProbeRunner {
+    fn run(&self) -> Result<String, String> {
+        let exe = std::env::current_exe().map_err(|e| format!("no path to itself: {e}"))?;
+        let exe = exe.to_string_lossy().into_owned();
+        let (stdout, _stderr, err) =
+            crate::sampler::run_tool_within(PROBE_TIMEOUT, &exe, &[PROBE_FLAG.to_string()], None);
+        match err {
+            None => Ok(stdout),
+            Some(why) => Err(why),
+        }
+    }
+}
+
+/// The report built from one run of `runner`. If the child fails, times out
+/// or prints something unreadable, every service reads unknown and one line
+/// is logged. The responsible path is read here: it does not go stale.
+pub fn report_via(
+    runner: &dyn ProbeRunner,
+    responsible_path: Option<String>,
+    log: &dyn Fn(&str),
+) -> PermissionsReport {
+    let probed = match runner.run() {
+        Ok(text) => parse_probe_line(&text).or_else(|| {
+            log("permission check: the check printed something unreadable");
+            None
+        }),
+        Err(why) => {
+            log(&format!("permission check failed: {why}"));
+            None
+        }
+    };
+    let mut entries: Vec<(&'static str, State)> = match probed {
+        Some(entries) => entries,
+        None => PROBED.iter().map(|n| (*n, State::Unknown)).collect(),
+    };
+    entries.push(("local_network", State::Unknown));
+    PermissionsReport {
+        entries,
+        responsible_path,
+    }
+}
+
 pub fn current_report() -> PermissionsReport {
-    report_with(&LiveChecks)
+    let responsible = LiveChecks.responsible_path();
+    report_via(&SystemProbeRunner, responsible, &|m| log_line(m))
+}
+
+/// The hidden probe mode: reads once, prints the line, for `main` to exit on.
+pub fn run_probe() {
+    println!("{}", probe_line(&LiveChecks));
 }
 
 /// Loopback callers only, checked before the method so nobody else learns
@@ -208,6 +323,103 @@ mod tests {
             *fake.automated.borrow(),
             vec!["com.apple.systemevents".to_string()]
         );
+    }
+
+    struct Runner(Result<String, String>);
+    impl ProbeRunner for Runner {
+        fn run(&self) -> Result<String, String> {
+            self.0.clone()
+        }
+    }
+
+    fn read(runner: Result<String, String>) -> (PermissionsReport, Vec<String>) {
+        let logged = RefCell::new(Vec::new());
+        let report = report_via(&Runner(runner), Some("/A.app".into()), &|m| {
+            logged.borrow_mut().push(m.to_string())
+        });
+        (report, logged.into_inner())
+    }
+
+    fn all_unknown() -> Vec<(&'static str, State)> {
+        vec![
+            ("full_disk_access", State::Unknown),
+            ("screen_recording", State::Unknown),
+            ("accessibility", State::Unknown),
+            ("automation", State::Unknown),
+            ("local_network", State::Unknown),
+        ]
+    }
+
+    #[test]
+    fn the_probe_line_round_trips_into_the_five_services() {
+        let line = probe_line(&FakeChecks::default());
+        assert_eq!(
+            line,
+            r#"{"full_disk_access":"not_allowed","screen_recording":"allowed","accessibility":"not_asked","automation":"unknown"}"#
+        );
+        let (report, logged) = read(Ok(format!("{line}\n")));
+        assert!(logged.is_empty(), "{logged:?}");
+        assert_eq!(
+            report.entries,
+            vec![
+                ("full_disk_access", State::NotAllowed),
+                ("screen_recording", State::Allowed),
+                ("accessibility", State::NotAsked),
+                ("automation", State::Unknown),
+                ("local_network", State::Unknown),
+            ]
+        );
+        assert_eq!(report.responsible_path.as_deref(), Some("/A.app"));
+    }
+
+    #[test]
+    fn a_child_that_fails_reads_unknown_and_logs_once() {
+        for why in ["x: no answer within 2s", "exit status 1"] {
+            let (report, logged) = read(Err(why.to_string()));
+            assert_eq!(report.entries, all_unknown());
+            assert_eq!(logged, vec![format!("permission check failed: {why}")]);
+        }
+    }
+
+    #[test]
+    fn unreadable_output_reads_unknown_never_granted() {
+        for text in [
+            "",
+            "garbage",
+            "[]",
+            r#"{"full_disk_access":"allowed"}"#,
+            r#"{"full_disk_access":"granted","screen_recording":"allowed","accessibility":"allowed","automation":"allowed"}"#,
+            r#"{"full_disk_access":1,"screen_recording":"allowed","accessibility":"allowed","automation":"allowed"}"#,
+        ] {
+            let (report, logged) = read(Ok(text.to_string()));
+            assert_eq!(report.entries, all_unknown(), "{text}");
+            assert_eq!(logged.len(), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_report_json_is_unchanged_when_the_child_answers() {
+        let line = r#"{"full_disk_access":"allowed","screen_recording":"allowed","accessibility":"allowed","automation":"not_asked"}"#;
+        let (report, _) = read(Ok(line.to_string()));
+        assert_eq!(
+            report.to_json(),
+            r#"{"services":[{"service":"full_disk_access","status":"granted"},{"service":"screen_recording","status":"granted"},{"service":"accessibility","status":"granted"},{"service":"automation","status":"not_determined"},{"service":"local_network","status":"unknown"}],"responsible_path":"/A.app"}"#
+        );
+    }
+
+    #[test]
+    fn a_real_child_that_hangs_is_killed_at_the_time_limit() {
+        // The real runner's timeout path, through the same helper, with a
+        // stand-in for the agent that never answers.
+        let start = std::time::Instant::now();
+        let (_, _, err) = crate::sampler::run_tool_within(
+            Duration::from_millis(200),
+            "/bin/sleep",
+            &["5".to_string()],
+            None,
+        );
+        assert!(err.unwrap().contains("no answer within"));
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[test]
