@@ -233,11 +233,17 @@ final class PermissionsPanel: NSPanel {
     /// scrolls instead.
     var maximumHeight: (_ frame: CGRect) -> CGFloat? = { _ in nil }
 
-    override func setFrame(_ frameRect: NSRect, display flag: Bool) {
+    // `dynamic`, so every call goes through the Objective-C runtime, including
+    // the sidecar's `animator().setFrame(_:display:)`. Without it, Swift calls
+    // this override directly (the class is final) with the animator proxy as
+    // `self`, and reading `maximumHeight` off the proxy crashed the app
+    // (EXC_BAD_ACCESS, live on macOS 27.2.1). Sent as a message, the proxy
+    // takes it and animates, calling this on the real panel at each step.
+    override dynamic func setFrame(_ frameRect: NSRect, display flag: Bool) {
         super.setFrame(PanelSizing.fitted(frameRect, maximum: maximumHeight(frameRect)), display: flag)
     }
 
-    override func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
+    override dynamic func setFrame(_ frameRect: NSRect, display displayFlag: Bool, animate animateFlag: Bool) {
         super.setFrame(
             PanelSizing.fitted(frameRect, maximum: maximumHeight(frameRect)), display: displayFlag,
             animate: animateFlag)
@@ -270,6 +276,9 @@ final class PermissionsPanel: NSPanel {
 
 extension PermissionsPanel: DockablePanel {
     func sidecarMove(to frame: CGRect, by move: DockMove) {
+        // Within the height limit before animating, so the animation heads
+        // for the frame the panel ends at.
+        let frame = PanelSizing.fitted(frame, maximum: maximumHeight(frame))
         guard move != .jump else {
             setFrame(frame, display: true)
             return
