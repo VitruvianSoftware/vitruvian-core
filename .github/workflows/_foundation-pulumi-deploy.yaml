@@ -1,0 +1,265 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# The one Pulumi job every foundation leaf deploy runs (NBO), extracted from
+# foundation-{app,env,net,proj}-deploy.yaml, whose deploy (and, for projects,
+# preview) jobs were near-identical. Each caller states only what differs: the
+# GitHub Environment, the leaf directory, the command, and which optional
+# guards run. It runs `pulumi up` (or `pulumi preview`) on the leaf's single
+# `production` stack through ./.github/actions/pulumi-run-captured and renders
+# the result onto the run page through ./.github/actions/pulumi-summary.
+#
+# Callers own the triggers, the public inputs (both the hyphen and underscore
+# spellings), `permissions` (contents: read, id-token: write), the leaf-guard
+# and changelog jobs, the DISPATCHGATE `if: github.ref == 'refs/heads/main'`
+# on dispatchable workflows, and the per-leaf `concurrency` group (a newer
+# promotion run waits for an older in-flight one, never cancelling an
+# in-flight apply). A caller passes `secrets: inherit`; the Environment named
+# by gh-environment supplies PULUMI_ACCESS_TOKEN and the WIF vars.
+#
+# No `permissions:` here on purpose: a called workflow runs with the token its
+# caller's job granted.
+
+name: _foundation-pulumi-deploy
+
+on:
+  workflow_call:
+    inputs:
+      gh-environment:
+        description: "The GitHub Environment holding the job's secrets and vars (e.g. foundation-proj-development)"
+        required: true
+        type: string
+      stage-root:
+        description: "Stage root directory (e.g. infrastructure/pulumi/foundation/gcp-environments); its basename labels the summary"
+        required: true
+        type: string
+      working-directory:
+        description: "The leaf Pulumi project directory under the stage root"
+        required: true
+        type: string
+      environment:
+        description: "Target leaf name (shared, development, nonproduction or production), for step names and the label"
+        required: true
+        type: string
+      business-unit:
+        description: "Business-unit leaf directory (business_unit_N). Empty for stages without business units; when set, the label reads <stage>/<N>-<environment>."
+        required: false
+        type: string
+        default: ""
+      label-suffix:
+        description: "Appended to the summary label, e.g. ' (plan)'"
+        required: false
+        type: string
+        default: ""
+      command:
+        description: "Pulumi command: up or preview"
+        required: false
+        type: string
+        default: up
+      refresh:
+        description: "Add --refresh (reconcile state before diffing)"
+        required: false
+        type: boolean
+        default: false
+      timeout-minutes:
+        description: "Job timeout in minutes"
+        required: false
+        type: number
+        default: 60
+      consume-bootstrap-regions:
+        description: "Read the canonical regions from gcp-bootstrap's common_config and export them as NETWORKS_*_REGION (gcp-networks)"
+        required: false
+        type: boolean
+        default: false
+      require-digest-guard:
+        description: "Run //tools/ci:foundation_app_digest_guard before Pulumi (gcp-app-infra)"
+        required: false
+        type: boolean
+        default: false
+      app-image-digests:
+        description: "\"<app>=<digest-ref>\" comma-separated, checked and exported by the digest guard"
+        required: false
+        type: string
+        default: ""
+      refuse-destructive-plan:
+        description: "Fail the job when the plan DELETES or REPLACES resources (use with command: preview)"
+        required: false
+        type: boolean
+        default: false
+      allow-destructive:
+        description: "Permit a destructive plan past refuse-destructive-plan"
+        required: false
+        type: boolean
+        default: false
+    outputs:
+      deleted:
+        description: "Resources the plan or apply deleted (\"\" when the log was empty)"
+        value: ${{ jobs.pulumi.outputs.deleted }}
+      replaced:
+        description: "Resources the plan or apply replaced (\"\" when the log was empty)"
+        value: ${{ jobs.pulumi.outputs.replaced }}
+      destructive:
+        description: "Whether the plan or apply deleted or replaced anything"
+        value: ${{ jobs.pulumi.outputs.destructive }}
+
+jobs:
+  pulumi:
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    environment: ${{ inputs.gh-environment }}
+    outputs:
+      deleted: ${{ steps.summary.outputs.deleted }}
+      replaced: ${{ steps.summary.outputs.replaced }}
+      destructive: ${{ steps.summary.outputs.destructive }}
+    env:
+      GOWORK: off
+      # Authenticate Pulumi's github:// plugin downloads (e.g. pulumiverse
+      # pulumi-resource-time used for time.Sleep propagation gates) so the job
+      # does not hit the 60/hr/IP unauthenticated GitHub API rate limit that CI
+      # runners routinely exhaust (intermittent 403s); GITHUB_TOKEN raises this
+      # to 5000/hr. Same class of fix as #756.
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Authenticate to GCP (WIF, keyless)
+        uses: ./.github/actions/gcp-auth
+        with:
+          workload-identity-provider: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service-account: ${{ vars.GCP_SERVICE_ACCOUNT }}
+
+      - name: Install Pulumi
+        uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
+
+      # Consume the region from the earlier phase (foundation design): read the
+      # canonical regions out of gcp-bootstrap's common_config output and hand them
+      # to the networks program as env vars, which win over the committed config
+      # (see envOrConfig in each env's config.go). This keeps every phase on ONE
+      # region source (bootstrap) and is why the leaf can't just silently drift
+      # (that is how the secondary became us-south1). We inject at the deploy layer
+      # rather than reading a StackReference in-program because the region is baked
+      # into LOGICAL resource names (network/v2 subnets, hub cloud routers), which
+      # must be static strings and a StackReference output is async. Fail-safe: if
+      # the read returns nothing the program falls back to its committed value,
+      # which config_test.go guards to equal the canonical bootstrap regions.
+      - name: Consume regions from gcp-bootstrap (single source of truth)
+        if: ${{ inputs.consume-bootstrap-regions }}
+        env:
+          PULUMI_ACCESS_TOKEN: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+        run: |
+          # +e: clear the inherited errexit so an empty read / skipped echo does not
+          # abort the step (GH runs steps as `bash -eo pipefail`; -uo alone keeps -e).
+          set +e -u -o pipefail
+          CC="$(pulumi stack output --stack ipv1337/foundation-bootstrap/production common_config --json 2>/dev/null || echo '{}')"
+          R1="$(printf '%s' "$CC" | jq -r '.default_region // empty')"
+          R2="$(printf '%s' "$CC" | jq -r '.default_region_2 // empty')"
+          [ -n "$R1" ] && echo "NETWORKS_DEFAULT_REGION=$R1" >> "$GITHUB_ENV"
+          [ -n "$R2" ] && echo "NETWORKS_SECONDARY_REGION=$R2" >> "$GITHUB_ENV"
+          echo "Consumed from bootstrap: default_region=${R1:-<committed-fallback>} default_region_2=${R2:-<committed-fallback>}"
+
+      # An enabled workload with no digest renders a Service with an EMPTY
+      # image. On a leaf that has ADOPTED a live service that is not a no-op:
+      # the apply STRIPS the image off something that is serving traffic. The
+      # §7 step-2 preview caught exactly this before it reached an apply, so it
+      # is enforced here rather than trusted to the caller.
+      - name: Build //tools/ci:foundation_app_digest_guard (no Bazel on this job)
+        id: digest-guard-bin
+        if: ${{ inputs.require-digest-guard }}
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: foundation_app_digest_guard
+
+      - name: Export image digests and refuse an enabled workload without one
+        if: ${{ inputs.require-digest-guard }}
+        env:
+          APP_IMAGE_DIGESTS: ${{ inputs.app-image-digests }}
+          DIGEST_GUARD_BIN: ${{ steps.digest-guard-bin.outputs.path }}
+        working-directory: ${{ inputs.working-directory }}
+        run: '"$DIGEST_GUARD_BIN" "$APP_IMAGE_DIGESTS" Pulumi.production.yaml'
+
+      # Upstream-leaf layout: every leaf has exactly one stack, `production`.
+      # With command: up this is the `pulumi up` that changes live org infra.
+      - name: Pulumi ${{ inputs.command }} (${{ inputs.environment }})
+        id: pulumi
+        uses: ./.github/actions/pulumi-run-captured
+        with:
+          command: ${{ inputs.command }}
+          stack: production
+          refresh: ${{ inputs.refresh && 'true' || 'false' }}
+          working-directory: ${{ inputs.working-directory }}
+          pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
+
+      # Render the pulumi output digest onto the run's step-summary page via the
+      # shared composite (.github/actions/pulumi-summary). Runs even when Pulumi
+      # fails so the failure (and what it touched) is surfaced. The same
+      # renderer serves plan and apply, so the plan an approver reads and the
+      # receipt they get afterwards cannot drift. It also exports the counts
+      # the destructive-plan guard gates on.
+      - name: Compute the pulumi digest label
+        if: always()
+        id: label
+        env:
+          STAGE_ROOT: ${{ inputs.stage-root }}
+          BUSINESS_UNIT: ${{ inputs.business-unit }}
+          LEAF_ENVIRONMENT: ${{ inputs.environment }}
+          LABEL_SUFFIX: ${{ inputs.label-suffix }}
+        run: |
+          bu=""
+          if [ -n "${BUSINESS_UNIT}" ]; then
+            bu="${BUSINESS_UNIT#business_unit_}-"
+          fi
+          echo "value=$(basename "${STAGE_ROOT}")/${bu}${LEAF_ENVIRONMENT}${LABEL_SUFFIX}" >> "${GITHUB_OUTPUT}"
+
+      - name: Pulumi ${{ inputs.command == 'preview' && 'plan' || 'digest' }} → step summary
+        id: summary
+        if: always()
+        uses: ./.github/actions/pulumi-summary
+        with:
+          label: ${{ steps.label.outputs.value }}
+          out-file: ${{ runner.temp }}/pulumi-out.txt
+          exit-code: ${{ steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code }}
+
+      # FAIL CLOSED on a destructive plan. gcp projects/serviceaccount IAMMember
+      # are non-authoritative: a delete REMOVES the member, revoking live access
+      # that the owning stack will not re-add. Requiring an explicit opt-in makes
+      # a silent revert impossible: a deliberate removal or rollback still
+      # works, it just has to say so.
+      - name: Guard - refuse a destructive plan
+        if: ${{ inputs.refuse-destructive-plan && (steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code) == '0' && !inputs.allow-destructive }}
+        env:
+          DELETED: ${{ steps.summary.outputs.deleted }}
+          REPLACED: ${{ steps.summary.outputs.replaced }}
+        run: |
+          set -euo pipefail
+          # FAIL CLOSED on missing counts. If the summary step did not emit them
+          # the plan was never successfully parsed, so we cannot claim it is
+          # safe; defaulting to 0 here would turn a broken parser into a
+          # rubber stamp, which is the exact failure this guard exists to stop.
+          if [ -z "${DELETED:-}" ] || [ -z "${REPLACED:-}" ]; then
+            echo "::error::Refusing to apply: the plan summary produced no resource counts, so the plan could not be verified as non-destructive. Check the 'Pulumi plan → step summary' step."
+            exit 1
+          fi
+          if [ "$DELETED" -gt 0 ] || [ "$REPLACED" -gt 0 ]; then
+            echo "::error::Refusing to apply: this plan would DELETE ${DELETED} and REPLACE ${REPLACED} resource(s). See the plan in this run's summary. If the removal is intended (a deliberate deletion or a rollback), re-run with allow_destructive=true. If it is NOT intended, this run is probably built from a commit older than the last apply to this stack: compare it against main before approving."
+            exit 1
+          fi
+          echo "plan is non-destructive (0 deleted, 0 replaced): safe to apply"

@@ -36,14 +36,11 @@ use std::process::Command;
 /// being generated, frozen here. The delivery-legacy list may only SHRINK.
 const DELIVERY_LEGACY_FLOOR: &[&str] = &[
     ".github/workflows/_deploy-cloud-run.yaml",
+    ".github/workflows/_foundation-pulumi-deploy.yaml",
     ".github/workflows/_oauth-identity-apply.yaml",
     ".github/workflows/_repo-config-apply.yaml",
     ".github/workflows/_vitruvian-tabs-identity-apply.yaml",
     ".github/workflows/_zitadel-pulumi-apply.yaml",
-    ".github/workflows/foundation-app-deploy.yaml",
-    ".github/workflows/foundation-env-deploy.yaml",
-    ".github/workflows/foundation-net-deploy.yaml",
-    ".github/workflows/foundation-proj-deploy.yaml",
     ".github/workflows/foundation-release.yaml",
     ".github/workflows/sentry-apply.yaml",
     ".github/workflows/vitruvian-tabs-data-stack.yaml",

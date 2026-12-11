@@ -28,14 +28,11 @@
 #
 # Columns (TAB-separated): workflow path <TAB> justification
 .github/workflows/_deploy-cloud-run.yaml	PERMANENT — reusable workhorse CALLED BY the generated workflow (spec §4.3 keeps these as-is); it has no trigger of its own
+.github/workflows/_foundation-pulumi-deploy.yaml	PERMANENT: foundation ladder; spec §3 explicit non-goal. The one reusable Pulumi job (plan and apply) that foundation-{app,env,net,proj}-deploy.yaml call; no trigger of its own. Revisit in Phase 4 only
 .github/workflows/_oauth-identity-apply.yaml	PERMANENT — reusable workhorse CALLED BY the generated workflow (spec §4.3); no trigger of its own
 .github/workflows/_repo-config-apply.yaml	PERMANENT — repo governance (merge-queue ruleset, Environments, WIF vars); spec §3 non-goal, and the orchestrator's own kill switch lives in the config it applies
 .github/workflows/_vitruvian-tabs-identity-apply.yaml	PERMANENT — reusable workhorse CALLED BY the generated workflow (spec §4.3); no trigger of its own
 .github/workflows/_zitadel-pulumi-apply.yaml	PERMANENT — reusable workhorse with no trigger of its own: the one Zitadel apply job (Headscale + in-step socat to the internal Zitadel API, plan-guarded up). Called by _zitadel-apps-apply.yaml (itself called by the generated workflow, spec §4.3) and by the push/dispatch zitadel-apps-mcp-slack, zitadel-apps-relay and zitadel-mcp-viewer applies (outside delivery() surface)
-.github/workflows/foundation-app-deploy.yaml	PERMANENT — foundation ladder; spec §3 explicit non-goal (release-please-driven, already per-stage path-precise). Revisit in Phase 4 only
-.github/workflows/foundation-env-deploy.yaml	PERMANENT — foundation ladder; spec §3 explicit non-goal. Revisit in Phase 4 only
-.github/workflows/foundation-net-deploy.yaml	PERMANENT — foundation ladder; spec §3 explicit non-goal. Revisit in Phase 4 only
-.github/workflows/foundation-proj-deploy.yaml	PERMANENT — foundation ladder; spec §3 explicit non-goal. Revisit in Phase 4 only
 .github/workflows/foundation-release.yaml	PERMANENT — foundation ladder; spec §3 explicit non-goal. Revisit in Phase 4 only
 .github/workflows/sentry-apply.yaml	PERMANENT — reaches homelab-internal sentry.lab.ipv1337.dev over Headscale + in-step socat and reconciles both Sentry stacks (platform/sentry then platform/sentry-pagerduty) every 6h on schedule for projects created outside git (outside delivery() surface)
 .github/workflows/vitruvian-tabs-data-stack.yaml	PERMANENT — reaches the internal Zitadel API over Headscale + in-step socat; applies on push (so the plan guard can honour Allow-destroy lines) and on manual dispatch (outside delivery() surface); the orchestrator governs what Actions fires automatically
