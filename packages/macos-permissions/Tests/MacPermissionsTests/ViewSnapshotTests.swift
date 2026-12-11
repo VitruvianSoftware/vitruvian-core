@@ -115,6 +115,26 @@ final class ViewSnapshotTests: XCTestCase {
         try writePNG(of: row, named: "row-local-full-disk-access-light.png")
     }
 
+    /// An Automation row whose closed target shows its remembered answer: all
+    /// on, so no button, and the note says how old the answer is.
+    func testRememberedAutomationRenders() throws {
+        let row = host(
+            PermissionRow(
+                requirement: PermissionRequirement(
+                    .automation, reason: "Pauses your music while it reads a message aloud.",
+                    automationTargets: [
+                        AutomationTarget(bundleID: "com.apple.Music", name: "Music"),
+                        AutomationTarget(bundleID: "com.spotify.client", name: "Spotify"),
+                    ]),
+                status: RequirementStatus(
+                    overall: .granted, targets: ["com.apple.Music": .granted, "com.spotify.client": .granted],
+                    note: "Spotify: allowed as of 2 days ago"),
+                onAllow: {}, onOpenSettings: {}),
+            appearance: .aqua)
+        XCTAssertGreaterThan(row.fittingSize.height, 60, "the row holds both targets and the note")
+        try writePNG(of: row, named: "row-automation-remembered-light.png")
+    }
+
     /// Puts the view in a window 560 points wide, the onboarding window's width,
     /// and sizes it to fit its content. The window's own background is drawn
     /// behind it, as in a real window, so the PNG shows what a person sees.
