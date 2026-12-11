@@ -312,3 +312,29 @@ pub(super) async fn leave(app: &Arc<App>, req: Request<Incoming>) -> Response<Bo
         Err(e) => store_down(app, &e),
     }
 }
+
+/// `GET /admin/waitlist`: who is waiting, for the people named in
+/// `ADMIN_SUBJECTS`. To anybody else it is a path that does not exist (so the
+/// page's existence is not told), except that a person who is not signed in to
+/// the dashboard is sent to sign in, like on any other dashboard page. This
+/// is a dashboard page: a dashboard session, the dashboard's footer.
+pub(super) async fn admin(app: &Arc<App>, req: &Request<Incoming>) -> Response<Body> {
+    if enabled(app).is_none() {
+        return crate::http::not_found();
+    }
+    // The dashboard's session, not the waitlist's (this module's own
+    // `session_of`).
+    let Some(session) = super::session_of(app, req) else {
+        return redirect("/");
+    };
+    if !app.settings.admin_subjects.contains(&session.subject) {
+        return crate::http::not_found();
+    }
+    match app.store.waitlist_entries().await {
+        Ok(entries) => html(
+            StatusCode::OK,
+            pages::admin_waitlist_page(ctx(app, Some(&session)), &entries),
+        ),
+        Err(e) => super::store_down(app, &session, &e),
+    }
+}

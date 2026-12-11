@@ -133,6 +133,8 @@ enum Route<'a> {
     WaitlistCallback,
     WaitlistSave,
     WaitlistLeave,
+    /// The people who run the relay see who is waiting.
+    AdminWaitlist,
 }
 
 fn route<'a>(method: &Method, path: &'a str) -> Option<Route<'a>> {
@@ -148,6 +150,7 @@ fn route<'a>(method: &Method, path: &'a str) -> Option<Route<'a>> {
         (&Method::GET, "/waitlist/callback") => Some(Route::WaitlistCallback),
         (&Method::POST, "/waitlist") => Some(Route::WaitlistSave),
         (&Method::POST, "/waitlist/remove") => Some(Route::WaitlistLeave),
+        (&Method::GET, "/admin/waitlist") => Some(Route::AdminWaitlist),
         _ => {
             let rest = path.strip_prefix("/devices/")?;
             match (method, rest.split_once('/')) {
@@ -177,6 +180,7 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
         Route::WaitlistCallback => waitlist::callback(&app, &req).await,
         Route::WaitlistSave => waitlist::save(&app, req).await,
         Route::WaitlistLeave => waitlist::leave(&app, req).await,
+        Route::AdminWaitlist => waitlist::admin(&app, &req).await,
         Route::Stylesheet => styled(StatusCode::OK, "text/css; charset=utf-8", RELAY_CSS.into()),
         Route::Home => home(&app, &req),
         Route::Login => login(&app, &req),

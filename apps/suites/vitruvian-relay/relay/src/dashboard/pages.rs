@@ -212,6 +212,9 @@ enum Nav {
     None,
     Computers,
     Activity,
+    /// The waitlist's admin page: the dashboard's header and footer, with no
+    /// link in the navigation lit.
+    Admin,
     /// A waitlist page: no dashboard navigation, and no dashboard sign-out
     /// (its form token is the waitlist's, not a dashboard session's).
     Waitlist,
@@ -618,6 +621,51 @@ pub fn activity_page(
          This page shows which tool ran, never what it was asked to do.</p>{switch}{body}"
     );
     layout(ctx, Nav::Activity, "Activity", &main)
+}
+
+/// What the people who run the relay see: how many are on the waitlist, and
+/// each one's answers, newest first. `entries` come as the store gives them.
+pub fn admin_waitlist_page(ctx: Ctx<'_>, entries: &[WaitlistEntry]) -> String {
+    let count = match entries.len() {
+        1 => "1 person on the waitlist".to_string(),
+        n => format!("{n} people on the waitlist"),
+    };
+    fn label_of(value: &str) -> &str {
+        AI_APPS
+            .iter()
+            .find(|(v, _)| *v == value)
+            .map_or(value, |(_, label)| *label)
+    }
+    let body = if entries.is_empty() {
+        String::new()
+    } else {
+        let trs: String = entries
+            .iter()
+            .map(|e| {
+                format!(
+                    "<tr><td data-label=\"Joined\">{}</td><td data-label=\"AI app\">{}</td>\
+                     <td data-label=\"What for\">{}</td><td data-label=\"Added a Mac\">{}</td>\
+                     <td data-label=\"Sign-in id\"><code>{}</code></td></tr>",
+                    time_tag(e.joined_at),
+                    esc(e.ai_app.as_deref().map_or("", label_of)),
+                    esc(e.use_case.as_deref().unwrap_or("")),
+                    if e.has_device { "Yes" } else { "No" },
+                    esc(&e.subject),
+                )
+            })
+            .collect();
+        format!(
+            "<table class=\"activity\"><thead><tr><th>Joined</th><th>AI app</th>\
+             <th>What for</th><th>Added a Mac</th><th>Sign-in id</th></tr></thead>\
+             <tbody>{trs}</tbody></table>"
+        )
+    };
+    let main = format!(
+        "<h1>{count}</h1>\
+         <p class=\"lead\">To invite someone, add their sign-in id to <code>inviteUserIds</code> in \
+         <code>infrastructure/pulumi/platform/zitadel-apps-relay</code> and merge. Times are in UTC.</p>{body}"
+    );
+    layout(ctx, Nav::Admin, "Waitlist", &main)
 }
 
 #[cfg(test)]

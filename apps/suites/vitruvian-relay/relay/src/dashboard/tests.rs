@@ -25,15 +25,15 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use http::StatusCode;
 
 use super::*;
 use crate::http::tests::{
-    app_harness, call_body, ed25519, error_text, harness, harness_with, spawn_rpc, tool,
-    waitlist_harness, waitlist_harness_with, within, Harness, Reply, ALICE, BOB, CONNECTOR_CLIENT,
-    MCP_CLIENT, PUBLIC_URL, WAITLIST_CLIENT, WAITLIST_ORG,
+    admin_harness, app_harness, call_body, ed25519, error_text, harness, harness_with, spawn_rpc,
+    tool, waitlist_harness, waitlist_harness_with, within, Harness, Reply, ALICE, BOB,
+    CONNECTOR_CLIENT, MCP_CLIENT, PUBLIC_URL, WAITLIST_CLIENT, WAITLIST_ORG,
 };
 use crate::http::Timing;
 use crate::store::{ActivityRow, Store};
@@ -2010,5 +2010,184 @@ async fn role_missing_page_links_to_waitlist_when_on() {
     assert!(
         r.body.contains("keeps which tool ran"),
         "the dashboard keeps its footer"
+    );
+}
+
+// ------------------------------------------------------ the waitlist admin page
+
+/// What the relay says to a path it does not have.
+async fn unknown_path(h: &Harness) -> (StatusCode, Vec<(String, String)>, String) {
+    let r = h.get("/no-such-page").await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+    shape(&r)
+}
+
+#[tokio::test]
+async fn admin_page_lists_entries_for_admins() {
+    let h = admin_harness(ALICE, true).await;
+    // Newest first: BOB joined last. BOB has added a Mac; CAROL has not.
+    // Joined at fixed, different times, so the order does not depend on the
+    // clock; signing in again keeps the time they joined.
+    let at = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+    h.store
+        .join_waitlist("carol-sub", at(1_700_000_000))
+        .await
+        .unwrap();
+    h.store.join_waitlist(BOB, at(1_700_000_060)).await.unwrap();
+    let carol = join_waitlist(&h, "carol-sub").await;
+    carol
+        .post(
+            &h,
+            "/waitlist",
+            &[
+                ("ai_app", "gemini"),
+                ("use_case", "Fix my downloads folder"),
+            ],
+        )
+        .await;
+    let bob = join_waitlist(&h, BOB).await;
+    bob.post(&h, "/waitlist", &[("ai_app", "claude")]).await;
+    h.new_device(BOB).await;
+
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    for want in [
+        "2 people on the waitlist",
+        "To invite someone, add their sign-in id to <code>inviteUserIds</code> in \
+         <code>infrastructure/pulumi/platform/zitadel-apps-relay</code> and merge.",
+        "<th>Joined</th>",
+        "<th>AI app</th>",
+        "<th>What for</th>",
+        "<th>Added a Mac</th>",
+        "<th>Sign-in id</th>",
+        "<code>carol-sub</code>",
+        &format!("<code>{BOB}</code>"),
+        "Gemini",
+        "Claude",
+        "Fix my downloads folder",
+        "2023-11-14 22:14:20 UTC",
+        "2023-11-14 22:13:20 UTC",
+        // The dashboard's own navigation and footer, not the waitlist's.
+        "href=\"/devices\"",
+        "action=\"/auth/logout\"",
+        "keeps which tool ran",
+    ] {
+        assert!(r.body.contains(want), "missing {want:?}: {}", r.body);
+    }
+    assert!(!r.body.contains("until you remove yourself"), "{}", r.body);
+    // Newest first.
+    let (b, c) = (
+        r.body.find(&format!("<code>{BOB}</code>")).unwrap(),
+        r.body.find("<code>carol-sub</code>").unwrap(),
+    );
+    assert!(b < c, "newest first");
+    // Bob has a Mac, Carol does not.
+    let row_of = |sub: &str| {
+        let at = r.body.find(&format!("<code>{sub}</code>")).unwrap();
+        let start = r.body[..at].rfind("<tr>").unwrap();
+        let end = at + r.body[at..].find("</tr>").unwrap();
+        r.body[start..end].to_string()
+    };
+    assert!(row_of(BOB).contains(">Yes<"), "{}", row_of(BOB));
+    assert!(
+        row_of("carol-sub").contains(">No<"),
+        "{}",
+        row_of("carol-sub")
+    );
+    // Nothing was written by looking, and the page is not a waitlist page.
+    assert_eq!(h.store.waitlist_entries().await.unwrap().len(), 2);
+    assert_eq!(r.header("cache-control").as_deref(), Some("no-store"));
+}
+
+#[tokio::test]
+async fn admin_page_says_so_when_nobody_is_waiting() {
+    let h = admin_harness(ALICE, true).await;
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(r.body.contains("0 people on the waitlist"), "{}", r.body);
+    assert!(!r.body.contains("<table"), "{}", r.body);
+    // One is "1 person".
+    join_waitlist(&h, BOB).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert!(r.body.contains("1 person on the waitlist"), "{}", r.body);
+}
+
+#[tokio::test]
+async fn admin_page_is_not_found_for_others() {
+    let h = admin_harness(ALICE, true).await;
+    let unknown = unknown_path(&h).await;
+
+    // Signed in, but not an admin: the same bytes as a path that is not
+    // there, however many entries there are.
+    join_waitlist(&h, BOB).await;
+    let other = sign_in(&h, BOB).await;
+    assert_eq!(shape(&other.get(&h, "/admin/waitlist").await), unknown);
+
+    // No dashboard session: the same sign-in redirect the other dashboard
+    // pages give.
+    let anon = h.get("/admin/waitlist").await;
+    let devices = h.get("/devices").await;
+    assert_eq!(shape(&anon), shape(&devices));
+    assert_eq!(anon.status, StatusCode::SEE_OTHER);
+    assert_eq!(anon.header("location").as_deref(), Some("/"));
+
+    // A waitlist session is not a dashboard one, even for an admin's id.
+    let waiting = join_waitlist(&h, ALICE).await;
+    let r = waiting.get(&h, "/admin/waitlist").await;
+    assert_eq!(shape(&r), shape(&anon));
+
+    // Naming nobody an admin leaves everybody out.
+    let none = admin_harness("", true).await;
+    let unknown = unknown_path(&none).await;
+    let b = sign_in(&none, ALICE).await;
+    assert_eq!(shape(&b.get(&none, "/admin/waitlist").await), unknown);
+
+    // The page answers GET only: a POST is a path that is not there.
+    let r = admin_post(&h, &sign_in(&h, ALICE).await).await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.body);
+}
+
+async fn admin_post(h: &Harness, b: &Browser) -> Reply {
+    b.post(h, "/admin/waitlist", &[]).await
+}
+
+#[tokio::test]
+async fn admin_page_is_404_when_waitlist_off() {
+    let h = admin_harness(ALICE, false).await;
+    assert!(h.app.waitlist_verifier.get().is_none());
+    let unknown = unknown_path(&h).await;
+    // Signed out, signed in as an admin, signed in as nobody in particular:
+    // all the same as a path that is not there.
+    assert_eq!(shape(&h.get("/admin/waitlist").await), unknown);
+    let admin = sign_in(&h, ALICE).await;
+    assert_eq!(shape(&admin.get(&h, "/admin/waitlist").await), unknown);
+    let other = sign_in(&h, BOB).await;
+    assert_eq!(shape(&other.get(&h, "/admin/waitlist").await), unknown);
+}
+
+#[tokio::test]
+async fn admin_page_escapes_answers() {
+    let h = admin_harness(ALICE, true).await;
+    let evil = "<script>alert(\"x\")</script> & 'y'";
+    let b = join_waitlist(&h, "<b>sub</b>").await;
+    let r = b.post(&h, "/waitlist", &[("use_case", evil)]).await;
+    assert_eq!(r.status, StatusCode::SEE_OTHER, "{}", r.body);
+    let admin = sign_in(&h, ALICE).await;
+    let r = admin.get(&h, "/admin/waitlist").await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.body);
+    assert!(!r.body.contains("<script>"), "{}", r.body);
+    assert!(!r.body.contains("<b>sub</b>"), "{}", r.body);
+    assert!(
+        r.body
+            .contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp; &#39;y&#39;"),
+        "{}",
+        r.body
+    );
+    assert!(
+        r.body.contains("<code>&lt;b&gt;sub&lt;/b&gt;</code>"),
+        "{}",
+        r.body
     );
 }

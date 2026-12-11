@@ -414,6 +414,20 @@ pub(crate) async fn waitlist_harness_with(timing: Timing) -> Harness {
     .await
 }
 
+/// A relay whose `ADMIN_SUBJECTS` are `admins` (comma-separated), with the
+/// waitlist on or off.
+pub(crate) async fn admin_harness(admins: &str, waitlist_on: bool) -> Harness {
+    let mut extra = vec![("ADMIN_SUBJECTS", admins.to_string())];
+    if waitlist_on {
+        extra.extend([
+            ("WAITLIST_CLIENT_ID", WAITLIST_CLIENT.to_string()),
+            ("WAITLIST_PROJECT_ID", WAITLIST_PROJECT.to_string()),
+            ("WAITLIST_ORG_ID", WAITLIST_ORG.to_string()),
+        ]);
+    }
+    harness_env(Timing::default(), &extra).await
+}
+
 /// The standard environment, with `extra` set over it.
 async fn harness_env(timing: Timing, extra: &[(&str, String)]) -> Harness {
     let rsa = rsa_key();
