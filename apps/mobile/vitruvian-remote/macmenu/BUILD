@@ -41,6 +41,7 @@ swift_library(
     srcs = glob(["Sources/RemoteMenuCore/**/*.swift"]),
     module_name = "RemoteMenuCore",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = ["//packages/macos-permissions:MacPermissions"],
 )
 
 swift_library(
@@ -48,7 +49,10 @@ swift_library(
     srcs = glob(["Sources/RemoteMenu/**/*.swift"]),
     module_name = "RemoteMenu",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":RemoteMenuCore"],
+    deps = [
+        ":RemoteMenuCore",
+        "//packages/macos-permissions:MacPermissions",
+    ],
 )
 
 # macOS-only + manual, like the other Mac apps: the macOS CI leg runs it by
@@ -59,11 +63,19 @@ swift_test(
         ["Tests/**/*.swift"],
         exclude = ["Tests/RemoteToolTests/**"],
     ),
-    # PhoneAppUpdateTests checks the built-in feed key against this file.
-    data = ["//catalog:public-key.txt"],
+    # PhoneAppUpdateTests checks the built-in feed key against this file;
+    # RemotePermissionsTests checks the two Info.plists' usage strings.
+    data = [
+        "Resources/Info.plist",
+        "//apps/mobile/vitruvian-remote/macagent:Resources/AgentInfo.plist",
+        "//catalog:public-key.txt",
+    ],
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
-    deps = [":RemoteMenuCore"],
+    deps = [
+        ":RemoteMenuCore",
+        "//packages/macos-permissions:MacPermissions",
+    ],
 )
 
 # The Vitruvian Remote extension (dev.vitruvian.remote) for the Vitruvian

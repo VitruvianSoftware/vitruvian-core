@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import AppKit
+import MacPermissions
 import RemoteMenuCore
 import ServiceManagement
 import SwiftUI
@@ -137,6 +138,7 @@ struct MenuContent: View {
                 Button("Pair with a Code…") { model.pairPhone() }
                 Button("Restart Mac Helper") { model.restartAgent() }
                 Button("Open Mac Helper Log") { model.openLog() }
+                Button("Permissions…") { model.showPermissions() }
                 Divider()
                 Button("Unpair All Phones…") { model.unpairAll() }
             }
@@ -162,6 +164,10 @@ final class RemoteModel: ObservableObject {
     private let profile = RemoteProfile.app()
     private let client: AgentClient
     private let paths = AgentPaths()
+    /// The Mac helper's permissions, read from the agent; the window and its
+    /// first-run showing share it.
+    private let permissions: PermissionCenter
+    private var offeredPermissions = false
     private let baseIcon: NSImage = {
         let img = NSImage(named: "MenuIcon") ?? NSImage(systemSymbolName: "antenna.radiowaves.left.and.right",
                                                          accessibilityDescription: nil)!
@@ -170,7 +176,12 @@ final class RemoteModel: ObservableObject {
     }()
 
     init() {
-        self.client = AgentClient(binaryURL: profile.agentBinaryURL)
+        let client = AgentClient(binaryURL: profile.agentBinaryURL)
+        self.client = client
+        self.permissions = PermissionCenter(
+            requirements: RemotePermissions.requirements(
+                agentAppURL: RemotePermissions.agentAppURL(forAgentBinary: profile.agentBinaryURL)),
+            helper: RemotePermissions.helperSource(client: client))
         Task { await pollForever() }
     }
 
@@ -209,6 +220,25 @@ final class RemoteModel: ObservableObject {
             snapshot = StatusSnapshot(state: .down)
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
+        offerPermissionsOnce()
+    }
+
+    /// The first-run window, once per launch, as soon as this app runs the
+    /// Mac helper and it answers, so its rows are live. It shows only when the
+    /// list has a row the person hasn't been shown (a new install, or a new row).
+    private func offerPermissionsOnce() {
+        guard !offeredPermissions, role.isActive else { return }
+        switch snapshot.state {
+        case .running, .stale:
+            offeredPermissions = true
+            PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Remote", center: permissions)
+        case .notInstalled, .down:
+            break
+        }
+    }
+
+    func showPermissions() {
+        PermissionsWindowController.present(appName: "Vitruvian Remote", center: permissions)
     }
 
     // MARK: Coexistence Actions

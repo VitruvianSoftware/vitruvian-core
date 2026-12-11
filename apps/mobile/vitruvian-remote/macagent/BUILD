@@ -93,7 +93,11 @@ rust_test(
 )
 
 exports_files(
-    ["rs/src/server.rs"],
+    [
+        # The menu app's tests check its usage strings against the agent app's.
+        "Resources/AgentInfo.plist",
+        "rs/src/server.rs",
+    ],
     visibility = ["//apps/mobile/vitruvian-remote:__subpackages__"],
 )
 

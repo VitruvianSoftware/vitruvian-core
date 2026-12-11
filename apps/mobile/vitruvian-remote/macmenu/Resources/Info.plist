@@ -26,8 +26,22 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Vitruvian Remote presses keys through System Events and plays or pauses Music, Spotify, QuickTime and VLC when your paired phone asks it to. Commands your phone runs through it may script other apps too.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use the camera. Vitruvian Remote does not use the camera itself.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use files on your Desktop. Vitruvian Remote does not open your Desktop itself.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use files in Documents. Vitruvian Remote does not open your Documents itself.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Vitruvian Remote saves the files your paired phone sends into Downloads. Commands your phone runs through it may use files there too.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Vitruvian Remote talks to your paired phone over your local network, and to KDE Connect devices when you turn that on. Commands your phone runs through it may use the network too.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A command your paired phone runs through Vitruvian Remote wants to use the microphone. Vitruvian Remote does not use the microphone itself.</string>
 	<key>NSServices</key>
 	<array>
 		<dict>

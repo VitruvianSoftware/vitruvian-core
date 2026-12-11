@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import MacPermissions
 
 /// Reads the agent's two read-tier endpoints. Read-only on purpose: it never
 /// touches the bearer token, so this app holds no credential of its own.
@@ -97,6 +98,27 @@ public struct AgentClient: Sendable {
         }
         let installed = FileManager.default.isExecutableFile(atPath: binaryURL.path)
         return StatusSnapshot(state: installed ? .down : .notInstalled)
+    }
+
+    /// The agent's own macOS permissions, from `GET /v1/permissions` (loopback
+    /// only). Throws when the agent doesn't answer, refuses, or is too old to
+    /// have the route, so the rows read "can't check".
+    public func permissionReport() async throws -> HelperPermissionReport {
+        var req = URLRequest(url: baseURL.appendingPathComponent("/v1/permissions"))
+        req.timeoutInterval = 2
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        return try Self.decodePermissionReport(data, status: (resp as? HTTPURLResponse)?.statusCode ?? 0)
+    }
+
+    public struct PermissionReportError: Error, Equatable {
+        public let status: Int
+    }
+
+    /// The report in a `/v1/permissions` reply; an error for any status but 200.
+    public static func decodePermissionReport(_ data: Data, status: Int) throws -> HelperPermissionReport {
+        guard status == 200 else { throw PermissionReportError(status: status) }
+        return try JSONDecoder().decode(HelperPermissionReport.self, from: data)
     }
 
     /// Whether the agent answers /healthz on `address` -- the phone's view of it.
