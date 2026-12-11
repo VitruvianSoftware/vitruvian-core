@@ -76,11 +76,15 @@ fn fresh_status(dir: &Path, now: u64) -> Option<Value> {
 /// (`pid_start`) must match. A crashed agent's pid taken by another program
 /// is never signalled.
 pub fn agent_pid(dir: &Path, now: u64) -> Option<i32> {
-    let v = fresh_status(dir, now)?;
-    let pid = i32::try_from(v.get("pid")?.as_u64()?)
+    pid_in(&fresh_status(dir, now)?)
+}
+
+/// [`agent_pid`], from a `status.json` already read.
+fn pid_in(status: &Value) -> Option<i32> {
+    let pid = i32::try_from(status.get("pid")?.as_u64()?)
         .ok()
         .filter(|p| *p > 1 && *p as u32 != std::process::id())?;
-    let written = v.get("pid_start")?.as_u64()?;
+    let written = status.get("pid_start")?.as_u64()?;
     (crate::proc::process_start(pid) == Some(written)).then_some(pid)
 }
 
@@ -202,15 +206,29 @@ pub fn refusal(dir: &Path, now: u64) -> Option<String> {
 /// would end it) gets `SIGHUP`, which reads them too. False if no agent is
 /// running.
 pub fn nudge_permissions(dir: &Path, now: u64) -> bool {
-    let Some(pid) = agent_pid(dir, now) else {
+    // One read of the file for both the pid and the flag: if a new agent
+    // rewrote it between two reads, an old one without the handler could be
+    // sent `SIGUSR1`, which ends it.
+    let Some(status) = fresh_status(dir, now) else {
         return false;
     };
-    let usr1 = fresh_status(dir, now)
-        .and_then(|v| v.get("sigusr1_reads_permissions").and_then(Value::as_bool))
+    nudge_from(&status, |pid, sig| {
+        // SAFETY: a plain signal to a pid; no memory is touched.
+        unsafe { libc::kill(pid, sig) == 0 }
+    })
+}
+
+/// [`nudge_permissions`] on a `status.json` already read: the process and the
+/// signal both come from `status`. `send` delivers the signal.
+fn nudge_from(status: &Value, send: impl FnOnce(i32, i32) -> bool) -> bool {
+    let Some(pid) = pid_in(status) else {
+        return false;
+    };
+    let usr1 = status
+        .get("sigusr1_reads_permissions")
+        .and_then(Value::as_bool)
         == Some(true);
-    let sig = if usr1 { libc::SIGUSR1 } else { libc::SIGHUP };
-    // SAFETY: a plain signal to a pid; no memory is touched.
-    unsafe { libc::kill(pid, sig) == 0 }
+    send(pid, if usr1 { libc::SIGUSR1 } else { libc::SIGHUP })
 }
 
 /// Whether the running `vrelay run` is holding the Mac awake right now.
@@ -951,5 +969,53 @@ mod nudge_tests {
         let _ = child.wait();
         // Nothing running: nothing sent.
         assert!(!nudge_permissions(&dir, now_unix()));
+    }
+
+    /// The pid and the signal come from the same read of `status.json`: an
+    /// old agent without the flag is never sent `SIGUSR1` because a newer
+    /// file (a new agent, with the flag) appeared after the file was read.
+    #[test]
+    fn the_signal_and_the_pid_come_from_one_snapshot() {
+        let dir = test_dir("status-nudge-snapshot");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut old = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let mut new = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        // The file as read: an old agent, no flag.
+        status(&dir, old.id(), None);
+        let snapshot = fresh_status(&dir, now_unix()).unwrap();
+        // ... and then a new agent rewrites it, with the flag.
+        status(&dir, new.id(), Some(true));
+        let sent = std::cell::RefCell::new(Vec::new());
+        assert!(nudge_from(&snapshot, |pid, sig| {
+            sent.borrow_mut().push((pid, sig));
+            true
+        }));
+        assert_eq!(
+            *sent.borrow(),
+            vec![(old.id() as i32, libc::SIGHUP)],
+            "the old agent, and not SIGUSR1"
+        );
+        // The file as it is now names the new agent and SIGUSR1.
+        let now_on_disk = fresh_status(&dir, now_unix()).unwrap();
+        let sent = std::cell::RefCell::new(Vec::new());
+        assert!(nudge_from(&now_on_disk, |pid, sig| {
+            sent.borrow_mut().push((pid, sig));
+            true
+        }));
+        assert_eq!(*sent.borrow(), vec![(new.id() as i32, libc::SIGUSR1)]);
+        // A snapshot naming no live agent sends nothing.
+        status(&dir, old.id(), Some(true));
+        let snapshot = fresh_status(&dir, now_unix()).unwrap();
+        let _ = old.kill();
+        let _ = old.wait();
+        assert!(!nudge_from(&snapshot, |_, _| panic!("sent")));
+        let _ = new.kill();
+        let _ = new.wait();
     }
 }
