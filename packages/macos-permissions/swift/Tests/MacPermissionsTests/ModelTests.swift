@@ -98,6 +98,37 @@ final class ModelTests: XCTestCase {
         }
     }
 
+    /// What an app's own test calls to prove its Info.plist covers its rows.
+    func testMissingUsageDescriptionKeys() {
+        let rows = [
+            PermissionRequirement(.camera, reason: "r"),
+            PermissionRequirement(.microphone, reason: "r"),
+            PermissionRequirement(.accessibility, reason: "r"),
+            PermissionRequirement(.automation, reason: "r"),
+            PermissionRequirement(.camera, reason: "other", id: "camera-2"),
+        ]
+        XCTAssertEqual(
+            missingUsageDescriptionKeys(for: rows, infoDictionary: ["NSMicrophoneUsageDescription": "To hear you."]),
+            ["NSCameraUsageDescription", "NSAppleEventsUsageDescription"],
+            "in the rows' order, each key once; Accessibility needs none")
+        XCTAssertEqual(
+            missingUsageDescriptionKeys(for: rows, infoDictionary: nil),
+            ["NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription"])
+        XCTAssertEqual(
+            missingUsageDescriptionKeys(
+                for: [PermissionRequirement(.camera, reason: "r")], infoDictionary: ["NSCameraUsageDescription": ""]),
+            ["NSCameraUsageDescription"], "an empty string is as good as missing")
+        XCTAssertEqual(
+            missingUsageDescriptionKeys(
+                for: [PermissionRequirement(.camera, reason: "r")], infoDictionary: ["NSCameraUsageDescription": 1]),
+            ["NSCameraUsageDescription"], "not a string")
+        let every = MacPermission.allCases.map { PermissionRequirement($0, reason: "r") }
+        var info: [String: Any] = [:]
+        for key in MacPermission.allCases.flatMap(\.usageDescriptionKeys) { info[key] = "A reason." }
+        XCTAssertEqual(missingUsageDescriptionKeys(for: every, infoDictionary: info), [])
+        XCTAssertEqual(missingUsageDescriptionKeys(for: [], infoDictionary: nil), [])
+    }
+
     func testWireValuesAreSnakeCase() {
         XCTAssertEqual(MacPermission.screenRecording.rawValue, "screen_recording")
         XCTAssertEqual(PermissionStatus.notDetermined.rawValue, "not_determined")

@@ -20,8 +20,9 @@
 
 import AppKit
 import Foundation
-import MacPermissions
 import XCTest
+
+@testable import MacPermissions
 
 /// A source whose first read waits until the test releases it, then answers
 /// `denied`. Later reads answer `granted` straight away.
@@ -50,6 +51,65 @@ private final class GatedSource: PermissionStatusSource, @unchecked Sendable {
             lock.withLock { gate = continuation }
         }
         return RequirementStatus(overall: .denied)
+    }
+
+    func responsiblePath() async -> String? { nil }
+}
+
+/// An asker whose first ask waits until the test releases it. Later asks
+/// return at once. Counts every ask.
+private final class GatedAsker: PermissionAsker, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    private var gate: CheckedContinuation<Void, Never>?
+
+    var askCount: Int { lock.withLock { count } }
+    var firstAskIsWaiting: Bool { lock.withLock { gate != nil } }
+
+    func release() {
+        let continuation = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { gate = nil }
+            return gate
+        }
+        continuation?.resume()
+    }
+
+    func ask(_ requirement: PermissionRequirement) async {
+        let isFirst = lock.withLock { () -> Bool in
+            count += 1
+            return count == 1
+        }
+        guard isFirst else { return }
+        await withCheckedContinuation { continuation in
+            lock.withLock { gate = continuation }
+        }
+    }
+
+    func openSettings(_ permission: MacPermission) {}
+}
+
+/// Answers each row from `answers`, which a test may change between reads.
+/// Rows in `slow` wait `delay` first, like the Local Network browse when no
+/// device answers.
+private final class SlowSource: PermissionStatusSource, @unchecked Sendable {
+    private let lock = NSLock()
+    private var answers: [String: RequirementStatus]
+    private let slow: Set<String>
+    private let delay: Duration
+
+    init(_ answers: [String: RequirementStatus], slow: Set<String>, delay: Duration) {
+        self.answers = answers
+        self.slow = slow
+        self.delay = delay
+    }
+
+    func set(_ id: String, _ status: RequirementStatus) {
+        lock.withLock { answers[id] = status }
+    }
+
+    func status(for requirement: PermissionRequirement) async -> RequirementStatus {
+        if slow.contains(requirement.id) { try? await Task.sleep(for: delay) }
+        return lock.withLock { answers[requirement.id] } ?? RequirementStatus(overall: .unknown)
     }
 
     func responsiblePath() async -> String? { nil }
@@ -145,18 +205,13 @@ final class PermissionCenterTests: XCTestCase {
         let center = PermissionCenter(requirements: [camera], local: local, asker: FakeAsker(), pollInterval: 0.05)
         let token = UUID()
         center.beginLiveUpdates(token)
-        let deadline = Date().addingTimeInterval(2)
-        while local.calls.count < 2, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitUntil { local.calls.count >= 2 }
         XCTAssertGreaterThanOrEqual(local.calls.count, 2)
 
         center.endLiveUpdates(token)
-        // Let any refresh already under way finish, then the count must hold still.
-        try await Task.sleep(for: .milliseconds(100))
-        let settled = local.calls.count
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(local.calls.count, settled)
+        // Any refresh already under way may finish; then the count holds still.
+        let settled = try await settledCount { local.calls.count }
+        XCTAssertNotNil(settled, "ending the last token stops the polling")
     }
 
     func testPollingContinuesUntilTheLastTokenEnds() async throws {
@@ -168,8 +223,8 @@ final class PermissionCenterTests: XCTestCase {
         center.beginLiveUpdates(second)
         center.endLiveUpdates(first)
         let before = local.calls.count
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertGreaterThan(local.calls.count, before)
+        try await waitUntil { local.calls.count >= before + 2 }
+        XCTAssertGreaterThanOrEqual(local.calls.count, before + 2)
     }
 
     func testAnOlderRefreshFinishingLateDoesNotOverwriteANewerOne() async throws {
@@ -177,10 +232,7 @@ final class PermissionCenterTests: XCTestCase {
         let center = PermissionCenter(requirements: [camera], local: source, asker: FakeAsker(), pollInterval: 60)
         // The old refresh starts first and stalls on its read.
         let old = Task { await center.refresh() }
-        let deadline = Date().addingTimeInterval(2)
-        while !source.firstReadIsWaiting, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        try await waitUntil { source.firstReadIsWaiting }
         guard source.firstReadIsWaiting else {
             source.release()
             await old.value
@@ -205,11 +257,184 @@ final class PermissionCenterTests: XCTestCase {
         let center = PermissionCenter(requirements: [camera], local: local, asker: FakeAsker(), pollInterval: 60)
         XCTAssertEqual(local.calls.count, 0)
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
-        let deadline = Date().addingTimeInterval(2)
-        while local.calls.isEmpty, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
+        try await waitUntil { center.statuses["camera"] != nil }
         XCTAssertGreaterThanOrEqual(local.calls.count, 1)
         XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+    }
+
+    // MARK: Asking
+
+    /// The Automation ask can take many seconds. A second click meanwhile must
+    /// not start a second ask, and the row says it is asking.
+    func testASecondClickWhileAskingDoesNotAskAgain() async throws {
+        let asker = GatedAsker()
+        let center = PermissionCenter(
+            requirements: [camera], local: FakeSource(["camera": granted()]), asker: asker, pollInterval: 60)
+        let first = Task { await center.request("camera") }
+        try await waitUntil { asker.firstAskIsWaiting }
+        XCTAssertTrue(asker.firstAskIsWaiting, "the first ask never started")
+        XCTAssertEqual(center.asking, ["camera"], "the row shows it is asking")
+
+        await center.request("camera")
+        XCTAssertEqual(asker.askCount, 1, "the second click must not start a second ask")
+
+        asker.release()
+        await first.value
+        XCTAssertEqual(center.asking, [], "done asking once the ask and its refresh finish")
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+    }
+
+    // MARK: Helper
+
+    private func helperRow(_ permission: MacPermission) -> PermissionRequirement {
+        PermissionRequirement(permission, reason: "r", origin: .helper(appURL: nil))
+    }
+
+    /// A helper that never answers must not hold up the other rows, or itself
+    /// for longer than its time limit.
+    func testAHelperThatNeverAnswersTimesOutAndLocalRowsStillPublish() async throws {
+        let stuck = StuckFetch()
+        defer { stuck.releaseAll() }
+        let helper = HelperStatusSource(timeLimit: .milliseconds(200)) { try await stuck.fetch() }
+        let center = PermissionCenter(
+            requirements: [camera, accessibility], local: FakeSource(["camera": granted()]), helper: helper,
+            asker: FakeAsker(), pollInterval: 60)
+        let start = ContinuousClock.now
+        let refresh = Task { await center.refresh() }
+        try await waitUntil({ center.statuses["accessibility"] != nil }, deadline: .seconds(5))
+        let elapsed = ContinuousClock.now - start
+        let seen = center.statuses
+        stuck.releaseAll()
+        await refresh.value
+
+        XCTAssertLessThan(elapsed, .seconds(1), "the helper's time limit ends the wait")
+        XCTAssertEqual(seen["camera"]?.overall, .granted, "local rows publish")
+        XCTAssertEqual(
+            seen["accessibility"],
+            RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't responding"))
+    }
+
+    /// Every helper row in one refresh comes from one report, and so does the
+    /// helper's responsible path.
+    func testHelperRowsAndItsPathComeFromOneFetchPerRefresh() async {
+        let fetches = CallCounter()
+        let report = HelperPermissionReport(
+            services: [
+                .init(service: "screen_recording", status: "granted"),
+                .init(service: "accessibility", status: "denied"),
+                .init(service: "full_disk_access", status: "not_determined"),
+            ],
+            responsiblePath: "/Applications/Example Agent.app/Contents/MacOS/agent")
+        let helper = HelperStatusSource {
+            fetches.increment()
+            return report
+        }
+        let center = PermissionCenter(
+            requirements: [camera, helperRow(.screenRecording), helperRow(.accessibility), helperRow(.fullDiskAccess)],
+            local: FakeSource(
+                ["camera": granted()], responsiblePath: "/Applications/Example.app/Contents/MacOS/Example"),
+            helper: helper, asker: FakeAsker(), pollInterval: 60)
+
+        await center.refresh()
+        XCTAssertEqual(fetches.count, 1, "three helper rows and the path: one fetch")
+        XCTAssertEqual(center.statuses["screen_recording"]?.overall, .granted)
+        XCTAssertEqual(center.statuses["accessibility"]?.overall, .denied)
+        XCTAssertEqual(center.statuses["full_disk_access"]?.overall, .notDetermined)
+        XCTAssertEqual(center.helperResponsiblePath, "/Applications/Example Agent.app/Contents/MacOS/agent")
+        XCTAssertEqual(center.responsiblePath, "/Applications/Example.app/Contents/MacOS/Example")
+
+        await center.refresh()
+        XCTAssertEqual(fetches.count, 2, "one fetch per refresh")
+    }
+
+    func testNoHelperRowsMeansNoHelperFetch() async {
+        let fetches = CallCounter()
+        let helper = HelperStatusSource {
+            fetches.increment()
+            return HelperPermissionReport(services: [], responsiblePath: "/Agent.app/Contents/MacOS/agent")
+        }
+        let center = PermissionCenter(
+            requirements: [camera], local: FakeSource(["camera": granted()]), helper: helper,
+            asker: FakeAsker(), pollInterval: 60)
+        await center.refresh()
+        XCTAssertEqual(fetches.count, 0)
+        XCTAssertNil(center.helperResponsiblePath)
+    }
+
+    // MARK: Slow rows
+
+    private let localNetwork = PermissionRequirement(.localNetwork, reason: "r", bonjourServiceType: "_example._tcp")
+
+    /// The Local Network browse takes 2 seconds when no device answers. The
+    /// other rows must not wait for it.
+    func testAFastRowPublishesWithoutWaitingForASlowOne() async throws {
+        let source = SlowSource(
+            ["camera": granted(), "local_network": denied()], slow: ["local_network"], delay: .seconds(2))
+        let center = PermissionCenter(
+            requirements: [camera, localNetwork], local: source, asker: FakeAsker(), pollInterval: 60)
+        let start = ContinuousClock.now
+        let refresh = Task { await center.refresh() }
+        try await waitUntil({ center.statuses["camera"] != nil }, deadline: .seconds(3))
+        let elapsed = ContinuousClock.now - start
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertLessThan(elapsed, .milliseconds(500), "Camera published without waiting for the browse")
+        await refresh.value
+        XCTAssertEqual(center.statuses["local_network"]?.overall, .denied)
+    }
+
+    /// While the slow read is still running, polling keeps reading the other
+    /// rows, so a permission switched on in System Settings turns green at
+    /// the next tick, not after the browse.
+    func testWhileASlowRowIsBeingReadPollingStillPicksUpOtherChanges() async throws {
+        let source = SlowSource(
+            ["camera": denied(), "local_network": denied()], slow: ["local_network"], delay: .seconds(2))
+        let center = PermissionCenter(
+            requirements: [camera, localNetwork], local: source, asker: FakeAsker(), pollInterval: 0.1)
+        let token = UUID()
+        center.beginLiveUpdates(token)
+        defer { center.endLiveUpdates(token) }
+        try await waitUntil({ center.statuses["camera"] != nil }, deadline: .seconds(3))
+        XCTAssertEqual(center.statuses["camera"]?.overall, .denied)
+
+        source.set("camera", granted())
+        let changed = ContinuousClock.now
+        try await waitUntil({ center.statuses["camera"]?.overall == .granted }, deadline: .seconds(5))
+        XCTAssertEqual(center.statuses["camera"]?.overall, .granted)
+        XCTAssertLessThan(ContinuousClock.now - changed, .milliseconds(500), "picked up at the next tick")
+    }
+
+    // MARK: Set-up
+
+    func testDuplicateIDsAreFound() {
+        let cameraAgain = PermissionRequirement(.camera, reason: "other")
+        let photosAsMicrophone = PermissionRequirement(.photos, reason: "r", id: "microphone")
+        let secondCamera = PermissionRequirement(.camera, reason: "r", id: "camera-2")
+        XCTAssertEqual(
+            PermissionCenter.duplicateIDs(in: [camera, cameraAgain, microphone, photosAsMicrophone]),
+            ["camera", "microphone"])
+        XCTAssertEqual(PermissionCenter.duplicateIDs(in: [camera, secondCamera]), [])
+        XCTAssertEqual(PermissionCenter.duplicateIDs(in: [camera, camera, camera]), ["camera"])
+        XCTAssertEqual(PermissionCenter.duplicateIDs(in: []), [])
+    }
+
+    /// The Local Network asked flag is written by the asker and read by the
+    /// status source, so both must use the same store.
+    func testOneDefaultsStoreBacksTheDefaultSourceAndAsker() throws {
+        let suite = "PermissionCenterTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let center = PermissionCenter(requirements: [camera], defaults: defaults)
+        let local = try XCTUnwrap(center.local as? LocalStatusSource)
+        let asker = try XCTUnwrap(center.asker as? LivePermissionAsker)
+        XCTAssertTrue(local.defaults === defaults)
+        XCTAssertTrue(asker.defaults === defaults)
+
+        // A caller's own source and asker are used as given.
+        let source = FakeSource()
+        let fakeAsker = FakeAsker()
+        let custom = PermissionCenter(requirements: [camera], local: source, asker: fakeAsker, defaults: defaults)
+        XCTAssertTrue((custom.local as AnyObject) === source)
+        XCTAssertTrue((custom.asker as AnyObject) === fakeAsker)
     }
 }

@@ -26,4 +26,33 @@ public protocol PermissionStatusSource: Sendable {
     func status(for requirement: PermissionRequirement) async -> RequirementStatus
     /// The path of the app macOS holds responsible for the permissions, if known.
     func responsiblePath() async -> String?
+    /// Several requirements' statuses and the responsible path, read together.
+    /// A source that reads everything at once (a helper's report) answers from
+    /// one read; the default reads each requirement, then the path.
+    func statuses(for requirements: [PermissionRequirement]) async -> StatusReport
+}
+
+/// What `PermissionStatusSource.statuses(for:)` returns.
+public struct StatusReport: Equatable, Sendable {
+    /// Each requirement's status, keyed by requirement ID.
+    public var statuses: [String: RequirementStatus]
+    public var responsiblePath: String?
+
+    public init(statuses: [String: RequirementStatus] = [:], responsiblePath: String? = nil) {
+        self.statuses = statuses
+        self.responsiblePath = responsiblePath
+    }
+}
+
+extension PermissionStatusSource {
+    public func statuses(for requirements: [PermissionRequirement]) async -> StatusReport {
+        var statuses: [String: RequirementStatus] = [:]
+        await withTaskGroup(of: (String, RequirementStatus).self) { group in
+            for requirement in requirements {
+                group.addTask { (requirement.id, await self.status(for: requirement)) }
+            }
+            for await (id, status) in group { statuses[id] = status }
+        }
+        return StatusReport(statuses: statuses, responsiblePath: await responsiblePath())
+    }
 }

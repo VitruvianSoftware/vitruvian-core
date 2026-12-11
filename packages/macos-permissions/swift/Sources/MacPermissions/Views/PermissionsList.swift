@@ -57,6 +57,7 @@ public struct PermissionsList: View {
             PermissionRow(
                 requirement: requirement,
                 status: center.statuses[requirement.id],
+                isAsking: center.asking.contains(requirement.id),
                 onAllow: { Task { await center.request(requirement.id) } },
                 onOpenSettings: { center.openSettings(requirement.id) })
         }

@@ -31,34 +31,59 @@ public final class PermissionCenter: ObservableObject {
     @Published public private(set) var statuses: [String: RequirementStatus] = [:]
     /// The app macOS holds responsible for this process's permissions, if known.
     @Published public private(set) var responsiblePath: String?
+    /// The app macOS holds responsible for the helper's permissions: read only
+    /// when a requirement is a helper's, and only once the helper reports it.
+    @Published public private(set) var helperResponsiblePath: String?
     @Published public private(set) var lastRefreshed: Date?
+    /// The IDs of the rows whose ask is running now. A row in here shows a
+    /// spinner and a disabled button, and `request` ignores a second click.
+    @Published public private(set) var asking: Set<String> = []
 
-    private let local: any PermissionStatusSource
-    private let helper: (any PermissionStatusSource)?
-    private let asker: any PermissionAsker
+    // Internal so tests can see which source and asker the center built.
+    let local: any PermissionStatusSource
+    let helper: (any PermissionStatusSource)?
+    let asker: any PermissionAsker
     private let pollInterval: TimeInterval
     private var liveTokens: Set<UUID> = []
-    /// How many refreshes are running now. Ticks skip when it isn't zero.
-    private var refreshesInFlight = 0
-    /// Each refresh takes a number when it starts; only a refresh newer than the
-    /// last one applied may publish, so a slow old read can't overwrite a newer one.
+    /// How many reads of each row are running now. A tick skips a row that is
+    /// still being read (the Local Network browse can take 2 seconds) and reads
+    /// the rest, so a slow row never holds up the others.
+    private var readsInFlight: [String: Int] = [:]
+    /// Each refresh takes a number when it starts. A result is published only
+    /// if it is newer than the one showing, so a slow old read can't overwrite
+    /// a newer one. Kept per row, per path and for the time stamp.
     private var nextGeneration = 0
-    private var lastAppliedGeneration = -1
+    private var rowGenerations: [String: Int] = [:]
+    private var pathGeneration = -1
+    private var helperPathGeneration = -1
+    private var stampGeneration = -1
     private var timer: Timer?
     // Only read in deinit, to remove the observer.
     nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
 
+    /// `local` and `asker` default to the live ones, both built on `defaults`,
+    /// so the Local Network "asked" flag the asker writes is the one the
+    /// source reads. A source or asker passed in is used as given.
+    ///
+    /// Every requirement needs its own ID: two with the same ID stop the app
+    /// here (pass `id:` to tell them apart).
     public init(
         requirements: [PermissionRequirement],
-        local: any PermissionStatusSource = LocalStatusSource(),
+        local: (any PermissionStatusSource)? = nil,
         helper: (any PermissionStatusSource)? = nil,
-        asker: any PermissionAsker = LivePermissionAsker(),
-        pollInterval: TimeInterval = 2
+        asker: (any PermissionAsker)? = nil,
+        pollInterval: TimeInterval = 2,
+        defaults: UserDefaults = .standard
     ) {
+        let duplicates = Self.duplicateIDs(in: requirements)
+        precondition(
+            duplicates.isEmpty,
+            "PermissionCenter: requirement IDs must be unique; repeated: \(duplicates.joined(separator: ", ")). "
+                + "Pass id: to tell them apart.")
         self.requirements = requirements
-        self.local = local
+        self.local = local ?? LocalStatusSource(defaults: defaults)
         self.helper = helper
-        self.asker = asker
+        self.asker = asker ?? LivePermissionAsker(defaults: defaults)
         self.pollInterval = pollInterval
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -73,51 +98,39 @@ public final class PermissionCenter: ObservableObject {
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
     }
 
+    /// The IDs used by more than one requirement, each once, in the order they
+    /// first repeat. `init` stops on any; an app's test can check its list here.
+    public static func duplicateIDs(in requirements: [PermissionRequirement]) -> [String] {
+        var seen: Set<String> = []
+        var repeated: [String] = []
+        for requirement in requirements where !seen.insert(requirement.id).inserted {
+            if !repeated.contains(requirement.id) { repeated.append(requirement.id) }
+        }
+        return repeated
+    }
+
     public var requiredRequirements: [PermissionRequirement] { requirements.filter { !$0.isOptional } }
     public var optionalRequirements: [PermissionRequirement] { requirements.filter(\.isOptional) }
 
-    /// Reads every requirement at once and publishes the results.
+    /// Reads every requirement and publishes each result as it arrives, so a
+    /// fast row doesn't wait for a slow one. Returns once every read is done.
     public func refresh() async {
-        let generation = nextGeneration
-        nextGeneration += 1
-        refreshesInFlight += 1
-        defer { refreshesInFlight -= 1 }
-        let local = local
-        let helper = helper
-        let results = await withTaskGroup(of: (String, RequirementStatus).self) { group in
-            for requirement in requirements {
-                group.addTask {
-                    switch requirement.origin {
-                    case .local:
-                        return (requirement.id, await local.status(for: requirement))
-                    case .helper:
-                        let status = await helper?.status(for: requirement)
-                            ?? RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't running")
-                        return (requirement.id, status)
-                    }
-                }
-            }
-            var all: [String: RequirementStatus] = [:]
-            for await (id, status) in group { all[id] = status }
-            return all
-        }
-        let path = await local.responsiblePath()
-        // A refresh that started later has already published: this result is stale.
-        guard generation > lastAppliedGeneration else { return }
-        lastAppliedGeneration = generation
-        statuses = results
-        responsiblePath = path
-        lastRefreshed = Date()
+        await refresh(requirements)
     }
 
     /// The person clicked Allow on a row. A helper's permission can't be asked
-    /// from this process, so that row opens Settings instead.
+    /// from this process, so that row opens Settings instead. A click on a row
+    /// that is already asking does nothing.
     public func request(_ id: String) async {
-        guard let requirement = requirements.first(where: { $0.id == id }) else { return }
+        guard let requirement = requirements.first(where: { $0.id == id }), !asking.contains(id) else { return }
         switch requirement.origin {
         case .helper:
             asker.openSettings(requirement.permission)
         case .local:
+            asking.insert(id)
+            // Cleared after the refresh, so the button doesn't flash back to
+            // "Allow…" before the new status shows.
+            defer { asking.remove(id) }
             await asker.ask(requirement)
             await refresh()
         }
@@ -155,9 +168,90 @@ public final class PermissionCenter: ObservableObject {
         timer = nil
     }
 
-    /// A timer tick or app activation: skip it if a refresh is already running.
+    /// A timer tick or app activation: read the rows that aren't being read
+    /// already. A row still being read gets its answer from that read.
     private func refreshIfIdle() async {
-        guard refreshesInFlight == 0 else { return }
-        await refresh()
+        let idle = requirements.filter { readsInFlight[$0.id] == nil }
+        guard !idle.isEmpty else { return }
+        await refresh(idle)
+    }
+
+    /// One result of a refresh, published as soon as it arrives.
+    private enum Update: Sendable {
+        case row(id: String, status: RequirementStatus)
+        case responsiblePath(String?)
+        /// The helper's rows and path, from one read of the helper.
+        case helper(StatusReport)
+    }
+
+    private func refresh(_ rows: [PermissionRequirement]) async {
+        let generation = nextGeneration
+        nextGeneration += 1
+        // A row counts as being read until its own answer arrives, not until
+        // the whole refresh ends, so the next tick reads it again on time.
+        var unanswered = Set(rows.map(\.id))
+        for id in unanswered { readsInFlight[id, default: 0] += 1 }
+        func answered(_ id: String) {
+            guard unanswered.remove(id) != nil else { return }
+            let left = (readsInFlight[id] ?? 1) - 1
+            readsInFlight[id] = left > 0 ? left : nil
+        }
+        defer { for id in Array(unanswered) { answered(id) } }
+        let local = local
+        let helper = helper
+        let localRows = rows.filter { if case .local = $0.origin { true } else { false } }
+        let helperRows = rows.filter { if case .helper = $0.origin { true } else { false } }
+        await withTaskGroup(of: Update.self) { group in
+            group.addTask { .responsiblePath(await local.responsiblePath()) }
+            for row in localRows {
+                group.addTask { .row(id: row.id, status: await local.status(for: row)) }
+            }
+            if !helperRows.isEmpty {
+                group.addTask {
+                    guard let helper else {
+                        let down = RequirementStatus(overall: .unknown, targets: [:], note: "The helper isn't running")
+                        return .helper(StatusReport(statuses: Dictionary(
+                            helperRows.map { ($0.id, down) }, uniquingKeysWith: { first, _ in first })))
+                    }
+                    return .helper(await helper.statuses(for: helperRows))
+                }
+            }
+            for await update in group {
+                apply(update, generation: generation)
+                switch update {
+                case .row(let id, _): answered(id)
+                case .helper: helperRows.forEach { answered($0.id) }
+                case .responsiblePath: break
+                }
+            }
+        }
+        // An older refresh finishing after a newer one leaves the stamp alone.
+        guard generation > stampGeneration else { return }
+        stampGeneration = generation
+        lastRefreshed = Date()
+    }
+
+    private func apply(_ update: Update, generation: Int) {
+        switch update {
+        case .row(let id, let status):
+            publish(status, for: id, generation: generation)
+        case .responsiblePath(let path):
+            guard generation > pathGeneration else { return }
+            pathGeneration = generation
+            if responsiblePath != path { responsiblePath = path }
+        case .helper(let report):
+            for (id, status) in report.statuses { publish(status, for: id, generation: generation) }
+            guard generation > helperPathGeneration else { return }
+            helperPathGeneration = generation
+            if helperResponsiblePath != report.responsiblePath { helperResponsiblePath = report.responsiblePath }
+        }
+    }
+
+    /// Shows `status` unless a newer read of the row already shows. An
+    /// unchanged status isn't set again, so the views don't redraw for nothing.
+    private func publish(_ status: RequirementStatus, for id: String, generation: Int) {
+        guard generation > rowGenerations[id, default: -1] else { return }
+        rowGenerations[id] = generation
+        if statuses[id] != status { statuses[id] = status }
     }
 }
