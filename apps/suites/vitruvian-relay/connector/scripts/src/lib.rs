@@ -661,6 +661,11 @@ pub fn install(i: &Install, out: &mut dyn Write) -> Result<()> {
     let wait = i
         .timing
         .bootout(std::fs::read_to_string(&p.plist).ok().as_deref());
+    // Copies an earlier install left aside go now, while the running agent
+    // still runs: [`finish`] needs those names free once it has stopped it.
+    Old::of(&p)
+        .clear()
+        .map_err(|e| format!("{e}\n{UNTOUCHED}"))?;
     let prep = prepare(i, &p, out).map_err(|e| format!("{e}\n{UNTOUCHED}"))?;
     if let Err(e) = bootout(&i.tools, i.uid, wait) {
         prep.discard();
@@ -1092,6 +1097,21 @@ impl Old {
         }
         Ok(())
     }
+
+    /// Removes what an earlier install left, before the agent is stopped.
+    /// Says which copy would not go, and how to get past it.
+    fn clear(&self) -> Result<()> {
+        // An injected failure reads as a real one: it names the path.
+        fail_point("clear-old")
+            .map_err(|e| format!("remove {}: {e}", self.app.display()))
+            .and_then(|()| self.remove())
+            .map_err(|e| {
+                format!(
+                    "a copy an earlier install left behind could not be removed: {e}. Remove \
+                     it (or make it writable) and run the install again."
+                )
+            })
+    }
 }
 
 /// What `Paths::bin` links to: the app's executable, relative to the folder
@@ -1114,8 +1134,9 @@ fn finish(
     wait: Duration,
     out: &mut dyn Write,
 ) -> Result<()> {
+    // `install` cleared the `.old` names before the agent was stopped
+    // ([`Old::clear`]), and the lock keeps them clear.
     let old = Old::of(p);
-    old.remove()?;
     let exists = |path: &Path| std::fs::symlink_metadata(path).is_ok();
     let before = Before {
         bridge: std::fs::read(&p.bridge_json).ok(),
@@ -1177,7 +1198,8 @@ fn finish(
 
 // Test-only: the step at which [`finish`] fails, for the steps no fake
 // command can break (creating the link; just after writing `bridge.json`,
-// whose temp file has a random name; removing the `.old` copies). Per thread, so parallel tests do not see each other's.
+// whose temp file has a random name; removing the `.old` copies, before the
+// agent is stopped and after the new one runs). Per thread, so parallel tests do not see each other's.
 #[cfg(test)]
 thread_local! {
     static FAIL_AT: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };

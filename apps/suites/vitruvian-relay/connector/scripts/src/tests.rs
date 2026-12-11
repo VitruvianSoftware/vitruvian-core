@@ -2235,6 +2235,60 @@ fn a_leftover_old_copy_is_reported_not_an_install_failure() {
     assert_new_layout(&p);
 }
 
+/// Puts a folder's mode back when dropped, so a failed test leaves no
+/// read-only folder for the next run's clean-up to trip on.
+struct ModeBack(PathBuf, u32);
+
+impl Drop for ModeBack {
+    fn drop(&mut self) {
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(self.1));
+    }
+}
+
+/// A leftover `.old` from an earlier install that cannot be removed is found
+/// before the running agent is stopped: the install fails with nothing
+/// stopped, moved or replaced, and names the path.
+#[test]
+fn an_unremovable_old_copy_fails_before_the_agent_is_stopped() {
+    let w = ok_world("app-old-stuck");
+    w.run().0.unwrap();
+    let p = Paths::for_home(&w.home);
+    // `Vitruvian Relay.app.old/locked/file`, with `locked` read-only: the
+    // file in it cannot be deleted, so neither can the folder.
+    let old_app = p.share.join("Vitruvian Relay.app.old");
+    let locked = old_app.join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("file"), "x").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let _back = ModeBack(locked.clone(), 0o755);
+    // Root deletes it anyway (the Linux CI runner is root): there the same
+    // refusal is injected at the same step.
+    let _root = (unsafe { libc::geteuid() } == 0).then(|| FailAt::set("clear-old"));
+    let names = share_names(&p);
+    let app_bin = std::fs::read(&p.app_bin).unwrap();
+    let link = std::fs::read_link(&p.bin).unwrap();
+    let plist = std::fs::read(&p.plist).unwrap();
+    let bridge = std::fs::read(&p.bridge_json).unwrap();
+    std::fs::write(p.node_modules.join("live-marker"), "live").unwrap();
+    std::fs::write(w.t.join("calls.log"), "").unwrap();
+    let (r, out) = w.run();
+    let err = r.unwrap_err();
+    assert!(err.contains(old_app.to_str().unwrap()), "{err}");
+    assert!(err.contains(UNTOUCHED), "{err}");
+    // Never stopped, so still loaded; and nothing loaded again.
+    let calls = w.calls();
+    assert!(!calls.contains("launchctl bootout"), "{calls}");
+    assert!(!calls.contains("launchctl bootstrap"), "{calls}");
+    assert!(w.t.join("loaded").exists(), "the old agent is not loaded");
+    // The live install is as it was, and nothing staged is left.
+    assert_eq!(share_names(&p), names, "{out}");
+    assert_eq!(std::fs::read(&p.app_bin).unwrap(), app_bin);
+    assert_eq!(std::fs::read_link(&p.bin).unwrap(), link);
+    assert_eq!(std::fs::read(&p.plist).unwrap(), plist);
+    assert_eq!(std::fs::read(&p.bridge_json).unwrap(), bridge);
+    assert!(p.node_modules.join("live-marker").exists());
+}
+
 #[test]
 fn rollback_restores_regular_file_layout() {
     let w = ok_world("app-rollback-file");
