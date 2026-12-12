@@ -23,12 +23,14 @@
 
 // Assembles Vitruvian Userkit from its tenants' built extensions.
 //
-//   node tools/assemble.mjs --out <dir> --version <x.y.z> --dist stylus=<dir> --dist vm=<dir>
+//   node tools/assemble.mjs --out <dir> --version <x.y.z> --dist stylus=<dir> --dist vm=<dir> \
+//     --design-system <packages/design-system/web/src, or vendor/design-system on the mirror>
 //
 // Every tenant is an unmodified upstream build. This script only places files
 // and writes Userkit's own: the merged manifest, the service worker that hosts
 // each tenant (host/sw-host.js), the shim at the top of each tenant page
-// (host/page-shim.js), and the merged, per-tenant-prefixed _locales.
+// (host/page-shim.js), the merged, per-tenant-prefixed _locales, and the parts
+// of the Vitruvian design system Userkit's own pages use (userkit/design-system/).
 // It refuses to guess: a manifest key it has no rule for, or two tenants
 // shipping the same file, stops the build.
 import fs from "node:fs";
@@ -74,12 +76,14 @@ export function parseArgs(argv) {
       args.dist[id] = dir;
     } else if (flag === "--out" || flag === "--version") {
       args[flag.slice(2)] = value;
+    } else if (flag === "--design-system") {
+      args.designSystem = value;
     } else {
       throw new Error(`unknown flag ${flag}`);
     }
   }
-  if (!args.out || !args.version)
-    throw new Error("--out and --version are required");
+  if (!args.out || !args.version || !args.designSystem)
+    throw new Error("--out, --version and --design-system are required");
   return args;
 }
 
@@ -222,7 +226,39 @@ export function mergeLocales(sources) {
   return locales;
 }
 
-export function assemble({ out, version, dist }) {
+/**
+ * The design-system files Userkit's pages load: tokens.css, every file it
+ * references (fonts, brand art), the brand mark the header shows and the
+ * fonts' licence. Returns [path under the design system, contents] pairs.
+ */
+export function designSystemFiles(dir) {
+  const read = (rel) => {
+    const file = path.join(dir, rel);
+    if (!fs.existsSync(file))
+      throw new Error(`the design system at ${dir} has no ${rel}`);
+    return fs.readFileSync(file);
+  };
+  const tokens = read("tokens.css");
+  const referenced = [
+    ...tokens
+      .toString("utf8")
+      .matchAll(/url\(\s*["']?\.\/([^"')]+)["']?\s*\)/g),
+  ].map((m) => m[1]);
+  const rels = [
+    ...new Set([...referenced, "brand/vitruvian-mark.svg", "fonts/OFL.txt"]),
+  ].sort();
+  return [["tokens.css", tokens], ...rels.map((rel) => [rel, read(rel)])];
+}
+
+const DESIGN_SYSTEM_NOTICE = `Vitruvian design system
+Copyright (c) 2026 VitruvianSoftware. MIT licence, as stated at the top of
+tokens.css. tokens.css and brand/ come from packages/design-system/web/src
+in https://github.com/VitruvianSoftware/vitruvian-core. The fonts
+(IBM Plex Sans, JetBrains Mono) are under the SIL Open Font License 1.1, in
+fonts/OFL.txt.
+`;
+
+export function assemble({ out, version, dist, designSystem }) {
   const spec = readJson(path.join(PKG, "tenants.json"));
   const hostDir = path.join(PKG, "host");
   const owner = new Map(); // output path -> who wrote it
@@ -271,6 +307,16 @@ export function assemble({ out, version, dist }) {
     );
   }
 
+  if (!designSystem) throw new Error("no --design-system given");
+  for (const [rel, data] of designSystemFiles(designSystem)) {
+    place(`userkit/design-system/${rel}`, data, "the design system");
+  }
+  place(
+    "userkit/design-system/NOTICE.txt",
+    DESIGN_SYSTEM_NOTICE,
+    "the design system",
+  );
+
   const config = {
     badgeColor: spec.badgeColor,
     offscreenReasons: spec.offscreenReasons,
@@ -282,6 +328,7 @@ export function assemble({ out, version, dist }) {
       messages: t.messages,
       views: t.views,
       optionsUrl: t.optionsUrl,
+      theme: t.theme,
       pages: t.pages,
       manifest: t.manifest,
     })),

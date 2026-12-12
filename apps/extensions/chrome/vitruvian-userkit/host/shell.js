@@ -22,6 +22,9 @@
 
 // Builds Userkit's popup and dashboard: one tab per tenant, each showing the
 // tenant's own popup or dashboard page in a frame. Frames load on first open.
+// The header's theme control (theme.js) also sets each tenant's own theme
+// setting, through the message tenants.json names for it, so the tenant's
+// pages match Userkit's.
 "use strict";
 
 (function () {
@@ -30,7 +33,8 @@
     new URLSearchParams(location.search).get("view") === "dashboard"
       ? "dashboard"
       : "popup";
-  const { tenants } = globalThis.__userkit.config;
+  const { config, theme } = globalThis.__userkit;
+  const { tenants } = config;
   const nav = document.querySelector("nav");
   const main = document.querySelector("main");
   const STORE = `userkit:last-tab:${view}`;
@@ -40,6 +44,8 @@
     .filter((t) => t.views[view])
     .map((t) => {
       const button = document.createElement("button");
+      button.type = "button";
+      button.className = "tab";
       button.role = "tab";
       button.textContent = t.tab;
       button.dataset.tenant = t.id;
@@ -76,6 +82,50 @@
     if (e.origin === location.origin && e.data && e.data[HOST] === "close")
       window.close();
   });
+
+  // ── Theme ─────────────────────────────────────────────────────────────────
+  const radios = [...document.querySelectorAll(".theme input")];
+  const showTheme = (mode) => {
+    for (const r of radios) r.checked = r.value === mode;
+  };
+  document.querySelector(".theme").addEventListener("change", (e) => {
+    theme.set(e.target.value);
+  });
+
+  // tenants.json gives each tenant's message with "$theme" where the
+  // tenant's own value for the mode goes, for example Violentmonkey's
+  // {"cmd": "SetOptions", "data": {"uiTheme": "$theme"}} with "" for system.
+  const themeMessage = (spec, mode) =>
+    JSON.parse(JSON.stringify(spec.message), (_, v) =>
+      v === "$theme" ? spec.values[mode] : v,
+    );
+  const SYNCED = (id) => `userkit:theme-synced:${id}`;
+  async function syncTenantThemes(mode) {
+    await Promise.all(
+      tenants
+        .filter((t) => t.theme)
+        .map(async (t) => {
+          try {
+            if (localStorage.getItem(SYNCED(t.id)) === mode) return;
+          } catch {
+            /* fall through and send */
+          }
+          try {
+            await chrome.runtime.sendMessage(themeMessage(t.theme, mode));
+            localStorage.setItem(SYNCED(t.id), mode);
+          } catch (err) {
+            // Not marked as done, so the next Userkit page tries again.
+            console.warn(`Userkit could not set ${t.label}'s theme:`, err);
+          }
+        }),
+    );
+  }
+  theme.onChange((mode) => {
+    showTheme(mode);
+    syncTenantThemes(mode);
+  });
+  showTheme(theme.get());
+  syncTenantThemes(theme.get());
 
   let last = null;
   try {

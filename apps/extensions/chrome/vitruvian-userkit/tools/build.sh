@@ -100,9 +100,19 @@ for dist in "$stylus_dist" "$vm_dist"; do
 	fi
 done
 
+# The Vitruvian design system: Copybara exports packages/design-system/web/src
+# to vendor/design-system on the mirror; in the monorepo it is read in place.
+design_system="$pkg/vendor/design-system"
+[ -d "$design_system" ] || design_system="$pkg/../../../../packages/design-system/web/src"
+if [ ! -f "$design_system/tokens.css" ]; then
+	echo "build.sh: no Vitruvian design system at vendor/design-system or packages/design-system/web/src." >&2
+	exit 1
+fi
+
 node "$pkg/tools/assemble.mjs" --out "$out" --version "$version" \
 	--dist "stylus=$stylus_dist" \
-	--dist "vm=$vm_dist"
+	--dist "vm=$vm_dist" \
+	--design-system "$design_system"
 node "$pkg/tools/notices.mjs" --out "$out" \
 	--upstream "Stylus=$work/stylus" \
 	--upstream "Violentmonkey=$work/violentmonkey"

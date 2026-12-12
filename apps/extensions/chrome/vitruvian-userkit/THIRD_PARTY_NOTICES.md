@@ -30,6 +30,14 @@ licence; the combined extension is distributed under the GNU GPL, version 3 ([LI
 | [Stylus](https://github.com/openstyles/stylus) | Stylus Team; portions © 2005–2014 Jason Barnabe (Stylish) | GPL-3.0-only | [upstream-stylus/LICENSE](upstream-stylus/LICENSE) |
 | [Violentmonkey](https://github.com/violentmonkey/violentmonkey) | © 2017 Gerald and contributors | MIT | [upstream-violentmonkey/LICENSE](upstream-violentmonkey/LICENSE) |
 
+Userkit's own pages also ship two typefaces from the Vitruvian design system, in
+`userkit/design-system/fonts/` with their licence:
+
+| Font | Copyright | Licence |
+|---|---|---|
+| [IBM Plex Sans](https://github.com/IBM/plex) | © 2017 IBM Corp., Reserved Font Name "Plex" | SIL Open Font License 1.1 (`fonts/OFL.txt`) |
+| [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) | © 2020 The JetBrains Mono Project Authors | SIL Open Font License 1.1 (`fonts/OFL.txt`) |
+
 Each project bundles third-party packages into its build. `tools/notices.mjs` lists every one,
 with its licence text, in `THIRD_PARTY_NOTICES.txt` inside each release zip, from the upstream's
 own lockfile at the pinned commit.

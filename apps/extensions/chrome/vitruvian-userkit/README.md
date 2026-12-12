@@ -59,7 +59,9 @@ browser. `tools/assemble.mjs` merges the two builds; the host layer in `host/` k
 ### Tenants
 
 `tenants.json` lists them. For each: its `id` (the prefix above), the upstream folder, how to
-recognise its runtime messages (`messages`), and its popup and dashboard pages (`views`).
+recognise its runtime messages (`messages`), its popup and dashboard pages (`views`), and the
+message that sets its own theme setting (`theme`: the message with `"$theme"` where the value
+goes, and the tenant's value for each of `system`, `light` and `dark`).
 Adding a third tenant is a new entry there, a new `upstream-*/` folder with its own
 `upstream_tracking(...)`, and a build step in `tools/build.sh`.
 
@@ -71,10 +73,26 @@ Adding a third tenant is a new entry there, a new `upstream-*/` folder with its 
 | `host/sw-host.js` | Runs each tenant's service worker against its own global object; toolbar badge, shared offscreen document, menu ids, `self.on<event>` dispatch |
 | `host/page-shim.js` | First script in every tenant page |
 | `host/shell.*` | The toolbar popup and the dashboard |
+| `host/theme.js` | Userkit's theme (system, light or dark), loaded first by Userkit's own pages |
+| `host/framed.css` | Lets a tenant's page fill Userkit's frame (added by the page shim only there) |
 | `host/offscreen.*` | The one offscreen document |
 | `tools/assemble.mjs` | Merges two upstream builds into one extension; fails on anything it has no rule for |
 | `tools/build.sh` | Builds each upstream with its own pinned pnpm, assembles, writes licence notices, zips |
 | `upstream-stylus/`, `upstream-violentmonkey/` | Verbatim upstream source ([UPSTREAM.md](UPSTREAM.md)) |
+
+### Look and theme
+
+Userkit's own pages (the popup and the dashboard) use the
+[Vitruvian design system](../../../../packages/design-system/web/README.md): the build copies its
+`tokens.css`, fonts and brand mark into `userkit/design-system/`, and `host/shell.css` only lays
+out its `.tabs`, `.tab` and `.seg` components. On the mirror, Copybara exports the design system
+to `vendor/design-system`, and `tools/build.sh` reads it from there.
+
+The theme defaults to **System** (follows the operating system), with **Light** and **Dark** to
+pin one, in the header. Picking one also sets Stylus's "Dark/light mode" and Violentmonkey's
+"Theme", so their pages match; their own settings still work and Userkit does not undo them,
+until you pick in Userkit again. Stylus ties that setting to which of a style's dark or light
+variants applies too, as it does on its own.
 
 ## Interface
 
@@ -118,9 +136,10 @@ own; network use is the tenants' (update checks, sync if you turn it on).
 - `bazel test //apps/extensions/chrome/vitruvian-userkit/...`: host and assembler unit tests and
   both upstream trees' `local-changes` checks.
 - `:e2e` (also run by the release workflow): a style installed through Stylus colours a page, a
-  userscript installed through Violentmonkey runs on it, the popup has both tabs, the tenants
-  share one offscreen document, each sees only its own pages, storage and network rules, the
-  badge adds both counts, and Chrome records no runtime errors.
+  userscript installed through Violentmonkey runs on it, the popup has both tabs, each tenant's
+  popup fills it, Userkit and both tenants follow a dark system and all turn light when Light is
+  picked, the tenants share one offscreen document, each sees only its own pages, storage and
+  network rules, the badge adds both counts, and Chrome records no runtime errors.
 
 ## Licence
 

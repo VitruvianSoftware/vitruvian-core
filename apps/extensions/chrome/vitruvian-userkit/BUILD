@@ -61,6 +61,7 @@ sh_binary(
         "tenants.json",
         "tools/assemble.mjs",
         "tools/notices.mjs",
+        "//packages/design-system/web:css_assets",
     ],
 )
 

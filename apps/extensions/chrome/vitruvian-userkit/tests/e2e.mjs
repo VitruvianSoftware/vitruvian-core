@@ -64,7 +64,9 @@ const server = http
   })
   .listen(PAGE_PORT, "127.0.0.1");
 
-const chrome = await launch({ extension });
+// A dark operating system, so "system" (Userkit's default theme) has to
+// resolve to dark, and picking "light" visibly changes it.
+const chrome = await launch({ extension, args: ["--force-dark-mode"] });
 const X = chrome.origin;
 try {
   // A person turns on "Allow User Scripts" for the extension; the test does it the same way.
@@ -128,7 +130,12 @@ try {
     background === "rgb(1, 2, 3)",
     background,
   );
-  const ran = await site.evaluate("document.documentElement.dataset.userkit");
+  // Violentmonkey registers the new script with chrome.userScripts after
+  // installing it, which can land just after the page has loaded.
+  const ran = await waitFor(
+    () => site.evaluate("document.documentElement.dataset.userkit"),
+    { timeout: 5000 },
+  );
   check("the script runs on the page", ran === "ran", ran);
 
   // Stylus's popup asks the page's content script whether it is there; with
@@ -154,6 +161,76 @@ try {
     "the popup has a tab per tenant",
     tabs.join() === "Styles,Scripts",
     tabs,
+  );
+
+  // Each tenant's page fills the popup while its tab shows (its own popup is
+  // sized for a narrower toolbar popup of its own).
+  const fills = async (tab) => {
+    await popup.evaluate(
+      `[...document.querySelectorAll('nav button')].find(b => b.textContent === ${JSON.stringify(tab)}).click()`,
+    );
+    return waitFor(() =>
+      popup.evaluate(`(() => {
+        const f = [...document.querySelectorAll('main iframe')].find(f => !f.hidden);
+        const html = f?.contentDocument?.documentElement;
+        return !!html && html.dataset.userkitFramed !== undefined && html.getBoundingClientRect().width === f.getBoundingClientRect().width;
+      })()`),
+    );
+  };
+  const fillStyles = await fills("Styles");
+  const fillScripts = await fills("Scripts");
+  check(
+    "each tenant's popup fills Userkit's popup",
+    fillStyles && fillScripts,
+    { Styles: fillStyles, Scripts: fillScripts },
+  );
+
+  // Theme. Both tenants' frames exist now.
+  const frames = (expr) =>
+    popup.evaluate(`(() => {
+      const [stylus, vm] = [...document.querySelectorAll('main iframe')].map(f => f.contentDocument);
+      const ground = d => { const [r, g, b] = getComputedStyle(d.body).backgroundColor.match(/\\d+/g).map(Number); return r + g + b < 384 ? 'dark' : 'light'; };
+      return ${expr};
+    })()`);
+  const themeNow = () =>
+    frames(`JSON.stringify({
+      shell: document.documentElement.dataset.theme + '/' + document.documentElement.dataset.uiTheme,
+      shellGround: ground(document),
+      stylus: stylus.documentElement.dataset.uiTheme + '/' + ground(stylus),
+      vm: ground(vm),
+    })`);
+  const dark = JSON.stringify({
+    shell: "system/dark",
+    shellGround: "dark",
+    stylus: "dark/dark",
+    vm: "dark",
+  });
+  const systemTheme =
+    (await waitFor(async () => (await themeNow()) === dark && dark, {
+      timeout: 8000,
+    })) || (await themeNow());
+  check(
+    "theme: by default Userkit and both tenants follow a dark system",
+    systemTheme === dark,
+    systemTheme,
+  );
+  await popup.evaluate(
+    `document.querySelector('.theme input[value="light"]').click()`,
+  );
+  const light = JSON.stringify({
+    shell: "light/light",
+    shellGround: "light",
+    stylus: "light/light",
+    vm: "light",
+  });
+  const pinned =
+    (await waitFor(async () => (await themeNow()) === light && light, {
+      timeout: 8000,
+    })) || (await themeNow());
+  check(
+    "theme: picking Light turns Userkit and both tenants light",
+    pinned === light,
+    pinned,
   );
 
   // Shared resources, from the service worker.

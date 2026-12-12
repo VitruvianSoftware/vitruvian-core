@@ -53,5 +53,21 @@
   if (G.top !== G) {
     G.close = () =>
       G.parent.postMessage({ [userkit.HOST_KEY]: "close" }, G.location.origin);
+
+    // Their popups are sized for a toolbar popup of their own; inside Userkit's
+    // frame they fill it instead (framed.css, keyed by data-userkit-framed).
+    let inShell = false;
+    try {
+      inShell = G.parent.location.pathname === "/userkit/shell.html";
+    } catch {
+      /* a cross-origin parent is not Userkit */
+    }
+    if (inShell) {
+      document.documentElement.dataset.userkitFramed = tenant.id;
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = "/userkit/framed.css";
+      (document.head || document.documentElement).append(link);
+    }
   }
 })(globalThis);

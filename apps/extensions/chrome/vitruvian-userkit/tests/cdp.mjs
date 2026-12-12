@@ -47,6 +47,7 @@ export async function waitFor(fn, { timeout = 15000, every = 250 } = {}) {
 export async function launch({
   extension,
   chrome = process.env.CHROME_BIN || "google-chrome",
+  args = [],
 }) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "userkit-chrome-"));
   // Port 0: Chrome picks a free port and writes it to DevToolsActivePort in this
@@ -65,6 +66,7 @@ export async function launch({
       "--no-first-run",
       "--no-default-browser-check",
       "--no-sandbox",
+      ...args,
       "about:blank",
     ],
     { stdio: "ignore", detached: true },

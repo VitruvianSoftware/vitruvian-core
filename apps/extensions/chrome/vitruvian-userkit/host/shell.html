@@ -22,17 +22,33 @@
 -->
 
 <!-- Vitruvian Userkit's toolbar popup (shell.html?view=popup) and dashboard (shell.html?view=dashboard).
-     Each tab shows one tenant's own page in a frame; userkit/shell.js fills the tabs from config.js. -->
-<html lang="en">
+     Each tab shows one tenant's own page in a frame; userkit/shell.js fills the tabs from config.js.
+     Styled with the Vitruvian design system (userkit/design-system/tokens.css, copied in at build time). -->
+<html lang="en" data-theme="system">
 <head>
   <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
   <title>Vitruvian Userkit</title>
+  <!-- First, so the page paints in the chosen theme. -->
+  <script src="/userkit/theme.js"></script>
+  <link rel="stylesheet" href="/userkit/design-system/tokens.css">
   <link rel="stylesheet" href="/userkit/shell.css">
   <script src="/userkit/config.js"></script>
   <script src="/userkit/shell.js" defer></script>
 </head>
 <body>
-  <nav role="tablist" aria-label="Vitruvian Userkit"></nav>
+  <header class="bar">
+    <div class="brand">
+      <img src="/userkit/design-system/brand/vitruvian-mark.svg" alt="" width="20" height="20">
+      <span class="wordmark">Vitruvian <b>Userkit</b></span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Userkit"></nav>
+    <div class="seg theme" role="radiogroup" aria-label="Theme">
+      <label class="seg-opt" title="Follow the system"><input type="radio" name="theme" value="system">System</label>
+      <label class="seg-opt"><input type="radio" name="theme" value="light">Light</label>
+      <label class="seg-opt"><input type="radio" name="theme" value="dark">Dark</label>
+    </div>
+  </header>
   <main></main>
 </body>
 </html>

@@ -95,11 +95,28 @@ function fakeDists(extra = {}) {
     extName: { message: "Violentmonkey" },
   });
   if (extra.clash) write(vmDir, "js/apply.js", "");
-  return { out: path.join(root, "out"), stylus, vm: vmDir };
+  const designSystem = path.join(root, "design-system");
+  write(
+    designSystem,
+    "tokens.css",
+    '@font-face { src: url("./fonts/plex.woff2") format("woff2"); }\n' +
+      ".brand-medallion { background-image: url('./brand/medallion.png'); }\n",
+  );
+  write(designSystem, "fonts/plex.woff2", "font");
+  write(designSystem, "fonts/OFL.txt", "OFL");
+  write(designSystem, "brand/medallion.png", "png");
+  write(designSystem, "brand/vitruvian-mark.svg", "<svg/>");
+  write(designSystem, "Button.tsx", "not shipped");
+  return { out: path.join(root, "out"), stylus, vm: vmDir, designSystem };
 }
 
 const run = (d, version = "1.2.3") =>
-  assemble({ out: d.out, version, dist: { stylus: d.stylus, vm: d.vm } });
+  assemble({
+    out: d.out,
+    version,
+    dist: { stylus: d.stylus, vm: d.vm },
+    designSystem: d.designSystem,
+  });
 const read = (d, rel) => fs.readFileSync(path.join(d.out, rel), "utf8");
 
 test("manifest: Userkit owns name, action and options; tenants contribute permissions and scripts", () => {
@@ -218,4 +235,38 @@ test("helpers: message references and shim injection without a <head>", () => {
     injectShim("<title>x</title>", "vm"),
     /^<script src="\/userkit\/config.js">/,
   );
+});
+
+test("design system: Userkit's pages get tokens.css, everything it references, the mark and the font licence", () => {
+  const d = fakeDists();
+  run(d);
+  const shipped = fs
+    .readdirSync(path.join(d.out, "userkit/design-system"), { recursive: true })
+    .filter((f) =>
+      fs.statSync(path.join(d.out, "userkit/design-system", f)).isFile(),
+    )
+    .map((f) => f.split(path.sep).join("/"))
+    .sort();
+  assert.deepEqual(shipped, [
+    "NOTICE.txt",
+    "brand/medallion.png",
+    "brand/vitruvian-mark.svg",
+    "fonts/OFL.txt",
+    "fonts/plex.woff2",
+    "tokens.css",
+  ]);
+});
+
+test("design system: a file tokens.css references but the design system lacks stops the build", () => {
+  const d = fakeDists();
+  fs.rmSync(path.join(d.designSystem, "fonts/plex.woff2"));
+  assert.throws(() => run(d), /has no fonts\/plex\.woff2/);
+});
+
+test("config: each tenant's theme message reaches Userkit's pages", () => {
+  const d = fakeDists();
+  run(d);
+  const config = read(d, "userkit/config.js");
+  assert.match(config, /"uiTheme":"\$theme"/);
+  assert.match(config, /"schemeSwitcher\.enabled":"\$theme"/);
 });
