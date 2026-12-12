@@ -8,7 +8,7 @@ use crate::pb;
 use crate::GChatError;
 use base64::Engine;
 use prost::Message;
-use rand::Rng;
+use rand::RngExt;
 use reqwest::Client;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::Duration;
@@ -91,7 +91,7 @@ fn prepend_request_header(endpoint: &str, req_bytes: &[u8]) -> Vec<u8> {
 
 fn compute_backoff_delay(attempt: u32) -> Duration {
     let base_ms = 1000u64 << (attempt.saturating_sub(1));
-    let jitter_permille: u64 = rand::thread_rng().gen_range(750..=1250);
+    let jitter_permille: u64 = rand::rng().random_range(750..=1250);
     Duration::from_millis((base_ms * jitter_permille) / 1000)
 }
 
