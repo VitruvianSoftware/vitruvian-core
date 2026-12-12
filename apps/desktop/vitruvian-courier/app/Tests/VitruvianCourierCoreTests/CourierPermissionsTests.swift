@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import MacPermissions
+import MacTestSupport
 import XCTest
 
 @testable import VitruvianCourierCore
@@ -110,7 +111,7 @@ final class LaunchNotificationAskTests: XCTestCase {
     }
 
     func testDecisionFollowsTheOnboardingRecord() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "LaunchNotificationAskTests-\(UUID().uuidString)"))
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: "LaunchNotificationAskTests-\(UUID().uuidString)"))
         let requirements = CourierPermissions.requirements()
         XCTAssertEqual(LaunchNotificationAsk.decide(requirements: requirements, defaults: defaults), .whenTheStepCloses)
         PermissionsOnboarding.markShown(requirements, defaults: defaults)
