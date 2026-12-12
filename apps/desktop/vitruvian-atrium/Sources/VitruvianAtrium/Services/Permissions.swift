@@ -97,9 +97,8 @@ package final class Permissions: ObservableObject {
     /// answer is kept in `defaults` and shown then (`readSystemEvents`).
     /// Not determinable only before any answer was ever seen.
     @Published package private(set) var systemEventsAutomation: AutomationStatus = .notDeterminable
-    /// "Allowed as of 5 minutes ago", while `systemEventsAutomation` is a
-    /// remembered answer and not a live one; nil when it is live.
-    @Published package private(set) var systemEventsNote: String?
+    /// Whether `systemEventsAutomation` is the last answer seen, not a live one.
+    @Published package private(set) var systemEventsRemembered = false
     private var checkingLocalNetwork = false
     private var askingLocalNetwork = false
     private var askingBluetooth: CBCentralManager?
@@ -689,15 +688,17 @@ package final class Permissions: ObservableObject {
         }
     }
 
-    /// What the System Events row shows: the status, and, when it is the
-    /// last answer macOS gave and not a live one, how old that answer is.
+    /// What the System Events row shows: the status, and whether it is the
+    /// last answer macOS gave (`remembered`) and not a live one. Only a
+    /// granted or denied answer is ever remembered; the package's record has
+    /// no public date, so the row says "the last time Atrium could check".
     package struct SystemEventsReading: Equatable {
         package let status: AutomationStatus
-        package let rememberedNote: String?
+        package let remembered: Bool
 
-        package init(status: AutomationStatus, rememberedNote: String? = nil) {
+        package init(status: AutomationStatus, remembered: Bool = false) {
             self.status = status
-            self.rememberedNote = rememberedNote
+            self.remembered = remembered
         }
     }
 
@@ -740,13 +741,14 @@ package final class Permissions: ObservableObject {
         case .notDetermined: status = .undetermined
         case .unknown: status = .notDeterminable
         }
-        // The package words a remembered answer "System Events: allowed as of
-        // 5 minutes ago"; the row already says System Events.
-        let remembered = result.note?.split(separator: "\n")
-            .first { $0.contains(" as of ") }
-            .map { String($0).replacingOccurrences(of: "System Events: ", with: "") }
-            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
-        return SystemEventsReading(status: status, rememberedNote: remembered)
+        // The package marks a kept answer in its note ("... as of 5 minutes
+        // ago"); its words are not shown. Not asked yet and can't check are
+        // not worth remembering: the row reads can't check, as with no answer.
+        let kept = result.note?.contains(" as of ") == true
+        if kept, status != .granted, status != .denied {
+            return SystemEventsReading(status: .notDeterminable)
+        }
+        return SystemEventsReading(status: status, remembered: kept)
     }
     #endif
 
@@ -777,7 +779,7 @@ package final class Permissions: ObservableObject {
 
     private func show(_ reading: SystemEventsReading) {
         if systemEventsAutomation != reading.status { systemEventsAutomation = reading.status }
-        if systemEventsNote != reading.rememberedNote { systemEventsNote = reading.rememberedNote }
+        if systemEventsRemembered != reading.remembered { systemEventsRemembered = reading.remembered }
     }
 
     /// macOS can only ask about an app that is running, and System Events

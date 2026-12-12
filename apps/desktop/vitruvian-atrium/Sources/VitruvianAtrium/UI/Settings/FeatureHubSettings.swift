@@ -1064,7 +1064,9 @@ package struct PermissionsPortalSections: View {
         switch permission {
         case .localNetwork: return PermissionRowRules.note(for: permissions.localNetwork, hub: hub)
         // A kept answer, shown while System Events is not running.
-        case .automationSystemEvents: return permissions.systemEventsNote
+        case .automationSystemEvents:
+            return PermissionRowRules.systemEventsNote(status: permissions.systemEventsAutomation,
+                                                       remembered: permissions.systemEventsRemembered, hub: hub)
         default: return nil
         }
     }
@@ -1103,6 +1105,17 @@ package enum PermissionRowRules {
         case .notChecked: return hub.localNetworkPressRequest
         case .checking: return hub.localNetworkChecking
         case .granted, .denied, .unknown: return nil
+        }
+    }
+
+    /// System Events' line: said only for a kept granted or denied answer.
+    package static func systemEventsNote(status: Permissions.AutomationStatus, remembered: Bool,
+                                         hub: FeatureHubStrings) -> String? {
+        guard remembered else { return nil }
+        switch status {
+        case .granted: return hub.systemEventsRememberedOn
+        case .denied: return hub.systemEventsRememberedOff
+        case .undetermined, .notDeterminable: return nil
         }
     }
 

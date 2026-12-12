@@ -79,10 +79,10 @@ Two rows behave differently because of how macOS works:
   row says to choose Local Network there.
 - **System Events automation**: macOS only answers while System Events is
   running, which is most of the time not. Atrium keeps the last allowed or
-  not-allowed answer, from a read or from Request, and shows it with its age
-  ("Allowed as of 5 minutes ago") when it can't check live. It reads "can't
-  check" only until the first answer. Request starts System Events, hidden,
-  and asks.
+  not-allowed answer, from a read or from Request, and shows it, saying it
+  is from the last time Atrium could check, when it can't check live. It
+  reads "can't check" until the first answer, and after a "not asked yet"
+  one. Request starts System Events, hidden, and asks.
 
 ## Releases
 

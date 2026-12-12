@@ -303,26 +303,46 @@ enum PermissionRowsTests {
             }
         }
         let first = read(running: false, .unknown)
-        suite.expect(first?.status == .notDeterminable && first?.rememberedNote == nil,
+        suite.expect(first?.status == .notDeterminable && first?.remembered == false,
                      "System Events reads can't check before any answer was seen, got \(String(describing: first))")
 
         _ = read(running: true, .granted)
         let live = read(running: true, .granted)
-        suite.expect(live?.status == .granted && live?.rememberedNote == nil,
+        suite.expect(live?.status == .granted && live?.remembered == false,
                      "a live answer is shown as live, with no age")
         let remembered = read(running: false, .unknown)
         suite.expect(remembered?.status == .granted,
                      "a remembered granted answer shows when System Events is not running, got \(String(describing: remembered))")
-        suite.expect(remembered?.rememberedNote?.hasPrefix("Allowed as of ") == true,
-                     "the remembered answer says it is remembered, got \(String(describing: remembered?.rememberedNote))")
+        let english = FeatureStrings.hub(.enUS)
+        func line(_ reading: Reading?) -> String? {
+            reading.flatMap { PermissionRowRules.systemEventsNote(status: $0.status, remembered: $0.remembered,
+                                                                  hub: english) }
+        }
+        suite.expect(remembered?.remembered == true && line(remembered) == english.systemEventsRememberedOn,
+                     "a remembered granted answer says so, got \(String(describing: remembered))")
 
         _ = read(running: false, .unknown)
         suite.expect(read(running: false, .unknown)?.status == .granted,
                      "reads that cannot tell never overwrite a remembered answer")
 
         _ = read(running: true, .denied)
-        suite.expect(read(running: false, .unknown)?.status == .denied,
-                     "a differing definite live answer replaces the remembered one")
+        let denied = read(running: false, .unknown)
+        suite.expect(denied?.status == .denied && line(denied) == english.systemEventsRememberedOff,
+                     "a differing definite live answer replaces the remembered one, and the line says off")
+
+        // Not asked yet is not worth remembering: the row reads can't check.
+        _ = read(running: true, .notDetermined)
+        let notAsked = read(running: false, .unknown)
+        suite.expect(notAsked?.status == .notDeterminable && line(notAsked) == nil,
+                     "a remembered not-asked answer reads can't check, with no line, got \(String(describing: notAsked))")
+        for language in AppLanguage.allCases {
+            let hub = FeatureStrings.hub(language)
+            suite.expect(!hub.systemEventsRememberedOn.isEmpty && !hub.systemEventsRememberedOff.isEmpty
+                            && (language == .enUS || (hub.systemEventsRememberedOn != english.systemEventsRememberedOn
+                                                      && hub.systemEventsRememberedOff != english.systemEventsRememberedOff)),
+                         "the remembered System Events lines are translated in \(language.rawValue)")
+        }
+        _ = read(running: true, .denied)
 
         // An ask's answer is kept the same way.
         Permissions.rememberSystemEvents(.granted, in: defaults)

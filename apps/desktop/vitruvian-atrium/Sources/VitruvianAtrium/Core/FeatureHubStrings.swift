@@ -147,6 +147,10 @@ package struct FeatureHubStrings {
     /// Local Network before Atrium has asked: reading it then would make macOS ask.
     package let localNetworkPressRequest: String
     package let localNetworkChecking: String
+    /// Under the System Events row, when macOS cannot answer because System
+    /// Events is not running and the answer shown is the last one Atrium saw.
+    package let systemEventsRememberedOn: String
+    package let systemEventsRememberedOff: String
 }
 
 extension FeatureStrings {
@@ -300,7 +304,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "개인정보 보호 및 보안에서 로컬 네트워크를 여세요.",
         explainMicrophone: "켜면 화면 녹화에 음성을 포함하고, Vitruvian Scribe가 받아쓰기하는 동안 음성을 들을 수 있게 합니다.",
         localNetworkPressRequest: "확인하려면 요청을 누르세요.",
-        localNetworkChecking: "확인 중…"
+        localNetworkChecking: "확인 중…",
+        systemEventsRememberedOn: "Atrium이 마지막으로 System Events를 확인했을 때는 허용되어 있었습니다.",
+        systemEventsRememberedOff: "Atrium이 마지막으로 System Events를 확인했을 때는 꺼져 있었습니다."
     )
 }
 
@@ -433,7 +439,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "In Privacy & Security, open Local Network.",
         explainMicrophone: "Lets screen recordings include your voice when you turn it on, and lets Vitruvian Scribe hear you while you dictate.",
         localNetworkPressRequest: "Press Request to check.",
-        localNetworkChecking: "Checking…"
+        localNetworkChecking: "Checking…",
+        systemEventsRememberedOn: "Allowed the last time Atrium could check System Events.",
+        systemEventsRememberedOff: "Off the last time Atrium could check System Events."
     )
 
     package static let ptBR = FeatureHubStrings(
@@ -564,7 +572,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "Em Privacidade e Segurança, abra Rede Local.",
         explainMicrophone: "Permite incluir sua voz nas gravações de tela quando você ativar e deixa o Vitruvian Scribe ouvir você enquanto dita.",
         localNetworkPressRequest: "Clique em Solicitar para verificar.",
-        localNetworkChecking: "Verificando…"
+        localNetworkChecking: "Verificando…",
+        systemEventsRememberedOn: "Permitido na última vez que o Atrium pôde verificar o System Events.",
+        systemEventsRememberedOff: "Desativado na última vez que o Atrium pôde verificar o System Events."
     )
 
     package static let tr = FeatureHubStrings(
@@ -695,7 +705,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "Gizlilik ve Güvenlik bölümünde Yerel Ağ’ı açın.",
         explainMicrophone: "Açtığınızda ekran kayıtlarına sesinizi ekler ve dikte ederken Vitruvian Scribe’ın sizi duymasını sağlar.",
         localNetworkPressRequest: "Denetlemek için İste’ye basın.",
-        localNetworkChecking: "Denetleniyor…"
+        localNetworkChecking: "Denetleniyor…",
+        systemEventsRememberedOn: "Atrium System Events’i en son denetleyebildiğinde izin verilmişti.",
+        systemEventsRememberedOff: "Atrium System Events’i en son denetleyebildiğinde kapalıydı."
     )
 
     package static let ru = FeatureHubStrings(
@@ -826,7 +838,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "В разделе «Конфиденциальность и безопасность» откройте «Локальная сеть».",
         explainMicrophone: "Добавляет ваш голос в запись экрана, когда вы это включаете, и позволяет Vitruvian Scribe слышать вас во время диктовки.",
         localNetworkPressRequest: "Нажмите «Запросить», чтобы проверить.",
-        localNetworkChecking: "Проверка…"
+        localNetworkChecking: "Проверка…",
+        systemEventsRememberedOn: "Было разрешено, когда Atrium в последний раз смог проверить System Events.",
+        systemEventsRememberedOff: "Было выключено, когда Atrium в последний раз смог проверить System Events."
     )
 
     package static let es = FeatureHubStrings(
@@ -957,7 +971,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "En Privacidad y seguridad, abre Red local.",
         explainMicrophone: "Permite incluir tu voz en las grabaciones de pantalla al activarlo y que Vitruvian Scribe te oiga mientras dictas.",
         localNetworkPressRequest: "Pulsa Solicitar para comprobarlo.",
-        localNetworkChecking: "Comprobando…"
+        localNetworkChecking: "Comprobando…",
+        systemEventsRememberedOn: "Permitido la última vez que Atrium pudo comprobar System Events.",
+        systemEventsRememberedOff: "Desactivado la última vez que Atrium pudo comprobar System Events."
     )
 
     package static let sk = FeatureHubStrings(
@@ -1088,7 +1104,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "V časti Súkromie a bezpečnosť otvorte Lokálna sieť.",
         explainMicrophone: "Po zapnutí umožňuje pridať váš hlas do nahrávok obrazovky a Vitruvian Scribe vás počuje počas diktovania.",
         localNetworkPressRequest: "Ak to chcete overiť, stlačte Vyžiadať.",
-        localNetworkChecking: "Overuje sa…"
+        localNetworkChecking: "Overuje sa…",
+        systemEventsRememberedOn: "Povolené, keď Atrium naposledy mohol skontrolovať System Events.",
+        systemEventsRememberedOff: "Vypnuté, keď Atrium naposledy mohol skontrolovať System Events."
     )
 
     package static let de = FeatureHubStrings(
@@ -1219,7 +1237,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "Öffne unter Datenschutz & Sicherheit den Bereich Lokales Netzwerk.",
         explainMicrophone: "Nimmt deine Stimme auf Wunsch in Bildschirmaufnahmen auf und lässt Vitruvian Scribe dich beim Diktieren hören.",
         localNetworkPressRequest: "Drücke Anfragen, um es zu prüfen.",
-        localNetworkChecking: "Wird geprüft…"
+        localNetworkChecking: "Wird geprüft…",
+        systemEventsRememberedOn: "Erlaubt, als Atrium System Events zuletzt prüfen konnte.",
+        systemEventsRememberedOff: "Aus, als Atrium System Events zuletzt prüfen konnte."
     )
 
     package static let fr = FeatureHubStrings(
@@ -1350,7 +1370,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "Dans Confidentialité et sécurité, ouvrez Réseau local.",
         explainMicrophone: "Permet d’ajouter votre voix aux enregistrements d’écran si vous l’activez, et permet à Vitruvian Scribe de vous entendre pendant que vous dictez.",
         localNetworkPressRequest: "Appuyez sur Demander pour vérifier.",
-        localNetworkChecking: "Vérification…"
+        localNetworkChecking: "Vérification…",
+        systemEventsRememberedOn: "Autorisé la dernière fois qu’Atrium a pu vérifier System Events.",
+        systemEventsRememberedOff: "Désactivé la dernière fois qu’Atrium a pu vérifier System Events."
     )
 
     package static let it = FeatureHubStrings(
@@ -1481,7 +1503,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "In Privacy e sicurezza, apri Rete locale.",
         explainMicrophone: "Include la tua voce nelle registrazioni dello schermo quando lo attivi e permette a Vitruvian Scribe di sentirti mentre detti.",
         localNetworkPressRequest: "Premi Richiedi per verificare.",
-        localNetworkChecking: "Verifica in corso…"
+        localNetworkChecking: "Verifica in corso…",
+        systemEventsRememberedOn: "Consentito l’ultima volta che Atrium ha potuto controllare System Events.",
+        systemEventsRememberedOff: "Disattivato l’ultima volta che Atrium ha potuto controllare System Events."
     )
 
     package static let ja = FeatureHubStrings(
@@ -1612,7 +1636,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "プライバシーとセキュリティで「ローカルネットワーク」を開いてください。",
         explainMicrophone: "オンにすると画面収録に声を含められ、Vitruvian Scribeが音声入力中にあなたの声を聞けるようにします。",
         localNetworkPressRequest: "確認するには「許可を求める」を押してください。",
-        localNetworkChecking: "確認中…"
+        localNetworkChecking: "確認中…",
+        systemEventsRememberedOn: "Atriumが最後にSystem Eventsを確認できたときは許可されていました。",
+        systemEventsRememberedOff: "Atriumが最後にSystem Eventsを確認できたときはオフでした。"
     )
 
     package static let zhHans = FeatureHubStrings(
@@ -1743,7 +1769,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "在“隐私与安全性”中打开“本地网络”。",
         explainMicrophone: "开启后可在屏幕录制中加入你的声音，并让 Vitruvian Scribe 在你听写时听到你。",
         localNetworkPressRequest: "点按“申请”进行检查。",
-        localNetworkChecking: "正在检查…"
+        localNetworkChecking: "正在检查…",
+        systemEventsRememberedOn: "Atrium 上次能够检查 System Events 时为已允许。",
+        systemEventsRememberedOff: "Atrium 上次能够检查 System Events 时为已关闭。"
     )
 
     package static let zhTW = FeatureHubStrings(
@@ -1874,7 +1902,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網路」。",
         explainMicrophone: "開啟後可在螢幕錄製中加入你的聲音，並讓 Vitruvian Scribe 在你聽寫時聽到你。",
         localNetworkPressRequest: "按「要求」來檢查。",
-        localNetworkChecking: "正在檢查…"
+        localNetworkChecking: "正在檢查…",
+        systemEventsRememberedOn: "Atrium 上次能夠檢查 System Events 時為已允許。",
+        systemEventsRememberedOff: "Atrium 上次能夠檢查 System Events 時為已關閉。"
     )
 
     package static let zhHK = FeatureHubStrings(
@@ -2005,7 +2035,9 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "在「隱私權與安全性」中打開「區域網絡」。",
         explainMicrophone: "開啟後可在螢幕錄製加入你的聲音，並讓 Vitruvian Scribe 在你聽寫時聽到你。",
         localNetworkPressRequest: "按「要求」來檢查。",
-        localNetworkChecking: "正在檢查…"
+        localNetworkChecking: "正在檢查…",
+        systemEventsRememberedOn: "Atrium 上次能夠檢查 System Events 時為已允許。",
+        systemEventsRememberedOff: "Atrium 上次能夠檢查 System Events 時為已關閉。"
     )
 }
 
@@ -2139,6 +2171,8 @@ extension FeatureHubStrings {
         localNetworkSettingsHint: "У розділі «Приватність і безпека» відкрийте «Локальна мережа».",
         explainMicrophone: "Дозволяє записам екрана включати ваш голос, коли ви це вмикаєте, і дозволяє Vitruvian Scribe чути вас під час диктування.",
         localNetworkPressRequest: "Натисніть «Запитати», щоб перевірити.",
-        localNetworkChecking: "Перевірка…"
+        localNetworkChecking: "Перевірка…",
+        systemEventsRememberedOn: "Було дозволено, коли Atrium востаннє зміг перевірити System Events.",
+        systemEventsRememberedOff: "Було вимкнено, коли Atrium востаннє зміг перевірити System Events."
     )
 }
