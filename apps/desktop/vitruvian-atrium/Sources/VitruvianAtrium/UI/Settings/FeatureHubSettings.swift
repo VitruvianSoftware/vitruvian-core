@@ -1061,7 +1061,14 @@ package struct PermissionsPortalSections: View {
 
     /// A line under the status, for the one row whose state needs words.
     private func note(for permission: AppPermission) -> String? {
-        permission == .localNetwork ? PermissionRowRules.note(for: permissions.localNetwork, hub: hub) : nil
+        switch permission {
+        case .localNetwork: return PermissionRowRules.note(for: permissions.localNetwork, hub: hub)
+        // A kept answer, shown while System Events is not running.
+        case .automationSystemEvents:
+            return PermissionRowRules.systemEventsNote(status: permissions.systemEventsAutomation,
+                                                       remembered: permissions.systemEventsRemembered, hub: hub)
+        default: return nil
+        }
     }
 
     private func automationStatus(_ target: Permissions.AutomationTarget) -> PermissionPortalRow.Status {
@@ -1099,6 +1106,24 @@ package enum PermissionRowRules {
         case .checking: return hub.localNetworkChecking
         case .granted, .denied, .unknown: return nil
         }
+    }
+
+    /// System Events' line: said only for a kept granted or denied answer.
+    package static func systemEventsNote(status: Permissions.AutomationStatus, remembered: Bool,
+                                         hub: FeatureHubStrings) -> String? {
+        guard remembered else { return nil }
+        switch status {
+        case .granted: return hub.systemEventsRememberedOn
+        case .denied: return hub.systemEventsRememberedOff
+        case .undetermined, .notDeterminable: return nil
+        }
+    }
+
+    /// Request starts System Events and asks, which checks live. A kept
+    /// answer is information the row adds, so it keeps the button: it is the
+    /// way to refresh an answer that may have changed in System Settings.
+    package static func offersSystemEventsRequest(status: Permissions.AutomationStatus, remembered: Bool) -> Bool {
+        remembered || status == .undetermined || status == .notDeterminable
     }
 
     /// Request reads the answer, with no dialog if macOS already has one.
@@ -1270,8 +1295,9 @@ private struct PermissionPortalRow: View {
         // Not determinable mostly means System Events is not running; the
         // request starts it, so it can be asked about.
         case .automationSystemEvents:
-            return Permissions.shared.systemEventsAutomation == .undetermined
-                || Permissions.shared.systemEventsAutomation == .notDeterminable
+            return PermissionRowRules.offersSystemEventsRequest(
+                status: Permissions.shared.systemEventsAutomation,
+                remembered: Permissions.shared.systemEventsRemembered)
         case .filesAndFolders, .automationFinder, .automationPlayback, .audioCapture,
              .appManagement: return false
         }

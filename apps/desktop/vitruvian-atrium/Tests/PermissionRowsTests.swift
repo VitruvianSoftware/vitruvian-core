@@ -26,6 +26,8 @@ enum PermissionRowsTests {
         prompts(suite)
         usageDescriptions(suite)
         statusReads(suite)
+        systemEventsMemory(suite)
+        systemEventsRequestRules(suite)
     }
 
     private static func rows(_ suite: TestSuite) {
@@ -257,6 +259,135 @@ enum PermissionRowsTests {
         suite.expect(state == .some(.notChecked),
                      "Local Network reads not checked until Atrium has asked, got \(String(describing: state))")
         suite.expect(Date().timeIntervalSince(started) < 1, "reading Local Network before asking browses nothing")
+    }
+
+    #if canImport(MacPermissions)
+    /// macOS checks with one Automation answer and System Events running or not.
+    private struct SystemEventsChecks: PermissionChecks {
+        let running: Bool
+        let answer: PermissionStatus
+        func accessibility() -> PermissionStatus { .unknown }
+        func screenRecording() -> PermissionStatus { .unknown }
+        func tcc(_ service: String) -> PermissionStatus { .unknown }
+        func notifications() async -> PermissionStatus { .unknown }
+        func contacts() -> PermissionStatus { .unknown }
+        func calendars() -> PermissionStatus { .unknown }
+        func reminders() -> PermissionStatus { .unknown }
+        func photos() -> PermissionStatus { .unknown }
+        func microphone() -> PermissionStatus { .unknown }
+        func camera() -> PermissionStatus { .unknown }
+        func speechRecognition() -> PermissionStatus { .unknown }
+        func bluetooth() -> PermissionStatus { .unknown }
+        func inputMonitoring() -> PermissionStatus { .unknown }
+        func isInstalled(bundleID: String) -> Bool { true }
+        func isRunning(bundleID: String) -> Bool { running }
+        // macOS answers only while the target runs.
+        func automation(bundleID: String) -> PermissionStatus { running ? answer : .unknown }
+        func localNetworkProbe(serviceType: String) async -> PermissionStatus { .unknown }
+    }
+    #endif
+
+    /// System Events answers only while it runs, so the row keeps the last
+    /// definite answer across launches.
+    private static func systemEventsMemory(_ suite: TestSuite) {
+        #if canImport(MacPermissions)
+        let name = "vitru.tests.system-events-memory.\(UUID().uuidString)"
+        guard ScratchDefaults.suite(named: name) != nil else {
+            suite.expect(false, "a test opens a defaults suite for System Events")
+            return
+        }
+        typealias Reading = Permissions.SystemEventsReading
+        func read(running: Bool, _ answer: PermissionStatus) -> Reading? {
+            waitFor { () async -> Reading in
+                await Permissions.readSystemEvents(in: ScratchDefaults.suite(named: name)!,
+                                                   checks: SystemEventsChecks(running: running, answer: answer))
+            }
+        }
+        let first = read(running: false, .unknown)
+        suite.expect(first?.status == .notDeterminable && first?.remembered == false,
+                     "System Events reads can't check before any answer was seen, got \(String(describing: first))")
+
+        _ = read(running: true, .granted)
+        let live = read(running: true, .granted)
+        suite.expect(live?.status == .granted && live?.remembered == false,
+                     "a live answer is shown as live, with no age")
+        let remembered = read(running: false, .unknown)
+        suite.expect(remembered?.status == .granted,
+                     "a remembered granted answer shows when System Events is not running, got \(String(describing: remembered))")
+        let english = FeatureStrings.hub(.enUS)
+        func line(_ reading: Reading?) -> String? {
+            reading.flatMap { PermissionRowRules.systemEventsNote(status: $0.status, remembered: $0.remembered,
+                                                                  hub: english) }
+        }
+        suite.expect(remembered?.remembered == true && line(remembered) == english.systemEventsRememberedOn,
+                     "a remembered granted answer says so, got \(String(describing: remembered))")
+
+        _ = read(running: false, .unknown)
+        suite.expect(read(running: false, .unknown)?.status == .granted,
+                     "reads that cannot tell never overwrite a remembered answer")
+
+        _ = read(running: true, .denied)
+        let denied = read(running: false, .unknown)
+        suite.expect(denied?.status == .denied && line(denied) == english.systemEventsRememberedOff,
+                     "a differing definite live answer replaces the remembered one, and the line says off")
+
+        // Not asked yet is not worth remembering: the row reads can't check.
+        _ = read(running: true, .notDetermined)
+        let notAsked = read(running: false, .unknown)
+        suite.expect(notAsked?.status == .notDeterminable && line(notAsked) == nil,
+                     "a remembered not-asked answer reads can't check, with no line, got \(String(describing: notAsked))")
+        for language in AppLanguage.allCases {
+            let hub = FeatureStrings.hub(language)
+            suite.expect(!hub.systemEventsRememberedOn.isEmpty && !hub.systemEventsRememberedOff.isEmpty
+                            && (language == .enUS || (hub.systemEventsRememberedOn != english.systemEventsRememberedOn
+                                                      && hub.systemEventsRememberedOff != english.systemEventsRememberedOff)),
+                         "the remembered System Events lines are translated in \(language.rawValue)")
+        }
+        _ = read(running: true, .denied)
+
+        // The request path itself keeps its answer, in the store the reads use.
+        let asked = waitFor { () async -> Reading in
+            await Permissions.askSystemEvents(
+                in: ScratchDefaults.suite(named: name)!, ask: { .granted },
+                reread: { Reading(status: .notDeterminable) })
+        }
+        suite.expect(asked?.status == .granted && asked?.remembered == false,
+                     "a request shows the answer it got as live, got \(String(describing: asked))")
+        let afterAsk = read(running: false, .unknown)
+        suite.expect(afterAsk?.status == .granted && afterAsk?.remembered == true,
+                     "the request's answer is in the store the reads use, got \(String(describing: afterAsk))")
+        suite.expect(ScratchDefaults.suite(named: name)?.dictionary(
+                        forKey: "MacPermissions.automation.com.apple.systemevents") != nil,
+                     "the request keeps it under MacPermissions.automation.<bundle id>")
+        let noAnswer = waitFor { () async -> Reading in
+            await Permissions.askSystemEvents(
+                in: ScratchDefaults.suite(named: name)!, ask: { .notDeterminable },
+                reread: { Reading(status: .granted, remembered: true) })
+        }
+        suite.expect(noAnswer == Reading(status: .granted, remembered: true)
+                        && read(running: false, .unknown)?.status == .granted,
+                     "an ask that got no answer shows and leaves what was kept")
+        #endif
+    }
+
+    /// Rules that need no package: Request stays while the answer is a kept
+    /// one, and a read that began before a request does not replace its answer.
+    private static func systemEventsRequestRules(_ suite: TestSuite) {
+        typealias Status = Permissions.AutomationStatus
+        suite.expect(PermissionRowRules.offersSystemEventsRequest(status: .granted, remembered: true)
+                        && PermissionRowRules.offersSystemEventsRequest(status: .denied, remembered: true),
+                     "a kept answer keeps the Request button, so it can be checked live again")
+        suite.expect(PermissionRowRules.offersSystemEventsRequest(status: .notDeterminable, remembered: false)
+                        && PermissionRowRules.offersSystemEventsRequest(status: .undetermined, remembered: false),
+                     "can't check and not asked still offer Request")
+        suite.expect(!PermissionRowRules.offersSystemEventsRequest(status: .granted, remembered: false)
+                        && !PermissionRowRules.offersSystemEventsRequest(status: .denied, remembered: false),
+                     "a live answer needs no Request")
+        suite.expect(Permissions.systemEventsReadIsCurrent(startedAt: 4, now: 4, asking: false),
+                     "a read with no request since it began is current")
+        suite.expect(!Permissions.systemEventsReadIsCurrent(startedAt: 4, now: 5, asking: true)
+                        && !Permissions.systemEventsReadIsCurrent(startedAt: 4, now: 6, asking: false),
+                     "a read that began before a request started or finished is dropped")
     }
 
     /// What an async read returned, handed back to the main thread.
