@@ -38,7 +38,7 @@ import Testing
         #expect(network.isOptional)
         #expect(network.bonjourServiceType == "_googlecast._tcp")
         #expect(network.bonjourServiceType == BonjourCastDiscovery.serviceType)
-        #expect(network.reason.contains("Use selected voice on Home speakers"))
+        #expect(network.reason.contains("Use selected voice on Home speakers (Cast)"))
     }
 
     @Test func infoPlistHasEveryUsageDescription() throws {
@@ -55,5 +55,50 @@ import Testing
         let info = try load("Resources/Info.plist")
         let entitlements = try load("Resources/VitruvianSpeaker.entitlements")
         #expect(missingHardenedRuntimeEntitlements(infoDictionary: info, entitlements: entitlements) == [])
+    }
+
+    private func scratchDefaults() -> UserDefaults {
+        let suite = "SpeakerPermissionsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return defaults
+    }
+
+    /// Where `LocalStatusSource.recordAutomationAnswer` keeps an answer.
+    private func recordKey(_ player: MediaPlayer) -> String {
+        "MacPermissions.automation." + player.bundleID
+    }
+
+    @Test func aCommandLineRunDoesNotMarkLocalNetworkAsked() {
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.castDiscoveryStarted(in: defaults, isMenuBarApp: false)
+        #expect(defaults.object(forKey: LocalStatusSource.localNetworkAskedKey) == nil)
+    }
+
+    @Test func theMenuBarAppMarksLocalNetworkAsked() {
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.castDiscoveryStarted(in: defaults, isMenuBarApp: true)
+        #expect(defaults.bool(forKey: LocalStatusSource.localNetworkAskedKey))
+    }
+
+    @Test func aProcessIsNotTheMenuBarAppUntilItSaysSo() {
+        // The test process never launches the app, so the default must be "no".
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.castDiscoveryStarted(in: defaults)
+        #expect(defaults.object(forKey: LocalStatusSource.localNetworkAskedKey) == nil)
+    }
+
+    @Test func aRefusedMediaPauseRecordsADeniedAutomationAnswer() {
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.mediaPauseFailed(
+            "execution error: Not authorized to send Apple events to Music. (-1743)", player: .music, in: defaults)
+        let record = defaults.dictionary(forKey: recordKey(MediaPlayer.music))
+        #expect(record?["status"] as? String == PermissionStatus.denied.rawValue)
+    }
+
+    @Test func otherMediaPauseFailuresRecordNothing() {
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.mediaPauseFailed("Chrome got an error: tab closed", player: .chrome, in: defaults)
+        #expect(defaults.dictionary(forKey: recordKey(MediaPlayer.chrome)) == nil)
     }
 }

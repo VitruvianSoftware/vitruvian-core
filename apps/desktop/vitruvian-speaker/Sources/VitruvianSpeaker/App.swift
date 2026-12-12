@@ -188,6 +188,7 @@ final class AppSide {
     /// quiet, and a look every five seconds, for what no file event shows
     /// (the extension removed, this app dragged to the Trash).
     func launch() {
+        SpeakerPermissionRecorder.thisProcessIsTheMenuBarApp()
         door.refresh()
         DoorWindow.shared.showIfNeeded(door.plan)
         // The permissions step (design 7.3): only when the app is the side in
