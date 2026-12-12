@@ -74,10 +74,14 @@ public enum SpeakerPermissionRecorder {
 
     /// A pause that failed with "not authorised" (-1743) means the person
     /// switched Automation off for that player: remember it, so the row
-    /// stops saying "allowed".
+    /// stops saying "allowed". Only the menu bar app records it: the command
+    /// line and the Stop hook run the same code, but their Automation
+    /// permission belongs to the app that launched them, not to Speaker.
     static func mediaPauseFailed(
-        _ why: String, player: MediaPlayer, in defaults: UserDefaults = .standard
+        _ why: String, player: MediaPlayer, in defaults: UserDefaults = .standard,
+        isMenuBarApp: Bool = SpeakerPermissionRecorder.isMenuBarApp.value
     ) {
+        guard isMenuBarApp else { return }
         guard why.contains("-1743") || why.localizedCaseInsensitiveContains("not authorized") else { return }
         LocalStatusSource.recordAutomationAnswer(.denied, for: player.bundleID, in: defaults)
     }

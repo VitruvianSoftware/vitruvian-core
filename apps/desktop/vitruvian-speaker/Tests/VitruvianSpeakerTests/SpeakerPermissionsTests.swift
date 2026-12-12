@@ -91,14 +91,22 @@ import Testing
     @Test func aRefusedMediaPauseRecordsADeniedAutomationAnswer() {
         let defaults = scratchDefaults()
         SpeakerPermissionRecorder.mediaPauseFailed(
-            "execution error: Not authorized to send Apple events to Music. (-1743)", player: .music, in: defaults)
+            "execution error: Not authorized to send Apple events to Music. (-1743)", player: .music, in: defaults, isMenuBarApp: true)
         let record = defaults.dictionary(forKey: recordKey(MediaPlayer.music))
         #expect(record?["status"] as? String == PermissionStatus.denied.rawValue)
     }
 
     @Test func otherMediaPauseFailuresRecordNothing() {
         let defaults = scratchDefaults()
-        SpeakerPermissionRecorder.mediaPauseFailed("Chrome got an error: tab closed", player: .chrome, in: defaults)
+        SpeakerPermissionRecorder.mediaPauseFailed("Chrome got an error: tab closed", player: .chrome, in: defaults, isMenuBarApp: true)
         #expect(defaults.dictionary(forKey: recordKey(MediaPlayer.chrome)) == nil)
+    }
+
+    @Test func aCommandLineRefusalRecordsNothing() {
+        let defaults = scratchDefaults()
+        SpeakerPermissionRecorder.mediaPauseFailed(
+            "execution error: Not authorized to send Apple events to Music. (-1743)", player: .music, in: defaults,
+            isMenuBarApp: false)
+        #expect(defaults.dictionary(forKey: recordKey(MediaPlayer.music)) == nil)
     }
 }
