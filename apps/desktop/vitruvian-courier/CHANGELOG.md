@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.51](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.50...vitruvian-courier-v0.3.51) (2026-12-12)
+
+
+### Features
+
+* **courier:** show the macOS permissions Courier needs up front ([#6402](https://github.com/VitruvianSoftware/vitruvian-core/issues/6402)) ([798784c](https://github.com/VitruvianSoftware/vitruvian-core/commit/798784cc71fb3cbe3e100d2d4575dbcd2f14e26e))
+
 ## [0.3.50](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-courier-v0.3.49...vitruvian-courier-v0.3.50) (2026-12-09)
 
 
