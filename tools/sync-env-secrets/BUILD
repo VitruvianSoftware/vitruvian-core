@@ -69,7 +69,6 @@ rust_test(
     size = "small",
     crate = ":sync_env_secrets_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

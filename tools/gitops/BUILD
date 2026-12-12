@@ -82,7 +82,6 @@ rust_test(
     size = "small",
     crate = ":fedora_power_cycle_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -92,7 +91,6 @@ rust_test(
     data = [":gitops-cli"],
     edition = "2021",
     env = {"GITOPS_CLI_BIN": "$(rootpath :gitops-cli)"},
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # ---------------------------------------------------------------------------

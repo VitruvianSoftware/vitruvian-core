@@ -246,7 +246,6 @@ rust_test(
         # The committed list, so a test pins what each entry accepts.
         "WORKFLOW_ALLOWLIST_TXT": "$(rootpath workflow-allowlist.txt)",
     },
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # The sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test, which

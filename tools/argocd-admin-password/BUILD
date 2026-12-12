@@ -45,7 +45,6 @@ rust_test(
     size = "small",
     crate = ":argocd_admin_password_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
