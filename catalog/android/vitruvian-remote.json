@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.80",
-  "versionCode": 180,
+  "version": "0.1.81",
+  "versionCode": 181,
   "minSdk": 26,
-  "published": "2026-12-09",
+  "published": "2026-12-12",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.80/VitruvianRemote-0.1.80.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.81/VitruvianRemote-0.1.81.apk",
     "size": 17099219,
-    "sha256": "166590928d8bec6ec4a9531f474fa6aeab0efb209ffe7e1d580f05c558e288bb"
+    "sha256": "aa47ca7cbccf76facf0b18da22e37645b4429b6c0a76a3f5bb87c439238a30ec"
   },
-  "notes": ["read macOS volume via CoreAudio and watch WindowServer Mach ports"]
+  "notes": ["the Mac agent becomes an app and shows its permissions up front"]
 }
