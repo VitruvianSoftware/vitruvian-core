@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.58.0...vitruvian-code-v1.59.0) (2026-12-12)
+
+
+### Features
+
+* **code:** show the macOS permissions Code and its agents need up front ([#6396](https://github.com/VitruvianSoftware/vitruvian-core/issues/6396)) ([f46338f](https://github.com/VitruvianSoftware/vitruvian-core/commit/f46338faafb8bb1d4a3d3f85ae3aac21f7058ef5))
+
 ## [1.58.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.57.0...vitruvian-code-v1.58.0) (2026-12-09)
 
 
