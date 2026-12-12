@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.81](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.80...vitruvian-remote-v0.1.81) (2026-12-12)
+
+
+### Features
+
+* **remote:** the Mac agent becomes an app and shows its permissions up front ([#6398](https://github.com/VitruvianSoftware/vitruvian-core/issues/6398)) ([f813225](https://github.com/VitruvianSoftware/vitruvian-core/commit/f813225de60869cf546fcd0ebdd3d55bbdf86e6f))
+
 ## [0.1.80](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.79...vitruvian-remote-v0.1.80) (2026-12-09)
 
 
