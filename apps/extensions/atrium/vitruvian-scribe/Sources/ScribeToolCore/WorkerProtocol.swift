@@ -32,6 +32,22 @@ public enum WorkerOp: String, Codable, Sendable {
     case streamFinalize
     case streamReset
     case shutdown
+    /// Speaker turns for a whole 16 kHz mono WAV (`audioPath`) with a diarization model (`modelPath`).
+    case diarizeFile
+}
+
+/// One speaker turn from a diarization model: who spoke from `startMs` to `endMs`.
+public struct WorkerSpeakerSegment: Codable, Equatable, Sendable {
+    public let startMs: Int64
+    public let endMs: Int64
+    /// 1-based speaker number, stable within one run.
+    public let speaker: Int
+
+    public init(startMs: Int64, endMs: Int64, speaker: Int) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.speaker = speaker
+    }
 }
 
 public struct WorkerRequest: Codable, Equatable, Sendable {
@@ -42,9 +58,12 @@ public struct WorkerRequest: Codable, Equatable, Sendable {
     public let vadModelPath: String?
     public let language: String?
     public let useVad: Bool?
+    /// A WAV file the worker reads itself (`diarizeFile`), so hour-long audio never crosses the pipe.
+    public let audioPath: String?
 
     public init(id: Int, op: WorkerOp, libraryPath: String? = nil, modelPath: String? = nil,
-                vadModelPath: String? = nil, language: String? = nil, useVad: Bool? = nil) {
+                vadModelPath: String? = nil, language: String? = nil, useVad: Bool? = nil,
+                audioPath: String? = nil) {
         self.id = id
         self.op = op
         self.libraryPath = libraryPath
@@ -52,6 +71,7 @@ public struct WorkerRequest: Codable, Equatable, Sendable {
         self.vadModelPath = vadModelPath
         self.language = language
         self.useVad = useVad
+        self.audioPath = audioPath
     }
 }
 
@@ -62,15 +82,18 @@ public struct WorkerResponse: Codable, Equatable, Sendable {
     public let error: String?
     public let modelInfo: LoadedModelInfo?
     public let libraryVersion: String?
+    public let speakerSegments: [WorkerSpeakerSegment]?
 
     public init(id: Int, ok: Bool, text: String? = nil, error: String? = nil,
-                modelInfo: LoadedModelInfo? = nil, libraryVersion: String? = nil) {
+                modelInfo: LoadedModelInfo? = nil, libraryVersion: String? = nil,
+                speakerSegments: [WorkerSpeakerSegment]? = nil) {
         self.id = id
         self.ok = ok
         self.text = text
         self.error = error
         self.modelInfo = modelInfo
         self.libraryVersion = libraryVersion
+        self.speakerSegments = speakerSegments
     }
 }
 

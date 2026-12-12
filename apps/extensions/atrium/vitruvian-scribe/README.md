@@ -77,6 +77,50 @@ bin/tool --transcribe-colab <path> \
 - Corresponding Atrium preferences (`colabGpuTier`, `colabModel`, `colabDiarize`) and the
   `transcribeFileOnColab` command/panel action are configured in Vitruvian Scribe settings.
 
+## Meetings
+
+Record a call without a bot joining it: **Record Meeting** on the island (or the
+`Start or Stop Meeting Recording` command or shortcut). Needs macOS 14.4 or later.
+
+- **Two tracks:** your microphone is "You"; everything the Mac plays, through a Core Audio
+  process tap of every app but Scribe and Atrium, is "Them". macOS asks once for
+  System Audio Recording for Vitruvian Atrium.
+- **Live transcript:** each track is cut at pauses (3–14 s pieces) and transcribed on this Mac
+  by a dedicated worker, so dictation keeps working during a call. Microphone lines that only
+  repeat the call (speaker echo) are hidden.
+- **Speakers:** after Stop, Nemotron-3-Diarization (up to 8 voices, 109 MB) or Streaming
+  Sortformer (up to 4) splits "Them" into Speaker 1, 2, … in the meetings window; tap a speaker
+  to name them. **Transcribe on Colab** re-does a long or messy call with whisperX + pyannote.
+- **Notes:** title, summary, key points, decisions, action items and chapters. Automatic uses
+  Apple Intelligence on this Mac when it is available. Or choose Claude Code (`claude`, your
+  subscription), Antigravity (`agy`, your subscription), an Anthropic, OpenAI, Gemini or
+  OpenRouter API key, or Ollama. API keys are stored in `secrets.json` in Scribe's data folder
+  (owner read/write only).
+- **Kept:** forever by default (or 1 day to 1 year: older meetings go to the Trash with a
+  Markdown copy). Audio is kept and compressed to AAC. A Markdown file per meeting goes to
+  `~/Documents/Scribe Meetings`; copy as Markdown, text, SRT or WebVTT from the window.
+- **Call detection:** when Zoom, Teams, Meet in a browser, Slack, FaceTime or another call app
+  takes the microphone, Scribe offers to record (or records, if you choose), and stops a
+  meeting it started for that call 30 s after the call ends.
+
+### Meetings from the command line and AI agents
+
+```sh
+bin/tool --meetings list --since 7d
+bin/tool --meetings show latest --md        # --text, --srt, --vtt, --json, --from 10:30 --to 25:00
+bin/tool --meetings search "launch date"
+bin/tool --meetings export latest --out notes.md
+bin/tool --meetings notes latest            # write notes now, with the provider in Settings
+```
+
+`bin/tool --mcp` is a read-only MCP server over stdio with `list_meetings`,
+`search_transcripts`, `get_transcript`, `get_meeting_notes` and `get_chapters`. Settings ›
+Meetings shows the `claude mcp add` command for your installed copy and has **Add to Claude Code**.
+
+Design: [`docs/superpowers/specs/2026-12-12-scribe-meetings-design.md`](../../../../docs/superpowers/specs/2026-12-12-scribe-meetings-design.md).
+Meeting behaviour (two tracks, pause chunking, echo rule, detection timing, export layout,
+MCP tools) follows [Hex](https://github.com/anomalyco/hex) (MIT); no Hex code is included.
+
 ## Licensing & Brand Compliance
 
 Vitruvian Scribe is MIT-licensed. Only MIT-licensed model catalog data, Silero VAD v6.2

@@ -155,6 +155,27 @@ public final class TranscribeBridge: @unchecked Sendable {
         UnsafeMutablePointer<transcribe_vad_segment>?
     ) -> transcribe_status
 
+    // Diarization (include/transcribe/diarize.h): who spoke when.
+    private typealias FnDiarizeSessionInit = @convention(c) (
+        OpaquePointer?,
+        UnsafePointer<transcribe_diarize_session_params>?,
+        UnsafeMutablePointer<OpaquePointer?>?
+    ) -> transcribe_status
+    private typealias FnDiarizeSessionFree = @convention(c) (OpaquePointer?) -> Void
+    private typealias FnDiarizeRun = @convention(c) (
+        OpaquePointer?,
+        UnsafePointer<Float>?,
+        Int32,
+        UnsafePointer<transcribe_diarize_params>?
+    ) -> transcribe_status
+    private typealias FnDiarizeNSegments = @convention(c) (OpaquePointer?) -> Int32
+    private typealias FnDiarizeGetSegment = @convention(c) (
+        OpaquePointer?,
+        Int32,
+        UnsafeMutablePointer<transcribe_speaker_segment>?
+    ) -> transcribe_status
+    private typealias FnSpeakerSegmentInit = @convention(c) (UnsafeMutablePointer<transcribe_speaker_segment>?) -> Void
+
     private let handle: UnsafeMutableRawPointer
     private let fnStatusString: FnStatusString
     private let fnVersion: FnVersion
@@ -191,12 +212,22 @@ public final class TranscribeBridge: @unchecked Sendable {
     private let fnVadGetResult: FnVadGetResult?
     private let fnVadGetSegment: FnVadGetSegment?
 
+    private let fnDiarizeSessionInit: FnDiarizeSessionInit?
+    private let fnDiarizeSessionFree: FnDiarizeSessionFree?
+    private let fnDiarizeRun: FnDiarizeRun?
+    private let fnDiarizeNSegments: FnDiarizeNSegments?
+    private let fnDiarizeGetSegment: FnDiarizeGetSegment?
+    private let fnSpeakerSegmentInit: FnSpeakerSegmentInit?
+
     private var asrModel: OpaquePointer?
     private var asrSession: OpaquePointer?
     private var loadedInfo: LoadedModelInfo?
     private var vadModel: OpaquePointer?
     private var vadSession: OpaquePointer?
     private var vadPath: String?
+    private var diarModel: OpaquePointer?
+    private var diarSession: OpaquePointer?
+    private var diarPath: String?
 
     public init(libraryURL: URL) throws {
         guard let h = dlopen(libraryURL.path, RTLD_NOW | RTLD_LOCAL) else {
@@ -251,6 +282,13 @@ public final class TranscribeBridge: @unchecked Sendable {
         fnVadGetResult = optSym("transcribe_vad_get_result", as: FnVadGetResult.self)
         fnVadGetSegment = optSym("transcribe_vad_get_segment", as: FnVadGetSegment.self)
 
+        fnDiarizeSessionInit = optSym("transcribe_diarize_session_init", as: FnDiarizeSessionInit.self)
+        fnDiarizeSessionFree = optSym("transcribe_diarize_session_free", as: FnDiarizeSessionFree.self)
+        fnDiarizeRun = optSym("transcribe_diarize_run", as: FnDiarizeRun.self)
+        fnDiarizeNSegments = optSym("transcribe_diarize_n_segments", as: FnDiarizeNSegments.self)
+        fnDiarizeGetSegment = optSym("transcribe_diarize_get_segment", as: FnDiarizeGetSegment.self)
+        fnSpeakerSegmentInit = optSym("transcribe_speaker_segment_init", as: FnSpeakerSegmentInit.self)
+
         let libDir = libraryURL.deletingLastPathComponent().path
         let initStatus = libDir.withCString { fnInitBackends($0) }
         if initStatus != TRANSCRIBE_OK {
@@ -261,6 +299,7 @@ public final class TranscribeBridge: @unchecked Sendable {
     deinit {
         unloadASR()
         unloadVAD()
+        unloadDiarizer()
         dlclose(handle)
     }
 
@@ -296,6 +335,93 @@ public final class TranscribeBridge: @unchecked Sendable {
             vadModel = nil
         }
         vadPath = nil
+    }
+
+    public func unloadDiarizer() {
+        if let session = diarSession {
+            fnDiarizeSessionFree?(session)
+            diarSession = nil
+        }
+        if let model = diarModel {
+            fnModelFree(model)
+            diarModel = nil
+        }
+        diarPath = nil
+    }
+
+    /// Whether this runtime exports the diarization role (transcribe.cpp 0.6.0 does).
+    public var supportsDiarization: Bool {
+        fnDiarizeSessionInit != nil && fnDiarizeRun != nil && fnDiarizeNSegments != nil
+            && fnDiarizeGetSegment != nil && fnSpeakerSegmentInit != nil
+    }
+
+    /// Speaker turns for 16 kHz mono PCM with a diarization model (Nemotron-3-Diarization or
+    /// Streaming Sortformer), sorted by start time. The model's own default operating point is
+    /// its offline one, which is what a finished recording wants.
+    public func diarize(pcm: [Float], modelPath: String, forceCPU: Bool = false) throws -> [WorkerSpeakerSegment] {
+        guard let fnDiarizeSessionInit, let fnDiarizeRun, let fnDiarizeNSegments,
+              let fnDiarizeGetSegment, let fnSpeakerSegmentInit else {
+            throw TranscribeBridgeError.missingSymbol("transcribe_diarize_run")
+        }
+        let sanitized = sanitizePCM(pcm)
+        // transcribe_diarize_run rejects clips this short, and there is nobody to tell apart.
+        guard sanitized.count >= 8_000 else { return [] }
+
+        if diarPath != modelPath || diarSession == nil || forceCPU {
+            unloadDiarizer()
+            #if arch(arm64)
+            let preferred: transcribe_backend_request = forceCPU ? TRANSCRIBE_BACKEND_CPU : TRANSCRIBE_BACKEND_METAL
+            #else
+            let preferred: transcribe_backend_request = TRANSCRIBE_BACKEND_CPU
+            #endif
+            var loadParams = transcribe_model_load_params()
+            fnModelLoadParamsInit(&loadParams)
+            loadParams.backend = preferred
+            var modelPtr: OpaquePointer?
+            var status = modelPath.withCString { fnModelLoadFile($0, &loadParams, &modelPtr) }
+            if status == TRANSCRIBE_ERR_BACKEND && preferred != TRANSCRIBE_BACKEND_CPU {
+                loadParams.backend = TRANSCRIBE_BACKEND_CPU
+                status = modelPath.withCString { fnModelLoadFile($0, &loadParams, &modelPtr) }
+            }
+            guard status == TRANSCRIBE_OK, let model = modelPtr else {
+                throw TranscribeBridgeError.modelLoadFailed(Int32(status.rawValue), statusText(status))
+            }
+            var sessionPtr: OpaquePointer?
+            let sessionStatus = fnDiarizeSessionInit(model, nil, &sessionPtr)
+            guard sessionStatus == TRANSCRIBE_OK, let session = sessionPtr else {
+                fnModelFree(model)
+                throw TranscribeBridgeError.sessionInitFailed(Int32(sessionStatus.rawValue), statusText(sessionStatus))
+            }
+            diarModel = model
+            diarSession = session
+            diarPath = modelPath
+        }
+        guard let session = diarSession else { return [] }
+
+        let runStatus = sanitized.withUnsafeBufferPointer { buf -> transcribe_status in
+            fnDiarizeRun(session, buf.baseAddress, Int32(buf.count), nil)
+        }
+        if runStatus == TRANSCRIBE_ERR_BACKEND && !forceCPU {
+            return try diarize(pcm: sanitized, modelPath: modelPath, forceCPU: true)
+        }
+        guard runStatus == TRANSCRIBE_OK else {
+            throw TranscribeBridgeError.transcribeFailed(Int32(runStatus.rawValue), statusText(runStatus))
+        }
+
+        var turns: [WorkerSpeakerSegment] = []
+        let count = fnDiarizeNSegments(session)
+        if count > 0 {
+            turns.reserveCapacity(Int(count))
+            for i in 0..<count {
+                var seg = transcribe_speaker_segment()
+                fnSpeakerSegmentInit(&seg)
+                guard fnDiarizeGetSegment(session, i, &seg) == TRANSCRIBE_OK, seg.speaker_id > 0,
+                      seg.t1_ms > seg.t0_ms else { continue }
+                turns.append(WorkerSpeakerSegment(startMs: seg.t0_ms, endMs: seg.t1_ms,
+                                                  speaker: Int(seg.speaker_id)))
+            }
+        }
+        return turns.sorted { ($0.startMs, $0.speaker) < ($1.startMs, $1.speaker) }
     }
 
     /// Loads an ASR model (reusing it if the same path is already loaded).
@@ -577,7 +703,10 @@ public enum WAVAudioLoader {
                 sampleRate = readUInt32LE(data, offset: bodyStart + 4)
                 bitsPerSample = readUInt16LE(data, offset: bodyStart + 14)
             } else if chunkID == "data" {
-                pcmData = data[bodyStart..<bodyEnd]
+                // A recording that stopped before its header was rewritten says 0 (or too
+                // much): the data runs to the end of the file.
+                let end = chunkSize == 0 || bodyStart + chunkSize > data.count ? data.count : bodyEnd
+                pcmData = data[bodyStart..<end]
                 break
             }
             offset = bodyStart + chunkSize + (chunkSize % 2)

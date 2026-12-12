@@ -29,7 +29,7 @@ Vitruvian Scribe uses its own name ("Vitruvian Scribe") and macOS SF Symbols
 
 - **Upstream repository:** https://github.com/handy-computer/transcribe.cpp
 - **Version:** `v0.6.0` (MIT)
-- **Headers checked in:** `third_party/transcribe-cpp/include/transcribe.h`, `third_party/transcribe-cpp/include/transcribe/vad.h`, `third_party/transcribe-cpp/LICENSE`
+- **Headers checked in:** `third_party/transcribe-cpp/include/transcribe.h`, `third_party/transcribe-cpp/include/transcribe/vad.h`, `third_party/transcribe-cpp/include/transcribe/diarize.h` (meetings' speaker separation), `third_party/transcribe-cpp/LICENSE`
 - **First-run native dylibs (SHA-256 pinned in `RuntimeProvisioner.swift`):**
   - `arm64` (Metal): `transcribe-native-0.6.0-macos-arm64-metal.tar.gz` — `fd0449374270bf29e38669dbb503d9ab646b0ee6f04a6fff208f2e76c41bde2a`
   - `x86_64` (CPU): `transcribe-native-0.6.0-macos-x86_64-cpu.tar.gz` — `0b5382a82b973c6d2bed58a6fb309af0eb863fc3296a220d5f548dc2c7c3967f`

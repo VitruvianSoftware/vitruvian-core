@@ -137,9 +137,26 @@ public final class TranscribeWorker {
                 bridge?.streamReset()
                 return WorkerResponse(id: req.id, ok: true)
 
+            case .diarizeFile:
+                let b = try ensureBridge(libraryPath: req.libraryPath)
+                guard let modelPath = req.modelPath, !modelPath.isEmpty else {
+                    return WorkerResponse(id: req.id, ok: false, error: "modelPath required")
+                }
+                guard let audioPath = req.audioPath, !audioPath.isEmpty else {
+                    return WorkerResponse(id: req.id, ok: false, error: "audioPath required")
+                }
+                // Free the speech model first: a meeting's speech model and the diarizer together
+                // would hold both in memory for nothing, since transcription is finished.
+                b.unloadASR()
+                let pcm = try WAVAudioLoader.load16kMonoFloat32(from: URL(fileURLWithPath: audioPath))
+                let turns = try b.diarize(pcm: pcm, modelPath: modelPath)
+                return WorkerResponse(id: req.id, ok: true, libraryVersion: b.libraryVersion,
+                                      speakerSegments: turns)
+
             case .shutdown:
                 bridge?.unloadASR()
                 bridge?.unloadVAD()
+                bridge?.unloadDiarizer()
                 return WorkerResponse(id: req.id, ok: true)
             }
         } catch {

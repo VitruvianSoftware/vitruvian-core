@@ -54,6 +54,7 @@ cc_library(
     name = "CTranscribe",
     hdrs = [
         "third_party/transcribe-cpp/include/transcribe.h",
+        "third_party/transcribe-cpp/include/transcribe/diarize.h",
         "third_party/transcribe-cpp/include/transcribe/vad.h",
     ],
     aspect_hints = [":CTranscribe_interop"],
@@ -62,16 +63,49 @@ cc_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
 )
 
+# Core Audio process taps for meetings, made through Objective-C so bin/tool
+# links no tap symbol that early macOS 14 lacks (see the header).
+swift_interop_hint(
+    name = "CScribeAudioTap_interop",
+    module_map = "Sources/CScribeAudioTap/module.modulemap",
+    module_name = "CScribeAudioTap",
+)
+
+cc_library(
+    name = "CScribeAudioTap",
+    hdrs = ["Sources/CScribeAudioTap/include/ScribeAudioTap.h"],
+    aspect_hints = [":CScribeAudioTap_interop"],
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+)
+
+# FoundationModels (Apple Intelligence meeting notes) exists from macOS 26 only:
+# it is weak-linked and never autolinked, so bin/tool still starts on the oldest
+# macOS Atrium supports. :minos_test checks the load is weak.
+WEAK_FRAMEWORK_COPTS = [
+    "-Xfrontend",
+    "-disable-autolink-framework",
+    "-Xfrontend",
+    "FoundationModels",
+]
+
+WEAK_FRAMEWORK_LINKOPTS = [
+    "-Wl,-weak_framework,FoundationModels",
+]
+
 swift_library(
     name = "ScribeToolCore",
     srcs = glob(["Sources/ScribeToolCore/*.swift"]),
+    copts = WEAK_FRAMEWORK_COPTS,
     features = ["swift.enable_v6"],
-    linkopts = ["-lsqlite3"],
+    linkopts = ["-lsqlite3"] + WEAK_FRAMEWORK_LINKOPTS,
     module_name = "ScribeToolCore",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
+        ":CScribeAudioTap",
         ":CTranscribe",
+        "//packages/agent-telemetry:AgentTelemetry",
         "//packages/colab-gpu:ColabGPU",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
@@ -100,7 +134,7 @@ swift_binary(
     name = "scribe-tool",
     srcs = glob(["Sources/ScribeTool/*.swift"]),
     features = ["swift.enable_v6"],
-    linkopts = ["-lsqlite3"],
+    linkopts = ["-lsqlite3"] + WEAK_FRAMEWORK_LINKOPTS,
     module_name = "ScribeTool",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
