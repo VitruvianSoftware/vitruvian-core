@@ -11,8 +11,9 @@ final class CourierPermissionsTests: XCTestCase {
         let requirements = CourierPermissions.requirements()
         XCTAssertEqual(
             requirements.map(\.permission),
-            [.notifications, .contacts, .calendars, .microphone, .speechRecognition, .downloadsFolder])
-        XCTAssertEqual(requirements.map(\.isOptional), [false, true, true, true, true, true])
+            [.notifications, .contacts, .calendars, .microphone, .speechRecognition, .downloadsFolder, .automation,
+             .fullDiskAccess])
+        XCTAssertEqual(requirements.map(\.isOptional), [false, true, true, true, true, true, true, true])
         for requirement in requirements {
             XCTAssertFalse(requirement.reason.isEmpty, "\(requirement.permission) needs a reason")
             XCTAssertLessThanOrEqual(requirement.reason.count, 120, "\(requirement.permission)'s reason is too long")
@@ -21,6 +22,11 @@ final class CourierPermissionsTests: XCTestCase {
         XCTAssertTrue(microphone?.reason.contains("voice notes") == true)
         let downloads = requirements.first { $0.permission == .downloadsFolder }
         XCTAssertTrue(downloads?.reason.contains("attachments") == true)
+        let automation = requirements.first { $0.permission == .automation }
+        XCTAssertEqual(automation?.automationTargets.map(\.bundleID), ["com.apple.MobileSMS"])
+        XCTAssertTrue(automation?.reason.contains("iMessage") == true)
+        let diskAccess = requirements.first { $0.permission == .fullDiskAccess }
+        XCTAssertTrue(diskAccess?.reason.contains("iMessage") == true)
     }
 
     @MainActor
@@ -31,16 +37,37 @@ final class CourierPermissionsTests: XCTestCase {
         XCTAssertEqual(center.requirements.map(\.isOptional), CourierPermissions.requirements().map(\.isOptional))
     }
 
+    @MainActor
+    func testStatusReadsGoThroughTheChildProcess() {
+        XCTAssertTrue(CourierPermissions.makeLocalSource().readsPlainRowsTogether,
+                      "the center must read statuses fresh, in a child, or a grant won't show until relaunch")
+    }
+
     func testFirstRunStepIsOfferedOnlyWhenEverythingIsReady() {
-        func offer(_ loaded: Bool = true, _ count: Int = 1, _ closed: Bool = true, _ locked: Bool = false) -> Bool {
+        func offer(_ loaded: Bool = true, _ linked: Bool = true, _ closed: Bool = true, _ locked: Bool = false) -> Bool {
             CourierPermissions.shouldOfferStep(
-                accountsLoaded: loaded, accountCount: count, loginIsClosed: closed, isLocked: locked)
+                accountsLoaded: loaded, hasLinkedAccount: linked, loginIsClosed: closed, isLocked: locked)
         }
         XCTAssertTrue(offer())
         XCTAssertFalse(offer(false), "engine has not answered yet")
-        XCTAssertFalse(offer(true, 0), "no account yet")
-        XCTAssertFalse(offer(true, 1, false), "a sign-in sheet is open")
-        XCTAssertFalse(offer(true, 1, true, true), "app is locked")
+        XCTAssertFalse(offer(true, false), "no network is linked yet")
+        XCTAssertFalse(offer(true, true, false), "a sign-in sheet is open")
+        XCTAssertFalse(offer(true, true, true, true), "app is locked")
+    }
+
+    /// A fresh install lists every network the engine offers, none of them linked: no offer. A working network is.
+    func testLinkedAccountUsesThePickersDefinition() {
+        func account(_ state: AccountState, logins: [Login] = []) -> Account {
+            Account(network: "n", displayName: "N", flows: ["qr"], state: state, logins: logins)
+        }
+        let unlinked = [account(.running), account(.notStarted), account(.starting), account(.loggedOut),
+                        account(.badCredentials)]
+        XCTAssertFalse(CourierPermissions.hasLinkedAccount(in: []))
+        XCTAssertFalse(CourierPermissions.hasLinkedAccount(in: unlinked), "networks listed, none linked")
+        XCTAssertTrue(CourierPermissions.hasLinkedAccount(in: unlinked + [account(.connected)]))
+        XCTAssertTrue(CourierPermissions.hasLinkedAccount(
+            in: unlinked + [account(.loggedOut, logins: [Login(accountID: "1", state: .connected)])]),
+            "one working login makes the network linked")
     }
 
     /// The Info.plist carries the usage text macOS shows for every permission the step lists; without it the

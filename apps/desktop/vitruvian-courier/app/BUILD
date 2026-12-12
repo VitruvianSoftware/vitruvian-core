@@ -127,6 +127,7 @@ swift_test(
     deps = [
         ":VitruvianCourierCore",
         ":VitruvianCourierViews",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )

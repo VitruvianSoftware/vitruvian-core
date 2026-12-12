@@ -298,15 +298,21 @@ public final class LoginFlowModel: ObservableObject {
         .connecting, .backfilling, .connected, .transientDisconnect, .bridgeUnreachable,
     ]
 
+    /// Whether a network counts as linked: any of its logins (or the account itself, when it has none) is in a working
+    /// state. The Add a Network picker and the first-run permissions step both use this one definition.
+    public static func isLinked(_ account: Account) -> Bool {
+        let states = account.logins.isEmpty ? [account.state] : account.logins.map(\.state)
+        return account.state != .starting && states.contains(where: workingStates.contains)
+    }
+
     /// The Add a Network picker's networks. One is linked ("Linked as …", with Add Another Account…) when any of its
     /// accounts works, whichever it is: one signed out beside one that works is still linked.
     public var choices: [NetworkChoice] {
         accounts().map { account in
             let starting = account.state == .starting
-            let states = account.logins.isEmpty ? [account.state] : account.logins.map(\.state)
             return NetworkChoice(network: account.network, displayName: account.displayName,
                                  flows: Self.offeredFlows(network: account.network, reported: account.flows),
-                                 isLinked: !starting && states.contains(where: Self.workingStates.contains),
+                                 isLinked: Self.isLinked(account),
                                  linkedAs: account.logins.map(\.remoteName).filter { !$0.isEmpty },
                                  isStarting: starting, accountCount: account.logins.count)
         }

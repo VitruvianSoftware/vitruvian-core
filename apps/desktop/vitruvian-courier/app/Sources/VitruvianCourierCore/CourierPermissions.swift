@@ -6,12 +6,27 @@ import MacPermissions
 
 /// The macOS permissions Courier uses, with the reason shown for each in the first-run step and in
 /// Settings ▸ Permissions. Only Notifications is required; every other row is something a feature asks for later
-/// when it is first used, listed here so a person can switch it on ahead of time.
+/// when it is first used, listed here so a person can switch it on ahead of time. The iMessage rows (Automation for
+/// Messages, Full Disk Access) are for the iMessage network only.
 public enum CourierPermissions {
-    /// Whether the first-run step may open now: the engine has answered, there is an account, no sign-in sheet is open
+    /// Whether the first-run step may open now: the engine has answered, at least one network is
+    /// linked (the engine lists every network it offers, linked or not, so a bare count would be true on a fresh
+    /// install), no sign-in sheet is open
     /// (it must never cover a sheet that needs an answer), and the app is not locked.
-    public static func shouldOfferStep(accountsLoaded: Bool, accountCount: Int, loginIsClosed: Bool, isLocked: Bool) -> Bool {
-        accountsLoaded && accountCount > 0 && loginIsClosed && !isLocked
+    public static func shouldOfferStep(accountsLoaded: Bool, hasLinkedAccount: Bool, loginIsClosed: Bool, isLocked: Bool) -> Bool {
+        accountsLoaded && hasLinkedAccount && loginIsClosed && !isLocked
+    }
+
+    /// Whether any of the engine's networks is linked, by the same rule as the Add a Network picker.
+    public static func hasLinkedAccount(in accounts: [Account]) -> Bool {
+        accounts.contains(where: LoginFlowModel.isLinked)
+    }
+
+    /// Where Courier's status reads happen: in a short-lived child, so a permission switched on in System Settings
+    /// shows without a relaunch.
+    @MainActor
+    public static func makeLocalSource() -> LocalStatusSource {
+        LocalStatusSource(freshReads: .thisApp)
     }
 
     /// The permissions center for Courier's windows: `requirements()`, with plain statuses read in a short-lived child
@@ -19,7 +34,7 @@ public enum CourierPermissions {
     /// first in `main` (see `CourierLauncher`).
     @MainActor
     public static func makeCenter() -> PermissionCenter {
-        PermissionCenter(requirements: requirements(), local: LocalStatusSource(freshReads: .thisApp))
+        PermissionCenter(requirements: requirements(), local: makeLocalSource())
     }
 
     public static func requirements() -> [PermissionRequirement] {
@@ -46,6 +61,15 @@ public enum CourierPermissions {
             PermissionRequirement(
                 .downloadsFolder,
                 reason: String(localized: "Saves the attachments you download to your Downloads folder."),
+                isOptional: true),
+            PermissionRequirement(
+                .automation,
+                reason: String(localized: "Sends your iMessages through the Messages app. Only needed if you link iMessage."),
+                isOptional: true,
+                automationTargets: [AutomationTarget(bundleID: "com.apple.MobileSMS", name: "Messages")]),
+            PermissionRequirement(
+                .fullDiskAccess,
+                reason: String(localized: "Lets Courier read your iMessage history on this Mac. Only needed if you link iMessage."),
                 isOptional: true),
         ]
     }

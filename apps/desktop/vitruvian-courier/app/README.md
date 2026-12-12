@@ -166,7 +166,8 @@ The injector signs the app after it writes the plist, and it signs it the way th
   - `com.apple.security.device.audio-input`: recording voice notes (milestone 4.5b) and Talk to Type. macOS still asks the person first.
   - `com.apple.security.personal-information.addressbook`: matching people with your Contacts, "Save to Contacts" (4.5a) and Send Contact… (the picker needs no permission; Contacts is asked only if the chosen contact has to be read again to be written as a vCard). macOS still asks first.
   - `com.apple.security.personal-information.calendars`: the Calendar pane and "Add to Calendar" (4.5a). macOS still asks first.
-  `inject_app_credentials_test` fails if any of the three goes missing. A new entitlement goes in that file and one line here: what it is and why.
+  - `com.apple.security.automation.apple-events`: sending an iMessage. The engine runs `osascript` to tell Messages to send, and Courier is the app macOS holds responsible for it. Paired with `NSAppleEventsUsageDescription` in `Info.plist`. macOS still asks first. Reading iMessage history needs Full Disk Access instead, which has no entitlement: it is switched on in System Settings.
+  `CourierPermissionsTests` fails if a usage string loses its entitlement. A new entitlement goes in that file and one line here: what it is and why.
 
 **First install after ad hoc builds.** Keychain items saved by earlier ad hoc builds had an access rule tied to that build's binary. The first Developer ID-signed Vitruvian Courier may ask once for permission to read them; click Always Allow. From then on, rebuilds carry the same team signature and do not ask.
 
@@ -200,7 +201,7 @@ A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vit
 
 ## Permissions
 
-After you link your first chat account, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. Vitruvian Courier only looks at the status; macOS asks when you click a row, or the first time a feature needs it. Skipping the window loses nothing: each feature still asks at the moment you use it.
+After you link your first chat network, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. The window and Settings only look at the status; macOS asks when you click a row, or the first time a feature needs it. The one exception is Notifications: Vitruvian Courier asks for it when it starts, before the window opens. Skipping the window loses nothing else: each other feature still asks at the moment you use it. The two iMessage rows matter only if you link iMessage.
 
 | Permission | Why | Optional |
 |---|---|---|
@@ -210,6 +211,8 @@ After you link your first chat account, Vitruvian Courier shows one window that 
 | Microphone | Records voice notes and lets you talk to type. | Yes |
 | Speech Recognition | Turns your speech into text on this Mac for Talk to Type and voice-note transcripts. | Yes |
 | Downloads folder | Saves the attachments you download to your Downloads folder. | Yes |
+| Automation (Messages) | Sends your iMessages through the Messages app. Only needed if you link iMessage. | Yes |
+| Full Disk Access | Lets Courier read your iMessage history on this Mac. Only needed if you link iMessage. | Yes |
 
 The rows live in `Sources/VitruvianCourierCore/CourierPermissions.swift`; the step itself is the shared `//packages/macos-permissions` package. The window opens again only if a later version adds a permission to the list.
 

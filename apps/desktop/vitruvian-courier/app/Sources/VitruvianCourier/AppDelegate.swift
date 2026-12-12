@@ -473,7 +473,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Courier has no sign-in of its own: the first thing a person does is link a chat account, through the sign-in
-    /// sheet. The permissions step opens once an account is there and the sheet is closed (and not before, so it never
+    /// sheet. The permissions step opens once a network is linked and the sheet is closed (and not before, so it never
     /// covers a sheet that needs an answer), unless the app is locked. For someone who already has accounts it opens
     /// on the first launch after this step shipped. `presentIfNeeded` remembers what it showed, so it comes back only
     /// when a new permission is added to the list.
@@ -483,7 +483,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .sink { [weak self] accounts, readAt, screen, isLocked in
                 guard let self, !self.permissionsStepOffered else { return }
                 guard CourierPermissions.shouldOfferStep(
-                    accountsLoaded: readAt != nil, accountCount: accounts.count,
+                    accountsLoaded: readAt != nil, hasLinkedAccount: CourierPermissions.hasLinkedAccount(in: accounts),
                     loginIsClosed: screen == .closed, isLocked: isLocked) else { return }
                 self.permissionsStepOffered = true
                 PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Courier", center: self.permissionCenter)
