@@ -211,7 +211,7 @@ pub fn run(args: &[String]) -> i32 {
     let app_name = &rest[0];
     let paths = &rest[1..];
     let tmp_root = PathBuf::from(std::env::var("TEST_TMPDIR").unwrap_or_else(|_| "/tmp".into()));
-    let unzip_dir = tmp_root.join("app_holds_bot_unzip");
+    let unzip_dir = tmp_root.join(format!("app_holds_bot_unzip_{}", std::process::id()));
 
     let app = match resolve_app_bundle(app_name, paths, &unzip_dir) {
         Ok(a) => a,

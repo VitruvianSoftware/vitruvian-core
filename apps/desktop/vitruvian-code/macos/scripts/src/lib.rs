@@ -34,14 +34,11 @@ pub mod record_acp_fixture;
 pub(crate) mod test_dirs {
     use std::path::PathBuf;
 
-    /// A path no other process or test shares: `<base>/<name>_<pid>`, where base is
-    /// Bazel's `TEST_TMPDIR` when set, else the system temp folder. Not created;
-    /// the caller makes it.
+    /// A path no other process or test shares: `<system temp>/<name>_<pid>`. It
+    /// does not read `TEST_TMPDIR`, which some tests change. Not created; the
+    /// caller makes it.
     pub(crate) fn unique_dir(name: &str) -> PathBuf {
-        let base = std::env::var_os("TEST_TMPDIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir);
-        base.join(format!("{name}_{}", std::process::id()))
+        std::env::temp_dir().join(format!("{name}_{}", std::process::id()))
     }
 }
 
@@ -252,7 +249,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        std::env::set_var("TEST_TMPDIR", &tmpdir);
+        let _env_guard = TestTmpdirGuard::set(&tmpdir);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -294,7 +291,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        std::env::set_var("TEST_TMPDIR", &tmpdir);
+        let _env_guard = TestTmpdirGuard::set(&tmpdir);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -313,6 +310,32 @@ mod tests {
     /// Tests that put fake tools first on PATH run one at a time: PATH is the
     /// process's, and another test's restore would hand this one the real tools.
     static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Points `TEST_TMPDIR` somewhere for one test, under `PATH_LOCK` like the other
+    /// tests that change the process's environment, and puts the old value back
+    /// when dropped (even on a panic).
+    struct TestTmpdirGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        orig: Option<std::ffi::OsString>,
+    }
+
+    impl TestTmpdirGuard {
+        fn set(dir: &std::path::Path) -> Self {
+            let lock = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let orig = std::env::var_os("TEST_TMPDIR");
+            std::env::set_var("TEST_TMPDIR", dir);
+            TestTmpdirGuard { _lock: lock, orig }
+        }
+    }
+
+    impl Drop for TestTmpdirGuard {
+        fn drop(&mut self) {
+            match &self.orig {
+                Some(v) => std::env::set_var("TEST_TMPDIR", v),
+                None => std::env::remove_var("TEST_TMPDIR"),
+            }
+        }
+    }
 
     fn make_fake_tool(dir: &std::path::Path, name: &str, script: &str) {
         let p = dir.join(name);

@@ -294,7 +294,7 @@ pub fn run(args: &[String]) -> i32 {
     let expected_bundle = Path::new(&rest[2]);
     let paths = &rest[3..];
     let tmp_root = PathBuf::from(std::env::var("TEST_TMPDIR").unwrap_or_else(|_| "/tmp".into()));
-    let unzip_dir = tmp_root.join("app_holds_node_unzip");
+    let unzip_dir = tmp_root.join(format!("app_holds_node_unzip_{}", std::process::id()));
 
     let app = match crate::bazel_app_holds_bot::resolve_app_bundle(app_name, paths, &unzip_dir) {
         Ok(a) => a,
