@@ -380,8 +380,20 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    /// The checked-in Info.plist, read by absolute path. Other tests here
+    /// change the working directory while these run in parallel, so a
+    /// relative path only works some of the time.
     fn source_info_plist() -> String {
-        fs::read_to_string("apps/desktop/vitruvian-code/macos/Resources/Info.plist")
+        const REL: &str = "apps/desktop/vitruvian-code/macos/Resources/Info.plist";
+        if let (Ok(srcdir), Ok(workspace)) = (
+            std::env::var("TEST_SRCDIR"),
+            std::env::var("TEST_WORKSPACE"),
+        ) {
+            let path = PathBuf::from(srcdir).join(workspace).join(REL);
+            return fs::read_to_string(&path)
+                .unwrap_or_else(|e| panic!("read {}: {}", path.display(), e));
+        }
+        fs::read_to_string(REL)
             .or_else(|_| fs::read_to_string("macos/Resources/Info.plist"))
             .or_else(|_| fs::read_to_string("Resources/Info.plist"))
             .expect("read Resources/Info.plist")
