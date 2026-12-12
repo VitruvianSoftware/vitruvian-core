@@ -713,6 +713,7 @@ pipeline_unit(
     test_targets = [
         ":VitruvianCodeTests",
         ":VitruvianCodeToolTests",
+        ":app_probe_test",
         ":mirror_build_test",
         ":tool_conformance_test",
         ":vitruvian-code-tool",
