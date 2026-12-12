@@ -134,29 +134,25 @@ public struct UtteranceSegmenter: Sendable {
         return nil
     }
 
-    /// The middle of the quietest `valleyFrames` window after `valleySearchFromSamples`, when it
-    /// is at least 10 dB below the piece's active level.
+    /// The middle of the quietest `valleyFrames` run after `valleySearchFromSamples` (a breath:
+    /// every frame of it at least 10 dB below the piece's active level), or nil when there is none.
     private func valleyCut() -> Int? {
         let firstStart = valleySearchFromSamples / Self.frame
         let lastStart = frameDB.count - valleyFrames
         guard lastStart > firstStart else { return nil }
         var bestStart = firstStart
-        var bestMean = Float.greatestFiniteMagnitude
-        var windowSum: Float = frameDB[firstStart..<(firstStart + valleyFrames)].reduce(0, +)
+        var bestPeak = Float.greatestFiniteMagnitude
         for start in firstStart...lastStart {
-            if start > firstStart {
-                windowSum += frameDB[start + valleyFrames - 1] - frameDB[start - 1]
-            }
-            let mean = windowSum / Float(valleyFrames)
-            if mean < bestMean {
-                bestMean = mean
+            let peak = frameDB[start..<(start + valleyFrames)].max() ?? 0
+            if peak < bestPeak {
+                bestPeak = peak
                 bestStart = start
             }
         }
         let active = zip(frameDB, frameSpeech).filter { $0.1 }.map { $0.0 }.sorted()
         guard !active.isEmpty else { return nil }
         let level = active[min(active.count - 1, Int(Double(active.count) * 0.9))]
-        guard bestMean <= level - 10 else { return nil }
+        guard bestPeak <= level - 10 else { return nil }
         return bestStart + valleyFrames / 2
     }
 

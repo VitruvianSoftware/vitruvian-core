@@ -33,6 +33,18 @@ private func tone(seconds: Double, amplitude: Float = 0.3) -> [Float] {
     return (0..<count).map { amplitude * sin(Float($0) * 2 * .pi * 440 / 16_000) }
 }
 
+/// Speech-like sound: 200 ms bursts with 40 ms gaps, as syllables leave. A steady tone is not
+/// speech to the segmenter for long: its noise floor rises to meet it.
+private func speech(seconds: Double) -> [Float] {
+    let count = Int(seconds * 16_000)
+    var out = [Float](repeating: 0, count: count)
+    let step: Float = 2 * Float.pi * 440 / 16_000
+    for i in 0..<count where (i / 320) % 12 < 10 {
+        out[i] = 0.3 * sin(Float(i) * step)
+    }
+    return out
+}
+
 private func silence(seconds: Double) -> [Float] {
     [Float](repeating: 0, count: Int(seconds * 16_000))
 }
@@ -335,12 +347,20 @@ final class MeetingCoreTests: XCTestCase {
 
     func testSegmenterCutsLongSpeechAtFourteenSeconds() {
         var segmenter = UtteranceSegmenter()
-        let pieces = segmenter.append(tone(seconds: 20))
+        let pieces = segmenter.append(speech(seconds: 20))
         XCTAssertEqual(pieces.map(\.samples.count), [224_000])
         let tail = segmenter.flush()
         XCTAssertEqual(tail?.startSample, 224_000)
         XCTAssertEqual(tail?.samples.count, 96_000)
         XCTAssertEqual(tail?.startMs, 14_000)
+    }
+
+    func testSegmenterCutsLongSpeechAtABreath() {
+        var segmenter = UtteranceSegmenter()
+        // 300 ms is too short a pause to end a piece, but it is the breath to cut at past 14 s.
+        let pieces = segmenter.append(speech(seconds: 10) + silence(seconds: 0.3) + speech(seconds: 6))
+        XCTAssertEqual(pieces.count, 1)
+        XCTAssertEqual(Double(pieces.first?.samples.count ?? 0), 10.1 * 16_000, accuracy: 1_600)
     }
 
     func testSegmenterDropsSilenceAndKeepsTheTimeline() {
