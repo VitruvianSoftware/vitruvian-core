@@ -18,8 +18,19 @@ trademarks, or brand assets are included or redistributed.
 - **Version:** v0.6.0
 - **License:** MIT License
 
-Vitruvian Scribe includes the C ABI headers (`transcribe.h`, `transcribe/vad.h`)
+Vitruvian Scribe includes the C ABI headers (`transcribe.h`, `transcribe/vad.h`,
+`transcribe/diarize.h`)
 under `third_party/transcribe-cpp/` and downloads the SHA-256-pinned
 `transcribe-native-0.6.0-macos-{arm64-metal,x86_64-cpu}.tar.gz` shared libraries
 (which include `ggml`, `miniz`, and `silero_vad` MIT notices in their `licenses/`
 folder) on first run into the extension's `ToolData` folder.
+
+## Hex (design reference for meetings)
+
+- **Upstream project:** https://github.com/anomalyco/hex
+- **License:** MIT License
+- **Copyright:** Copyright (c) 2026 Christopher Langton
+
+Scribe's meeting recording follows Hex's published design and tuning values (two
+tracks, pause chunking thresholds, echo rule, call detection timing, Markdown export
+layout, MCP tool names). No Hex source code, assets or branding are included.

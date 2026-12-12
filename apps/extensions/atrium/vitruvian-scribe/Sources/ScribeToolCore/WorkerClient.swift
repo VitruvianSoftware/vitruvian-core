@@ -46,6 +46,14 @@ public protocol TranscriptionEngine: Sendable {
     func streamFinalize() throws -> String
     func streamReset()
     func shutdown()
+    /// Speaker turns for a 16 kHz mono WAV. Engines without diarization throw.
+    func diarize(modelPath: String, audioPath: String) throws -> [WorkerSpeakerSegment]
+}
+
+extension TranscriptionEngine {
+    public func diarize(modelPath: String, audioPath: String) throws -> [WorkerSpeakerSegment] {
+        throw WorkerClientError.remoteError("This transcription engine cannot identify speakers")
+    }
 }
 
 /// Supervises a dedicated `bin/tool --transcribe-worker` subprocess over framed pipes.
@@ -130,6 +138,15 @@ public final class WorkerClient: TranscriptionEngine, @unchecked Sendable {
         _ = try? send(WorkerRequest(id: 0, op: .streamReset))
     }
 
+    public func diarize(modelPath: String, audioPath: String) throws -> [WorkerSpeakerSegment] {
+        let libPath = try resolveLibraryPath()
+        let resp = try send(
+            WorkerRequest(id: 0, op: .diarizeFile, libraryPath: libPath, modelPath: modelPath,
+                          audioPath: audioPath)
+        )
+        return resp.speakerSegments ?? []
+    }
+
     public func shutdown() {
         lock.withLock {
             if let proc = process, proc.isRunning {
@@ -164,7 +181,8 @@ public final class WorkerClient: TranscriptionEngine, @unchecked Sendable {
                 modelPath: template.modelPath,
                 vadModelPath: template.vadModelPath,
                 language: template.language,
-                useVad: template.useVad
+                useVad: template.useVad,
+                audioPath: template.audioPath
             )
             guard let inFD = stdinPipe?.fileHandleForWriting.fileDescriptor,
                   let outFD = stdoutPipe?.fileHandleForReading.fileDescriptor else {

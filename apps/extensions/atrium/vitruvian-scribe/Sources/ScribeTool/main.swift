@@ -23,6 +23,8 @@
 //   bin/tool --transcribe-worker                   -> Process-isolated libtranscribe.dylib worker
 //   bin/tool --transcribe-wav <path> [--model ...] -> Offline Metal/CPU WAV transcription smoke CLI
 //   bin/tool --transcribe-colab <path> [...]       -> Batch transcription/diarization via Google Colab GPU
+//   bin/tool --meetings list|show|search|export|notes -> Read recorded meetings
+//   bin/tool --mcp                                 -> Read-only MCP server over stdio for AI agents
 
 import ColabGPU
 import Foundation
@@ -233,6 +235,53 @@ private struct DryRunColabTranscriber: ColabBatchTranscribing, Sendable {
             diarized: false
         )
     }
+}
+
+private final class DryRunSystemAudio: SystemAudioCapturing, @unchecked Sendable {
+    var isSupported: Bool { true }
+    var heardSound: Bool { true }
+    func start(onSamples: @escaping @Sendable ([Float]) -> Void) throws {}
+    func stop() {}
+}
+
+private struct DryRunActivity: AudioActivityProbing {
+    func activity() -> [AudioProcessActivity] { [] }
+}
+
+// MARK: - Meetings CLI (--meetings) and MCP server (--mcp)
+
+private func openMeetingStore(_ dataFolder: URL) -> MeetingStoring? {
+    do {
+        return try SQLiteMeetingStore(folder: SQLiteMeetingStore.folder(inDataFolder: dataFolder))
+    } catch {
+        fputs("error: cannot open meetings: \(error.localizedDescription)\n", stderr)
+        return nil
+    }
+}
+
+private func runMeetingsCLI(args: [String]) -> Int32 {
+    let dataFolder = ColabTranscribeCLIOptions.defaultDataFolderURL()
+    guard let store = openMeetingStore(dataFolder) else { return 1 }
+    let resolver = ModelResolver(dataFolder: dataFolder)
+    let catalog = (try? ModelCatalog.load(from: resolver.catalogURL)) ?? ModelCatalog(models: [])
+    let settings = MeetingSettingsStore(dataFolder: dataFolder).load()
+    let secrets = SecretStore(dataFolder: dataFolder)
+    let provisioner = RuntimeProvisioner(dataFolder: dataFolder)
+    let cli = MeetingCLI(store: store, makeProcessor: {
+        MeetingProcessor(store: store, catalog: catalog, resolver: resolver, settings: settings, secrets: secrets,
+                         makeEngine: { WorkerClient(provisioner: provisioner) })
+    })
+    return cli.run(args)
+}
+
+private func runMeetingsMCP() -> Int32 {
+    guard let store = openMeetingStore(ColabTranscribeCLIOptions.defaultDataFolderURL()) else { return 1 }
+    let server = MeetingMCPServer(store: store, version: ToolVersion.current)
+    server.serve(readLine: { Swift.readLine(strippingNewline: true) }, write: { line in
+        print(line)
+        fflush(stdout)
+    })
+    return 0
 }
 
 // MARK: - Colab Batch CLI (--transcribe-colab)
@@ -471,6 +520,12 @@ if args.contains("--transcribe-wav") {
 if args.contains("--transcribe-colab") {
     exit(runTranscribeColabCLI(args: args))
 }
+if args.first == "--meetings" {
+    exit(runMeetingsCLI(args: Array(args.dropFirst())))
+}
+if args.first == "--mcp" {
+    exit(runMeetingsMCP())
+}
 
 // Protocol 2 Atrium Extension mode
 let tool = Tool(version: ToolVersion.current)
@@ -514,6 +569,53 @@ let scribe = ScribeTool(
     colabTranscriber: colabTranscriber
 )
 
+// Meetings: their own worker, microphone capture that streams to disk, the system tap.
+let meetingsDataFolder = dryRun
+    ? FileManager.default.temporaryDirectory.appendingPathComponent("vitruvian-scribe-dryrun-\(getpid())", isDirectory: true)
+    : initialDataFolder
+let makeMeetingMicrophone: @Sendable () -> AudioCapturing
+let makeMeetingSystemAudio: @Sendable () -> SystemAudioCapturing
+let makeMeetingEngine: @Sendable () -> TranscriptionEngine
+let meetingActivity: AudioActivityProbing
+let meetingDownloader: ModelDownloading
+let meetingPermission: @Sendable () -> SystemAudioPermission
+if dryRun {
+    makeMeetingMicrophone = { DryRunAudioCapture() }
+    makeMeetingSystemAudio = { DryRunSystemAudio() }
+    makeMeetingEngine = { DryRunEngine() }
+    meetingActivity = DryRunActivity()
+    meetingDownloader = DryRunDownloader()
+    meetingPermission = { .unknown }
+} else {
+    let meetingProvisioner = RuntimeProvisioner(dataFolder: initialDataFolder)
+    makeMeetingMicrophone = { AVAudioEngineAudioCapture(retainSamples: false, followDeviceChanges: true) }
+    makeMeetingSystemAudio = { ProcessTapAudioCapture() }
+    makeMeetingEngine = { WorkerClient(provisioner: meetingProvisioner) }
+    meetingActivity = CoreAudioActivityProbe()
+    meetingDownloader = ModelDownloader(resolver: resolver)
+    meetingPermission = { SystemAudioPermission.current() }
+}
+
+let meetings: MeetingController? = {
+    guard let meetingStore = try? SQLiteMeetingStore(folder: SQLiteMeetingStore.folder(inDataFolder: meetingsDataFolder))
+    else { return nil }
+    let environment = MeetingEnvironment(
+        store: meetingStore,
+        settingsStore: MeetingSettingsStore(dataFolder: meetingsDataFolder),
+        secrets: SecretStore(dataFolder: meetingsDataFolder),
+        makeMicrophone: makeMeetingMicrophone,
+        makeSystemAudio: makeMeetingSystemAudio,
+        makeEngine: makeMeetingEngine,
+        activity: meetingActivity,
+        downloader: meetingDownloader,
+        colab: colabTranscriber,
+        systemAudioPermission: meetingPermission
+    )
+    let controller = MeetingController(host: host, env: environment, catalog: catalog, resolver: resolver)
+    scribe.attachMeetings(controller)
+    return controller
+}()
+
 host.panels[ScribeTool.islandPanel] = tool.panel(ScribeTool.islandPanel, onOpen: { app, _ in
     host.app = app
     return scribe.islandPage()
@@ -529,6 +631,29 @@ host.panels[ScribeTool.settingsPanel] = tool.panel(ScribeTool.settingsPanel, onO
     host.app = app
     return scribe.settingsEvent(event)
 })
+
+let meetingsPanel = tool.panel(MeetingController.windowPanel, onOpen: { app, _ in
+    host.app = app
+    guard let meetings else {
+        return UITree { text("Meetings are unavailable: Scribe could not open its meetings database.") }
+    }
+    meetings.windowOpened()
+    return meetings.windowPage()
+}, onEvent: { app, _, event in
+    host.app = app
+    return meetings?.windowEvent(event) ?? .keep
+})
+meetingsPanel.onClose = { app in
+    host.app = app
+    meetings?.windowClosed()
+}
+host.panels[MeetingController.windowPanel] = meetingsPanel
+
+tool.command("toggleMeeting") { app in
+    host.app = app
+    guard let meetings else { throw CommandRefused("Meetings are unavailable") }
+    try meetings.toggleMeeting()
+}
 
 tool.command("toggleDictation") { app in
     host.app = app

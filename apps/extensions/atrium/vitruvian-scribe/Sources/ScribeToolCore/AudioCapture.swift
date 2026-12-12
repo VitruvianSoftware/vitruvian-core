@@ -60,15 +60,27 @@ public protocol AudioCapturing: Sendable {
 }
 
 /// Real macOS audio capture using `AVAudioEngine` + `AVAudioConverter` to 16 kHz mono Float32 PCM.
+///
+/// Dictation keeps every sample for `stopCapture()`. A meeting passes `retainSamples: false`
+/// (an hour would be 230 MB held for nothing, since the meeting writes its own WAV) and
+/// `followDeviceChanges: true`, so a headset that connects mid-call does not end the recording.
 public final class AVAudioEngineAudioCapture: AudioCapturing, @unchecked Sendable {
     public static let targetSampleRate: Double = 16_000.0
 
+    private let retainSamples: Bool
+    private let followDeviceChanges: Bool
     private let lock = NSLock()
     private var engine: AVAudioEngine?
     private var collectedSamples: [Float] = []
     private var active = false
+    private var onSamples: (@Sendable ([Float]) -> Void)?
+    private var configObserver: NSObjectProtocol?
+    private let restartQueue = DispatchQueue(label: "dev.vitruvian.scribe.mic.restart", qos: .userInitiated)
 
-    public init() {}
+    public init(retainSamples: Bool = true, followDeviceChanges: Bool = false) {
+        self.retainSamples = retainSamples
+        self.followDeviceChanges = followDeviceChanges
+    }
 
     public func microphonePermission() -> MicrophonePermissionStatus {
         switch AVCaptureDevice.authorizationStatus(for: .audio) {
@@ -108,34 +120,81 @@ public final class AVAudioEngineAudioCapture: AudioCapturing, @unchecked Sendabl
         }
 
         let newEngine = AVAudioEngine()
-        let inputNode = newEngine.inputNode
+        let chosenName = try bindDevice(deviceUID, to: newEngine)
 
-        var chosenName = "System Default"
-        if let uid = deviceUID, !uid.isEmpty {
-            let devices = AudioDeviceManager.inputDevices()
-            if let match = devices.first(where: { $0.uid == uid }) {
-                chosenName = match.name
-                var devID = match.deviceID
-                if let audioUnit = inputNode.audioUnit {
-                    let status = AudioUnitSetProperty(
-                        audioUnit,
-                        kAudioOutputUnitProperty_CurrentDevice,
-                        kAudioUnitScope_Global,
-                        0,
-                        &devID,
-                        UInt32(MemoryLayout<AudioDeviceID>.size)
-                    )
-                    if status != noErr {
-                        throw AudioCaptureError.engineSetupFailed("Could not bind audio device \(match.name) (OSStatus \(status))")
-                    }
-                }
-            } else {
-                throw AudioCaptureError.deviceNotFound(uid)
+        lock.withLock {
+            collectedSamples.removeAll(keepingCapacity: true)
+            if retainSamples {
+                collectedSamples.reserveCapacity(16_000 * 15)
             }
-        } else if let defaultDev = AudioDeviceManager.inputDevices().first(where: \.isDefault) {
-            chosenName = defaultDev.name
+            active = true
+            engine = newEngine
+            self.onSamples = onSamples
         }
 
+        do {
+            try installTapAndStart(newEngine)
+        } catch {
+            lock.withLock {
+                active = false
+                engine = nil
+                self.onSamples = nil
+            }
+            throw error
+        }
+
+        if followDeviceChanges {
+            let observer = NotificationCenter.default.addObserver(
+                forName: .AVAudioEngineConfigurationChange, object: newEngine, queue: nil
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.restartQueue.async { self.restartAfterConfigurationChange(deviceUID: deviceUID) }
+            }
+            lock.withLock { configObserver = observer }
+        }
+        return chosenName
+    }
+
+    /// Points the engine's input at the chosen microphone and answers its name. With no
+    /// microphone chosen the engine follows the system default, unless `pinDefault` binds the
+    /// current default explicitly (after the chosen one went away mid-recording).
+    private func bindDevice(_ deviceUID: String?, to engine: AVAudioEngine, pinDefault: Bool = false) throws -> String {
+        let inputNode = engine.inputNode
+        let devices = AudioDeviceManager.inputDevices()
+        let wanted: AudioInputDevice?
+        if let uid = deviceUID, !uid.isEmpty {
+            guard let match = devices.first(where: { $0.uid == uid }) else {
+                throw AudioCaptureError.deviceNotFound(uid)
+            }
+            wanted = match
+        } else if pinDefault {
+            wanted = devices.first(where: \.isDefault)
+        } else {
+            wanted = nil
+        }
+        if let match = wanted {
+            var devID = match.deviceID
+            if let audioUnit = inputNode.audioUnit {
+                let status = AudioUnitSetProperty(
+                    audioUnit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &devID,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+                if status != noErr {
+                    throw AudioCaptureError.engineSetupFailed("Could not bind audio device \(match.name) (OSStatus \(status))")
+                }
+            }
+            return match.name
+        }
+        return devices.first(where: \.isDefault)?.name ?? "System Default"
+    }
+
+    /// Converts whatever the microphone delivers to 16 kHz mono and starts the engine.
+    private func installTapAndStart(_ engine: AVAudioEngine) throws {
+        let inputNode = engine.inputNode
         let hardwareFormat = inputNode.outputFormat(forBus: 0)
         guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
             throw AudioCaptureError.engineSetupFailed("Audio input format unavailable (check microphone permissions)")
@@ -150,13 +209,6 @@ public final class AVAudioEngineAudioCapture: AudioCapturing, @unchecked Sendabl
         }
         guard let converter = AVAudioConverter(from: hardwareFormat, to: targetFormat) else {
             throw AudioCaptureError.engineSetupFailed("Could not create AVAudioConverter from \(hardwareFormat.sampleRate) Hz")
-        }
-
-        lock.withLock {
-            collectedSamples.removeAll(keepingCapacity: true)
-            collectedSamples.reserveCapacity(16_000 * 15)
-            active = true
-            engine = newEngine
         }
 
         let bufferFrames = AVAudioFrameCount(max(512, Int(hardwareFormat.sampleRate * 0.1)))
@@ -185,38 +237,59 @@ public final class AVAudioEngineAudioCapture: AudioCapturing, @unchecked Sendabl
 
             let count = Int(outBuffer.frameLength)
             let chunk = Array(UnsafeBufferPointer(start: floatChannel, count: count))
-            let stillActive = self.lock.withLock { () -> Bool in
-                guard self.active else { return false }
-                self.collectedSamples.append(contentsOf: chunk)
-                return true
+            let deliver: (@Sendable ([Float]) -> Void)? = self.lock.withLock {
+                guard self.active else { return nil }
+                if self.retainSamples {
+                    self.collectedSamples.append(contentsOf: chunk)
+                }
+                return self.onSamples
             }
-            if stillActive {
-                onSamples(chunk)
-            }
+            deliver?(chunk)
         }
 
-        newEngine.prepare()
+        engine.prepare()
         do {
-            try newEngine.start()
+            try engine.start()
         } catch {
             inputNode.removeTap(onBus: 0)
-            lock.withLock {
-                active = false
-                engine = nil
-            }
             throw AudioCaptureError.engineSetupFailed(error.localizedDescription)
         }
-        return chosenName
+    }
+
+    /// AVAudioEngine stops itself when the input device or its format changes. Start it again
+    /// on the same microphone, or on the new default when that microphone went away.
+    private func restartAfterConfigurationChange(deviceUID: String?) {
+        guard let current = lock.withLock({ active ? engine : nil }) else { return }
+        current.inputNode.removeTap(onBus: 0)
+        current.stop()
+        let chosen = deviceUID ?? ""
+        let chosenStillThere = !chosen.isEmpty && AudioDeviceManager.inputDevices().contains { $0.uid == chosen }
+        do {
+            if chosenStillThere {
+                _ = try bindDevice(chosen, to: current)
+            } else {
+                _ = try bindDevice(nil, to: current, pinDefault: !chosen.isEmpty)
+            }
+            try installTapAndStart(current)
+        } catch {
+            // The next change notification tries again; the meeting keeps its other track.
+        }
     }
 
     public func stopCapture() -> [Float] {
-        let (eng, samples): (AVAudioEngine?, [Float]) = lock.withLock {
+        let (eng, samples, observer): (AVAudioEngine?, [Float], NSObjectProtocol?) = lock.withLock {
             active = false
             let current = engine
             engine = nil
+            onSamples = nil
             let copy = collectedSamples
             collectedSamples.removeAll()
-            return (current, copy)
+            let registered = configObserver
+            configObserver = nil
+            return (current, copy, registered)
+        }
+        if let observer {
+            NotificationCenter.default.removeObserver(observer)
         }
         eng?.inputNode.removeTap(onBus: 0)
         eng?.stop()

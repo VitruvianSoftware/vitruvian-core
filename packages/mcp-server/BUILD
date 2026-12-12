@@ -24,7 +24,9 @@ Standard library only and no JSON type in its API, so one build links into
 every server whatever crate hub (or JSON parser) it uses.
 """
 
+load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test")
+load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 
 # gazelle:ignore
 
@@ -60,4 +62,15 @@ rust_clippy(
 test_suite(
     name = "unit_tests",
     tests = [":vitruvian_mcp_server_test"],
+)
+
+# The same protocol plumbing for Swift MCP servers (MCPToolServer): initialize,
+# ping, tools/list, tools/call and replies over newline-delimited stdio.
+swift_library(
+    name = "MCPServerKit",
+    srcs = glob(["Sources/MCPServerKit/*.swift"]),
+    module_name = "MCPServerKit",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    visibility = ["//visibility:public"],
 )

@@ -1,0 +1,5 @@
+module CScribeAudioTap {
+    requires objc
+    header "include/ScribeAudioTap.h"
+    export *
+}

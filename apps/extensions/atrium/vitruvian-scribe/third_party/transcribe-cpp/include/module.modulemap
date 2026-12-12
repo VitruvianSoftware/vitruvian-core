@@ -1,5 +1,6 @@
 module CTranscribe {
     header "transcribe.h"
     header "transcribe/vad.h"
+    header "transcribe/diarize.h"
     export *
 }

@@ -131,6 +131,8 @@ public final class ScribeTool: @unchecked Sendable {
     public internal(set) var activeBackendName: String?
     public internal(set) var colabFilePath: String = ""
     public internal(set) var colabAvailability: ColabCLIAvailability?
+    /// Meeting recording, when this Mac's tool has it (nil in tests that do not need it).
+    public private(set) var meetings: MeetingController?
 
     private var lastRenderAt: [String: Date] = [:]
     private var pendingPanels: Set<String> = []
@@ -170,9 +172,25 @@ public final class ScribeTool: @unchecked Sendable {
 
     // MARK: - Lifecycle
 
+    /// Adds meetings to the tool: their island and Settings sections, status and command.
+    public func attachMeetings(_ controller: MeetingController) {
+        meetings = controller
+        controller.scribePrefs = prefs
+        controller.onChange = { [weak self] in
+            self?.meetingsChanged()
+        }
+    }
+
+    private func meetingsChanged() {
+        publishStatusAndCommands()
+        renderThrottled(panel: Self.islandPanel)
+        renderThrottled(panel: Self.settingsPanel)
+    }
+
     public func start() {
         reloadPreferences()
         reloadHistory()
+        meetings?.start()
         publishStatusAndCommands()
         refreshColabAvailability(renderSettings: false)
     }
@@ -189,6 +207,7 @@ public final class ScribeTool: @unchecked Sendable {
     }
 
     public func tick() {
+        meetings?.tick()
         flushPendingRenders()
         unloadIdleWorkerIfNeeded()
     }
@@ -206,6 +225,7 @@ public final class ScribeTool: @unchecked Sendable {
         if case .string(let v) = host.value("colabGpuTier"), !v.isEmpty { prefs.colabGpuTier = v }
         if case .string(let v) = host.value("colabModel"), !v.isEmpty { prefs.colabModel = v }
         if case .bool(let v) = host.value("colabDiarize") { prefs.colabDiarize = v }
+        meetings?.scribePrefs = prefs
     }
 
     public func reloadHistory() {
@@ -882,6 +902,9 @@ public final class ScribeTool: @unchecked Sendable {
                 icon: "exclamationmark.triangle"
             )
         case .idle:
+            if let meetingStatus = meetings?.islandStatus() {
+                return meetingStatus
+            }
             let mic = audio.microphonePermission()
             if mic == .denied || mic == .restricted {
                 return ScribeIslandStatus(
@@ -923,6 +946,9 @@ public final class ScribeTool: @unchecked Sendable {
         if let last = lastTranscript ?? recentHistory.first?.text, !last.isEmpty {
             cmds.append("pasteLastTranscript")
             cmds.append("copyLastTranscript")
+        }
+        if meetings != nil {
+            cmds.append("toggleMeeting")
         }
         return cmds
     }

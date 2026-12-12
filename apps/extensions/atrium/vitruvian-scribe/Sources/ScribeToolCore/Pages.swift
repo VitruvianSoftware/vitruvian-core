@@ -140,6 +140,10 @@ extension ScribeTool {
                 }
             }
 
+            if let meetings {
+                meetings.islandBlocks(sections: supportsSections)
+            }
+
             if case .idle = state {
                 divider()
                 heading("Colab Batch & Diarization", section: supportsSections ? true : nil)
@@ -167,6 +171,17 @@ extension ScribeTool {
     }
 
     public func islandEvent(_ event: PanelEvent) -> PanelAnswer {
+        if let meetings, let result = meetings.islandEvent(event) {
+            switch result {
+            case .render:
+                publishStatusAndCommands()
+                return .page(islandPage())
+            case .open(let panel):
+                return .open(panel)
+            case .keep:
+                return .keep
+            }
+        }
         switch event.block {
         case "toggle_dictation":
             do {
@@ -385,6 +400,10 @@ extension ScribeTool {
                 isOn: prefs.showIslandStatus
             )
 
+            if let meetings {
+                meetings.settingsBlocks(choices: supportsChoice, sections: supportsSections)
+            }
+
             divider()
             heading("Google Colab GPU Offload", section: supportsSections ? true : nil)
 
@@ -489,6 +508,17 @@ extension ScribeTool {
     }
 
     public func settingsEvent(_ event: PanelEvent) -> PanelAnswer {
+        if let meetings, let result = meetings.settingsEvent(event) {
+            switch result {
+            case .render:
+                publishStatusAndCommands()
+                return .page(settingsPage())
+            case .open(let panel):
+                return .open(panel)
+            case .keep:
+                return .keep
+            }
+        }
         switch event.block {
         case "settings_model":
             if let picked = event.text, !picked.isEmpty {
