@@ -66,13 +66,19 @@ sh_binary(
 
 # Loads an assembled extension into Chrome and checks both tenants end to end:
 #   bazel run //apps/extensions/chrome/vitruvian-userkit:e2e -- <extension dir>
+# Uses the repo's hermetic Chrome for Testing (@playwright//:chromium, pinned in
+# MODULE.bazel) unless CHROME_BIN names another browser.
 sh_binary(
     name = "e2e",
     srcs = ["tests/e2e.sh"],
     data = [
         "tests/cdp.mjs",
         "tests/e2e.mjs",
+        "@playwright//:chromium",
     ],
+    env = {
+        "USERKIT_HERMETIC_CHROME": "$(rootpath @playwright//:chromium)/chrome-linux64/chrome",
+    },
 )
 
 upstream_tracking(

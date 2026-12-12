@@ -26,5 +26,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ext="${1:?usage: e2e.sh <extension dir>}"
+# Under `bazel run`, the repo's hermetic Chrome for Testing (see BUILD) unless CHROME_BIN is set.
+if [ -z "${CHROME_BIN:-}" ] && [ -n "${USERKIT_HERMETIC_CHROME:-}" ] && [ -x "$USERKIT_HERMETIC_CHROME" ]; then
+	CHROME_BIN="$(readlink -f "$USERKIT_HERMETIC_CHROME")"
+	export CHROME_BIN
+fi
 case "$ext" in /*) ;; *) ext="${BUILD_WORKING_DIRECTORY:-$PWD}/$ext" ;; esac
 exec node "$here/e2e.mjs" "$ext"

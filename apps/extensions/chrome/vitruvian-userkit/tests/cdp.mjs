@@ -47,15 +47,19 @@ export async function waitFor(fn, { timeout = 15000, every = 250 } = {}) {
 export async function launch({
   extension,
   chrome = process.env.CHROME_BIN || "google-chrome",
-  port = 9333,
 }) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "userkit-chrome-"));
+  // Port 0: Chrome picks a free port and writes it to DevToolsActivePort in this
+  // run's own profile, so a test can never attach to some other Chrome that
+  // happens to hold a fixed port (for example one left by an earlier run).
+  // detached: its own process group, so close() also ends the real browser when
+  // `chrome` is a wrapper script (google-chrome is one).
   const proc = spawn(
     chrome,
     [
       "--headless=new",
       `--user-data-dir=${profile}`,
-      `--remote-debugging-port=${port}`,
+      "--remote-debugging-port=0",
       // Chrome 137+ ignores --load-extension; Extensions.loadUnpacked below needs this flag.
       "--enable-unsafe-extension-debugging",
       "--no-first-run",
@@ -63,9 +67,29 @@ export async function launch({
       "--no-sandbox",
       "about:blank",
     ],
-    { stdio: "ignore" },
+    { stdio: "ignore", detached: true },
   );
+  const stop = () => {
+    try {
+      process.kill(-proc.pid, "SIGKILL");
+    } catch {
+      // already gone
+    }
+  };
+  process.once("exit", stop);
 
+  const port = await waitFor(() => {
+    const file = path.join(profile, "DevToolsActivePort");
+    return (
+      fs.existsSync(file) && fs.readFileSync(file, "utf8").split("\n")[0].trim()
+    );
+  });
+  if (!port) {
+    stop();
+    throw new Error(
+      `${chrome} did not start (no DevToolsActivePort in ${profile})`,
+    );
+  }
   const version = await waitFor(async () =>
     (await fetch(`http://127.0.0.1:${port}/json/version`)).json(),
   );
@@ -151,7 +175,7 @@ export async function launch({
     serviceWorker,
     close() {
       ws.close();
-      proc.kill("SIGKILL");
+      stop();
       fs.rmSync(profile, { recursive: true, force: true });
     },
   };

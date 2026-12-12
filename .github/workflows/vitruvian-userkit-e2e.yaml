@@ -72,16 +72,6 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Install Chromium for the test
-        # Playwright's Chromium, as vitruvian-tabs-e2e.yaml uses: branded Chrome does not
-        # reliably expose chrome://extensions' API to a test, and the test needs it to
-        # turn on "Allow User Scripts" the way a person does.
-        run: |
-          npx --yes playwright@1.57.0 install --with-deps chromium
-          chrome="$(find "$HOME/.cache/ms-playwright" -path '*chrome-linux*' -name chrome -type f | head -n 1)"
-          test -x "$chrome" || { echo "::error::Playwright's Chromium was not found"; exit 1; }
-          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
-
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
 
