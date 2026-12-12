@@ -82,8 +82,19 @@ component layer. Both stylesheets and `src/fonts/**` ship from `src/` — they
 are not compiled, and the package's `exports` map points straight at them. Only
 the JS and `.d.ts` live in `dist/`.
 
-Themes are driven by `data-theme` on `<html>` (`dark` is the default board,
-`light` the parchment alternate).
+Themes are driven by `data-theme` on `<html>`:
+
+| `data-theme`     | Ground                                                           |
+| ---------------- | ---------------------------------------------------------------- |
+| `system`         | Follows the operating system: board when it is dark, parchment when it is light |
+| `dark` (or none) | The board, always                                                |
+| `light`          | The parchment, always                                            |
+
+New apps should start on `system` and offer `light` and `dark` as a pinned
+override (the `Segmented` control, or `.seg` in plain HTML), remembering the
+choice per user. `system` needs no script: the light overrides are repeated
+under `@media (prefers-color-scheme: light)`, and `tokens_sync_test` keeps that
+copy identical to the `[data-theme="light"]` block.
 
 ## Component families
 

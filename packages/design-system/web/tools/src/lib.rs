@@ -735,6 +735,149 @@ pub fn check_dark_light_theme_parity(
     }
 }
 
+/// One CSS rule: its selector, its declarations (trimmed, in order) and the
+/// condition of the `@media` block it sits in, if any.
+#[derive(Debug, Clone, PartialEq)]
+struct CssRule {
+    media: Option<String>,
+    selector: String,
+    declarations: Vec<String>,
+}
+
+fn strip_css_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        out.push_str(&rest[..start]);
+        rest = match rest[start + 2..].find("*/") {
+            Some(end) => &rest[start + 2 + end + 2..],
+            None => "",
+        };
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The style rules of a stylesheet, one level of `@media` deep, which is all
+/// tokens.css uses. `@font-face` and other at-rules without a selector body
+/// of rules are skipped.
+fn css_rules(css: &str) -> Vec<CssRule> {
+    fn rules_in(text: &str, media: Option<&str>, out: &mut Vec<CssRule>) {
+        let bytes = text.as_bytes();
+        let mut i = 0;
+        let mut start = 0;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'{' => {
+                    let head = text[start..i].trim().to_string();
+                    let mut depth = 1;
+                    let mut j = i + 1;
+                    while j < bytes.len() && depth > 0 {
+                        match bytes[j] {
+                            b'{' => depth += 1,
+                            b'}' => depth -= 1,
+                            _ => {}
+                        }
+                        j += 1;
+                    }
+                    let body = &text[i + 1..j.saturating_sub(1)];
+                    if let Some(cond) = head.strip_prefix("@media") {
+                        rules_in(body, Some(cond.trim()), out);
+                    } else if !head.starts_with('@') {
+                        out.push(CssRule {
+                            media: media.map(str::to_string),
+                            selector: head.split_whitespace().collect::<Vec<_>>().join(" "),
+                            declarations: body
+                                .split(';')
+                                .map(|d| d.split_whitespace().collect::<Vec<_>>().join(" "))
+                                .filter(|d| !d.is_empty())
+                                .collect(),
+                        });
+                    }
+                    i = j;
+                    start = j;
+                    continue;
+                }
+                b';' if start < i && text[start..i].trim_start().starts_with('@') => {
+                    // A statement at-rule such as @import.
+                    start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+    }
+    let mut out = Vec::new();
+    rules_in(&strip_css_comments(css), None, &mut out);
+    out
+}
+
+/// `data-theme="system"` follows the operating system. Dark is the `:root`
+/// default, so the system theme only needs the light overrides, under
+/// `@media (prefers-color-scheme: light)`. Every `[data-theme="light"]` rule
+/// must have a system twin there with exactly the same declarations, and
+/// nothing may style the system theme that the light theme does not.
+pub fn check_system_theme_mirrors_light(tokens_css: &str) -> Result<(), Vec<String>> {
+    const LIGHT: &str = "[data-theme=\"light\"]";
+    const SYSTEM: &str = "[data-theme=\"system\"]";
+    const WHEN_LIGHT: &str = "(prefers-color-scheme: light)";
+    let rules = css_rules(tokens_css);
+    let mut errors = Vec::new();
+
+    let light: Vec<&CssRule> = rules
+        .iter()
+        .filter(|r| r.media.is_none() && r.selector.starts_with(LIGHT))
+        .collect();
+    let system: Vec<&CssRule> = rules
+        .iter()
+        .filter(|r| r.selector.contains(SYSTEM))
+        .collect();
+
+    if light.is_empty() {
+        errors.push("tokens.css has no [data-theme=\"light\"] rules to mirror".into());
+    }
+    for rule in &light {
+        let twin = rule.selector.replacen(LIGHT, SYSTEM, 1);
+        match system.iter().find(|s| s.selector == twin) {
+            None => errors.push(format!(
+                "tokens.css: `{}` has no `{twin}` twin under @media {WHEN_LIGHT}",
+                rule.selector
+            )),
+            Some(s) => {
+                if s.media.as_deref() != Some(WHEN_LIGHT) {
+                    errors.push(format!(
+                        "tokens.css: `{twin}` must sit under @media {WHEN_LIGHT}, not {:?}",
+                        s.media
+                    ));
+                }
+                if s.declarations != rule.declarations {
+                    errors.push(format!(
+                        "tokens.css: `{twin}` differs from `{}`; keep them identical\n  light:  {:?}\n  system: {:?}",
+                        rule.selector, rule.declarations, s.declarations
+                    ));
+                }
+            }
+        }
+    }
+    for s in &system {
+        let mirrored = light
+            .iter()
+            .any(|l| l.selector.replacen(LIGHT, SYSTEM, 1) == s.selector);
+        if !mirrored {
+            errors.push(format!(
+                "tokens.css: `{}` styles the system theme but has no [data-theme=\"light\"] original",
+                s.selector
+            ));
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors)
+    }
+}
+
 pub fn check_tailwind_theme_sync(vitruvian_css: &str) -> Result<(), Vec<String>> {
     let mut errors = Vec::new();
 
@@ -837,6 +980,9 @@ pub fn run_all_checks(pkg_dir: &Path) -> Result<(), Vec<String>> {
         all_errors.append(&mut e);
     }
     if let Err(mut e) = check_dark_light_theme_parity(&tokens_json, &tokens_css, &tokens_ts) {
+        all_errors.append(&mut e);
+    }
+    if let Err(mut e) = check_system_theme_mirrors_light(&tokens_css) {
         all_errors.append(&mut e);
     }
     if let Err(mut e) = check_tailwind_theme_sync(&vitruvian_css) {
@@ -1206,6 +1352,83 @@ mod tests {
         assert!(errs.iter().any(|e| e.contains("vitruvian-medallion.png")));
         assert!(errs.iter().any(|e| e.contains("vitruvian-mark.svg")));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_real_system_theme_mirrors_light() {
+        let (_, _, css, _, _, _) = load_real_files();
+        assert_eq!(check_system_theme_mirrors_light(&css), Ok(()));
+    }
+
+    const LIGHT_AND_SYSTEM: &str = r#"
+        :root { --color-bg: #0e1317; }
+        [data-theme="light"] { color-scheme: light; --color-bg: #eeebe4; }
+        /* twin */
+        @media (prefers-color-scheme: light) {
+          [data-theme="system"] { color-scheme: light; --color-bg: #eeebe4; }
+        }
+        [data-theme="light"] .term { background: #14191d; }
+        @media (prefers-color-scheme: light) {
+          [data-theme="system"] .term { background: #14191d; }
+        }
+    "#;
+
+    #[test]
+    fn test_accept_system_theme_twins() {
+        assert_eq!(check_system_theme_mirrors_light(LIGHT_AND_SYSTEM), Ok(()));
+    }
+
+    #[test]
+    fn test_reject_system_theme_value_drift() {
+        let css = LIGHT_AND_SYSTEM.replacen(
+            "[data-theme=\"system\"] { color-scheme: light; --color-bg: #eeebe4; }",
+            "[data-theme=\"system\"] { color-scheme: light; --color-bg: #ffffff; }",
+            1,
+        );
+        let errs = check_system_theme_mirrors_light(&css).unwrap_err();
+        assert!(errs.iter().any(|e| e.contains("differs")), "{errs:?}");
+    }
+
+    #[test]
+    fn test_reject_missing_system_theme_twin() {
+        let css = LIGHT_AND_SYSTEM.replacen(
+            "[data-theme=\"system\"] .term { background: #14191d; }",
+            "",
+            1,
+        );
+        let errs = check_system_theme_mirrors_light(&css).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("no `[data-theme=\"system\"] .term` twin")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn test_reject_system_theme_outside_light_media() {
+        let css = LIGHT_AND_SYSTEM.replacen(
+            "(prefers-color-scheme: light) {\n          [data-theme=\"system\"] {",
+            "(prefers-color-scheme: dark) {\n          [data-theme=\"system\"] {",
+            1,
+        );
+        let errs = check_system_theme_mirrors_light(&css).unwrap_err();
+        assert!(
+            errs.iter().any(|e| e.contains("must sit under")),
+            "{errs:?}"
+        );
+    }
+
+    #[test]
+    fn test_reject_system_theme_rule_without_light_original() {
+        let css = format!(
+            "{LIGHT_AND_SYSTEM}\n@media (prefers-color-scheme: light) {{ [data-theme=\"system\"] .card {{ color: red; }} }}"
+        );
+        let errs = check_system_theme_mirrors_light(&css).unwrap_err();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("no [data-theme=\"light\"] original")),
+            "{errs:?}"
+        );
     }
 
     #[test]
