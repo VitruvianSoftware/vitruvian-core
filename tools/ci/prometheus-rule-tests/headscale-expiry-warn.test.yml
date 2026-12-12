@@ -1,0 +1,59 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Unit tests for the `headscale` alert group in
+# gitops/argocd/platform/prometheus/applicationset.yaml, fed by
+# headscale-key-exporter and policy-sync (gitops/argocd/platform/headscale/).
+#
+# This file pins the 30-day warning: a credential (the CI pre-auth key
+# HEADSCALE_CI_AUTHKEY or Headplane's API key) under 30 days from expiry warns
+# after an hour, and a month out is a warning, not a page.
+#
+# Samples are 1m apart: sparser ones go stale between points (5m lookback),
+# which resets `for:` and the alert never fires. An empty Prometheus label is
+# no label, so the API key's user="" is simply absent here.
+#
+# promtool starts the clock at 0, so time() at eval_time T is T in seconds and
+# a series value of N days means "expires N days after the test starts".
+#
+# The headscale suite is split across four headscale-*.test.yml files so the
+# runner executes them in parallel instead of one long serial promtool run.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ------------------------------------------------------------ 30-day warn --
+  - interval: 1m
+    name: A key crossing 30 days left warns after an hour, not before
+    input_series:
+      # Expires half an hour before day 31: under 30 days left from 23h30m on.
+      - series: 'headscale_credential_expiration_timestamp_seconds{kind="preauthkey",id="5",name="tag:ci",user="james",reusable="true",ephemeral="true"}'
+        values: '2676600x1600'
+    alert_rule_test:
+      - eval_time: 23h
+        alertname: HeadscaleCredentialExpiringSoon
+        exp_alerts: []
+      # Condition true from 23h31m; `for: 1h` holds it pending until 24h31m.
+      - eval_time: 24h
+        alertname: HeadscaleCredentialExpiringSoon
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: HeadscaleCredentialExpiringSoon
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              pagerduty_service: cluster
+              kind: preauthkey
+              id: "5"
+              name: "tag:ci"
+              user: james
+              reusable: "true"
+              ephemeral: "true"
+            exp_annotations:
+              summary: "Headscale preauthkey tag:ci (id 5) expires in 29d 22h 30m 0s"
+              description: "Headscale preauthkey tag:ci (id 5, user james) expires in 29d 22h 30m 0s. Rotate it before then: what uses each key and how to rotate it is in gitops/argocd/platform/headscale/README.md. A key nothing uses any more can be expired instead (bazel run //tools/gitops:headscale-apikey-expire or :headscale -- preauthkeys expire), which also clears this alert."
+      # A month out is a warning, not a page.
+      - eval_time: 25h
+        alertname: HeadscaleCredentialExpiringImminently
+        exp_alerts: []

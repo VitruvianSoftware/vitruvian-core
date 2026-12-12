@@ -1,0 +1,42 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Unit tests for the `headscale` alert group in
+# gitops/argocd/platform/prometheus/applicationset.yaml, fed by
+# headscale-key-exporter and policy-sync (gitops/argocd/platform/headscale/).
+#
+# This file pins the quiet case: a credential a year from expiry, with a
+# healthy exporter, raises no alert at all.
+#
+# Samples are 1m apart: sparser ones go stale between points (5m lookback),
+# which resets `for:` and the alert never fires. An empty Prometheus label is
+# no label, so the API key's user="" is simply absent here.
+#
+# promtool starts the clock at 0, so time() at eval_time T is T in seconds and
+# a series value of N days means "expires N days after the test starts".
+#
+# The headscale suite is split across four headscale-*.test.yml files so the
+# runner executes them in parallel instead of one long serial promtool run.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ---------------------------------------------------------- far from it --
+  - interval: 1m
+    name: A credential a year out never alerts
+    input_series:
+      - series: 'headscale_credential_expiration_timestamp_seconds{kind="preauthkey",id="5",name="tag:ci",user="james",reusable="true",ephemeral="true"}'
+        values: '31536000x2900'
+      - series: 'headscale_key_exporter_up'
+        values: '1x2900'
+    alert_rule_test:
+      - eval_time: 47h
+        alertname: HeadscaleCredentialExpiringSoon
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: HeadscaleCredentialExpiringImminently
+        exp_alerts: []
+      - eval_time: 47h
+        alertname: HeadscaleKeyExporterDown
+        exp_alerts: []

@@ -62,7 +62,6 @@ rust_test(
     ] + glob(["testdata/*.json"]),
     crate = ":registry_trust_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(

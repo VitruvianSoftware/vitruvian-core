@@ -32,7 +32,10 @@ exports_files([
     "vitruvian-slack-mcp.test.yml",
     "oom.test.yml",
     "cnpg.test.yml",
-    "headscale.test.yml",
+    "headscale-expiry-healthy.test.yml",
+    "headscale-expiry-page.test.yml",
+    "headscale-expiry-warn.test.yml",
+    "headscale-exporter-and-policy-sync.test.yml",
     "mini-party.test.yml",
     "public-urls.test.yml",
     "vitruvian-relay.test.yml",
@@ -79,8 +82,9 @@ rust_binary(
 )
 
 # medium, not small: committed_prometheus_rule_suites_pass runs the real
-# promtool concurrently across every committed *.test.yml (10 suites),
-# dominated by headscale.test.yml (~18s locally, slower on CI runners).
+# promtool concurrently across every committed *.test.yml. The headscale
+# suite is split into four headscale-*.test.yml files so its long evaluations
+# (25h, 26h, 47h, 12h) run in parallel rather than as one serial promtool run.
 rust_test(
     name = "prometheus_rule_tests_lib_test",
     size = "medium",

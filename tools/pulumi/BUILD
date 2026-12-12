@@ -74,7 +74,6 @@ rust_test(
     size = "small",
     crate = ":pulumi_tools",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 # Rotate the Pulumi Cloud token CI uses: mint, check it works, store it as
