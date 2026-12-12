@@ -22,5 +22,5 @@
 /// and `atrium-extension/src/version_test.rs` holds the three to each other.
 public enum ToolVersion {
     /// Auto-managed by release-please. Do not edit manually.
-    public static let current = "1.54.0" // x-release-please-version
+    public static let current = "1.55.0" // x-release-please-version
 }

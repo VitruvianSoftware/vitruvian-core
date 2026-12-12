@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.54.0...vitruvian-speaker-v1.55.0) (2026-12-12)
+
+
+### Features
+
+* **speaker:** show the macOS permissions Speaker needs up front ([#6395](https://github.com/VitruvianSoftware/vitruvian-core/issues/6395)) ([3216707](https://github.com/VitruvianSoftware/vitruvian-core/commit/3216707e6dcd8f75c9907123a7e701a87bdd2f47))
+
 ## [1.54.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.53.1...vitruvian-speaker-v1.54.0) (2026-12-10)
 
 
