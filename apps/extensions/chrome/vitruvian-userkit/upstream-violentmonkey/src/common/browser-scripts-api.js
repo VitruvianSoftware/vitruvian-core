@@ -1,0 +1,51 @@
+import { i18n } from '.';
+import browser from './browser';
+
+export const INJECTED_DATA_ID = '1000';
+export const INJECTED_API_ID = '1001';
+export const extensionDetailsUrl = __.MV3 && `chrome://extensions/?id=${chrome.runtime.id}`;
+
+export const executeScript = __.MV3
+  ? async (tabId, code, runAt, frameId) => (await chrome.userScripts.execute({
+    js: [{code}],
+    injectImmediately: runAt === 'document_start' || !!runAt,
+    target: {tabId, frameIds: frameId == null ? undefined : [frameId]},
+  }))[0].result
+  : async (tabId, code, runAt, frameId) => (await browser.tabs.executeScript(tabId, {
+    code,
+    frameId,
+    [RUN_AT]: runAt,
+  }))[0];
+
+/** @return {Promise<?string>} Nothing on success, error text otherwise */
+export const registerInjector = async (isInstall) => {
+  let api;
+  try {
+    api = chrome.userScripts;
+    if (isInstall
+      || !(await api.getScripts({ ids: [INJECTED_API_ID] }))[0]?.js[0].file
+    ) await Promise.all([
+      api.configureWorld({
+        csp: "script-src 'self' 'unsafe-inline' 'unsafe-eval';" +
+          "style-src * 'unsafe-inline' data: blob:",
+        messaging: true,
+      }),
+      api.unregister().then(() => api.register([{
+        id: INJECTED_API_ID,
+        runAt: 'document_start',
+        allFrames: true,
+        matches: ['<all_urls>'],
+        js: [{ file: 'injected-web.js' }, { file: 'injected.js' }],
+      }])),
+    ]);
+  } catch (err) {
+    if (!api || /'userScripts\.\w+' is not available|No changes to loaded/.test(err.message)) {
+      // eslint-disable-next-line no-ex-assign
+      err = +navigator.userAgent.match(/chrom\D+(\d{3,})/i)?.[1] >= 138
+        ? i18n('userScriptsPermissionNote')
+        : i18n('userScriptsPermissionNoteOld');
+    }
+    if (isInstall) console.error(err);
+    return err;
+  }
+};

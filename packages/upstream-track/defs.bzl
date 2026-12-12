@@ -84,6 +84,10 @@ def upstream_tracking(
     sync_doc_file = "%s/%s" % (pkg, sync_doc) if pkg else sync_doc
     bazel_target = "//%s:%s" % (pkg, name)
     cache_slug = pkg.replace("/", "-") if pkg else upstream_name.lower().replace(" ", "-")
+    if name != "track_upstream":
+        # A package that tracks more than one upstream (one tracker per folder) needs a
+        # cache per tracker, or their clones of different repositories would collide.
+        cache_slug = "%s-%s" % (cache_slug, name)
 
     encoded_hints = _encode_watch_hints(watch_hints, watch_hint_excludes)
 

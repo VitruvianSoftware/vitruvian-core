@@ -1,0 +1,96 @@
+@import 'vars.css';
+
+.is-new-style .hide-if-new,
+.hidden {
+  display: none !important;
+}
+
+#sections {
+  padding-left: calc(var(--header-width) + var(--header-resizer-width));
+  .usercss & {
+    min-height: 0;
+    height: 100%;
+  }
+  h2 {
+    margin-top: 1rem;
+    margin-left: 1.7rem;
+  }
+}
+
+#details-wrapper {
+  label .icon,
+  label ~ .icon {
+    margin-left: .5rem;
+  }
+}
+
+.copied {
+  animation: copied 3s cubic-bezier(0, .4, .6, 1);
+}
+@keyframes copied {
+  from {
+    background-color: var(--accent-4);
+    outline: 2px solid var(--accent-3);
+  }
+  to {
+    outline: 2px solid transparent;
+  }
+}
+
+/************ full-width only ************/
+/* TODO: maybe move more rules here so we don't need to reset them in @media(max-width: 850px) */
+@media screen and (min-width: 851px), compact {
+  #header {
+    .i::after {
+      content: none;
+    }
+  }
+  #header > :not(#details-wrapper):not(#header-resizer) {
+    margin-left: $pad;
+    margin-right: $pad;
+  }
+  #basic-info {
+    margin-top: $pad025;
+    margin-bottom: $pad;
+    flex-wrap: wrap;
+  }
+  #save {
+    max-width: calc(100% - var(--pedal-w, 0px));
+  }
+  .usercss #save-button + button {
+    --pedal-w: 20px;
+    width: var(--pedal-w);
+  }
+  #publish[open],
+  #details-wrapper details:not([open]) {
+    flex: 0 0 auto;
+  }
+  #details-wrapper {
+    overflow-y: hidden;
+    h2 {
+      max-width: calc(var(--header-width) - 2*$pad);
+      font-size: 16px;
+    }
+    > details {
+      &[open] {
+        overflow-y: auto;
+        overscroll-behavior-y: contain;
+        position: relative;
+        > summary {
+          top: 0;
+          position: sticky;
+          background: var(--header-bg);
+        }
+      }
+      &[open]:not(:last-child) {
+        margin-bottom: $pad05;
+      }
+      &:last-child {
+        padding-bottom: $pad;
+      }
+    }
+  }
+  #sections-list {
+    flex-shrink: 10;
+  }
+}

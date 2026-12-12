@@ -1,0 +1,34 @@
+{
+  "$comment": "The extensions built into Vitruvian Userkit. tools/assemble.mjs reads this; see README.md#tenants.",
+  "tenants": [
+    {
+      "id": "stylus",
+      "label": "Stylus",
+      "tab": "Styles",
+      "upstream": "upstream-stylus",
+      "messages": { "field": "cmd", "present": false },
+      "views": { "popup": "/popup.html", "dashboard": "/manage.html" },
+      "optionsUrl": "/manage.html"
+    },
+    {
+      "id": "vm",
+      "label": "Violentmonkey",
+      "tab": "Scripts",
+      "upstream": "upstream-violentmonkey",
+      "messages": { "field": "cmd", "present": true },
+      "views": {
+        "popup": "/popup/index.html",
+        "dashboard": "/options/index.html"
+      },
+      "optionsUrl": "/options/index.html"
+    }
+  ],
+  "offscreenReasons": [
+    "BLOBS",
+    "CLIPBOARD",
+    "DOM_PARSER",
+    "MATCH_MEDIA",
+    "WORKERS"
+  ],
+  "badgeColor": "#3b6cf6"
+}

@@ -128,6 +128,13 @@ _IGNORE_GLOBS = [
     # transcribe.cpp headers (MIT); keep upstream files verbatim.
     "apps/extensions/atrium/vitruvian-scribe/upstream/**",
     "apps/extensions/atrium/vitruvian-scribe/third_party/**",
+    # Vitruvian Userkit's verbatim upstreams: Stylus (GPL-3.0) and Violentmonkey
+    # (MIT). Byte-identical to upstream so syncs diff cleanly (UPSTREAM.md there);
+    # :add must never write a header into them.
+    "apps/extensions/chrome/vitruvian-userkit/upstream-stylus/**",
+    "apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/**",
+    # The extension's GPL-3.0 licence text, which must stay verbatim.
+    "apps/extensions/chrome/vitruvian-userkit/LICENSE",
 ]
 
 _LICENSE_FLAG = "mit"

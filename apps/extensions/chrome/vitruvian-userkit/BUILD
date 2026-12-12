@@ -1,0 +1,106 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Vitruvian Userkit: Stylus (GPL-3.0) and Violentmonkey (MIT) in one Chrome extension.
+
+Hand-written. The two upstream-*/ folders are verbatim upstream source, built with
+their own toolchains by :build, so gazelle must not generate targets inside them.
+"""
+
+# gazelle:ignore
+# gazelle:exclude upstream-stylus
+# gazelle:exclude upstream-violentmonkey
+
+load("@aspect_rules_js//js:defs.bzl", "js_test")
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("//packages/upstream-track:defs.bzl", "upstream_tracking")
+
+HOST_FILES = glob(["host/**"])
+
+js_test(
+    name = "tenant_chrome_test",
+    size = "small",
+    data = ["host/tenant-chrome.js"],
+    entry_point = "tests/tenant-chrome.test.mjs",
+)
+
+js_test(
+    name = "assemble_test",
+    size = "small",
+    data = HOST_FILES + [
+        "tenants.json",
+        "tools/assemble.mjs",
+    ],
+    entry_point = "tests/assemble.test.mjs",
+)
+
+# Builds both upstreams at their vendored commits and assembles the extension:
+#   bazel run //apps/extensions/chrome/vitruvian-userkit:build -- --out <dir>
+# Not a build action: each upstream installs its own pinned dependencies with pnpm.
+sh_binary(
+    name = "build",
+    srcs = ["tools/build.sh"],
+    data = HOST_FILES + [
+        "tenants.json",
+        "tools/assemble.mjs",
+        "tools/notices.mjs",
+    ],
+)
+
+# Loads an assembled extension into Chrome and checks both tenants end to end:
+#   bazel run //apps/extensions/chrome/vitruvian-userkit:e2e -- <extension dir>
+sh_binary(
+    name = "e2e",
+    srcs = ["tests/e2e.sh"],
+    data = [
+        "tests/cdp.mjs",
+        "tests/e2e.mjs",
+    ],
+)
+
+upstream_tracking(
+    name = "track_stylus",
+    changes = "local-changes-stylus.tsv",
+    local_subdir = "upstream-stylus",
+    test_name = "stylus_upstream_test",
+    upstream_branch = "master",
+    upstream_name = "Stylus",
+    upstream_url = "https://github.com/openstyles/stylus",
+    watch_hints = {
+        "src/manifest": "Stylus manifest changed: run :build; tools/assemble.mjs fails on a manifest key it has no merge rule for.",
+        "src/background/offscreen.js": "Stylus offscreen handling changed: check host/sw-host.js tenantOffscreen still covers it (tests/e2e.mjs).",
+        "src/js/msg.js": "Stylus message format changed: check tenants.json `messages` still tells its messages from Violentmonkey's.",
+    },
+)
+
+upstream_tracking(
+    name = "track_violentmonkey",
+    changes = "local-changes-violentmonkey.tsv",
+    local_subdir = "upstream-violentmonkey",
+    test_name = "violentmonkey_upstream_test",
+    upstream_branch = "master",
+    upstream_name = "Violentmonkey",
+    upstream_url = "https://github.com/violentmonkey/violentmonkey",
+    watch_hints = {
+        "src/manifest.yml": "Violentmonkey manifest changed: run :build; tools/assemble.mjs fails on a manifest key it has no merge rule for.",
+        "src/background/utils/offscreen.js": "Violentmonkey offscreen handling changed: check host/sw-host.js tenantOffscreen still covers it (tests/e2e.mjs).",
+        "src/common/handlers.js": "Violentmonkey message format changed: check tenants.json `messages` still tells its messages from Stylus's.",
+    },
+)
