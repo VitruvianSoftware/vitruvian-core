@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.110.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.109.0...vitruvian-atrium-v3.110.0) (2026-12-12)
+
+
+### Features
+
+* **atrium:** show Local Network, Bluetooth and System Events in the permissions step ([#6401](https://github.com/VitruvianSoftware/vitruvian-core/issues/6401)) ([d5c3737](https://github.com/VitruvianSoftware/vitruvian-core/commit/d5c3737c7dfe9f31755a2f1b70261884f5070911))
+
 ## [3.109.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.108.0...vitruvian-atrium-v3.109.0) (2026-12-11)
 
 
