@@ -472,9 +472,12 @@ final class MeetingCoreTests: XCTestCase {
     }
 
     func testNotesFitOneCallOrGoInParts() async throws {
-        let segments = (0..<60).map { i in
-            segment(Int64(i), i % 2 == 0 ? .microphone : .system, Int64(i) * 5_000, Int64(i) * 5_000 + 4_000,
-                    "This is line number \(i) about the quarterly roadmap and its risks.")
+        var segments: [MeetingSegment] = []
+        for i in 0..<60 {
+            let track: MeetingTrack = i % 2 == 0 ? .microphone : .system
+            let start = Int64(i) * 5_000
+            let line = "This is line number \(i) about the quarterly roadmap and its risks."
+            segments.append(segment(Int64(i), track, start, start + 4_000, line))
         }
         let roomy = FakeGenerator()
         let notes = try await MeetingNotesWriter.write(meeting: meeting(durationMs: 300_000), segments: segments,
@@ -735,9 +738,11 @@ final class MeetingCoreTests: XCTestCase {
         record.app = "Zoom"
         try store.save(record)
         for i in 0..<40 {
-            try store.appendSegment(meetingID: record.id, NewMeetingSegment(
-                track: i % 2 == 0 ? .microphone : .system, startMs: Int64(i) * 10_000, endMs: Int64(i) * 10_000 + 5_000,
-                text: "Line \(i) about the launch checklist and the budget review."))
+            let track: MeetingTrack = i % 2 == 0 ? .microphone : .system
+            let start = Int64(i) * 10_000
+            let text = "Line \(i) about the launch checklist and the budget review."
+            try store.appendSegment(meetingID: record.id,
+                                    NewMeetingSegment(track: track, startMs: start, endMs: start + 5_000, text: text))
         }
         return store
     }

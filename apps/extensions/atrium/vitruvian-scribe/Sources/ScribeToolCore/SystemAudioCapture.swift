@@ -278,12 +278,12 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
     }
 
     private func teardownPipeline() {
-        let old: Pipeline? = stateLock.withLock {
+        let previous: Pipeline? = stateLock.withLock {
             let current = pipeline
             pipeline = nil
             return current
         }
-        guard let old else { return }
+        guard let old = previous else { return }
         AudioDeviceStop(old.aggregate, old.proc)
         Self.destroyAggregate(old.aggregate, ioProc: old.proc)
     }

@@ -144,6 +144,9 @@ extension MeetingController {
     // MARK: - Settings
 
     public func settingsBlocks(choices: Bool, sections: Bool) -> [UIBlock] {
+        // An app without ui.composer ignores submitTitle and clearOnSubmit; Return still submits.
+        let save: UIText? = host.supports(.composer) ? "Save" : nil
+        let clears: Bool? = host.supports(.composer) ? true : nil
         var blocks: [UIBlock] = [divider(), heading("Meetings", section: sections ? true : nil)]
         if !isSupported {
             blocks.append(text("Recording meetings needs macOS 14.4 or later.", style: .caption))
@@ -204,7 +207,7 @@ extension MeetingController {
         blocks.append(toggle("mset_export", "Save Markdown after each meeting", isOn: settings.autoExport))
         blocks.append(field("mset_export_folder", title: "Markdown folder", value: settings.exportFolder,
                             placeholder: .plain(settings.exportFolderURL(home: env.home).path),
-                            submitTitle: "Save"))
+                            submitTitle: save))
 
         // Notes
         if choices {
@@ -218,7 +221,7 @@ extension MeetingController {
         if kind.hasModelChoice {
             let placeholder = kind.defaultModel.isEmpty ? "The CLI's default model" : kind.defaultModel
             blocks.append(field("mset_provider_model", title: "Model", value: settings.summaryModels[kind.rawValue] ?? "",
-                                placeholder: .plain(placeholder), submitTitle: "Save"))
+                                placeholder: .plain(placeholder), submitTitle: save))
         }
         if kind.secretKey != nil {
             let saved = env.secrets.hasSavedKey(for: kind)
@@ -226,14 +229,14 @@ extension MeetingController {
                 ? .plain("Saved: \(SecretStore.masked(env.secrets.key(for: kind) ?? ""))")
                 : "Paste your API key"
             blocks.append(field("mset_provider_key", title: "API key", value: nil, placeholder: placeholder,
-                                kind: .secret, submitTitle: "Save", clearOnSubmit: true))
+                                kind: .secret, submitTitle: save, clearOnSubmit: clears))
             if saved {
                 blocks.append(button("mset_provider_key_clear", "Remove Saved Key", style: .destructive))
             }
         }
         if kind == .ollama {
             blocks.append(field("mset_ollama_url", title: "Ollama address", value: settings.ollamaBaseURL,
-                                placeholder: "http://localhost:11434", submitTitle: "Save"))
+                                placeholder: "http://localhost:11434", submitTitle: save))
         }
         blocks.append(toggle("mset_autonotes", "Write notes when a meeting ends", isOn: settings.autoSummarize))
         blocks.append(button("mset_provider_test", "Test Notes Provider", style: .plain))
@@ -374,8 +377,8 @@ extension MeetingController {
     }
 
     func testNotesProvider() {
-        let kind = MeetingNotesProviders.effectiveKind(settings, appleIntelligenceAvailable: env.appleIntelligenceAvailable())
-        guard let kind else {
+        let chosen = MeetingNotesProviders.effectiveKind(settings, appleIntelligenceAvailable: env.appleIntelligenceAvailable())
+        guard let kind = chosen else {
             providerCheck = settings.summaryProvider == .off
                 ? "Notes are off."
                 : "Apple Intelligence isn't available on this Mac. Choose another provider."
@@ -521,6 +524,7 @@ extension MeetingController {
 
     private func detailPage(_ meeting: MeetingRecord) -> UITree {
         let sections = host.supports(.sections)
+        let composer = host.supports(.composer)
         let isLive = live?.meetingID == meeting.id
         let segments = (try? env.store.segments(meetingID: meeting.id)) ?? []
         let turns = MeetingFormat.turns(segments, meeting: meeting)
@@ -553,7 +557,8 @@ extension MeetingController {
         }
 
         if !isLive {
-            blocks.append(field("mw_title", title: "Title", value: meeting.title, submitTitle: "Rename"))
+            blocks.append(field("mw_title", title: "Title", value: meeting.title,
+                                submitTitle: composer ? UIText.plain("Rename") : nil))
             blocks += actionBlocks(meeting)
         }
 
@@ -599,7 +604,7 @@ extension MeetingController {
             if let key = renamingSpeaker {
                 blocks.append(field("mw_speaker_name", title: .plain("Name for \(meeting.speakerName(key))"),
                                     value: meeting.speakerNames[key] ?? "", placeholder: "A name",
-                                    submitTitle: "Save"))
+                                    submitTitle: composer ? UIText.plain("Save") : nil))
                 blocks.append(button("mw_speaker_cancel", "Cancel", style: .plain))
             } else {
                 blocks.append(list("mw_speakers", keys.map { key -> UIListRow in
@@ -644,7 +649,7 @@ extension MeetingController {
         if blocks.count > UILimits.maxBlocks {
             blocks = Array(blocks.prefix(UILimits.maxBlocks))
         }
-        return UITree(blocks: blocks, scrollToBottom: isLive ? true : nil)
+        return UITree(blocks: blocks, scrollToBottom: isLive && composer ? true : nil)
     }
 
     private func actionBlocks(_ meeting: MeetingRecord) -> [UIBlock] {
