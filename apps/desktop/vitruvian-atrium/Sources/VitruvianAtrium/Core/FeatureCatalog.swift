@@ -339,7 +339,10 @@ extension AppFeature {
     package var permissions: [AppPermission] {
         switch self {
         case .notchGestures: return []
-        case .notchTimer, .notchAccessories: return []
+        case .notchTimer: return []
+        // Accessory alerts list the paired devices and listen for them to
+        // connect and disconnect (NotchAccessoryConnectionMonitor).
+        case .notchAccessories: return [.bluetooth]
         case .notchLyrics, .notchQueue: return []
         // Session logs and the saved limits sit in the home folder, outside
         // every protected location, and no sign-in or keychain item is used.
@@ -595,6 +598,10 @@ extension AppFeature {
             case (.notchLiveEqualizer, .audioCapture):
                 return isAvailable(.notch) && boolFor(DefaultsKey.notchEnabled)
                     && !(stringFor(DefaultsKey.notchHiddenModules) ?? "").split(separator: ",").contains("music")
+            case (.notchAccessories, .bluetooth):
+                // The island has to be on, and so does the Power monitor
+                // whose battery reads the alerts follow (NotchAccessorySupport).
+                return isAvailable(.notch) && boolFor(DefaultsKey.notchEnabled) && isAvailable(.monitorPower)
             case (.screenRecorder, .audioCapture):
                 return boolFor(DefaultsKey.recorderSystemAudio)
             case (.screenRecorder, .microphone):
@@ -661,10 +668,19 @@ extension AppPermission {
     /// Microphone row is used by the recorder when its microphone is on, and
     /// by Vitruvian Scribe whenever it dictates. A row for a grant tools may
     /// use says so, and never suggests taking it back.
+    ///
+    /// That is every grant. A tool's manifest names the host features it
+    /// uses (`Capability`), not the macOS grants it needs, so Atrium cannot
+    /// tell which grants a tool relies on; the catalog says a tool "is a
+    /// separate program with every permission Vitruvian has". Notifications
+    /// are included: a tool's alerts go out through Atrium. The switch has
+    /// no `default` so a new permission has to be decided here.
     package var isUsedByTools: Bool {
         switch self {
-        case .microphone, .localNetwork, .automationSystemEvents: return true
-        default: return false
+        case .accessibility, .screenRecording, .fullDiskAccess, .filesAndFolders, .notifications,
+             .automationFinder, .automationPlayback, .automationSystemEvents, .audioCapture, .microphone,
+             .camera, .appManagement, .calendar, .localNetwork, .bluetooth:
+            return true
         }
     }
 }

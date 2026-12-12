@@ -5,7 +5,7 @@
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium 使用各個 App 的音訊，用來在混音器中調整它們的音量、驅動 Dynamic Island 的音樂音柱，以及在你開始的螢幕錄製中加入 Mac 的聲音。不會有任何資料離開你的 Mac。";
 
 /* macOS Bluetooth permission prompt. */
-"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium 僅使用藍牙讀取已連接周邊裝置的電池電量。不會有任何資料離開你的 Mac。";
+"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium 使用藍牙讀取已連接周邊裝置的電池電量，並在已配對的配件連線、中斷連線或電量不足時顯示 Dynamic Island 提醒。不會有任何資料離開你的 Mac。";
 
 /* macOS Local Network permission prompt. */
 "NSLocalNetworkUsageDescription" = "你加入 Vitruvian Atrium 的工具會使用你的區域網路：Vitruvian Speaker 尋找你的 Google Home 和 Nest 揚聲器以播放通知，Vitruvian Hub 在你的 Nest Hub 顯示器上顯示儀表板，Vitruvian TV 控制你的電視，Vitruvian Remote 連接到你的手機。";

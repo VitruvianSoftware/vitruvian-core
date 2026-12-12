@@ -5,7 +5,7 @@
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium는 믹서에서 앱별 볼륨을 조절하고 Dynamic Island의 음악 막대를 움직이며 시작한 화면 기록에 Mac의 소리를 담기 위해 각 앱의 오디오를 사용합니다. 어떤 것도 Mac 밖으로 나가지 않습니다.";
 
 /* macOS Bluetooth permission prompt. */
-"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium는 연결된 주변 기기의 배터리 잔량을 읽는 데만 Bluetooth를 사용합니다. 어떤 데이터도 Mac 밖으로 전송되지 않습니다.";
+"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium는 연결된 주변 기기의 배터리 잔량을 읽고, 페어링된 액세서리가 연결되거나 연결이 끊기거나 배터리가 부족해질 때 Dynamic Island 알림을 보여 주기 위해 Bluetooth를 사용합니다. 어떤 데이터도 Mac 밖으로 전송되지 않습니다.";
 
 /* macOS Local Network permission prompt. */
 "NSLocalNetworkUsageDescription" = "Vitruvian Atrium에 추가한 도구는 로컬 네트워크를 사용합니다. Vitruvian Speaker는 안내 방송을 위해 Google Home 및 Nest 스피커를 찾고, Vitruvian Hub는 Nest Hub 디스플레이에 대시보드를 표시하고, Vitruvian TV는 TV를 제어하며, Vitruvian Remote는 휴대폰에 연결합니다.";

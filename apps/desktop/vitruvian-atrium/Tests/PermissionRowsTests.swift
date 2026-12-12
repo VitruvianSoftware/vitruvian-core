@@ -31,11 +31,13 @@ enum PermissionRowsTests {
     private static func rows(_ suite: TestSuite) {
         suite.expect(added.allSatisfy { AppPermission.allCases.contains($0) },
                      "Settings › Permissions and the first-run step list Local Network, Bluetooth and System Events")
-        suite.expect(AppPermission.allCases.filter { $0.isUsedByTools }
-                        == [.microphone, .localNetwork, .automationSystemEvents],
-                     "Microphone (Vitruvian Scribe), Local Network and System Events are the grants tools may use")
-        suite.expect(AppFeature.dependents(on: .bluetooth) == [.monitorPower],
-                     "Bluetooth is used by the Power monitor, which reads the battery of connected devices")
+        // A tool is a child process with Atrium's grants, and its manifest
+        // does not say which ones it needs, so any grant may be a tool's.
+        // Taking one back for being "unused" would break a tool.
+        suite.expect(AppPermission.allCases.allSatisfy { $0.isUsedByTools },
+                     "every grant may be used by a tool, so no row tells a person to turn one off")
+        suite.expect(AppFeature.dependents(on: .bluetooth) == [.notchAccessories, .monitorPower],
+                     "Bluetooth is used by Accessory alerts and by the Power monitor's battery reads")
         suite.expect(AppFeature.dependents(on: .localNetwork).isEmpty
                         && AppFeature.dependents(on: .automationSystemEvents).isEmpty,
                      "no feature of Atrium's own uses Local Network or System Events")
@@ -60,6 +62,8 @@ enum PermissionRowsTests {
                          "the Local Network row names the tools that use it in \(language.rawValue)")
             suite.expect(AppPermission.automationSystemEvents.explainer(hub).contains("Vitruvian Remote"),
                          "the System Events row names Vitruvian Remote in \(language.rawValue)")
+            suite.expect(AppPermission.bluetooth.explainer(hub).contains("Dynamic Island"),
+                         "the Bluetooth row names Dynamic Island's accessory alerts in \(language.rawValue)")
             suite.expect(AppPermission.microphone.explainer(hub).contains("Vitruvian Scribe"),
                          "the Microphone row names Vitruvian Scribe's dictation in \(language.rawValue)")
             suite.expect(!hub.localNetworkPressRequest.isEmpty && !hub.localNetworkChecking.isEmpty
@@ -105,11 +109,28 @@ enum PermissionRowsTests {
         suite.expect(Rules.usageLines(for: .microphone, featureNames: ["Screen recorder"], hub: hub)
                         == [String(format: hub.usedByFormat, "Screen recorder"), hub.usedByTools],
                      "Microphone with the recorder's microphone on names the recorder, then the tools")
-        suite.expect(Rules.usageLines(for: .camera, featureNames: [], hub: hub) == [hub.usedByNone]
-                        && Rules.suggestsRevoking(.camera, isGranted: true, featureNames: [])
-                        && !Rules.suggestsRevoking(.camera, isGranted: false, featureNames: [])
-                        && !Rules.suggestsRevoking(.camera, isGranted: true, featureNames: ["Camera preview"]),
-                     "a grant only features use is called unused, and offered for revoking, only when nothing on uses it")
+        // The grants that used to say "none of your active features" and
+        // suggest turning them off: a tool may be using each of them.
+        for permission in AppPermission.allCases {
+            suite.expect(Rules.usageLines(for: permission, featureNames: [], hub: hub) == [hub.usedByTools]
+                            && !Rules.suggestsRevoking(permission, isGranted: true, featureNames: []),
+                         "\(permission) with no feature on says tools can use it and never suggests revoking it")
+        }
+        // Accessory alerts need Bluetooth whenever the island and the Power
+        // monitor are on, and the row names them; with the island off they do not.
+        func bluetoothUsers(notchOn: Bool, available: Set<AppFeature> = Set(AppFeature.allCases)) -> [AppFeature] {
+            AppFeature.activeFeatures(using: .bluetooth,
+                                      isAvailable: { available.contains($0) },
+                                      boolFor: { ($0 == DefaultsKey.notchEnabled && notchOn) || $0 == DefaultsKey.notchAccessoriesEnabled },
+                                      stringFor: { _ in nil })
+        }
+        suite.expect(bluetoothUsers(notchOn: true).contains(.notchAccessories),
+                     "with the island on, the Bluetooth row names Accessory alerts")
+        suite.expect(!bluetoothUsers(notchOn: false).contains(.notchAccessories),
+                     "with the island off, Accessory alerts are not listed under Bluetooth")
+        suite.expect(!bluetoothUsers(notchOn: true, available: Set(AppFeature.allCases).subtracting([.monitorPower]))
+                        .contains(.notchAccessories),
+                     "without the Power monitor, Accessory alerts do not run and are not listed")
         // While the macOS dialog is up a read looks refused: only allowed, or
         // the end of the wait, settles a request.
         let wait = Permissions.localNetworkAnswerWait
@@ -146,8 +167,11 @@ enum PermissionRowsTests {
             let events = table["NSAppleEventsUsageDescription"] as? String ?? ""
             suite.expect(events.contains("Vitruvian Speaker") && events.contains("Vitruvian Remote"),
                          "the Automation prompt names Speaker's media pausing and Remote's agent (\(language))")
+            let bluetooth = table["NSBluetoothAlwaysUsageDescription"] as? String ?? ""
+            suite.expect(bluetooth.contains("Dynamic Island"),
+                         "the Bluetooth prompt names Dynamic Island's accessory alerts as well as battery levels (\(language))")
             guard language != "en" else { continue }
-            for key in ["NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription"] {
+            for key in ["NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription"] {
                 suite.expect((table[key] as? String) != (info[key] as? String),
                              "\(key) is translated (\(language))")
             }
@@ -166,12 +190,31 @@ enum PermissionRowsTests {
         #if canImport(MacPermissions)
         let info = ShippedResource.dictionary("Resources/Info.plist")
         suite.expect(info != nil, "Info.plist reads back from the app directory")
-        let shown: [MacPermission] = [.bluetooth, .localNetwork, .microphone, .camera, .calendars, .automation,
-                                      .downloadsFolder, .desktopFolder, .documentsFolder]
+        // Every grant the hub lists, so a new AppPermission without its
+        // usage string fails here. The switch has no default: a new case has
+        // to say which macOS permission it is.
+        func macPermissions(_ permission: AppPermission) -> [MacPermission] {
+            switch permission {
+            case .accessibility: return [.accessibility]
+            case .screenRecording: return [.screenRecording]
+            case .fullDiskAccess: return [.fullDiskAccess]
+            case .filesAndFolders: return [.downloadsFolder, .desktopFolder, .documentsFolder]
+            case .notifications: return [.notifications]
+            case .automationFinder, .automationPlayback, .automationSystemEvents: return [.automation]
+            case .microphone: return [.microphone]
+            case .camera: return [.camera]
+            case .calendar: return [.calendars]
+            case .localNetwork: return [.localNetwork]
+            case .bluetooth: return [.bluetooth]
+            case .audioCapture, .appManagement: return []
+            }
+        }
+        let shown = AppPermission.allCases.flatMap(macPermissions)
         let requirements = shown.map { PermissionRequirement($0, reason: "") }
         let missing = missingUsageDescriptionKeys(for: requirements, infoDictionary: info)
         suite.expect(missing.isEmpty, "Info.plist carries a usage string for every row that needs one, missing \(missing)")
-        suite.expect(missingUsageDescriptionKeys(for: requirements, infoDictionary: [:]).count == shown.count,
+        suite.expect(missingUsageDescriptionKeys(for: requirements, infoDictionary: [:]).count
+                        == Set(shown.flatMap(\.usageDescriptionKeys)).count,
                      "the check finds each key when Info.plist has none")
         // Under the hardened runtime, a usage string also needs its entitlement,
         // or macOS refuses the prompt silently.

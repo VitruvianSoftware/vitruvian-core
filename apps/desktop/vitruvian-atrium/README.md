@@ -42,9 +42,10 @@ Reading a status never shows a macOS dialog; only a button press may.
 
 Extensions and tools you add run as Vitruvian Atrium's own child processes, so
 they run with Atrium's permissions: macOS asks on Atrium's behalf and shows
-Atrium's name in the dialog. The rows marked *tools* are there for them. Atrium
-can't see what a tool uses, so those rows say tools can use them and never
-suggest revoking the grant, even when no feature of Atrium's own is using it.
+Atrium's name in the dialog. Atrium can't see what a tool uses, and a tool's manifest does not say which
+grants it needs, so every row says tools can use it and none ever suggests
+revoking the grant, even when no feature of Atrium's own is using it. The rows
+marked *tools* are the ones a tool is known to use today.
 
 | Permission | Why | Needed? |
 | --- | --- | --- |
@@ -60,7 +61,7 @@ suggest revoking the grant, even when no feature of Atrium's own is using it.
 | Camera | The camera preview | Optional |
 | App Management | Updating or removing apps the package manager installed | Optional |
 | Calendars | Upcoming events in the Dynamic Island | Optional |
-| Bluetooth | The Power monitor's battery levels for Bluetooth mice, keyboards and headphones | Optional |
+| Bluetooth | The Power monitor's battery levels for Bluetooth mice, keyboards and headphones; Dynamic Island's accessory alerts when a paired device connects, disconnects or runs low | Optional |
 | Local Network (*tools*) | Vitruvian Speaker, Hub, TV and Remote find your speakers, displays, TV and phone | Optional |
 | System Events automation (*tools*) | Vitruvian Remote's agent presses keys and controls media players | Optional |
 

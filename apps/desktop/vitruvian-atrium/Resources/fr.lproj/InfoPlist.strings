@@ -5,7 +5,7 @@
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium utilise le son de chaque app pour régler son volume dans le mixeur, pour animer les barres de musique de Dynamic Island et pour inclure le son du Mac dans les enregistrements d'écran que vous lancez. Rien ne quitte votre Mac.";
 
 /* macOS Bluetooth permission prompt. */
-"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium utilise le Bluetooth uniquement pour lire la batterie des périphériques connectés. Rien ne quitte votre Mac.";
+"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium utilise le Bluetooth pour lire la batterie des périphériques connectés et pour afficher des alertes Dynamic Island quand un accessoire associé se connecte, se déconnecte ou n'a presque plus de batterie. Rien ne quitte votre Mac.";
 
 /* macOS Local Network permission prompt. */
 "NSLocalNetworkUsageDescription" = "Les outils que vous ajoutez à Vitruvian Atrium utilisent votre réseau local. Vitruvian Speaker trouve vos enceintes Google Home et Nest pour diffuser des annonces, Vitruvian Hub affiche des tableaux de bord sur vos écrans Nest Hub, Vitruvian TV contrôle votre téléviseur et Vitruvian Remote se connecte à votre téléphone.";
