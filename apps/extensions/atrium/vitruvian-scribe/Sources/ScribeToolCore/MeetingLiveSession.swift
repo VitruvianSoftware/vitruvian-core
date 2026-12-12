@@ -172,9 +172,11 @@ public final class MeetingLiveSession: @unchecked Sendable {
             enqueue(utterance, originMs: originMs, kind: kind)
         }
         let heard = heardSystemAudio
+        let micCount = micSamples
+        let systemCount = systemSamples
         queue.async { [self] in
             completion(MeetingLiveSummary(segments: stored, echoes: echoes, heardSystemAudio: heard,
-                                          micSamples: micSamples, systemSamples: systemSamples,
+                                          micSamples: micCount, systemSamples: systemCount,
                                           failures: failures))
         }
     }

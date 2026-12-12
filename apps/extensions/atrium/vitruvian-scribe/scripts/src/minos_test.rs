@@ -105,7 +105,11 @@ fn thin_images(data: &[u8]) -> Vec<&[u8]> {
 
 /// Each loaded dylib's path and whether its load is weak.
 fn dylib_loads(image: &[u8]) -> Vec<(String, bool)> {
-    assert_eq!(le32(image, 0), MH_MAGIC_64, "bin/tool slice is not a 64-bit Mach-O");
+    assert_eq!(
+        le32(image, 0),
+        MH_MAGIC_64,
+        "bin/tool slice is not a 64-bit Mach-O"
+    );
     let ncmds = le32(image, 16) as usize;
     let mut at = 32;
     let mut loads = Vec::new();
@@ -116,7 +120,10 @@ fn dylib_loads(image: &[u8]) -> Vec<(String, bool)> {
             let name_at = at + le32(image, at + 8) as usize;
             let raw = &image[name_at..at + size];
             let end = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
-            loads.push((String::from_utf8_lossy(&raw[..end]).into_owned(), cmd == LC_LOAD_WEAK_DYLIB));
+            loads.push((
+                String::from_utf8_lossy(&raw[..end]).into_owned(),
+                cmd == LC_LOAD_WEAK_DYLIB,
+            ));
         }
         at += size;
     }
@@ -130,7 +137,10 @@ fn frameworks_newer_than_the_apps_oldest_macos_load_weakly() {
     for image in thin_images(&data) {
         for (path, weak) in dylib_loads(image) {
             if NEWER_FRAMEWORKS.iter().any(|f| path.contains(f)) {
-                assert!(weak, "bin/tool loads {path} strongly; it must be weak (-weak_framework)");
+                assert!(
+                    weak,
+                    "bin/tool loads {path} strongly; it must be weak (-weak_framework)"
+                );
             }
         }
     }

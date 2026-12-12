@@ -119,7 +119,7 @@ public final class MeetingController: @unchecked Sendable {
     public internal(set) var live: LiveMeeting?
     /// Meetings being processed, by id, with the step under way.
     public internal(set) var processing: [String: String] = [:]
-    private var tasks: [String: Task<Void, Never>] = [:]
+    var tasks: [String: Task<Void, Never>] = [:]
     public internal(set) var recent: [MeetingRecord] = []
     /// A detected call waiting for an answer (its app's bundle id).
     public internal(set) var offer: String?
@@ -134,7 +134,8 @@ public final class MeetingController: @unchecked Sendable {
     var windowMeetingID: String?
     var windowQuery = ""
     var windowHits: [MeetingSearchHit] = []
-    var windowPage: Int?
+    /// The transcript page shown, or nil for the default (the end while recording).
+    var windowPageIndex: Int?
     var renamingSpeaker: String?
     var confirmingDelete = false
     var lastWindowRender: Date?

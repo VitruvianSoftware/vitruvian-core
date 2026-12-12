@@ -135,7 +135,7 @@ extension MeetingController {
 
     func showInWindow(_ meetingID: String?) {
         windowMeetingID = meetingID
-        windowPage = nil
+        windowPageIndex = nil
         renamingSpeaker = nil
         confirmingDelete = false
         windowDirty = true
@@ -614,7 +614,7 @@ extension MeetingController {
         // Transcript, a page at a time to stay within a panel's size.
         blocks.append(heading("Transcript", section: sections ? true : nil))
         let pages = max(1, (turns.count + Self.turnsPerPage - 1) / Self.turnsPerPage)
-        let page = min(pages - 1, max(0, windowPage ?? (isLive ? pages - 1 : 0)))
+        let page = min(pages - 1, max(0, windowPageIndex ?? (isLive ? pages - 1 : 0)))
         if turns.isEmpty {
             blocks.append(text(.plain(isLive ? "Listening… lines appear a few seconds after each pause."
                                              : "No speech was transcribed."), style: .caption))
@@ -707,15 +707,15 @@ extension MeetingController {
             guard let id = windowMeetingID, let meeting = try? env.store.meeting(id: id) else { return .keep }
             let turns = MeetingFormat.turns((try? env.store.segments(meetingID: id)) ?? [], meeting: meeting).count
             let pages = max(1, (turns + Self.turnsPerPage - 1) / Self.turnsPerPage)
-            let current = windowPage ?? (live?.meetingID == id ? pages - 1 : 0)
-            windowPage = min(pages - 1, max(0, current + (block == "mw_page_next" ? 1 : -1)))
+            let current = windowPageIndex ?? (live?.meetingID == id ? pages - 1 : 0)
+            windowPageIndex = min(pages - 1, max(0, current + (block == "mw_page_next" ? 1 : -1)))
         case "mw_chapters":
             guard let id = windowMeetingID, let row = event.row, row.hasPrefix("c_"),
                   let index = Int(row.dropFirst(2)), let meeting = try? env.store.meeting(id: id),
                   let chapters = meeting.notes?.chapters, index < chapters.count else { return .keep }
             let turns = MeetingFormat.turns((try? env.store.segments(meetingID: id)) ?? [], meeting: meeting)
             let position = turns.firstIndex { $0.startMs >= chapters[index].startMs } ?? 0
-            windowPage = position / Self.turnsPerPage
+            windowPageIndex = position / Self.turnsPerPage
         case "mw_title":
             guard event.kind == .submit, let value = event.text else { return .keep }
             let title = MeetingFormat.oneLine(value)
