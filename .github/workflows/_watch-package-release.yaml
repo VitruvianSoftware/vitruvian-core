@@ -1,0 +1,171 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: _watch-package-release
+
+# Reusable release workflow for a Wear OS package released as downloadable
+# APKs (daytona-platinum, vitruvian-watch):
+# 1. release-please (_release-please.yaml) authors the release PR from
+#    conventional commits under inputs.code-path and, when it merges, cuts the
+#    GitHub Release (tag: <package>-vX.Y.Z).
+# 2. publish-package builds the package's Rust publish script with
+#    rustc-build.sh and runs it: it packages and signs every APK on Linux,
+#    computes a SHA-256 sidecar for each, and attaches them to the release.
+# 3. check-release confirms the release holds every APK and sidecar,
+#    non-empty, and that each checksum matches.
+#
+# The caller keeps the workflow `name:`, the `on:` triggers and the
+# `permissions:`. Secrets reach this workflow through `secrets: inherit`:
+# SYNC_APP_PRIVATE_KEY (release-please) and, when inputs.setup-bazel is true,
+# BUILDBUDDY_API_KEY (publish-package).
+
+on:
+  workflow_call:
+    inputs:
+      code-path:
+        description: 'The release-please package path, e.g. "apps/mobile/vitruvian-watch/apps".'
+        required: true
+        type: string
+      package:
+        description: 'The release-please component, which is also the tag prefix, e.g. "vitruvian-watch".'
+        required: true
+        type: string
+      display-name:
+        description: 'What the APKs are, for the publish step title, e.g. "Wear OS release APKs".'
+        required: true
+        type: string
+      scripts-dir:
+        description: 'The directory holding the publish script crate (src/lib.rs and src/publish_main.rs).'
+        required: true
+        type: string
+      scripts-lib:
+        description: 'The binary name rustc-build.sh builds the publish script as, under /tmp.'
+        required: true
+        type: string
+      apks:
+        description: 'Space-separated APK base names; each release holds <name>-<version>.apk and its .sha256.'
+        required: true
+        type: string
+      timeout-minutes:
+        description: 'The publish-package job timeout.'
+        required: true
+        type: number
+      setup-bazel:
+        description: 'Free runner disk space and set up Bazel (with BUILDBUDDY_API_KEY) before publishing.'
+        required: false
+        type: boolean
+        default: false
+      tag:
+        description: "The caller's workflow_dispatch tag. When set, release-please is skipped and that tag is packaged and uploaded."
+        required: false
+        type: string
+        default: ""
+
+jobs:
+  # Shared release-please job (_release-please.yaml): authors the release PR
+  # and cuts the GitHub Release, with the merge-queue dequeue/rearm around it.
+  release-please:
+    uses: ./.github/workflows/_release-please.yaml
+    with:
+      code-path: ${{ inputs.code-path }}
+      tag: ${{ inputs.tag }}
+    secrets: inherit
+
+  publish-package:
+    needs: release-please
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    concurrency:
+      group: ${{ inputs.package }}-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
+      cancel-in-progress: false
+    env:
+      BUILDBUDDY_API_KEY: ${{ inputs.setup-bazel && secrets.BUILDBUDDY_API_KEY || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+
+      - name: Free up runner disk space
+        if: ${{ inputs.setup-bazel }}
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up Bazel
+        if: ${{ inputs.setup-bazel }}
+        uses: ./.github/actions/setup-bazel
+
+      - name: Publish downloadable ${{ inputs.display-name }}
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          VERSION: ${{ needs.release-please.outputs.version || '' }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SCRIPTS_DIR: ${{ inputs.scripts-dir }}
+          SCRIPTS_LIB: ${{ inputs.scripts-lib }}
+        run: |
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp "${SCRIPTS_LIB}" "${SCRIPTS_DIR}/src/lib.rs" "${SCRIPTS_DIR}/src/publish_main.rs"
+          BUILD_WORKSPACE_DIRECTORY="$GITHUB_WORKSPACE" "/tmp/${SCRIPTS_LIB}"
+
+  check-release:
+    needs: [release-please, publish-package]
+    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - name: Check the release has every file
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          PACKAGE: ${{ inputs.package }}
+          APKS: ${{ inputs.apks }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${TAG#"${PACKAGE}"-v}"
+          read -ra apks <<<"${APKS}"
+          files=()
+          for apk in "${apks[@]}"; do
+            files+=("${apk}-${version}.apk" "${apk}-${version}.apk.sha256")
+          done
+          listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
+            --jq '.assets[] | "\(.name)\t\(.size)"')"
+          printf '%s\n' "${listing}"
+          missing=0
+          for file in "${files[@]}"; do
+            size="$(awk -F '\t' -v f="${file}" '$1 == f { print $2 }' <<<"${listing}")"
+            if [[ -z "${size}" || "${size}" == "0" ]]; then
+              echo "::error::${TAG} has no ${file}"
+              missing=1
+            fi
+          done
+          if [[ "${missing}" -ne 0 ]]; then
+            exit 1
+          fi
+          patterns=()
+          for file in "${files[@]}"; do
+            patterns+=(--pattern "${file}")
+          done
+          dir="$(mktemp -d)"
+          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${dir}" "${patterns[@]}"
+          (
+            cd "${dir}"
+            for apk in "${apks[@]}"; do
+              sha256sum -c "${apk}-${version}.apk.sha256"
+            done
+          )

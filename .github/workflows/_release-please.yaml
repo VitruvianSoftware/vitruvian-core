@@ -20,9 +20,10 @@
 
 # Reusable release-please job for one single-package release-please config.
 # Called by the plain release workflows (gravastar-mouse, iot-vitruvian-deck,
-# vitruvian-github, vitruvian-sdk), by the two Watch APK release workflows
-# (daytona-platinum, vitruvian-watch) and by _tool-release.yaml for the
-# Atrium extensions. It authors the release PR from conventional commits
+# vitruvian-github, vitruvian-sdk), by the two macOS app release workflows
+# (vitruvian-courier, vitruvian-speaker), by _watch-package-release.yaml for
+# the two Watch APK release workflows (daytona-platinum, vitruvian-watch) and
+# by _tool-release.yaml for the Atrium extensions. It authors the release PR from conventional commits
 # under inputs.code-path and, when that PR merges, cuts the GitHub Release.
 #
 # The caller keeps the workflow `name:` (catalog-bump.yaml's workflow_run

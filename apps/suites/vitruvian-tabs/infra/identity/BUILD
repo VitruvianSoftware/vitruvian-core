@@ -52,7 +52,7 @@ delivery(
     ],
     extra_paths = [
         "apps/suites/vitruvian-tabs/infra/identity/",
-        "\\.github/workflows/_vitruvian-tabs-identity-apply\\.yaml",
+        "\\.github/workflows/_identity-stack-apply\\.yaml",
     ],
     github_environment = "foundation-proj-{env}",
     kind = "pulumi",

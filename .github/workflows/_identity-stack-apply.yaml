@@ -18,29 +18,38 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-name: _vitruvian-tabs-identity-apply
+name: _identity-stack-apply
 
-# Reusable single-env apply of the vitruvian-tabs identity stack
-# (apps/suites/vitruvian-tabs/infra/identity). The caller is the GENERATED
-# .github/workflows/delivery-vitruvian-tabs.yaml (its vitruvian-tabs-identity-<env> jobs, rendered from
-# the delivery() unit in apps/suites/vitruvian-tabs/infra/identity/BUILD), which invokes it once per
-# env in a sequential dev -> nonproduction -> production chain, each leg gated by
-# its own foundation-proj-<env> GitHub Environment. The hand-written
-# identity-stack caller it replaced was deleted in Phase 3.
+# Reusable single-env apply of an app's identity stack (<app>/infra/identity).
+# The callers are the GENERATED delivery-<app>.yaml workflows (their
+# <app>-identity-<env> jobs, rendered by //tools/delivery/gen from the
+# render = "reusable" delivery() unit in each app's infra/identity/BUILD), which
+# invoke it once per env in a sequential dev -> nonproduction -> production
+# chain, each leg gated by its own foundation-proj-<env> GitHub Environment.
+# Today that is oauth-user-inspector and vitruvian-tabs; each had its own copy
+# of this file until they were merged into this one.
 #
 # IDENTITY: runs as the PER-ENV foundation-proj-<env> service account (the
 # stage-4 projects SA for that leaf, which created the env's oss-floating project
-# and set its IAM in stage-4). It covers this stack's resources — deploy/runtime
-# SA create, per-app project IAM, Cloudflare-token secret IAM — with no new
+# and set its IAM in stage-4). It covers this stack's resources (deploy/runtime
+# SA create, per-app project IAM, Cloudflare-token secret IAM) with no new
 # grant. This stack does NOT enable any API (the siteverification enable each
 # env's self-verify path needs lives in the foundation project factory's
 # ActivateApis for every prj-{env}-bu1-oss-floating project, declared as the
-# project owner — plus a one-time manual console enable per project, the API
+# project owner, plus a one-time manual console enable per project, the API
 # being console-only).
 
 on:
   workflow_call:
     inputs:
+      app:
+        description: App whose identity stack this is (names the concurrency group, step and summary label)
+        required: true
+        type: string
+      working-directory:
+        description: The identity stack's Pulumi project directory (<app>/infra/identity)
+        required: true
+        type: string
       stack:
         description: Pulumi stack / env (development | nonproduction | production)
         required: true
@@ -58,7 +67,7 @@ jobs:
   apply:
     # Serialize applies of the SAME stack; never cancel an in-flight pulumi up.
     concurrency:
-      group: vitruvian-tabs-identity-stack-deploy-${{ inputs.stack }}
+      group: ${{ inputs.app }}-identity-stack-deploy-${{ inputs.stack }}
       cancel-in-progress: false
     runs-on: ubuntu-26.04
     timeout-minutes: 60
@@ -85,22 +94,22 @@ jobs:
       - name: Install Pulumi
         uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
 
-      - name: Pulumi up (vitruvian-tabs identity / ${{ inputs.stack }})
+      - name: Pulumi up (${{ inputs.app }} identity / ${{ inputs.stack }})
         id: pulumi
         uses: ./.github/actions/pulumi-run-captured
         with:
           command: up
           stack: ${{ inputs.stack }}
-          working-directory: apps/suites/vitruvian-tabs/infra/identity
+          working-directory: ${{ inputs.working-directory }}
           pulumi-access-token: ${{ secrets.PULUMI_ACCESS_TOKEN }}
 
       # Render the pulumi output digest onto the run's step-summary page via the
       # shared composite (.github/actions/pulumi-summary). Runs even when the
-      # deploy fails so the failure — and what it touched — is surfaced.
+      # deploy fails so the failure (and what it touched) is surfaced.
       - name: Pulumi digest → step summary
         if: always()
         uses: ./.github/actions/pulumi-summary
         with:
-          label: vitruvian-tabs-identity-${{ inputs.stack }}
+          label: ${{ inputs.app }}-identity-${{ inputs.stack }}
           out-file: ${{ runner.temp }}/pulumi-out.txt
           exit-code: ${{ steps.pulumi.outputs['exit-code'] || steps.pulumi.outputs.exit_code }}

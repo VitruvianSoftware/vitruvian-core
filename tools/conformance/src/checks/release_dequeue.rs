@@ -558,7 +558,7 @@ pub fn check_release_dequeue(ctx: &Context) {
                 &found,
                 &wanted,
                 &why,
-                "copy the 'Build //tools/ci:release_pr_dequeue', 'Take a stale release PR out of the merge queue' and rearm steps from vitruvian-courier-release.yaml, with this workflow's own COMPONENT and CODE_PATH",
+                "call ./.github/workflows/_release-please.yaml instead, or copy its 'Build //tools/ci:release_pr_dequeue', 'Take a stale release PR out of the merge queue' and rearm steps, with this workflow's own COMPONENT and CODE_PATH",
             );
         }
     }
@@ -584,7 +584,8 @@ mod tests {
         Some(CONFIG.to_string())
     }
 
-    /// vitruvian-courier-release.yaml's release-please job, as it must be.
+    /// A release-please job, as it must be (vitruvian-courier-release.yaml's,
+    /// from before it called _release-please.yaml).
     const GOOD: &str = "\
 name: vitruvian-courier-release
 on:
