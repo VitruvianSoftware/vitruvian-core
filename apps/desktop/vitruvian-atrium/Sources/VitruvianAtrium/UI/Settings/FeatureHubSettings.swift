@@ -1061,7 +1061,12 @@ package struct PermissionsPortalSections: View {
 
     /// A line under the status, for the one row whose state needs words.
     private func note(for permission: AppPermission) -> String? {
-        permission == .localNetwork ? PermissionRowRules.note(for: permissions.localNetwork, hub: hub) : nil
+        switch permission {
+        case .localNetwork: return PermissionRowRules.note(for: permissions.localNetwork, hub: hub)
+        // A kept answer, shown while System Events is not running.
+        case .automationSystemEvents: return permissions.systemEventsNote
+        default: return nil
+        }
     }
 
     private func automationStatus(_ target: Permissions.AutomationTarget) -> PermissionPortalRow.Status {

@@ -26,6 +26,7 @@ enum PermissionRowsTests {
         prompts(suite)
         usageDescriptions(suite)
         statusReads(suite)
+        systemEventsMemory(suite)
     }
 
     private static func rows(_ suite: TestSuite) {
@@ -257,6 +258,82 @@ enum PermissionRowsTests {
         suite.expect(state == .some(.notChecked),
                      "Local Network reads not checked until Atrium has asked, got \(String(describing: state))")
         suite.expect(Date().timeIntervalSince(started) < 1, "reading Local Network before asking browses nothing")
+    }
+
+    #if canImport(MacPermissions)
+    /// macOS checks with one Automation answer and System Events running or not.
+    private struct SystemEventsChecks: PermissionChecks {
+        let running: Bool
+        let answer: PermissionStatus
+        func accessibility() -> PermissionStatus { .unknown }
+        func screenRecording() -> PermissionStatus { .unknown }
+        func tcc(_ service: String) -> PermissionStatus { .unknown }
+        func notifications() async -> PermissionStatus { .unknown }
+        func contacts() -> PermissionStatus { .unknown }
+        func calendars() -> PermissionStatus { .unknown }
+        func reminders() -> PermissionStatus { .unknown }
+        func photos() -> PermissionStatus { .unknown }
+        func microphone() -> PermissionStatus { .unknown }
+        func camera() -> PermissionStatus { .unknown }
+        func speechRecognition() -> PermissionStatus { .unknown }
+        func bluetooth() -> PermissionStatus { .unknown }
+        func inputMonitoring() -> PermissionStatus { .unknown }
+        func isInstalled(bundleID: String) -> Bool { true }
+        func isRunning(bundleID: String) -> Bool { running }
+        // macOS answers only while the target runs.
+        func automation(bundleID: String) -> PermissionStatus { running ? answer : .unknown }
+        func localNetworkProbe(serviceType: String) async -> PermissionStatus { .unknown }
+    }
+    #endif
+
+    /// System Events answers only while it runs, so the row keeps the last
+    /// definite answer across launches.
+    private static func systemEventsMemory(_ suite: TestSuite) {
+        #if canImport(MacPermissions)
+        let name = "vitru.tests.system-events-memory.\(UUID().uuidString)"
+        guard let defaults = ScratchDefaults.suite(named: name) else {
+            suite.expect(false, "a test opens a defaults suite for System Events")
+            return
+        }
+        typealias Reading = Permissions.SystemEventsReading
+        func read(running: Bool, _ answer: PermissionStatus) -> Reading? {
+            waitFor { () async -> Reading in
+                await Permissions.readSystemEvents(in: ScratchDefaults.suite(named: name)!,
+                                                   checks: SystemEventsChecks(running: running, answer: answer))
+            }
+        }
+        let first = read(running: false, .unknown)
+        suite.expect(first?.status == .notDeterminable && first?.rememberedNote == nil,
+                     "System Events reads can't check before any answer was seen, got \(String(describing: first))")
+
+        _ = read(running: true, .granted)
+        let live = read(running: true, .granted)
+        suite.expect(live?.status == .granted && live?.rememberedNote == nil,
+                     "a live answer is shown as live, with no age")
+        let remembered = read(running: false, .unknown)
+        suite.expect(remembered?.status == .granted,
+                     "a remembered granted answer shows when System Events is not running, got \(String(describing: remembered))")
+        suite.expect(remembered?.rememberedNote?.hasPrefix("Allowed as of ") == true,
+                     "the remembered answer says it is remembered, got \(String(describing: remembered?.rememberedNote))")
+
+        _ = read(running: false, .unknown)
+        suite.expect(read(running: false, .unknown)?.status == .granted,
+                     "reads that cannot tell never overwrite a remembered answer")
+
+        _ = read(running: true, .denied)
+        suite.expect(read(running: false, .unknown)?.status == .denied,
+                     "a differing definite live answer replaces the remembered one")
+
+        // An ask's answer is kept the same way.
+        Permissions.rememberSystemEvents(.granted, in: defaults)
+        suite.expect(read(running: false, .unknown)?.status == .granted,
+                     "the answer to the row's own request is remembered")
+        Permissions.rememberSystemEvents(.notDeterminable, in: defaults)
+        suite.expect(read(running: false, .unknown)?.status == .granted,
+                     "an ask that got no answer leaves the remembered one")
+        #else
+        suite.expect(true, "remembering System Events needs the permissions package (Bazel builds only)")
+        #endif
     }
 
     /// What an async read returned, handed back to the main thread.

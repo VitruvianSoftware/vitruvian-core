@@ -77,8 +77,12 @@ Two rows behave differently because of how macOS works:
   row reads "Checking…", for up to 30 seconds. macOS has no link to the Local
   Network page either: Open System Settings opens Privacy & Security, and the
   row says to choose Local Network there.
-- **System Events automation** reads "can't check" while System Events is not
-  running, which is most of the time. Request starts it, hidden, and asks.
+- **System Events automation**: macOS only answers while System Events is
+  running, which is most of the time not. Atrium keeps the last allowed or
+  not-allowed answer, from a read or from Request, and shows it with its age
+  ("Allowed as of 5 minutes ago") when it can't check live. It reads "can't
+  check" only until the first answer. Request starts System Events, hidden,
+  and asks.
 
 ## Releases
 
