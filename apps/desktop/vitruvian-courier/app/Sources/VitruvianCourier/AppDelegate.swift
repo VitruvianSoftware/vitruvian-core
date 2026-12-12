@@ -152,6 +152,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var permissionsSubscriptions = Set<AnyCancellable>()
     /// True once this run has offered the permissions step (or found nothing to offer), so it opens at most once.
     private var permissionsStepOffered = false
+    private var notificationAsker: LaunchNotificationAsker?
+    private var stepCloseObserver: (any NSObjectProtocol)?
     /// Held for as long as Vitruvian Courier runs: without it, App Nap slows a Vitruvian Courier whose window is closed or hidden, and
     /// the engine's messages, and so notifications, come late. It still lets the Mac sleep when idle.
     private var appNapActivity: NSObjectProtocol?
@@ -464,12 +466,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notifications = coordinator
         // A snooze that ends: the chat is back, with a notification.
         inbox.onSnoozeEnded = { [weak coordinator] row in coordinator?.announceSnoozeEnded(row) }
-        coordinator.start()
+        startNotificationAsk(coordinator)
         model.start()
         presentPermissionsStepAfterSetup()
         if lifecycle.shouldHideMainWindowOnLaunch {
             DispatchQueue.main.async { NSApp.hide(nil) }
         }
+    }
+
+    /// The launch-time notification ask: now when the permissions step has been shown before, else when the step's
+    /// window closes (the step has its own Notifications row; see `LaunchNotificationAsk`).
+    private func startNotificationAsk(_ coordinator: NotificationCoordinator) {
+        let asker = LaunchNotificationAsker(
+            decision: LaunchNotificationAsk.decide(requirements: permissionCenter.requirements, defaults: .standard),
+            ask: { [weak coordinator] in coordinator?.requestPermission() })
+        notificationAsker = asker
+        stepCloseObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { note in
+            nonisolated(unsafe) let closing = note.object
+            MainActor.assumeIsolated {
+                guard let window = closing as? NSWindow, window.windowController is PermissionsWindowController else { return }
+                asker.stepClosed()
+            }
+        }
+        asker.launch()
     }
 
     /// Courier has no sign-in of its own: the first thing a person does is link a chat account, through the sign-in

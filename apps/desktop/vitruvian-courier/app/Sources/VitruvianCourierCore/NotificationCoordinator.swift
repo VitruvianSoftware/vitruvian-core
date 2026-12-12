@@ -308,8 +308,9 @@ public final class NotificationCoordinator {
         isAppLocked() || !AppLockGate.shared.canPerform(.other)
     }
 
-    /// Asks for permission to notify; the app calls it once at launch.
-    public func start() {
+    /// Asks for permission to notify. The app calls it once, at launch or when the permissions step closes
+    /// (`LaunchNotificationAsk`).
+    public func requestPermission() {
         delivery.requestPermission()
     }
 

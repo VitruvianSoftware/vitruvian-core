@@ -201,7 +201,7 @@ A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vit
 
 ## Permissions
 
-After you link your first chat network, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. The window and Settings only look at the status; macOS asks when you click a row, or the first time a feature needs it. The one exception is Notifications: Vitruvian Courier asks for it when it starts, before the window opens. Skipping the window loses nothing else: each other feature still asks at the moment you use it. The two iMessage rows matter only if you link iMessage.
+After you link your first chat network, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. The window and Settings only look at the status; macOS asks when you click a row, or the first time a feature needs it. The one exception is Notifications: if you have seen the window before, Vitruvian Courier asks for it when it starts (macOS shows a dialog only if you never answered). If you have not, it waits until the window closes, so you are not asked twice. On a new install the window opens once you link a network, so the ask comes then. Skipping the window loses nothing else: each other feature still asks at the moment you use it. The two iMessage rows matter only if you link iMessage.
 
 | Permission | Why | Optional |
 |---|---|---|

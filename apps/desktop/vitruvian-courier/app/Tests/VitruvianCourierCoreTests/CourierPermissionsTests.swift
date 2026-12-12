@@ -102,3 +102,41 @@ final class CourierPermissionsTests: XCTestCase {
         return (candidates.first { FileManager.default.fileExists(atPath: $0.path) } ?? candidates[0]).path
     }
 }
+
+final class LaunchNotificationAskTests: XCTestCase {
+    func testDecision() {
+        XCTAssertEqual(LaunchNotificationAsk.decide(stepPending: true), .whenTheStepCloses)
+        XCTAssertEqual(LaunchNotificationAsk.decide(stepPending: false), .now)
+    }
+
+    func testDecisionFollowsTheOnboardingRecord() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "LaunchNotificationAskTests-\(UUID().uuidString)"))
+        let requirements = CourierPermissions.requirements()
+        XCTAssertEqual(LaunchNotificationAsk.decide(requirements: requirements, defaults: defaults), .whenTheStepCloses)
+        PermissionsOnboarding.markShown(requirements, defaults: defaults)
+        XCTAssertEqual(LaunchNotificationAsk.decide(requirements: requirements, defaults: defaults), .now)
+    }
+
+    @MainActor
+    func testStepPendingAsksNothingAtLaunchThenOnceWhenItCloses() {
+        var asks = 0
+        let asker = LaunchNotificationAsker(decision: .whenTheStepCloses) { asks += 1 }
+        asker.launch()
+        XCTAssertEqual(asks, 0, "no ask while the step is still to come")
+        asker.stepClosed()
+        XCTAssertEqual(asks, 1)
+        asker.stepClosed()
+        XCTAssertEqual(asks, 1, "asked once")
+    }
+
+    @MainActor
+    func testAlreadyOnboardedAsksAtLaunchOnly() {
+        var asks = 0
+        let asker = LaunchNotificationAsker(decision: .now) { asks += 1 }
+        asker.launch()
+        XCTAssertEqual(asks, 1)
+        asker.stepClosed()
+        asker.launch()
+        XCTAssertEqual(asks, 1)
+    }
+}
