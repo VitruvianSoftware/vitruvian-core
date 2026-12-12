@@ -505,6 +505,67 @@ final class DragSectionTests: XCTestCase {
         controller.window?.close()
     }
 
+    /// The host replaced its center while the panel is open: the drag
+    /// section, docking and System Settings going away all follow the new
+    /// center from then on, and the old center's rows no longer reach the
+    /// panel. Its pane was this panel's, so it is forgotten.
+    func testAPanelMovedToAnotherCenterFollowsItsRows() async throws {
+        let rowA = PermissionRequirement(.fullDiskAccess, reason: "r", origin: .helper(appURL: relay))
+        let a = PermissionCenter(
+            requirements: [rowA], local: FakeSource(),
+            helper: ChangingSource([rowA.id: RequirementStatus(overall: .denied)]), asker: FakeAsker(), pollInterval: 60)
+        await a.refresh()
+        let rowB = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: relay))
+        let b = PermissionCenter(
+            requirements: [rowB], local: FakeSource(),
+            helper: ChangingSource([rowB.id: RequirementStatus(overall: .notDetermined)]), asker: FakeAsker(),
+            pollInterval: 60)
+        await b.refresh()
+        let controller = PermissionsWindowController(
+            appName: "Example", center: a, sidecar: sidecarEnvironment(), dropGuide: dropEnvironment(macOS27_2_1),
+            spotlight: FakeSpotlight(), onClose: nil)
+        let guide = controller.guide
+        a.openSettings(rowA.id)
+        XCTAssertEqual(guide.section?.rowID, rowA.id)
+        XCTAssertTrue(controller.sidecar.isFollowing)
+        // Stopped, so the next pane to open shows whether it docks the panel.
+        controller.sidecar.stop()
+
+        controller.replaceCenter(with: b, appName: "Example")
+        XCTAssertNil(guide.section, "B hasn't opened a pane")
+        XCTAssertNil(a.lastOpenedPane, "A's pane was this panel's")
+        XCTAssertNil(a.askPresenter)
+        XCTAssertTrue(b.askPresenter === controller.promptGuide)
+
+        a.openSettings(rowA.id)
+        XCTAssertNil(guide.section, "A's rows no longer reach the panel")
+        XCTAssertFalse(controller.sidecar.isFollowing, "nor does A opening a pane")
+
+        b.openSettings(rowB.id)
+        XCTAssertEqual(guide.section?.rowID, rowB.id, "B's rows pick the section")
+        XCTAssertTrue(controller.sidecar.isFollowing, "B opening a pane docks the panel")
+
+        // System Settings closes: B's drag steps go, A's pane isn't touched.
+        for _ in 0..<3 { controller.sidecar.apply(snapshot: [settingsWindow]) }
+        controller.sidecar.apply(snapshot: [])
+        XCTAssertFalse(controller.sidecar.isFollowing)
+        XCTAssertNil(b.lastOpenedPane)
+        XCTAssertNil(guide.section)
+        XCTAssertEqual(a.lastOpenedPane, rowA.id)
+
+        // The same center again changes nothing.
+        b.openSettings(rowB.id)
+        controller.replaceCenter(with: b, appName: "Example")
+        XCTAssertEqual(b.lastOpenedPane, rowB.id)
+        XCTAssertEqual(guide.section?.rowID, rowB.id)
+
+        // Closing tears down B's side and leaves A alone.
+        controller.window?.close()
+        XCTAssertNil(b.lastOpenedPane)
+        XCTAssertNil(b.askPresenter)
+        XCTAssertEqual(a.lastOpenedPane, rowA.id, "closing leaves A alone")
+    }
+
     /// Minimised and then quit: the parked panel finds it gone.
     func testTheSectionGoesWhenSettingsQuitsWhileParked() async throws {
         let (controller, center, _) = await openedPanel(macOS27_2_1)
