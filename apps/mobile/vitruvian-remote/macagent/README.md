@@ -577,7 +577,7 @@ per-app consent that no install script can grant:
 - **Screen Recording** lets your phone see the screen (`GET /v1/screen`, the *Screenshot → clip* macro). Until it is allowed, `/v1/screen` answers `503` and the macro shows `could not create image from display`. Neither pretends it worked.
 - **Accessibility** lets your phone move the pointer, type and press keys.
 - **Full Disk Access** (optional) lets commands run through `/v1/exec` open files anywhere without asking each time.
-- **Automation of System Events** lets the agent press keys for presenter mode. An AppleScript that drives another app (Music, Spotify, QuickTime, VLC, Safari, Chrome, Finder) prompts the first time and is refused if the prompt is not answered on the Mac.
+- **Automation of System Events** lets the agent press keys for presenter mode. An AppleScript that drives another app (Music, Spotify, QuickTime, VLC, IINA, Safari, Chrome, Arc, Brave, Finder) prompts the first time and is refused if the prompt is not answered on the Mac.
 - **Local Network** (optional) is only needed with `--lan` ("Allow local Wi-Fi / LAN connections") or KDE Connect devices on your network.
 
 Grant them to **Vitruvian Remote Agent**: launchd starts the binary inside

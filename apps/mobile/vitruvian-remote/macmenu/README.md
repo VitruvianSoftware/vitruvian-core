@@ -37,7 +37,7 @@ a window that lists its permissions and keeps them live while it is open:
 - **Screen Recording** lets your phone see the screen and take screenshots.
 - **Accessibility** lets your phone move the pointer, type and press keys.
 - **Full Disk Access** (optional) lets commands run from your phone open files anywhere without asking each time.
-- **Automation of System Events** lets the helper press keys for presenter mode. Each media player (Music, Spotify, QuickTime, VLC, Safari, Chrome) asks once more on first use.
+- **Automation of System Events** lets the helper press keys for presenter mode. Each media player (Music, Spotify, QuickTime, VLC, IINA, Safari, Chrome, Arc, Brave) asks once more on first use.
 - **Local Network** (optional) is only needed with "Allow local Wi-Fi / LAN connections" or KDE Connect devices on your network.
 
 The window also opens by itself

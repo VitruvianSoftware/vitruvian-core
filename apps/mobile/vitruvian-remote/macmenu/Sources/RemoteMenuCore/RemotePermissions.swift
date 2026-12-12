@@ -55,7 +55,7 @@ public enum RemotePermissions {
                 optional: true),
             row(
                 .automation,
-                "Lets the Mac helper press keys for presenter mode through System Events. Music, Spotify, QuickTime, VLC, Safari and Chrome each ask once more the first time you use their media controls.",
+                "Lets the Mac helper press keys for presenter mode through System Events. Music, Spotify, QuickTime, VLC, IINA, Safari, Chrome, Arc and Brave each ask once more the first time you use their media controls.",
                 targets: [systemEvents]),
             row(
                 .localNetwork,
