@@ -595,8 +595,10 @@ rust_test(
     name = "vitruvian_code_scripts_lib_test",
     size = "small",
     crate = ":vitruvian_code_scripts_lib",
-    # bundle.rs reads Resources/node.entitlements next to the program.
+    # bundle.rs reads Resources/node.entitlements and Resources/Info.plist next
+    # to the program.
     data = [
+        "Resources/Info.plist",
         "Resources/node.entitlements",
     ],
     edition = "2021",

@@ -248,6 +248,8 @@ nothing ("Skip for now" is always there), and the same rows are in
 permission. Checking a status never shows a dialog; only a click on a row's
 button does. Code's own notification request waits until the step closes, so
 the two never ask at once, and someone who skips the step is still asked once.
+When the step does not show (someone who has already been through it), Code
+asks at launch, as it always has.
 
 | Permission | Why | Optional |
 |---|---|---|

@@ -368,7 +368,100 @@ mod tests {
         assert!(plist.contains("<string>1.2.3</string>"));
         assert!(plist.contains("com.vitruviansoftware.code"));
         assert!(plist.contains("<key>NSAppleEventsUsageDescription</key>"));
+        // Every usage string in the checked-in Info.plist reaches the packaged app.
+        for key in usage_keys(&source_info_plist()) {
+            assert!(
+                plist.contains(&format!("<key>{}</key>", key)),
+                "packaged Info.plist lost {}",
+                key
+            );
+        }
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn source_info_plist() -> String {
+        fs::read_to_string("apps/desktop/vitruvian-code/macos/Resources/Info.plist")
+            .or_else(|_| fs::read_to_string("macos/Resources/Info.plist"))
+            .or_else(|_| fs::read_to_string("Resources/Info.plist"))
+            .expect("read Resources/Info.plist")
+    }
+
+    fn usage_keys(plist: &str) -> Vec<String> {
+        plist
+            .split("<key>")
+            .skip(1)
+            .filter_map(|p| p.split("</key>").next())
+            .filter(|k| k.starts_with("NS") && k.ends_with("UsageDescription"))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn release_info_plist_keeps_every_usage_string_and_sets_the_version() {
+        let source = source_info_plist();
+        let keys = usage_keys(&source);
+        assert!(
+            keys.len() >= 20,
+            "expected the full usage list, got {}",
+            keys.len()
+        );
+        let out = bundle::release_info_plist(&source, "9.8.7").unwrap();
+        for key in &keys {
+            assert!(out.contains(&format!("<key>{}</key>", key)), "lost {}", key);
+        }
+        assert!(out.contains("<key>CFBundleShortVersionString</key>\n    <string>9.8.7</string>"));
+        assert!(out.contains("<key>CFBundleVersion</key>\n    <string>9.8.7</string>"));
+        assert!(out.contains("<string>VitruvianCode</string>"));
+        assert!(out.contains("<string>com.vitruviansoftware.code</string>"));
+        // Comments survive too.
+        assert!(out.contains("<!--"));
+    }
+
+    #[test]
+    fn release_info_plist_fails_when_a_required_key_is_missing() {
+        let source = source_info_plist();
+        for key in [
+            "CFBundleExecutable",
+            "CFBundleIdentifier",
+            "CFBundleName",
+            "CFBundleShortVersionString",
+            "CFBundleVersion",
+        ] {
+            let broken = source.replace(&format!("<key>{}</key>", key), "<key>Other</key>");
+            let err = bundle::release_info_plist(&broken, "1.0.0").unwrap_err();
+            assert!(err.contains(key), "error should name {}: {}", key, err);
+        }
+    }
+
+    #[test]
+    fn release_info_plist_escapes_the_version() {
+        let out = bundle::release_info_plist(&source_info_plist(), "1<2&3").unwrap();
+        assert!(out.contains("<string>1&lt;2&amp;3</string>"));
+    }
+
+    #[test]
+    fn bundle_fails_without_a_source_info_plist() {
+        // Resources holds node.entitlements but no Info.plist: bundling must stop.
+        let (dir, fake_bin, exe, output) =
+            bundle_fixture("bundle_no_info_plist", &["bot-engine", "node"]);
+        let res = dir.join("cwd/Resources");
+        fs::create_dir_all(&res).unwrap();
+        fs::write(res.join("node.entitlements"), b"<plist/>").unwrap();
+
+        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let orig_path = std::env::var("PATH").unwrap_or_default();
+        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
+        std::env::set_var("BUNDLE_RESOURCES_DIR", &res);
+        let rc = bundle::run(&[
+            "bundle-app".into(),
+            exe.to_str().unwrap().into(),
+            "1.2.3".into(),
+            output.to_str().unwrap().into(),
+        ]);
+        std::env::remove_var("BUNDLE_RESOURCES_DIR");
+        std::env::set_var("PATH", &orig_path);
+        assert_eq!(rc, 1, "bundling must fail when Info.plist is missing");
         let _ = fs::remove_dir_all(&dir);
     }
 
