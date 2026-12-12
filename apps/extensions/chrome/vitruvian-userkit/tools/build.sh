@@ -83,13 +83,26 @@ build_upstream() {
 	(cd "$work/$id" && npx --yes "$pm" install --frozen-lockfile --ignore-scripts && "$@")
 }
 
-build_upstream stylus "$pkg/upstream-stylus" node tools/build.js build chrome mv3
+# Stylus writes to dist/ instead of dist-chrome-mv3/ when GITHUB_ACTIONS is set
+# (tools/webpack.vars.js), so build it without, for one output folder everywhere.
+build_upstream stylus "$pkg/upstream-stylus" env -u GITHUB_ACTIONS node tools/build.js build chrome mv3
 build_upstream violentmonkey "$pkg/upstream-violentmonkey" \
 	npx --yes "$(pnpm_of "$pkg/upstream-violentmonkey")" run build:mv3
 
+stylus_dist="$work/stylus/dist-chrome-mv3"
+vm_dist="$work/violentmonkey/dist-mv3"
+for dist in "$stylus_dist" "$vm_dist"; do
+	if [ ! -f "$dist/manifest.json" ]; then
+		echo "build.sh: expected an extension build in $dist, but it has no manifest.json." >&2
+		echo "  The upstream build may have moved its output folder; found:" >&2
+		find "$(dirname "$dist")" -maxdepth 2 -name manifest.json -not -path '*/node_modules/*' -not -path '*/src/*' >&2 || true
+		exit 1
+	fi
+done
+
 node "$pkg/tools/assemble.mjs" --out "$out" --version "$version" \
-	--dist "stylus=$work/stylus/dist-chrome-mv3" \
-	--dist "vm=$work/violentmonkey/dist-mv3"
+	--dist "stylus=$stylus_dist" \
+	--dist "vm=$vm_dist"
 node "$pkg/tools/notices.mjs" --out "$out" \
 	--upstream "Stylus=$work/stylus" \
 	--upstream "Violentmonkey=$work/violentmonkey"

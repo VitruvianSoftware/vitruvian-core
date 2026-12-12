@@ -98,6 +98,15 @@ bazel run //apps/extensions/chrome/vitruvian-userkit:track_violentmonkey -- stat
 - **One identity.** The upstreams' Web Store `key`s, names, icons and popups are not Userkit's
   and never ship.
 
+## Known limitations
+
+- **Cloud sync sign-in.** Stylus's and Violentmonkey's Google Drive, Dropbox and OneDrive sync
+  sign in with OAuth clients registered to *their* extensions, which don't accept Userkit as a
+  redirect target. WebDAV sync, and export/import, work. Userkit-owned OAuth clients are a
+  follow-up.
+- **Extension ID.** An unpacked install's ID comes from its folder, so a fresh unzip in a new
+  place is a new extension with empty storage. Export before moving it.
+
 ## Side effects
 
 The extension asks for the union of both upstreams' permissions (`<all_urls>`, `userScripts`,
