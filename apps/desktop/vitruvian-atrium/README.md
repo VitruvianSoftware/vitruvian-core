@@ -43,9 +43,10 @@ Reading a status never shows a macOS dialog; only a button press may.
 Extensions and tools you add run as Vitruvian Atrium's own child processes, so
 they run with Atrium's permissions: macOS asks on Atrium's behalf and shows
 Atrium's name in the dialog. Atrium can't see what a tool uses, and a tool's manifest does not say which
-grants it needs, so every row says tools can use it and none ever suggests
-revoking the grant, even when no feature of Atrium's own is using it. The rows
-marked *tools* are the ones a tool is known to use today.
+grants it needs, so while at least one tool is installed every row says tools can use it and
+none ever suggests revoking the grant, even when no feature of Atrium's own is
+using it. With no tool installed, a grant nothing uses is called unused again.
+The rows marked *tools* are the ones a tool is known to use today.
 
 | Permission | Why | Needed? |
 | --- | --- | --- |

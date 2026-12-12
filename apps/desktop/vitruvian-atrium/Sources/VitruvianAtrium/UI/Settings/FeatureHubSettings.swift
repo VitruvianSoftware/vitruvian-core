@@ -959,7 +959,8 @@ package struct PermissionsPortalSections: View {
             PermissionPortalRow(permission: permission,
                                 hub: hub,
                                 status: status(for: permission),
-                                note: note(for: permission))
+                                note: note(for: permission),
+                                toolsInstalled: !ExternalToolStore.shared.installed.isEmpty)
             if permission != visiblePermissions.last {
                 Divider().padding(.leading, 42)
             }
@@ -1107,24 +1108,29 @@ package enum PermissionRowRules {
 
     /// The lines under the explainer: which features that are on use the
     /// grant, then, for one tools may use, that they can. "Nothing uses it"
-    /// is said only where no tool can either.
+    /// is said only where no tool can either: a tool can only while at least
+    /// one is installed (`ExternalToolStore.installed`, the tools that are
+    /// added, switched on and agreed to), so with none the grant is called
+    /// unused as before.
     package static func usageLines(for permission: AppPermission, featureNames: [String],
-                                   hub: FeatureHubStrings) -> [String] {
+                                   toolsInstalled: Bool, hub: FeatureHubStrings) -> [String] {
         var lines: [String] = []
         if !featureNames.isEmpty {
             lines.append(String(format: hub.usedByFormat, featureNames.joined(separator: ", ")))
-        } else if !permission.isUsedByTools {
+        } else if !(permission.isUsedByTools && toolsInstalled) {
             lines.append(hub.usedByNone)
         }
-        if permission.isUsedByTools { lines.append(hub.usedByTools) }
+        if permission.isUsedByTools && toolsInstalled { lines.append(hub.usedByTools) }
         return lines
     }
 
     /// Whether a granted row suggests taking the grant back: only when no
     /// feature that is on uses it and no tool may, since a tool's use is
-    /// invisible to the app (revoking Microphone would stop Scribe).
-    package static func suggestsRevoking(_ permission: AppPermission, isGranted: Bool, featureNames: [String]) -> Bool {
-        isGranted && featureNames.isEmpty && !permission.isUsedByTools
+    /// invisible to the app (revoking Microphone would stop Scribe). With no
+    /// tool installed there is nothing to stop, so the hint is back.
+    package static func suggestsRevoking(_ permission: AppPermission, isGranted: Bool, featureNames: [String],
+                                         toolsInstalled: Bool) -> Bool {
+        isGranted && featureNames.isEmpty && !(permission.isUsedByTools && toolsInstalled)
     }
 }
 
@@ -1137,6 +1143,7 @@ private struct PermissionPortalRow: View {
     let hub: FeatureHubStrings
     let status: Status
     let note: String?
+    let toolsInstalled: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -1170,7 +1177,8 @@ private struct PermissionPortalRow: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if PermissionRowRules.suggestsRevoking(permission, isGranted: status == .granted,
-                                                       featureNames: featureNames) {
+                                                       featureNames: featureNames,
+                                                       toolsInstalled: toolsInstalled) {
                     unusedCard
                 }
                 HStack(spacing: 8) {
@@ -1203,7 +1211,8 @@ private struct PermissionPortalRow: View {
     }
 
     private var usageLines: [String] {
-        PermissionRowRules.usageLines(for: permission, featureNames: featureNames, hub: hub)
+        PermissionRowRules.usageLines(for: permission, featureNames: featureNames,
+                                      toolsInstalled: toolsInstalled, hub: hub)
     }
 
     private var statusChip: some View {

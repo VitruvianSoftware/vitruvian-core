@@ -103,18 +103,27 @@ enum PermissionRowsTests {
                      "an answer reads as granted or not granted, with no note and no Request")
         // Scribe's use is invisible to Atrium: with the recorder's
         // microphone off, the row must not call the grant unused.
-        suite.expect(Rules.usageLines(for: .microphone, featureNames: [], hub: hub) == [hub.usedByTools]
-                        && !Rules.suggestsRevoking(.microphone, isGranted: true, featureNames: []),
+        suite.expect(Rules.usageLines(for: .microphone, featureNames: [], toolsInstalled: true, hub: hub) == [hub.usedByTools]
+                        && !Rules.suggestsRevoking(.microphone, isGranted: true, featureNames: [], toolsInstalled: true),
                      "Microphone with no feature on says tools can use it and never suggests revoking it")
-        suite.expect(Rules.usageLines(for: .microphone, featureNames: ["Screen recorder"], hub: hub)
+        suite.expect(Rules.usageLines(for: .microphone, featureNames: ["Screen recorder"], toolsInstalled: true, hub: hub)
                         == [String(format: hub.usedByFormat, "Screen recorder"), hub.usedByTools],
                      "Microphone with the recorder's microphone on names the recorder, then the tools")
         // The grants that used to say "none of your active features" and
         // suggest turning them off: a tool may be using each of them.
+        // With a tool installed, any of them may be its. With none, nothing
+        // can be, and the unused hint is back.
         for permission in AppPermission.allCases {
-            suite.expect(Rules.usageLines(for: permission, featureNames: [], hub: hub) == [hub.usedByTools]
-                            && !Rules.suggestsRevoking(permission, isGranted: true, featureNames: []),
-                         "\(permission) with no feature on says tools can use it and never suggests revoking it")
+            suite.expect(Rules.usageLines(for: permission, featureNames: [], toolsInstalled: true, hub: hub)
+                            == [hub.usedByTools]
+                            && !Rules.suggestsRevoking(permission, isGranted: true, featureNames: [], toolsInstalled: true),
+                         "\(permission) with no feature on and a tool installed says tools can use it and never suggests revoking it")
+            suite.expect(Rules.usageLines(for: permission, featureNames: [], toolsInstalled: false, hub: hub)
+                            == [hub.usedByNone]
+                            && Rules.suggestsRevoking(permission, isGranted: true, featureNames: [], toolsInstalled: false)
+                            && !Rules.suggestsRevoking(permission, isGranted: false, featureNames: [], toolsInstalled: false)
+                            && !Rules.suggestsRevoking(permission, isGranted: true, featureNames: ["Feature"], toolsInstalled: false),
+                         "\(permission) with no feature on and no tool installed is called unused and offered for revoking")
         }
         // Accessory alerts need Bluetooth whenever the island and the Power
         // monitor are on, and the row names them; with the island off they do not.
