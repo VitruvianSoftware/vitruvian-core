@@ -431,19 +431,13 @@ pub fn bundle_app(
         app_bundle.display()
     );
     let bundle_str = app_bundle.to_str().ok_or("invalid bundle path")?;
-    run_command_in(
-        "codesign",
-        &[
-            "--force",
-            "--deep",
-            "--options",
-            "runtime",
-            "--sign",
-            "-",
-            bundle_str,
-        ],
-        None,
-    )?;
+    let entitlements_src = app_dir.join("Resources/VitruvianSpeaker.entitlements");
+    let entitlements_str = entitlements_src
+        .to_str()
+        .ok_or("invalid entitlements path")?;
+    let sign_args = codesign_args(entitlements_str, bundle_str);
+    let sign_refs: Vec<&str> = sign_args.iter().map(String::as_str).collect();
+    run_command_in("codesign", &sign_refs, None)?;
     run_command_in(
         "codesign",
         &["--verify", "--deep", "--strict", bundle_str],
@@ -452,6 +446,70 @@ pub fn bundle_app(
 
     println!("==> {} successfully created", app_bundle.display());
     Ok(app_bundle)
+}
+
+/// The `codesign` arguments for the app: ad-hoc, hardened runtime, with the
+/// entitlements file. Without the Automation entitlement macOS refuses the
+/// "pause media" prompt silently.
+fn codesign_args(entitlements: &str, bundle: &str) -> Vec<String> {
+    [
+        "--force",
+        "--deep",
+        "--options",
+        "runtime",
+        "--entitlements",
+        entitlements,
+        "--sign",
+        "-",
+        bundle,
+    ]
+    .iter()
+    .map(|a| a.to_string())
+    .collect()
+}
+
+/// `tools/desktop-package`'s arguments. That tool signs the app again with
+/// `--force`, so it must be given the entitlements file or the shipped app
+/// loses the Automation entitlement (and "pause media" fails silently).
+fn package_args(
+    app: &Path,
+    version: &str,
+    entitlements: &Path,
+    dist_dir: &Path,
+    tool_zip: &str,
+    tag: &str,
+    dry_run: bool,
+) -> Vec<String> {
+    let mut args: Vec<String> = vec![
+        "--app-path".into(),
+        app.display().to_string(),
+        "--app-name".into(),
+        "Vitruvian Speaker".into(),
+        "--version".into(),
+        version.to_string(),
+        "--cask-name".into(),
+        "vitruvian-speaker".into(),
+        "--cask-desc".into(),
+        "macOS menu bar app for speech notifications and smart speaker announcements".into(),
+        "--cask-homepage".into(),
+        "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker"
+            .into(),
+        "--entitlements".into(),
+        entitlements.display().to_string(),
+        "--dist-dir".into(),
+        dist_dir.display().to_string(),
+        "--sync-downloads".into(),
+        "--require-asset".into(),
+        tool_zip.to_string(),
+    ];
+    if dry_run {
+        args.push("--dry-run".into());
+    }
+    if !tag.is_empty() {
+        args.push("--tag".into());
+        args.push(tag.to_string());
+    }
+    args
 }
 
 pub fn expected_dist_files(version: &str) -> Vec<String> {
@@ -716,33 +774,16 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     }
 
-    let mut pkg_args: Vec<String> = vec![
-        "--app-path".into(),
-        dist_app.display().to_string(),
-        "--app-name".into(),
-        "Vitruvian Speaker".into(),
-        "--version".into(),
-        version.clone(),
-        "--cask-name".into(),
-        "vitruvian-speaker".into(),
-        "--cask-desc".into(),
-        "macOS menu bar app for speech notifications and smart speaker announcements".into(),
-        "--cask-homepage".into(),
-        "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker"
-            .into(),
-        "--dist-dir".into(),
-        dist_dir.display().to_string(),
-        "--sync-downloads".into(),
-        "--require-asset".into(),
-        tool_zip,
-    ];
-    if config.dry_run {
-        pkg_args.push("--dry-run".into());
-    }
-    if !tag.is_empty() {
-        pkg_args.push("--tag".into());
-        pkg_args.push(tag.clone());
-    }
+    let entitlements_path = app_dir.join("Resources/VitruvianSpeaker.entitlements");
+    let pkg_args = package_args(
+        &dist_app,
+        &version,
+        &entitlements_path,
+        &dist_dir,
+        &tool_zip,
+        &tag,
+        config.dry_run,
+    );
 
     let pkg_status = Command::new(&bin_out).args(&pkg_args).status();
     let _ = fs::remove_dir_all(&pkg_tmp);
@@ -775,6 +816,33 @@ pub fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codesign_args_carry_the_entitlements_with_the_hardened_runtime() {
+        let args = codesign_args("/x/VitruvianSpeaker.entitlements", "/x/App.app");
+        let pos = args.iter().position(|a| a == "--entitlements").unwrap();
+        assert_eq!(args[pos + 1], "/x/VitruvianSpeaker.entitlements");
+        let opt = args.iter().position(|a| a == "--options").unwrap();
+        assert_eq!(args[opt + 1], "runtime");
+        assert_eq!(args.last().unwrap(), "/x/App.app");
+    }
+
+    #[test]
+    fn package_args_pass_the_entitlements_to_the_repackager() {
+        let args = package_args(
+            Path::new("/d/Vitruvian Speaker.app"),
+            "1.2.3",
+            Path::new("/a/Resources/VitruvianSpeaker.entitlements"),
+            Path::new("/d"),
+            "tool.zip",
+            "v1.2.3",
+            false,
+        );
+        let pos = args.iter().position(|a| a == "--entitlements").unwrap();
+        assert_eq!(args[pos + 1], "/a/Resources/VitruvianSpeaker.entitlements");
+        assert!(args.iter().any(|a| a == "--tag"));
+        assert!(!args.iter().any(|a| a == "--dry-run"));
+    }
 
     #[test]
     fn version_from_tag_vitruvian_speaker() {

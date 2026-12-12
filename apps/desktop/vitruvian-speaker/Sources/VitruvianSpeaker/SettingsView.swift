@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import MacPermissions
 import SwiftUI
 import VitruvianSpeakerCore
 
@@ -61,7 +62,7 @@ public class SettingsViewModel: ObservableObject {
     @Published public var customDefaultSnoozeText: String = "\(SpeakerConfig.defaultSnoozeMinutes)"
     @Published public var customDefaultSnoozeError: String?
 
-    public enum Tab: Hashable { case general, speakers, monitor, agents, googleCloud }
+    public enum Tab: Hashable { case general, speakers, monitor, agents, googleCloud, permissions }
 
     public init() {}
 
@@ -148,6 +149,9 @@ public struct SettingsView: View {
             googleCloudTab
                 .tabItem { Label("Google Cloud", systemImage: "cloud") }
                 .tag(SettingsViewModel.Tab.googleCloud)
+            PermissionsSettingsView(center: SpeakerPermissionCenter.shared)
+                .tabItem { Label("Permissions", systemImage: "lock.shield") }
+                .tag(SettingsViewModel.Tab.permissions)
         }
         .frame(width: 540, height: 440)
         .onAppear {

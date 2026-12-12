@@ -1580,7 +1580,9 @@ public final class MediaPauseCoordinator: ObservableObject {
             switch outcome {
             case .paused(let m): paused.append(m)
             case .nothingPlaying: break
-            case .blocked(let why): problems.append("\(p.rawValue): \(Self.explain(why))")
+            case .blocked(let why):
+                SpeakerPermissionRecorder.mediaPauseFailed(why, player: p)
+                problems.append("\(p.rawValue): \(Self.explain(why))")
             }
         }
         if !paused.isEmpty || !sessions.isEmpty {

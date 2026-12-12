@@ -862,11 +862,27 @@ COMPONENTS = [
             "apps/desktop/vitruvian-speaker/.release-please-manifest.json",
             "apps/desktop/vitruvian-speaker/scripts/src/sync_secrets/**",
         ],
-        "extra_exports": {"packages/colab-gpu": "colab-gpu"},
+        "extra_exports": {
+            "packages/colab-gpu": "colab-gpu",
+            "packages/macos-permissions": "macos-permissions",
+            # The permissions package's Package.swift lists it (tests only), and
+            # SwiftPM resolves it beside macos-permissions/ at the mirror root.
+            "packages/macos-test-support": "macos-test-support",
+        },
         "export_transformations": [
             core.replace(
                 before = 'path: "../../../packages/colab-gpu"',
                 after = 'path: "colab-gpu"',
+                paths = glob(["Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../packages/macos-permissions"',
+                after = 'path: "macos-permissions"',
+                paths = glob(["Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../packages/macos-test-support"',
+                after = 'path: "macos-test-support"',
                 paths = glob(["Package.swift"]),
             ),
         ],

@@ -16,6 +16,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         "//packages/colab-gpu:ColabGPU",
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 
@@ -26,6 +27,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianSpeakerCore",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )
@@ -51,6 +53,7 @@ swift_test(
         "testdata/**",
     ]) + [
         "Resources/Info.plist",
+        "Resources/VitruvianSpeaker.entitlements",
         "Resources/ai-voice/requirements.lock",
     ],
     # Never the real Beeper Desktop (23373) or Courier (23390).
@@ -64,6 +67,8 @@ swift_test(
         ":VitruvianSpeakerCore",
         ":VitruvianSpeakerTestSupport",
         "//packages/colab-gpu:ColabGPU",
+        "//packages/macos-permissions:MacPermissions",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 
@@ -95,6 +100,7 @@ swift_library(
     # App.swift imports SentryLite, as VitruvianSpeakerLib does.
     deps = [
         ":VitruvianSpeakerCore",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )
@@ -287,6 +293,7 @@ macos_application(
     name = "VitruvianSpeaker",
     bundle_id = "com.vitruviansoftware.speaker",
     bundle_name = "Vitruvian Speaker",
+    entitlements = "Resources/VitruvianSpeaker.entitlements",
     executable_name = "VitruvianSpeaker",
     infoplists = ["Resources/Info.plist"],
     minimum_os_version = "14.0",

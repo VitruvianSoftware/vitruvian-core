@@ -21,6 +21,7 @@
 #if canImport(SentryLite)
 import SentryLite
 #endif
+import MacPermissions
 import SwiftUI
 import VitruvianSpeakerCore
 
@@ -187,10 +188,26 @@ final class AppSide {
     /// quiet, and a look every five seconds, for what no file event shows
     /// (the extension removed, this app dragged to the Trash).
     func launch() {
+        SpeakerPermissionRecorder.thisProcessIsTheMenuBarApp()
         door.refresh()
         DoorWindow.shared.showIfNeeded(door.plan)
+        // The permissions step (design 7.3): only when the app is the side in
+        // use. A quiet app (the extension chosen, or this app in the Trash)
+        // shows nothing, and while the app is still asking which side to use
+        // the choice window has the screen: the step waits for the next
+        // launch (it is only marked shown once it has been seen).
+        if door.plan.runs && !door.plan.asks {
+            PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Speaker", center: SpeakerPermissionCenter.shared)
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             MainActor.assumeIsolated { AppSide.shared.door.refresh() }
         }
     }
+}
+
+/// The one permission center, shared by the first-run step and the Settings
+/// tab so both show the same live statuses.
+@MainActor
+enum SpeakerPermissionCenter {
+    static let shared = PermissionCenter(requirements: SpeakerPermissions.requirements())
 }
