@@ -1,23 +1,21 @@
 # Publish Tool
 
 ## Overview
-Component package providing implementation for `apps/extensions/atrium/vitruvian-hub/scripts/src/publish_tool`.
+The `:publish-tool` release packager for `apps/extensions/atrium/vitruvian-hub`. It only describes
+this extension (`EXTENSION`); the program is `atrium_extension_scripts::publish` in
+[`//packages/atrium-extension-scripts`](../../../../../../../packages/atrium-extension-scripts/README.md).
 
 ## Interface
-- `[lib.rs:Config]`
+- `[lib.rs:EXTENSION]`
 - `[lib.rs:derive_version]`
-- `[lib.rs:parse_args]`
-- `[lib.rs:read_manifest_version]`
-- `[lib.rs:resolve_version]`
-- `[lib.rs:check_manifest_version]`
 - `[lib.rs:run]`
 
 ## Invariants
-- `[lib.rs:365]`: `derive_version("vitruvian-hub-v1.2.3") == "1.2.3"`
-- `[lib.rs:378]`: unknown CLI flags return exit code 2
+- `derive_version("vitruvian-hub-v1.2.3") == "1.2.3"`
+- unknown CLI flags return exit code 2 (`atrium_extension_scripts::publish::run`)
 
 ## Side Effects
-- Invokes `bazel build`, `zip`, `shasum`, and `gh release upload` (unless `--dry-run`)
+- Invokes `bazel build`, `file`, `zip`, `sha256sum` or `shasum`, and `gh release upload` (unless `--dry-run` or no `TAG`)
 
 ## Verification
-- Run: `bazel test //apps/extensions/atrium/vitruvian-hub:publish_tool_lib_test`
+- Run: `bazel test //apps/extensions/atrium/vitruvian-hub:publish_tool_lib_test //packages/atrium-extension-scripts:atrium_extension_scripts_test`

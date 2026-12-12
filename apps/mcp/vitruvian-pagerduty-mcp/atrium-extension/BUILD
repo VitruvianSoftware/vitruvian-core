@@ -119,10 +119,7 @@ rust_test(
         "RP_CONFIG_PATH": "$(rootpath //apps/mcp/vitruvian-pagerduty-mcp:release-please-config.json)",
         "RP_MANIFEST_PATH": "$(rootpath //apps/mcp/vitruvian-pagerduty-mcp:.release-please-manifest.json)",
     },
-    deps = [
-        "//packages/vitruvian-sdk:conformance_lib",
-        "@crates//:serde_json",
-    ],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 # Holds bin/tool's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
@@ -140,7 +137,7 @@ rust_test(
         "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
     },
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["//catalog:catalog_lib"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 rust_library(
@@ -148,7 +145,7 @@ rust_library(
     srcs = ["scripts/src/publish_tool/lib.rs"],
     crate_name = "publish_tool_lib",
     edition = "2021",
-    deps = ["@crates//:serde_json"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 rust_binary(
@@ -162,4 +159,5 @@ rust_test(
     name = "publish_tool_lib_test",
     size = "small",
     crate = ":publish_tool_lib",
+    data = ["vitruvian-tool.json"],
 )

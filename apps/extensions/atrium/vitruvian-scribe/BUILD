@@ -205,7 +205,7 @@ rust_test(
     },
     tags = ["manual"],
     target_compatible_with = MACOS_ONLY,
-    deps = ["//catalog:catalog_lib"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 # Linux-safe: checks vitruvian-tool.json release-please layout + lockstep with
@@ -227,10 +227,7 @@ rust_test(
         "RP_MANIFEST_PATH": "$(rootpath .release-please-manifest.json)",
         "VERSION_SWIFT_PATH": "$(rootpath Sources/ScribeToolCore/Version.swift)",
     },
-    deps = [
-        "//packages/vitruvian-sdk:conformance_lib",
-        "@crates//:serde_json",
-    ],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 # Linux-safe: checks vendored Handy catalog.json integrity, Silero VAD GGUF header,
@@ -261,7 +258,7 @@ rust_library(
     srcs = ["scripts/src/publish_tool/lib.rs"],
     crate_name = "publish_tool_lib",
     edition = "2021",
-    deps = ["@crates//:serde_json"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 rust_binary(
@@ -275,6 +272,7 @@ rust_test(
     name = "publish_tool_lib_test",
     size = "small",
     crate = ":publish_tool_lib",
+    data = ["vitruvian-tool.json"],
 )
 
 # Presubmit runs this package's Mac tests in the batched mac-tools unit in
