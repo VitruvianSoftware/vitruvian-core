@@ -235,6 +235,42 @@ A native SwiftUI companion app that manages the bot daemon from the menu bar.
 | **Settings** | GUI for bot token, user IDs, working dir, model, approval mode |
 | **Auto-start** | Optionally start the bot when the app launches |
 | **No dock icon** | `LSUIElement=true` — menu bar only |
+| **Permissions** | A first-run step and a Settings tab that show what Code and its agents may need, with live status |
+
+### Permissions
+
+Vitruvian Code starts AI agents as its own child processes, so macOS asks on
+Code's behalf for anything an agent touches, and names Code in the dialog. The
+first time Code opens it shows the permissions agents most often need, so a
+task doesn't stop at a dialog nobody is there to answer. The step blocks
+nothing ("Skip for now" is always there), and the same rows are in
+**Settings → Permissions**. It shows again only when a new version adds a
+permission. Checking a status never shows a dialog; only a click on a row's
+button does. Code's own notification request waits until the step closes, so
+the two never ask at once, and someone who skips the step is still asked once.
+When the step does not show (someone who has already been through it), Code
+asks at launch, as it always has.
+
+| Permission | Why | Optional |
+|---|---|---|
+| Full Disk Access | Lets agents open files anywhere on your Mac without macOS asking each time | Yes |
+| Desktop, Documents and Downloads folders | Lets agents read and write files you keep there | No |
+| Automation (System Events, Finder) | Lets agents control other apps with AppleScript when a task asks for it | No |
+| Notifications | Tells you when an agent finishes or needs you | No |
+| Screen Recording | Lets agents take screenshots when a task asks for it | Yes |
+| Local Network | Lets agents reach dev servers and devices on your network. Code can't check this one from inside the app, so the row says so | Yes |
+
+An agent may touch more than these rows: the camera, the microphone, contacts,
+calendars, reminders, photos, location, Bluetooth, system audio, speech
+recognition, and network or removable volumes. The app's `Info.plist` has a
+usage string for each, worded so the dialog says it is for the agents Code
+runs and that Code does not use it on its own. The strings for the rows the
+step itself can ask for (the three folders and Automation) say what agents
+may need, so they stay true when you allow them before any agent runs. The
+app also carries the matching hardened-runtime entitlements (below). Without
+them macOS refuses an agent silently. The
+[Atrium tool](./macos/atrium-extension/) form of Code runs under Vitruvian
+Atrium's permissions instead, so it has no step of its own.
 
 ### Installation
 
@@ -249,7 +285,7 @@ Releases are signed with the Apple Developer ID Application certificate and nota
 Every standalone release signs and notarizes all shipped macOS binaries and disk images via [`scripts/sign-and-notarize.sh`](./scripts/sign-and-notarize.sh) before generating `.zip` archives and `.sha256` checksums:
 
 - **What is signed:** `Vitruvian Code.app` (`com.vitruviansoftware.code`, universal + `arm64` + `x86_64`, including the helpers in `Contents/Helpers` (`bot-engine` and `node` in the single-architecture apps; in the universal app a thin `bot-engine-arm64`, `bot-engine-x86_64`, `node-arm64` and `node-x86_64`, picked at run time, because XProtect refuses a universal app that holds a fat helper) signed inside-out before `Contents/Resources/claude-helper/claude-helper.mjs`), the standalone `bin/tool` and `bin/node` Mach-Os inside `vitruvian-code-tool-<version>.zip` (beside `bin/claude-helper/claude-helper.mjs`), and all three `.dmg` disk images (`-macos.dmg`, `-arm64.dmg`, `-x86_64.dmg`). App bundles and `.dmg` images have notarization tickets stapled via `xcrun stapler`.
-- **Entitlements:** `Vitruvian Code.app` carries only `com.apple.security.automation.apple-events` ([`macos/Resources/VitruvianCode.entitlements`](./macos/Resources/VitruvianCode.entitlements)) because it launches AI coding tools (`claude`, `gemini`, and others) as child processes that may run `osascript`; TCC treats Vitruvian Code as the responsible process and Hardened Runtime refuses Apple Events without this entitlement. Bundled `node` (`Contents/Helpers/node`, the universal app's `Contents/Helpers/node-arm64` and `node-x86_64`, and `bin/node`) carries only `com.apple.security.cs.allow-jit` and `com.apple.security.cs.allow-unsigned-executable-memory` ([`macos/Resources/node.entitlements`](./macos/Resources/node.entitlements)). `vitruvian-code-tool` carries no entitlements.
+- **Entitlements:** `Vitruvian Code.app` carries `com.apple.security.automation.apple-events`, `com.apple.security.device.camera`, `com.apple.security.device.audio-input`, `com.apple.security.personal-information.addressbook`, `com.apple.security.personal-information.calendars`, `com.apple.security.personal-information.location` and `com.apple.security.personal-information.photos-library` ([`macos/Resources/VitruvianCode.entitlements`](./macos/Resources/VitruvianCode.entitlements)) because it launches AI coding tools (`claude`, `gemini`, and others) as child processes that may run `osascript` or use the camera, microphone, contacts, calendars, location or photos; TCC treats Vitruvian Code as the responsible process, and the Hardened Runtime refuses those to its children, without asking, unless the app holds the matching entitlement. `sign_and_notarize_test` signs an app with the file and reads the entitlements back. Bundled `node` (`Contents/Helpers/node`, the universal app's `Contents/Helpers/node-arm64` and `node-x86_64`, and `bin/node`) carries only `com.apple.security.cs.allow-jit` and `com.apple.security.cs.allow-unsigned-executable-memory` ([`macos/Resources/node.entitlements`](./macos/Resources/node.entitlements)). `vitruvian-code-tool` carries no entitlements.
 - **Where secrets live:** the `vitruvian-code-release` GitHub Environment on `VitruvianSoftware/vitruvian-code` (declared in monorepo `repo-config`, restricted to branch `main` only), holding `VITRUVIAN_SIGNING_CERT_P12`, `VITRUVIAN_SIGNING_CERT_PASSWORD`, `VITRUVIAN_NOTARY_API_KEY_P8`, `VITRUVIAN_NOTARY_KEY_ID`, and `VITRUVIAN_NOTARY_ISSUER_ID`.
 - **Loading secrets from `vitruvian-core`:**
   ```sh

@@ -722,6 +722,68 @@ fn real_script_resists_poisoned_path_and_signs_macho_bundle() {
     }
 }
 
+/// The app the release signs carries every entitlement the AI agents it starts
+/// may need. macOS holds Vitruvian Code responsible for its agents, and under
+/// the hardened runtime it refuses an agent the camera, the microphone,
+/// contacts, calendars, location or photos without the app's entitlement, and
+/// says nothing. Signed for real (ad hoc) and read back with codesign.
+#[cfg(target_os = "macos")]
+#[test]
+fn signed_app_carries_the_entitlements_its_agents_need() {
+    let dir = scratch_dir("app_entitlements");
+    let runner_temp = dir.join("runner_temp");
+    fs::create_dir_all(&runner_temp).unwrap();
+    let app = create_fake_app(&dir, "Vitruvian Code.app", "VitruvianCode", false);
+    for macho in [
+        "Contents/MacOS/VitruvianCode",
+        "Contents/Frameworks/Nested.dylib",
+    ] {
+        fs::copy("/usr/bin/true", app.join(macho)).unwrap();
+    }
+
+    let out = Command::new(script_path())
+        .args(["apps", "--entitlements-app", app.to_str().unwrap()])
+        .env("SIGNING", "adhoc")
+        .env("RUNNER_TEMP", &runner_temp)
+        .env("VITRUVIAN_CODE_ENTITLEMENTS", entitlements_path())
+        .env("VITRUVIAN_CODE_NODE_ENTITLEMENTS", node_entitlements_path())
+        .output()
+        .expect("run sign-and-notarize.sh");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let ent = Command::new("/usr/bin/codesign")
+        .args(["-d", "--entitlements", "-", "--xml"])
+        .arg(&app)
+        .output()
+        .expect("inspect entitlements on the signed app");
+    assert!(ent.status.success(), "codesign -d on the app failed");
+    let xml = format!(
+        "{}{}",
+        String::from_utf8_lossy(&ent.stdout),
+        String::from_utf8_lossy(&ent.stderr)
+    );
+    for key in [
+        "com.apple.security.automation.apple-events",
+        "com.apple.security.device.camera",
+        "com.apple.security.device.audio-input",
+        "com.apple.security.personal-information.addressbook",
+        "com.apple.security.personal-information.calendars",
+        "com.apple.security.personal-information.location",
+        "com.apple.security.personal-information.photos-library",
+    ] {
+        assert!(
+            xml.contains(&format!("<key>{key}</key><true/>")),
+            "the signed app must carry {key}: {xml}"
+        );
+    }
+}
+
 #[test]
 fn inside_out_signing_signs_other_macos_machos_and_skips_only_cfbundleexecutable() {
     let dir = scratch_dir("inside_out");

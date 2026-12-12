@@ -32,6 +32,7 @@ const BOT_SIGNING_ID: &str = "com.vitruviansoftware.code.bot-engine";
 const NODE_NAME: &str = "node";
 const NODE_SIGNING_ID: &str = "com.vitruviansoftware.code.node";
 const NODE_ENTITLEMENTS_NAME: &str = "node.entitlements";
+const INFO_PLIST_NAME: &str = "Info.plist";
 const HELPER_DIR_NAME: &str = "claude-helper";
 const HELPER_FILE_NAME: &str = "claude-helper.mjs";
 const BUNDLE_ID: &str = "com.vitruviansoftware.code";
@@ -117,6 +118,52 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Sets the `<string>` value that follows `<key>key</key>` in a plist, leaving
+/// everything else (other keys, comments, layout) as it was.
+fn set_plist_string(source: &str, key: &str, value: &str) -> Result<String, String> {
+    let marker = format!("<key>{}</key>", key);
+    let at = source
+        .find(&marker)
+        .ok_or_else(|| format!("{} is missing", key))?;
+    let after = at + marker.len();
+    let open = source[after..]
+        .find("<string>")
+        .map(|i| after + i)
+        .ok_or_else(|| format!("{} has no <string> value", key))?;
+    // Only whitespace may sit between the key and its value.
+    if !source[after..open].trim().is_empty() {
+        return Err(format!("{} is not followed by a <string> value", key));
+    }
+    let start = open + "<string>".len();
+    let end = source[start..]
+        .find("</string>")
+        .map(|i| start + i)
+        .ok_or_else(|| format!("{} has an unterminated <string>", key))?;
+    let escaped = value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Ok(format!("{}{}{}", &source[..start], escaped, &source[end..]))
+}
+
+/// Turns the checked-in `Resources/Info.plist` into the release one: sets the
+/// executable, bundle id, name and version, and keeps every other key and
+/// comment (the usage strings above all). Fails if any of those five keys is
+/// missing, so a renamed key cannot slip through.
+pub fn release_info_plist(source: &str, version: &str) -> Result<String, String> {
+    let mut plist = source.to_string();
+    for (key, value) in [
+        ("CFBundleExecutable", EXECUTABLE_NAME),
+        ("CFBundleIdentifier", BUNDLE_ID),
+        ("CFBundleName", DISPLAY_NAME),
+        ("CFBundleShortVersionString", version),
+        ("CFBundleVersion", version),
+    ] {
+        plist = set_plist_string(&plist, key, value)?;
+    }
+    Ok(plist)
+}
+
 pub fn run(args: &[String]) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.len() != 3 {
@@ -137,7 +184,10 @@ pub fn run(args: &[String]) -> i32 {
         Ok(p) => p.parent().unwrap_or(Path::new(".")).to_path_buf(),
         Err(_) => PathBuf::from("."),
     };
+    // BUNDLE_RESOURCES_DIR, when set, wins (the tests use it to point elsewhere).
+    let override_dir = std::env::var_os("BUNDLE_RESOURCES_DIR").map(PathBuf::from);
     let resources_candidates = [
+        override_dir.unwrap_or_else(|| PathBuf::from("/nonexistent-bundle-resources-dir")),
         script_dir.join("../Resources"),
         script_dir.join("Resources"),
         PathBuf::from("apps/desktop/vitruvian-code/macos/Resources"),
@@ -267,53 +317,35 @@ pub fn run(args: &[String]) -> i32 {
         return 1;
     }
 
-    // Generate Info.plist
-    let apple_events_usage = "\n    <key>NSAppleEventsUsageDescription</key>\n    <string>Vitruvian Code launches AI coding tools (such as Claude and Gemini) that may run AppleScript to automate other Mac apps when a task asks for it.</string>";
-    let plist = format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleExecutable</key>
-    <string>{exe}</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundleIdentifier</key>
-    <string>{bundle_id}</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>{display_name}</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>{ver}</string>
-    <key>CFBundleVersion</key>
-    <string>{ver}</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
-    <key>LSUIElement</key>
-    <true/>{apple_events_usage}
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSSupportsAutomaticTermination</key>
-    <false/>
-</dict>
-</plist>
-"#,
-        exe = EXECUTABLE_NAME,
-        bundle_id = BUNDLE_ID,
-        display_name = DISPLAY_NAME,
-        ver = version,
-        apple_events_usage = apple_events_usage,
-    );
+    // Build Info.plist from the checked-in Resources/Info.plist, so the packaged
+    // app carries every usage string the source file has (a macOS permission
+    // prompt is refused without a word when the key is missing). Only the
+    // executable, id, name and version are filled in.
+    let info_plist_src = resources_dir.join(INFO_PLIST_NAME);
+    let source = match fs::read_to_string(&info_plist_src) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!(
+                "error: cannot read {} at {}: {}",
+                INFO_PLIST_NAME,
+                info_plist_src.display(),
+                e
+            );
+            return 1;
+        }
+    };
+    let plist = match release_info_plist(&source, version) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("error: {}: {}", info_plist_src.display(), e);
+            return 1;
+        }
+    };
     if let Err(e) = fs::write(app_bundle.join("Contents/Info.plist"), &plist) {
         eprintln!("error: cannot write Info.plist: {}", e);
         return 1;
     }
-    println!("    \u{2713} Info.plist generated");
+    println!("    \u{2713} Info.plist generated from {}", INFO_PLIST_NAME);
 
     // Create PkgInfo (no trailing newline, matching echo -n)
     if let Err(e) = fs::write(app_bundle.join("Contents/PkgInfo"), b"APPL????") {

@@ -56,7 +56,7 @@ There are two ways to install and run the agent:
   bazel run //apps/mobile/vitruvian-remote/macagent:install
   ```
 
-  This builds the daemon, copies the binary to `~/.local/bin/vitruvian-remote-agent`, and starts the background service.
+  This builds the daemon, wraps it in an app, `Vitruvian Remote Agent.app` in `~/Library/Application Support/com.vitruviansoftware.remote/Agent/`, links `~/.local/bin/vitruvian-remote-agent` to the binary inside it, and starts the background service. The Vitruvian Remote menu app's **Permissions…** item then shows which macOS permissions the agent has (see [macOS permissions](#macos-permissions-the-agent-does-not-have-by-default)).
 
 ### 2. Pair your phone
 
@@ -120,6 +120,13 @@ Act (`Authorization: Bearer <token>`):
 | POST   | `/v1/power`          | `sleep` or `restart`                                  |
 | POST   | `/v1/phone/link`     | the phone's outbound link, held open as SSE (v1.3)    |
 | POST   | `/v1/phone/result`   | the phone answering one call (v1.3)                   |
+
+This Mac only (no token; `403` for any caller that isn't loopback, paired or
+not, and for a `Host` header that doesn't name this Mac):
+
+| Method | Path              | What                                                              |
+| ------ | ----------------- | ----------------------------------------------------------------- |
+| GET    | `/v1/permissions` | the agent's own macOS permissions, for the menu app (v1.31)       |
 
 Plus `POST /v1/pair`, which is unauthenticated because it is how a phone gets
 the credential, and `POST /mcp/phone`, which has a token and a rule of its own
@@ -271,8 +278,9 @@ most machines is:
      "reason":"Screen Recording is not granted to the agent — System Settings → Privacy & Security → Screen Recording"}
 ```
 
-Grant it to `~/.local/bin/vitruvian-remote-agent` once. A black rectangle
-would be worse than the error.
+Grant it to **Vitruvian Remote Agent** once (the menu app's **Permissions…**
+window has the app's icon to drag into the list). A black rectangle would be
+worse than the error.
 
 ### Notifications — the one thing that goes the other way
 
@@ -390,7 +398,10 @@ Both are safe to run twice. They change only our one entry and leave every
 other setting and hook alone (the file is re-written, so key order may
 change). The previous file is kept as `settings.json.bak`, and a
 `settings.json` that does not parse is never overwritten. The hook command is
-the full path of the agent binary, not `~/...`.
+the full path of the agent binary, not `~/...`: for the developer install
+that is the `~/.local/bin/vitruvian-remote-agent` link into the app bundle, the
+same text an install from before the bundle wrote, so an existing hook keeps
+working unchanged.
 
 **Why it cannot make Claude Code worse:**
 
@@ -536,9 +547,14 @@ Install as a login item for the current user (no sudo):
 bazel run //apps/mobile/vitruvian-remote/macagent:install
 ```
 
-That copies the built binary to `~/.local/bin`, writes a LaunchAgent to
-`~/Library/LaunchAgents`, starts it, and **proves it answers** before
-reporting success. Logs go to `~/Library/Logs/vitruvian-remote-agent.log` —
+That builds `Vitruvian Remote Agent.app` around the built binary in
+`~/Library/Application Support/com.vitruviansoftware.remote/Agent/` (its
+`Info.plist` is [`Resources/AgentInfo.plist`](Resources/AgentInfo.plist), with
+the agent's version and Remote's icon), signs it, links `~/.local/bin/vitruvian-remote-agent` to the
+binary inside it, writes a LaunchAgent to `~/Library/LaunchAgents` that starts
+that binary, starts it, and **proves it answers** before reporting success.
+An install from before the app had a copy of the binary at
+`~/.local/bin/vitruvian-remote-agent`; the installer replaces it with the link. Logs go to `~/Library/Logs/vitruvian-remote-agent.log` —
 including every act call.
 
 ## Network posture
@@ -558,23 +574,41 @@ is not cleartext on the wire.
 The agent runs as a plain user process, and macOS gates some things behind
 per-app consent that no install script can grant:
 
-- **Screen Recording** — both `GET /v1/screen` and `screencapture` from the
-  *Screenshot → clip* macro need it. Until the agent is allowed under System
-  Settings → Privacy & Security → Screen Recording, `/v1/screen` answers `503`
-  with that exact sentence and the macro shows `could not create image from
-  display`. Neither pretends it worked.
-- **Automation** — an AppleScript that drives another app (`tell app
-  "Finder" …`) prompts the first time and is refused if the prompt is not
-  answered on the Mac.
+- **Screen Recording** lets your phone see the screen (`GET /v1/screen`, the *Screenshot → clip* macro). Until it is allowed, `/v1/screen` answers `503` and the macro shows `could not create image from display`. Neither pretends it worked.
+- **Accessibility** lets your phone move the pointer, type and press keys.
+- **Full Disk Access** (optional) lets commands run through `/v1/exec` open files anywhere without asking each time.
+- **Automation of System Events** lets the agent press keys for presenter mode. An AppleScript that drives another app (Music, Spotify, QuickTime, VLC, IINA, Safari, Chrome, Arc, Brave, Finder) prompts the first time and is refused if the prompt is not answered on the Mac.
+- **Local Network** (optional) is only needed with `--lan` ("Allow local Wi-Fi / LAN connections") or KDE Connect devices on your network.
 
-Grant them to `~/.local/bin/vitruvian-remote-agent`. **They do not survive a
-reinstall on their own.** macOS keys a grant to the binary's code-signing
+Grant them to **Vitruvian Remote Agent**: launchd starts the binary inside
+`Vitruvian Remote Agent.app`, so that is the name and icon System Settings
+shows, and the app's `Info.plist` carries the reasons macOS shows when it asks
+(Apple Events, Local Network, Downloads, and every other privacy prompt that a
+command run through `/v1/exec` or the resume routes may trigger: Desktop,
+Documents, drives, camera, microphone, contacts, calendars, reminders, photos,
+location, Bluetooth and system audio). The menu
+app's **Permissions…** window lists them live, read from `GET /v1/permissions`:
+Full Disk Access, Screen Recording, Accessibility, Automation of System Events
+(it reads "can't check" while System Events isn't running) and Local Network
+(no API reads it, so it always reads "can't check"). Reading them never makes
+macOS ask.
+
+**Upgrading from an install before the app: grant them once more.** macOS
+kept the old grants for the bare binary; the app is a new client to it
+(bundle ID `com.vitruviansoftware.remote.agent`), so its rows start as not
+allowed. The install summary says so when it replaced the old binary.
+
+**They do not survive a reinstall on their own.** macOS keys a grant to the binary's code-signing
 requirement, and for an ad-hoc signed binary that is the build's hash: after
 `:install` the pane still shows the toggle ON while `/v1/screen` keeps answering
 503 (found the hard way -- a fresh grant against yesterday's build did nothing
-for today's). The installer therefore signs the binary with a self-signed
+for today's). The installer therefore signs the app with a self-signed
 "Vitruvian Remote Agent" identity when one is in the login keychain, which
 makes the requirement *identifier + certificate* and stable across rebuilds.
+Without that identity it signs the app ad hoc, which still binds the
+`Info.plist` to it but changes with every build, so Accessibility, Full Disk
+Access, Automation and Screen Recording must all be granted again after every
+reinstall.
 Create it once (no admin rights, no trust settings needed):
 
 ```sh
@@ -598,6 +632,10 @@ The parsers in `metrics/` are pure functions pinned by fixtures captured from
 a real machine, so they run on the Linux CI runner. The pairing and
 authorisation tests run there too — they touch a temp directory, not
 `~/.config`.
+
+`GET /v1/permissions` is tested there too, against stand-ins: on Linux every
+check reads "can't check". Its macOS checks (`//packages/macos-permissions/rust`)
+run only on a Mac.
 
 What CI cannot check is the macOS commands themselves. Shell commands that require
 `/bin/zsh` are exercised on a Mac and not on the Linux CI runner; `bazel run` on a Mac

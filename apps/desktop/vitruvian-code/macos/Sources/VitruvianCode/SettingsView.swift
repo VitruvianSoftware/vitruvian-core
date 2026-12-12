@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+import MacPermissions
 import SwiftUI
 import VitruvianCodeCore
 import VitruvianCodeUI
@@ -386,7 +387,11 @@ struct SettingsView: View {
                     if connection == .claudeACP { installClaudeAdapter() }
                 }
 
-                // Tab 4: About
+                // Tab 4: Permissions, the same rows and center as the first-run step.
+                PermissionsSettingsView(center: AppDelegate.permissionCenter)
+                    .tabItem { Label("Permissions", systemImage: "lock.shield") }
+
+                // Tab 5: About
                 AboutTabView(updateChecker: updateChecker, autoCheckUpdates: $configManager.autoCheckUpdates)
                     .tabItem { Label("About", systemImage: "info.circle") }
             }

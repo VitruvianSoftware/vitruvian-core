@@ -38,6 +38,7 @@ pub mod notify;
 pub mod pair;
 pub mod pairpage;
 pub mod permission;
+pub mod permissions;
 pub mod phone;
 pub mod phone_files;
 pub mod presenter;

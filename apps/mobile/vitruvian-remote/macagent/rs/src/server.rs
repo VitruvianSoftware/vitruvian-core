@@ -57,6 +57,7 @@ use crate::permission::{
     get_permission_wait, handle_permission_ask, handle_permission_decide,
     handle_permission_enabled, handle_permission_list, PermissionBroker,
 };
+use crate::permissions::handle_permissions;
 use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 use crate::phone_files::{
     handle_phone_commands_get, handle_phone_commands_run, handle_phone_files_delete,
@@ -332,7 +333,9 @@ impl Server {
     }
     pub fn handle(&self, req: &HttpRequest) -> HttpResponse {
         let path = req.path.as_str();
-        if !matches!(path, "/healthz" | "/pair" | "/v1/pair")
+        // /v1/permissions refuses every caller that isn't this Mac, token or
+        // not, so it skips the LAN pairing check to answer them 403 itself.
+        if !matches!(path, "/healthz" | "/pair" | "/v1/pair" | "/v1/permissions")
             && is_lan_or_external_addr(&req.remote_addr)
         {
             if let Some(resp) = self.require_lan_auth(req, path) {
@@ -341,6 +344,8 @@ impl Server {
         }
         match path {
             // --- read ---
+            // This Mac only: the agent's own macOS permissions, for the menu app.
+            "/v1/permissions" => handle_permissions(req),
             "/v1/metrics" => self.get_only(req, |_| {
                 HttpResponse::json(200, &self.sampler.snapshot().to_json())
             }),
@@ -1490,6 +1495,89 @@ mod tests {
         store.ensure_token().unwrap();
         store.write_pairing("123456").unwrap();
         store.claim_pairing("123456").unwrap()
+    }
+
+    #[test]
+    fn test_permissions_answers_this_mac_with_the_five_services() {
+        // The test binary exits non-zero as the probe child, so every status
+        // here is "unknown": this covers the route and the shape, and the
+        // unknown path only. `macagent_probe_test` covers the real read.
+        let (_, _, srv, dir) = new_test_agent("permissions-loopback");
+        let resp = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/permissions", "")
+                .with_header("Host", "127.0.0.1:7411"),
+        );
+        assert_eq!(resp.status, 200, "{}", resp.body_string());
+        assert_eq!(resp.header("Cache-Control"), Some("no-store"));
+        let v = resp.json_value().unwrap();
+        let services = v.get_array("services").expect("services array");
+        let names: Vec<&str> = services.iter().map(|e| e.get_str("service")).collect();
+        assert_eq!(
+            names,
+            [
+                "full_disk_access",
+                "screen_recording",
+                "accessibility",
+                "automation",
+                "local_network"
+            ]
+        );
+        for entry in services {
+            assert!(
+                matches!(
+                    entry.get_str("status"),
+                    "granted" | "denied" | "not_determined" | "unknown"
+                ),
+                "{}",
+                entry.to_json_string()
+            );
+        }
+        // No API reads Local Network without risking a prompt.
+        assert_eq!(services[4].get_str("status"), "unknown");
+        if cfg!(target_os = "macos") {
+            assert!(v.get_str("responsible_path").starts_with('/'));
+        }
+
+        // A request without a Host header (curl over HTTP/1.0, say) is fine.
+        let no_host = srv.handle(&HttpRequest::new_test("GET", "/v1/permissions", ""));
+        assert_eq!(no_host.status, 200);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_permissions_refuses_everyone_but_this_mac() {
+        let (sampler, store, _, dir) = new_test_agent("permissions-refuse");
+        let srv = Server::new(sampler, Arc::clone(&store), "", "").with_lan(true);
+        let tok = paired_token(&store);
+        for (addr, auth) in [
+            ("192.168.1.50:4444", None),
+            ("192.168.1.50:4444", Some(format!("Bearer {tok}"))),
+            ("100.64.0.9:4444", None),
+            ("100.64.0.9:4444", Some(format!("Bearer {tok}"))),
+        ] {
+            let mut req = HttpRequest::new_test("GET", "/v1/permissions", "")
+                .with_remote_addr(addr)
+                .with_header("Host", "mac.local:7411");
+            if let Some(auth) = &auth {
+                req = req.with_header("Authorization", auth);
+            }
+            let resp = srv.handle(&req);
+            assert_eq!(resp.status, 403, "{addr} with auth {auth:?}");
+        }
+        // A web page that rebinds a name to 127.0.0.1 still sends its own Host.
+        let rebound = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/permissions", "")
+                .with_header("Host", "evil.example:7411"),
+        );
+        assert_eq!(rebound.status, 403);
+        // Read-only: nothing to post.
+        let post = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/permissions", "{}")
+                .with_header("Host", "127.0.0.1:7411"),
+        );
+        assert_eq!(post.status, 405);
+        assert_eq!(post.header("Allow"), Some("GET, HEAD"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

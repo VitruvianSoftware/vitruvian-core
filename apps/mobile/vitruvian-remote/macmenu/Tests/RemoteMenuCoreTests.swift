@@ -106,6 +106,32 @@ final class RemoteMenuCoreTests: XCTestCase {
         XCTAssertEqual(p.log.path, "/Users/x/Library/Logs/vitruvian-remote-agent.log")
         XCTAssertEqual(AgentPaths.label, "com.vitruvian.remote-agent")
         XCTAssertEqual(AgentPaths.restartArguments(uid: 501), ["kickstart", "-k", "gui/501/com.vitruvian.remote-agent"])
+        XCTAssertEqual(
+            p.agentApp.path,
+            "/Users/x/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app")
+        XCTAssertEqual(
+            p.agentAppBinary.path,
+            "/Users/x/Library/Application Support/com.vitruviansoftware.remote/Agent/Vitruvian Remote Agent.app/Contents/MacOS/vitruvian-remote-agent")
+    }
+
+    // launchd must start the binary inside the agent's app bundle, not the
+    // ~/.local/bin link, so the menu app rewriting the plist keeps it there.
+    func testAppProfilePrefersTheAgentAppOverTheLocalBinLink() {
+        let home = URL(fileURLWithPath: "/Users/x")
+        let paths = AgentPaths(home: home)
+        let bundled = URL(fileURLWithPath: "/Applications/VitruvianRemote.app/Contents/MacOS/vitruvian-remote-agent")
+
+        let everything = RemoteProfile.app(home: home, bundledAgentURL: bundled) { _ in true }
+        XCTAssertEqual(everything.agentBinaryURL, paths.agentAppBinary)
+
+        let bareInstall = RemoteProfile.app(home: home, bundledAgentURL: bundled) { $0 == paths.binary.path }
+        XCTAssertEqual(bareInstall.agentBinaryURL, paths.binary)
+
+        let menuOnly = RemoteProfile.app(home: home, bundledAgentURL: bundled) { $0 == bundled.path }
+        XCTAssertEqual(menuOnly.agentBinaryURL, bundled)
+
+        let nothing = RemoteProfile.app(home: home, bundledAgentURL: bundled) { _ in false }
+        XCTAssertEqual(nothing.agentBinaryURL, paths.binary)
     }
 
     func testQRPageURL() {

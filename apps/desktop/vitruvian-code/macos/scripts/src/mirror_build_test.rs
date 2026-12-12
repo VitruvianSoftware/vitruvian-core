@@ -47,14 +47,19 @@ fn test_mirror_build() {
         .expect("cp macos sources");
     assert!(status.success(), "cp macos sources failed");
 
-    // The syntax highlighter and the test helpers live outside this folder
-    // (packages/syntax-highlight, packages/macos-test-support), so the mirror
+    // The syntax highlighter, the test helpers and the permissions package
+    // live outside this folder (packages/syntax-highlight,
+    // packages/macos-test-support, packages/macos-permissions), so the mirror
     // carries its own copy of each beside macos/, and the export rewrites
     // Package.swift's paths to them. Lay the files out the same way, with the
     // same rewrites (tools/copybara/copy.bara.sky, "vitruvian-code").
     let manifest_path = work.join("Package.swift");
     let mut manifest = fs::read_to_string(&manifest_path).expect("read Package.swift");
-    for package in ["syntax-highlight", "macos-test-support"] {
+    for package in [
+        "syntax-highlight",
+        "macos-test-support",
+        "macos-permissions",
+    ] {
         let src = PathBuf::from(&test_srcdir)
             .join(&test_workspace)
             .join("packages")

@@ -196,6 +196,19 @@ fn subcommand(name: &str, args: &[String]) -> Result<(), String> {
 }
 
 fn main() {
+    // Hidden: the agent's own permission reads run this as a short-lived child
+    // (a long-running process gets stale answers from macOS). Nothing else may
+    // start first: no server, no logging, no PATH change.
+    {
+        let mut args = std::env::args();
+        if args.nth(1).as_deref() == Some(vitruvian_remote_macagent::permissions::PROBE_FLAG)
+            && args.next().is_none()
+        {
+            vitruvian_remote_macagent::permissions::run_probe();
+            return;
+        }
+    }
+
     extend_path();
 
     let args: Vec<String> = std::env::args().collect();
