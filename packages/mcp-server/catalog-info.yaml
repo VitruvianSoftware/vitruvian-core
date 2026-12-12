@@ -22,15 +22,16 @@ apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: vitruvian-mcp-server
-  description: Standard-library-only Rust crate with the JSON-RPC 2.0 error codes, MCP method names, protocol-version agreement, response envelopes, and newline-framed stdio transport shared by Vitruvian MCP servers.
+  description: Standard-library-only Rust crate, and a Foundation-only Swift twin (MCPServerKit), with the JSON-RPC 2.0 error codes, MCP method names, protocol-version agreement, response envelopes, and newline-framed stdio transport shared by Vitruvian MCP servers.
   tags:
     - rust
+    - swift
     - mcp
     - json-rpc
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core
     backstage.io/source-location: url:https://github.com/VitruvianSoftware/vitruvian-core/tree/main/packages/mcp-server
-    vitruvian.dev/bazel-target: //packages/mcp-server:vitruvian_mcp_server
+    vitruvian.dev/bazel-target: //packages/mcp-server:vitruvian_mcp_server, //packages/mcp-server:MCPServerKit
 spec:
   type: library
   lifecycle: production

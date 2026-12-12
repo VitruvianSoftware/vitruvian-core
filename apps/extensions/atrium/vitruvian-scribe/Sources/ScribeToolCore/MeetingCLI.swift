@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import Foundation
+import MCPServerKit
 
 /// Reading meetings from the command line and from agents: shared by `--meetings` and `--mcp`.
 public enum MeetingQuery {
@@ -288,11 +289,10 @@ public struct MeetingCLI {
     }
 }
 
-/// `bin/tool --mcp`: Scribe's meetings as read-only Model Context Protocol tools over stdio
-/// (newline-delimited JSON-RPC 2.0), the same five Hex offers.
+/// `bin/tool --mcp`: Scribe's meetings as read-only Model Context Protocol tools over stdio,
+/// the same five Hex offers. The protocol is `MCPToolServer`'s (`//packages/mcp-server`).
 public struct MeetingMCPServer {
     public static let name = "vitruvian-scribe"
-    public static let protocolVersions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
 
     public let store: MeetingStoring
     public let version: String
@@ -304,51 +304,20 @@ public struct MeetingMCPServer {
         self.now = now
     }
 
-    public func serve(readLine: () -> String?, write: (String) -> Void) {
-        while let line = readLine() {
-            guard !line.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
-            if let reply = handle(line) { write(reply) }
+    var server: MCPToolServer {
+        MCPToolServer(name: Self.name, title: "Vitruvian Scribe meetings", version: version,
+                      instructions: Self.instructions, tools: Self.tools) { name, arguments in
+            self.call(name, arguments)
         }
+    }
+
+    public func serve(readLine: () -> String?, write: (String) -> Void) {
+        server.serve(readLine: readLine, write: write)
     }
 
     /// Answers one JSON-RPC message, or nil for a notification.
     public func handle(_ line: String) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)),
-              let message = object as? [String: Any] else {
-            return Self.encode(["jsonrpc": "2.0", "id": NSNull(),
-                                "error": ["code": -32700, "message": "parse error"] as [String: Any]])
-        }
-        guard let id = message["id"], let method = message["method"] as? String else { return nil }
-        let params = message["params"] as? [String: Any] ?? [:]
-        let result: [String: Any]
-        switch method {
-        case "initialize":
-            var version = Self.protocolVersions[0]
-            if let asked = params["protocolVersion"] as? String, Self.protocolVersions.contains(asked) {
-                version = asked
-            }
-            result = [
-                "protocolVersion": version,
-                "capabilities": ["tools": [String: Any]()],
-                "serverInfo": ["name": Self.name, "title": "Vitruvian Scribe meetings", "version": self.version],
-                "instructions": Self.instructions,
-            ]
-        case "ping":
-            result = [:]
-        case "tools/list":
-            result = ["tools": Self.tools]
-        case "tools/call":
-            guard let name = params["name"] as? String else {
-                return Self.error(id, -32602, "tools/call needs a tool name")
-            }
-            guard Self.tools.contains(where: { $0["name"] as? String == name }) else {
-                return Self.error(id, -32602, "unknown tool '\(name)'")
-            }
-            result = call(name, params["arguments"] as? [String: Any] ?? [:])
-        default:
-            return Self.error(id, -32601, "method '\(method)' not found")
-        }
-        return Self.encode(["jsonrpc": "2.0", "id": id, "result": result])
+        server.handle(line)
     }
 
     func call(_ name: String, _ arguments: [String: Any]) -> [String: Any] {
@@ -458,11 +427,8 @@ public struct MeetingMCPServer {
     static var tools: [[String: Any]] {
         func tool(_ name: String, _ title: String, _ description: String, _ properties: [String: Any],
                   required: [String] = []) -> [String: Any] {
-            var schema: [String: Any] = ["type": "object", "properties": properties, "additionalProperties": false]
-            if !required.isEmpty { schema["required"] = required }
-            return ["name": name, "title": title, "description": description, "inputSchema": schema,
-                    "annotations": ["readOnlyHint": true, "destructiveHint": false, "idempotentHint": true,
-                                    "openWorldHint": false]]
+            MCPToolServer.tool(name, title: title, description: description, properties: properties,
+                               required: required, readOnly: true)
         }
         let since: [String: Any] = ["type": "string", "description": "Only meetings from this long ago or later: 7d, 24h, 2w, or a date like 2026-12-01."]
         let meeting: [String: Any] = ["type": "string", "description": "A meeting id, its first characters, or \"latest\"."]
@@ -490,15 +456,6 @@ public struct MeetingMCPServer {
     }
 
     static func toolResult(_ text: String, isError: Bool = false) -> [String: Any] {
-        ["content": [["type": "text", "text": text]], "isError": isError]
-    }
-
-    static func error(_ id: Any, _ code: Int, _ message: String) -> String? {
-        encode(["jsonrpc": "2.0", "id": id, "error": ["code": code, "message": message] as [String: Any]])
-    }
-
-    static func encode(_ object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        MCPToolServer.toolResult(text, isError: isError)
     }
 }

@@ -107,6 +107,7 @@ swift_library(
         ":CTranscribe",
         "//packages/agent-telemetry:AgentTelemetry",
         "//packages/colab-gpu:ColabGPU",
+        "//packages/mcp-server:MCPServerKit",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
