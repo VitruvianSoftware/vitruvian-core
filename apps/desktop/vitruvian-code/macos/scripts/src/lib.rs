@@ -25,6 +25,23 @@ pub mod bundle;
 pub mod check_packaged_app;
 pub mod record_acp_fixture;
 
+/// Scratch folders for the unit tests.
+///
+/// Several copies of the test binary can run at once (`--runs_per_test`, or two
+/// worktrees on one Mac). A fixed folder name would let one copy delete another's
+/// files mid-test, so every folder carries the process id.
+#[cfg(test)]
+pub(crate) mod test_dirs {
+    use std::path::PathBuf;
+
+    /// A path no other process or test shares: `<system temp>/<name>_<pid>`. It
+    /// does not read `TEST_TMPDIR`, which some tests change. Not created; the
+    /// caller makes it.
+    pub(crate) fn unique_dir(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("{name}_{}", std::process::id()))
+    }
+}
+
 // --- Pure-Rust SHA-256 (FIPS 180-4) ------------------------------------------
 
 const K: [u32; 64] = [
@@ -167,7 +184,7 @@ mod tests {
 
     #[test]
     fn sha256_file() {
-        let dir = std::env::temp_dir().join("sha256_file_test");
+        let dir = test_dirs::unique_dir("sha256_file_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let p = dir.join("test.txt");
@@ -204,7 +221,7 @@ mod tests {
 
     #[test]
     fn bazel_app_holds_mermaid_match() {
-        let dir = std::env::temp_dir().join("bahm_match_test");
+        let dir = test_dirs::unique_dir("bahm_match_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -232,7 +249,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        std::env::set_var("TEST_TMPDIR", &tmpdir);
+        let _env_guard = TestTmpdirGuard::set(&tmpdir);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -248,7 +265,7 @@ mod tests {
 
     #[test]
     fn bazel_app_holds_mermaid_mismatch() {
-        let dir = std::env::temp_dir().join("bahm_mismatch_test");
+        let dir = test_dirs::unique_dir("bahm_mismatch_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -274,7 +291,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        std::env::set_var("TEST_TMPDIR", &tmpdir);
+        let _env_guard = TestTmpdirGuard::set(&tmpdir);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -294,6 +311,32 @@ mod tests {
     /// process's, and another test's restore would hand this one the real tools.
     static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+    /// Points `TEST_TMPDIR` somewhere for one test, under `PATH_LOCK` like the other
+    /// tests that change the process's environment, and puts the old value back
+    /// when dropped (even on a panic).
+    struct TestTmpdirGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        orig: Option<std::ffi::OsString>,
+    }
+
+    impl TestTmpdirGuard {
+        fn set(dir: &std::path::Path) -> Self {
+            let lock = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let orig = std::env::var_os("TEST_TMPDIR");
+            std::env::set_var("TEST_TMPDIR", dir);
+            TestTmpdirGuard { _lock: lock, orig }
+        }
+    }
+
+    impl Drop for TestTmpdirGuard {
+        fn drop(&mut self) {
+            match &self.orig {
+                Some(v) => std::env::set_var("TEST_TMPDIR", v),
+                None => std::env::remove_var("TEST_TMPDIR"),
+            }
+        }
+    }
+
     fn make_fake_tool(dir: &std::path::Path, name: &str, script: &str) {
         let p = dir.join(name);
         fs::write(&p, script).unwrap();
@@ -302,7 +345,7 @@ mod tests {
 
     #[test]
     fn bundle_creates_structure() {
-        let dir = std::env::temp_dir().join("bundle_test");
+        let dir = test_dirs::unique_dir("bundle_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -479,7 +522,7 @@ mod tests {
 
     /// The recorded `codesign` calls of a bundle run: a fake that logs its arguments.
     fn bundle_fixture(name: &str, helpers: &[&str]) -> (PathBuf, PathBuf, PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(name);
+        let dir = test_dirs::unique_dir(name);
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let fake_bin = dir.join("fake_bin");
@@ -709,7 +752,7 @@ mod tests {
     /// universal layout (a thin bot-engine and node per architecture); otherwise
     /// it is the arm64 app with one thin `bot-engine` and `node`.
     fn app_fixture(test_name: &str, universal: bool) -> AppFixture {
-        let dir = std::env::temp_dir().join(test_name);
+        let dir = test_dirs::unique_dir(test_name);
         let _ = fs::remove_dir_all(&dir);
         let fake_bin = dir.join("fake_bin");
         fs::create_dir_all(&fake_bin).unwrap();
@@ -756,7 +799,7 @@ mod tests {
 
     #[test]
     fn check_packaged_app_valid() {
-        let dir = std::env::temp_dir().join("check_pkg_test");
+        let dir = test_dirs::unique_dir("check_pkg_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -1080,7 +1123,7 @@ mod tests {
     }
     #[test]
     fn check_packaged_app_tool_folder_rejects_missing_thin_unentitled_node_and_missing_helper() {
-        let dir = std::env::temp_dir().join("check_pkg_tool_folder_test");
+        let dir = test_dirs::unique_dir("check_pkg_tool_folder_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let fake_bin = dir.join("fake_bin");
@@ -1173,7 +1216,7 @@ mod tests {
 
     #[test]
     fn check_packaged_app_tool_folder_checks_bin_tool_archs() {
-        let dir = std::env::temp_dir().join("check_pkg_tool_folder_archs_test");
+        let dir = test_dirs::unique_dir("check_pkg_tool_folder_archs_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let fake_bin = dir.join("fake_bin");

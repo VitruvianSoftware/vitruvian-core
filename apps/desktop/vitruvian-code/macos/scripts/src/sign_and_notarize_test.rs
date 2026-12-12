@@ -44,7 +44,7 @@ fn scratch_dir(name: &str) -> PathBuf {
     let base = std::env::var("TEST_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join(name);
+    let dir = base.join(format!("{name}_{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).expect("create scratch dir");
     dir
