@@ -25,7 +25,7 @@ import SwiftUI
 /// The window that shows the permissions step: a floating panel that never
 /// takes focus, so it stays in view beside System Settings while the person
 /// works there. One at a time: presenting again while it is open brings the
-/// same panel to the front.
+/// same panel to the front, showing the rows of the center just presented.
 @MainActor
 public final class PermissionsWindowController: NSWindowController, NSWindowDelegate {
     static let width: CGFloat = 560
@@ -62,9 +62,16 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     let guide: DragGuideModel
     /// Points at the notifications banner while macOS asks.
     let promptGuide: PromptGuide
-    private let center: PermissionCenter
+    /// The center whose rows the panel shows. A host that replaces its center
+    /// while the panel is open presents the new one, and the panel moves to
+    /// it (`replaceCenter`).
+    private var center: PermissionCenter
     private var paneOpened: AnyCancellable?
     private var settingsEnded: AnyCancellable?
+    /// The hosted view, built for one center at a time.
+    private var hosting: NSHostingController<PermissionsPanelContent>? {
+        window?.contentViewController as? NSHostingController<PermissionsPanelContent>
+    }
 
     convenience init(appName: String, center: PermissionCenter, onClose: (() -> Void)?) {
         self.init(appName: appName, center: center, sidecar: .live, onClose: onClose)
@@ -104,18 +111,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
             osVersion: dropGuide.osVersion)
         super.init(window: window)
 
-        // The list isn't capped here: the panel is as tall as everything in
-        // it, up to what its screen has room for, and the list scrolls only
-        // past that (`PanelSizing`).
-        let root = PermissionsOnboardingView(
-            appName: appName, center: center, guide: guide, listMaxHeight: nil
-        ) { [weak self] in
-            self?.finish()
-        }
-            .frame(width: Self.width)
-            // The panel's background is clear, so the view draws it.
-            .background(Color(nsColor: .windowBackgroundColor))
-        let hosting = NSHostingController(rootView: root)
+        let hosting = NSHostingController(rootView: content(appName: appName))
         let screens = environment.screens
         window.maximumHeight = { frame in PanelSizing.maximumHeight(for: frame, in: screens()) }
         // The content runs up under the hidden title bar: no safe area, so the
@@ -130,17 +126,13 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         window.setContentSize(hosting.view.fittingSize)
         window.delegate = self
 
-        // A row opened a System Settings pane: dock beside it. Sent on the
-        // main actor, so this runs there.
-        paneOpened = center.settingsPaneOpened.sink { [weak self] _ in
-            MainActor.assumeIsolated { self?.sidecar.join(target: .settings) }
-        }
+        listen(to: center)
         // System Settings is gone for good: no window left to drag into, so
-        // the drag steps go until a row opens a pane again.
-        settingsEnded = sidecar.settingsEnded.sink { [weak center] in
-            MainActor.assumeIsolated { center?.clearLastOpenedPane() }
+        // the drag steps go until a row opens a pane again. The center the
+        // panel shows then, if the host has replaced it since.
+        settingsEnded = sidecar.settingsEnded.sink { [weak self] in
+            MainActor.assumeIsolated { self?.center.clearLastOpenedPane() }
         }
-        center.askPresenter = promptGuide
 
         // The panel hides itself (`orderOut`) while another window covers
         // System Settings. An app that opts into automatic termination, or
@@ -165,7 +157,9 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
 
     /// Shows the permissions step, or brings it to the front if it is open.
     /// Returns its window, so an app that lives only while the step is open
-    /// can watch for it closing (`NSWindow.willCloseNotification`).
+    /// can watch for it closing (`NSWindow.willCloseNotification`). If it is
+    /// open for another center (the app replaced its own), the same window
+    /// shows this one's rows from now on.
     @discardableResult
     public static func present(appName: String, center: PermissionCenter) -> NSWindow? {
         show(appName: appName, center: center, onClose: nil)
@@ -191,6 +185,9 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         if let current, !current.isClosing {
             controller = current
             if controller.onClose == nil { controller.onClose = onClose }
+            // The app replaced its center: the same window, hold and callback,
+            // with the new center's rows. Nothing happens for the same center.
+            controller.replaceCenter(with: center, appName: appName)
         } else {
             controller = PermissionsWindowController(appName: appName, center: center, onClose: onClose)
             controller.window?.center()
@@ -198,6 +195,52 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         }
         if let window = controller.window { bringToFront(window) }
         return controller.window
+    }
+
+    /// Shows `newCenter`'s rows in place of the current center's. Done in
+    /// place, not by closing and opening a new panel: the window, where it
+    /// is, its termination hold and its `onClose` all stay, so a host that
+    /// watches the window or quits on `onClose` sees nothing happen. The old
+    /// center is left as a closed panel leaves it.
+    func replaceCenter(with newCenter: PermissionCenter, appName: String) {
+        guard newCenter !== center, !isClosing else { return }
+        let oldCenter = center
+        paneOpened = nil
+        center = newCenter
+        listen(to: newCenter)
+        // The guide first, so forgetting the old center's pane can't hide
+        // the drag steps for a moment before the new center's show.
+        guide.follow(newCenter)
+        leave(oldCenter)
+        // New rows, not the old ones updated: the old list ends its center's
+        // live updates as it goes, and the new one starts its own.
+        hosting?.rootView = content(appName: appName)
+    }
+
+    /// The hosted view for the center the panel shows now.
+    private func content(appName: String) -> PermissionsPanelContent {
+        PermissionsPanelContent(appName: appName, center: center, guide: guide) { [weak self] in
+            self?.finish()
+        }
+    }
+
+    /// Docks beside System Settings when one of `center`'s rows opens it, and
+    /// points at the notifications banner when `center` asks.
+    private func listen(to center: PermissionCenter) {
+        // Sent on the main actor, so this runs there.
+        paneOpened = center.settingsPaneOpened.sink { [weak self] _ in
+            MainActor.assumeIsolated { self?.sidecar.join(target: .settings) }
+        }
+        center.askPresenter = promptGuide
+    }
+
+    /// Takes back what the panel set on `center`, as it closes or moves to
+    /// another center: its asks aren't guided here any more, and the pane a
+    /// row opened belongs to this panel, so a panel opened later starts with
+    /// no drag steps and nothing looks for its windows.
+    private func leave(_ center: PermissionCenter) {
+        if center.askPresenter === promptGuide { center.askPresenter = nil }
+        center.clearLastOpenedPane()
     }
 
     /// Lets go of the termination hold this panel took, once: whichever of
@@ -220,10 +263,7 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
         sidecar.stop()
         guide.tearDown()
         promptGuide.dismiss()
-        if center.askPresenter === promptGuide { center.askPresenter = nil }
-        // The pane a row opened belongs to this panel: a panel opened later
-        // starts with no drag steps, and nothing looks for its windows.
-        center.clearLastOpenedPane()
+        leave(center)
         releaseTerminationHold()
         let onClose = onClose
         self.onClose = nil
@@ -257,6 +297,31 @@ struct TerminationHold: Sendable {
             ProcessInfo.processInfo.enableSuddenTermination()
             ProcessInfo.processInfo.enableAutomaticTermination(reason)
         })
+}
+
+/// What the panel hosts: the step for one center. It takes the center's
+/// identity, so moving the panel to another center builds new rows rather
+/// than updating the old ones. That matters: a list starts its center's live
+/// updates as it appears and ends them as it goes, so rows kept across the
+/// move would keep polling the old center and never poll the new one.
+struct PermissionsPanelContent: View {
+    let appName: String
+    let center: PermissionCenter
+    let guide: DragGuideModel
+    let onFinish: () -> Void
+
+    var body: some View {
+        // The list isn't capped here: the panel is as tall as everything in
+        // it, up to what its screen has room for, and the list scrolls only
+        // past that (`PanelSizing`).
+        PermissionsOnboardingView(
+            appName: appName, center: center, guide: guide, listMaxHeight: nil, onFinish: onFinish
+        )
+        .frame(width: PermissionsWindowController.width)
+        // The panel's background is clear, so the view draws it.
+        .background(Color(nsColor: .windowBackgroundColor))
+        .id(ObjectIdentifier(center))
+    }
 }
 
 /// How tall the panel is: as tall as its content, so nothing is cut off and

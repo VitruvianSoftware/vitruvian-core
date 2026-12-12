@@ -319,7 +319,11 @@ final class DragGuideModel: ObservableObject {
     let osVersion: OperatingSystemVersion
     let dropGuide: DropGuide
     let ghost: GhostDragGuide
+    private let localAppURL: URL
     private var subscriptions: Set<AnyCancellable> = []
+    /// The center's statuses and the pane its row opened last, which pick
+    /// the section. Kept apart so the panel can point it at another center.
+    private var rows: AnyCancellable?
 
     init(
         center: PermissionCenter, dropGuide: DropGuide, ghost: GhostDragGuide, osVersion: OperatingSystemVersion,
@@ -328,7 +332,7 @@ final class DragGuideModel: ObservableObject {
         self.dropGuide = dropGuide
         self.ghost = ghost
         self.osVersion = osVersion
-        let requirements = center.requirements
+        self.localAppURL = localAppURL
         // The ghost needs somewhere to fly to: the drop guide finds it.
         ghost.onWantsTarget = { [weak dropGuide] wants in
             if wants { dropGuide?.startTracking() } else { dropGuide?.stopTracking() }
@@ -354,7 +358,16 @@ final class DragGuideModel: ObservableObject {
                 MainActor.assumeIsolated { self?.droppedIntoOpenPanel = dropped }
             }
             .store(in: &subscriptions)
-        center.$statuses.combineLatest(center.$lastOpenedPane)
+        follow(center)
+    }
+
+    /// Picks the section from `center`'s rows from now on, starting with
+    /// what they say now. The panel calls it again when its host replaces
+    /// the center: the old center's rows no longer count.
+    func follow(_ center: PermissionCenter) {
+        let requirements = center.requirements
+        let localAppURL = localAppURL
+        rows = center.$statuses.combineLatest(center.$lastOpenedPane)
             .map { statuses, lastOpened in
                 DragSection.state(
                     requirements: requirements, statuses: statuses, lastOpened: lastOpened, localAppURL: localAppURL)
@@ -363,7 +376,6 @@ final class DragGuideModel: ObservableObject {
             .sink { [weak self] section in
                 MainActor.assumeIsolated { self?.show(section) }
             }
-            .store(in: &subscriptions)
     }
 
     /// A real drag began: the spotlight takes over from the ghost. The drop
@@ -388,6 +400,7 @@ final class DragGuideModel: ObservableObject {
         dropGuide.dragEnded()
         dropGuide.stopWatching()
         subscriptions.removeAll()
+        rows = nil
     }
 
     private func show(_ section: DragSectionState?) {

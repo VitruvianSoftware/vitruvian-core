@@ -623,6 +623,129 @@ final class ViewLogicTests: XCTestCase {
         try await closePresented()
     }
 
+    /// Presenting the same center again changes nothing but bringing it
+    /// forward: the same controller and window, the first `onClose` kept (a
+    /// later one is dropped), and one that arrives when none is set taken.
+    func testPresentingTheSameCenterAgainKeepsTheControllerAndItsCallback() async throws {
+        let restore = quietWindows()
+        defer { restore() }
+        let (holds, restoreHolds) = countHolds()
+        defer { restoreHolds() }
+        let first = Counter()
+        let later = Counter()
+        let center = center()
+        let window = PermissionsWindowController.show(appName: "Example", center: center) { first.count += 1 }
+        let controller = try XCTUnwrap(PermissionsWindowController.current)
+
+        let again = PermissionsWindowController.show(appName: "Example", center: center) { later.count += 1 }
+        XCTAssertTrue(again === window, "the same window")
+        XCTAssertTrue(PermissionsWindowController.current === controller, "the same controller")
+        XCTAssertTrue(center.askPresenter === controller.promptGuide)
+        XCTAssertEqual(holds.begins, 1)
+        controller.finish()
+        XCTAssertEqual(first.count, 1, "the first callback runs")
+        XCTAssertEqual(later.count, 0, "the later one was dropped")
+        try await closePresented()
+        XCTAssertEqual(holds.ends, 1)
+
+        // Open with no callback: the next present's callback is taken.
+        PermissionsWindowController.present(appName: "Example", center: center)
+        let reopened = try XCTUnwrap(PermissionsWindowController.current)
+        PermissionsWindowController.show(appName: "Example", center: center) { later.count += 1 }
+        XCTAssertTrue(PermissionsWindowController.current === reopened)
+        reopened.finish()
+        XCTAssertEqual(later.count, 1)
+        try await closePresented()
+        XCTAssertEqual(holds.begins, 2)
+        XCTAssertEqual(holds.ends, 2, "balanced")
+    }
+
+    /// An app can replace its center while the window is open (Vitruvian
+    /// Remote's menu app does when its helper's path changes). Presenting the
+    /// new one shows its rows in the same window, kept live, and lets go of
+    /// the old one as a closed window would: its asks aren't guided here any
+    /// more, the pane its row opened is forgotten, and its rows stop polling.
+    func testPresentingAnotherCenterShowsItsRowsInTheSameWindow() async throws {
+        let restore = quietWindows()
+        defer { restore() }
+        let localA = FakeSource(["camera": RequirementStatus(overall: .granted)])
+        let a = PermissionCenter(
+            requirements: [PermissionRequirement(.camera, reason: "r")], local: localA, asker: FakeAsker(),
+            pollInterval: 0.05)
+        let localB = FakeSource(["microphone": RequirementStatus(overall: .granted)])
+        let b = PermissionCenter(
+            requirements: [PermissionRequirement(.microphone, reason: "r")], local: localB, asker: FakeAsker(),
+            pollInterval: 0.05)
+        // A row of A's opened its pane. Before the window exists, so the live
+        // sidecar never looks for System Settings.
+        a.openSettings("camera")
+        XCTAssertEqual(a.lastOpenedPane, "camera")
+
+        let window = try XCTUnwrap(PermissionsWindowController.show(appName: "Example", center: a, onClose: nil))
+        let controller = try XCTUnwrap(PermissionsWindowController.current)
+        XCTAssertTrue(a.askPresenter === controller.promptGuide)
+        try await waitUntil { localA.calls.count >= 2 }
+        XCTAssertGreaterThanOrEqual(localA.calls.count, 2, "A's rows are live")
+        XCTAssertTrue(localB.calls.isEmpty)
+
+        let presented = PermissionsWindowController.present(appName: "Example", center: b)
+        XCTAssertTrue(presented === window, "the same window")
+        XCTAssertTrue(PermissionsWindowController.current === controller, "the same controller")
+        XCTAssertTrue(b.askPresenter === controller.promptGuide, "B's asks are guided by this panel")
+        XCTAssertNil(a.askPresenter, "A's are not")
+        XCTAssertNil(a.lastOpenedPane, "A's pane belonged to this panel")
+
+        try await waitUntil { localB.calls.count >= 2 }
+        XCTAssertGreaterThanOrEqual(localB.calls.count, 2, "the window shows B's rows, kept live")
+        let settledA = try await settledCount { localA.calls.count }
+        XCTAssertNotNil(settledA, "A's rows are no longer polled")
+
+        // Closing now tears down B's side.
+        try await closePresented()
+        XCTAssertNil(b.askPresenter)
+        let settledB = try await settledCount { localB.calls.count }
+        XCTAssertNotNil(settledB, "closing stops B's polling")
+    }
+
+    /// A swap keeps everything the host relies on: one termination hold
+    /// throughout (no gap, no second one), the window and where it is, and
+    /// the `onClose` it had, which runs only when the window really closes.
+    func testSwappingTheCenterKeepsTheHoldTheWindowAndTheCallback() async throws {
+        let restore = quietWindows()
+        defer { restore() }
+        let (holds, restoreHolds) = countHolds()
+        defer { restoreHolds() }
+        let closes = Counter()
+        let a = center()
+        let b = center()
+        let window = try XCTUnwrap(
+            PermissionsWindowController.show(appName: "Example", center: a) { closes.count += 1 })
+        let controller = try XCTUnwrap(PermissionsWindowController.current)
+        let frame = window.frame
+
+        PermissionsWindowController.present(appName: "Example", center: b)
+        XCTAssertTrue(b.askPresenter === controller.promptGuide, "swapped to B")
+        XCTAssertEqual(holds.begins, 1, "no second hold")
+        XCTAssertEqual(holds.ends, 0, "the hold is kept through the swap")
+        XCTAssertEqual(closes.count, 0, "a swap never runs onClose")
+        XCTAssertTrue(window.isVisible)
+        XCTAssertEqual(window.frame, frame, "the window stays where it is")
+
+        // And back again.
+        PermissionsWindowController.present(appName: "Example", center: a)
+        XCTAssertTrue(a.askPresenter === controller.promptGuide, "swapped back to A")
+        XCTAssertNil(b.askPresenter)
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 0)
+        XCTAssertEqual(closes.count, 0)
+
+        controller.finish()
+        XCTAssertEqual(closes.count, 1, "the callback runs once, when the window closes")
+        try await closePresented()
+        XCTAssertEqual(holds.begins, 1)
+        XCTAssertEqual(holds.ends, 1, "balanced")
+    }
+
     func testPresentIfNeededDoesNothingOnceShown() throws {
         let suite = "ViewLogicTests-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
