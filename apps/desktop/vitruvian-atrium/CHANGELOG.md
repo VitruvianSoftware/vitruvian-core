@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.110.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.110.0...vitruvian-atrium-v3.110.1) (2026-12-12)
+
+
+### Bug Fixes
+
+* **vitruvian-atrium:** remember the System Events automation answer across launches ([#6447](https://github.com/VitruvianSoftware/vitruvian-core/issues/6447)) ([17cd2b0](https://github.com/VitruvianSoftware/vitruvian-core/commit/17cd2b097ec40aa0b52a9106bf1bb7a47eb33865))
+
 ## [3.110.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.109.0...vitruvian-atrium-v3.110.0) (2026-12-12)
 
 
