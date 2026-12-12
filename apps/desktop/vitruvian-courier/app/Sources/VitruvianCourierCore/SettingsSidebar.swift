@@ -6,7 +6,7 @@ import Foundation
 /// The solid colour behind a Settings sidebar icon, as macOS System Settings does it. Named after the system colours so
 /// the view maps each one to its adaptive `Color`, which looks right in light and dark mode.
 public enum SettingsTileColor: String, CaseIterable, Sendable {
-    case gray, indigo, red, blue, brown, green, teal, orange, purple, pink, mint, cyan
+    case gray, indigo, red, blue, brown, green, teal, orange, purple, pink, mint, cyan, graphite
 }
 
 /// One row of the Settings sidebar: a pane, its white symbol, and the colour of the rounded square behind it.
@@ -44,6 +44,7 @@ public enum SettingsSidebar {
         case .ai: .purple
         case .plan: .pink
         case .integrations: .mint
+        case .permissions: .graphite
         case .about: .cyan
         }
     }

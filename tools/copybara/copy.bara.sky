@@ -826,12 +826,14 @@ COMPONENTS = [
             "apps/desktop/vitruvian-courier/docs/*-acceptance.md",
             "apps/desktop/vitruvian-courier/engine/docs/gchat-by-hand.md",
         ],
-        # The syntax highlighter and the test helpers live outside the subtree (Vitruvian Code uses them too),
-        # so the mirror gets its own copy of each at syntax-highlight/ and macos-test-support/, beside app/, and
+        # The syntax highlighter, the test helpers and the permissions step live outside the subtree (Vitruvian Code
+        # uses them too), so the mirror gets its own copy of each at syntax-highlight/, macos-test-support/ and
+        # macos-permissions/, beside app/, and
         # app/Package.swift's paths to them are rewritten to match.
         "extra_exports": {
             "packages/syntax-highlight": "syntax-highlight",
             "packages/macos-test-support": "macos-test-support",
+            "packages/macos-permissions": "macos-permissions",
         },
         "export_transformations": [
             core.replace(
@@ -842,6 +844,11 @@ COMPONENTS = [
             core.replace(
                 before = 'path: "../../../../packages/macos-test-support"',
                 after = 'path: "../macos-test-support"',
+                paths = glob(["app/Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../../../../packages/macos-permissions"',
+                after = 'path: "../macos-permissions"',
                 paths = glob(["app/Package.swift"]),
             ),
         ],

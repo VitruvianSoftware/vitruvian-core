@@ -17,6 +17,7 @@ public enum SettingsPaneID: String, CaseIterable, Codable, Sendable, Identifiabl
     case ai
     case plan
     case integrations
+    case permissions
     case about
 
     public var id: String { rawValue }
@@ -34,6 +35,7 @@ public enum SettingsPaneID: String, CaseIterable, Codable, Sendable, Identifiabl
         case .ai: String(localized: "AI")
         case .plan: String(localized: "Vitruvian Courier Plan")
         case .integrations: String(localized: "Integrations")
+        case .permissions: String(localized: "Permissions")
         case .about: String(localized: "About")
         }
     }
@@ -51,6 +53,7 @@ public enum SettingsPaneID: String, CaseIterable, Codable, Sendable, Identifiabl
         case .ai: "sparkles"
         case .plan: "checkmark.seal"
         case .integrations: "puzzlepiece.extension"
+        case .permissions: "lock.shield"
         case .about: "info.circle"
         }
     }
@@ -823,6 +826,16 @@ public final class SettingsNavigationModel: ObservableObject {
             keywords: ["storage by chat", "delete media in this chat", "per chat", "room storage"]
         ),
 
+        // MARK: Permissions
+        SettingDefinition(
+            id: "permissions.list",
+            pane: .permissions,
+            section: "System Permissions",
+            title: "System permissions",
+            keywords: ["permissions", "privacy", "contacts", "calendars", "microphone", "speech recognition",
+                       "downloads folder", "notifications access", "allow", "system settings"]
+        ),
+
         // MARK: About
         SettingDefinition(
             id: "about.version",
@@ -1106,6 +1119,8 @@ public final class SettingsNavigationModel: ObservableObject {
         "integrations.browserExtension",
         "integrations.mobileApps",
         "integrations.developer",
+        // PermissionsSettingsPane
+        "permissions.list",
         // AboutSettingsPane
         "about.version",
         "about.updates",

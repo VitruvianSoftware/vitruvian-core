@@ -27,6 +27,10 @@ swift_library(
     srcs = glob(["Sources/VitruvianCourierCore/**/*.swift"]),
     module_name = "VitruvianCourierCore",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        # The permissions step's rows (CourierPermissions), shared with the other Mac apps.
+        "//packages/macos-permissions:MacPermissions",
+    ],
 )
 
 swift_library(
@@ -36,6 +40,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
         # The colours of a message's fenced code blocks (shared with Vitruvian Code).
         "//packages/syntax-highlight:SyntaxHighlight",
@@ -57,6 +62,7 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/syntax-highlight:SyntaxHighlight",
     ],
 )
@@ -74,6 +80,7 @@ swift_test(
     srcs = glob(["Tests/VitruvianCourierCoreTests/**/*.swift"]),
     data = [
         "Resources/Info.plist",
+        "Resources/VitruvianCourier.entitlements",
         "//apps/desktop/vitruvian-courier/engine/internal/gchat:gchat_test",
         "//apps/desktop/vitruvian-courier/protocol",
         "//apps/desktop/vitruvian-courier/protocol:logscrub_cases",
@@ -86,6 +93,7 @@ swift_test(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCourierCore",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )
@@ -119,6 +127,7 @@ swift_test(
     deps = [
         ":VitruvianCourierCore",
         ":VitruvianCourierViews",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )
@@ -267,6 +276,19 @@ rust_test(
     target_compatible_with = ["@platforms//os:macos"],
     use_libtest_harness = False,
     deps = [":vitruvian_courier_scripts_lib"],
+)
+
+# The app Bazel built answers a permissions probe and exits (see scripts/src/bin/app_probe_test.rs).
+rust_test(
+    name = "app_probe_test",
+    size = "small",
+    srcs = ["scripts/src/bin/app_probe_test.rs"],
+    crate_root = "scripts/src/bin/app_probe_test.rs",
+    data = [":VitruvianCourier"],
+    edition = "2021",
+    env = {"ARCHIVE_PATHS": "$(rootpaths :VitruvianCourier)"},
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 # Which engine each app bundles: :VitruvianCourier's must not hold the seed player (the made-up chats only the test copy may

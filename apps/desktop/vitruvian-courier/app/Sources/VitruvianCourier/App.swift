@@ -1,10 +1,21 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import MacPermissions
 import VitruvianCourierCore
 import SwiftUI
 
+/// The program's entry. A permissions read starts this executable again with `--macpermissions-probe` (macOS caches
+/// a permission answer inside a running app, so the answer has to come from a fresh process); the probe answers and
+/// exits before any UI. It must be the first statement, or every read would open a second copy of the app.
 @main
+enum CourierLauncher {
+    static func main() {
+        PermissionProbe.runIfRequested()
+        CourierApp.main()
+    }
+}
+
 struct CourierApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
@@ -155,6 +166,7 @@ struct CourierApp: App {
                     storage: delegate.storage,
                     integrations: delegate.integrations,
                     updates: delegate.updates,
+                    permissionCenter: delegate.permissionCenter,
                     onRestartNotificationCenter: {
                         delegate.notifier.restartNotificationCenter()
                     }

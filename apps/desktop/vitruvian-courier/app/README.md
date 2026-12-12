@@ -166,7 +166,8 @@ The injector signs the app after it writes the plist, and it signs it the way th
   - `com.apple.security.device.audio-input`: recording voice notes (milestone 4.5b) and Talk to Type. macOS still asks the person first.
   - `com.apple.security.personal-information.addressbook`: matching people with your Contacts, "Save to Contacts" (4.5a) and Send Contact… (the picker needs no permission; Contacts is asked only if the chosen contact has to be read again to be written as a vCard). macOS still asks first.
   - `com.apple.security.personal-information.calendars`: the Calendar pane and "Add to Calendar" (4.5a). macOS still asks first.
-  `inject_app_credentials_test` fails if any of the three goes missing. A new entitlement goes in that file and one line here: what it is and why.
+  - `com.apple.security.automation.apple-events`: sending an iMessage. The engine runs `osascript` to tell Messages to send, and Courier is the app macOS holds responsible for it. Paired with `NSAppleEventsUsageDescription` in `Info.plist`. macOS still asks first. Reading iMessage history needs Full Disk Access instead, which has no entitlement: it is switched on in System Settings.
+  `CourierPermissionsTests` fails if a usage string loses its entitlement. A new entitlement goes in that file and one line here: what it is and why.
 
 **First install after ad hoc builds.** Keychain items saved by earlier ad hoc builds had an access rule tied to that build's binary. The first Developer ID-signed Vitruvian Courier may ask once for permission to read them; click Always Allow. From then on, rebuilds carry the same team signature and do not ask.
 
@@ -197,6 +198,23 @@ Out of scope for now: a saved pair that Telegram itself later rejects shows as a
 ### Updates
 
 A released Vitruvian Courier updates itself (Settings ▸ About ▸ Updates; Vitruvian Courier ▸ Check for Updates…). It checks when it opens and once a day, unless that is turned off there. The check lists the `vitruvian-courier-v*` tags the way `git ls-remote` does, not through GitHub's rate-limited API, and offers the newest plain release newer than the one running. Installing downloads the universal DMG and refuses it unless it matches the `.sha256` the release publishes beside it, the DMG and the app inside carry Vitruvian Courier's Developer ID (bundle ID `com.vitruviansoftware.courier`, team `Q5MH753M3F`), Gatekeeper accepts the app as notarized, and its version is the tag's. The new app is copied beside the old one; a small script waits for Vitruvian Courier to quit, swaps them (putting the old one back if that fails) and opens Vitruvian Courier again. `Sources/VitruvianCourierCore/Updates.swift` has the details; its tests answer from a fake, so none reaches the network. A Vitruvian Courier in a folder the user can't write to says so and points at the release page instead.
+
+## Permissions
+
+After you link your first chat network, Vitruvian Courier shows one window that lists the macOS permissions it can use, each with a reason and a button to switch it on. The same list is in Settings ▸ Permissions, with live status, so you can come back to it. The window and Settings only look at the status; macOS asks when you click a row, or the first time a feature needs it. The one exception is Notifications: if you have seen the window before, Vitruvian Courier asks for it when it starts (macOS shows a dialog only if you never answered). If you have not, it waits until the window closes, so you are not asked twice. On a new install the window opens once you link a network, so the ask comes then. Skipping the window loses nothing else: each other feature still asks at the moment you use it. The two iMessage rows matter only if you link iMessage.
+
+| Permission | Why | Optional |
+|---|---|---|
+| Notifications | Tells you about new messages, even when Vitruvian Courier is in the background. | No |
+| Contacts | Shows names and photos from your contacts in chats, and lets you send a contact card. | Yes |
+| Calendars | Shows your schedule in the calendar pane and adds events from dates in your messages. | Yes |
+| Microphone | Records voice notes and lets you talk to type. | Yes |
+| Speech Recognition | Turns your speech into text on this Mac for Talk to Type and voice-note transcripts. | Yes |
+| Downloads folder | Saves the attachments you download to your Downloads folder. | Yes |
+| Automation (Messages) | Sends your iMessages through the Messages app. Only needed if you link iMessage. | Yes |
+| Full Disk Access | Lets Courier read your iMessage history on this Mac. Only needed if you link iMessage. | Yes |
+
+The rows live in `Sources/VitruvianCourierCore/CourierPermissions.swift`; the step itself is the shared `//packages/macos-permissions` package. The window opens again only if a later version adds a permission to the list.
 
 ## Using Vitruvian Courier
 

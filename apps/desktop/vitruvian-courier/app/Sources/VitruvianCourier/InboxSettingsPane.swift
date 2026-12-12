@@ -1,6 +1,7 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import MacPermissions
 import VitruvianCourierCore
 import SwiftUI
 
@@ -29,6 +30,7 @@ struct SettingsView: View {
     var storage: StorageModel? = nil
     var integrations: IntegrationsModel? = nil
     var updates: UpdateModel? = nil
+    var permissionCenter: PermissionCenter? = nil
     var onRestartNotificationCenter: () -> Void = {}
 
     private var resolvedAppModel: AppModel {
@@ -73,6 +75,7 @@ struct SettingsView: View {
             updates: updates ?? UpdateModel(
                 currentVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
                 appURL: Bundle.main.bundleURL, environment: SystemUpdateEnvironment(), quit: {}),
+            permissionCenter: permissionCenter ?? CourierPermissions.makeCenter(),
             onRestartNotificationCenter: onRestartNotificationCenter
         )
     }
