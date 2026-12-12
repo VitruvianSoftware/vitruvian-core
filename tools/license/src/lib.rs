@@ -67,6 +67,10 @@ const EXEMPT_PREFIXES: &[&str] = &[
     // Vendored MIT upstream Handy assets and transcribe.cpp headers
     "apps/extensions/atrium/vitruvian-scribe/upstream/",
     "apps/extensions/atrium/vitruvian-scribe/third_party/",
+    // Vitruvian Userkit's verbatim upstreams, kept with their authors' headers:
+    // Stylus (GPL-3.0) and Violentmonkey (MIT)
+    "apps/extensions/chrome/vitruvian-userkit/upstream-stylus/",
+    "apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/",
 ];
 
 /// Whether verify.sh's filters drop this `git ls-files` line.

@@ -69,6 +69,19 @@ const X = chrome.origin;
 try {
   // A person turns on "Allow User Scripts" for the extension; the test does it the same way.
   const extensions = await chrome.open("chrome://extensions/");
+  // The page's private API appears once its WebUI has started, which can lag the load event.
+  const ready = await waitFor(
+    () => extensions.evaluate("!!globalThis.chrome?.developerPrivate"),
+    {
+      timeout: 20000,
+    },
+  );
+  if (!ready) {
+    throw new Error(
+      `chrome://extensions has no developerPrivate API (page ${await extensions.evaluate("location.href")}, ` +
+        `${await extensions.evaluate("navigator.userAgent")})`,
+    );
+  }
   await extensions.evaluate(
     `chrome.developerPrivate.updateExtensionConfiguration({extensionId: ${JSON.stringify(chrome.id)}, userScriptsAccess: true})`,
   );

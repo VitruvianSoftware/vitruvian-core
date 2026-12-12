@@ -56,5 +56,15 @@ jobs:
       - name: Build
         run: tools/build.sh --out "$RUNNER_TEMP/userkit"
 
+      - name: Install Chromium for the test
+        # Playwright's Chromium: branded Chrome does not
+        # reliably expose chrome://extensions' API to a test, and the test needs it to
+        # turn on "Allow User Scripts" the way a person does.
+        run: |
+          npx --yes playwright@1.57.0 install --with-deps chromium
+          chrome="$(find "$HOME/.cache/ms-playwright" -path '*chrome-linux*' -name chrome -type f | head -n 1)"
+          test -x "$chrome" || { echo "::error::Playwright's Chromium was not found"; exit 1; }
+          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+
       - name: End-to-end test in Chrome
         run: tests/e2e.sh "$RUNNER_TEMP/userkit"
