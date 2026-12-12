@@ -38,6 +38,7 @@ let package = Package(
         .package(url: "https://github.com/VitruvianSoftware/vitruvian-sdk", from: "1.9.4"),
         .package(path: "../../../packages/colab-gpu"),
         .package(path: "../../../packages/macos-permissions"),
+        .package(path: "../../../packages/macos-test-support"),
     ],
     targets: [
         .target(
@@ -89,6 +90,7 @@ let package = Package(
                 "VitruvianSpeakerTestSupport",
                 .product(name: "ColabGPU", package: "colab-gpu"),
                 .product(name: "MacPermissions", package: "macos-permissions"),
+                .product(name: "MacTestSupport", package: "macos-test-support"),
             ],
             path: "Tests/VitruvianSpeakerTests"
         ),

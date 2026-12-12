@@ -68,6 +68,7 @@ swift_test(
         ":VitruvianSpeakerTestSupport",
         "//packages/colab-gpu:ColabGPU",
         "//packages/macos-permissions:MacPermissions",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 

@@ -20,6 +20,7 @@
 
 import Foundation
 import MacPermissions
+import MacTestSupport
 import Testing
 @testable import VitruvianSpeakerCore
 
@@ -59,7 +60,7 @@ import Testing
 
     private func scratchDefaults() -> UserDefaults {
         let suite = "SpeakerPermissionsTests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = ScratchDefaults.suite(named: suite)!
         defaults.removePersistentDomain(forName: suite)
         return defaults
     }

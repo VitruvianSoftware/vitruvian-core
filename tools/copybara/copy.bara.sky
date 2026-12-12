@@ -868,6 +868,11 @@ COMPONENTS = [
                 after = 'path: "macos-permissions"',
                 paths = glob(["Package.swift"]),
             ),
+            core.replace(
+                before = 'path: "../../../packages/macos-test-support"',
+                after = 'path: "macos-test-support"',
+                paths = glob(["Package.swift"]),
+            ),
         ],
         "export_only": True,
     },
