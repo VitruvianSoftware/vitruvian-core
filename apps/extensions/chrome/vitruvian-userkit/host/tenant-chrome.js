@@ -55,6 +55,99 @@
    * Wraps a chrome.events.Event. `map(...args)` returns the arguments the tenant's
    * listener should get, or null when the event belongs to someone else.
    */
+  /** Objects Userkit made: their own members are Userkit's closures, not chrome's methods. */
+  const OURS = new WeakSet();
+  const ours = (obj) => {
+    OURS.add(obj);
+    return obj;
+  };
+
+  /**
+   * A tenant's private view of a chrome object, all the way down.
+   *
+   * Reads and calls reach the real API, but a tenant's writes stay in the view:
+   * Violentmonkey's service worker assigns its own wrappers onto chrome
+   * (chrome.tabs.sendMessage, runtime.sendMessage, onMessage.addListener). Alone
+   * that is its business; in a shared extension it rewired Stylus's messages too.
+   * Members are looked up past Userkit's own objects to the real object behind
+   * them, and chrome's methods are bound to that object, as chrome requires.
+   */
+  function makeIsolator() {
+    const views = new WeakMap();
+    const isolate = (obj) => {
+      let view = views.get(obj);
+      if (view) return view;
+      const overlay = new Map();
+      const bound = new Map();
+      // The object a member really lives on: the first of Userkit's objects that
+      // has it as its own, else the first object in the chain that isn't Userkit's.
+      const holder = (k) => {
+        let cur = obj;
+        while (cur && OURS.has(cur)) {
+          if (Object.prototype.hasOwnProperty.call(cur, k)) return cur;
+          cur = Object.getPrototypeOf(cur);
+        }
+        return cur;
+      };
+      const read = (k) => {
+        if (overlay.has(k)) return overlay.get(k);
+        const at = holder(k);
+        if (!at) return undefined;
+        const value = OURS.has(at) ? at[k] : Reflect.get(at, k, at);
+        if (typeof value === "function") {
+          if (OURS.has(at)) return value;
+          const hit = bound.get(k);
+          if (hit && hit.value === value) return hit.fn;
+          const fn = value.bind(at);
+          bound.set(k, { value, fn });
+          return fn;
+        }
+        return value !== null && typeof value === "object"
+          ? isolate(value)
+          : value;
+      };
+      const isOwn = (k) => {
+        if (overlay.has(k)) return true;
+        const at = holder(k);
+        return !!at && Object.prototype.hasOwnProperty.call(at, k);
+      };
+      view = new Proxy(Object.create(null), {
+        get: (_, k) => read(k),
+        set: (_, k, value) => {
+          overlay.set(k, value);
+          return true;
+        },
+        defineProperty: (_, k, d) => {
+          overlay.set(k, "value" in d ? d.value : d.get && d.get());
+          return true;
+        },
+        deleteProperty: (_, k) => overlay.delete(k) || true,
+        has: (_, k) => overlay.has(k) || k in obj,
+        ownKeys: () => {
+          const keys = new Set(overlay.keys());
+          for (let cur = obj; cur; cur = Object.getPrototypeOf(cur)) {
+            Reflect.ownKeys(cur).forEach((k) => keys.add(k));
+            if (!OURS.has(cur)) break;
+          }
+          return [...keys];
+        },
+        getOwnPropertyDescriptor: (_, k) =>
+          isOwn(k)
+            ? {
+                value: read(k),
+                writable: true,
+                enumerable: true,
+                configurable: true,
+              }
+            : undefined,
+        getPrototypeOf: () => Object.getPrototypeOf(obj),
+      });
+      views.set(obj, view);
+      return view;
+    };
+    return isolate;
+  }
+
   function filteredEvent(realEvent, map) {
     const wrappers = new WeakMap();
     const wrap = (listener) => {
@@ -68,7 +161,7 @@
       }
       return w;
     };
-    return {
+    return ours({
       __proto__: realEvent,
       addListener: (listener, ...rest) =>
         realEvent.addListener(wrap(listener), ...rest),
@@ -80,7 +173,7 @@
         const w = wrappers.get(listener);
         return !!w && realEvent.hasListener(w);
       },
-    };
+    });
   }
 
   /**
@@ -90,7 +183,7 @@
    */
   function extend(base, overrides) {
     if (!base) return base;
-    const view = Object.create(base);
+    const view = ours(Object.create(base));
     for (const [k, value] of Object.entries(overrides)) {
       if (value !== undefined)
         Object.defineProperty(view, k, {
@@ -400,7 +493,7 @@
 
     const menuRegistry = host.menus ? host.menus(prefix) : localRegistry();
 
-    const tenantChrome = {
+    const tenantChrome = ours({
       __proto__: real,
       runtime,
       i18n,
@@ -409,11 +502,12 @@
       alarms: makeAlarms(real.alarms, prefix),
       commands: makeCommands(real.commands, msgPrefix),
       contextMenus: makeContextMenus(real.contextMenus, prefix, menuRegistry),
-    };
-    if (host.action) tenantChrome.action = host.action(tenant, real.action);
+    });
+    if (host.action)
+      tenantChrome.action = ours(host.action(tenant, real.action));
     if (host.offscreen)
-      tenantChrome.offscreen = host.offscreen(tenant, real.offscreen);
-    return tenantChrome;
+      tenantChrome.offscreen = ours(host.offscreen(tenant, real.offscreen));
+    return makeIsolator()(tenantChrome);
   }
 
   /** Menu ids created in this context; pages rarely create menus, so memory is enough. */

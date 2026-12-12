@@ -131,6 +131,20 @@ try {
   const ran = await site.evaluate("document.documentElement.dataset.userkit");
   check("the script runs on the page", ran === "ran", ran);
 
+  // Stylus's popup asks the page's content script whether it is there; with
+  // Violentmonkey's script on the same page, the answer must still reach Stylus.
+  const sw0 = await chrome.serviceWorker();
+  const ping = await sw0.evaluate(`(async () => {
+    const [tab] = await chrome.tabs.query({ url: "${PAGE}*" });
+    const reply = await __userkit.views.stylus.chrome.tabs.sendMessage(tab.id, { data: { method: "ping" } }, { frameId: 0 });
+    return JSON.stringify(reply ?? null);
+  })()`);
+  check(
+    "Stylus can reach its content script on the page",
+    ping === '{"data":true}',
+    ping,
+  );
+
   // Userkit's own popup shows each tenant.
   const popup = await chrome.open(`${X}/userkit/shell.html?view=popup`);
   const tabs = await popup.evaluate(

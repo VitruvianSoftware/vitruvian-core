@@ -314,6 +314,59 @@ test("i18n and manifest: a tenant reads its own messages and its own manifest", 
   assert.equal(vm.runtime.getManifest().name, "vm");
 });
 
+test("writes: a tenant patching chrome changes only its own view", async () => {
+  const real = fakeChrome();
+  const original = async function (tabId, msg) {
+    assert.equal(
+      this,
+      real.tabs,
+      "chrome's methods run against the real object",
+    );
+    return { tabId, msg };
+  };
+  real.tabs = { sendMessage: original };
+  const { stylus, vm } = load(real);
+  // What Violentmonkey's service worker does on start (src/common/browser.js).
+  const wrapped = vm.tabs.sendMessage;
+  vm.tabs.sendMessage = (...args) =>
+    wrapped(...args).then((r) => ["vm-format", r]);
+  vm.runtime.onMessage.addListener = () => "vm";
+  assert.equal(real.tabs.sendMessage, original, "the real API is untouched");
+  assert.deepEqual(await stylus.tabs.sendMessage(1, "ping"), {
+    tabId: 1,
+    msg: "ping",
+  });
+  assert.deepEqual(await vm.tabs.sendMessage(1, "ping"), [
+    "vm-format",
+    { tabId: 1, msg: "ping" },
+  ]);
+  assert.notEqual(
+    stylus.runtime.onMessage.addListener,
+    vm.runtime.onMessage.addListener,
+  );
+});
+
+test("writes: a tenant's view reports chrome's own members as chrome does", () => {
+  const real = fakeChrome();
+  const proto = {
+    hasListeners() {
+      return true;
+    },
+  };
+  real.tabs = {
+    onUpdated: Object.assign(Object.create(proto), { addListener() {} }),
+    query() {},
+  };
+  const { vm } = load(real);
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  // Violentmonkey decides how to wrap a member by whether it is the object's own.
+  assert.equal(own(vm.tabs, "query"), true);
+  assert.equal(own(vm.tabs.onUpdated, "addListener"), true);
+  assert.equal(own(vm.tabs.onUpdated, "hasListeners"), false);
+  assert.equal(vm.tabs.onUpdated.hasListeners(), true);
+  assert.equal(vm.tabs, vm.tabs, "the same view every time");
+});
+
 test("pages: a tenant owns exactly the pages listed for it", () => {
   const { userkit } = load(fakeChrome());
   const t = userkit.tenantFromConfig({
