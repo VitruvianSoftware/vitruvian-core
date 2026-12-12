@@ -278,8 +278,8 @@ private struct MeetingFixture {
                                         files: ["Q8_0": ModelFileVariant(filename: "d.gguf", size: 1, sha256: "0")])
         let resolver = ModelResolver(dataFolder: folder, huggingFaceHubDir: folder.appendingPathComponent("hf"),
                                      bundleRoot: folder.appendingPathComponent("bundle"))
-        for each in [model, speakerModel] {
-            let file = resolver.toolDataDestination(for: each)!
+        for item in [model, speakerModel] {
+            let file = resolver.toolDataDestination(for: item)!
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("gguf".utf8).write(to: file)
         }
@@ -767,8 +767,8 @@ final class MeetingCoreTests: XCTestCase {
     }
 
     private func mcp(_ server: MeetingMCPServer, _ method: String, _ params: [String: Any] = [:]) throws -> [String: Any] {
-        let request = try JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 7, "method": method,
-                                                                  "params": params])
+        let body: [String: Any] = ["jsonrpc": "2.0", "id": 7, "method": method, "params": params]
+        let request = try JSONSerialization.data(withJSONObject: body)
         let reply = try XCTUnwrap(server.handle(String(decoding: request, as: UTF8.self)))
         return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reply.utf8)) as? [String: Any])
     }
@@ -787,11 +787,11 @@ final class MeetingCoreTests: XCTestCase {
         XCTAssertEqual(tools?.compactMap { $0["name"] as? String },
                        ["list_meetings", "search_transcripts", "get_transcript", "get_meeting_notes", "get_chapters"])
 
-        let list = toolText(try mcp(server, "tools/call", ["name": "list_meetings", "arguments": [:]]))
+        let list = toolText(try mcp(server, "tools/call", ["name": "list_meetings", "arguments": [String: Any]()]))
         XCTAssertTrue(list.hasPrefix("1 of 1 meetings, newest first:"), list)
 
         let page = toolText(try mcp(server, "tools/call", ["name": "get_transcript",
-                                                           "arguments": ["meeting_id": "latest", "max_chars": 500]]))
+                                                           "arguments": ["meeting_id": "latest", "max_chars": 500] as [String: Any]]))
         XCTAssertTrue(page.contains("[00:00] You: Line 0"), page)
         XCTAssertTrue(page.contains("next_cursor: "), page)
 
@@ -802,14 +802,14 @@ final class MeetingCoreTests: XCTestCase {
         XCTAssertFalse(them.contains("You:"), them)
 
         let search = toolText(try mcp(server, "tools/call", ["name": "search_transcripts",
-                                                             "arguments": ["query": "budget", "limit": 2]]))
+                                                             "arguments": ["query": "budget", "limit": 2] as [String: Any]]))
         XCTAssertTrue(search.hasPrefix("2 of 40 matches"), search)
 
         let notes = toolText(try mcp(server, "tools/call", ["name": "get_meeting_notes",
                                                             "arguments": ["meeting_id": "latest"]]))
         XCTAssertTrue(notes.contains("No notes"), notes)
 
-        let missing = try mcp(server, "tools/call", ["name": "get_transcript", "arguments": [:]])
+        let missing = try mcp(server, "tools/call", ["name": "get_transcript", "arguments": [String: Any]()])
         XCTAssertEqual((missing["result"] as? [String: Any])?["isError"] as? Bool, true)
         XCTAssertNotNil(try mcp(server, "tools/call", ["name": "nope"])["error"])
         XCTAssertNotNil(try mcp(server, "resources/list")["error"])
