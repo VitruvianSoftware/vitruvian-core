@@ -811,7 +811,7 @@ mod tests {
 
     #[test]
     fn substitutes_id_for_matching_agent_response() {
-        let dir = std::env::temp_dir().join("record_acp_fixture_unit_test");
+        let dir = crate::test_dirs::unique_dir("record_acp_fixture_unit_test");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let out_path = dir.join("out.ndjson");
