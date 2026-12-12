@@ -958,7 +958,9 @@ package struct PermissionsPortalSections: View {
         ForEach(visiblePermissions, id: \.self) { permission in
             PermissionPortalRow(permission: permission,
                                 hub: hub,
-                                status: status(for: permission))
+                                status: status(for: permission),
+                                note: note(for: permission),
+                                toolsInstalled: !ExternalToolStore.shared.installed.isEmpty)
             if permission != visiblePermissions.last {
                 Divider().padding(.leading, 42)
             }
@@ -978,10 +980,23 @@ package struct PermissionsPortalSections: View {
                     automation = [.finder: finder]
                 }
             }
+            refreshToolPermissions()
         }
         .onDisappear {
             permissions.setActivePermissionSurface(pollingDemandID, visible: false)
         }
+        // Back from System Settings: Permissions refreshes the rest itself on
+        // activation; these two are read only while a surface shows them.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshToolPermissions()
+        }
+    }
+
+    /// Local Network and System Events, read only when their rows show:
+    /// once Atrium has asked, the Local Network read browses the network.
+    private func refreshToolPermissions() {
+        if visiblePermissions.contains(.localNetwork) { permissions.refreshLocalNetwork() }
+        if visiblePermissions.contains(.automationSystemEvents) { permissions.refreshSystemEventsAutomation() }
     }
 
     private func status(for permission: AppPermission) -> PermissionPortalRow.Status {
@@ -1032,26 +1047,103 @@ package struct PermissionsPortalSections: View {
             // macOS has no public preflight API for this permission. The
             // system records the app only after its first protected write.
             return .unknown
+        case .localNetwork: return PermissionRowRules.chip(for: permissions.localNetwork)
+        case .bluetooth:
+            switch permissions.bluetooth {
+            case .granted: return .granted
+            case .denied, .undetermined: return .missing
+            case .unknown: return .unknown
+            }
+        // Not running, which is most of the time, reads as can't check.
+        case .automationSystemEvents: return Self.rowStatus(permissions.systemEventsAutomation)
         }
     }
 
+    /// A line under the status, for the one row whose state needs words.
+    private func note(for permission: AppPermission) -> String? {
+        permission == .localNetwork ? PermissionRowRules.note(for: permissions.localNetwork, hub: hub) : nil
+    }
+
     private func automationStatus(_ target: Permissions.AutomationTarget) -> PermissionPortalRow.Status {
-        switch automation[target] {
+        automation[target].map(Self.rowStatus) ?? .unknown
+    }
+
+    private static func rowStatus(_ status: Permissions.AutomationStatus) -> PermissionPortalRow.Status {
+        switch status {
         case .granted: return .granted
         case .denied, .undetermined: return .missing
-        case .notDeterminable, .none: return .unknown
+        case .notDeterminable: return .unknown
         }
     }
 }
 
+/// What a permission row shows that is decided without drawing it, so the
+/// tests can hold it.
+package enum PermissionRowRules {
+    package enum Chip: Equatable { case granted, missing, unknown }
+
+    /// Local Network's chip. Until Atrium has asked it has not looked (a look
+    /// would make macOS ask), and a tool may have made macOS ask already, so
+    /// not checked reads as can't check, not as not granted.
+    package static func chip(for state: Permissions.LocalNetworkPermissionState) -> Chip {
+        switch state {
+        case .granted: return .granted
+        case .denied: return .missing
+        case .notChecked, .checking, .unknown: return .unknown
+        }
+    }
+
+    package static func note(for state: Permissions.LocalNetworkPermissionState, hub: FeatureHubStrings) -> String? {
+        switch state {
+        case .notChecked: return hub.localNetworkPressRequest
+        case .checking: return hub.localNetworkChecking
+        case .granted, .denied, .unknown: return nil
+        }
+    }
+
+    /// Request reads the answer, with no dialog if macOS already has one.
+    package static func offersRequest(for state: Permissions.LocalNetworkPermissionState) -> Bool {
+        state == .notChecked
+    }
+
+    /// The lines under the explainer: which features that are on use the
+    /// grant, then, for one tools may use, that they can. "Nothing uses it"
+    /// is said only where no tool can either: a tool can only while at least
+    /// one is installed (`ExternalToolStore.installed`, the tools that are
+    /// added, switched on and agreed to), so with none the grant is called
+    /// unused as before.
+    package static func usageLines(for permission: AppPermission, featureNames: [String],
+                                   toolsInstalled: Bool, hub: FeatureHubStrings) -> [String] {
+        var lines: [String] = []
+        if !featureNames.isEmpty {
+            lines.append(String(format: hub.usedByFormat, featureNames.joined(separator: ", ")))
+        } else if !(permission.isUsedByTools && toolsInstalled) {
+            lines.append(hub.usedByNone)
+        }
+        if permission.isUsedByTools && toolsInstalled { lines.append(hub.usedByTools) }
+        return lines
+    }
+
+    /// Whether a granted row suggests taking the grant back: only when no
+    /// feature that is on uses it and no tool may, since a tool's use is
+    /// invisible to the app (revoking Microphone would stop Scribe). With no
+    /// tool installed there is nothing to stop, so the hint is back.
+    package static func suggestsRevoking(_ permission: AppPermission, isGranted: Bool, featureNames: [String],
+                                         toolsInstalled: Bool) -> Bool {
+        isGranted && featureNames.isEmpty && !(permission.isUsedByTools && toolsInstalled)
+    }
+}
+
 private struct PermissionPortalRow: View {
-    enum Status { case granted, missing, unknown }
+    typealias Status = PermissionRowRules.Chip
 
     @ObservedObject private var l10n = L10n.shared
     @Environment(\.colorScheme) private var colorScheme
     let permission: AppPermission
     let hub: FeatureHubStrings
     let status: Status
+    let note: String?
+    let toolsInstalled: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -1069,15 +1161,24 @@ private struct PermissionPortalRow: View {
                         .fontWeight(.medium)
                     statusChip
                 }
+                if let note {
+                    Text(note)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 Text(permission.explainer(hub))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Text(usedByLine)
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if status == .granted, activeFeatures.isEmpty {
+                ForEach(usageLines, id: \.self) { line in
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if PermissionRowRules.suggestsRevoking(permission, isGranted: status == .granted,
+                                                       featureNames: featureNames,
+                                                       toolsInstalled: toolsInstalled) {
                     unusedCard
                 }
                 HStack(spacing: 8) {
@@ -1088,6 +1189,12 @@ private struct PermissionPortalRow: View {
                 }
                 .controlSize(.small)
                 .padding(.top, 2)
+                if permission == .localNetwork {
+                    Text(hub.localNetworkSettingsHint)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .accessibilityElement(children: .combine)
@@ -1099,10 +1206,13 @@ private struct PermissionPortalRow: View {
         }
     }
 
-    private var usedByLine: String {
-        let names = activeFeatures.map { $0.hubTitle(l10n.s, hub: hub) }
-        guard !names.isEmpty else { return hub.usedByNone }
-        return String(format: hub.usedByFormat, names.joined(separator: ", "))
+    private var featureNames: [String] {
+        activeFeatures.map { $0.hubTitle(l10n.s, hub: hub) }
+    }
+
+    private var usageLines: [String] {
+        PermissionRowRules.usageLines(for: permission, featureNames: featureNames,
+                                      toolsInstalled: toolsInstalled, hub: hub)
     }
 
     private var statusChip: some View {
@@ -1153,6 +1263,15 @@ private struct PermissionPortalRow: View {
             || Permissions.shared.calendarAccess == .writeOnly
         case .camera: return Permissions.shared.camera == .undetermined
         case .microphone: return Permissions.shared.microphone == .undetermined
+        case .bluetooth: return Permissions.shared.bluetooth == .undetermined
+        // Not checked until Atrium has asked itself; a tool may have asked
+        // already, and then the request reads the answer with no dialog.
+        case .localNetwork: return PermissionRowRules.offersRequest(for: Permissions.shared.localNetwork)
+        // Not determinable mostly means System Events is not running; the
+        // request starts it, so it can be asked about.
+        case .automationSystemEvents:
+            return Permissions.shared.systemEventsAutomation == .undetermined
+                || Permissions.shared.systemEventsAutomation == .notDeterminable
         case .filesAndFolders, .automationFinder, .automationPlayback, .audioCapture,
              .appManagement: return false
         }
@@ -1171,6 +1290,9 @@ private struct PermissionPortalRow: View {
         case .calendar: Permissions.shared.requestCalendar()
         case .camera: Permissions.shared.requestCamera()
         case .microphone: Permissions.shared.requestMicrophone()
+        case .bluetooth: Permissions.shared.requestBluetooth()
+        case .localNetwork: Permissions.shared.requestLocalNetwork()
+        case .automationSystemEvents: Permissions.shared.requestSystemEventsAutomation()
         case .filesAndFolders, .automationFinder, .automationPlayback, .audioCapture,
              .appManagement:
             break
@@ -1184,12 +1306,15 @@ private struct PermissionPortalRow: View {
         case .fullDiskAccess: Permissions.shared.openFullDiskAccessSettings()
         case .filesAndFolders: Permissions.shared.openFilesAndFoldersSettings()
         case .notifications: Permissions.shared.openNotificationSettings()
-        case .automationFinder, .automationPlayback: Permissions.shared.openAutomationSettings()
+        case .automationFinder, .automationPlayback, .automationSystemEvents:
+            Permissions.shared.openAutomationSettings()
         case .audioCapture: Permissions.shared.openAudioCaptureSettings()
         case .microphone: Permissions.shared.openMicrophoneSettings()
         case .calendar: Permissions.shared.openCalendarSettings()
         case .camera: Permissions.shared.openCameraSettings()
         case .appManagement: Permissions.shared.openAppManagementSettings()
+        case .localNetwork: Permissions.shared.openLocalNetworkSettings()
+        case .bluetooth: Permissions.shared.openBluetoothSettings()
         }
     }
 }
@@ -1225,6 +1350,9 @@ extension AppPermission {
         case .calendar: return FeatureStrings.notchCalendar(L10n.shared.language).title
         case .camera: return FeatureStrings.cameraPreview(L10n.shared.language).permName
         case .appManagement: return FeatureStrings.settingsCategories(L10n.shared.language).appManagement
+        case .localNetwork: return hub.permLocalNetwork
+        case .bluetooth: return hub.permBluetooth
+        case .automationSystemEvents: return hub.permAutomationSystemEvents
         }
     }
 
@@ -1238,11 +1366,14 @@ extension AppPermission {
         case .automationFinder: return hub.explainAutomationFinder
         case .automationPlayback: return FeatureStrings.notchMusicExtras(L10n.shared.language).automationExplanation
         case .audioCapture: return hub.explainAudioCapture
-        case .microphone:
-            return FeatureStrings.recorder(L10n.shared.language).microphonePermissionExplain
+        // The recorder's microphone, and Vitruvian Scribe's dictation.
+        case .microphone: return hub.explainMicrophone
         case .calendar: return FeatureStrings.notchCalendar(L10n.shared.language).permission
         case .camera: return FeatureStrings.cameraPreview(L10n.shared.language).permExplain
         case .appManagement: return hub.explainAppManagement
+        case .localNetwork: return hub.explainLocalNetwork
+        case .bluetooth: return hub.explainBluetooth
+        case .automationSystemEvents: return hub.explainAutomationSystemEvents
         }
     }
 }

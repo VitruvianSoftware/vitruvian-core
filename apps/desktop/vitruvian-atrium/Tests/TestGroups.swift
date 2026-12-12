@@ -200,6 +200,7 @@ enum TestGroups {
             ("features", {
                 FeatureCatalogTests.run(suite)
                 FeatureHubLayoutTests.run(suite)
+                PermissionRowsTests.run(suite)
                 FeatureRuntimeContract.run(suite)
                 MenuPanelSectionGateContract.run(suite)
             }),

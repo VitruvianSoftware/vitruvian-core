@@ -42,10 +42,16 @@ package enum FeatureGroup: String, CaseIterable {
     case windowsDock, mouseKeyboard, clipboardFiles, sound, energyDisplay, tools, dynamicIsland, monitor
 }
 
-/// System permissions surfaced by the hub's transparency portal.
+/// System permissions surfaced by the hub's transparency portal. The raw
+/// value is a stable identity: cases can be added but never renamed.
+///
+/// Some are there for the extensions and tools as much as for the app
+/// (`isUsedByTools`). Atrium starts each tool as a plain child process, so
+/// macOS asks on Atrium's behalf for whatever a tool touches.
 package enum AppPermission: String, CaseIterable {
     case accessibility, screenRecording, fullDiskAccess, filesAndFolders, notifications,
-         automationFinder, automationPlayback, audioCapture, microphone, camera, appManagement, calendar
+         automationFinder, automationPlayback, audioCapture, microphone, camera, appManagement, calendar,
+         localNetwork, bluetooth, automationSystemEvents
 }
 
 package enum PermissionPollingSupport {
@@ -333,7 +339,10 @@ extension AppFeature {
     package var permissions: [AppPermission] {
         switch self {
         case .notchGestures: return []
-        case .notchTimer, .notchAccessories: return []
+        case .notchTimer: return []
+        // Accessory alerts list the paired devices and listen for them to
+        // connect and disconnect (NotchAccessoryConnectionMonitor).
+        case .notchAccessories: return [.bluetooth]
         case .notchLyrics, .notchQueue: return []
         // Session logs and the saved limits sit in the home folder, outside
         // every protected location, and no sign-in or keychain item is used.
@@ -383,7 +392,9 @@ extension AppFeature {
         case .diskImageInstaller: return [.appManagement]
         case .mixer: return [.audioCapture, .accessibility]
         case .musicBlock: return [.accessibility]
-        case .monitorCPU, .monitorMemory, .monitorDisk, .monitorPower: return [.notifications]
+        case .monitorCPU, .monitorMemory, .monitorDisk: return [.notifications]
+        // Peripheral batteries are read over Bluetooth (PeripheralBatterySampler).
+        case .monitorPower: return [.notifications, .bluetooth]
         case .clipboardHistory, .shelf, .urlCleaner,
              .soundOutputSwitcher, .audioPriority,
              .extraBrightness, .bluetoothSleep, .quickLauncher, .colorPicker, .micMute, .mediaTools,
@@ -587,6 +598,10 @@ extension AppFeature {
             case (.notchLiveEqualizer, .audioCapture):
                 return isAvailable(.notch) && boolFor(DefaultsKey.notchEnabled)
                     && !(stringFor(DefaultsKey.notchHiddenModules) ?? "").split(separator: ",").contains("music")
+            case (.notchAccessories, .bluetooth):
+                // The island has to be on, and so does the Power monitor
+                // whose battery reads the alerts follow (NotchAccessorySupport).
+                return isAvailable(.notch) && boolFor(DefaultsKey.notchEnabled) && isAvailable(.monitorPower)
             case (.screenRecorder, .audioCapture):
                 return boolFor(DefaultsKey.recorderSystemAudio)
             case (.screenRecorder, .microphone):
@@ -635,12 +650,37 @@ extension AppPermission {
         case .fullDiskAccess: return "externaldrive.badge.person.crop"
         case .filesAndFolders: return "folder.badge.person.crop"
         case .notifications: return "bell.badge"
-        case .automationFinder, .automationPlayback: return "gearshape.2"
+        case .automationFinder, .automationPlayback, .automationSystemEvents: return "gearshape.2"
         case .audioCapture: return "waveform"
         case .microphone: return "mic"
         case .calendar: return "calendar"
         case .camera: return "camera"
         case .appManagement: return "app.badge"
+        case .localNetwork: return "network"
+        case .bluetooth: return "dot.radiowaves.left.and.right"
+        }
+    }
+
+    /// Whether the extensions and tools people add may use this grant. They
+    /// run as the app's child processes, with its permissions, and the app
+    /// cannot see what they use. This is a separate question from whether a
+    /// feature of the app's own uses it (`AppFeature.activeFeatures`): the
+    /// Microphone row is used by the recorder when its microphone is on, and
+    /// by Vitruvian Scribe whenever it dictates. A row for a grant tools may
+    /// use says so, and never suggests taking it back.
+    ///
+    /// That is every grant. A tool's manifest names the host features it
+    /// uses (`Capability`), not the macOS grants it needs, so Atrium cannot
+    /// tell which grants a tool relies on; the catalog says a tool "is a
+    /// separate program with every permission Vitruvian has". Notifications
+    /// are included: a tool's alerts go out through Atrium. The switch has
+    /// no `default` so a new permission has to be decided here.
+    package var isUsedByTools: Bool {
+        switch self {
+        case .accessibility, .screenRecording, .fullDiskAccess, .filesAndFolders, .notifications,
+             .automationFinder, .automationPlayback, .automationSystemEvents, .audioCapture, .microphone,
+             .camera, .appManagement, .calendar, .localNetwork, .bluetooth:
+            return true
         }
     }
 }

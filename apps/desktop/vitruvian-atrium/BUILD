@@ -213,6 +213,10 @@ swift_library(
         # External that talks to a tool running as its own program.
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
         "//packages/agent-telemetry:AgentTelemetry",
+        # The shared Local Network check and ask (Services/Permissions.swift).
+        # Bazel only, as SentryLite is: the import sits behind
+        # `#if canImport(MacPermissions)`, and Package.swift does not list it.
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 
@@ -842,6 +846,8 @@ swift_test(
         # ExternalToolManifestTests names the manifest file's own types.
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
         "//packages/agent-telemetry:AgentTelemetry",
+        # PermissionRowsTests holds Info.plist to the package's usage-string check.
+        "//packages/macos-permissions:MacPermissions",
     ],
 )
 

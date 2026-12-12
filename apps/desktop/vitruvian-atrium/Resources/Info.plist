@@ -55,19 +55,19 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>Vitruvian Atrium uses Automation to move files, send items to the Trash, open requested commands and control playback in your media apps.</string>
+	<string>Vitruvian Atrium uses Automation to move files, send items to the Trash, open requested commands and control playback in your media apps. Tools you add to it use Automation too: Vitruvian Speaker pauses your browsers and media players while it speaks, and Vitruvian Remote's agent controls playback and presses keys through System Events.</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Vitruvian Atrium uses each app's audio to adjust its volume in the mixer, to move Dynamic Island's music bars and to include the Mac's sound in the screen recordings you start. Nothing leaves your Mac.</string>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>Vitruvian Atrium uses Bluetooth only to read the battery level of connected peripherals. Nothing leaves your Mac.</string>
+	<string>Vitruvian Atrium uses Bluetooth to read the battery level of connected peripherals, and to show Dynamic Island alerts when a paired accessory connects, disconnects or runs low. Nothing leaves your Mac.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_googlecast._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>Vitruvian Atrium lets the Vitruvian Speaker extension find your Google Home and Nest speakers on this network to play announcements in the voice you chose.</string>
+	<string>Tools you add to Vitruvian Atrium use your local network: Vitruvian Speaker finds your Google Home and Nest speakers to play announcements, Vitruvian Hub shows dashboards on your Nest Hub displays, Vitruvian TV controls your TV, and Vitruvian Remote connects to your phone.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Vitruvian Atrium records your microphone only when you turn it on for a screen recording. The audio stays on your Mac unless you choose to create a temporary link.</string>
+	<string>Vitruvian Atrium records your microphone only when you turn it on for a screen recording. The audio stays on your Mac unless you choose to create a temporary link. Vitruvian Scribe, a tool you add to Vitruvian Atrium, also uses it while you dictate, and that audio stays on your Mac.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Show your upcoming appointments in the notch. Calendar events stay on this Mac.</string>
 	<key>NSCameraUsageDescription</key>

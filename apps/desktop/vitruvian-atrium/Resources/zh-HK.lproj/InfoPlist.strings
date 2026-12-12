@@ -1,14 +1,17 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atrium 使用自動化來移動檔案、將項目移至垃圾桶、開啟要求的指令，以及控制媒體 App 的播放。";
+"NSAppleEventsUsageDescription" = "Vitruvian Atrium 使用自動化來移動檔案、將項目移至垃圾桶、開啟要求的指令，以及控制媒體 App 的播放。你加入的工具亦會使用自動化：Vitruvian Speaker 在朗讀時會暫停你的瀏覽器和媒體播放器，Vitruvian Remote 的代理程式會透過 System Events 控制播放和按鍵。";
 
 /* macOS Screen & System Audio Recording permission prompt. */
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium 會使用個別 App 的音訊，用作在混音器中調整它們的音量、驅動 Dynamic Island 的音樂音柱，以及在你開始的螢幕錄製中加入 Mac 的聲音。不會有任何資料離開你的 Mac。";
 
 /* macOS Bluetooth permission prompt. */
-"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium 只會使用藍牙讀取已連接周邊裝置的電池電量。不會有任何資料離開你的 Mac。";
+"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium 會使用藍牙讀取已連接周邊裝置的電池電量，並在已配對的配件連接、中斷連接或電量不足時顯示 Dynamic Island 提醒。不會有任何資料離開你的 Mac。";
+
+/* macOS Local Network permission prompt. */
+"NSLocalNetworkUsageDescription" = "你加入 Vitruvian Atrium 的工具會使用你的區域網絡：Vitruvian Speaker 尋找你的 Google Home 和 Nest 喇叭以播放通知，Vitruvian Hub 在你的 Nest Hub 顯示器上顯示儀表板，Vitruvian TV 控制你的電視，Vitruvian Remote 連接到你的手機。";
 
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atrium 只會在你為螢幕錄製開啟咪高風時錄音。除非你選擇建立臨時連結，否則音訊只會保留在 Mac 上。";
+"NSMicrophoneUsageDescription" = "Vitruvian Atrium 只會在你為螢幕錄製開啟咪高風時錄音。除非你選擇建立臨時連結，否則音訊只會保留在 Mac 上。你加入 Vitruvian Atrium 的工具 Vitruvian Scribe 亦會在你聽寫時使用咪高風，這些音訊同樣只保留在 Mac 上。";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atrium 只會在你開啟的預覽視窗中顯示相機畫面，讓你在通話前確認自己的狀態。不會錄製任何內容，也不會有任何資料離開你的 Mac。";

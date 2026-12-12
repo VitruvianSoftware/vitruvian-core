@@ -768,7 +768,7 @@ enum FeatureCatalogTests {
         suite.expect(AppPermission.allCases.map(\.rawValue) == [
             "accessibility", "screenRecording", "fullDiskAccess", "filesAndFolders", "notifications",
             "automationFinder", "automationPlayback", "audioCapture", "microphone", "camera",
-            "appManagement", "calendar",
+            "appManagement", "calendar", "localNetwork", "bluetooth", "automationSystemEvents",
         ], "permission portal contains every supported permission")
         // The production list lays out two rows of differing widths, without
         // a window, and each row reports where it starts.

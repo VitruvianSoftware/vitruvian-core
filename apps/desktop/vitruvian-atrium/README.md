@@ -33,6 +33,53 @@ would reopen it.
    xattr -dr com.apple.quarantine "/Applications/Vitruvian Atrium.app"
    ```
 
+## Permissions
+
+Settings › Features › Permissions lists every permission below with its live
+status, a button that asks, and one that opens System Settings. The first-run
+setup shows the ones your chosen features need and lists the rest as optional.
+Reading a status never shows a macOS dialog; only a button press may.
+
+Extensions and tools you add run as Vitruvian Atrium's own child processes, so
+they run with Atrium's permissions: macOS asks on Atrium's behalf and shows
+Atrium's name in the dialog. Atrium can't see what a tool uses, and a tool's manifest does not say which
+grants it needs, so while at least one tool is installed every row says tools can use it and
+none ever suggests revoking the grant, even when no feature of Atrium's own is
+using it. With no tool installed, a grant nothing uses is called unused again.
+The rows marked *tools* are the ones a tool is known to use today.
+
+| Permission | Why | Needed? |
+| --- | --- | --- |
+| Accessibility | Features that react to clicks and keys or move windows (switcher, scrolling, window layout, Command Bar and more) | By the features that use it |
+| Screen Recording | Window thumbnails, screenshots, reading text on screen, screen recordings | By the features that use it |
+| Full Disk Access | The cleaner and the uninstaller find leftover files everywhere | Optional |
+| Files & Folders | WhatsApp downloads cleanup and the organizer | Optional |
+| Notifications | Alerts you turned on | Optional |
+| Finder automation | Moving files, emptying the Trash | Optional |
+| Playback automation | Dynamic Island playback controls | Optional |
+| App audio | The mixer, the island's music bars, the Mac's sound in recordings | Optional |
+| Microphone (*tools*) | Screen recordings when you turn it on; Vitruvian Scribe's dictation | Optional |
+| Camera | The camera preview | Optional |
+| App Management | Updating or removing apps the package manager installed | Optional |
+| Calendars | Upcoming events in the Dynamic Island | Optional |
+| Bluetooth | The Power monitor's battery levels for Bluetooth mice, keyboards and headphones; Dynamic Island's accessory alerts when a paired device connects, disconnects or runs low | Optional |
+| Local Network (*tools*) | Vitruvian Speaker, Hub, TV and Remote find your speakers, displays, TV and phone | Optional |
+| System Events automation (*tools*) | Vitruvian Remote's agent presses keys and controls media players | Optional |
+
+Two rows behave differently because of how macOS works:
+
+- **Local Network** reads "can't check" with "Press Request to check" until
+  you press Request in Atrium. macOS has no call that reads it, so it is
+  checked by browsing the network, and a browse is what makes macOS ask. A
+  tool may already have made macOS ask (Speaker's Cast does), so before that
+  first press Atrium shows neither granted nor not granted. Request reads the
+  answer, with no dialog if macOS already has one; while the dialog is up the
+  row reads "Checking…", for up to 30 seconds. macOS has no link to the Local
+  Network page either: Open System Settings opens Privacy & Security, and the
+  row says to choose Local Network there.
+- **System Events automation** reads "can't check" while System Events is not
+  running, which is most of the time. Request starts it, hidden, and asks.
+
 ## Releases
 
 Two workflows share the work, the same split as the repository's other

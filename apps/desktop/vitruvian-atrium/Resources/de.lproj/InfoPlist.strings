@@ -1,14 +1,17 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atrium verwendet Automation, um Dateien zu verschieben, Objekte in den Papierkorb zu legen, angeforderte Befehle zu öffnen und die Wiedergabe in deinen Medienapps zu steuern.";
+"NSAppleEventsUsageDescription" = "Vitruvian Atrium verwendet Automation, um Dateien zu verschieben, Objekte in den Papierkorb zu legen, angeforderte Befehle zu öffnen und die Wiedergabe in deinen Medienapps zu steuern. Werkzeuge, die du hinzufügst, nutzen Automation ebenfalls: Vitruvian Speaker pausiert deine Browser und Mediaplayer, während es spricht, und der Agent von Vitruvian Remote steuert über System Events die Wiedergabe und drückt Tasten.";
 
 /* macOS Screen & System Audio Recording permission prompt. */
 "NSAudioCaptureUsageDescription" = "Vitruvian Atrium nutzt den Ton jeder App, um ihre Lautstärke im Mixer zu regeln, die Musikbalken von Dynamic Island zu bewegen und den Ton des Mac in die Bildschirmaufnahmen aufzunehmen, die du startest. Nichts verlässt deinen Mac.";
 
 /* macOS Bluetooth permission prompt. */
-"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium verwendet Bluetooth nur, um den Akkustand verbundener Peripheriegeräte zu lesen. Nichts verlässt deinen Mac.";
+"NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium verwendet Bluetooth, um den Akkustand verbundener Peripheriegeräte zu lesen und um Hinweise der Dynamic Island anzuzeigen, wenn sich ein gekoppeltes Zubehör verbindet, trennt oder schwach wird. Nichts verlässt deinen Mac.";
+
+/* macOS Local Network permission prompt. */
+"NSLocalNetworkUsageDescription" = "Werkzeuge, die du zu Vitruvian Atrium hinzufügst, nutzen dein lokales Netzwerk: Vitruvian Speaker findet deine Google Home- und Nest-Lautsprecher für Ansagen, Vitruvian Hub zeigt Dashboards auf deinen Nest Hub-Displays, Vitruvian TV steuert deinen Fernseher und Vitruvian Remote verbindet sich mit deinem Telefon.";
 
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atrium nimmt dein Mikrofon nur auf, wenn du es für eine Bildschirmaufnahme einschaltest. Der Ton bleibt auf deinem Mac, außer du erstellst einen temporären Link.";
+"NSMicrophoneUsageDescription" = "Vitruvian Atrium nimmt dein Mikrofon nur auf, wenn du es für eine Bildschirmaufnahme einschaltest. Der Ton bleibt auf deinem Mac, außer du erstellst einen temporären Link. Vitruvian Scribe, ein Werkzeug, das du zu Vitruvian Atrium hinzufügst, nutzt es auch beim Diktieren, und dieser Ton bleibt auf deinem Mac.";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atrium zeigt deine Kamera nur im Vorschaufenster, das du öffnest, damit du vor einem Anruf prüfen kannst, wie du aussiehst. Es wird nichts aufgezeichnet und nichts verlässt deinen Mac.";
