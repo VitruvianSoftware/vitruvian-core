@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.3...vitruvian-scribe-v0.1.4) (2026-12-12)
+
+
+### Features
+
+* **vitruvian-scribe:** record, transcribe and take notes on meetings ([#6443](https://github.com/VitruvianSoftware/vitruvian-core/issues/6443)) ([9bafce4](https://github.com/VitruvianSoftware/vitruvian-core/commit/9bafce4163525c7f13ae397efc120c1a7a4a0a3f))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.2...vitruvian-scribe-v0.1.3) (2026-12-09)
 
 
