@@ -231,6 +231,20 @@ rust_test(
     deps = ["@crates//:serde_json"],
 )
 
+# The permissions the app shows up front and in Settings → Permissions: what
+# Code and the AI agents it starts may touch. A module of its own, not part of
+# the core, so the core and the Atrium tool built on it stay free of the
+# permissions package (the tool runs under Atrium's permissions). Swift 6
+# mode, as the package.
+swift_library(
+    name = "VitruvianCodePermissions",
+    srcs = glob(["Sources/VitruvianCodePermissions/**/*.swift"]),
+    features = ["swift.enable_v6"],
+    module_name = "VitruvianCodePermissions",
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = ["//packages/macos-permissions:MacPermissions"],
+)
+
 # Vitruvian Code is a dependency-free SwiftUI/AppKit menu-bar agent (LSUIElement).
 # Swift has no Gazelle, so this BUILD file is hand-written. The library is
 # constrained to macOS so a Linux `bazel build //...` skips it instead of
@@ -242,7 +256,9 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCodeCore",
+        ":VitruvianCodePermissions",
         ":VitruvianCodeUI",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/sentry-lite:SentryLite",
     ],
 )
@@ -271,7 +287,10 @@ swift_test(
     # tests read the helper's protocol examples. The Node is the one for the machine's own
     # architecture, from the same repositories `node_helper` joins. Only the tests read the
     # two variables: the app's own lookup (BundledNode.locate) is unchanged.
+    # CodePermissionsTests reads the app's Info.plist and entitlements.
     data = [
+        "Resources/Info.plist",
+        "Resources/VitruvianCode.entitlements",
         "Sources/VitruvianCode/ConfigManager.swift",
         "Sources/VitruvianCode/SettingsView.swift",
         "Sources/VitruvianCode/StandaloneHost.swift",
@@ -299,7 +318,9 @@ swift_test(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
         ":VitruvianCodeCore",
+        ":VitruvianCodePermissions",
         ":VitruvianCodeUI",
+        "//packages/macos-permissions:MacPermissions",
         "//packages/macos-test-support:MacTestSupport",
     ],
 )
@@ -431,6 +452,7 @@ rust_test(
     data = [
         "Package.swift",
         ":bundle-app",
+        "//packages/macos-permissions:mirror_files",
         "//packages/macos-test-support:mirror_files",
         "//packages/syntax-highlight:mirror_files",
         ":node_helper",
@@ -507,6 +529,18 @@ rust_test(
     deps = [":vitruvian_code_scripts_lib"],
 )
 
+# The built app answers a permissions probe and exits (see app_probe_test.rs).
+rust_test(
+    name = "app_probe_test",
+    size = "small",
+    srcs = ["scripts/src/app_probe_test.rs"],
+    data = [":VitruvianCode"],
+    edition = "2021",
+    env = {"ARCHIVE_PATHS": "$(rootpaths :VitruvianCode)"},
+    tags = ["manual"],
+    target_compatible_with = ["@platforms//os:macos"],
+)
+
 rust_test(
     name = "app_holds_node_test",
     size = "small",
@@ -561,8 +595,10 @@ rust_test(
     name = "vitruvian_code_scripts_lib_test",
     size = "small",
     crate = ":vitruvian_code_scripts_lib",
-    # bundle.rs reads Resources/node.entitlements next to the program.
+    # bundle.rs reads Resources/node.entitlements and Resources/Info.plist next
+    # to the program.
     data = [
+        "Resources/Info.plist",
         "Resources/node.entitlements",
     ],
     edition = "2021",
@@ -697,6 +733,8 @@ filegroup(
         "README.md",
         "Resources/VitruvianCode.entitlements",
         "Resources/node.entitlements",
+        # The top-level README links the atrium-extension folder.
+        "atrium-extension/vitruvian-tool.json",
     ],
     visibility = ["//apps/desktop/vitruvian-code:__pkg__"],
 )

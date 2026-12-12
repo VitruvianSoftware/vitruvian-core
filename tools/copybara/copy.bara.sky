@@ -470,15 +470,17 @@ COMPONENTS = [
         "standalone_rev_id": "NEXUS_AGENT_REV_ID",
         "standalone_only": ["package-lock.json", ".github/workflows/sync-to-monorepo.yaml"],
         "is_one_way": True,
-        # The syntax highlighter and the test helpers live outside the subtree
-        # (Vitruvian Courier uses them too), so the mirror gets its own copy of
-        # each at syntax-highlight/ and macos-test-support/, beside macos/, and
+        # The syntax highlighter, the test helpers and the permissions package
+        # live outside the subtree (Vitruvian Courier uses them too), so the
+        # mirror gets its own copy of each at syntax-highlight/,
+        # macos-test-support/ and macos-permissions/, beside macos/, and
         # macos/Package.swift's paths to them are rewritten to match.
         # macos/scripts/src/mirror_build_test.rs lays the files out the same
         # way before it runs `swift build`.
         "extra_exports": {
             "packages/syntax-highlight": "syntax-highlight",
             "packages/macos-test-support": "macos-test-support",
+            "packages/macos-permissions": "macos-permissions",
         },
         "export_transformations": [
             core.replace(
@@ -491,6 +493,11 @@ COMPONENTS = [
                 after = 'path: "../macos-test-support"',
                 paths = glob(["macos/Package.swift"]),
             ),
+            core.replace(
+                before = 'path: "../../../../packages/macos-permissions"',
+                after = 'path: "../macos-permissions"',
+                paths = glob(["macos/Package.swift"]),
+            ),
         ],
         "import_transformations": [
             core.replace(
@@ -501,6 +508,11 @@ COMPONENTS = [
             core.replace(
                 before = 'path: "../macos-test-support"',
                 after = 'path: "../../../../packages/macos-test-support"',
+                paths = glob(["apps/desktop/vitruvian-code/macos/Package.swift"]),
+            ),
+            core.replace(
+                before = 'path: "../macos-permissions"',
+                after = 'path: "../../../../packages/macos-permissions"',
                 paths = glob(["apps/desktop/vitruvian-code/macos/Package.swift"]),
             ),
         ],

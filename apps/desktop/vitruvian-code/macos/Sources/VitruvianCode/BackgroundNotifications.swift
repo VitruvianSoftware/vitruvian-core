@@ -35,7 +35,8 @@ class BackgroundNotificationManager: NSObject, UNUserNotificationCenterDelegate 
         UNUserNotificationCenter.current().delegate = self
     }
     
-    /// Request notification permission. Call once on app launch.
+    /// Request notification permission. AppDelegate.startFirstRun calls it once
+    /// per launch, after the permissions step when that shows.
     func requestPermission() {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }

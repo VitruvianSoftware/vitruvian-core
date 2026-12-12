@@ -24,10 +24,57 @@
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <!-- Vitruvian Code starts AI agents as its own child processes, so macOS
+         asks on Vitruvian Code's behalf for anything an agent touches, and
+         refuses it without a word when this file has no usage string for it.
+         Each string says who is asking, and what Vitruvian Code itself
+         does not do. The four the permissions step can ask for itself
+         (Desktop, Documents, Downloads, Apple Events) say what agents may
+         need, so they stay true when Code asks before any agent runs. -->
     <key>NSAppleEventsUsageDescription</key>
-    <string>Vitruvian Code launches AI coding tools (such as Claude and Gemini) that may run AppleScript to automate other Mac apps when a task asks for it.</string>
+    <string>AI agents running in Vitruvian Code may need to control other apps with AppleScript when a task asks for it. Vitruvian Code does not send these commands on its own.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to record your Mac's system audio. Vitruvian Code does not record audio itself.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to use Bluetooth. Vitruvian Code does not use Bluetooth itself.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read and change your calendars. Vitruvian Code does not read them itself.</string>
+    <key>NSCalendarsUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read your calendars. Vitruvian Code does not read them itself.</string>
+    <key>NSCalendarsWriteOnlyAccessUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to add events to your calendars. Vitruvian Code does not add events itself.</string>
+    <key>NSCameraUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to use your camera. Vitruvian Code does not use the camera itself.</string>
+    <key>NSContactsUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read your contacts. Vitruvian Code does not read them itself.</string>
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>AI agents running in Vitruvian Code may need to read or change files in your Desktop folder. Vitruvian Code does not open them on its own.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>AI agents running in Vitruvian Code may need to read or change files in your Documents folder. Vitruvian Code does not open them on its own.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>AI agents running in Vitruvian Code may need to read or change files in your Downloads folder. Vitruvian Code does not open them on its own.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Vitruvian Code and the AI agents it runs use this to reach dev servers and devices on your local network.</string>
+    <key>NSLocationUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to know your location. Vitruvian Code does not track your location itself.</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to know your location. Vitruvian Code does not track your location itself.</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to use your microphone. Vitruvian Code does not record audio itself.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read or change files on a network volume. Vitruvian Code does not open them on its own.</string>
+    <key>NSPhotoLibraryUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to access your photo library. Vitruvian Code does not read your photos itself.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read and change your reminders. Vitruvian Code does not read them itself.</string>
+    <key>NSRemindersUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read your reminders. Vitruvian Code does not read them itself.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to read or change files on a removable volume, such as a USB drive. Vitruvian Code does not open them on its own.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>An AI agent running in Vitruvian Code wants to use speech recognition. Vitruvian Code does not use speech recognition itself.</string>
     <key>NSSupportsAutomaticTermination</key>
     <false/>
 </dict>
