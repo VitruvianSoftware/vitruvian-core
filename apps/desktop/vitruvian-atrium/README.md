@@ -82,7 +82,8 @@ Two rows behave differently because of how macOS works:
   not-allowed answer, from a read or from Request, and shows it, saying it
   is from the last time Atrium could check, when it can't check live. It
   reads "can't check" until the first answer, and after a "not asked yet"
-  one. Request starts System Events, hidden, and asks.
+  one. Request starts System Events, hidden, and asks; it stays on the row
+  while the answer shown is a kept one, so it can be checked live again.
 
 ## Releases
 

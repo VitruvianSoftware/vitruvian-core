@@ -103,6 +103,9 @@ package final class Permissions: ObservableObject {
     private var askingLocalNetwork = false
     private var askingBluetooth: CBCentralManager?
     private var askingSystemEvents = false
+    /// Bumped when a request starts and when it finishes, so a read that began
+    /// before either is known to be older than the request's answer.
+    private var systemEventsGeneration = 0
 
     package enum BluetoothPermissionState: Equatable {
         case granted, denied, undetermined, unknown
@@ -716,7 +719,7 @@ package final class Permissions: ObservableObject {
     /// answers and the answer is kept in `defaults` (under
     /// `MacPermissions.automation.<bundle id>`, the package's own record,
     /// which a granted or denied answer replaces). While it does not run,
-    /// macOS cannot say, and the kept answer is shown with its age instead; a
+    /// macOS cannot say, and the kept answer is shown instead, as remembered; a
     /// read that cannot tell never overwrites it. Without the package, as in
     /// a SwiftPM build, nothing is kept and a read that cannot tell stays so.
     /// Off the main thread: the check can block briefly.
@@ -732,23 +735,34 @@ package final class Permissions: ObservableObject {
     /// `readSystemEvents(in:)` with the macOS checks swapped, for tests.
     package nonisolated static func readSystemEvents(in defaults: UserDefaults,
                                                      checks: any PermissionChecks) async -> SystemEventsReading {
+        let bundleID = AutomationTarget.systemEvents.rawValue
+        // macOS answers only while System Events runs: a definite answer here
+        // is live, and is kept. The check can block, so it runs detached.
+        let live = await Task.detached {
+            checks.isRunning(bundleID: bundleID) ? checks.automation(bundleID: bundleID) : PermissionStatus.unknown
+        }.value
+        switch live {
+        case .granted:
+            LocalStatusSource.recordAutomationAnswer(live, for: bundleID, in: defaults)
+            return SystemEventsReading(status: .granted)
+        case .denied:
+            LocalStatusSource.recordAutomationAnswer(live, for: bundleID, in: defaults)
+            return SystemEventsReading(status: .denied)
+        case .notDetermined:
+            LocalStatusSource.recordAutomationAnswer(live, for: bundleID, in: defaults)
+            return SystemEventsReading(status: .undetermined)
+        case .unknown:
+            break
+        }
+        // Not running, so the package gives back the kept answer. Only a
+        // granted or denied one is shown, and as remembered; not asked yet
+        // and can't check both read can't check, as with no answer at all.
         let source = LocalStatusSource(checks: checks, defaults: defaults, infoDictionary: nil)
-        let result = await source.status(for: systemEventsRequirement)
-        let status: AutomationStatus
-        switch result.overall {
-        case .granted: status = .granted
-        case .denied: status = .denied
-        case .notDetermined: status = .undetermined
-        case .unknown: status = .notDeterminable
+        switch await source.status(for: systemEventsRequirement).overall {
+        case .granted: return SystemEventsReading(status: .granted, remembered: true)
+        case .denied: return SystemEventsReading(status: .denied, remembered: true)
+        case .notDetermined, .unknown: return SystemEventsReading(status: .notDeterminable)
         }
-        // The package marks a kept answer in its note ("... as of 5 minutes
-        // ago"); its words are not shown. Not asked yet and can't check are
-        // not worth remembering: the row reads can't check, as with no answer.
-        let kept = result.note?.contains(" as of ") == true
-        if kept, status != .granted, status != .denied {
-            return SystemEventsReading(status: .notDeterminable)
-        }
-        return SystemEventsReading(status: status, remembered: kept)
     }
     #endif
 
@@ -770,16 +784,40 @@ package final class Permissions: ObservableObject {
     package func refreshSystemEventsAutomation() {
         // While a request waits for its answer, its own result decides.
         guard !askingSystemEvents else { return }
+        let started = systemEventsGeneration
         Task { @MainActor [weak self] in
             let reading = await Self.readSystemEvents(in: .standard)
-            guard let self, !self.askingSystemEvents else { return }
+            guard let self,
+                  Self.systemEventsReadIsCurrent(startedAt: started, now: self.systemEventsGeneration,
+                                                 asking: self.askingSystemEvents) else { return }
             self.show(reading)
         }
+    }
+
+    /// A read that began before a request started or finished is older than
+    /// the request's answer and must not replace it.
+    nonisolated package static func systemEventsReadIsCurrent(startedAt: Int, now: Int, asking: Bool) -> Bool {
+        !asking && startedAt == now
     }
 
     private func show(_ reading: SystemEventsReading) {
         if systemEventsAutomation != reading.status { systemEventsAutomation = reading.status }
         if systemEventsRemembered != reading.remembered { systemEventsRemembered = reading.remembered }
+    }
+
+    /// Asks, keeps the answer in `defaults` so the row still shows it once
+    /// System Events quits, and says what the row shows. An ask that got no
+    /// answer (not determinable) leaves what was kept, and `reread` says it.
+    package nonisolated static func askSystemEvents(
+        in defaults: UserDefaults,
+        ask: @escaping @Sendable () -> AutomationStatus,
+        reread: @Sendable () async -> SystemEventsReading
+    ) async -> SystemEventsReading {
+        let status = await withCheckedContinuation { (answered: CheckedContinuation<AutomationStatus, Never>) in
+            DispatchQueue.global(qos: .userInitiated).async { answered.resume(returning: ask()) }
+        }
+        rememberSystemEvents(status, in: defaults)
+        return status == .notDeterminable ? await reread() : SystemEventsReading(status: status)
     }
 
     /// macOS can only ask about an app that is running, and System Events
@@ -789,20 +827,16 @@ package final class Permissions: ObservableObject {
     package func requestSystemEventsAutomation() {
         guard !askingSystemEvents else { return }
         askingSystemEvents = true
+        systemEventsGeneration += 1
         Task { @MainActor [weak self] in
             await Self.startSystemEventsIfNeeded()
-            let status = await withCheckedContinuation { (answered: CheckedContinuation<AutomationStatus, Never>) in
-                DispatchQueue.global(qos: .userInitiated).async {
-                    answered.resume(returning: Self.askToAutomate(.systemEvents))
-                }
-            }
-            Self.rememberSystemEvents(status, in: .standard)
-            // An ask that could not get an answer leaves what was kept.
-            let reading = status == .notDeterminable
-                ? await Self.readSystemEvents(in: .standard)
-                : SystemEventsReading(status: status)
+            let reading = await Self.askSystemEvents(
+                in: .standard,
+                ask: { Self.askToAutomate(.systemEvents) },
+                reread: { await Self.readSystemEvents(in: .standard) })
             guard let self else { return }
             self.askingSystemEvents = false
+            self.systemEventsGeneration += 1
             self.show(reading)
         }
     }
