@@ -851,6 +851,19 @@ mod tests {
             "NSDocumentsFolderUsageDescription",
             "NSCameraUsageDescription",
             "NSMicrophoneUsageDescription",
+            "NSContactsUsageDescription",
+            "NSCalendarsUsageDescription",
+            "NSCalendarsFullAccessUsageDescription",
+            "NSCalendarsWriteOnlyAccessUsageDescription",
+            "NSRemindersUsageDescription",
+            "NSRemindersFullAccessUsageDescription",
+            "NSPhotoLibraryUsageDescription",
+            "NSLocationUsageDescription",
+            "NSLocationWhenInUseUsageDescription",
+            "NSBluetoothAlwaysUsageDescription",
+            "NSAudioCaptureUsageDescription",
+            "NSNetworkVolumesUsageDescription",
+            "NSRemovableVolumesUsageDescription",
         ] {
             let text = plist_value(plist, key).unwrap_or_else(|| panic!("{key} missing"));
             assert!(

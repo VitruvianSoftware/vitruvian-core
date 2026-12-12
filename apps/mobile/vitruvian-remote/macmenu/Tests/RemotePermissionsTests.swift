@@ -193,10 +193,16 @@ final class RemotePermissionsTests: XCTestCase {
         // menu app's behalf, so it carries the agent app's reasons word for word.
         let agent = try plist(named: "apps/mobile/vitruvian-remote/macagent/Resources/AgentInfo.plist")
         let keys = agent.keys.filter { $0.hasPrefix("NS") && $0.hasSuffix("UsageDescription") }.sorted()
+        // The same set the vrelay connector declares: /v1/exec and the resume
+        // endpoints run any program, so any of these prompts can be asked.
         XCTAssertEqual(keys, [
-            "NSAppleEventsUsageDescription", "NSCameraUsageDescription", "NSDesktopFolderUsageDescription",
-            "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription", "NSLocalNetworkUsageDescription",
-            "NSMicrophoneUsageDescription",
+            "NSAppleEventsUsageDescription", "NSAudioCaptureUsageDescription", "NSBluetoothAlwaysUsageDescription",
+            "NSCalendarsFullAccessUsageDescription", "NSCalendarsUsageDescription",
+            "NSCalendarsWriteOnlyAccessUsageDescription", "NSCameraUsageDescription", "NSContactsUsageDescription",
+            "NSDesktopFolderUsageDescription", "NSDocumentsFolderUsageDescription", "NSDownloadsFolderUsageDescription",
+            "NSLocalNetworkUsageDescription", "NSLocationUsageDescription", "NSLocationWhenInUseUsageDescription",
+            "NSMicrophoneUsageDescription", "NSNetworkVolumesUsageDescription", "NSPhotoLibraryUsageDescription",
+            "NSRemindersFullAccessUsageDescription", "NSRemindersUsageDescription", "NSRemovableVolumesUsageDescription",
         ])
         for key in keys {
             XCTAssertEqual(menu[key] as? String, agent[key] as? String, key)

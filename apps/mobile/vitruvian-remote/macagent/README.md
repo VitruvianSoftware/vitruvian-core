@@ -574,20 +574,19 @@ is not cleartext on the wire.
 The agent runs as a plain user process, and macOS gates some things behind
 per-app consent that no install script can grant:
 
-- **Screen Recording** — both `GET /v1/screen` and `screencapture` from the
-  *Screenshot → clip* macro need it. Until the agent is allowed under System
-  Settings → Privacy & Security → Screen Recording, `/v1/screen` answers `503`
-  with that exact sentence and the macro shows `could not create image from
-  display`. Neither pretends it worked.
-- **Automation** — an AppleScript that drives another app (`tell app
-  "Finder" …`) prompts the first time and is refused if the prompt is not
-  answered on the Mac.
+- **Screen Recording** lets your phone see the screen (`GET /v1/screen`, the *Screenshot → clip* macro). Until it is allowed, `/v1/screen` answers `503` and the macro shows `could not create image from display`. Neither pretends it worked.
+- **Accessibility** lets your phone move the pointer, type and press keys.
+- **Full Disk Access** (optional) lets commands run through `/v1/exec` open files anywhere without asking each time.
+- **Automation of System Events** lets the agent press keys for presenter mode. An AppleScript that drives another app (Music, Spotify, QuickTime, VLC, Safari, Chrome, Finder) prompts the first time and is refused if the prompt is not answered on the Mac.
+- **Local Network** (optional) is only needed with `--lan` ("Allow local Wi-Fi / LAN connections") or KDE Connect devices on your network.
 
 Grant them to **Vitruvian Remote Agent**: launchd starts the binary inside
 `Vitruvian Remote Agent.app`, so that is the name and icon System Settings
 shows, and the app's `Info.plist` carries the reasons macOS shows when it asks
-(Apple Events, Local Network, and the Desktop, Documents, Downloads, camera
-and microphone that a command run through `/v1/exec` may want). The menu
+(Apple Events, Local Network, Downloads, and every other privacy prompt that a
+command run through `/v1/exec` or the resume routes may trigger: Desktop,
+Documents, drives, camera, microphone, contacts, calendars, reminders, photos,
+location, Bluetooth and system audio). The menu
 app's **Permissions…** window lists them live, read from `GET /v1/permissions`:
 Full Disk Access, Screen Recording, Accessibility, Automation of System Events
 (it reads "can't check" while System Events isn't running) and Local Network

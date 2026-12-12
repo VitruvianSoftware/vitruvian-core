@@ -55,11 +55,11 @@ public enum RemotePermissions {
                 optional: true),
             row(
                 .automation,
-                "Lets the Mac helper press keys for presenter mode and control media players through System Events. macOS asks the first time it does.",
+                "Lets the Mac helper press keys for presenter mode through System Events. Music, Spotify, QuickTime, VLC, Safari and Chrome each ask once more the first time you use their media controls.",
                 targets: [systemEvents]),
             row(
                 .localNetwork,
-                "Lets your phone reach the Mac helper on your local network. macOS asks the first time the helper uses it.",
+                "Only needed if you turn on Allow local Wi-Fi / LAN connections, or use KDE Connect devices on your network. macOS asks the first time the helper uses it.",
                 optional: true),
         ]
     }

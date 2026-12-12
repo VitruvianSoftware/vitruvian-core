@@ -31,11 +31,16 @@ It refreshes every five seconds from the agent's read-only endpoints
 
 ## Permissions
 
-The Mac helper, not this app, is what macOS asks about: it records the
-screen, presses keys and opens files for the phone. **Permissions…** opens a
-window that lists its permissions and keeps them live while it is open:
-Screen Recording, Accessibility, Full Disk Access (optional), Automation of
-System Events, and Local Network (optional). The window also opens by itself
+The Mac helper, not this app, is what macOS asks about. **Permissions…** opens
+a window that lists its permissions and keeps them live while it is open:
+
+- **Screen Recording** lets your phone see the screen and take screenshots.
+- **Accessibility** lets your phone move the pointer, type and press keys.
+- **Full Disk Access** (optional) lets commands run from your phone open files anywhere without asking each time.
+- **Automation of System Events** lets the helper press keys for presenter mode. Each media player (Music, Spotify, QuickTime, VLC, Safari, Chrome) asks once more on first use.
+- **Local Network** (optional) is only needed with "Allow local Wi-Fi / LAN connections" or KDE Connect devices on your network.
+
+The window also opens by itself
 once, the first time the helper answers with its permissions (and again only
 if a later version adds a row). A helper from before it could report them
 doesn't count: its rows say "This Mac helper is too old to report its
@@ -55,7 +60,9 @@ permissions — update it", and the window waits until it can.
   and follow it if it changes. Automation and Local Network say macOS asks
   the first time the helper uses them. For child mode this app's `Info.plist`
   carries the same reasons as the helper's (a test keeps them word for word
-  the same).
+  the same). Both list every privacy prompt a command run from the phone may
+  trigger (the same 20 as the Desktop Relay connector); a test fails if one
+  goes missing.
 - **After upgrading from an install before the helper became an app**, grant
   them once more: macOS sees a new app.
 
