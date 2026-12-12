@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import AppKit
+import MacPermissions
 import RemoteMenuCore
 import ServiceManagement
 import SwiftUI
@@ -137,6 +138,7 @@ struct MenuContent: View {
                 Button("Pair with a Code…") { model.pairPhone() }
                 Button("Restart Mac Helper") { model.restartAgent() }
                 Button("Open Mac Helper Log") { model.openLog() }
+                Button("Permissions…") { model.showPermissions() }
                 Divider()
                 Button("Unpair All Phones…") { model.unpairAll() }
             }
@@ -162,6 +164,9 @@ final class RemoteModel: ObservableObject {
     private let profile = RemoteProfile.app()
     private let client: AgentClient
     private let paths = AgentPaths()
+    /// The Mac helper's permissions, read from the agent; the window and its
+    /// first-run showing share it.
+    private let permissions: RemotePermissionsModel
     private let baseIcon: NSImage = {
         let img = NSImage(named: "MenuIcon") ?? NSImage(systemSymbolName: "antenna.radiowaves.left.and.right",
                                                          accessibilityDescription: nil)!
@@ -170,7 +175,9 @@ final class RemoteModel: ObservableObject {
     }()
 
     init() {
-        self.client = AgentClient(binaryURL: profile.agentBinaryURL)
+        let client = AgentClient(binaryURL: profile.agentBinaryURL)
+        self.client = client
+        self.permissions = RemotePermissionsModel(source: RemotePermissions.helperSource(client: client))
         Task { await pollForever() }
     }
 
@@ -209,6 +216,28 @@ final class RemoteModel: ObservableObject {
             snapshot = StatusSnapshot(state: .down)
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
+        await refreshPermissions()
+    }
+
+    /// While this app runs the Mac helper and it answers, read its permission
+    /// report: it points the rows at the app macOS holds responsible, and the
+    /// first report opens the first-run window (once per launch, and only
+    /// when the list has a row the person hasn't been shown). An agent too old
+    /// to report opens nothing, so the window is still to come after it updates.
+    private func refreshPermissions() async {
+        guard role.isActive else { return }
+        switch snapshot.state {
+        case .running, .stale:
+            if permissions.update(with: await client.fetchPermissions()) {
+                PermissionsWindowController.presentIfNeeded(appName: "Vitruvian Remote", center: permissions.center)
+            }
+        case .notInstalled, .down:
+            break
+        }
+    }
+
+    func showPermissions() {
+        PermissionsWindowController.present(appName: "Vitruvian Remote", center: permissions.center)
     }
 
     // MARK: Coexistence Actions

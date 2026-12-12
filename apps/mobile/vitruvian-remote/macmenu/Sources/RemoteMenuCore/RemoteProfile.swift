@@ -28,7 +28,7 @@ import Foundation
 /// | Settings | `~/.config/vitruvian-remote-agent/settings.json` | `<data>/settings.json` |
 /// | Config dir (`0600` tokens & pairing) | `~/.config/vitruvian-remote-agent` | `<data>/config` |
 /// | Log file | `~/Library/Logs/vitruvian-remote-agent.log` | `<data>/vitruvian-remote-agent.log` |
-/// | Agent binary | `~/.local/bin/vitruvian-remote-agent` (or app bundle) | `<toolFolder>/bin/vitruvian-remote-agent` |
+/// | Agent binary | `Vitruvian Remote Agent.app` under Application Support, else `~/.local/bin/vitruvian-remote-agent`, else the menu app's own copy | `<toolFolder>/bin/vitruvian-remote-agent` |
 /// | LaunchAgent plist | `~/Library/LaunchAgents/com.vitruvian.remote-agent.plist` | `nil` (supervised by tool) |
 /// | Live lock | `nil` | `<data>/running.lock` |
 public struct RemoteProfile: Sendable, Equatable {
@@ -82,11 +82,13 @@ public struct RemoteProfile: Sendable, Equatable {
             .appendingPathComponent("remote_door.json")
     }
 
-    /// The standalone app profile: preserves the exact `~/.config/vitruvian-remote-agent`,
-    /// `~/.local/bin/vitruvian-remote-agent`, and `~/Library/Logs/vitruvian-remote-agent.log`
-    /// paths used by `macagent/install.sh` and `AgentPaths`, falling back to a bundled
-    /// `vitruvian-remote-agent` inside `VitruvianRemote.app/Contents/MacOS/` if `~/.local/bin`
-    /// does not have one yet.
+    /// The standalone app profile: preserves the exact `~/.config/vitruvian-remote-agent`
+    /// and `~/Library/Logs/vitruvian-remote-agent.log` paths used by `macagent:install`
+    /// and `AgentPaths`. The agent binary is the one inside the installer's
+    /// `Vitruvian Remote Agent.app` (so a LaunchAgent plist this app rewrites keeps
+    /// launchd pointing into the bundle), then `~/.local/bin/vitruvian-remote-agent`
+    /// (an install from before the bundle), then the copy inside
+    /// `VitruvianRemote.app/Contents/MacOS/`.
     public static func app(
         home: URL = FileManager.default.homeDirectoryForCurrentUser,
         bundledAgentURL: URL? = Bundle.main.executableURL?
@@ -102,7 +104,9 @@ public struct RemoteProfile: Sendable, Equatable {
             .appendingPathComponent("Library/LaunchAgents", isDirectory: true)
             .appendingPathComponent("\(AgentPaths.label).plist")
         let chosenBinary: URL
-        if fileExists(paths.binary.path) {
+        if fileExists(paths.agentAppBinary.path) {
+            chosenBinary = paths.agentAppBinary
+        } else if fileExists(paths.binary.path) {
             chosenBinary = paths.binary
         } else if let bundledAgentURL, fileExists(bundledAgentURL.path) {
             chosenBinary = bundledAgentURL
