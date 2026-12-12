@@ -566,6 +566,38 @@ final class DragSectionTests: XCTestCase {
         XCTAssertEqual(a.lastOpenedPane, rowA.id, "closing leaves A alone")
     }
 
+    /// Moving to a center whose row has a pane open goes straight from the
+    /// old center's drag steps to the new one's, without hiding the section
+    /// in between: the guide follows the new center before the old center's
+    /// pane is forgotten.
+    func testMovingToAnotherCenterGoesStraightToItsSection() async throws {
+        let rowA = PermissionRequirement(.fullDiskAccess, reason: "r", origin: .helper(appURL: relay))
+        let a = PermissionCenter(
+            requirements: [rowA], local: FakeSource(),
+            helper: ChangingSource([rowA.id: RequirementStatus(overall: .denied)]), asker: FakeAsker(), pollInterval: 60)
+        await a.refresh()
+        let rowB = PermissionRequirement(.screenRecording, reason: "r", origin: .helper(appURL: relay))
+        let b = PermissionCenter(
+            requirements: [rowB], local: FakeSource(),
+            helper: ChangingSource([rowB.id: RequirementStatus(overall: .notDetermined)]), asker: FakeAsker(),
+            pollInterval: 60)
+        await b.refresh()
+        let controller = PermissionsWindowController(
+            appName: "Example", center: a, sidecar: sidecarEnvironment(), dropGuide: dropEnvironment(macOS27_2_1),
+            spotlight: FakeSpotlight(), onClose: nil)
+        a.openSettings(rowA.id)
+        // B's pane opened before the panel moved to it (another window of the app opened it).
+        b.openSettings(rowB.id)
+        var shown: [String?] = []
+        let recording = controller.guide.$section.sink { shown.append($0?.rowID) }
+        defer { recording.cancel() }
+
+        controller.replaceCenter(with: b, appName: "Example")
+        XCTAssertEqual(shown, [rowA.id, rowB.id], "A's steps, then B's, with no blank in between")
+        XCTAssertNil(a.lastOpenedPane, "A's pane is still forgotten")
+        controller.window?.close()
+    }
+
     /// Minimised and then quit: the parked panel finds it gone.
     func testTheSectionGoesWhenSettingsQuitsWhileParked() async throws {
         let (controller, center, _) = await openedPanel(macOS27_2_1)

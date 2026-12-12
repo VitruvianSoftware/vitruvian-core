@@ -204,11 +204,14 @@ public final class PermissionsWindowController: NSWindowController, NSWindowDele
     /// center is left as a closed panel leaves it.
     func replaceCenter(with newCenter: PermissionCenter, appName: String) {
         guard newCenter !== center, !isClosing else { return }
+        let oldCenter = center
         paneOpened = nil
-        leave(center)
         center = newCenter
         listen(to: newCenter)
+        // The guide first, so forgetting the old center's pane can't hide
+        // the drag steps for a moment before the new center's show.
         guide.follow(newCenter)
+        leave(oldCenter)
         // New rows, not the old ones updated: the old list ends its center's
         // live updates as it goes, and the new one starts its own.
         hosting?.rootView = content(appName: appName)
