@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! //tools/ci:go_test_with_retry — `go test ./...` over every IaC Go module that
+//! //tools/ci:go_test_with_retry: `go test ./...` over every IaC Go module that
 //! actually carries tests, retrying a module ONLY on a recognizable transient
 //! module-proxy/network signature.
 //!
@@ -28,22 +28,44 @@
 //! `--root packages/pulumi/examples`, whose tests had never run anywhere
 //! (#4205). A named root that is missing, or holds no module with tests, is an
 //! error: asking for a tree and testing nothing must not read as green.
+//!
+//! Modules run in parallel: `--jobs <n>` (or `-j <n>`, `--jobs=<n>`, or the
+//! `GO_TEST_JOBS` environment variable; the flag wins) sets how many at once,
+//! defaulting to the CPU count capped at 4. Each module's output is buffered
+//! and printed in sorted module order once all have finished, so the log
+//! reads the same as a sequential run. `--jobs 1` keeps the old streaming,
+//! one-module-at-a-time behaviour. Once a module fails, no new module starts,
+//! and the exit status is the first failing module's in sorted order.
 
 use shell_compat::{cat, err, out, status_code, subst};
 use std::io::Read;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
+/// True when `dir`, or any directory below it, holds a `*_test.go` entry:
+/// what `find <dir> -name '*_test.go' -print -quit` answered, without a
+/// subprocess per module. Like `find`, symlinks are not followed (a symlink
+/// named `*_test.go` still counts, as `-name` matches it).
 fn has_test_files(dir: &[u8]) -> bool {
-    let r = shell_compat::capture(
-        0,
-        Command::new("find")
-            .arg(shell_compat::os(dir))
-            .arg("-name")
-            .arg("*_test.go")
-            .arg("-print")
-            .arg("-quit"),
-    );
-    !subst(r.stdout).is_empty()
+    let entries = match std::fs::read_dir(shell_compat::path(dir)) {
+        Ok(e) => e,
+        Err(_) => return false,
+    };
+    let mut subdirs: Vec<Vec<u8>> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name_bytes = std::os::unix::ffi::OsStrExt::as_bytes(name.as_os_str());
+        if name_bytes.ends_with(b"_test.go") {
+            return true;
+        }
+        if let Ok(ft) = entry.file_type() {
+            if ft.is_dir() {
+                subdirs.push(cat(&[dir, b"/", name_bytes]));
+            }
+        }
+    }
+    subdirs.iter().any(|d| has_test_files(d))
 }
 
 /// The names of the non-dot subdirectories of `dir` (a shell `dir/*/` glob:
@@ -124,7 +146,14 @@ fn find_go_mods(search_paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
     mods
 }
 
-fn go_test_with_retry(dir: &[u8]) -> i32 {
+/// Runs `go test ./...` in `dir` (stderr folded into stdout), retrying only a
+/// transient network failure. `on_out` receives go's output as it arrives;
+/// `on_err` receives this tool's own warnings and errors.
+fn go_test_with_retry(
+    dir: &[u8],
+    on_out: &mut dyn FnMut(&[u8]),
+    on_err: &mut dyn FnMut(&[u8]),
+) -> i32 {
     let dir_str = String::from_utf8_lossy(dir);
     let mut last_status: i32 = 0;
 
@@ -142,7 +171,7 @@ fn go_test_with_retry(dir: &[u8]) -> i32 {
         {
             Ok(c) => c,
             Err(e) => {
-                err(&cat(&[
+                on_err(&cat(&[
                     b"go-test-with-retry: could not start bash: ",
                     e.to_string().as_bytes(),
                     b"\n",
@@ -158,7 +187,7 @@ fn go_test_with_retry(dir: &[u8]) -> i32 {
                 match stdout.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        out(&buf[..n]);
+                        on_out(&buf[..n]);
                         captured.extend_from_slice(&buf[..n]);
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -179,7 +208,7 @@ fn go_test_with_retry(dir: &[u8]) -> i32 {
 
         if attempt < 3 && transient_lib::is_transient_network_error(&captured) {
             let delay = attempt * 10;
-            err(&cat(&[
+            on_err(&cat(&[
                 b"::warning::go test in ",
                 dir,
                 b" hit a transient network error (attempt ",
@@ -200,7 +229,71 @@ fn go_test_with_retry(dir: &[u8]) -> i32 {
     last_status
 }
 
-const USAGE: &[u8] = b"usage: go_test_with_retry [--root <dir>]...\n";
+/// One module's buffered run, printed after every worker has finished.
+struct ModuleResult {
+    rc: i32,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+/// A positive job count, or None for `0`, a negative or a non-number.
+fn parse_jobs(v: &[u8]) -> Option<usize> {
+    std::str::from_utf8(v)
+        .ok()?
+        .parse::<usize>()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
+fn default_jobs() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get().min(4))
+        .unwrap_or(4)
+}
+
+/// Runs every module in `test_mods` across up to `jobs` threads. Returns one
+/// slot per module, in the same order; a slot is None when the module never
+/// started because an earlier-finishing one failed.
+fn run_parallel(test_mods: &[Vec<u8>], jobs: usize) -> Vec<Option<ModuleResult>> {
+    let next = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let slots: Vec<Mutex<Option<ModuleResult>>> =
+        test_mods.iter().map(|_| Mutex::new(None)).collect();
+    let workers = jobs.min(test_mods.len());
+
+    std::thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| loop {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= test_mods.len() {
+                    break;
+                }
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                let rc = go_test_with_retry(
+                    &test_mods[i],
+                    &mut |b: &[u8]| stdout.extend_from_slice(b),
+                    &mut |b: &[u8]| stderr.extend_from_slice(b),
+                );
+                if rc != 0 {
+                    stop.store(true, Ordering::SeqCst);
+                }
+                *slots[i].lock().unwrap_or_else(|p| p.into_inner()) =
+                    Some(ModuleResult { rc, stdout, stderr });
+            });
+        }
+    });
+
+    slots
+        .into_iter()
+        .map(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
+        .collect()
+}
+
+const USAGE: &[u8] = b"usage: go_test_with_retry [--jobs <n>] [--root <dir>]...\n";
 
 pub fn run(args: &[Vec<u8>]) -> i32 {
     let rc = shell_compat::enter_bazel_run_cwd("go_test_with_retry");
@@ -209,6 +302,7 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
     }
 
     let mut roots: Vec<Vec<u8>> = Vec::new();
+    let mut cli_jobs: Option<usize> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_slice() {
@@ -216,6 +310,26 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
                 roots.push(args[i + 1].clone());
                 i += 2;
             }
+            b"--jobs" | b"-j" => match args.get(i + 1).and_then(|v| parse_jobs(v)) {
+                Some(n) => {
+                    cli_jobs = Some(n);
+                    i += 2;
+                }
+                None => {
+                    err(USAGE);
+                    return 2;
+                }
+            },
+            a if a.starts_with(b"--jobs=") => match parse_jobs(&a[b"--jobs=".len()..]) {
+                Some(n) => {
+                    cli_jobs = Some(n);
+                    i += 1;
+                }
+                None => {
+                    err(USAGE);
+                    return 2;
+                }
+            },
             b"-h" | b"--help" => {
                 out(USAGE);
                 return 0;
@@ -236,33 +350,66 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
             return 1;
         }
     }
+    let jobs = match cli_jobs {
+        Some(n) => n,
+        None => match std::env::var_os("GO_TEST_JOBS") {
+            Some(v) if !v.is_empty() => {
+                match parse_jobs(std::os::unix::ffi::OsStrExt::as_bytes(v.as_os_str())) {
+                    Some(n) => n,
+                    None => {
+                        err(USAGE);
+                        return 2;
+                    }
+                }
+            }
+            _ => default_jobs(),
+        },
+    };
     let explicit = !roots.is_empty();
     let search_paths = if explicit { roots } else { iac_search_paths() };
     let mods = find_go_mods(&search_paths);
-    let mut ran: u32 = 0;
+    let test_mods: Vec<Vec<u8>> = mods
+        .iter()
+        .map(|m| shell_compat::dirname(m))
+        .filter(|d| has_test_files(d))
+        .collect();
 
-    for mod_path in &mods {
-        let dir = shell_compat::dirname(mod_path);
-        if !has_test_files(&dir) {
-            continue;
-        }
-        ran += 1;
-        out(&cat(&[b"::group::go test ", &dir, b"\n"]));
-        let rc = go_test_with_retry(&dir);
-        out(b"::endgroup::\n");
-        if rc != 0 {
-            return rc;
-        }
-    }
-
-    if explicit && ran == 0 {
+    if explicit && test_mods.is_empty() {
         err(b"::error::go_test_with_retry: no Go module with tests under the given --root -- refusing to report green on an empty run\n");
         return 1;
     }
 
+    if jobs == 1 || test_mods.len() <= 1 {
+        // Sequential: stream each module's output as it runs.
+        for dir in &test_mods {
+            out(&cat(&[b"::group::go test ", dir, b"\n"]));
+            let rc = go_test_with_retry(dir, &mut |b: &[u8]| out(b), &mut |b: &[u8]| err(b));
+            out(b"::endgroup::\n");
+            if rc != 0 {
+                return rc;
+            }
+        }
+    } else {
+        let results = run_parallel(&test_mods, jobs);
+        let mut first_failure: i32 = 0;
+        for (dir, result) in test_mods.iter().zip(&results) {
+            let Some(r) = result else { continue };
+            out(&cat(&[b"::group::go test ", dir, b"\n"]));
+            out(&r.stdout);
+            out(b"::endgroup::\n");
+            err(&r.stderr);
+            if r.rc != 0 && first_failure == 0 {
+                first_failure = r.rc;
+            }
+        }
+        if first_failure != 0 {
+            return first_failure;
+        }
+    }
+
     out(&cat(&[
         b"ran go test in ",
-        ran.to_string().as_bytes(),
+        test_mods.len().to_string().as_bytes(),
         if explicit {
             b" module(s)\n" as &[u8]
         } else {
