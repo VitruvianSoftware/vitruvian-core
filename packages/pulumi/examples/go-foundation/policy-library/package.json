@@ -4,8 +4,8 @@
   "description": "CrossGuard policy pack for the Pulumi Foundation",
   "main": "index.ts",
   "dependencies": {
-    "@pulumi/policy": "^1.0.0",
-    "@pulumi/pulumi": "^3.279.0"
+    "@pulumi/policy": "^1.22.0",
+    "@pulumi/pulumi": "^3.280.0"
   },
   "devDependencies": {
     "typescript": "^5.0.0"
