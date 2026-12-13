@@ -24,7 +24,13 @@ import importlib.util
 from pathlib import Path
 import unittest
 
-_HOOK_PATH = Path(__file__).resolve().parent.parent / "upstream" / "plugins" / "agents" / "approval_hook.py"
+_HOOK_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "upstream"
+    / "plugins"
+    / "agents"
+    / "approval_hook.py"
+)
 _SPEC = importlib.util.spec_from_file_location("agents_approval_hook", _HOOK_PATH)
 assert _SPEC is not None and _SPEC.loader is not None
 _HOOK = importlib.util.module_from_spec(_SPEC)
@@ -42,9 +48,16 @@ class ApprovalHookReplyTest(unittest.TestCase):
         self.assertEqual(_HOOK.reply("gemini", "BeforeTool", None), {})
 
     def test_copilot_permission_request(self):
-        self.assertEqual(_HOOK.reply("copilot", "PermissionRequest", None), {"permissionDecision": "ask"})
         self.assertEqual(
-            _HOOK.reply("copilot", "PermissionRequest", {"hookSpecificOutput": {"decision": {"behavior": "allow"}}}),
+            _HOOK.reply("copilot", "PermissionRequest", None),
+            {"permissionDecision": "ask"},
+        )
+        self.assertEqual(
+            _HOOK.reply(
+                "copilot",
+                "PermissionRequest",
+                {"hookSpecificOutput": {"decision": {"behavior": "allow"}}},
+            ),
             {"permissionDecision": "allow"},
         )
         self.assertEqual(_HOOK.reply("copilot", "PostToolUse", None), {})
