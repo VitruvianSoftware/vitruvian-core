@@ -240,7 +240,8 @@ try {
   // installing it, which can land just after the page has loaded. A script
   // registered after a page loaded runs from that page's next load, so wait,
   // and if it has not run, load the page once more.
-  const marker = () => site.evaluate("document.documentElement.dataset.userkit");
+  const marker = () =>
+    site.evaluate("document.documentElement.dataset.userkit");
   let ran = await waitFor(marker, { timeout: 3000 });
   if (ran !== "ran") {
     await site.evaluate("location.reload()").catch(() => {});
