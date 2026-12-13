@@ -181,9 +181,12 @@ if (unknown.length) {
 }
 const chrome = await launch();
 let failed = 0;
+let total = 0;
+const run = ids.length ? ids : all;
 try {
-  for (const id of ids.length ? ids : all) {
+  for (const id of run) {
     const { checks, failures } = await runItem(chrome, id);
+    total += checks;
     if (failures.length) {
       failed++;
       console.log(
@@ -196,5 +199,5 @@ try {
 } finally {
   chrome.close();
 }
-console.log(failed ? `\n${failed} item(s) failed` : "\nall items passed");
+console.log(failed ? `\n${failed} of ${run.length} item(s) failed` : `\nall ${run.length} items passed (${total} checks)`);
 process.exit(failed ? 1 : 0);
