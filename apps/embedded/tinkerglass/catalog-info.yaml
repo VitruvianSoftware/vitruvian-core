@@ -36,10 +36,17 @@ metadata:
   annotations:
     github.com/project-slug: VitruvianSoftware/vitruvian-core
     backstage.io/source-location: url:https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/embedded/tinkerglass
+    backstage.io/kubernetes-id: tinkerglass
+    backstage.io/kubernetes-namespace: tinkerglass
+    backstage.io/kubernetes-label-selector: app.kubernetes.io/name=tinkerglass
+    argocd/app-name: tinkerglass
     vitruvian.dev/release-model: monorepo-bazel
     vitruvian.dev/environments: beta,production
     vitruvian.dev/deploy-workflow: delivery-tinkerglass.yaml
   links:
+    - url: https://tinkerglass.ipv1337.dev/app/
+      title: Web App (Homelab)
+      icon: web
     - url: https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/embedded/tinkerglass
       title: Source Tree
       icon: github

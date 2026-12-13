@@ -1,0 +1,54 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# argocd-image-updater writes the resolved tinkerglass image digest to the
+# `image-updates/tinkerglass` branch (see
+# gitops/argocd/platform/argocd-image-updater/resources/imageupdater-tinkerglass.yaml).
+# This opens/updates a PR from that branch into main so the bump still goes
+# through the merge queue like every other change to this repo.
+name: tinkerglass image update PR
+
+on:
+  push:
+    branches:
+      - image-updates/tinkerglass
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-updates-tinkerglass-pr
+  cancel-in-progress: false
+
+jobs:
+  open-or-update-pr:
+    uses: ./.github/workflows/_image-updates-pr.yaml
+    with:
+      app: tinkerglass
+      image: ghcr.io/vitruviansoftware/tinkerglass
+      image-tag: latest
+      values-file: gitops/argocd/platform/tinkerglass/kustomization.yaml
+      changelog-args: |
+        --path apps/embedded/tinkerglass
+        --shared-path .github/workflows/tinkerglass-image.yaml
+      body-detail: |-
+        The image is built from this repository, so this digest is the most recent `main` build of the TinkerGlass web app in `apps/embedded/tinkerglass/`. Review the resolved digest in `gitops/argocd/platform/tinkerglass/kustomization.yaml`; it merges itself through the queue on green CI (`image-update-pr-automerge.yaml`, label it `do-not-automerge` to hold) and ArgoCD rolls out the new image to `tinkerglass.ipv1337.dev`.
+    secrets:
+      SYNC_APP_PRIVATE_KEY: ${{ secrets.SYNC_APP_PRIVATE_KEY }}
