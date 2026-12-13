@@ -199,5 +199,9 @@ try {
 } finally {
   chrome.close();
 }
-console.log(failed ? `\n${failed} of ${run.length} item(s) failed` : `\nall ${run.length} items passed (${total} checks)`);
+console.log(
+  failed
+    ? `\n${failed} of ${run.length} item(s) failed`
+    : `\nall ${run.length} items passed (${total} checks)`,
+);
 process.exit(failed ? 1 : 0);
