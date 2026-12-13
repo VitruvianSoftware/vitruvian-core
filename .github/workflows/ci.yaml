@@ -1650,11 +1650,17 @@ jobs:
       - name: go build (every example module)
         run: |
           set -euo pipefail
-          # Up to max_jobs modules build at once, each logging to its own file;
-          # the logs print in sorted order after all finish, one group each.
-          # Polls the running count instead of `wait -n` so it also runs under
-          # macOS bash 3.2 for local benchmarking.
-          max_jobs=4
+          # Cap at 2 concurrent modules and bound Go's own -p/GOMAXPROCS so
+          # total compilers stay <= CPU count (4 vCPU / 16 GB runner) and do
+          # not OOM on heavy Pulumi SDK graphs. Logs print in sorted order
+          # after all finish, one group each. Polls running count instead of
+          # `wait -n` so it also runs under macOS bash 3.2.
+          max_jobs=2
+          cpus=$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
+          go_procs=$((cpus / max_jobs))
+          if [ "$go_procs" -lt 1 ]; then
+            go_procs=1
+          fi
           logs="$RUNNER_TEMP/example-build-logs"
           mkdir -p "$logs"
           dirs=()
@@ -1664,7 +1670,13 @@ jobs:
           pids=()
           for i in "${!dirs[@]}"; do
             while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do sleep 0.2; done
-            (cd "${dirs[$i]}" && go build ./...) >"$logs/$i.log" 2>&1 &
+            (
+              cd "${dirs[$i]}"
+              rc=0
+              GOMAXPROCS="$go_procs" go build -p "$go_procs" ./... >"$logs/$i.log" 2>&1 || rc=$?
+              echo "[example-build] ${dirs[$i]} (exit $rc)" >&2
+              exit "$rc"
+            ) &
             pids+=("$!")
           done
           failed=0
