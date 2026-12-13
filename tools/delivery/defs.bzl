@@ -113,7 +113,7 @@ def delivery(
         _deploy-cloud-run.yaml, every other kind renders NOTHING (it can still
         be another unit's companion, which is what zitadel-apps is).
         "reusable" calls a reusable workflow registered for this unit in
-        //tools/delivery/gen (the identity ladders' _*-identity-apply.yaml).
+        //tools/delivery/gen (the identity ladders' _identity-stack-apply.yaml).
         "transcribed" renders the legacy job's steps verbatim, from a template
         registered for this unit in //tools/delivery/gen.
         WHY THE TEMPLATE LIVES IN THE GENERATOR AND NOT HERE: a declaration is

@@ -37,9 +37,8 @@ use std::process::Command;
 const DELIVERY_LEGACY_FLOOR: &[&str] = &[
     ".github/workflows/_deploy-cloud-run.yaml",
     ".github/workflows/_foundation-pulumi-deploy.yaml",
-    ".github/workflows/_oauth-identity-apply.yaml",
+    ".github/workflows/_identity-stack-apply.yaml",
     ".github/workflows/_repo-config-apply.yaml",
-    ".github/workflows/_vitruvian-tabs-identity-apply.yaml",
     ".github/workflows/_zitadel-pulumi-apply.yaml",
     ".github/workflows/foundation-release.yaml",
     ".github/workflows/sentry-apply.yaml",

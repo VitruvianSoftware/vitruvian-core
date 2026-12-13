@@ -58,7 +58,7 @@
 #       except: apps/web/oauth-user-inspector/infra/identity/ apps/web/oauth-user-inspector/catalog-info\.yaml apps/web/oauth-user-inspector/deploy/ apps/web/oauth-user-inspector/docs/ apps/web/oauth-user-inspector/mkdocs\.yml apps/web/oauth-user-inspector/CHANGELOG\.md apps/web/oauth-user-inspector/\.github/ apps/web/oauth-user-inspector/OWNERS apps/web/oauth-user-inspector/AGENTS\.md apps/web/oauth-user-inspector/(.*/)?README\.md$
 #       soak:   promotion blocked while development is red
 #   - oauth-user-inspector-identity  kind=pulumi  run=//apps/web/oauth-user-inspector/infra/identity:up  envs=development,nonproduction,production  promotion=push-all
-#       paths:  apps/web/oauth-user-inspector/infra/identity/ \.github/workflows/_oauth-identity-apply\.yaml
+#       paths:  apps/web/oauth-user-inspector/infra/identity/ \.github/workflows/_identity-stack-apply\.yaml
 #       render: reusable from .github/workflows/oauth-user-inspector-identity-stack.yaml job "development"
 #   - zitadel-apps  kind=pulumi  run=//infrastructure/pulumi/platform/zitadel-apps:up  envs=development,nonproduction,production  promotion=release:oauth-user-inspector-v
 #       paths:  infrastructure/pulumi/platform/zitadel-apps/ \.github/workflows/_zitadel-apps-apply\.yaml
@@ -266,7 +266,7 @@ jobs:
           DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}
           BEFORE_REV: ${{ fromJSON(steps.unit-bases.outputs.unit_bases || '{}')['oauth-user-inspector-identity'] || steps.durable-base.outputs.base_sha || github.event.before }}
           FORCED_PUSH: ${{ github.event.forced }}
-          EXTRA_PATH_REGEX: 'apps/web/oauth-user-inspector/infra/identity/|\.github/workflows/_oauth-identity-apply\.yaml'
+          EXTRA_PATH_REGEX: 'apps/web/oauth-user-inspector/infra/identity/|\.github/workflows/_identity-stack-apply\.yaml'
         run: "$DEPLOY_AFFECTED_BIN"
       - name: Fast path check (zitadel-apps)
         id: fast_zitadel_apps
@@ -642,10 +642,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_oauth-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "oauth-user-inspector"
       gh-environment: "foundation-proj-development"
       stack: "development"
+      working-directory: "apps/web/oauth-user-inspector/infra/identity"
     secrets: inherit
 
   # Rung 2 of 3: starts only once oauth-user-inspector-identity-development succeeded in THIS run.
@@ -662,10 +664,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_oauth-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "oauth-user-inspector"
       gh-environment: "foundation-proj-nonproduction"
       stack: "nonproduction"
+      working-directory: "apps/web/oauth-user-inspector/infra/identity"
     secrets: inherit
 
   # Rung 3 of 3: starts only once oauth-user-inspector-identity-nonproduction succeeded in THIS run.
@@ -682,8 +686,10 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_oauth-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "oauth-user-inspector"
       gh-environment: "foundation-proj-production"
       stack: "production"
+      working-directory: "apps/web/oauth-user-inspector/infra/identity"
     secrets: inherit

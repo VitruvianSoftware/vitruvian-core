@@ -39,7 +39,7 @@ delivery(
     ],
     extra_paths = [
         "apps/web/oauth-user-inspector/infra/identity/",
-        "\\.github/workflows/_oauth-identity-apply\\.yaml",
+        "\\.github/workflows/_identity-stack-apply\\.yaml",
     ],
     github_environment = "foundation-proj-{env}",
     kind = "pulumi",
