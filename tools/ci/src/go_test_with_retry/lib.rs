@@ -31,9 +31,12 @@
 //!
 //! Modules run in parallel: `--jobs <n>` (or `-j <n>`, `--jobs=<n>`, or the
 //! `GO_TEST_JOBS` environment variable; the flag wins) sets how many at once,
-//! defaulting to the CPU count capped at 4. Each module's output is buffered
+//! defaulting to the CPU count capped at 2. Each module's output is buffered
 //! and printed in sorted module order once all have finished, so the log
-//! reads the same as a sequential run. `--jobs 1` keeps the old streaming,
+//! reads the same as a sequential run. While they run, a one-line progress
+//! note per finished module goes to stderr. Each parallel `go test` gets
+//! `-p` and `GOMAXPROCS` set to its share of the CPUs, so the workers do not
+//! each start one linker per CPU and run the runner out of memory. `--jobs 1` keeps the old streaming,
 //! one-module-at-a-time behaviour. Once a module fails, no new module starts,
 //! and the exit status is the first failing module's in sorted order.
 
@@ -42,6 +45,7 @@ use std::io::Read;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::time::Instant;
 
 /// True when `dir`, or any directory below it, holds a `*_test.go` entry:
 /// what `find <dir> -name '*_test.go' -print -quit` answered, without a
@@ -148,9 +152,13 @@ fn find_go_mods(search_paths: &[Vec<u8>]) -> Vec<Vec<u8>> {
 
 /// Runs `go test ./...` in `dir` (stderr folded into stdout), retrying only a
 /// transient network failure. `on_out` receives go's output as it arrives;
-/// `on_err` receives this tool's own warnings and errors.
+/// `on_err` receives this tool's own warnings and errors. With `go_procs`
+/// set, go runs as `go test -p <n>` with `GOMAXPROCS=<n>`, bounding how many
+/// packages (and so linkers) it builds and tests at once; None leaves go's
+/// own defaults.
 fn go_test_with_retry(
     dir: &[u8],
+    go_procs: Option<usize>,
     on_out: &mut dyn FnMut(&[u8]),
     on_err: &mut dyn FnMut(&[u8]),
 ) -> i32 {
@@ -158,17 +166,24 @@ fn go_test_with_retry(
     let mut last_status: i32 = 0;
 
     for attempt in 1..=3 {
+        let p_flag = match go_procs {
+            Some(p) => format!("-p {p} "),
+            None => String::new(),
+        };
         let shell_cmd = format!(
-            "cd '{}' && go test ./... 2>&1",
-            dir_str.replace('\'', "'\\''")
+            "cd '{}' && go test {}./... 2>&1",
+            dir_str.replace('\'', "'\\''"),
+            p_flag
         );
-        let mut child = match Command::new("bash")
-            .arg("-c")
+        let mut cmd = Command::new("bash");
+        cmd.arg("-c")
             .arg(&shell_cmd)
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        {
+            .stderr(std::process::Stdio::null());
+        if let Some(p) = go_procs {
+            cmd.env("GOMAXPROCS", p.to_string());
+        }
+        let mut child = match cmd.spawn() {
             Ok(c) => c,
             Err(e) => {
                 on_err(&cat(&[
@@ -245,21 +260,32 @@ fn parse_jobs(v: &[u8]) -> Option<usize> {
         .filter(|n| *n > 0)
 }
 
+/// The CPU count capped at 2. Every module's `go test` links one test binary
+/// per package, and each link can take a few GB: on a 4-vCPU/16-GB runner,
+/// 4 workers each linking 4 at once (16 linkers) ran out of memory.
 fn default_jobs() -> usize {
     std::thread::available_parallelism()
-        .map(|n| n.get().min(4))
-        .unwrap_or(4)
+        .map(|n| n.get().min(2))
+        .unwrap_or(2)
 }
 
 /// Runs every module in `test_mods` across up to `jobs` threads. Returns one
 /// slot per module, in the same order; a slot is None when the module never
-/// started because an earlier-finishing one failed.
+/// started because an earlier-finishing one failed. Each go gets an even
+/// share of the CPUs (`-p` and `GOMAXPROCS`), and each finished module prints
+/// one progress line to stderr straight away.
 fn run_parallel(test_mods: &[Vec<u8>], jobs: usize) -> Vec<Option<ModuleResult>> {
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);
+    let completed = AtomicUsize::new(0);
     let slots: Vec<Mutex<Option<ModuleResult>>> =
         test_mods.iter().map(|_| Mutex::new(None)).collect();
     let workers = jobs.min(test_mods.len());
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let go_procs = (cpus / workers).max(1);
+    let total = test_mods.len();
 
     std::thread::scope(|scope| {
         for _ in 0..workers {
@@ -273,14 +299,28 @@ fn run_parallel(test_mods: &[Vec<u8>], jobs: usize) -> Vec<Option<ModuleResult>>
                 }
                 let mut stdout = Vec::new();
                 let mut stderr = Vec::new();
+                let started = Instant::now();
                 let rc = go_test_with_retry(
                     &test_mods[i],
+                    Some(go_procs),
                     &mut |b: &[u8]| stdout.extend_from_slice(b),
                     &mut |b: &[u8]| stderr.extend_from_slice(b),
                 );
                 if rc != 0 {
                     stop.store(true, Ordering::SeqCst);
                 }
+                let secs = started.elapsed().as_secs_f64();
+                let done = completed.fetch_add(1, Ordering::SeqCst) + 1;
+                let dir = String::from_utf8_lossy(&test_mods[i]);
+                let outcome = if rc == 0 {
+                    "ok".to_string()
+                } else {
+                    format!("exit {rc}")
+                };
+                err(
+                    format!("[go_test_with_retry] {done}/{total} {dir} ({outcome}, {secs:.1}s)\n")
+                        .as_bytes(),
+                );
                 *slots[i].lock().unwrap_or_else(|p| p.into_inner()) =
                     Some(ModuleResult { rc, stdout, stderr });
             });
@@ -383,7 +423,7 @@ pub fn run(args: &[Vec<u8>]) -> i32 {
         // Sequential: stream each module's output as it runs.
         for dir in &test_mods {
             out(&cat(&[b"::group::go test ", dir, b"\n"]));
-            let rc = go_test_with_retry(dir, &mut |b: &[u8]| out(b), &mut |b: &[u8]| err(b));
+            let rc = go_test_with_retry(dir, None, &mut |b: &[u8]| out(b), &mut |b: &[u8]| err(b));
             out(b"::endgroup::\n");
             if rc != 0 {
                 return rc;

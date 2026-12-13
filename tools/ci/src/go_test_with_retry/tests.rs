@@ -29,7 +29,8 @@
 use ci_testkit::{bin, read, write, write_exe, Output, Run, TempDir};
 use std::path::Path;
 
-/// A fake `go`: logs `<module dir>` per call, then follows the script in
+/// A fake `go`: logs `<module dir>` per call (and `<GOMAXPROCS or unset>|<args>`
+/// to `$FAKE_LOG/go_env`), then follows the script in
 /// `$FAKE_GO_PLAN/<module basename>`: one line per attempt, `<rc> <message>`;
 /// the last line repeats. No plan file means pass.
 ///
@@ -39,6 +40,7 @@ use std::path::Path;
 /// running at the same time, and exits 9 otherwise.
 const FAKE_GO: &str = r#"#!/usr/bin/env bash
 printf '%s\n' "$PWD" >> "$FAKE_LOG/go"
+printf '%s|%s\n' "${GOMAXPROCS-unset}" "$*" >> "$FAKE_LOG/go_env"
 if [ -n "$FAKE_GO_BARRIER" ]; then
   : > "$FAKE_GO_BARRIER/$(basename "$PWD")"
   met=
@@ -102,7 +104,8 @@ impl Tree {
             .path_first(&self.dir.join("fakes"))
             .env("FAKE_LOG", self.dir.join("log"))
             .env("FAKE_GO_PLAN", self.dir.join("plan"))
-            .env_remove("GO_TEST_JOBS");
+            .env_remove("GO_TEST_JOBS")
+            .env_remove("GOMAXPROCS");
         for (k, v) in envs {
             run = run.env(k, v);
         }
@@ -130,6 +133,13 @@ impl Tree {
                     .display()
                     .to_string()
             })
+            .collect()
+    }
+    /// One `<GOMAXPROCS or unset>|<go args>` line per go call.
+    fn go_envs(&self) -> Vec<String> {
+        read(self.dir.join("log/go_env"))
+            .lines()
+            .map(str::to_string)
             .collect()
     }
     fn sleeps(&self) -> String {
@@ -485,4 +495,104 @@ fn invalid_jobs_flag_and_env_are_usage_errors() {
         "the flag must win over GO_TEST_JOBS=1: {}",
         o.all()
     );
+}
+
+/// Progress lines this tool wrote to stderr, in the order they appeared.
+fn progress_lines(stderr: &str) -> Vec<&str> {
+    stderr
+        .lines()
+        .filter(|l| l.starts_with("[go_test_with_retry] "))
+        .collect()
+}
+
+#[test]
+fn parallel_bounds_go_procs_and_reports_progress() {
+    // The OOM fix: each parallel go gets `-p n` and GOMAXPROCS=n, n being its
+    // share of the CPUs, so 2 workers never start a linker per CPU each.
+    let t = Tree::new();
+    for m in ["c", "a", "b"] {
+        t.module(&format!("infrastructure/pulumi/{m}"), true);
+    }
+    let o = t.run_args(&["--jobs", "2"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(2);
+    let n = (cpus / 2).max(1);
+    let envs = t.go_envs();
+    assert_eq!(envs.len(), 3, "{envs:?}");
+    for e in &envs {
+        assert_eq!(e, &format!("{n}|test -p {n} ./..."), "{envs:?}");
+    }
+
+    // Live progress on stderr: one line per module, counting 1..3.
+    let progress = progress_lines(&o.stderr);
+    assert_eq!(progress.len(), 3, "{}", o.stderr);
+    let mut seen: Vec<&str> = Vec::new();
+    for (k, line) in progress.iter().enumerate() {
+        let prefix = format!("[go_test_with_retry] {}/3 infrastructure/pulumi/", k + 1);
+        assert!(line.starts_with(&prefix), "{line}");
+        let rest = &line[prefix.len()..];
+        let (module, tail) = rest.split_once(' ').unwrap();
+        assert!(tail.starts_with("(ok, ") && tail.ends_with("s)"), "{line}");
+        seen.push(module);
+    }
+    seen.sort();
+    assert_eq!(seen, vec!["a", "b", "c"], "{}", o.stderr);
+
+    // Stdout keeps the sorted groups and nothing else.
+    let expected: String = ["a", "b", "c"]
+        .iter()
+        .map(|m| format!("::group::go test infrastructure/pulumi/{m}\nok  {m}\n::endgroup::\n"))
+        .collect::<String>()
+        + "ran go test in 3 IaC module(s)\n";
+    assert_eq!(o.stdout, expected);
+}
+
+#[test]
+fn parallel_progress_reports_a_failing_modules_exit() {
+    let t = Tree::new();
+    t.module("infrastructure/pulumi/a", true);
+    t.module("infrastructure/pulumi/b", true);
+    t.plan("a", "3 FAIL in a\n");
+    let barrier = t.barrier(2);
+    let o = t.run_env(&["--jobs", "2"], &pairs(&barrier));
+    assert_eq!(o.code, 3, "{}", o.all());
+    let progress = progress_lines(&o.stderr);
+    assert_eq!(progress.len(), 2, "{}", o.stderr);
+    assert!(
+        progress
+            .iter()
+            .any(|l| l.contains(" infrastructure/pulumi/a (exit 3, ")),
+        "{}",
+        o.stderr
+    );
+    assert!(
+        progress
+            .iter()
+            .any(|l| l.contains(" infrastructure/pulumi/b (ok, ")),
+        "{}",
+        o.stderr
+    );
+}
+
+#[test]
+fn sequential_leaves_go_defaults_and_prints_no_progress() {
+    // --jobs 1 (and a single module) keep plain `go test ./...` with the
+    // caller's environment: no -p, no GOMAXPROCS, no progress lines.
+    let t = Tree::new();
+    t.module("infrastructure/pulumi/a", true);
+    t.module("infrastructure/pulumi/b", true);
+    let o = t.run_args(&["--jobs", "1"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(t.go_envs(), vec!["unset|test ./...", "unset|test ./..."]);
+    assert!(progress_lines(&o.stderr).is_empty(), "{}", o.stderr);
+
+    let t = Tree::new();
+    t.module("infrastructure/pulumi/a", true);
+    let o = t.run_args(&["--jobs", "4"]);
+    assert_eq!(o.code, 0, "{}", o.all());
+    assert_eq!(t.go_envs(), vec!["unset|test ./..."]);
+    assert!(progress_lines(&o.stderr).is_empty(), "{}", o.stderr);
 }
