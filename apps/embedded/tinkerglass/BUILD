@@ -163,8 +163,9 @@ genrule(
 )
 
 # Interactive `./tg` launcher wired with Bazel's hermetic @androidndk and Node 26.
+# Named `:cli` so it does not shadow the upstream `tg` file in _UPSTREAM_CORE_SRCS.
 sh_binary(
-    name = "tg",
+    name = "cli",
     srcs = ["host_tools/scripts/tg_bazel.sh"],
     args = ["tg"],
     data = _NDK_FILES + [

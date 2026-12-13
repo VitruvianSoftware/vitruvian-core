@@ -262,7 +262,7 @@ test)
 tg)
   ws="${BUILD_WORKSPACE_DIRECTORY:-}"
   if [[ -z "$ws" ]]; then
-    echo "tg_bazel: run :tg with bazel run //apps/embedded/tinkerglass:tg -- <args>" >&2
+    echo "tg_bazel: run :cli with bazel run //apps/embedded/tinkerglass:cli -- <args>" >&2
     exit 2
   fi
   ndk_home="$(resolve_ndk)"
