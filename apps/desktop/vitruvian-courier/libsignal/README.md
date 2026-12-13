@@ -84,6 +84,12 @@ libsignal it wants; the link test fails if it no longer matches.
 - `Cargo.lock` takes ctutils 0.4.4, tokio 1.53.3 and webpki-root-certs 1.0.10
   instead of upstream's 0.4.2 / 1.52.3 / 1.0.8, to clear RUSTSEC-2026-0385,
   -0386 and -0383.
+- `Cargo.lock` takes curve25519-dalek 5.1.0, serde_json 1.0.157 and snow 0.10.3
+  instead of upstream's 5.0.0 / 1.0.150 / 0.10.0, to clear RUSTSEC-2026-0620,
+  -0649, -0650, -0659 and -0626 (curve25519-dalek 5.1.0 adds foldhash 0.2.0).
+  Made with `bazel run //tools/crates:lock -- --dir apps/desktop/vitruvian-courier/libsignal
+  -p curve25519-dalek -p serde_json -p snow`, which is why `Cargo.toml` declares
+  libsignal's `rust-version`.
 - `Cargo.lock` is cargo-generated, so it carries cargo's header rather than a
   licence header.
 

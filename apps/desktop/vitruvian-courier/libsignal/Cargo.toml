@@ -21,6 +21,9 @@ members = ["."]
 name = "vitruvian-courier-libsignal-ffi"
 version = "0.0.0"
 edition = "2024"
+# libsignal's own rust-toolchain, which MODULE.bazel builds it with; lets
+# //tools/crates:lock resolve security bumps for that toolchain.
+rust-version = "1.98.1"
 license = "AGPL-3.0-only"
 publish = false
 
