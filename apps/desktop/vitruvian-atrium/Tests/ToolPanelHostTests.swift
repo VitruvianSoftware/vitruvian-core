@@ -47,6 +47,11 @@ enum ToolPanelHostTests {
         undeclaredWordsAreLeftOutAndTheMarkStays(suite)
         aStatusWithoutWordsTakesThemAway(suite)
         theWordsGoWithTheProgram(suite)
+        aPicturePressedIsShownLarge(suite)
+        aPreviewForAnotherPictureIsDropped(suite)
+        aPreviewStopsLoadingWithoutAnAnswer(suite)
+        aPreviewOutsideTheFolderIsRefused(suite)
+        aPreviewOutlivesItsPanel(suite)
     }
 
     static let id = ToolID("com.acme.deploys")!
@@ -1007,5 +1012,136 @@ extension ToolPanelHostTests {
         if case .notice("ui/slot", let params)? = docked.current.sent.last { told = params }
         suite.expect(told == .object(["visible": .bool(false), "popOut": .bool(true)]),
                      "a running tool is told, as a notice: \(String(describing: docked.current.sent.last))")
+    }
+
+    // MARK: - Pictures shown large (ui.imagePreview)
+
+    static let thumb = Data([0x89, 0x50, 0x4E, 0x47, 1])
+    static let full = Data([0x89, 0x50, 0x4E, 0x47, 2])
+
+    static func previewAnswer(_ source: String, keep: Bool = true, extra: String = "") -> String {
+        #"{"keep":\#(keep),"preview":{"source":"\#(source)","title":"cat.png","caption":"From Ann"}\#(extra)}"#
+    }
+
+    /// The person presses a picture: it is shown at once, the tool is told
+    /// `tap`, and its answer's picture, read as an image block's is, takes
+    /// the thumbnail's place, with `keep` or without.
+    static func aPicturePressedIsShownLarge(_ suite: TestSuite) {
+        let bench = Bench.open()
+        let number = bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: "A cat")
+        suite.expect(number != nil && bench.host.preview?.number == number && bench.host.preview?.image == .bytes(thumb)
+                         && bench.host.preview?.alt == "A cat" && bench.host.preview?.loading == true,
+                     "a pressed picture is shown at once, from the page, loading the tool's own")
+        guard let asked = bench.current.lastRequest else { return suite.expect(false, "the tool is told") }
+        suite.expect(bench.lastSent == .request(id: .number(asked), method: "ui/event",
+                                                params: .object(["panel": .string("deploys"), "block": .string("photo"),
+                                                                 "event": .string("tap")])),
+                     "pressing a picture with an id is a tap of its block")
+        bench.current.answers(asked, previewAnswer("data:image/png;base64," + full.base64EncodedString()))
+        suite.expect(bench.host.preview?.image == .bytes(full) && bench.host.preview?.loading == false
+                         && bench.host.preview?.title?.text(for: "en") == "cat.png"
+                         && bench.host.preview?.caption?.text(for: "en") == "From Ann"
+                         && text(bench.host.shown[key("deploys")]) == "first",
+                     "the tool's picture, title and caption replace the thumbnail, and keep leaves the page")
+
+        // A picture in the tool's folder, with a new page beside it.
+        FileManager.default.createFile(atPath: bench.folder.appendingPathComponent("ui/full.png").path, contents: full)
+        let second = bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: nil)
+        if let asked = bench.current.lastRequest {
+            bench.current.answers(asked, previewAnswer("ui/full.png", keep: false, extra: #","tree":\#(page("next"))"#))
+        }
+        let file = bench.folder.appendingPathComponent("ui/full.png").resolvingSymlinksInPath().standardizedFileURL
+        suite.expect(second != number && bench.host.preview?.number == second && bench.host.preview?.image == .file(file)
+                         && text(bench.host.shown[key("deploys")]) == "next",
+                     "a preview's picture may be a file of the tool's folder, and the answer's page is drawn too")
+
+        // A picture without an id tells the tool nothing.
+        let sent = bench.current.sent.count
+        bench.host.showPreview(key("deploys"), block: nil, image: .bytes(thumb), alt: nil)
+        suite.expect(bench.current.sent.count == sent && bench.host.preview?.loading == false,
+                     "a picture with no id is shown as the page has it, and the tool is told nothing")
+
+        // An answer to another event may show a picture of its own.
+        bench.host.closePreview(bench.host.preview?.number ?? 0)
+        bench.host.act(key("deploys"), block: "again", event: .tap)
+        if let asked = bench.current.lastRequest {
+            bench.current.answers(asked, previewAnswer("data:image/png;base64," + full.base64EncodedString()))
+        }
+        suite.expect(bench.host.preview?.image == .bytes(full) && bench.host.preview?.alt == nil,
+                     "a preview in answer to a button is shown on its own")
+        suite.expect(bench.host.showPreview(key("log"), block: "photo", image: nil, alt: nil) == nil,
+                     "a panel that is not open shows no preview")
+    }
+
+    /// An answer for a preview the person closed, or replaced with another
+    /// picture, changes nothing.
+    static func aPreviewForAnotherPictureIsDropped(_ suite: TestSuite) {
+        let bench = Bench.open()
+        let source = "data:image/png;base64," + full.base64EncodedString()
+        let first = bench.host.showPreview(key("deploys"), block: "a", image: .bytes(thumb), alt: "first")
+        let firstAsked = bench.current.lastRequest
+        bench.host.closePreview(first ?? 0)
+        suite.expect(bench.host.preview == nil, "closing the preview takes it away")
+        if let firstAsked { bench.current.answers(firstAsked, previewAnswer(source)) }
+        suite.expect(bench.host.preview == nil, "the answer for a closed preview does not open it again")
+
+        let second = bench.host.showPreview(key("deploys"), block: "b", image: .bytes(thumb), alt: "second")
+        let secondAsked = bench.current.lastRequest
+        let third = bench.host.showPreview(key("deploys"), block: "c", image: .bytes(thumb), alt: "third")
+        if let secondAsked { bench.current.answers(secondAsked, previewAnswer(source)) }
+        suite.expect(bench.host.preview?.number == third && bench.host.preview?.alt == "third"
+                         && bench.host.preview?.image == .bytes(thumb) && bench.host.preview?.loading == true,
+                     "the answer for a picture the person moved on from leaves the newer preview as it is")
+        bench.host.closePreview(second ?? 0)
+        suite.expect(bench.host.preview?.number == third, "closing an older preview leaves the one shown")
+    }
+
+    /// A tap answered without a preview, or not answered at all, stops the
+    /// preview's loading; the picture from the page stays.
+    static func aPreviewStopsLoadingWithoutAnAnswer(_ suite: TestSuite) {
+        let bench = Bench.open()
+        bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: nil)
+        if let asked = bench.current.lastRequest { bench.current.answers(asked, #"{"keep":true}"#) }
+        suite.expect(bench.host.preview?.loading == false && bench.host.preview?.image == .bytes(thumb),
+                     "a tap answered with no preview stops loading, and the page's picture stays")
+        bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: "not one")
+        if let asked = bench.current.lastRequest { bench.current.answers(asked, #"{"preview":{"title":"no source"}}"#) }
+        suite.expect(bench.host.preview?.loading == false && bench.host.preview?.image == .bytes(thumb),
+                     "a preview that is not one stops loading, and the page's picture stays")
+        bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: nil)
+        let beeps = bench.beeps
+        bench.clock.advance(by: 2)
+        suite.expect(bench.host.preview?.loading == false && bench.beeps == beeps + 1,
+                     "a tap not answered stops loading, and plays the alert sound")
+    }
+
+    /// A preview's source obeys an image block's rules: outside the tool's
+    /// folder, or a web address, or another kind of data, it is refused.
+    static func aPreviewOutsideTheFolderIsRefused(_ suite: TestSuite) {
+        let bench = Bench.open()
+        for source in ["../../etc/hosts", "/etc/hosts", "https://example.com/a.png", "file:///etc/hosts",
+                       "data:image/svg+xml;base64,PHN2Zz4="] {
+            bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: nil)
+            if let asked = bench.current.lastRequest { bench.current.answers(asked, previewAnswer(source)) }
+            suite.expect(bench.host.preview?.image == .bytes(thumb) && bench.host.preview?.loading == false
+                             && bench.host.preview?.title == nil
+                             && bench.logged.last?.contains("not a picture inside the tool's folder") == true,
+                         "a preview of \(source) is refused, and the log says why")
+        }
+    }
+
+    /// A preview stays when its panel closes, as the island may behind it,
+    /// and waits for nothing more; it goes with its tool.
+    static func aPreviewOutlivesItsPanel(_ suite: TestSuite) {
+        let bench = Bench.open()
+        bench.host.showPreview(key("deploys"), block: "photo", image: .bytes(thumb), alt: nil)
+        let asked = bench.current.lastRequest
+        bench.host.close(key("deploys"))
+        suite.expect(bench.host.preview?.loading == false && bench.host.preview?.image == .bytes(thumb),
+                     "a preview whose panel closes stays, no longer loading")
+        if let asked { bench.current.answers(asked, previewAnswer("data:image/png;base64," + full.base64EncodedString())) }
+        suite.expect(bench.host.preview?.image == .bytes(thumb), "an answer after its panel closed changes nothing")
+        bench.host.forget(id)
+        suite.expect(bench.host.preview == nil, "a preview goes with its tool")
     }
 }

@@ -3,8 +3,8 @@ module github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/vitruvi
 go 1.26.10
 
 require (
-	github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname v0.0.0
 	github.com/VitruvianSoftware/pulumi-library/go/pkg/cloud_run v1.0.1
+	github.com/VitruvianSoftware/vitruvian-core/apps/suites/vitruvian-tabs/infra/revisionname v0.0.0
 	github.com/pulumi/pulumi-cloudflare/sdk/v5 v5.49.1
 	github.com/pulumi/pulumi-gcp/sdk/v9 v9.37.7
 	github.com/pulumi/pulumi/sdk/v3 v3.279.0
@@ -108,9 +108,9 @@ require (
 	go.opentelemetry.io/proto/otlp v1.11.0 // indirect
 	go.uber.org/atomic v1.11.0 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/mod v0.42.0 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect

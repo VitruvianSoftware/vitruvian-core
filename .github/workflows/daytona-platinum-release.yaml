@@ -45,69 +45,18 @@ permissions:
   pull-requests: write
 
 jobs:
-  # Shared release-please job (_release-please.yaml): authors the release PR
-  # and cuts the GitHub Release, with the merge-queue dequeue/rearm around it.
-  release-please:
-    uses: ./.github/workflows/_release-please.yaml
+  # Shared Wear OS APK release (_watch-package-release.yaml): release-please,
+  # then publish-package builds and attaches the APKs and their SHA-256
+  # sidecars, then check-release verifies them on the GitHub Release.
+  release:
+    uses: ./.github/workflows/_watch-package-release.yaml
     with:
       code-path: apps/mobile/vitruvian-watch/faces/daytona-platinum
+      package: daytona-platinum
+      display-name: Watch Face APK
+      scripts-dir: apps/mobile/vitruvian-watch/faces/daytona-platinum/scripts
+      scripts-lib: daytona_scripts_lib
+      apks: DaytonaPlatinum
+      timeout-minutes: 20
       tag: ${{ inputs.tag }}
     secrets: inherit
-
-  publish-package:
-    needs: release-please
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    concurrency:
-      group: daytona-platinum-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-
-      - name: Publish downloadable Watch Face APK
-        env:
-          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-          VERSION: ${{ needs.release-please.outputs.version || '' }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp daytona_scripts_lib apps/mobile/vitruvian-watch/faces/daytona-platinum/scripts/src/lib.rs apps/mobile/vitruvian-watch/faces/daytona-platinum/scripts/src/publish_main.rs
-          BUILD_WORKSPACE_DIRECTORY="$GITHUB_WORKSPACE" /tmp/daytona_scripts_lib
-
-  check-release:
-    needs: [release-please, publish-package]
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Check the release has every file
-        env:
-          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version="${TAG#daytona-platinum-v}"
-          listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
-            --jq '.assets[] | "\(.name)\t\(.size)"')"
-          printf '%s\n' "${listing}"
-          missing=0
-          for file in \
-            "DaytonaPlatinum-${version}.apk" \
-            "DaytonaPlatinum-${version}.apk.sha256"; do
-            size="$(awk -F '\t' -v f="${file}" '$1 == f { print $2 }' <<<"${listing}")"
-            if [[ -z "${size}" || "${size}" == "0" ]]; then
-              echo "::error::${TAG} has no ${file}"
-              missing=1
-            fi
-          done
-          if [[ "${missing}" -ne 0 ]]; then
-            exit 1
-          fi
-          dir="$(mktemp -d)"
-          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${dir}" \
-            --pattern "DaytonaPlatinum-${version}.apk" \
-            --pattern "DaytonaPlatinum-${version}.apk.sha256"
-          (cd "${dir}" && sha256sum -c "DaytonaPlatinum-${version}.apk.sha256")

@@ -99,6 +99,41 @@ package final class ToolPanelHost: ObservableObject {
         case dot
     }
 
+    /// A picture shown large over the panels (`ProtocolFeature.imagePreview`):
+    /// the one the person pressed, drawn at once from what the page had, then
+    /// the tool's own when its answer brings one (`UIEventResult.preview`).
+    /// One at a time; each has its own `number`, so an answer meant for one
+    /// the person has closed, or replaced, changes nothing.
+    package struct ImagePreview: Equatable, Sendable {
+        /// The panel it was opened from.
+        package let key: Key
+        /// Which preview this is, of every one the host has opened.
+        package let number: Int
+        /// The picture drawn: the page's until the tool sends its own.
+        package var image: ToolPanelImage?
+        /// The line above the picture, as the tool wrote it, when it sent one.
+        package var title: UIText?
+        /// The line under it, as the tool wrote it.
+        package var caption: UIText?
+        /// What the page said the picture shows: the line above it until the
+        /// tool sends a title.
+        package var alt: String?
+        /// True while the tool has been asked for the picture and has not
+        /// answered.
+        package var loading: Bool
+
+        package init(key: Key, number: Int, image: ToolPanelImage?, title: UIText?, caption: UIText?, alt: String?,
+                     loading: Bool) {
+            self.key = key
+            self.number = number
+            self.image = image
+            self.title = title
+            self.caption = caption
+            self.alt = alt
+            self.loading = loading
+        }
+    }
+
     /// Why the host would not do what it was asked. Each is the protocol's
     /// "params are wrong", -32602, for whoever needs a code.
     package enum Refusal: Error, Equatable, Sendable {
@@ -256,6 +291,10 @@ package final class ToolPanelHost: ObservableObject {
     /// at most once a second for each tool. A tool with none is not here.
     /// Whether a tool's is drawn is the store's to say (`statusTools`).
     @Published package private(set) var statuses: [ToolID: ToolStatus] = [:]
+    /// The picture shown large, when one is open.
+    @Published package private(set) var preview: ImagePreview?
+    /// The number the next preview takes.
+    private var previews = 0
 
     private let parts: Parts
     /// The settings pages the Extensions sheet has open: the place they
@@ -568,26 +607,102 @@ package final class ToolPanelHost: ObservableObject {
     /// answered plays the alert sound.
     @discardableResult
     package func act(_ key: Key, block: String, event: UIEventKind, value: JSONValue? = nil) -> Refusal? {
+        send(key, block: block, event: event, value: value, preview: nil)
+    }
+
+    private func send(_ key: Key, block: String, event: UIEventKind, value: JSONValue?, preview: Int?) -> Refusal? {
         guard shown[key] != nil else { return .notOpen(key.panel) }
         guard let tool = parts.tool(key.tool) else { return .notOpen(key.panel) }
         let params = UIEventParams(panel: key.panel, block: block, event: event, value: value)
-        tool.event(params) { [weak self] answer in self?.answered(key, answer) }
+        tool.event(params) { [weak self] answer in self?.answered(key, answer, preview: preview) }
         return nil
     }
 
-    private func answered(_ key: Key, _ answer: Result<JSONValue, ToolLink.Failure>) {
+    /// `preview` is the number of the preview the event was sent for, when
+    /// it was the press of a picture.
+    private func answered(_ key: Key, _ answer: Result<JSONValue, ToolLink.Failure>, preview: Int? = nil) {
         switch answer {
         case .success(let value):
-            guard shown[key] != nil else { return }
+            guard shown[key] != nil else { return stopLoading(preview) }
             if let tree = value["tree"], value["keep"]?.boolValue != true {
                 // The answer to the person is newer than any page waiting.
                 drawing[key]?.pending = nil
                 draw(key, tree)
             }
+            // A preview comes with or without `keep`: it is not the page.
+            if let asked = value["preview"] {
+                showAsked(key, asked, for: preview)
+            } else {
+                stopLoading(preview)
+            }
             if let window = value["open"]?.stringValue { openAsked(key.tool, window) }
         case .failure(let failure):
+            stopLoading(preview)
             parts.log(key.tool, "what the person did in the panel \(key.panel) was not answered: \(failure)")
             parts.beep()
+        }
+    }
+
+    // MARK: - A picture shown large
+
+    /// The person pressed a picture in an open panel: it is shown large at
+    /// once, from what the page had. With the block's `id`, the tool is
+    /// told `tap`, and may answer with the picture at its full size
+    /// (`UIEventResult.preview`); until it does the preview says it is
+    /// loading. Without one it shows what the page had, and the tool is
+    /// told nothing. The preview's number, or nil for a panel not open.
+    @discardableResult
+    package func showPreview(_ key: Key, block: String?, image: ToolPanelImage?, alt: String?) -> Int? {
+        guard shown[key] != nil else { return nil }
+        previews += 1
+        let number = previews
+        preview = ImagePreview(key: key, number: number, image: image, title: nil, caption: nil, alt: alt,
+                               loading: block != nil)
+        if let block, send(key, block: block, event: .tap, value: nil, preview: number) != nil {
+            stopLoading(number)
+        }
+        return number
+    }
+
+    /// The person closed the preview `number`. One opened since stays.
+    package func closePreview(_ number: Int) {
+        guard preview?.number == number else { return }
+        preview = nil
+    }
+
+    private func stopLoading(_ number: Int?) {
+        guard let number, preview?.number == number, preview?.loading == true else { return }
+        preview?.loading = false
+    }
+
+    /// A tool's `preview`, in answer to the event of preview `number`, or to
+    /// another event when nil. Its `source` is read as an `image` block's
+    /// is: a file inside the tool's folder or a picture's own bytes, never
+    /// anything else. An answer for a preview that is no longer the one
+    /// shown changes nothing; one to another event opens a new preview.
+    private func showAsked(_ key: Key, _ value: JSONValue, for number: Int?) {
+        let asked: UIImagePreview
+        do {
+            asked = try value.decode(UIImagePreview.self)
+        } catch {
+            parts.log(key.tool, "the preview the panel \(key.panel) sent is not one: \(error)")
+            return stopLoading(number)
+        }
+        guard let image = parts.folder(key.tool).flatMap({ ToolPanelImage.resolve(asked.source, in: $0) }) else {
+            parts.log(key.tool, "the preview the panel \(key.panel) sent is not a picture inside the tool's folder, "
+                          + "nor a PNG, JPEG, WebP or GIF of its own")
+            return stopLoading(number)
+        }
+        if let number {
+            guard preview?.number == number else { return }
+            preview?.image = image
+            preview?.title = asked.title
+            preview?.caption = asked.caption
+            preview?.loading = false
+        } else {
+            previews += 1
+            preview = ImagePreview(key: key, number: previews, image: image, title: asked.title,
+                                   caption: asked.caption, alt: nil, loading: false)
         }
     }
 
@@ -833,6 +948,7 @@ package final class ToolPanelHost: ObservableObject {
         toolEnded(tool)
         forgetStatus(of: tool)
         badges[tool] = nil
+        if preview?.key.tool == tool { preview = nil }
     }
 
     private func forgetPanel(_ key: Key) {
@@ -846,5 +962,8 @@ package final class ToolPanelHost: ObservableObject {
         pages.removeValue(forKey: key)?.close()
         windows.removeAll { $0 == key }
         if island == key { island = nil }
+        // A preview outlives its panel: the island may close behind it. It
+        // waits for nothing more from a panel that is gone.
+        if preview?.key == key { stopLoading(preview?.number) }
     }
 }

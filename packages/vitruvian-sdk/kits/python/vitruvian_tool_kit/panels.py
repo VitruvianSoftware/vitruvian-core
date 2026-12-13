@@ -47,6 +47,7 @@ from .generated.messages import (
     UIBlock,
     UIChipOption,
     UIChoiceOption,
+    UIImagePreview,
     UIListRow,
     UIRenderParams,
     UIText,
@@ -106,11 +107,13 @@ class PanelEvent:
 
 @dataclass(frozen=True)
 class PanelAnswer:
-    """How a handler answers what the person did. Made with one of its four
+    """How a handler answers what the person did. Made with one of its five
     constructors: `PanelAnswer.page(tree)`, the next page;
     `PanelAnswer.keep()`, the page stays as it is; `PanelAnswer.open(panel)`,
     one of the tool's window panels opens, by its id; `PanelAnswer.reply(value)`,
-    what a web panel's `window.vitruvian.call` gets back. On an app that has
+    what a web panel's `window.vitruvian.call` gets back;
+    `PanelAnswer.preview(preview)`, a picture shown large over the panel, on an
+    app that has `Feature.IMAGE_PREVIEW`. On an app that has
     `Feature.OPEN_SETTINGS`, `open` may name the tool's settings panel, and the
     app opens Settings on the tool's detail."""
 
@@ -132,6 +135,10 @@ class PanelAnswer:
     @classmethod
     def reply(cls, value: Any) -> "PanelAnswer":
         return cls({"reply": value})
+
+    @classmethod
+    def preview(cls, preview: UIImagePreview) -> "PanelAnswer":
+        return cls({"preview": preview.to_json()})
 
 
 Opened = Callable[["App", "Panel"], Optional[UITree]]
@@ -300,10 +307,15 @@ def progress(value: Optional[float] = None, label: Optional[UIText] = None) -> U
 
 
 def image(
-    source: str, alt: Optional[UIText] = None, height: Optional[float] = None
+    source: str,
+    alt: Optional[UIText] = None,
+    height: Optional[float] = None,
+    id: Optional[str] = None,
 ) -> UIBlock:
-    """A picture: a path inside the tool's folder, or a data: PNG or JPEG."""
-    return UIBlock("image", ImageBlock(source=source, alt=alt, height=height))
+    """A picture: a path inside the tool's folder, or a data: PNG or JPEG.
+    With an `id`, an app with `Feature.IMAGE_PREVIEW` sends `tap` when it is
+    pressed; answer with `PanelAnswer.preview` to show it large."""
+    return UIBlock("image", ImageBlock(source=source, alt=alt, height=height), id=id)
 
 
 def divider() -> UIBlock:
@@ -405,10 +417,16 @@ def message(
     caption: Optional[UIText] = None,
     fallback: Optional[UIText] = None,
     markdown: Optional[bool] = None,
+    image: Optional[str] = None,
+    image_alt: Optional[UIText] = None,
+    id: Optional[str] = None,
 ) -> UIBlock:
     """One conversation message bubble. `markdown=True` draws the text as
     inline Markdown in an app with `Feature.MESSAGE_MARKDOWN`; one without
-    it draws the text as written."""
+    it draws the text as written. `image` is a picture in the bubble, a
+    path inside the tool's folder or a data: PNG, JPEG, WebP or GIF, drawn
+    by an app with `Feature.IMAGE_PREVIEW`; with an `id`, pressing it sends
+    `tap`, and `PanelAnswer.preview` shows it large."""
     return UIBlock(
         "message",
         MessageBlock(
@@ -419,7 +437,10 @@ def message(
             avatar=avatar,
             caption=caption,
             markdown=markdown,
+            image=image,
+            image_alt=image_alt,
         ),
+        id=id,
         fallback=_message_plainly(sender, text_value) if fallback is None else fallback,
     )
 

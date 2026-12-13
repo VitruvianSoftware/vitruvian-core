@@ -59,7 +59,7 @@
 #       except: apps/web/oauth-user-inspector/infra/identity/ apps/web/oauth-user-inspector/catalog-info\.yaml apps/web/oauth-user-inspector/deploy/ apps/web/oauth-user-inspector/docs/ apps/web/oauth-user-inspector/mkdocs\.yml apps/web/oauth-user-inspector/CHANGELOG\.md
 #       soak:   promotion blocked while development is red
 #   - oauth-user-inspector-identity  kind=pulumi  run=//apps/web/oauth-user-inspector/infra/identity:up  envs=development,nonproduction,production  promotion=push-all
-#       paths:  apps/web/oauth-user-inspector/infra/identity/ \.github/workflows/_oauth-identity-apply\.yaml
+#       paths:  apps/web/oauth-user-inspector/infra/identity/ \.github/workflows/_identity-stack-apply\.yaml
 #       render: reusable from .github/workflows/oauth-user-inspector-identity-stack.yaml job "development"
 #   - pagerduty  kind=pulumi  run=//infrastructure/pulumi/platform/pagerduty:up  envs=production  promotion=push-all
 #       paths:  infrastructure/pulumi/platform/pagerduty/
@@ -87,7 +87,7 @@
 #       graph:  //apps/suites/vitruvian-tabs/api:image_push //apps/suites/vitruvian-tabs/extension:chrome_zip
 #       render: transcribed
 #   - vitruvian-tabs-identity  kind=pulumi  run=//apps/suites/vitruvian-tabs/infra/identity:up  envs=development,nonproduction,production  promotion=push-all
-#       paths:  apps/suites/vitruvian-tabs/infra/identity/ \.github/workflows/_vitruvian-tabs-identity-apply\.yaml
+#       paths:  apps/suites/vitruvian-tabs/infra/identity/ \.github/workflows/_identity-stack-apply\.yaml
 #       render: reusable
 #   - vitruvian-tabs-web  kind=cloud-run  run=//apps/suites/vitruvian-tabs/infra/web:deploy  envs=development,nonproduction,production  promotion=release:vitruvian-tabs-web-v
 #       paths:  apps/suites/vitruvian-tabs/infra/app/ apps/suites/vitruvian-tabs/infra/web/ apps/suites/vitruvian-tabs/web/ tools/deploy/ \.github/workflows/_deploy-cloud-run\.yaml

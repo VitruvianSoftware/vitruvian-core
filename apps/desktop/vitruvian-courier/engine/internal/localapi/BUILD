@@ -6,6 +6,7 @@ go_library(
         "app.go",
         "events.go",
         "markdown.go",
+        "media.go",
         "pair.go",
         "rest.go",
         "schemas.go",
@@ -17,12 +18,14 @@ go_library(
     visibility = ["//apps/desktop/vitruvian-courier/engine:__subpackages__"],
     deps = [
         "//apps/desktop/vitruvian-courier/engine/internal/ids",
+        "//apps/desktop/vitruvian-courier/engine/internal/media",
         "//apps/desktop/vitruvian-courier/engine/internal/richtext",
         "//apps/desktop/vitruvian-courier/engine/internal/searchtext",
         "//apps/desktop/vitruvian-courier/engine/internal/store",
         "@com_github_modelcontextprotocol_go_sdk//auth",
         "@com_github_modelcontextprotocol_go_sdk//mcp",
         "@com_github_rs_zerolog//:zerolog",
+        "@net_maunium_go_mautrix//id",
     ],
 )
 
@@ -32,6 +35,7 @@ go_test(
         "events_test.go",
         "helpers_test.go",
         "markdown_test.go",
+        "media_test.go",
         "preview_test.go",
         "rest_test.go",
         "schema_test.go",
@@ -45,6 +49,7 @@ go_test(
         "//apps/desktop/vitruvian-courier/engine/internal/actions",
         "//apps/desktop/vitruvian-courier/engine/internal/engine",
         "//apps/desktop/vitruvian-courier/engine/internal/fakenet",
+        "//apps/desktop/vitruvian-courier/engine/internal/ids",
         "//apps/desktop/vitruvian-courier/engine/internal/media",
         "//apps/desktop/vitruvian-courier/engine/internal/richtext",
         "//apps/desktop/vitruvian-courier/engine/internal/rpc",

@@ -33,6 +33,7 @@ import {
   type UIChoiceOption,
   type UIEventKind,
   type UIEventResult,
+  type UIImagePreview,
   type UIListRow,
   type UIText,
   type UITree,
@@ -94,18 +95,24 @@ export class PanelEvent {
 /**
  * How a handler answers what the person did: the next page, the page as it
  * is, one of the tool's window panels to open by its id, or what a web
- * panel's `window.vitruvian.call` gets back. On an app that has
+ * panel's `window.vitruvian.call` gets back, or a picture to show large over
+ * the panel, on an app that has `Feature.imagePreview`. On an app that has
  * `Feature.openSettings`, `open` may name the tool's settings panel, and the
  * app opens Settings on the tool's detail.
  */
 export type PanelAnswer =
-  { page: UITree } | { keep: true } | { open: string } | { reply: JSONValue };
+  | { page: UITree }
+  | { keep: true }
+  | { open: string }
+  | { reply: JSONValue }
+  | { preview: UIImagePreview };
 
 /** The answer as the wire carries it. */
 export function resultOf(answer: PanelAnswer): UIEventResult {
   if ("page" in answer) return { tree: answer.page };
   if ("open" in answer) return { open: answer.open };
   if ("reply" in answer) return { reply: answer.reply };
+  if ("preview" in answer) return { preview: without({ ...answer.preview }) };
   return { keep: true };
 }
 
@@ -379,12 +386,17 @@ export function progress(
 }
 
 /** A picture: a path inside the tool's folder, or a `data:` PNG or JPEG. */
+/**
+ * A picture. With an `id`, an app with `Feature.imagePreview` sends `tap`
+ * when it is pressed; answer with `{ preview }` to show it large.
+ */
 export function image(
   source: string,
-  options: { alt?: UIText; height?: number } = {},
+  options: { alt?: UIText; height?: number; id?: string } = {},
 ): UIBlock {
   return without({
     type: "image",
+    id: options.id,
     source,
     alt: options.alt,
     height: options.height,
@@ -495,7 +507,10 @@ export function actions(
 /**
  * One conversation message bubble. `markdown: true` draws the text as inline
  * Markdown in an app with `Feature.messageMarkdown`; one without it draws
- * the text as written.
+ * the text as written. `image` is a picture in the bubble, a path inside the
+ * tool's folder or a `data:` PNG, JPEG, WebP or GIF, drawn by an app with
+ * `Feature.imagePreview`; with an `id`, pressing it sends `tap`, and the
+ * answer `{ preview }` shows it large.
  */
 export function message(
   textValue: UIText,
@@ -506,11 +521,15 @@ export function message(
     avatar?: string;
     caption?: UIText;
     markdown?: boolean;
+    image?: string;
+    imageAlt?: UIText;
+    id?: string;
     fallback?: UIText;
   } = {},
 ): UIBlock {
   return without({
     type: "message" as const,
+    id: more.id,
     sender: more.sender,
     text: textValue,
     timestamp: more.timestamp,
@@ -518,6 +537,8 @@ export function message(
     avatar: more.avatar,
     caption: more.caption,
     markdown: more.markdown,
+    image: more.image,
+    imageAlt: more.imageAlt,
     fallback: more.fallback ?? messagePlainly(more.sender, textValue),
   });
 }

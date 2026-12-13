@@ -58,6 +58,7 @@ pub const FEATURES: &[&str] = &[
     "ui.composer",
     "ui.pinnedBars",
     "ui.messageMarkdown",
+    "ui.imagePreview",
 ];
 
 pub const STATES: &[&str] = &["none", "ok", "busy", "attention", "failure"];
@@ -299,7 +300,7 @@ pub fn is_actions(value: &Value) -> bool {
 }
 
 /// A message bubble's own fields: required text, optional sender, timestamp, outgoing, avatar, caption,
-/// markdown.
+/// markdown, image and imageAlt.
 pub fn is_message(value: &Value) -> bool {
     value.get("text").is_some_and(is_ui_text)
         && value.get("sender").map_or(true, is_ui_text)
@@ -308,6 +309,17 @@ pub fn is_message(value: &Value) -> bool {
         && value.get("avatar").map_or(true, is_text)
         && value.get("caption").map_or(true, is_ui_text)
         && value.get("markdown").map_or(true, is_flag)
+        && value.get("image").map_or(true, is_text)
+        && value.get("imageAlt").map_or(true, is_ui_text)
+}
+
+/// A picture shown large, in a `ui/event` answer's `preview`: a required
+/// source, and an optional title and caption.
+pub fn is_image_preview(value: &Value) -> bool {
+    value.is_dict()
+        && value.get("source").is_some_and(is_text)
+        && value.get("title").map_or(true, is_ui_text)
+        && value.get("caption").map_or(true, is_ui_text)
 }
 
 /// Every block of a page, in the order drawn: the pinned header, the blocks,
@@ -496,6 +508,12 @@ pub fn newer_than(tree: &Value, features: Option<&[String]>, panel: &str) -> Opt
         {
             return Some(format!(
                 "the page of {} sets markdown on a message, which an app without ui.messageMarkdown draws as written, marks and all: ask supports first",
+                panel
+            ));
+        }
+        if kind == "message" && block.has("image") && !has("ui.imagePreview") {
+            return Some(format!(
+                "the page of {} sets image on a message, which an app without ui.imagePreview does not draw: ask supports first, and say what the picture is in text",
                 panel
             ));
         }

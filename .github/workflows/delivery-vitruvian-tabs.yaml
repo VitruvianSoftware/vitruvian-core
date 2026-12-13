@@ -67,7 +67,7 @@
 #       graph:  //apps/suites/vitruvian-tabs/api:image_push //apps/suites/vitruvian-tabs/extension:chrome_zip
 #       render: transcribed
 #   - vitruvian-tabs-identity  kind=pulumi  run=//apps/suites/vitruvian-tabs/infra/identity:up  envs=development,nonproduction,production  promotion=push-all
-#       paths:  apps/suites/vitruvian-tabs/infra/identity/ \.github/workflows/_vitruvian-tabs-identity-apply\.yaml
+#       paths:  apps/suites/vitruvian-tabs/infra/identity/ \.github/workflows/_identity-stack-apply\.yaml
 #       render: reusable
 #   - vitruvian-tabs-web  kind=cloud-run  run=//apps/suites/vitruvian-tabs/infra/web:deploy  envs=development,nonproduction,production  promotion=release:vitruvian-tabs-web-v
 #       paths:  apps/suites/vitruvian-tabs/infra/app/ apps/suites/vitruvian-tabs/infra/web/ apps/suites/vitruvian-tabs/web/ tools/deploy/ \.github/workflows/_deploy-cloud-run\.yaml
@@ -675,10 +675,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_vitruvian-tabs-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "vitruvian-tabs"
       gh-environment: "foundation-proj-development"
       stack: "development"
+      working-directory: "apps/suites/vitruvian-tabs/infra/identity"
     secrets: inherit
 
   # Rung 2 of 3: starts only once vitruvian-tabs-identity-development succeeded in THIS run.
@@ -695,10 +697,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_vitruvian-tabs-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "vitruvian-tabs"
       gh-environment: "foundation-proj-nonproduction"
       stack: "nonproduction"
+      working-directory: "apps/suites/vitruvian-tabs/infra/identity"
     secrets: inherit
 
   # Rung 3 of 3: starts only once vitruvian-tabs-identity-nonproduction succeeded in THIS run.
@@ -715,10 +719,12 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/_vitruvian-tabs-identity-apply.yaml
+    uses: ./.github/workflows/_identity-stack-apply.yaml
     with:
+      app: "vitruvian-tabs"
       gh-environment: "foundation-proj-production"
       stack: "production"
+      working-directory: "apps/suites/vitruvian-tabs/infra/identity"
     secrets: inherit
 
   # ======== unit: vitruvian-tabs-web → development → nonproduction → production ========

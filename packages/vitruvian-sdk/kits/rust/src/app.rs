@@ -79,6 +79,11 @@ pub mod features {
     /// Optional `markdown` on the `message` block: its text is inline
     /// Markdown, drawn styled. An app without it draws the text as written.
     pub const MESSAGE_MARKDOWN: &str = "ui.messageMarkdown";
+    /// Optional `image` and `imageAlt` on the `message` block, a `tap` when
+    /// the picture of a `message` or `image` block with an `id` is pressed,
+    /// and optional `preview` on `UiEventResult`: a picture shown large. An
+    /// app without it draws no picture in a message and shows no preview.
+    pub const IMAGE_PREVIEW: &str = "ui.imagePreview";
 }
 
 /// What [`Ui::status_with`] takes beside the state. Every field may be left

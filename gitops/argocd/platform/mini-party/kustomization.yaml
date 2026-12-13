@@ -31,4 +31,4 @@ images:
   - name: ghcr.io/vitruviansoftware/mini-party
     newName: ghcr.io/vitruviansoftware/mini-party
     newTag: latest
-    digest: sha256:c6b34d58e35b1fba61d8871a79710f5a3d91bb2fbe15f235e017334e31fa38f8
+    digest: sha256:3c1d480242c3ee9318cc42cf64a83aabcaa645c1037f7d4068f3b4ccef4bf980

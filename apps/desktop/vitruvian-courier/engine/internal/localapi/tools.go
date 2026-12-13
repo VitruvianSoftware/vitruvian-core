@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"maunium.net/go/mautrix/id"
 
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/ids"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/searchtext"
@@ -385,6 +386,8 @@ type attachmentJSON struct {
 	Type     string `json:"type"`
 	FileName string `json:"fileName"`
 	MimeType string `json:"mimeType"`
+	// ID is the media hash GET /v1/media/{hash} serves, set only for our own mxc://courier.local/<hash> content.
+	ID string `json:"id,omitempty"`
 }
 
 type messageJSON struct {
@@ -537,6 +540,7 @@ type messageContent struct {
 	MsgType  string `json:"msgtype"`
 	Body     string `json:"body"`
 	FileName string `json:"filename"`
+	URL      string `json:"url"`
 	Info     struct {
 		MimeType string `json:"mimetype"`
 	} `json:"info"`
@@ -572,6 +576,12 @@ func isMessage(typ string, content json.RawMessage) bool {
 	return typ != msgType || c.MsgType != "" || c.Body != ""
 }
 
+// mediaID is the media hash of one of our own mxc:// URIs, or "" for a foreign, empty or malformed one.
+func mediaID(uri string) string {
+	hash, _ := ids.ParseContentURI(id.ContentURIString(uri))
+	return hash
+}
+
 // message is one message as the tools show it.
 func (l *lookups) message(id, roomID, sender, senderName string, mine bool, typ string, content json.RawMessage, ts int64) messageJSON {
 	var c messageContent
@@ -583,12 +593,16 @@ func (l *lookups) message(id, roomID, sender, senderName string, mine bool, typ 
 	}
 	switch {
 	case typ == stickerType:
-		m.Attachments = append(m.Attachments, attachmentJSON{Type: "sticker", FileName: c.Body, MimeType: c.Info.MimeType})
+		m.Attachments = append(m.Attachments, attachmentJSON{Type: "sticker", FileName: c.Body, MimeType: c.Info.MimeType, ID: mediaID(c.URL)})
 	case typ == pollStartType:
 		m.Text = cmp.Or(c.PollStart.Question.Text, c.PollStart.Question.Body, c.Body)
 	case c.MsgType == "m.image" || c.MsgType == "m.video" || c.MsgType == "m.audio" || c.MsgType == "m.file":
 		name := cmp.Or(c.FileName, c.Body)
-		m.Attachments = append(m.Attachments, attachmentJSON{Type: strings.TrimPrefix(c.MsgType, "m."), FileName: name, MimeType: c.Info.MimeType})
+		att := attachmentJSON{Type: strings.TrimPrefix(c.MsgType, "m."), FileName: name, MimeType: c.Info.MimeType}
+		if c.MsgType == "m.image" {
+			att.ID = mediaID(c.URL)
+		}
+		m.Attachments = append(m.Attachments, att)
 		if c.FileName != "" && c.Body != c.FileName {
 			m.Text = c.Body // a caption
 		}

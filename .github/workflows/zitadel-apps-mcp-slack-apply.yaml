@@ -73,8 +73,8 @@ on:
         options: [preview, up]
 
 # Serialize applies of this stack; never cancel an in-flight apply.
-# Mirrors the identical guard on the sibling _oauth-identity-apply.yaml /
-# _vitruvian-tabs-identity-apply.yaml (same tailnet-tunnel + apply shape).
+# Mirrors the identical guard on the sibling _identity-stack-apply.yaml
+# (same tailnet-tunnel + apply shape).
 # Without this, two manual dispatches within the same window (or one
 # double-click) could apply the SAME Zitadel stack concurrently; Pulumi's own
 # per-stack state locking would be the only backstop. It sits on this workflow,

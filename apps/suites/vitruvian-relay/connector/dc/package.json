@@ -10,7 +10,9 @@
   "pnpm": {
     "overrides": {
       "cross-spawn": "7.1.2",
-      "node-forge": "1.4.4"
+      "node-forge": "1.4.4",
+      "glob@10": "14.0.6",
+      "minimatch@10": "11.0.13"
     }
   }
 }

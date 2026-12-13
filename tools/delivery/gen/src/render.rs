@@ -281,6 +281,11 @@ struct ReusableSpec {
 
 fn identity_rung_inputs(u: &Unit, env: &str) -> BTreeMap<String, Value> {
     let mut m = BTreeMap::new();
+    m.insert("app".to_string(), Value::Str(u.app.clone()));
+    m.insert(
+        "working-directory".to_string(),
+        Value::Str(u.package.clone()),
+    );
     m.insert("stack".to_string(), Value::Str(env.to_string()));
     m.insert(
         "gh-environment".to_string(),
@@ -291,12 +296,8 @@ fn identity_rung_inputs(u: &Unit, env: &str) -> BTreeMap<String, Value> {
 
 fn reusable_workflow(name: &str) -> Option<ReusableSpec> {
     match name {
-        "vitruvian-tabs-identity" => Some(ReusableSpec {
-            workflow: "./.github/workflows/_vitruvian-tabs-identity-apply.yaml",
-            rung_inputs: identity_rung_inputs,
-        }),
-        "oauth-user-inspector-identity" => Some(ReusableSpec {
-            workflow: "./.github/workflows/_oauth-identity-apply.yaml",
+        "vitruvian-tabs-identity" | "oauth-user-inspector-identity" => Some(ReusableSpec {
+            workflow: "./.github/workflows/_identity-stack-apply.yaml",
             rung_inputs: identity_rung_inputs,
         }),
         _ => None,

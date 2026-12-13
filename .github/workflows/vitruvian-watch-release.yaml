@@ -45,88 +45,19 @@ permissions:
   pull-requests: write
 
 jobs:
-  # Shared release-please job (_release-please.yaml): authors the release PR
-  # and cuts the GitHub Release, with the merge-queue dequeue/rearm around it.
-  release-please:
-    uses: ./.github/workflows/_release-please.yaml
+  # Shared Wear OS APK release (_watch-package-release.yaml): release-please,
+  # then publish-package builds and attaches the APKs and their SHA-256
+  # sidecars, then check-release verifies them on the GitHub Release.
+  release:
+    uses: ./.github/workflows/_watch-package-release.yaml
     with:
       code-path: apps/mobile/vitruvian-watch/apps
+      package: vitruvian-watch
+      display-name: Wear OS release APKs
+      scripts-dir: apps/mobile/vitruvian-watch/apps/scripts
+      scripts-lib: vitruvian_watch_apps_scripts_lib
+      apks: VitruvianWatchPulse VitruvianWatchRemote VitruvianWatchHome VitruvianWatchCode
+      timeout-minutes: 30
+      setup-bazel: true
       tag: ${{ inputs.tag }}
     secrets: inherit
-
-  publish-package:
-    needs: release-please
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 30
-    concurrency:
-      group: vitruvian-watch-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
-      cancel-in-progress: false
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Publish downloadable Wear OS release APKs
-        env:
-          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-          VERSION: ${{ needs.release-please.outputs.version || '' }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp vitruvian_watch_apps_scripts_lib apps/mobile/vitruvian-watch/apps/scripts/src/lib.rs apps/mobile/vitruvian-watch/apps/scripts/src/publish_main.rs
-          BUILD_WORKSPACE_DIRECTORY="$GITHUB_WORKSPACE" /tmp/vitruvian_watch_apps_scripts_lib
-
-  check-release:
-    needs: [release-please, publish-package]
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
-    runs-on: ubuntu-26.04
-    timeout-minutes: 10
-    steps:
-      - name: Check the release has every file
-        env:
-          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          version="${TAG#vitruvian-watch-v}"
-          listing="$(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \
-            --jq '.assets[] | "\(.name)\t\(.size)"')"
-          printf '%s\n' "${listing}"
-          missing=0
-          for file in \
-            "VitruvianWatchPulse-${version}.apk" \
-            "VitruvianWatchPulse-${version}.apk.sha256" \
-            "VitruvianWatchRemote-${version}.apk" \
-            "VitruvianWatchRemote-${version}.apk.sha256" \
-            "VitruvianWatchHome-${version}.apk" \
-            "VitruvianWatchHome-${version}.apk.sha256" \
-            "VitruvianWatchCode-${version}.apk" \
-            "VitruvianWatchCode-${version}.apk.sha256"; do
-            size="$(awk -F '\t' -v f="${file}" '$1 == f { print $2 }' <<<"${listing}")"
-            if [[ -z "${size}" || "${size}" == "0" ]]; then
-              echo "::error::${TAG} has no ${file}"
-              missing=1
-            fi
-          done
-          if [[ "${missing}" -ne 0 ]]; then
-            exit 1
-          fi
-          dir="$(mktemp -d)"
-          gh release download "${TAG}" --repo "${GITHUB_REPOSITORY}" --dir "${dir}" \
-            --pattern "*.apk" \
-            --pattern "*.apk.sha256"
-          (
-            cd "${dir}"
-            for sha in *.apk.sha256; do
-              sha256sum -c "${sha}"
-            done
-          )

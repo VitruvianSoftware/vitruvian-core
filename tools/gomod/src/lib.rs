@@ -20,7 +20,7 @@
 
 use std::cmp::Ordering as CmpOrdering;
 use std::ffi::{CStr, OsStr, OsString};
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::os::raw::{c_char, c_void};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -29,6 +29,7 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::thread;
 
 const TIDY_SH_SOURCE: &str = r#"#!/usr/bin/env bash
 # Copyright (c) 2026 VitruvianSoftware
@@ -106,8 +107,6 @@ extern "C" {
     fn setlocale(category: i32, locale: *const c_char) -> *mut c_char;
     fn strcoll(s1: *const c_char, s2: *const c_char) -> i32;
     fn signal(sig: i32, handler: usize) -> usize;
-    fn unlink(path: *const c_char) -> i32;
-    fn raise(sig: i32) -> i32;
     fn strerror(errnum: i32) -> *const c_char;
     fn access(path: *const c_char, amode: i32) -> i32;
     fn write(fd: i32, buf: *const c_void, count: usize) -> isize;
@@ -118,91 +117,10 @@ const LC_ALL: i32 = 0;
 #[cfg(not(target_os = "macos"))]
 const LC_ALL: i32 = 6;
 
-const SIGHUP: i32 = 1;
-const SIGINT: i32 = 2;
 const SIGPIPE: i32 = 13;
-const SIGTERM: i32 = 15;
-const SIG_DFL: usize = 0;
 const SIG_IGN: usize = 1;
 const SIG_ERR: usize = usize::MAX;
 const X_OK: i32 = 1;
-
-static mut DIFF_FILE_PATH: [u8; 4096] = [0; 4096];
-static DIFF_FILE_READY: AtomicBool = AtomicBool::new(false);
-static PREV_SIGHUP: AtomicUsize = AtomicUsize::new(SIG_DFL);
-static PREV_SIGINT: AtomicUsize = AtomicUsize::new(SIG_DFL);
-static PREV_SIGTERM: AtomicUsize = AtomicUsize::new(SIG_DFL);
-static PREV_SIGPIPE: AtomicUsize = AtomicUsize::new(SIG_DFL);
-
-extern "C" fn cleanup_signal_handler(sig: i32) {
-    unsafe {
-        if DIFF_FILE_READY.load(Ordering::SeqCst) {
-            let _ = unlink(DIFF_FILE_PATH.as_ptr() as *const c_char);
-        }
-        let prev = match sig {
-            SIGHUP => PREV_SIGHUP.load(Ordering::SeqCst),
-            SIGINT => PREV_SIGINT.load(Ordering::SeqCst),
-            SIGTERM => PREV_SIGTERM.load(Ordering::SeqCst),
-            SIGPIPE => PREV_SIGPIPE.load(Ordering::SeqCst),
-            _ => SIG_DFL,
-        };
-        let restore = if prev == SIG_ERR { SIG_DFL } else { prev };
-        signal(sig, restore);
-        raise(sig);
-    }
-}
-
-fn install_trap_signal(sig: i32, slot: &AtomicUsize) {
-    unsafe {
-        let prev = signal(sig, SIG_IGN);
-        slot.store(prev, Ordering::SeqCst);
-        if prev != SIG_IGN && prev != SIG_ERR {
-            let handler = cleanup_signal_handler as *const () as usize;
-            signal(sig, handler);
-        }
-    }
-}
-
-struct TempFileGuard {
-    path: Vec<u8>,
-}
-
-impl TempFileGuard {
-    fn new(path: Vec<u8>) -> Self {
-        unsafe {
-            if path.len() < DIFF_FILE_PATH.len() && !path.contains(&0) {
-                DIFF_FILE_PATH[..path.len()].copy_from_slice(&path);
-                DIFF_FILE_PATH[path.len()] = 0;
-                DIFF_FILE_READY.store(true, Ordering::SeqCst);
-            }
-        }
-        install_trap_signal(SIGHUP, &PREV_SIGHUP);
-        install_trap_signal(SIGINT, &PREV_SIGINT);
-        install_trap_signal(SIGTERM, &PREV_SIGTERM);
-        install_trap_signal(SIGPIPE, &PREV_SIGPIPE);
-        Self { path }
-    }
-}
-
-impl Drop for TempFileGuard {
-    fn drop(&mut self) {
-        DIFF_FILE_READY.store(false, Ordering::SeqCst);
-        for (sig, slot) in [
-            (SIGHUP, &PREV_SIGHUP),
-            (SIGINT, &PREV_SIGINT),
-            (SIGTERM, &PREV_SIGTERM),
-            (SIGPIPE, &PREV_SIGPIPE),
-        ] {
-            let prev = slot.load(Ordering::SeqCst);
-            if prev != SIG_IGN && prev != SIG_ERR {
-                unsafe {
-                    signal(sig, prev);
-                }
-            }
-        }
-        let _ = fs::remove_file(OsStr::from_bytes(&self.path));
-    }
-}
 
 pub const GLYPH_OK: &str = "✓";
 pub const GLYPH_FAIL: &str = "✗";
@@ -258,14 +176,28 @@ pub enum Mode {
 pub enum ParseOutcome {
     Help,
     UnknownFlag(String),
-    Run { mode: Mode, roots: Vec<String> },
+    /// `--jobs` / `-j` given a value that is not a positive integer.
+    InvalidJobs(String),
+    /// `--jobs` / `-j` given as the last argument, with no value after it.
+    MissingJobsValue(String),
+    Run {
+        mode: Mode,
+        roots: Vec<String>,
+        jobs: Option<usize>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ParseOutcomeOs {
     Help,
     UnknownFlag(Vec<u8>),
-    Run { mode: Mode, roots: Vec<Vec<u8>> },
+    InvalidJobs(Vec<u8>),
+    MissingJobsValue(Vec<u8>),
+    Run {
+        mode: Mode,
+        roots: Vec<Vec<u8>>,
+        jobs: Option<usize>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -397,7 +329,46 @@ pub fn help_text() -> String {
     out
 }
 
-/// Parse command-line arguments (excluding argv[0]) as raw byte slices with exact `tidy.sh` semantics.
+/// Parse a `--jobs` / `GOMOD_JOBS` value: ASCII digits only, and above zero.
+/// A sign, whitespace, an empty string or an overflowing number is rejected.
+pub fn parse_jobs_value(value: &[u8]) -> Option<usize> {
+    if value.is_empty() || !value.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n: usize = std::str::from_utf8(value).ok()?.parse().ok()?;
+    if n == 0 {
+        None
+    } else {
+        Some(n)
+    }
+}
+
+/// Concurrency used for `--check` when neither `--jobs` nor `GOMOD_JOBS` is set:
+/// the machine's parallelism, capped at 4 so a big runner does not hammer the
+/// module proxy.
+pub fn default_jobs() -> usize {
+    thread::available_parallelism()
+        .map(|n| n.get().min(4))
+        .unwrap_or(4)
+}
+
+/// Resolve the effective job count. `cli` (already validated by the parser)
+/// wins over `env` (the raw `GOMOD_JOBS` value). An unset or empty `GOMOD_JOBS`
+/// means "use the default"; any other value must be a positive integer, and a
+/// bad one comes back as `Err` carrying the offending bytes.
+pub fn resolve_jobs(cli: Option<usize>, env: Option<&OsStr>) -> Result<usize, Vec<u8>> {
+    if let Some(n) = cli {
+        return Ok(n);
+    }
+    match env {
+        None => Ok(default_jobs()),
+        Some(v) if v.is_empty() => Ok(default_jobs()),
+        Some(v) => parse_jobs_value(v.as_bytes()).ok_or_else(|| v.as_bytes().to_vec()),
+    }
+}
+
+/// Parse command-line arguments (excluding argv[0]) as raw byte slices with exact `tidy.sh` semantics,
+/// plus `--jobs N`, `--jobs=N`, `-j N`, `-jN` and `-j=N`. Pure: it never reads the environment.
 pub fn parse_args_os<I, S>(args: I) -> ParseOutcomeOs
 where
     I: IntoIterator<Item = S>,
@@ -405,8 +376,35 @@ where
 {
     let mut mode = Mode::Fix;
     let mut roots: Vec<Vec<u8>> = Vec::new();
-    for raw in args {
-        let arg = raw.as_ref().as_bytes();
+    let mut jobs: Option<usize> = None;
+    let args: Vec<Vec<u8>> = args
+        .into_iter()
+        .map(|a| a.as_ref().as_bytes().to_vec())
+        .collect();
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].as_slice();
+        i += 1;
+        let jobs_value: Option<&[u8]> = match arg {
+            b"--jobs" | b"-j" => {
+                let Some(next) = args.get(i) else {
+                    return ParseOutcomeOs::MissingJobsValue(arg.to_vec());
+                };
+                i += 1;
+                Some(next.as_slice())
+            }
+            s if s.starts_with(b"--jobs=") => Some(&s[b"--jobs=".len()..]),
+            s if s.starts_with(b"-j=") => Some(&s[b"-j=".len()..]),
+            s if s.starts_with(b"-j") => Some(&s[b"-j".len()..]),
+            _ => None,
+        };
+        if let Some(value) = jobs_value {
+            match parse_jobs_value(value) {
+                Some(n) => jobs = Some(n),
+                None => return ParseOutcomeOs::InvalidJobs(value.to_vec()),
+            }
+            continue;
+        }
         match arg {
             b"--check" => mode = Mode::Check,
             b"--fix" => mode = Mode::Fix,
@@ -421,7 +419,7 @@ where
             .map(|s| s.as_bytes().to_vec())
             .collect();
     }
-    ParseOutcomeOs::Run { mode, roots }
+    ParseOutcomeOs::Run { mode, roots, jobs }
 }
 
 /// Parse command-line arguments (excluding argv[0]) with exact `tidy.sh` semantics.
@@ -430,17 +428,16 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
+    let lossy = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
     match parse_args_os(args.into_iter().map(|s| OsString::from(s.as_ref()))) {
         ParseOutcomeOs::Help => ParseOutcome::Help,
-        ParseOutcomeOs::UnknownFlag(b) => {
-            ParseOutcome::UnknownFlag(String::from_utf8_lossy(&b).into_owned())
-        }
-        ParseOutcomeOs::Run { mode, roots } => ParseOutcome::Run {
+        ParseOutcomeOs::UnknownFlag(b) => ParseOutcome::UnknownFlag(lossy(b)),
+        ParseOutcomeOs::InvalidJobs(b) => ParseOutcome::InvalidJobs(lossy(b)),
+        ParseOutcomeOs::MissingJobsValue(b) => ParseOutcome::MissingJobsValue(lossy(b)),
+        ParseOutcomeOs::Run { mode, roots, jobs } => ParseOutcome::Run {
             mode,
-            roots: roots
-                .into_iter()
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .collect(),
+            roots: roots.into_iter().map(lossy).collect(),
+            jobs,
         },
     }
 }
@@ -796,55 +793,6 @@ fn read_mod_and_sum_snapshot(argv0: &[u8], line: usize, dir: &[u8]) -> Result<Ve
     Ok(buf)
 }
 
-fn create_temp_diff_file(argv0: &[u8]) -> Result<TempFileGuard, i32> {
-    let out = match Command::new("mktemp")
-        .stdin(Stdio::inherit())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .output()
-    {
-        Ok(o) => o,
-        Err(e) => return Err(report_exec_error(argv0, 217, b"mktemp", &e)),
-    };
-    if !out.status.success() {
-        return Err(exit_status_code(out.status));
-    }
-    let mut path = out.stdout;
-    while path.last() == Some(&b'\n') {
-        path.pop();
-    }
-    Ok(TempFileGuard::new(path))
-}
-
-fn write_diff_file(argv0: &[u8], path: &[u8], diff_out: &[u8]) -> Result<(), i32> {
-    let mut file = match OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .open(OsStr::from_bytes(path))
-    {
-        Ok(f) => f,
-        Err(e) => {
-            let mut msg = Vec::new();
-            msg.extend_from_slice(argv0);
-            msg.extend_from_slice(b": line 249: ");
-            msg.extend_from_slice(path);
-            msg.extend_from_slice(b": ");
-            msg.extend_from_slice(&os_error_message(&e));
-            msg.push(b'\n');
-            write_stderr(&msg);
-            return Err(1);
-        }
-    };
-    if !diff_out.is_empty() {
-        if let Err(e) = file.write_all(diff_out).and_then(|_| file.flush()) {
-            report_builtin_write_error(argv0, 249, b"printf", &e);
-            return Err(1);
-        }
-    }
-    Ok(())
-}
-
 fn run_help_sed(argv0: &[u8]) -> i32 {
     let mut child = match Command::new("sed")
         .args(["-n", "21,70p"])
@@ -869,35 +817,6 @@ fn run_help_sed(argv0: &[u8]) -> i32 {
     match child.wait() {
         Ok(status) => exit_status_code(status),
         Err(_) => 1,
-    }
-}
-
-fn run_indent_diff_sed(argv0: &[u8], diff_out: &[u8]) -> Result<(), i32> {
-    let mut child = match Command::new("sed")
-        .arg("s/^/     /")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .spawn()
-    {
-        Ok(c) => c,
-        Err(e) => return Err(report_exec_error(argv0, 268, b"sed", &e)),
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let prev_pipe = unsafe { signal(SIGPIPE, SIG_IGN) };
-        let _ = stdin.write_all(diff_out);
-        let _ = stdin.write_all(b"\n");
-        drop(stdin);
-        if prev_pipe != SIG_ERR {
-            unsafe {
-                signal(SIGPIPE, prev_pipe);
-            }
-        }
-    }
-    match child.wait() {
-        Ok(status) if status.success() => Ok(()),
-        Ok(status) => Err(exit_status_code(status)),
-        Err(_) => Err(1),
     }
 }
 
@@ -987,6 +906,303 @@ fn sleep_backoff(argv0: &[u8], seconds: u64) -> Result<(), i32> {
     }
 }
 
+/// Which standard stream a buffered chunk of `--check` output belongs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stream {
+    Stdout,
+    Stderr,
+}
+
+/// One piece of buffered output: the stream, the `tidy.sh` line number its
+/// `printf` came from (used only in a write-error message), and the bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chunk {
+    pub stream: Stream,
+    pub line: usize,
+    pub bytes: Vec<u8>,
+}
+
+/// What `go mod tidy -diff` concluded for one module.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckStatus {
+    Tidy,
+    Drifted,
+    Unreachable,
+}
+
+/// Everything one module's check produced, buffered so parallel workers never
+/// write to the terminal: the outcome, its output in order, and a fatal
+/// internal error code (a failed backoff `sleep`) if one stopped it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleCheck {
+    pub status: CheckStatus,
+    pub output: Vec<Chunk>,
+    pub fatal: Option<i32>,
+}
+
+/// Runs `go mod tidy -diff` for `(argv0, dir)`: returns success and the
+/// captured, trailing-newline-trimmed combined output.
+pub type DiffRunner<'a> = &'a (dyn Fn(&[u8], &[u8]) -> (bool, Vec<u8>) + Sync);
+/// Sleeps `(argv0, seconds)` between retries; `Err(code)` is fatal.
+pub type SleepFn<'a> = &'a (dyn Fn(&[u8], u64) -> Result<(), i32> + Sync);
+/// Writes one buffered chunk to its stream; `Err(code)` stops the run.
+pub type EmitFn<'a> = &'a mut dyn FnMut(&Chunk) -> Result<(), i32>;
+
+/// Check one module, retrying transient module-proxy failures up to 3 attempts
+/// in total. The transient classifier reads the captured output in memory, so
+/// no temp file is shared between workers.
+pub fn check_one_module(
+    dir: &[u8],
+    palette: Palette,
+    argv0: &[u8],
+    runner: DiffRunner<'_>,
+    sleep_fn: SleepFn<'_>,
+) -> ModuleCheck {
+    let mut output = Vec::new();
+    let mut attempt: u64 = 1;
+    loop {
+        let (ok, diff_out) = runner(argv0, dir);
+        if ok {
+            return ModuleCheck {
+                status: CheckStatus::Tidy,
+                output,
+                fatal: None,
+            };
+        }
+        let transient = transient_lib::is_transient_network_error(&diff_out);
+        if attempt < 3 && transient {
+            let mut msg = Vec::new();
+            msg.extend_from_slice(palette.yellow.as_bytes());
+            msg.push(b'~');
+            msg.extend_from_slice(palette.reset.as_bytes());
+            msg.push(b' ');
+            msg.extend_from_slice(dir);
+            msg.extend_from_slice(
+                format!(" \u{2014} module proxy error, retrying ({attempt}/3)\n").as_bytes(),
+            );
+            output.push(Chunk {
+                stream: Stream::Stderr,
+                line: 251,
+                bytes: msg,
+            });
+            if let Err(code) = sleep_fn(argv0, attempt * 5) {
+                return ModuleCheck {
+                    status: CheckStatus::Tidy,
+                    output,
+                    fatal: Some(code),
+                };
+            }
+            attempt += 1;
+            continue;
+        }
+        let mut line = Vec::new();
+        line.extend_from_slice(palette.red.as_bytes());
+        line.extend_from_slice(GLYPH_FAIL.as_bytes());
+        line.extend_from_slice(palette.reset.as_bytes());
+        line.push(b' ');
+        line.extend_from_slice(dir);
+        let (status, line_no) = if transient {
+            line.extend_from_slice(" \u{2014} could not reach the module proxy\n".as_bytes());
+            (CheckStatus::Unreachable, 262)
+        } else {
+            line.push(b'\n');
+            (CheckStatus::Drifted, 266)
+        };
+        output.push(Chunk {
+            stream: Stream::Stdout,
+            line: line_no,
+            bytes: line,
+        });
+        output.push(Chunk {
+            stream: Stream::Stdout,
+            line: 268,
+            bytes: indent_diff_bytes(&diff_out),
+        });
+        return ModuleCheck {
+            status,
+            output,
+            fatal: None,
+        };
+    }
+}
+
+/// Run every module's check, `jobs` at a time, and return the exit code.
+///
+/// Workers pull module indices from a shared counter and buffer their output
+/// per module; the output is then emitted through `emit` in the original
+/// (sorted) module order, so the log reads the same at any `jobs`. With
+/// `jobs == 1` or a single module it runs in the calling thread and emits each
+/// module as soon as it finishes. The summary goes through `emit` as well.
+///
+/// Exit codes match the sequential tool: 0 all tidy, 1 drift or an unreachable
+/// proxy, or the first fatal internal error code in module order. After a fatal
+/// error, workers take no new modules, and nothing after that module is shown.
+pub fn check_modules_with(
+    mods: &[Vec<u8>],
+    jobs: usize,
+    palette: Palette,
+    argv0: &[u8],
+    runner: DiffRunner<'_>,
+    sleep_fn: SleepFn<'_>,
+    emit: EmitFn<'_>,
+) -> i32 {
+    let mut drifted: usize = 0;
+    let mut unreachable: usize = 0;
+    let mut tally = |result: &ModuleCheck, emit: &mut dyn FnMut(&Chunk) -> Result<(), i32>| {
+        for chunk in &result.output {
+            emit(chunk)?;
+        }
+        if let Some(code) = result.fatal {
+            return Err(code);
+        }
+        match result.status {
+            CheckStatus::Tidy => {}
+            CheckStatus::Drifted => drifted += 1,
+            CheckStatus::Unreachable => unreachable += 1,
+        }
+        Ok(())
+    };
+
+    if jobs <= 1 || mods.len() <= 1 {
+        for dir in mods {
+            let result = check_one_module(dir, palette, argv0, runner, sleep_fn);
+            if let Err(code) = tally(&result, emit) {
+                return code;
+            }
+        }
+    } else {
+        let next = AtomicUsize::new(0);
+        let abort = AtomicBool::new(false);
+        let workers = jobs.min(mods.len());
+        let mut slots: Vec<Option<ModuleCheck>> = (0..mods.len()).map(|_| None).collect();
+        thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    scope.spawn(|| {
+                        let mut done = Vec::new();
+                        while !abort.load(Ordering::SeqCst) {
+                            let idx = next.fetch_add(1, Ordering::SeqCst);
+                            if idx >= mods.len() {
+                                break;
+                            }
+                            let result =
+                                check_one_module(&mods[idx], palette, argv0, runner, sleep_fn);
+                            if result.fatal.is_some() {
+                                abort.store(true, Ordering::SeqCst);
+                            }
+                            done.push((idx, result));
+                        }
+                        done
+                    })
+                })
+                .collect();
+            for handle in handles {
+                match handle.join() {
+                    Ok(done) => {
+                        for (idx, result) in done {
+                            slots[idx] = Some(result);
+                        }
+                    }
+                    Err(panic) => std::panic::resume_unwind(panic),
+                }
+            }
+        });
+        // Indices are handed out in order and a worker always finishes the
+        // module it took, so every slot before the first fatal one is filled.
+        for slot in &slots {
+            let Some(result) = slot else {
+                return 1;
+            };
+            if let Err(code) = tally(result, emit) {
+                return code;
+            }
+        }
+    }
+
+    let total = mods.len();
+    let mut say = |stream: Stream, line: usize, bytes: Vec<u8>| {
+        emit(&Chunk {
+            stream,
+            line,
+            bytes,
+        })
+    };
+    let summary = (|| -> Result<i32, i32> {
+        if unreachable > 0 {
+            say(
+                Stream::Stderr,
+                286,
+                format!(
+                    "\n{}{} gomod{} \u{2014} could not reach the Go module proxy for {} of {} module(s) after 3 attempts.\n",
+                    palette.red, GLYPH_FAIL, palette.reset, unreachable, total
+                )
+                .into_bytes(),
+            )?;
+            say(
+                Stream::Stderr,
+                288,
+                b"   This is an INFRASTRUCTURE failure, not drift: these modules may well be tidy.\n"
+                    .to_vec(),
+            )?;
+            say(
+                Stream::Stderr,
+                289,
+                b"   Do NOT run `bazel run //tools/gomod:tidy` on the strength of this -- re-run the job.\n\n"
+                    .to_vec(),
+            )?;
+            return Ok(1);
+        }
+        if drifted > 0 {
+            say(
+                Stream::Stderr,
+                293,
+                format!(
+                    "\n{}{} gomod{} \u{2014} {} of {} module(s) are out of sync with their `replace` targets (diffs above).\n",
+                    palette.red, GLYPH_FAIL, palette.reset, drifted, total
+                )
+                .into_bytes(),
+            )?;
+            say(
+                Stream::Stderr,
+                295,
+                b"   Fix with:\n\n     bazel run //tools/gomod:tidy\n\n   then commit the go.mod/go.sum changes.\n\n"
+                    .to_vec(),
+            )?;
+            say(
+                Stream::Stderr,
+                296,
+                b"   If this fired on a Dependabot PR, that is the known `replace`-edge blind\n"
+                    .to_vec(),
+            )?;
+            say(
+                Stream::Stderr,
+                297,
+                b"   spot: it bumped a library module and cannot tidy the examples that consume\n"
+                    .to_vec(),
+            )?;
+            say(
+                Stream::Stderr,
+                298,
+                b"   it. Running the command above on the PR branch is the whole fix.\n".to_vec(),
+            )?;
+            return Ok(1);
+        }
+        say(
+            Stream::Stdout,
+            301,
+            format!(
+                "{}{} gomod{} \u{2014} all {} module(s) tidy\n",
+                palette.green, GLYPH_OK, palette.reset, total
+            )
+            .into_bytes(),
+        )?;
+        Ok(0)
+    })();
+    match summary {
+        Ok(code) | Err(code) => code,
+    }
+}
+
 /// Entrypoint accepting the full `args_os` iterator (including `argv[0]`).
 pub fn run_os<I, S>(args_os: I) -> i32
 where
@@ -1068,7 +1284,7 @@ fn run_with_argv0(argv0: &[u8], args: &[OsString]) -> i32 {
 
     let palette = Palette::for_tty(io::stdout().is_terminal());
 
-    let (mode, roots) = match parse_args_os(args) {
+    let (mode, roots, cli_jobs) = match parse_args_os(args) {
         ParseOutcomeOs::Help => {
             return run_help_sed(argv0);
         }
@@ -1086,7 +1302,23 @@ fn run_with_argv0(argv0: &[u8], args: &[OsString]) -> i32 {
             }
             return 2;
         }
-        ParseOutcomeOs::Run { mode, roots } => (mode, roots),
+        ParseOutcomeOs::InvalidJobs(value) => {
+            return report_jobs_error(argv0, palette, b"invalid --jobs value: ", &value);
+        }
+        ParseOutcomeOs::MissingJobsValue(flag) => {
+            return report_jobs_error(argv0, palette, b"missing value after ", &flag);
+        }
+        ParseOutcomeOs::Run { mode, roots, jobs } => (mode, roots, jobs),
+    };
+
+    // CLI wins over GOMOD_JOBS. Resolved here, not in the parser, so parsing
+    // stays pure. Fix mode is sequential and ignores it, but a bad value still
+    // fails fast rather than lying dormant until the next --check.
+    let jobs = match resolve_jobs(cli_jobs, std::env::var_os("GOMOD_JOBS").as_deref()) {
+        Ok(n) => n,
+        Err(value) => {
+            return report_jobs_error(argv0, palette, b"invalid GOMOD_JOBS value: ", &value);
+        }
     };
 
     if !is_executable_on_path_bytes(b"go") {
@@ -1161,205 +1393,83 @@ fn run_with_argv0(argv0: &[u8], args: &[OsString]) -> i32 {
         }
     }
 
-    let mut drifted: Vec<Vec<u8>> = Vec::new();
-    let mut unreachable: Vec<Vec<u8>> = Vec::new();
+    if mode == Mode::Check {
+        // GOWORK, OLDPWD and PWD were all set above, before any worker exists;
+        // the workers only read the environment, never write it.
+        let runner = |argv0: &[u8], dir: &[u8]| run_go_mod_tidy_diff(argv0, dir);
+        let mut emit = |chunk: &Chunk| match chunk.stream {
+            Stream::Stdout => printf_stdout(argv0, chunk.line, &chunk.bytes),
+            Stream::Stderr => printf_stderr(argv0, chunk.line, &chunk.bytes),
+        };
+        return check_modules_with(
+            &mods,
+            jobs,
+            palette,
+            argv0,
+            &runner,
+            &sleep_backoff,
+            &mut emit,
+        );
+    }
+
+    // Fix mode rewrites go.mod/go.sum, so it stays strictly sequential.
     let mut changed: usize = 0;
-
-    let temp_guard = match create_temp_diff_file(argv0) {
-        Ok(g) => g,
-        Err(code) => return code,
-    };
-
     for dir in &mods {
-        match mode {
-            Mode::Check => {
-                let mut attempt: u64 = 1;
-                loop {
-                    let (ok, diff_out) = run_go_mod_tidy_diff(argv0, dir);
-                    if ok {
-                        break;
-                    }
-                    if let Err(code) = write_diff_file(argv0, &temp_guard.path, &diff_out) {
-                        return code;
-                    }
-                    if attempt < 3 && is_transient_network_error_file(&temp_guard.path) {
-                        let mut msg = Vec::new();
-                        msg.extend_from_slice(palette.yellow.as_bytes());
-                        msg.push(b'~');
-                        msg.extend_from_slice(palette.reset.as_bytes());
-                        msg.push(b' ');
-                        msg.extend_from_slice(dir);
-                        msg.extend_from_slice(
-                            format!(" — module proxy error, retrying ({attempt}/3)\n").as_bytes(),
-                        );
-                        if let Err(code) = printf_stderr(argv0, 251, &msg) {
-                            return code;
-                        }
-                        if let Err(code) = sleep_backoff(argv0, attempt * 5) {
-                            return code;
-                        }
-                        attempt += 1;
-                        continue;
-                    }
-                    if is_transient_network_error_file(&temp_guard.path) {
-                        unreachable.push(dir.clone());
-                        let mut line = Vec::new();
-                        line.extend_from_slice(palette.red.as_bytes());
-                        line.extend_from_slice(GLYPH_FAIL.as_bytes());
-                        line.extend_from_slice(palette.reset.as_bytes());
-                        line.push(b' ');
-                        line.extend_from_slice(dir);
-                        line.extend_from_slice(" — could not reach the module proxy\n".as_bytes());
-                        if let Err(code) = printf_stdout(argv0, 262, &line) {
-                            return code;
-                        }
-                    } else {
-                        drifted.push(dir.clone());
-                        let mut line = Vec::new();
-                        line.extend_from_slice(palette.red.as_bytes());
-                        line.extend_from_slice(GLYPH_FAIL.as_bytes());
-                        line.extend_from_slice(palette.reset.as_bytes());
-                        line.push(b' ');
-                        line.extend_from_slice(dir);
-                        line.push(b'\n');
-                        if let Err(code) = printf_stdout(argv0, 266, &line) {
-                            return code;
-                        }
-                    }
-                    if let Err(code) = run_indent_diff_sed(argv0, &diff_out) {
-                        return code;
-                    }
-                    break;
-                }
-            }
-            Mode::Fix => {
-                let before = match read_mod_and_sum_snapshot(argv0, 273, dir) {
-                    Ok(b) => b,
-                    Err(code) => return code,
-                };
-                if let Err(code) = run_go_mod_tidy_fix(argv0, dir) {
-                    return code;
-                }
-                let after = match read_mod_and_sum_snapshot(argv0, 276, dir) {
-                    Ok(a) => a,
-                    Err(code) => return code,
-                };
-                if before != after {
-                    changed += 1;
-                    let mut line = Vec::new();
-                    line.extend_from_slice(palette.yellow.as_bytes());
-                    line.push(b'~');
-                    line.extend_from_slice(palette.reset.as_bytes());
-                    line.push(b' ');
-                    line.extend_from_slice(dir);
-                    line.push(b'\n');
-                    if let Err(code) = printf_stdout(argv0, 279, &line) {
-                        return code;
-                    }
-                }
+        let before = match read_mod_and_sum_snapshot(argv0, 273, dir) {
+            Ok(b) => b,
+            Err(code) => return code,
+        };
+        if let Err(code) = run_go_mod_tidy_fix(argv0, dir) {
+            return code;
+        }
+        let after = match read_mod_and_sum_snapshot(argv0, 276, dir) {
+            Ok(a) => a,
+            Err(code) => return code,
+        };
+        if before != after {
+            changed += 1;
+            let mut line = Vec::new();
+            line.extend_from_slice(palette.yellow.as_bytes());
+            line.push(b'~');
+            line.extend_from_slice(palette.reset.as_bytes());
+            line.push(b' ');
+            line.extend_from_slice(dir);
+            line.push(b'\n');
+            if let Err(code) = printf_stdout(argv0, 279, &line) {
+                return code;
             }
         }
     }
+    let msg = format!(
+        "{}{} gomod{} \u{2014} tidied {} module(s), {} changed\n",
+        palette.green,
+        GLYPH_OK,
+        palette.reset,
+        mods.len(),
+        changed
+    );
+    if let Err(code) = printf_stdout(argv0, 304, msg.as_bytes()) {
+        return code;
+    }
+    0
+}
 
-    match mode {
-        Mode::Check => {
-            if !unreachable.is_empty() {
-                let msg1 = format!(
-                    "\n{}{} gomod{} — could not reach the Go module proxy for {} of {} module(s) after 3 attempts.\n",
-                    palette.red,
-                    GLYPH_FAIL,
-                    palette.reset,
-                    unreachable.len(),
-                    mods.len()
-                );
-                if let Err(code) = printf_stderr(argv0, 286, msg1.as_bytes()) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    288,
-                    b"   This is an INFRASTRUCTURE failure, not drift: these modules may well be tidy.\n",
-                ) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    289,
-                    b"   Do NOT run `bazel run //tools/gomod:tidy` on the strength of this -- re-run the job.\n\n",
-                ) {
-                    return code;
-                }
-                return 1;
-            }
-            if !drifted.is_empty() {
-                let msg1 = format!(
-                    "\n{}{} gomod{} — {} of {} module(s) are out of sync with their `replace` targets (diffs above).\n",
-                    palette.red,
-                    GLYPH_FAIL,
-                    palette.reset,
-                    drifted.len(),
-                    mods.len()
-                );
-                if let Err(code) = printf_stderr(argv0, 293, msg1.as_bytes()) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    295,
-                    b"   Fix with:\n\n     bazel run //tools/gomod:tidy\n\n   then commit the go.mod/go.sum changes.\n\n",
-                ) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    296,
-                    b"   If this fired on a Dependabot PR, that is the known `replace`-edge blind\n",
-                ) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    297,
-                    b"   spot: it bumped a library module and cannot tidy the examples that consume\n",
-                ) {
-                    return code;
-                }
-                if let Err(code) = printf_stderr(
-                    argv0,
-                    298,
-                    b"   it. Running the command above on the PR branch is the whole fix.\n",
-                ) {
-                    return code;
-                }
-                return 1;
-            }
-            let msg = format!(
-                "{}{} gomod{} — all {} module(s) tidy\n",
-                palette.green,
-                GLYPH_OK,
-                palette.reset,
-                mods.len()
-            );
-            if let Err(code) = printf_stdout(argv0, 301, msg.as_bytes()) {
-                return code;
-            }
-            0
-        }
-        Mode::Fix => {
-            let msg = format!(
-                "{}{} gomod{} — tidied {} module(s), {} changed\n",
-                palette.green,
-                GLYPH_OK,
-                palette.reset,
-                mods.len(),
-                changed
-            );
-            if let Err(code) = printf_stdout(argv0, 304, msg.as_bytes()) {
-                return code;
-            }
-            0
-        }
+/// Print a `--jobs` / `GOMOD_JOBS` usage error and return exit code 2, the
+/// same code an unknown flag gets.
+fn report_jobs_error(argv0: &[u8], palette: Palette, what: &[u8], value: &[u8]) -> i32 {
+    let mut msg = Vec::new();
+    msg.extend_from_slice(palette.red.as_bytes());
+    msg.extend_from_slice(GLYPH_FAIL.as_bytes());
+    msg.extend_from_slice(b" gomod");
+    msg.extend_from_slice(palette.reset.as_bytes());
+    msg.extend_from_slice(b": ");
+    msg.extend_from_slice(what);
+    msg.extend_from_slice(value);
+    msg.extend_from_slice(b" (want a positive integer)\n");
+    if let Err(code) = printf_stderr(argv0, 156, &msg) {
+        return code;
     }
+    2
 }
 
 #[cfg(test)]
@@ -1385,6 +1495,7 @@ mod tests {
             ParseOutcome::Run {
                 mode: Mode::Fix,
                 roots: DEFAULT_ROOTS.iter().map(|s| (*s).to_string()).collect(),
+                jobs: None,
             }
         );
         assert_eq!(
@@ -1392,6 +1503,7 @@ mod tests {
             ParseOutcome::Run {
                 mode: Mode::Check,
                 roots: DEFAULT_ROOTS.iter().map(|s| (*s).to_string()).collect(),
+                jobs: None,
             }
         );
         assert_eq!(
@@ -1399,6 +1511,7 @@ mod tests {
             ParseOutcome::Run {
                 mode: Mode::Fix,
                 roots: vec!["a".to_string(), "b/go.mod".to_string()],
+                jobs: None,
             }
         );
         assert_eq!(parse_args(["-h"]), ParseOutcome::Help);
@@ -1454,5 +1567,379 @@ mod tests {
     fn test_locale_cmp_tiebreaker() {
         assert_eq!(locale_cmp(b"abc\0x", b"abc\0y"), CmpOrdering::Less);
         assert_eq!(locale_cmp(b"abc", b"abc"), CmpOrdering::Equal);
+    }
+    fn run_jobs(args: &[&str]) -> ParseOutcome {
+        parse_args(args.iter().copied())
+    }
+
+    fn jobs_of(outcome: ParseOutcome) -> Option<usize> {
+        match outcome {
+            ParseOutcome::Run { jobs, .. } => jobs,
+            other => panic!("expected Run, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_jobs_flag_forms() {
+        assert_eq!(jobs_of(run_jobs(&["--check", "--jobs", "3"])), Some(3));
+        assert_eq!(jobs_of(run_jobs(&["--jobs=5", "--check"])), Some(5));
+        assert_eq!(jobs_of(run_jobs(&["-j", "2"])), Some(2));
+        assert_eq!(jobs_of(run_jobs(&["-j7"])), Some(7));
+        assert_eq!(jobs_of(run_jobs(&["-j=8"])), Some(8));
+        assert_eq!(jobs_of(run_jobs(&["--jobs", "04"])), Some(4));
+        // The last one given wins, like --check/--fix.
+        assert_eq!(jobs_of(run_jobs(&["-j", "2", "--jobs=6"])), Some(6));
+        // The value is consumed, never mistaken for a root.
+        assert_eq!(
+            run_jobs(&["--check", "-j", "2", "a"]),
+            ParseOutcome::Run {
+                mode: Mode::Check,
+                roots: vec!["a".to_string()],
+                jobs: Some(2),
+            }
+        );
+    }
+
+    #[test]
+    fn test_parse_jobs_invalid_values() {
+        for (args, bad) in [
+            (&["--jobs", "0"][..], "0"),
+            (&["--jobs", "-1"][..], "-1"),
+            (&["--jobs", "abc"][..], "abc"),
+            (&["--jobs="][..], ""),
+            (&["-j0"][..], "0"),
+            (&["-j=x"][..], "x"),
+            (&["-j", "+3"][..], "+3"),
+            (&["-j", " 3"][..], " 3"),
+            (
+                &["--jobs", "99999999999999999999999999"][..],
+                "99999999999999999999999999",
+            ),
+            (&["--jobs", "--check"][..], "--check"),
+        ] {
+            assert_eq!(
+                run_jobs(args),
+                ParseOutcome::InvalidJobs(bad.to_string()),
+                "{args:?}"
+            );
+        }
+        assert_eq!(
+            run_jobs(&["--check", "--jobs"]),
+            ParseOutcome::MissingJobsValue("--jobs".to_string())
+        );
+        assert_eq!(
+            run_jobs(&["-j"]),
+            ParseOutcome::MissingJobsValue("-j".to_string())
+        );
+        // Like unknown flags, an earlier --help still wins.
+        assert_eq!(run_jobs(&["--help", "--jobs", "0"]), ParseOutcome::Help);
+        // Lookalikes are not jobs flags.
+        assert_eq!(
+            run_jobs(&["--jobsx"]),
+            ParseOutcome::UnknownFlag("--jobsx".to_string())
+        );
+    }
+
+    #[test]
+    fn test_resolve_jobs_env_and_cli_precedence() {
+        let os = |s: &str| OsString::from(s);
+        let default = default_jobs();
+        assert!((1..=4).contains(&default));
+        assert_eq!(resolve_jobs(None, None), Ok(default));
+        assert_eq!(resolve_jobs(None, Some(&os(""))), Ok(default));
+        assert_eq!(resolve_jobs(None, Some(&os("3"))), Ok(3));
+        assert_eq!(resolve_jobs(None, Some(&os("16"))), Ok(16));
+        // CLI overrides env, even an invalid env value.
+        assert_eq!(resolve_jobs(Some(2), Some(&os("9"))), Ok(2));
+        assert_eq!(resolve_jobs(Some(2), Some(&os("abc"))), Ok(2));
+        for bad in ["0", "-1", "abc", " ", "1.5"] {
+            assert_eq!(
+                resolve_jobs(None, Some(&os(bad))),
+                Err(bad.as_bytes().to_vec()),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// Run the check engine with fakes and capture everything it emits.
+    fn run_check(
+        mods: &[&str],
+        jobs: usize,
+        runner: DiffRunner<'_>,
+        sleep_fn: SleepFn<'_>,
+    ) -> (i32, Vec<Chunk>) {
+        let mods: Vec<Vec<u8>> = mods.iter().map(|m| m.as_bytes().to_vec()).collect();
+        let mut out = Vec::new();
+        let mut emit = |c: &Chunk| {
+            out.push(c.clone());
+            Ok(())
+        };
+        let code = check_modules_with(
+            &mods,
+            jobs,
+            Palette::PLAIN,
+            b"tidy",
+            runner,
+            sleep_fn,
+            &mut emit,
+        );
+        (code, out)
+    }
+
+    fn text(chunks: &[Chunk], stream: Stream) -> String {
+        chunks
+            .iter()
+            .filter(|c| c.stream == stream)
+            .map(|c| String::from_utf8_lossy(&c.bytes).into_owned())
+            .collect()
+    }
+
+    const TRANSIENT: &[u8] = b"go: example.com/x: read tcp: connection reset by peer";
+
+    #[test]
+    fn test_check_runs_modules_concurrently() {
+        use std::sync::{Arc, Barrier};
+        // Each of the first 3 runner calls waits at a 3-party barrier, so they
+        // pass only if 3 workers are inside the runner at once. Run
+        // sequentially, the first call would wait forever; the check runs on a
+        // detached thread with a bounded wait, so "not parallel" fails the
+        // test instead of hanging it.
+        let barrier = Arc::new(Barrier::new(3));
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (tx, rx) = std::sync::mpsc::channel();
+        {
+            let (barrier, in_flight, peak, calls) = (
+                barrier.clone(),
+                in_flight.clone(),
+                peak.clone(),
+                calls.clone(),
+            );
+            thread::spawn(move || {
+                let runner = |_: &[u8], _: &[u8]| {
+                    let n = calls.fetch_add(1, Ordering::SeqCst) + 1;
+                    let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(now, Ordering::SeqCst);
+                    if n <= 3 {
+                        barrier.wait();
+                    }
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    (true, Vec::new())
+                };
+                let sleep = |_: &[u8], _: u64| Ok(());
+                let r = run_check(&["a", "b", "c", "d", "e", "f"], 3, &runner, &sleep);
+                let _ = tx.send(r);
+            });
+        }
+        let (code, out) = rx
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .expect("check did not run 3 modules concurrently");
+        assert_eq!(code, 0);
+        assert_eq!(
+            text(&out, Stream::Stdout),
+            "\u{2713} gomod \u{2014} all 6 module(s) tidy\n"
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 6);
+        assert_eq!(
+            peak.load(Ordering::SeqCst),
+            3,
+            "never more than --jobs at once"
+        );
+    }
+
+    #[test]
+    fn test_check_jobs_one_never_overlaps() {
+        let in_flight = AtomicUsize::new(0);
+        let peak = AtomicUsize::new(0);
+        let runner = |_: &[u8], _: &[u8]| {
+            let now = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+            peak.fetch_max(now, Ordering::SeqCst);
+            thread::sleep(std::time::Duration::from_millis(2));
+            in_flight.fetch_sub(1, Ordering::SeqCst);
+            (true, Vec::new())
+        };
+        let sleep = |_: &[u8], _: u64| Ok(());
+        let (code, _) = run_check(&["a", "b", "c", "d"], 1, &runner, &sleep);
+        assert_eq!(code, 0);
+        assert_eq!(peak.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn test_check_transient_retry_then_recovers() {
+        let attempts = AtomicUsize::new(0);
+        let sleeps = std::sync::Mutex::new(Vec::new());
+        let runner = |_: &[u8], _: &[u8]| {
+            if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                (false, TRANSIENT.to_vec())
+            } else {
+                (true, Vec::new())
+            }
+        };
+        let sleep = |_: &[u8], secs: u64| {
+            sleeps.lock().unwrap().push(secs);
+            Ok(())
+        };
+        let (code, out) = run_check(&["m"], 4, &runner, &sleep);
+        assert_eq!(code, 0);
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(*sleeps.lock().unwrap(), vec![5]);
+        assert_eq!(
+            text(&out, Stream::Stderr),
+            "~ m \u{2014} module proxy error, retrying (1/3)\n"
+        );
+        assert_eq!(
+            text(&out, Stream::Stdout),
+            "✓ gomod \u{2014} all 1 module(s) tidy\n"
+        );
+    }
+
+    #[test]
+    fn test_check_three_transient_failures_is_unreachable() {
+        let attempts = AtomicUsize::new(0);
+        let sleeps = std::sync::Mutex::new(Vec::new());
+        let runner = |_: &[u8], _: &[u8]| {
+            attempts.fetch_add(1, Ordering::SeqCst);
+            (false, TRANSIENT.to_vec())
+        };
+        let sleep = |_: &[u8], secs: u64| {
+            sleeps.lock().unwrap().push(secs);
+            Ok(())
+        };
+        let (code, out) = run_check(&["m"], 2, &runner, &sleep);
+        assert_eq!(code, 1);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(*sleeps.lock().unwrap(), vec![5, 10]);
+        let stdout = text(&out, Stream::Stdout);
+        assert!(stdout.starts_with("✗ m \u{2014} could not reach the module proxy\n"));
+        assert!(stdout.contains("     go: example.com/x: read tcp: connection reset by peer\n"));
+        let stderr = text(&out, Stream::Stderr);
+        assert!(stderr.contains("retrying (1/3)"));
+        assert!(stderr.contains("retrying (2/3)"));
+        assert!(!stderr.contains("retrying (3/3)"));
+        assert!(stderr.contains("could not reach the Go module proxy for 1 of 1 module(s)"));
+    }
+
+    #[test]
+    fn test_check_fatal_sleep_error_stops_with_its_code() {
+        let runner = |_: &[u8], dir: &[u8]| {
+            if dir == b"b" {
+                (false, TRANSIENT.to_vec())
+            } else {
+                (true, Vec::new())
+            }
+        };
+        let sleep = |_: &[u8], _: u64| Err(130);
+        for jobs in [1, 3] {
+            let (code, out) = run_check(&["a", "b", "c"], jobs, &runner, &sleep);
+            assert_eq!(code, 130, "jobs={jobs}");
+            assert_eq!(
+                text(&out, Stream::Stderr),
+                "~ b \u{2014} module proxy error, retrying (1/3)\n"
+            );
+            assert_eq!(text(&out, Stream::Stdout), "", "no summary after a fatal");
+        }
+    }
+
+    #[test]
+    fn test_check_output_is_deterministic_in_module_order() {
+        // Mixed outcomes, and later modules finish FIRST (earlier ones sleep
+        // longer), so completion order is the reverse of module order.
+        let mods = ["m0", "m1", "m2", "m3", "m4", "m5"];
+        let transient_seen = std::sync::Mutex::new(std::collections::HashSet::new());
+        let runner = |_: &[u8], dir: &[u8]| {
+            let idx = (dir[1] - b'0') as u64;
+            thread::sleep(std::time::Duration::from_millis((6 - idx) * 5));
+            match dir {
+                b"m1" | b"m4" => (false, format!("-x v1\n+x v2 {}", idx).into_bytes()),
+                b"m2" => (false, TRANSIENT.to_vec()),
+                b"m3" => {
+                    // Transient once, then fine.
+                    if transient_seen.lock().unwrap().insert(dir.to_vec()) {
+                        (false, TRANSIENT.to_vec())
+                    } else {
+                        (true, Vec::new())
+                    }
+                }
+                _ => (true, Vec::new()),
+            }
+        };
+        let sleep = |_: &[u8], _: u64| Ok(());
+
+        let (seq_code, seq_out) = run_check(&mods, 1, &runner, &sleep);
+        transient_seen.lock().unwrap().clear();
+        let (par_code, par_out) = run_check(&mods, 4, &runner, &sleep);
+
+        assert_eq!(seq_code, 1);
+        assert_eq!(par_code, 1);
+        assert_eq!(seq_out, par_out, "parallel output must match sequential");
+
+        let expected_stdout = "\
+✗ m1
+     -x v1
+     +x v2 1
+✗ m2 \u{2014} could not reach the module proxy
+     go: example.com/x: read tcp: connection reset by peer
+✗ m4
+     -x v1
+     +x v2 4
+";
+        assert_eq!(text(&par_out, Stream::Stdout), expected_stdout);
+        let stderr = text(&par_out, Stream::Stderr);
+        let retry_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("retrying")).collect();
+        assert_eq!(
+            retry_lines,
+            vec![
+                "~ m2 \u{2014} module proxy error, retrying (1/3)",
+                "~ m2 \u{2014} module proxy error, retrying (2/3)",
+                "~ m3 \u{2014} module proxy error, retrying (1/3)",
+            ]
+        );
+        // Unreachable outranks drift in the summary, as in the sequential tool.
+        assert!(stderr.contains("could not reach the Go module proxy for 1 of 6 module(s)"));
+        assert!(!stderr.contains("out of sync"));
+    }
+
+    #[test]
+    fn test_check_drift_summary_and_line_numbers() {
+        let runner = |_: &[u8], dir: &[u8]| {
+            if dir == b"b" {
+                (false, b"-y v1\n+y v2".to_vec())
+            } else {
+                (true, Vec::new())
+            }
+        };
+        let sleep = |_: &[u8], _: u64| Ok(());
+        let (code, out) = run_check(&["a", "b", "c"], 2, &runner, &sleep);
+        assert_eq!(code, 1);
+        assert_eq!(text(&out, Stream::Stdout), "✗ b\n     -y v1\n     +y v2\n");
+        let stderr = text(&out, Stream::Stderr);
+        assert!(stderr.starts_with("\n✗ gomod \u{2014} 1 of 3 module(s) are out of sync"));
+        assert!(stderr.contains("bazel run //tools/gomod:tidy"));
+        let lines: Vec<usize> = out.iter().map(|c| c.line).collect();
+        assert_eq!(lines, vec![266, 268, 293, 295, 296, 297, 298]);
+    }
+
+    #[test]
+    fn test_check_emit_error_code_is_returned() {
+        let runner = |_: &[u8], _: &[u8]| (false, b"-z".to_vec());
+        let sleep = |_: &[u8], _: u64| Ok(());
+        let mods: Vec<Vec<u8>> = vec![b"a".to_vec(), b"b".to_vec()];
+        let mut emitted = 0;
+        let mut emit = |_: &Chunk| {
+            emitted += 1;
+            Err(1)
+        };
+        let code = check_modules_with(
+            &mods,
+            2,
+            Palette::PLAIN,
+            b"tidy",
+            &runner,
+            &sleep,
+            &mut emit,
+        );
+        assert_eq!(code, 1);
+        assert_eq!(emitted, 1, "stops at the first failed write");
     }
 }

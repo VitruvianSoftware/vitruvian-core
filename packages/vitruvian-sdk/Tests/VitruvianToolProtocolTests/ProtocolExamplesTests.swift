@@ -112,6 +112,7 @@ final class ProtocolExamplesTests: XCTestCase {
         ("uiOpenResult", UIOpenResult()),
         ("uiEventParams", UIEventParams(panel: "", event: .tap)),
         ("uiEventResult", UIEventResult()),
+        ("uiImagePreview", UIImagePreview(source: "")),
         ("uiCloseParams", UICloseParams(panel: "")),
         ("uiRenderParams", UIRenderParams(panel: "", tree: UITree(blocks: []))),
         ("uiBadgeParams", UIBadgeParams()),
@@ -363,7 +364,8 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(read.features, ["ui.status", "ui.choice", "preferences.options", "ui.status.activity",
                                        "ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot",
                                        "preferences.folder", "ui.actions", "ui.messages", "ui.richRows",
-                                       "ui.composer", "ui.pinnedBars", "ui.messageMarkdown", "ui.later"],
+                                       "ui.composer", "ui.pinnedBars", "ui.messageMarkdown", "ui.imagePreview",
+                                       "ui.later"],
                        "a name nobody knows is kept, not refused")
         let said = ProtocolFiles.json("protocol/messages.schema.json")["$defs"]?["initializeParams"]?["properties"]?[
             "features"]?["description"]?.stringValue ?? ""
@@ -403,7 +405,7 @@ final class ProtocolExamplesTests: XCTestCase {
                        ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
                         "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
                         "ui.actions", "ui.messages", "ui.richRows", "ui.composer", "ui.pinnedBars",
-                        "ui.messageMarkdown"])
+                        "ui.messageMarkdown", "ui.imagePreview"])
         XCTAssertEqual(ProtocolFeature.statusActivity.rawValue, "ui.status.activity")
         XCTAssertEqual(ProtocolFeature.openSettings.rawValue, "ui.open.settings")
         XCTAssertEqual(ProtocolFeature.chips.rawValue, "ui.chips")
@@ -414,6 +416,7 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(ProtocolFeature.composer.rawValue, "ui.composer")
         XCTAssertEqual(ProtocolFeature.pinnedBars.rawValue, "ui.pinnedBars")
         XCTAssertEqual(ProtocolFeature.messageMarkdown.rawValue, "ui.messageMarkdown")
+        XCTAssertEqual(ProtocolFeature.imagePreview.rawValue, "ui.imagePreview")
     }
 
     func testAChoiceIsHeldToItsRules() throws {
@@ -619,5 +622,44 @@ final class ProtocolExamplesTests: XCTestCase {
             "blocks": .array([.object(["type": .string("message"), "text": .string("x"),
                                        "markdown": .string("yes")])]),
         ]).decode(UITree.self), "markdown that is not a flag is refused")
+    }
+
+    func testMessagePicturesAndPreviewsAreHeldToTheirRules() throws {
+        let picture = "data:image/png;base64,iVBORw0KGgo="
+        let message: JSONValue = .object(["type": .string("message"), "id": .string("msg-42"),
+                                          "text": .string("Look"), "image": .string(picture),
+                                          "imageAlt": .string("A chart")])
+        let block = try message.decode(UIBlock.self)
+        XCTAssertEqual(block.id, "msg-42", "a message may carry an id, so its picture can be pressed")
+        guard case .message(let bubble) = block.content else { return XCTFail("a message") }
+        XCTAssertEqual(bubble.image, picture)
+        XCTAssertEqual(bubble.imageAlt, "A chart")
+        XCTAssertEqual(try JSONValue(encoding: block).decode(UIBlock.self), block)
+        XCTAssertFalse(UIBlock.kindsWithID.contains("message"), "a message's id stays optional")
+        XCTAssertFalse(UIBlock.kindsWithID.contains("image"), "an image's id stays optional")
+        XCTAssertNoThrow(try JSONValue.object(["type": .string("image"), "id": .string("chart"),
+                                               "source": .string("chart.png")]).decode(UIBlock.self))
+        XCTAssertNoThrow(try JSONValue.object(["type": .string("image"), "source": .string("chart.png")])
+            .decode(UIBlock.self))
+        XCTAssertThrowsError(try JSONValue.object(["type": .string("message"), "id": .string("not an id"),
+                                                   "text": .string("x"), "image": .string(picture)])
+            .decode(UIBlock.self), "an id must be well formed")
+        XCTAssertThrowsError(try JSONValue.object(["type": .string("message"), "text": .string("x"),
+                                                   "image": .object(["source": .string("a.png")])])
+            .decode(UIBlock.self), "an image that is not a string is refused")
+
+        // Without them, nothing more is written.
+        let plain = try JSONValue(encoding: UIBlock(.message(MessageBlock(text: "Hi"))))
+        XCTAssertEqual(plain["image"], nil)
+        XCTAssertEqual(plain["imageAlt"], nil)
+        XCTAssertEqual(try JSONValue(encoding: UIEventResult())["preview"], nil)
+
+        let answer = UIEventResult(preview: UIImagePreview(source: picture, title: "chart.png", caption: "Alice"))
+        XCTAssertEqual(try JSONValue(encoding: answer),
+                       .object(["preview": .object(["source": .string(picture), "title": .string("chart.png"),
+                                                    "caption": .string("Alice")])]))
+        XCTAssertEqual(try JSONValue(encoding: answer).decode(UIEventResult.self), answer)
+        XCTAssertThrowsError(try JSONValue.object(["preview": .object(["title": .string("x")])])
+            .decode(UIEventResult.self), "a preview with no source is refused")
     }
 }

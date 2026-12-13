@@ -142,6 +142,12 @@ func restError(w http.ResponseWriter, status int, msg string) {
 		code = "not_found"
 	case http.StatusMethodNotAllowed:
 		code = "method_not_allowed"
+	case http.StatusRequestEntityTooLarge:
+		code = "payload_too_large"
+	case http.StatusUnsupportedMediaType:
+		code = "unsupported_media_type"
+	case http.StatusUnprocessableEntity:
+		code = "unprocessable"
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -228,6 +228,7 @@ enum TestGroups {
                 ExternalToolDetailHeightTests.run(suite)
                 ToolPanelHostTests.run(suite)
                 ToolPanelScreensTests.run(suite)
+                ToolImagePreviewTests.run(suite)
                 BlockTreeLayoutTests.run(suite)
                 BlockFieldPendingTests.run(suite)
                 MenuPanelExtensionsTests.run(suite)

@@ -64,6 +64,9 @@ public enum PanelAnswer: Equatable, Sendable {
     case open(String)
     /// What a web panel's `window.vitruvian.call` gets back.
     case reply(JSONValue)
+    /// A picture shown large, over the panel, which stays as it is. An app
+    /// without `.imagePreview` shows nothing.
+    case preview(UIImagePreview)
 
     var result: UIEventResult {
         switch self {
@@ -71,6 +74,7 @@ public enum PanelAnswer: Equatable, Sendable {
         case .keep: return UIEventResult(keep: true)
         case .open(let panel): return UIEventResult(open: panel)
         case .reply(let value): return UIEventResult(reply: value)
+        case .preview(let preview): return UIEventResult(preview: preview)
         }
     }
 }
@@ -250,8 +254,11 @@ extension UIBlock {
         UIBlock(.progress(ProgressBlock(value: value, label: label)))
     }
 
-    public static func image(_ source: String, alt: UIText? = nil, height: Double? = nil) -> UIBlock {
-        UIBlock(.image(ImageBlock(source: source, alt: alt, height: height)))
+    /// A picture. With an `id`, an app with `.imagePreview` sends `tap`
+    /// when it is pressed; answer with `.preview` to show it large.
+    public static func image(_ source: String, alt: UIText? = nil, height: Double? = nil,
+                             id: String? = nil) -> UIBlock {
+        UIBlock(id: id, .image(ImageBlock(source: source, alt: alt, height: height)))
     }
 
     public static var divider: UIBlock { UIBlock(.divider(DividerBlock())) }
@@ -309,12 +316,17 @@ extension UIBlock {
     /// An app without `.messages` does not know this kind and draws `fallback`.
     /// `markdown: true` draws `text` as inline Markdown in an app with
     /// `.messageMarkdown`; one without it draws the text as written.
-    public static func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
+    /// `image` is a picture in the bubble, drawn by an app with
+    /// `.imagePreview`; with an `id`, pressing it sends `tap`, and the
+    /// answer `.preview` shows it large.
+    public static func message(id: String? = nil, sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
                                outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
-                               markdown: Bool? = nil, fallback: UIText? = nil) -> UIBlock {
+                               markdown: Bool? = nil, image: String? = nil, imageAlt: UIText? = nil,
+                               fallback: UIText? = nil) -> UIBlock {
         let block = MessageBlock(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
-                                 avatar: avatar, caption: caption, markdown: markdown)
-        return UIBlock(fallback: fallback ?? block.saidPlainly, .message(block))
+                                 avatar: avatar, caption: caption, markdown: markdown, image: image,
+                                 imageAlt: imageAlt)
+        return UIBlock(id: id, fallback: fallback ?? block.saidPlainly, .message(block))
     }
 }
 
@@ -420,8 +432,8 @@ public func list(_ id: String, _ rows: [UIListRow]) -> UIBlock { .list(id, rows)
 
 public func progress(_ value: Double? = nil, label: UIText? = nil) -> UIBlock { .progress(value, label: label) }
 
-public func image(_ source: String, alt: UIText? = nil, height: Double? = nil) -> UIBlock {
-    .image(source, alt: alt, height: height)
+public func image(_ source: String, alt: UIText? = nil, height: Double? = nil, id: String? = nil) -> UIBlock {
+    .image(source, alt: alt, height: height, id: id)
 }
 
 public func divider() -> UIBlock { .divider }
@@ -444,11 +456,13 @@ public func actions(_ id: String, items: [UIAction], fallback: UIText? = nil) ->
     .actions(id, items: items, fallback: fallback)
 }
 
-public func message(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
+public func message(id: String? = nil, sender: UIText? = nil, text: UIText, timestamp: UIText? = nil,
                     outgoing: Bool? = nil, avatar: String? = nil, caption: UIText? = nil,
-                    markdown: Bool? = nil, fallback: UIText? = nil) -> UIBlock {
-    .message(sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
-             avatar: avatar, caption: caption, markdown: markdown, fallback: fallback)
+                    markdown: Bool? = nil, image: String? = nil, imageAlt: UIText? = nil,
+                    fallback: UIText? = nil) -> UIBlock {
+    .message(id: id, sender: sender, text: text, timestamp: timestamp, outgoing: outgoing,
+             avatar: avatar, caption: caption, markdown: markdown, image: image, imageAlt: imageAlt,
+             fallback: fallback)
 }
 
 /// Writes a page as the blocks it holds, one under the other:

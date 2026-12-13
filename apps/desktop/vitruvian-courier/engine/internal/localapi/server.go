@@ -34,6 +34,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rs/zerolog"
 
+	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/media"
 	"github.com/VitruvianSoftware/vitruvian-courier/engine/internal/store"
 )
 
@@ -95,6 +96,8 @@ type Server struct {
 	remote atomic.Bool  // Remote Access as the listener was opened with: read on every request
 	port   atomic.Int64 // the port listened on: the Host guard's
 
+	media atomic.Pointer[media.Store] // blobs GET /v1/media/{hash} serves; nil until SetMedia
+
 	pairs pairing // the pairing request waiting for the person, if any (pair.go)
 
 	appLocked atomic.Bool // the app is locked, as it last said (SetAppLocked): focus_app can't open a chat
@@ -102,6 +105,9 @@ type Server struct {
 	idleTimeout     time.Duration // IdleTimeout unless a test sets it (SetIdleTimeout)
 	eventsKeepalive time.Duration // eventsKeepaliveDefault unless a test sets it (SetEventsKeepalive)
 }
+
+// SetMedia gives the local API the media store GET /v1/media/{hash} reads from. Without one the endpoint answers 404.
+func (s *Server) SetMedia(m *media.Store) { s.media.Store(m) }
 
 // SetAppLocked records whether the app is locked, as it says through app.setLocked: when it is, focus_app says so
 // rather than claim to open a chat the lock screen hides. Until the app says, it is taken as unlocked.
@@ -144,6 +150,7 @@ func New(s *store.Store, d Dispatcher, p Publisher, log zerolog.Logger) *Server 
 	// behind the same token check and guards.
 	mux.Handle(AccountsPath, srv.requireToken(srv.rest("accounts", srv.restAccounts)))
 	mux.Handle(MessagesSearchPath, srv.requireToken(srv.rest("messages.search", srv.restSearchMessages)))
+	mux.Handle(MediaPathPrefix+"{hash}", srv.requireToken(http.HandlerFunc(srv.serveMedia)))
 	mux.Handle(EventsPath, srv.requireToken(http.HandlerFunc(srv.serveEvents)))
 	mux.HandleFunc(PairPath, srv.servePair)
 	srv.http = srv.guard(mux)
