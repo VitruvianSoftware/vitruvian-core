@@ -82,7 +82,6 @@ rust_test(
     size = "small",
     crate = ":sentry_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 rust_test(
@@ -93,7 +92,6 @@ rust_test(
     data = [":pagerduty-install"],
     edition = "2021",
     env = {"PAGERDUTY_INSTALL_BIN": "$(rootpath :pagerduty-install)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde_json"],
 )
 
@@ -105,7 +103,6 @@ rust_test(
     data = [":send-test-event"],
     edition = "2021",
     env = {"SEND_TEST_EVENT_BIN": "$(rootpath :send-test-event)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde_json"],
 )
 
@@ -117,6 +114,5 @@ rust_test(
     data = [":ci-integration"],
     edition = "2021",
     env = {"CI_INTEGRATION_BIN": "$(rootpath :ci-integration)"},
-    rustc_flags = ["-Copt-level=3"],
     deps = ["@crates//:serde_json"],
 )

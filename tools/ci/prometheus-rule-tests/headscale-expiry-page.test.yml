@@ -1,0 +1,51 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Unit tests for the `headscale` alert group in
+# gitops/argocd/platform/prometheus/applicationset.yaml, fed by
+# headscale-key-exporter and policy-sync (gitops/argocd/platform/headscale/).
+#
+# This file pins the 3-day page: under 3 days from expiry the page fires and
+# the 30-day warning stands down.
+#
+# Samples are 1m apart: sparser ones go stale between points (5m lookback),
+# which resets `for:` and the alert never fires. An empty Prometheus label is
+# no label, so the API key's user="" is simply absent here.
+#
+# promtool starts the clock at 0, so time() at eval_time T is T in seconds and
+# a series value of N days means "expires N days after the test starts".
+#
+# The headscale suite is split across four headscale-*.test.yml files so the
+# runner executes them in parallel instead of one long serial promtool run.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # ------------------------------------------------------------- 3-day page --
+  - interval: 1m
+    name: Three days left pages
+    input_series:
+      # Expires at day 4: under 3 days left from hour 24 on.
+      - series: 'headscale_credential_expiration_timestamp_seconds{kind="apikey",id="3",name="TWRIQB0"}'
+        values: '345600x1600'
+    alert_rule_test:
+      - eval_time: 24h
+        alertname: HeadscaleCredentialExpiringImminently
+        exp_alerts: []
+      # Under 3 days it is the page alone: the warning has stood down.
+      - eval_time: 26h
+        alertname: HeadscaleCredentialExpiringSoon
+        exp_alerts: []
+      - eval_time: 26h
+        alertname: HeadscaleCredentialExpiringImminently
+        exp_alerts:
+          - exp_labels:
+              severity: page
+              pagerduty_service: cluster
+              kind: apikey
+              id: "3"
+              name: TWRIQB0
+            exp_annotations:
+              summary: "Headscale apikey TWRIQB0 (id 3) expires in 2d 22h 0m 0s"
+              description: "Headscale apikey TWRIQB0 (id 3, user ) expires in 2d 22h 0m 0s, after a month of warnings. When it does, whatever joins or calls Headscale with it stops working (for the CI pre-auth key: every Zitadel apply workflow). Rotate it now: gitops/argocd/platform/headscale/README.md."

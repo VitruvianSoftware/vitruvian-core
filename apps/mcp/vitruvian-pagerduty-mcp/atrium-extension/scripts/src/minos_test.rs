@@ -19,42 +19,13 @@
 // SOFTWARE.
 
 //! The built bin/tool must run on every Mac Vitruvian Atrium runs on.
-
-use std::path::PathBuf;
-
-use catalog::macho;
-
-fn runfile(var: &str) -> PathBuf {
-    PathBuf::from(std::env::var(var).unwrap_or_else(|_| panic!("{var} must be set")))
-}
-
-fn app_oldest() -> macho::Version {
-    let info = runfile("APP_INFO_PATH");
-    let root = info
-        .to_str()
-        .expect("utf-8 path")
-        .strip_suffix(catalog::bump::APP_INFO)
-        .expect("APP_INFO_PATH ends in the app's Info.plist path")
-        .to_string();
-    catalog::bump::app_oldest_macos(&root).expect("read LSMinimumSystemVersion")
-}
+//!
+//! catalog-bump reads each program's oldest macOS (LC_BUILD_VERSION minos)
+//! and refuses a release whose program needs a newer macOS than the app's
+//! LSMinimumSystemVersion. The check itself is
+//! `atrium_extension_scripts::minos`.
 
 #[test]
 fn bin_tool_runs_on_the_apps_oldest_macos() {
-    let oldest = app_oldest();
-    let tool = runfile("TOOL_PATH");
-    let data = std::fs::read(&tool).expect("read bin/tool");
-    let slices = macho::macho_slices(&data)
-        .expect("bin/tool is a readable Mach-O")
-        .expect("bin/tool is a Mach-O");
-    assert!(!slices.is_empty(), "bin/tool has no architectures");
-    for (arch, needs) in slices {
-        let needs = needs.unwrap_or_else(|| panic!("bin/tool ({arch}) names no oldest macOS"));
-        assert!(
-            needs <= oldest,
-            "bin/tool ({arch}) needs macOS {}; the app runs on macOS {}, so catalog-bump would refuse it",
-            macho::version_text(needs),
-            macho::version_text(oldest),
-        );
-    }
+    atrium_extension_scripts::minos::assert_runs_on_apps_oldest_macos_from_env();
 }

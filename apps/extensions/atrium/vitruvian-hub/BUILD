@@ -107,7 +107,7 @@ rust_library(
     srcs = ["scripts/src/publish_tool/lib.rs"],
     crate_name = "publish_tool_lib",
     edition = "2021",
-    deps = ["@crates//:serde_json"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 rust_binary(
@@ -121,6 +121,7 @@ rust_test(
     name = "publish_tool_lib_test",
     size = "small",
     crate = ":publish_tool_lib",
+    data = ["vitruvian-tool.json"],
 )
 
 rust_test(
@@ -138,10 +139,7 @@ rust_test(
         "RP_CONFIG_PATH": "$(rootpath release-please-config.json)",
         "RP_MANIFEST_PATH": "$(rootpath .release-please-manifest.json)",
     },
-    deps = [
-        "//packages/vitruvian-sdk:conformance_lib",
-        "@crates//:serde_json",
-    ],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 rust_test(
@@ -158,7 +156,7 @@ rust_test(
         "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
     },
     target_compatible_with = ["@platforms//os:macos"],
-    deps = ["//catalog:catalog_lib"],
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
 )
 
 py_test(

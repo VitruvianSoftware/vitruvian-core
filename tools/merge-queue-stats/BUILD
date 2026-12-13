@@ -42,7 +42,6 @@ rust_test(
     size = "small",
     crate = ":merge_queue_stats_lib",
     edition = "2021",
-    rustc_flags = ["-Copt-level=3"],
 )
 
 test_suite(
