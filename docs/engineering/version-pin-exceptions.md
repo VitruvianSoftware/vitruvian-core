@@ -30,8 +30,15 @@ a pin past its `review_by`; and a registry pin that is **not documented in this 
 
 - **Files:** `apps/embedded/tinkerglass/host/dev/Dockerfile` (`node 24.11.0`) and `apps/embedded/tinkerglass/package.json` (`pnpm 12.23.0`).
 - **Why:** `apps/embedded/tinkerglass/` is an upstream-tracked AGPL-3.0 tree (`tinkerglass-org/tinkerglass`) kept verbatim against `local-changes.tsv` so three-way upstream syncs stay conflict-free. Upstream's `host/dev/Dockerfile` is only for upstream's `./tg dev test --container`, and its isolated `package.json`/`pnpm-lock.yaml` is never joined to the root pnpm workspace.
-- **Risk:** Low. Bazel builds and CI (`//apps/embedded/tinkerglass:release_zip`, `:web`, `:tg`) use the monorepo's canonical `@nodejs_toolchains` and `@pnpm` toolchains via `host_tools/scripts/tg_bazel.sh`, not `host/dev/Dockerfile`.
+- **Risk:** Low. Bazel builds and CI (`//apps/embedded/tinkerglass:release_zip`, `:web`, `:cli`) use the monorepo's canonical `@nodejs_toolchains` and `@pnpm` toolchains via `host_tools/scripts/tg_bazel.sh`, not `host/dev/Dockerfile`.
 - **Removal:** Remove once upstream `tinkerglass-org/tinkerglass` advances to canonical Node/pnpm or once `//tools/conformance` treats upstream-tracked vendored subtrees as exempt from root tool pins.
+
+### Vitruvian Userkit's upstreams: their own pnpm, not the canonical one
+
+- **Files:** `apps/extensions/chrome/vitruvian-userkit/upstream-stylus/package.json` and `apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/package.json`.
+- **Why:** both folders are verbatim copies of upstream source (Stylus, Violentmonkey; see `apps/extensions/chrome/vitruvian-userkit/UPSTREAM.md`). Each is built with the pnpm its `packageManager` names and its own `pnpm-lock.yaml`, outside the monorepo workspace. Editing their `packageManager` would be a local patch that every upstream sync has to carry, and the copy would no longer prove byte-identical to upstream (`track_* -- check`).
+- **Risk:** none to the monorepo's own builds: neither folder is a pnpm workspace member. A pnpm bug that affects only the upstream's version would show in the Userkit build (`vitruvian-userkit-e2e.yaml`).
+- **Removal:** never while Userkit vendors these upstreams; each row moves to the upstream's new version in the sync that brings it (`apps/extensions/chrome/vitruvian-userkit/SYNC.md`). Re-justify at each `review_by`.
 
 > **Retired — `apps/suites/vitruvian-tabs/api/Dockerfile` (Node 20), removed 2026-06-25.** This was the seed exception. On review it turned out to be **vestigial**: vitruvian-tabs's API image is built by Bazel (`//apps/suites/vitruvian-tabs/api:image`, a `node_image`) whose Node version is bound to `.nvmrc` through the toolchain (`node_version_from_nvmrc`), so the standalone `node:20` Dockerfile was a pre-Bazel leftover that nothing built. It was **deleted** rather than bumped — the real build was already on canonical Node. The general lesson is below.
 

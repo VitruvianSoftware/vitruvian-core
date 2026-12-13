@@ -1,0 +1,865 @@
+import {CodeMirror} from '@/cm';
+import {kCodeMirror, kEditorState} from '@/js/consts';
+import {$toggleDataset, cssFieldSizing} from '@/js/dom';
+import {setInputValue} from '@/js/dom-util';
+import {template} from '@/js/localization';
+import {chromeLocal} from '@/js/storage-util';
+import {debounce, RX_MAYBE_REGEXP, sleep, stringAsRegExpStr, t, tryRegExp} from '@/js/util';
+import editor from './editor';
+import './css/search.css';
+
+//region Constants and state
+
+const INCREMENTAL_SEARCH_DELAY = 0;
+const ANNOTATE_SCROLLBAR_DELAY = 350;
+const ANNOTATE_SCROLLBAR_OPTIONS = {maxMatches: 10e3};
+const STORAGE_UPDATE_DELAY = 500;
+
+const DLG_ID = 'search-replace-dialog';
+const TARGET_CLASS = 'search-target-editor';
+const MATCH_CLASS = 'search-target-match';
+const MATCH_TOKEN_NAME = 'searching';
+const APPLIES_VALUE_CLASS = 'applies-value';
+
+let stateFirstRun = true;
+/** used for case-sensitive matching directly */
+let stateFind = '';
+/** used when /re/ is detected or for case-insensitive matching */
+let stateRX;
+/** used by overlay and doSearchInApplies, equals to rx || stringAsRegExp(find) */
+let stateRX2;
+
+let stateLooseSpaces = true;
+let stateIcase = true;
+let stateReverse = false;
+let stateLastFind = '';
+
+let stateNumFound = 0;
+let stateNumApplies = -1;
+
+let stateReplace = '';
+let stateLastReplace;
+
+let stateActiveAppliesTo;
+let stateCm;
+let stateCmStart;
+let stateCursorOptions;
+let stateDialog;
+let stateEditors;
+/** @type {EditorSection[]} */
+let lazySections;
+let stateInput2;
+let stateInput;
+let stateMarker;
+let stateOriginalFocus;
+let stateReplaceHasRefs;
+let stateReplaceValue;
+let stateScrollX;
+let stateScrollY;
+let stateTally;
+let overlaying;
+
+const stateUndoHistory = [];
+const stateSearchInApplies = !editor.isUsercss;
+/** @param {EditorSection} section */
+const lazySectionMatches = ({init: {code}}) =>
+  stateRX ? stateRX.test(code)
+    : code.includes(stateFind);
+
+//endregion
+//region Events
+
+const toggleActionEnabled = (el, state, now) => {
+  $toggleDataset(el, 'enabled', state);
+  if (now) {
+    stateLastFind = '';
+    doSearch({canAdvance: false});
+  }
+};
+
+const ACTIONS = {
+  key: {
+    'Enter': () => {
+      switch (document.activeElement) {
+        case stateInput:
+        case stateInput2:
+          if (stateDialog.dataset.type === 'find') {
+            doSearch({reverse: false});
+          } else {
+            doReplace();
+          }
+      }
+    },
+    'Esc': () => {
+      destroyDialog({restoreFocus: true});
+    },
+  },
+  click: {
+    next: () => doSearch({reverse: false}),
+    prev: () => doSearch({reverse: true}),
+    close: () => destroyDialog({restoreFocus: true}),
+    replace: () => doReplace(),
+    replaceAll: () => doReplaceAll(),
+    undo: () => doUndo(),
+    clear() {
+      setInputValue(this._input, '');
+    },
+    spaces() {
+      toggleActionEnabled(this, stateLooseSpaces = !stateLooseSpaces, true);
+    },
+    case() {
+      toggleActionEnabled(this, stateIcase = !stateIcase, true);
+    },
+  },
+};
+
+const EVENTS = {
+  oninput() {
+    stateFind = stateInput.value;
+    debounce(doSearch, INCREMENTAL_SEARCH_DELAY, {canAdvance: false});
+    if (!__.MV3 && !cssFieldSizing) adjustTextareaSize(this);
+    if (!stateFind) enableReplaceButtons(false);
+  },
+  onkeydown(event) {
+    const action = ACTIONS.key[CodeMirror.keyName(event)];
+    if (action && action(event) !== false) {
+      event.preventDefault();
+    }
+  },
+  onclick(event) {
+    const el = event.target.closest('[data-action]');
+    const action = el && ACTIONS.click[el.dataset.action];
+    if (action && action.call(el, event) !== false) {
+      event.preventDefault();
+    }
+  },
+  onfocusout() {
+    if (!stateDialog.contains(document.activeElement)) {
+      stateDialog.on('focusin', EVENTS.onfocusin);
+      stateDialog.off('focusout', EVENTS.onfocusout);
+    }
+  },
+  onfocusin() {
+    stateDialog.on('focusout', EVENTS.onfocusout);
+    stateDialog.off('focusin', EVENTS.onfocusin);
+    trimUndoHistory();
+    enableUndoButton(stateUndoHistory.length);
+  },
+};
+
+const DIALOG_PROPS = {
+  onclick: EVENTS.onclick,
+  onkeydown: EVENTS.onkeydown,
+};
+const INPUT_PROPS = {
+  oninput: EVENTS.oninput,
+};
+const INPUT2_PROPS = {
+  oninput() {
+    stateReplace = this.value;
+    if (!__.MV3 && !cssFieldSizing) adjustTextareaSize(this);
+    debounce(writeStorage, STORAGE_UPDATE_DELAY);
+  },
+};
+
+//endregion
+//region Commands
+
+const COMMANDS = {
+  find(cm, {reverse = false} = {}) {
+    stateReverse = reverse;
+    focusDialog('find', cm);
+  },
+  findNext: cm => doSearch({reverse: false, cm}),
+  findPrev: cm => doSearch({reverse: true, cm}),
+  replace(cm) {
+    stateReverse = false;
+    focusDialog('replace', cm);
+  },
+};
+COMMANDS.replaceAll = COMMANDS.replace;
+Object.assign(CodeMirror.commands, COMMANDS);
+
+//endregion
+//region Find
+
+function initState({initReplace} = {}) {
+  if (stateFind !== stateLastFind) {
+    stateNumFound = 0;
+    stateNumApplies = -1;
+    stateLastFind = stateFind;
+    const match = stateFind && stateFind.match(RX_MAYBE_REGEXP);
+    const string2regexpFlags = stateIcase ? 'gi' : 'g';
+    let rxStr;
+    stateRX = match && tryRegExp(match[1], 'g' + match[2].replace(/[guy]/g, '')) ||
+      stateFind && (rxStr = stateIcase || stateFind.includes('\n'));
+    if (rxStr || stateFind && !stateRX) {
+      rxStr = stringAsRegExpStr(stateFind);
+      rxStr = new RegExp(
+        stateLooseSpaces ? rxStr.replace(/\s+/g, '\\s+') : rxStr,
+        string2regexpFlags);
+      stateRX = rxStr;
+    }
+    stateRX2 = stateRX || rxStr;
+    stateCursorOptions = {
+      caseFold: !stateRX && stateIcase,
+      multiline: true,
+    };
+    debounce(writeStorage, STORAGE_UPDATE_DELAY);
+  }
+  if (initReplace && stateReplace !== stateLastReplace) {
+    stateLastReplace = stateReplace;
+    stateReplaceValue = stateReplace.replace(/(\\r)?\\n/g, '\n').replace(/\\t/g, '\t');
+    stateReplaceHasRefs = /\$[$&`'\d]/.test(stateReplaceValue);
+  }
+  const cmFocused = document.activeElement && document.activeElement.closest('.CodeMirror');
+  stateActiveAppliesTo =
+    $(`.${APPLIES_VALUE_CLASS}:focus, .${APPLIES_VALUE_CLASS}.${TARGET_CLASS}`);
+  stateCmStart = editor.closestVisible(
+    cmFocused && document.activeElement ||
+    stateActiveAppliesTo ||
+    stateCm);
+  const cmExtra = $('body > :not(#sections) .CodeMirror');
+  stateEditors = cmExtra ? [cmExtra[kCodeMirror]] : editor.getEditors();
+  lazySections = stateEditors.lazy && editor.sections;
+}
+
+function doSearch({
+  reverse = stateReverse,
+  canAdvance = true,
+  inApplies = true,
+  cm,
+} = {}) {
+  if (cm) setActiveEditor(cm);
+  stateReverse = reverse;
+  if (!stateFind && !dialogShown()) {
+    focusDialog('find', stateCm);
+    return;
+  }
+  initState();
+  const cmStart = stateCmStart;
+  const {index, found, foundInCode} =
+    stateFind && doSearchInEditors({cmStart, canAdvance, inApplies}) || {};
+  if (!foundInCode) clearMarker();
+  if (!found) makeTargetVisible(null);
+  const radiateFrom = foundInCode ? index :
+    lazySections ? lazySections.indexOf(cmStart.editorSection) :
+      stateEditors.indexOf(cmStart);
+  setupOverlay(radiateArray(radiateFrom));
+  enableReplaceButtons(foundInCode);
+  if (stateFind) {
+    const firstSuccessfulSearch = foundInCode && !stateNumFound;
+    debounce(showTally, 0, firstSuccessfulSearch ? 1 : undefined);
+  } else {
+    showTally(0, 0);
+  }
+  stateFirstRun = false;
+  return found;
+}
+
+function doSearchInEditors({cmStart, canAdvance, inApplies}) {
+  const query = stateRX || stateFind;
+  const reverse = stateReverse;
+  const BOF = {line: 0, ch: 0};
+  const EOF = getEOF(cmStart);
+
+  const start = lazySections
+    ? lazySections.indexOf(cmStart.editorSection)
+    : stateEditors.indexOf(cmStart);
+  const total = stateEditors.length;
+  let i = 0;
+  let wrapAround = 0;
+  let pos, index, cm;
+
+  if (inApplies && stateActiveAppliesTo) {
+    if (doSearchInApplies(stateCmStart, canAdvance)) {
+      return {found: true};
+    }
+    if (reverse) pos = EOF; else i++;
+  } else {
+    pos = getContinuationPos({cm: cmStart, reverse: !canAdvance || reverse});
+    wrapAround = !reverse ?
+      CodeMirror.cmpPos(pos, BOF) > 0 :
+      CodeMirror.cmpPos(pos, EOF) < 0;
+  }
+
+  for (; i < total + wrapAround; i++) {
+    index = (start + i * (reverse ? -1 : 1) + total) % total;
+    if (lazySections && (cm = lazySections[index]).init && !lazySectionMatches(cm))
+      continue;
+    cm = stateEditors[index];
+    if (i) {
+      pos = !reverse ? BOF : {line: cm.doc.size, ch: 0};
+    }
+    const cursor = cm.getSearchCursor(query, pos, stateCursorOptions);
+    if (cursor.find(reverse)) {
+      makeMatchVisible(cm, cursor);
+      return {found: true, foundInCode: true, index};
+    }
+    const cmForNextApplies = !reverse ? cm : stateEditors[index ? index - 1 : total - 1];
+    if (inApplies && doSearchInApplies(cmForNextApplies)) {
+      return {found: true};
+    }
+  }
+}
+
+function doSearchInApplies(cm, canAdvance) {
+  if (!stateSearchInApplies) return;
+  const inputs = editor.getSearchableInputs(cm);
+  if (stateReverse) inputs.reverse();
+  inputs.splice(0, inputs.indexOf(stateActiveAppliesTo));
+  for (const input of inputs) {
+    const value = input.value;
+    if (input === stateActiveAppliesTo) {
+      stateRX2.lastIndex = input.selectionStart + canAdvance;
+    } else {
+      stateRX2.lastIndex = 0;
+    }
+    const match = stateRX2.exec(value);
+    if (!match) {
+      continue;
+    }
+    const end = match.index + match[0].length;
+    // scroll selected part into view in long inputs,
+    // works only outside of current event handlers chain, hence timeout=0
+    setTimeout(() => {
+      input.setSelectionRange(end, end);
+      input.setSelectionRange(match.index, end);
+    });
+    const canFocus = !stateDialog || !stateDialog.contains(document.activeElement);
+    makeTargetVisible(!canFocus && input);
+    editor.scrollToEditor(cm);
+    if (canFocus) input.focus();
+    stateCm = cm;
+    clearMarker();
+    return true;
+  }
+}
+
+//endregion
+//region Replace
+
+function doReplace() {
+  initState({initReplace: true});
+  const cm = stateCmStart;
+  const generation = cm.changeGeneration();
+  const pos = getContinuationPos({cm, reverse: true});
+  const cursor = doReplaceInEditor({cm, pos});
+  if (!cursor) {
+    return;
+  }
+
+  if (cursor.findNext()) {
+    clearMarker();
+    makeMatchVisible(cm, cursor);
+  } else {
+    doSearchInEditors({cmStart: getNextEditor(cm)});
+  }
+
+  if (cm.curOp) cm.endOperation();
+
+  if (cursor) {
+    stateUndoHistory.push([[cm, generation]]);
+    enableUndoButton(true);
+  }
+}
+
+function doReplaceAll() {
+  initState({initReplace: true});
+  clearMarker();
+  const found = [];
+  const generations = [];
+  for (let cm of lazySections || stateEditors) {
+    if (lazySections) {
+      if (cm.init && !lazySectionMatches(cm))
+        continue;
+      cm = cm.cm;
+    }
+    const gen = cm.doc.history.generation;
+    if (doReplaceInEditor({cm, all: true})) {
+      generations.push([cm, gen]);
+      found.push(cm);
+    }
+  }
+  if (found.length) {
+    stateLastFind = null;
+    stateUndoHistory.push(generations);
+    enableUndoButton(true);
+    doSearch({canAdvance: false});
+  }
+}
+
+function doReplaceInEditor({cm, pos, all = false}) {
+  const cursor = cm.getSearchCursor(stateRX || stateFind, pos, stateCursorOptions);
+  const replace = stateReplaceValue;
+  let found;
+
+  cursor.find();
+  while (cursor.atOccurrence) {
+    found = true;
+    if (!cm.curOp) cm.startOperation();
+    cursor.replace(stateRX && stateReplaceHasRefs
+      ? cm.getRange(cursor.pos.from, cursor.pos.to).replace(stateRX, replace)
+      : replace);
+    if (!all) {
+      makeMatchVisible(cm, cursor);
+      return cursor;
+    }
+    cursor.findNext();
+  }
+  if (all) {
+    (cm.stateSearch ||= {}).searchPos = null;
+  }
+  return found;
+}
+
+function doUndo() {
+  let undoneSome;
+  saveWindowScrollPos();
+  for (const [cm, generation] of stateUndoHistory.pop() || []) {
+    if (document.body.contains(cm.display.wrapper) && !cm.isClean(generation)) {
+      cm.undo();
+      cm.getAllMarks().forEach(marker =>
+        marker !== stateMarker &&
+        marker.className === MATCH_CLASS &&
+        marker.clear());
+      undoneSome = true;
+    }
+  }
+  enableUndoButton(stateUndoHistory.length);
+  if (stateUndoHistory.length) {
+    focusUndoButton();
+  } else {
+    stateInput.focus();
+  }
+  if (undoneSome) {
+    stateLastFind = null;
+    restoreWindowScrollPos();
+    doSearch({
+      reverse: false,
+      canAdvance: false,
+      inApplies: false,
+    });
+  }
+}
+
+//endregion
+//region Overlay
+
+async function setupOverlay(queue) {
+  if (overlaying) {
+    overlaying = -1;
+    await sleep();
+  }
+  overlaying = 0;
+  for (let cm of queue) {
+    if (lazySections)
+      cm = (!(/**@type{EditorSection}*/cm).init || lazySectionMatches(cm)) && cm.cm;
+    if (!cm || !cm.display?.wrapper.isConnected)
+      continue;
+    if (++overlaying > 0 && (await sleep(), overlaying === -1))
+      break;
+    const cmState = cm.stateSearch ||= {};
+    const gen = cm.doc.history.generation;
+    const ovr = cmState.overlay;
+    const query = stateRX2;
+    let {curOp} = cm;
+    if (cmState.gen === gen && ovr?.query === query) {
+      if (curOp) cm.endOperation();
+      continue;
+    }
+    cmState.gen = gen;
+    if (ovr) {
+      curOp ||= !cm.startOperation();
+      cm.removeOverlay(ovr);
+      cmState.overlay = null;
+    }
+    const hasMatches = query && cm.getSearchCursor(query, null, stateCursorOptions).find();
+    if (hasMatches) {
+      curOp ||= !cm.startOperation();
+      cm.addOverlay(cmState.overlay = {
+        query,
+        token: tokenize,
+        numFound: 0,
+        tallyShownTime: 0,
+      });
+    }
+    if (cmState.annotate) {
+      curOp ||= !cm.startOperation();
+      cmState.annotate.clear();
+      cmState.annotate = null;
+    }
+    if (cmState.annotateTimer) {
+      clearTimeout(cmState.annotateTimer);
+      cmState.annotateTimer = 0;
+    }
+    if (hasMatches) {
+      cmState.annotateTimer = setTimeout(annotateScrollbar, ANNOTATE_SCROLLBAR_DELAY,
+        cm, query, stateIcase);
+    }
+    if (curOp)
+      cm.endOperation();
+  }
+  overlaying = 0;
+}
+
+function tokenize(stream) {
+  this.query.lastIndex = stream.pos;
+  const match = this.query.exec(stream.string);
+  if (match && match.index === stream.pos) {
+    this.numFound++;
+    const now = performance.now();
+    if (now - this.tallyShownTime > 10) {
+      this.tallyShownTime = now;
+      debounce(showTally);
+    }
+    stream.pos += match[0].length || 1;
+    return MATCH_TOKEN_NAME;
+  } else if (match) {
+    stream.pos = match.index;
+  } else {
+    stream.skipToEnd();
+  }
+}
+
+function annotateScrollbar(cm, query, icase) {
+  (cm.stateSearch ||= {}).annotate =
+    cm.showMatchesOnScrollbar(query, icase, ANNOTATE_SCROLLBAR_OPTIONS);
+  debounce(showTally);
+}
+
+//endregion
+//region Dialog
+
+function focusDialog(type, cm) {
+  setActiveEditor(cm);
+
+  const dialogFocused = stateDialog && stateDialog.contains(document.activeElement);
+  let sel = dialogFocused ? '' : getSelection().toString() || cm && cm.getSelection();
+  sel = !sel.includes('\n') && !sel.includes('\r') && sel;
+  if (sel) stateFind = sel;
+
+  if (!dialogShown(type)) {
+    destroyDialog();
+    createDialog(type);
+    if (stateTally.textContent === '0') stateTally.textContent = '';
+  } else if (sel) {
+    setInputValue(stateInput, sel);
+  }
+
+  stateInput.focus();
+  stateInput.select();
+  if (stateFind) {
+    doSearch({canAdvance: false});
+  }
+  stateFirstRun = false;
+}
+
+function dialogShown(type) {
+  return document.body.contains(stateInput) &&
+    (!type || stateDialog.dataset.type === type);
+}
+
+function createDialog(type) {
+  stateOriginalFocus = document.activeElement;
+  stateFirstRun = true;
+
+  const dialog = stateDialog = template.searchReplaceDialog.cloneNode(true);
+  Object.assign(dialog, DIALOG_PROPS);
+  dialog.on('focusout', EVENTS.onfocusout);
+  dialog.dataset.type = type;
+  dialog.style.pointerEvents = 'auto';
+
+  const content = dialog.$('[data-type="content"]');
+  content.parentNode.replaceChild(template[type].cloneNode(true), content);
+
+  stateInput = createInput(0, INPUT_PROPS, stateFind);
+  stateInput2 = createInput(1, INPUT2_PROPS, stateReplace);
+  toggleActionEnabled(dialog.$('[data-action="case"]'), !stateIcase);
+  toggleActionEnabled(dialog.$('[data-action="spaces"]'), stateLooseSpaces);
+  stateTally = dialog.$('[data-type="tally"]');
+
+  document.body.appendChild(dialog);
+  dispatchEvent(new Event('showHotkeyInTooltip'));
+
+  if (!__.MV3 && !cssFieldSizing) adjustTextareaSize(stateInput);
+  if (type === 'replace') {
+    if (!__.MV3 && !cssFieldSizing) adjustTextareaSize(stateInput2);
+    enableReplaceButtons(stateFind !== '');
+    enableUndoButton(stateUndoHistory.length);
+  }
+
+  return dialog;
+}
+
+function createInput(index, props, value) {
+  const input = stateDialog.$$('textarea')[index];
+  if (!input) {
+    return;
+  }
+  input.value = value;
+  Object.assign(input, props);
+
+  input.parentElement.appendChild(template.clearSearch.cloneNode(true));
+  input.parentElement.$('[data-action]')._input = input;
+  return input;
+}
+
+function destroyDialog({restoreFocus = false} = {}) {
+  stateInput = null;
+  $id(DLG_ID)?.remove();
+  debounce.unregister(doSearch);
+  makeTargetVisible(null);
+  if (restoreFocus) {
+    setTimeout(focusNoScroll, 0, stateOriginalFocus);
+  } else {
+    saveWindowScrollPos();
+    restoreWindowScrollPos({immediately: false});
+  }
+}
+
+function adjustTextareaSize(el) {
+  const sw = el.scrollWidth;
+  const cw = el.clientWidth;
+  const w = sw > cw && ((sw / 50 | 0) + 1) * 50;
+  if (!w || w === cw) return;
+  el.style.width = w + 'px';
+  const ovrX = el.scrollWidth > el.clientWidth; // recalculate
+  const numLines = el.value.split('\n').length + ovrX;
+  if (numLines !== Number(el.rows)) {
+    el.rows = numLines;
+  }
+  el.style.overflowX = ovrX ? '' : 'hidden';
+}
+
+function enableReplaceButtons(enabled) {
+  if (stateDialog && stateDialog.dataset.type === 'replace') {
+    for (const el of stateDialog.$$('[data-action^="replace"]')) {
+      el.disabled = !enabled;
+    }
+  }
+}
+
+function enableUndoButton(enabled) {
+  if (stateDialog && stateDialog.dataset.type === 'replace') {
+    for (const el of stateDialog.$$('[data-action="undo"]')) {
+      el.disabled = !enabled;
+    }
+  }
+}
+
+function focusUndoButton() {
+  for (const btn of stateDialog.$$('[data-action="undo"]')) {
+    if (getComputedStyle(btn).display !== 'none') {
+      btn.focus();
+      break;
+    }
+  }
+}
+
+//endregion
+//region Utility
+
+// determines search start position:
+// the cursor if it was moved or the last match
+function getContinuationPos({cm, reverse}) {
+  const cmSearchState = cm.stateSearch ||= {};
+  const posType = reverse ? 'from' : 'to';
+  const searchPos = cmSearchState.searchPos?.[posType];
+  const cursorPos = cm.getCursor(posType);
+  const preferCursor = !searchPos ||
+    CodeMirror.cmpPos(cursorPos, cmSearchState.cursorPos[posType]);
+  return preferCursor ? cursorPos : searchPos;
+}
+
+function getEOF(cm) {
+  const line = cm.doc.size - 1;
+  return {line, ch: cm.getLine(line).length};
+}
+
+function getNextEditor(cm, step = 1) {
+  return lazySections ? editor.getEditorSibling(cm, step) : cm;
+}
+
+// sets the editor to start the search in
+// e.g. when the user switched to another editor and invoked a search command
+function setActiveEditor(cm) {
+  if (cm.display.wrapper.contains(document.activeElement)) {
+    stateCm = cm;
+    stateOriginalFocus = cm;
+  }
+}
+
+// adds a class on the editor that contains the active match
+// instead of focusing it (in order to keep the minidialog focused)
+function makeTargetVisible(element) {
+  const old = $('.' + TARGET_CLASS);
+  if (old !== element) {
+    if (old) {
+      old.classList.remove(TARGET_CLASS);
+      document.body.classList.remove('find-open');
+    }
+    if (element) {
+      element.classList.add(TARGET_CLASS);
+      document.body.classList.add('find-open');
+    }
+  }
+}
+
+// scrolls the editor to reveal the match
+function makeMatchVisible(cm, searchCursor) {
+  const canFocus = !stateFirstRun &&
+    (!stateDialog || !stateDialog.contains(document.activeElement));
+  stateCm = cm;
+  // scroll within the editor
+  const pos = searchCursor.pos;
+  Object.assign(cm.stateSearch ||= {}, {
+    cursorPos: {
+      from: cm.getCursor('from'),
+      to: cm.getCursor('to'),
+    },
+    searchPos: pos,
+  });
+  if (!cm.curOp) cm.startOperation();
+  if (!stateFirstRun) {
+    cm.jumpToPos(pos.from, pos.to);
+  }
+  // focus or expose as the current search target
+  clearMarker();
+  if (canFocus) {
+    cm.focus();
+    makeTargetVisible(null);
+  } else {
+    makeTargetVisible(cm.display.wrapper);
+    // mark the match
+    stateMarker = cm.stateSearch.marker = cm.markText(pos.from, pos.to, {
+      className: MATCH_CLASS,
+      clearOnEnter: true,
+    });
+  }
+}
+
+function clearMarker() {
+  if (stateMarker) stateMarker.clear();
+}
+
+function showTally(num, numApplies) {
+  if (!stateTally) return;
+  if (num === undefined) {
+    num = 0;
+    for (let cm of lazySections || stateEditors) {
+      if (lazySections) {
+        if ((/**@type{EditorSection}*/cm).init)
+          continue;
+        cm = cm.cm;
+      }
+      const {annotate, overlay} = cm.stateSearch ||= {};
+      num +=
+        annotate?.matches?.length ||
+        overlay?.numFound ||
+        0;
+    }
+    stateNumFound = num;
+  }
+  if (numApplies === undefined && stateSearchInApplies && stateNumApplies < 0) {
+    numApplies = 0;
+    const elements = stateFind ? document.getElementsByClassName(APPLIES_VALUE_CLASS) : [];
+    for (const el of elements) {
+      const value = el.value;
+      if (stateRX) {
+        stateRX.lastIndex = 0;
+        // preventing an infinite loop if matched an empty string and didn't advance
+        for (let m; (m = stateRX.exec(value)) && ++numApplies && stateRX.lastIndex > m.index;) {
+          /* NOP */
+        }
+      } else {
+        let i = -1;
+        while ((i = value.indexOf(stateFind, i + 1)) >= 0) numApplies++;
+      }
+    }
+    stateNumApplies = numApplies;
+  } else {
+    numApplies = stateNumApplies;
+  }
+  const newText = num + (numApplies > 0 ? '+' + numApplies : '');
+  if (stateTally.textContent !== newText) {
+    stateTally.textContent = newText;
+    const newTitle = t('searchNumberOfResults' + (numApplies ? '2' : ''));
+    if (stateTally.title !== newTitle) stateTally.title = newTitle;
+  }
+}
+
+function trimUndoHistory() {
+  const history = stateUndoHistory;
+  for (let last; (last = history[history.length - 1]);) {
+    const undoables = last.filter(([cm, generation]) =>
+      document.body.contains(cm.display.wrapper) && !cm.isClean(generation));
+    if (undoables.length) {
+      history[history.length - 1] = undoables;
+      break;
+    }
+    history.length--;
+  }
+}
+
+function focusNoScroll(el) {
+  if (el) {
+    saveWindowScrollPos();
+    el.focus({preventScroll: true});
+    restoreWindowScrollPos({immediately: false});
+  }
+}
+
+function saveWindowScrollPos() {
+  stateScrollX = scrollX;
+  stateScrollY = scrollY;
+}
+
+function restoreWindowScrollPos({immediately = true} = {}) {
+  if (!immediately) {
+    // run in the next microtask cycle
+    Promise.resolve().then(restoreWindowScrollPos);
+    return;
+  }
+  if (scrollX !== stateScrollX || scrollY !== stateScrollY) {
+    scrollTo(stateScrollX, stateScrollY);
+  }
+}
+
+// produces [i, i+1, i-1, i+2, i-2, i+3, i-3, ...]
+function radiateArray(focalIndex) {
+  const arr = lazySections || stateEditors;
+  if (focalIndex < 0 || focalIndex >= arr.length)
+    return arr;
+  const focus = arr[focalIndex];
+  const result = [focus];
+  const len = arr.length;
+  for (let i = 1; i < len; i++) {
+    if (focalIndex + i < len) {
+      result.push(arr[focalIndex + i]);
+    }
+    if (focalIndex - i >= 0) {
+      result.push(arr[focalIndex - i]);
+    }
+  }
+  return result;
+}
+
+function writeStorage() {
+  chromeLocal.getValue(kEditorState).then((val = {}) => {
+    val.find = stateFind;
+    val.replace = stateReplace;
+    val.icase = stateIcase;
+    val.spaces = stateLooseSpaces;
+    chromeLocal.set({[kEditorState]: val});
+  });
+}
+
+//endregion
+
+({
+  find: stateFind = stateFind,
+  replace: stateReplace = stateReplace,
+  icase: stateIcase = stateIcase,
+  spaces: stateLooseSpaces = stateLooseSpaces,
+} = editor.state || {}); // this module runs when editor.state is set

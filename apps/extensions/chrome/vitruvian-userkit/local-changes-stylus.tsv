@@ -1,0 +1,15 @@
+# How apps/extensions/chrome/vitruvian-userkit/upstream-stylus differs from upstream openstyles/stylus.
+#
+# This copy is upstream at the base commit below, plus exactly the changes listed here,
+# each with why. `bazel run //apps/extensions/chrome/vitruvian-userkit:track_stylus -- check`
+# proves it; `sync` moves the base and rewrites the line itself. Paths are relative to
+# apps/extensions/chrome/vitruvian-userkit/upstream-stylus; a path ending in / covers a directory
+# prefix (exact match beats prefix, longest prefix wins). See UPSTREAM.md and SYNC.md.
+#
+# Userkit patches no upstream code: everything that makes Stylus share one extension
+# with another lives in host/ (see README.md#tenants). Keep it that way.
+#
+# change: added (only here), modified (both, but different), deleted (only upstream)
+# base	b0c6bc57f84d4a7c1b5bd1245775bbecbbe0ed35	tree	0dd4816987f701dc4f7451fd5e28fef92b4e9fef
+# path	change	why
+.github/	deleted	Upstream CI and release automation; Userkit builds, tests and releases both tenants through its own workflows.

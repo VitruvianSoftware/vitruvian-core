@@ -1,0 +1,7 @@
+/dist*/
+node_modules/
+*.log
+.eslintcache
+/stats.json
+/tmp/
+.env

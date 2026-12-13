@@ -119,3 +119,9 @@ apps/embedded/tinkerglass/pnpm-workspace.yaml rules-lint-ignored=true
 apps/embedded/tinkerglass/tsconfig.json      rules-lint-ignored=true
 apps/embedded/tinkerglass/tg                 rules-lint-ignored=true
 apps/embedded/tinkerglass/tg.cmd             rules-lint-ignored=true
+
+# Vitruvian Userkit's verbatim upstreams (apps/extensions/chrome/vitruvian-userkit/UPSTREAM.md):
+# Stylus (GPL-3.0) and Violentmonkey (MIT) stay byte-identical to upstream so
+# syncs diff cleanly, so neither the formatter nor the linters touch them.
+apps/extensions/chrome/vitruvian-userkit/upstream-stylus/** rules-lint-ignored=true
+apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/** rules-lint-ignored=true

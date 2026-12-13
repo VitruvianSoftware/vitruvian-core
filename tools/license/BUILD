@@ -132,6 +132,13 @@ _IGNORE_GLOBS = [
     # (see its UPSTREAM.md). Its upstream headers must stay verbatim and :add
     # must never write an MIT header into it.
     "apps/embedded/tinkerglass/**",
+    # Vitruvian Userkit's verbatim upstreams: Stylus (GPL-3.0) and Violentmonkey
+    # (MIT). Byte-identical to upstream so syncs diff cleanly (UPSTREAM.md there);
+    # :add must never write a header into them.
+    "apps/extensions/chrome/vitruvian-userkit/upstream-stylus/**",
+    "apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/**",
+    # The extension's GPL-3.0 licence text, which must stay verbatim.
+    "apps/extensions/chrome/vitruvian-userkit/LICENSE",
 ]
 
 _LICENSE_FLAG = "mit"

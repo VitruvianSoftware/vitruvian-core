@@ -1,0 +1,146 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Releases Vitruvian Userkit from the mirror (VitruvianSoftware/vitruvian-userkit).
+# The monorepo's release-please (vitruvian-userkit-release.yaml there) writes the
+# version into .release-please-manifest.json and CHANGELOG.md; Copybara exports
+# them here. When the manifest names a version with no tag yet, this builds the
+# extension from this repository's source, tests it in Chrome, tags vX.Y.Z and
+# attaches VitruvianUserkit-X.Y.Z.zip with its SHA-256.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - id: detect
+        name: A version in the manifest with no tag yet
+        run: |
+          V="$(jq -r 'to_entries[0].value' .release-please-manifest.json)"
+          case "$V" in
+            "" | null | 0.0.0) echo "The manifest says '${V}': no release yet."; exit 0 ;;
+          esac
+          if ! [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::The manifest's version '$V' is not X.Y.Z."
+            exit 1
+          fi
+          if git rev-parse -q --verify "refs/tags/v$V" >/dev/null; then
+            echo "v$V is already released."
+            exit 0
+          fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "New release: v$V."
+
+  release:
+    needs: detect
+    if: needs.detect.outputs.version
+    runs-on: ubuntu-24.04 # Playwright 1.57's Chromium supports 24.04, not 26.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      V: ${{ needs.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+
+      - name: Build
+        run: |
+          dist="$RUNNER_TEMP/dist"
+          mkdir -p "$dist"
+          asset="VitruvianUserkit-$V.zip"
+          tools/build.sh --out "$RUNNER_TEMP/userkit" --zip "$dist/$asset"
+          version="$(jq -r .version "$RUNNER_TEMP/userkit/manifest.json")"
+          if [ "$version" != "$V" ]; then
+            echo "::error::The built manifest says $version, the release manifest says $V."
+            exit 1
+          fi
+          source="vitruvian-userkit-$V.tar.gz"
+          git archive --format=tar.gz --prefix="vitruvian-userkit-$V/" -o "$dist/$source" "$GITHUB_SHA"
+          (cd "$dist" && sha256sum "$source" > "$source.sha256")
+          { echo "ASSET=$asset"; echo "SOURCE=$source"; echo "DIST=$dist"; } >> "$GITHUB_ENV"
+          cat "$dist"/*.sha256
+
+      - name: Install Chromium for the test
+        # Playwright's Chromium: branded Chrome does not
+        # reliably expose chrome://extensions' API to a test, and the test needs it to
+        # turn on "Allow User Scripts" the way a person does.
+        run: |
+          npx --yes playwright@1.57.0 install --with-deps chromium
+          chrome="$(find "$HOME/.cache/ms-playwright" -path '*chrome-linux*' -name chrome -type f | head -n 1)"
+          test -x "$chrome" || { echo "::error::Playwright's Chromium was not found"; exit 1; }
+          echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
+
+      - name: End-to-end test in Chrome
+        run: tests/e2e.sh "$RUNNER_TEMP/userkit"
+
+      - name: Write the release notes
+        run: |
+          {
+            echo "Vitruvian Userkit $V: Stylus and Violentmonkey in one Chrome extension."
+            echo
+            echo "## Install"
+            echo
+            echo "1. Download \`$ASSET\` below and unzip it (check it with \`sha256sum -c $ASSET.sha256\`)."
+            echo "2. Open \`chrome://extensions\`, turn on **Developer mode**, click **Load unpacked** and pick the folder."
+            echo "3. In Userkit's **Details**, turn on **Allow User Scripts**."
+            echo
+            echo "\`$SOURCE\` is this release's complete source (GPL-3.0)."
+            echo
+            changes="$(awk -v v="$V" '
+              /^## / { if (inside) exit; h = $2; sub(/^\[/, "", h); sub(/\].*$/, "", h); if (h == v) { inside = 1; next } }
+              inside { print }' CHANGELOG.md 2>/dev/null | sed 's/^###/##/')"
+            if [ -n "$(printf '%s' "$changes" | tr -d '[:space:]')" ]; then printf '%s\n' "$changes"; fi
+          } > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: Tag and release v${{ env.V }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$V" -f sha="$GITHUB_SHA" >/dev/null
+          gh release create "v$V" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Vitruvian Userkit $V" --notes-file "$RUNNER_TEMP/notes.md" \
+            "$DIST/$ASSET" "$DIST/$ASSET.sha256" "$DIST/$SOURCE" "$DIST/$SOURCE.sha256"

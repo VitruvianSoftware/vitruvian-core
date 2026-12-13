@@ -69,6 +69,10 @@ const EXEMPT_PREFIXES: &[&str] = &[
     "apps/extensions/atrium/vitruvian-scribe/third_party/",
     // AGPL-3.0-or-later upstream-tracked tree, kept with its upstream headers
     "apps/embedded/tinkerglass/",
+    // Vitruvian Userkit's verbatim upstreams, kept with their authors' headers:
+    // Stylus (GPL-3.0) and Violentmonkey (MIT)
+    "apps/extensions/chrome/vitruvian-userkit/upstream-stylus/",
+    "apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/",
 ];
 
 /// Whether verify.sh's filters drop this `git ls-files` line.

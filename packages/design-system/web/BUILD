@@ -59,6 +59,17 @@ exports_files([
     "src/tokens.json",
 ])
 
+# The plain-CSS half of the design system, for pages that load stylesheets
+# directly rather than through a bundler (for example the Vitruvian Userkit
+# extension's popup): tokens.css with the fonts and brand art it references.
+filegroup(
+    name = "css_assets",
+    srcs = ["src/tokens.css"] + glob([
+        "src/brand/**",
+        "src/fonts/**",
+    ]),
+)
+
 # Stories are dev-only: they must not land in dist/ or in the published
 # package, so they are excluded from the library. Storybook's build only
 # strips their types (esbuild), so the `typecheck` script -- run by the

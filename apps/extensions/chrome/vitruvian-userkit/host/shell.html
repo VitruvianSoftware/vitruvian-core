@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+ Copyright (c) 2026 VitruvianSoftware
+
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+
+ The above copyright notice and this permission notice shall be included in
+ all copies or substantial portions of the Software.
+
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+-->
+
+<!-- Vitruvian Userkit's toolbar popup (shell.html?view=popup) and dashboard (shell.html?view=dashboard).
+     Each tab shows one tenant's own page in a frame; userkit/shell.js fills the tabs from config.js.
+     Styled with the Vitruvian design system (userkit/design-system/tokens.css, copied in at build time). -->
+<html lang="en" data-theme="system">
+<head>
+  <meta charset="utf-8">
+  <meta name="color-scheme" content="light dark">
+  <title>Vitruvian Userkit</title>
+  <!-- First, so the page paints in the chosen theme. -->
+  <script src="/userkit/theme.js"></script>
+  <link rel="stylesheet" href="/userkit/design-system/tokens.css">
+  <link rel="stylesheet" href="/userkit/shell.css">
+  <script src="/userkit/config.js"></script>
+  <script src="/userkit/shell.js" defer></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <img src="/userkit/design-system/brand/vitruvian-mark.svg" alt="" width="20" height="20">
+      <span class="wordmark">Vitruvian <b>Userkit</b></span>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Userkit"></nav>
+    <div class="seg theme" role="radiogroup" aria-label="Theme">
+      <label class="seg-opt" title="Follow the system"><input type="radio" name="theme" value="system">System</label>
+      <label class="seg-opt"><input type="radio" name="theme" value="light">Light</label>
+      <label class="seg-opt"><input type="radio" name="theme" value="dark">Dark</label>
+    </div>
+  </header>
+  <main></main>
+</body>
+</html>
