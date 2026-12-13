@@ -979,6 +979,33 @@ COMPONENTS = [
         "export_only": True,
         "export_transformations": _mini_party_export_transforms(),
     },
+    # vitruvian-userkit: EXPORT-ONLY mirror of apps/extensions/chrome/vitruvian-userkit,
+    # the Chrome extension that runs Stylus (GPL-3.0) and Violentmonkey (MIT)
+    # unmodified as tenants of one extension. The folder becomes the mirror's
+    # root. The mirror is the public source the GPL owes with every release, and
+    # the publisher: its own release.yml (exported from the subtree) builds the
+    # extension when the exported .release-please-manifest.json names an
+    # untagged version, tests it in Chrome, tags vX.Y.Z and attaches the zip.
+    # The design system it styles its pages with goes along as vendor/design-system.
+    # That manifest and CHANGELOG.md therefore export; the release-please
+    # config and the monorepo's catalog file do not.
+    {
+        "name": "vitruvian-userkit",
+        "repo": "vitruvian-userkit",
+        "subtree": "apps/extensions/chrome/vitruvian-userkit",
+        "standalone_rev_id": "VITRUVIAN_USERKIT_REV_ID",
+        "mode": "SQUASH",
+        "standalone_only": [],
+        # Userkit's popup and dashboard use the Vitruvian design system's
+        # tokens.css, fonts and brand art; tools/build.sh reads them from
+        # vendor/design-system on the mirror.
+        "extra_exports": {"packages/design-system/web/src": "vendor/design-system"},
+        "origin_only_exclude": [
+            "apps/extensions/chrome/vitruvian-userkit/release-please-config.json",
+            "apps/extensions/chrome/vitruvian-userkit/catalog-info.yaml",
+        ],
+        "export_only": True,
+    },
     # catalog-userkit: the Vitruvian Userkit catalog (catalog/userkit/), styles
     # and scripts people install from Userkit's Catalog tab. ONE-WAY with
     # PR-import, because it takes contributions: anyone opens a pull request on

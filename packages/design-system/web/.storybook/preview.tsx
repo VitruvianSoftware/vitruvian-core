@@ -24,14 +24,18 @@ import type { Preview, Decorator } from "@storybook/react-vite";
 import { MINIMAL_VIEWPORTS } from "storybook/viewport";
 import "../src/vitruvian.css";
 
-/* The board is the default; parchment is the alternate. The toolbar switch
-   writes data-theme on <html> exactly as a consuming app would.
+/* The board is the default; parchment is the alternate; "system" follows the
+   operating system. The toolbar switch writes data-theme on <html> exactly as
+   a consuming app would.
 
    Fullscreen stories draw their own full-bleed page (background + min-height),
    so the 21px gutter must not wrap them: under the viewport switch that gutter
    comes straight out of the phone's width (a 320px iframe leaves 278px). */
 const withTheme: Decorator = (Story, ctx) => {
-  const theme = ctx.globals.theme === "light" ? "light" : "dark";
+  const theme =
+    ctx.globals.theme === "light" || ctx.globals.theme === "system"
+      ? ctx.globals.theme
+      : "dark";
   const fullscreen = ctx.parameters?.layout === "fullscreen";
   React.useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -64,6 +68,7 @@ const preview: Preview = {
         items: [
           { value: "dark", title: "Board (dark)" },
           { value: "light", title: "Parchment (light)" },
+          { value: "system", title: "System (follows the OS)" },
         ],
         dynamicTitle: true,
       },

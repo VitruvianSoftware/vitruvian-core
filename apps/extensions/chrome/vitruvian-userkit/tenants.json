@@ -1,0 +1,76 @@
+{
+  "$comment": "The extensions built into Vitruvian Userkit. tools/assemble.mjs reads this; see README.md#tenants. badgeColor is the design system's steel (--color-accent).",
+  "tenants": [
+    {
+      "id": "stylus",
+      "label": "Stylus",
+      "tab": "Styles",
+      "upstream": "upstream-stylus",
+      "messages": {
+        "field": "cmd",
+        "present": false
+      },
+      "views": {
+        "popup": "/popup.html",
+        "dashboard": "/manage.html"
+      },
+      "optionsUrl": "/manage.html",
+      "theme": {
+        "$comment": "Stylus's 'Dark/light mode' setting (options: schemeSwitcher.enabled), set through its page API (API.prefs.set).",
+        "message": {
+          "data": {
+            "method": "invokeAPI",
+            "path": "prefs.set",
+            "args": [
+              {
+                "schemeSwitcher.enabled": "$theme"
+              }
+            ]
+          }
+        },
+        "values": {
+          "system": "system",
+          "light": "light",
+          "dark": "dark"
+        }
+      }
+    },
+    {
+      "id": "vm",
+      "label": "Violentmonkey",
+      "tab": "Scripts",
+      "upstream": "upstream-violentmonkey",
+      "messages": {
+        "field": "cmd",
+        "present": true
+      },
+      "views": {
+        "popup": "/popup/index.html",
+        "dashboard": "/options/index.html"
+      },
+      "optionsUrl": "/options/index.html",
+      "theme": {
+        "$comment": "Violentmonkey's 'Theme' setting (options: uiTheme, '' follows the system).",
+        "message": {
+          "cmd": "SetOptions",
+          "data": {
+            "uiTheme": "$theme"
+          }
+        },
+        "values": {
+          "system": "",
+          "light": "light",
+          "dark": "dark"
+        }
+      }
+    }
+  ],
+  "offscreenReasons": [
+    "BLOBS",
+    "CLIPBOARD",
+    "DOM_PARSER",
+    "MATCH_MEDIA",
+    "WORKERS"
+  ],
+  "badgeColor": "#5980a6"
+}

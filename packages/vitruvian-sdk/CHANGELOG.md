@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.11.0...vitruvian-sdk-v1.12.0) (2026-12-13)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium,vitruvian-courier:** add inline message images and Atrium lightbox preview ([#6470](https://github.com/VitruvianSoftware/vitruvian-core/issues/6470)) ([c2d6b83](https://github.com/VitruvianSoftware/vitruvian-core/commit/c2d6b837516b203968139460228eb7b358a74cbb))
+
 ## [1.11.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.10.0...vitruvian-sdk-v1.11.0) (2026-12-09)
 
 

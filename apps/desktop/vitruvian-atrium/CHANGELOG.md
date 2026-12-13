@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.111.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.110.1...vitruvian-atrium-v3.111.0) (2026-12-13)
+
+
+### Features
+
+* **vitruvian-sdk,vitruvian-atrium,vitruvian-courier:** add inline message images and Atrium lightbox preview ([#6470](https://github.com/VitruvianSoftware/vitruvian-core/issues/6470)) ([c2d6b83](https://github.com/VitruvianSoftware/vitruvian-core/commit/c2d6b837516b203968139460228eb7b358a74cbb))
+
 ## [3.110.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.110.0...vitruvian-atrium-v3.110.1) (2026-12-12)
 
 

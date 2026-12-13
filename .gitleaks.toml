@@ -90,6 +90,20 @@ paths = ['''^tools/sync-env-secrets/secrets\.example/''']
 description = "Chrome extension manifest key is a public identity key"
 paths = ['''^apps/suites/vitruvian-tabs/extension/src/manifest\.json$''']
 
+# Vitruvian Userkit vendors Stylus verbatim (apps/extensions/chrome/vitruvian-userkit/
+# UPSTREAM.md). Its manifest.json carries Stylus's own Chrome Web Store `key` (a
+# public identity key, which tools/assemble.mjs strips from Userkit's manifest),
+# and token-manager.js carries the OAuth client Stylus publishes in its public
+# repository for its cloud sync: an installed-app client, which Google documents
+# as not confidential. Neither is ours, both are public upstream, and editing them
+# would be a local patch every Stylus sync carries. Scoped to those two files.
+[[allowlists]]
+description = "Stylus's public upstream manifest key and installed-app OAuth client, vendored verbatim"
+paths = [
+    '''^apps/extensions/chrome/vitruvian-userkit/upstream-stylus/src/manifest\.json$''',
+    '''^apps/extensions/chrome/vitruvian-userkit/upstream-stylus/src/background/token-manager\.js$''',
+]
+
 # `cloudflare-token-secret-project` is a reusable-workflow input naming the GCP
 # project that HOLDS the token in Secret Manager. It is a project id, not a
 # credential. regexTarget = "line" because the value itself looks like an
