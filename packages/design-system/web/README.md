@@ -43,6 +43,12 @@ function MetricCard({ title, value }: MetricCardProps) {
 - **`.storybook/main.ts` names its framework and addons by absolute path.** The repo sets `hoist=false` in `.npmrc` (`rules_js` requires pnpm's on-disk layout to match Bazel), so Storybook config resolves plugins via `require.resolve(...)`.
 - **`BUILD` is hand-authored (`# gazelle:ignore`)** so the co-located `ts_project` (`rootDir ./src`, `outDir ./dist`) and Storybook targets stay intact.
 - Stories (`src/**/*.stories.tsx`) are dev-only and excluded from `:lib` and `dist/`.
+- **Vitruvian Userkit ships `tokens.css`, the fonts and brand art** (`:css_assets`) inside its
+  Chrome extension and pins them in `apps/extensions/chrome/vitruvian-userkit/design-system.lock`.
+  Changing one fails `//apps/extensions/chrome/vitruvian-userkit:design_system_lock_test` until
+  you run `bazel run //apps/extensions/chrome/vitruvian-userkit:design_system_lock` and commit the
+  lock, with `Releases: vitruvian-userkit` in the pull request's description: the change then
+  goes out as a Userkit release.
 
 Unlike the per-app packages under `apps/suites/vitruvian-tabs/`, `apps/cli/vitruvian-devx/` and friends, this one is
 platform-level: every app is meant to depend on it, so it lives in `packages/`

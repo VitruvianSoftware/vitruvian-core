@@ -28,7 +28,7 @@ their own toolchains by :build, so gazelle must not generate targets inside them
 # gazelle:exclude upstream-stylus
 # gazelle:exclude upstream-violentmonkey
 
-load("@aspect_rules_js//js:defs.bzl", "js_test")
+load("@aspect_rules_js//js:defs.bzl", "js_binary", "js_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 
@@ -47,6 +47,7 @@ js_test(
     data = HOST_FILES + [
         "tenants.json",
         "tools/assemble.mjs",
+        "tools/design-system-lock.mjs",
     ],
     entry_point = "tests/assemble.test.mjs",
 )
@@ -54,6 +55,35 @@ js_test(
 # Builds both upstreams at their vendored commits and assembles the extension:
 #   bazel run //apps/extensions/chrome/vitruvian-userkit:build -- --out <dir>
 # Not a build action: each upstream installs its own pinned dependencies with pnpm.
+# The design-system files Userkit ships, pinned by sha256, so a change to them
+# is also a change in this folder and goes out in a Userkit release
+# (tools/design-system-lock.mjs explains why).
+DESIGN_SYSTEM_LOCK_DATA = [
+    "design-system.lock",
+    "tools/assemble.mjs",
+    "//packages/design-system/web:css_assets",
+]
+
+js_test(
+    name = "design_system_lock_test",
+    size = "small",
+    args = ["--check"],
+    # The design system's files belong to another package; read them in place.
+    copy_data_to_bin = False,
+    data = DESIGN_SYSTEM_LOCK_DATA,
+    entry_point = "tools/design-system-lock.mjs",
+)
+
+# Rewrites design-system.lock in the source tree:
+#   bazel run //apps/extensions/chrome/vitruvian-userkit:design_system_lock
+js_binary(
+    name = "design_system_lock",
+    args = ["--write"],
+    copy_data_to_bin = False,
+    data = DESIGN_SYSTEM_LOCK_DATA,
+    entry_point = "tools/design-system-lock.mjs",
+)
+
 sh_binary(
     name = "build",
     srcs = ["tools/build.sh"],

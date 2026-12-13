@@ -75,6 +75,7 @@ Adding a third tenant is a new entry there, a new `upstream-*/` folder with its 
 | `host/shell.*` | The toolbar popup and the dashboard |
 | `host/theme.js` | Userkit's theme (system, light or dark), loaded first by Userkit's own pages |
 | `host/framed.css` | Lets a tenant's page fill Userkit's frame (added by the page shim only there) |
+| `design-system.lock`, `tools/design-system-lock.mjs` | The design-system files Userkit ships, pinned, so design changes cut a release |
 | `host/offscreen.*` | The one offscreen document |
 | `tools/assemble.mjs` | Merges two upstream builds into one extension; fails on anything it has no rule for |
 | `tools/build.sh` | Builds each upstream with its own pinned pnpm, assembles, writes licence notices, zips |
@@ -87,6 +88,13 @@ Userkit's own pages (the popup and the dashboard) use the
 `tokens.css`, fonts and brand mark into `userkit/design-system/`, and `host/shell.css` only lays
 out its `.tabs`, `.tab` and `.seg` components. On the mirror, Copybara exports the design system
 to `vendor/design-system`, and `tools/build.sh` reads it from there.
+
+Design changes ship as Userkit releases. `design-system.lock` pins each design-system file the
+extension ships by its sha256, and `:design_system_lock_test` fails when one changes until the
+lock is rewritten (`bazel run //apps/extensions/chrome/vitruvian-userkit:design_system_lock`) in
+the same pull request. That puts the change in this folder, so release-please cuts a Userkit
+release, the mirror gets it and the end-to-end test runs. A pull request scoped to the design
+system then needs `Releases: vitruvian-userkit` in its description.
 
 The theme defaults to **System** (follows the operating system), with **Light** and **Dark** to
 pin one, in the header. Picking one also sets Stylus's "Dark/light mode" and Violentmonkey's

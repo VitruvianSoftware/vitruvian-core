@@ -21,12 +21,14 @@
 # Exports apps/extensions/chrome/vitruvian-userkit to VitruvianSoftware/vitruvian-userkit
 # (export-only; see docs/admin/copybara-sync.md). The mirror is the public source the GPL
 # owes with every release, and releases itself from its own release.yml.
+# packages/design-system/web/src goes along as vendor/design-system (Userkit's pages
+# are styled with it), so a change there is exported too.
 name: Copybara Export (vitruvian-userkit)
 
 on:
     push:
         branches: [main]
-        paths: ["apps/extensions/chrome/vitruvian-userkit/**", "tools/copybara/copy.bara.sky"]
+        paths: ["apps/extensions/chrome/vitruvian-userkit/**", "packages/design-system/web/src/**", "tools/copybara/copy.bara.sky"]
     workflow_dispatch:
         inputs:
             copybara-options:

@@ -270,3 +270,37 @@ test("config: each tenant's theme message reaches Userkit's pages", () => {
   assert.match(config, /"uiTheme":"\$theme"/);
   assert.match(config, /"schemeSwitcher\.enabled":"\$theme"/);
 });
+
+test("design-system lock: lists every shipped file and names the ones that changed", async () => {
+  const { renderLock, lockDiff } =
+    await import("../tools/design-system-lock.mjs");
+  const d = fakeDists();
+  const before = renderLock(d.designSystem);
+  assert.deepEqual(
+    before
+      .split("\n")
+      .filter((l) => l && !l.startsWith("#"))
+      .map((l) => l.split(/\s+/)[1]),
+    [
+      "tokens.css",
+      "brand/medallion.png",
+      "brand/vitruvian-mark.svg",
+      "fonts/OFL.txt",
+      "fonts/plex.woff2",
+    ],
+  );
+  assert.deepEqual(lockDiff(before, before), []);
+  fs.writeFileSync(path.join(d.designSystem, "fonts/plex.woff2"), "new font");
+  fs.writeFileSync(
+    path.join(d.designSystem, "Button.tsx"),
+    "not shipped either",
+  );
+  assert.deepEqual(lockDiff(before, renderLock(d.designSystem)), [
+    "fonts/plex.woff2",
+  ]);
+  assert.deepEqual(
+    lockDiff("", before).length,
+    5,
+    "a missing lock names every file",
+  );
+});
