@@ -72,5 +72,10 @@
     "MATCH_MEDIA",
     "WORKERS"
   ],
-  "badgeColor": "#5980a6"
+  "badgeColor": "#5980a6",
+  "catalog": {
+    "$comment": "The Vitruvian Userkit catalog (vitruvian-core catalog/userkit, published by catalog-publish). publicKey is catalog/public-key.txt in vitruvian-core, the key that signs index.json; catalog_key_test checks they match. tools/assemble.mjs --catalog-index and --catalog-key override both for tests.",
+    "index": "https://vitruviansoftware.dev/userkit/catalog/index.json",
+    "publicKey": "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
+  }
 }

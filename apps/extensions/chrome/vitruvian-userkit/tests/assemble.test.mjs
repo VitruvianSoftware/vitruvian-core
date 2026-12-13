@@ -29,6 +29,7 @@ import vm from "node:vm";
 import {
   assemble,
   injectShim,
+  parseArgs,
   prefixMessageRefs,
   wrapServiceWorker,
 } from "../tools/assemble.mjs";
@@ -269,6 +270,82 @@ test("config: each tenant's theme message reaches Userkit's pages", () => {
   const config = read(d, "userkit/config.js");
   assert.match(config, /"uiTheme":"\$theme"/);
   assert.match(config, /"schemeSwitcher\.enabled":"\$theme"/);
+});
+
+test("config: the catalog's address and key, from tenants.json or the test flags", () => {
+  const d = fakeDists();
+  run(d);
+  const prefix = "(globalThis.__userkit ||= {}).config = ";
+  const configOf = () => {
+    const text = read(d, "userkit/config.js");
+    return JSON.parse(text.slice(prefix.length, text.lastIndexOf(";")));
+  };
+  const spec = JSON.parse(
+    fs.readFileSync(new URL("../tenants.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(configOf().catalog, {
+    index: spec.catalog.index,
+    publicKey: spec.catalog.publicKey,
+  });
+
+  const key = Buffer.alloc(32, 7).toString("base64");
+  assemble({
+    out: d.out,
+    version: "1.2.3",
+    dist: { stylus: d.stylus, vm: d.vm },
+    designSystem: d.designSystem,
+    catalogIndex: "http://127.0.0.1:9/index.json",
+    catalogKey: key,
+  });
+  assert.deepEqual(configOf().catalog, {
+    index: "http://127.0.0.1:9/index.json",
+    publicKey: key,
+  });
+
+  const base = {
+    out: d.out,
+    version: "1.2.3",
+    dist: { stylus: d.stylus, vm: d.vm },
+    designSystem: d.designSystem,
+  };
+  assert.throws(
+    () => assemble({ ...base, catalogIndex: "http://example.com/index.json" }),
+    /must be https:\/\//,
+  );
+  assert.throws(
+    () => assemble({ ...base, catalogKey: "c2hvcnQ=" }),
+    /32 bytes/,
+  );
+  assert.deepEqual(
+    parseArgs([
+      "--out",
+      "o",
+      "--version",
+      "1",
+      "--design-system",
+      "ds",
+      "--catalog-index",
+      "https://x/i.json",
+      "--catalog-key",
+      key,
+    ]).catalogIndex,
+    "https://x/i.json",
+  );
+});
+
+test("pages: the Catalog tab and the install page ship with Userkit", () => {
+  const d = fakeDists();
+  run(d);
+  for (const rel of [
+    "catalog.html",
+    "catalog.js",
+    "catalog-core.js",
+    "catalog.css",
+    "install.html",
+    "install.js",
+  ]) {
+    assert.ok(fs.existsSync(path.join(d.out, "userkit", rel)), rel);
+  }
 });
 
 test("design-system lock: lists every shipped file and names the ones that changed", async () => {

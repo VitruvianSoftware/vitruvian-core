@@ -24,7 +24,8 @@
 // Assembles Vitruvian Userkit from its tenants' built extensions.
 //
 //   node tools/assemble.mjs --out <dir> --version <x.y.z> --dist stylus=<dir> --dist vm=<dir> \
-//     --design-system <packages/design-system/web/src, or vendor/design-system on the mirror>
+//     --design-system <packages/design-system/web/src, or vendor/design-system on the mirror> \
+//     [--catalog-index <url> --catalog-key <base64>]   (tests only: a catalog signed with a test key)
 //
 // Every tenant is an unmodified upstream build. This script only places files
 // and writes Userkit's own: the merged manifest, the service worker that hosts
@@ -78,6 +79,10 @@ export function parseArgs(argv) {
       args[flag.slice(2)] = value;
     } else if (flag === "--design-system") {
       args.designSystem = value;
+    } else if (flag === "--catalog-index") {
+      args.catalogIndex = value;
+    } else if (flag === "--catalog-key") {
+      args.catalogKey = value;
     } else {
       throw new Error(`unknown flag ${flag}`);
     }
@@ -258,7 +263,14 @@ in https://github.com/VitruvianSoftware/vitruvian-core. The fonts
 fonts/OFL.txt.
 `;
 
-export function assemble({ out, version, dist, designSystem }) {
+export function assemble({
+  out,
+  version,
+  dist,
+  designSystem,
+  catalogIndex,
+  catalogKey,
+}) {
   const spec = readJson(path.join(PKG, "tenants.json"));
   const hostDir = path.join(PKG, "host");
   const owner = new Map(); // output path -> who wrote it
@@ -317,8 +329,28 @@ export function assemble({ out, version, dist, designSystem }) {
     "the design system",
   );
 
+  // The catalog Userkit reads, and the key its index must be signed with.
+  // The flags exist for tests, which serve a catalog signed with a test key.
+  const catalog = {
+    index: catalogIndex || spec.catalog.index,
+    publicKey: catalogKey || spec.catalog.publicKey,
+  };
+  if (
+    !/^https:\/\/|^http:\/\/(127\.0\.0\.1|localhost)[:/]/.test(catalog.index)
+  ) {
+    throw new Error(
+      `the catalog index must be https:// (or a local test server), not ${catalog.index}`,
+    );
+  }
+  if (Buffer.from(catalog.publicKey, "base64").length !== 32) {
+    throw new Error(
+      "the catalog public key must be 32 bytes in base64 (an Ed25519 public key)",
+    );
+  }
+
   const config = {
     badgeColor: spec.badgeColor,
+    catalog,
     offscreenReasons: spec.offscreenReasons,
     tenants: tenants.map((t) => ({
       id: t.id,

@@ -42,6 +42,26 @@ js_test(
 )
 
 js_test(
+    name = "catalog_core_test",
+    size = "small",
+    data = ["host/catalog-core.js"],
+    entry_point = "tests/catalog-core.test.mjs",
+)
+
+# The key Userkit trusts is the one that signs the catalog.
+js_test(
+    name = "catalog_key_test",
+    size = "small",
+    # catalog/public-key.txt belongs to another package; read it in place.
+    copy_data_to_bin = False,
+    data = [
+        "tenants.json",
+        "//catalog:public-key.txt",
+    ],
+    entry_point = "tests/catalog-key.test.mjs",
+)
+
+js_test(
     name = "assemble_test",
     size = "small",
     data = HOST_FILES + [
