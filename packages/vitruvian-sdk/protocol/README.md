@@ -284,6 +284,22 @@ next, with no new version:
   Markdown (bold, italic, code, links, strikethrough), drawn styled. An app
   without `ui.messageMarkdown` draws the text as written, marks and all.
 
+Pictures in messages, and showing a picture large (`ui.imagePreview`), come
+after them, again with no new version:
+
+- **`image` and `imageAlt` on `message`**: a picture in the bubble, as a path
+  inside the tool's folder or a `data:` address of a PNG, JPEG, WebP or GIF
+  (`data:image/png;base64,…`), and what it shows, for VoiceOver. It counts
+  toward the page's 262,144 bytes. An app without `ui.imagePreview` draws no
+  picture, so say what it is in `text` too.
+- **A `tap` on a picture**: a `message` with an `image`, or an `image` block,
+  that has an `id` sends `tap`, naming the block, when its picture is pressed.
+  `id` stays optional on both; without one, the picture cannot be pressed.
+- **`preview` on the answer to `ui/event`**: a `uiImagePreview`, a picture to
+  show large over the panel (`source`, and an optional `title` and `caption`).
+  The person closes it. The page stays as it is unless `tree` says otherwise.
+  An app without `ui.imagePreview` ignores it.
+
 ## Changing the protocol
 
 A new message or field needs no new version when an old tool or an old app can

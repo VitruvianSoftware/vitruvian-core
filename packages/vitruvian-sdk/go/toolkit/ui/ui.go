@@ -316,19 +316,24 @@ type ImageOptions struct {
 	Alt toolkit.UIText
 	// Height is in points, up to 300; the app's own when left out.
 	Height float64
+	// ID names the block in its events: with it, an app with
+	// toolkit.FeatureImagePreview sends tap when the picture is pressed.
+	ID string
 }
 
 // Image is a picture: a file in the tool's folder, as a path inside it, or
 // the picture itself as a data: address of a PNG or JPEG.
 func Image(source string, options ...ImageOptions) toolkit.UIBlock {
 	block := toolkit.ImageBlock{Source: source}
+	var id *string
 	if len(options) > 0 {
 		block.Alt = options[0].Alt
 		if options[0].Height > 0 {
 			block.Height = &options[0].Height
 		}
+		id = some(options[0].ID)
 	}
-	return toolkit.UIBlock{Type: "image", Image: &block}
+	return toolkit.UIBlock{Type: "image", ID: id, Image: &block}
 }
 
 // Divider is a line between blocks.
@@ -483,6 +488,15 @@ type MessageOptions struct {
 	// Markdown draws the text as inline Markdown. Requires
 	// FeatureMessageMarkdown; an app without it draws the text as written.
 	Markdown bool
+	// Image is a picture in the bubble: a path inside the tool's folder, or
+	// a data: address of a PNG, JPEG, WebP or GIF. Requires
+	// toolkit.FeatureImagePreview; an app without it draws no picture.
+	Image string
+	// ImageAlt says what the picture shows, for VoiceOver.
+	ImageAlt toolkit.UIText
+	// ID names the block in its events: with it and an Image, pressing the
+	// picture is tap; answer with toolkit.Preview to show it large.
+	ID       string
 	Fallback toolkit.UIText
 }
 
@@ -490,6 +504,7 @@ type MessageOptions struct {
 func Message(body toolkit.UIText, more ...MessageOptions) toolkit.UIBlock {
 	block := toolkit.MessageBlock{Text: body}
 	var fallback toolkit.UIText
+	var id *string
 	if len(more) > 0 {
 		block.Sender = more[0].Sender
 		block.Timestamp = more[0].Timestamp
@@ -503,12 +518,15 @@ func Message(body toolkit.UIText, more ...MessageOptions) toolkit.UIBlock {
 			yes := true
 			block.Markdown = &yes
 		}
+		block.Image = some(more[0].Image)
+		block.ImageAlt = more[0].ImageAlt
+		id = some(more[0].ID)
 		fallback = more[0].Fallback
 	}
 	if fallback == nil {
 		fallback = messagePlainly(block)
 	}
-	return toolkit.UIBlock{Type: "message", Fallback: fallback, Message: &block}
+	return toolkit.UIBlock{Type: "message", ID: id, Fallback: fallback, Message: &block}
 }
 
 func actionsPlainly(block toolkit.ActionsBlock) toolkit.UIText {

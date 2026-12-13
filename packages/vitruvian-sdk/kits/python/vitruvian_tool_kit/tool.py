@@ -120,6 +120,11 @@ class Feature:
     MESSAGE_MARKDOWN = "ui.messageMarkdown"
     """Optional `markdown` on the `message` block: its text is inline
     Markdown, drawn styled. An app without it draws the text as written."""
+    IMAGE_PREVIEW = "ui.imagePreview"
+    """Optional `image` and `imageAlt` on the `message` block, a `tap` when
+    the picture of a `message` or `image` block with an `id` is pressed,
+    and optional `preview` on `UIEventResult`: a picture shown large. An
+    app without it draws no picture in a message and shows no preview."""
 
 
 class CommandRefused(Exception):

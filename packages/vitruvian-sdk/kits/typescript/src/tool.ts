@@ -105,6 +105,8 @@ export const Feature = {
   pinnedBars: "ui.pinnedBars",
   /** Optional `markdown` on the `message` block: its text is inline Markdown, drawn styled. An app without it draws the text as written. */
   messageMarkdown: "ui.messageMarkdown",
+  /** Optional `image` and `imageAlt` on the `message` block, a `tap` when the picture of a `message` or `image` block with an `id` is pressed, and optional `preview` on `UIEventResult`: a picture shown large. An app without it draws no picture in a message and shows no preview. */
+  imagePreview: "ui.imagePreview",
 } as const;
 
 /** A command that will not run. Throw it from a handler; the app is answered with -32010 and `message`. */

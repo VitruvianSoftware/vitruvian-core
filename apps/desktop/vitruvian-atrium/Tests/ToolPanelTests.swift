@@ -202,6 +202,32 @@ enum ToolPanelTests {
                              && ToolPanelImage.resolve("data:image/svg+xml;base64,PHN2Zz4=", in: tool) == nil
                              && ToolPanelImage.resolve("https://example.com/a.png", in: tool) == nil,
                          "anything else draws no picture: outside the folder, missing, not a PNG or JPEG, or remote")
+            let jpeg = Data([0xFF, 0xD8, 0xFF, 0xE0])
+            let webp = Data("RIFF\u{0}\u{0}\u{0}\u{0}WEBPVP8 ".utf8)
+            let gif = Data("GIF89a".utf8)
+            suite.expect(ToolPanelImage.resolve("data:image/jpeg;base64," + jpeg.base64EncodedString(), in: tool)
+                             == .bytes(jpeg)
+                             && ToolPanelImage.resolve("data:image/webp;base64," + webp.base64EncodedString(), in: tool)
+                             == .bytes(webp)
+                             && ToolPanelImage.resolve("data:image/gif;base64," + gif.base64EncodedString(), in: tool)
+                             == .bytes(gif),
+                         "a JPEG, a WebP and a GIF of its own bytes are pictures too (ui.imagePreview)")
+            suite.expect(ToolPanelImage.resolve("data:image/webp;base64,%%%", in: tool) == nil
+                             && ToolPanelImage.resolve("data:image/gif,GIF89a", in: tool) == nil
+                             && ToolPanelImage.resolve("data:image/bmp;base64,Qk0=", in: tool) == nil
+                             && ToolPanelImage.resolve("data:text/html;base64,PGI+", in: tool) == nil,
+                         "a data: address that is not base64, or of another kind, is no picture")
+            suite.expect(ToolPanelImage.resolve("ui/../../other.png", in: tool) == nil
+                             && ToolPanelImage.resolve("ui/../ui/logo.png", in: tool) == nil
+                             && ToolPanelImage.resolve("file:///etc/hosts", in: tool) == nil
+                             && ToolPanelImage.resolve("", in: tool) == nil,
+                         "a path that climbs out of the folder, even to come back, a file: address, or nothing, "
+                             + "is no picture")
+            // A link inside the folder that points out of it is followed, and refused.
+            try? FileManager.default.createSymbolicLink(at: tool.appendingPathComponent("ui/escape.png"),
+                                                        withDestinationURL: root.appendingPathComponent("other.png"))
+            suite.expect(ToolPanelImage.resolve("ui/escape.png", in: tool) == nil,
+                         "a link in the folder to a picture outside it draws no picture")
         }
     }
 }

@@ -323,6 +323,7 @@ func run(cfg config, stdout, stderr io.Writer) error {
 	}
 	// The local API (MCP for Claude and other clients) answers through the very methods the app's requests run.
 	api := localapi.New(s, rpc.NewDispatcher(deps), deps.Notices, log)
+	api.SetMedia(m)     // GET /v1/media/{hash}
 	deps.LocalAPI = api // Settings → Integrations (integrations.*) sets it up
 
 	served := make(chan struct{})

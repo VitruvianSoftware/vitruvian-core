@@ -879,6 +879,44 @@ final class PanelTests: XCTestCase {
         XCTAssertNil(bare.header, "an empty header is left out")
         XCTAssertNil(bare.footer)
     }
+
+    func testAMessageMayCarryAPictureAndAPressOnItIsAnsweredWithAPreview() throws {
+        let page = UITree {
+            message(id: "msg-42", sender: "Alice", text: "Look", image: "data:image/png;base64,iVBORw0KGgo=",
+                    imageAlt: "A chart")
+            message(text: "plain")
+            image("chart.png", alt: "Deploys", id: "chart")
+        }
+        guard case .message(let first) = page.blocks[0].content,
+              case .message(let second) = page.blocks[1].content else { return XCTFail("messages") }
+        XCTAssertEqual(page.blocks[0].id, "msg-42", "a message may name itself, so its picture can be pressed")
+        XCTAssertEqual(first.image, "data:image/png;base64,iVBORw0KGgo=")
+        XCTAssertEqual(first.imageAlt, "A chart")
+        XCTAssertNil(page.blocks[1].id, "a message without an id has none")
+        XCTAssertNil(second.image)
+        XCTAssertNil(second.imageAlt)
+        XCTAssertEqual(page.blocks[2].id, "chart")
+
+        let bench = Bench().hello(versions: #"["1","2"]"#)
+            .app(open("deploys", id: 2))
+            .app(tap("deploys", "msg-42", id: 3))
+            .goodbye()
+        let tool = try bench.tool { tool in
+            tool.panel("deploys", onOpen: { _, _ in page }, onEvent: { _, _, event in
+                XCTAssertEqual(event.block, "msg-42")
+                return .preview(UIImagePreview(source: "data:image/png;base64,iVBORw0KGgo=", title: "chart.png",
+                                               caption: "Alice"))
+            })
+        }
+        XCTAssertEqual(tool.serve(), 0)
+        let written = try bench.written()
+        guard case .result(_, let opened) = written[1] else { return XCTFail("the page") }
+        XCTAssertEqual(try opened["tree"]?.decode(UITree.self), page)
+        XCTAssertEqual(written[2], .result(id: .number(3), value: .object(["preview": .object([
+            "source": .string("data:image/png;base64,iVBORw0KGgo="), "title": .string("chart.png"),
+            "caption": .string("Alice"),
+        ])])))
+    }
 }
 
 // MARK: - Timers

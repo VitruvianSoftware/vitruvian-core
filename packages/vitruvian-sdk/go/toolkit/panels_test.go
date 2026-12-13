@@ -375,13 +375,13 @@ func TestSupportsIsTrueOnlyForWhatTheHelloListed(t *testing.T) {
 		toolkit.FeatureStatusActivity, toolkit.FeatureOpenSettings, toolkit.FeatureChips,
 		toolkit.FeatureSections, toolkit.FeatureNotice, toolkit.FeatureSlot, toolkit.FeatureFolderPicker,
 		toolkit.FeatureActions, toolkit.FeatureMessages, toolkit.FeatureRichRows, toolkit.FeatureComposer,
-		toolkit.FeaturePinnedBars, toolkit.FeatureMessageMarkdown,
+		toolkit.FeaturePinnedBars, toolkit.FeatureMessageMarkdown, toolkit.FeatureImagePreview,
 	}
 	if !reflect.DeepEqual(names, []string{
 		"ui.status", "ui.choice", "preferences.options", "ui.status.activity",
 		"ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
 		"ui.actions", "ui.messages", "ui.richRows", "ui.composer",
-		"ui.pinnedBars", "ui.messageMarkdown",
+		"ui.pinnedBars", "ui.messageMarkdown", "ui.imagePreview",
 	}) {
 		t.Errorf("names %v", names)
 	}
@@ -763,4 +763,49 @@ func TestPinnedBarsAndMessageMarkdown(t *testing.T) {
 	if strings.Contains(string(bare), "header") || strings.Contains(string(bare), "footer") {
 		t.Errorf("an empty header or footer is written: %s", bare)
 	}
+}
+
+func TestMessageImagesAndAPreviewAnswer(t *testing.T) {
+	page := ui.Tree(
+		ui.Message("Look", ui.MessageOptions{ID: "msg-42", Image: "data:image/png;base64,iVBORw0KGgo=", ImageAlt: "A chart"}),
+		ui.Message("plain"),
+		ui.Image("chart.png", ui.ImageOptions{Alt: "Deploys", ID: "chart"}),
+	)
+	written, err := json.Marshal(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var read map[string]any
+	if err := json.Unmarshal(written, &read); err != nil {
+		t.Fatal(err)
+	}
+	blocks, _ := read["blocks"].([]any)
+	first, _ := blocks[0].(map[string]any)
+	second, _ := blocks[1].(map[string]any)
+	third, _ := blocks[2].(map[string]any)
+	if first["id"] != "msg-42" || first["image"] != "data:image/png;base64,iVBORw0KGgo=" || first["imageAlt"] != "A chart" {
+		t.Errorf("the picture is not written: %s", written)
+	}
+	for _, key := range []string{"id", "image", "imageAlt"} {
+		if _, ok := second[key]; ok {
+			t.Errorf("%s written when not asked for: %s", key, written)
+		}
+	}
+	if third["id"] != "chart" {
+		t.Errorf("the image block's id is not written: %s", written)
+	}
+
+	b := (&bench{}).helloOffering(`["1","2"]`).open("deploys", 2).tap("deploys", "msg-42", 3).goodbye()
+	tool := b.tool()
+	tool.Panel("deploys",
+		func(app *toolkit.App, panel *toolkit.PanelHandle) (*toolkit.UITree, error) {
+			return nil, nil
+		},
+		func(app *toolkit.App, panel *toolkit.PanelHandle, event toolkit.PanelEvent) (toolkit.PanelAnswer, error) {
+			return toolkit.Preview(toolkit.UIImagePreview{Source: "chart.png", Title: "chart.png", Caption: "Alice"}), nil
+		})
+	tool.Serve()
+	same(t, b.lines(t)[1:],
+		`{"jsonrpc":"2.0","id":2,"result":{}}`,
+		`{"jsonrpc":"2.0","id":3,"result":{"preview":{"source":"chart.png","title":"chart.png","caption":"Alice"}}}`)
 }

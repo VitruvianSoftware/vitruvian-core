@@ -1053,7 +1053,8 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             features::RICH_ROWS,
             features::COMPOSER,
             features::PINNED_BARS,
-            features::MESSAGE_MARKDOWN
+            features::MESSAGE_MARKDOWN,
+            features::IMAGE_PREVIEW
         ],
         [
             "ui.status",
@@ -1071,7 +1072,8 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             "ui.richRows",
             "ui.composer",
             "ui.pinnedBars",
-            "ui.messageMarkdown"
+            "ui.messageMarkdown",
+            "ui.imagePreview"
         ]
     );
     assert_eq!(
@@ -1552,4 +1554,57 @@ fn pinned_bars_and_message_markdown_are_written() {
     let bare = serde_json::to_value(tree![text("x")].with_header(Vec::new())).unwrap();
     assert!(bare.get("header").is_none(), "an empty header is left out");
     assert!(bare.get("footer").is_none());
+}
+
+#[test]
+fn message_images_and_a_preview_answer_are_written() {
+    use vitruvian_tool_kit::{image, message, UiImagePreview};
+    let page = tree![
+        message("Look")
+            .id("msg-42")
+            .image("data:image/png;base64,iVBORw0KGgo=")
+            .image_alt("A chart"),
+        message("plain"),
+        image("chart.png").alt("Deploys").id("chart"),
+    ];
+    let json = serde_json::to_value(&page).unwrap();
+    assert_eq!(json["blocks"][0]["id"], "msg-42");
+    assert_eq!(
+        json["blocks"][0]["image"],
+        "data:image/png;base64,iVBORw0KGgo="
+    );
+    assert_eq!(json["blocks"][0]["imageAlt"], "A chart");
+    for key in ["id", "image", "imageAlt"] {
+        assert!(
+            json["blocks"][1].get(key).is_none(),
+            "{key} written when not asked for"
+        );
+    }
+    assert_eq!(json["blocks"][2]["id"], "chart");
+
+    let bench = Bench::default()
+        .hello_offering(r#"["1","2"]"#)
+        .open("deploys", 2)
+        .tap("deploys", "msg-42", 3)
+        .goodbye();
+    let mut tool = bench.tool();
+    tool.panel(
+        "deploys",
+        |_app, _panel| Ok(None),
+        |_app, _panel, _event| {
+            Ok(PanelAnswer::Preview(UiImagePreview {
+                source: "chart.png".to_string(),
+                title: Some("chart.png".into()),
+                caption: Some("Alice".into()),
+            }))
+        },
+    );
+    assert_eq!(tool.serve(), 0);
+    assert_eq!(
+        bench.lines()[1..],
+        messages(&[
+            r#"{"jsonrpc":"2.0","id":2,"result":{}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"result":{"preview":{"source":"chart.png","title":"chart.png","caption":"Alice"}}}"#,
+        ])
+    );
 }

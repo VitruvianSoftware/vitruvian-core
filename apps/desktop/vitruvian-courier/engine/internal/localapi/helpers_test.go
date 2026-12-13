@@ -82,9 +82,10 @@ type world struct {
 	api     *localapi.Server
 	pub     *recorder
 	room    string
-	events  []string // the chat's messages, oldest first
-	url     string   // the MCP endpoint
-	dbPath  string   // courier.db (storeOnly)
+	events  []string     // the chat's messages, oldest first
+	url     string       // the MCP endpoint
+	dbPath  string       // courier.db (storeOnly)
+	media   *media.Store // the blobs GET /v1/media/{hash} serves (newWorld only)
 }
 
 // storeOnly is a store and the local API over it, with no networks: enough for the HTTP guards.
@@ -156,6 +157,8 @@ func newWorldLog(t *testing.T, n int, log zerolog.Logger) *world {
 		Version:  "0.5.0-test", DataDir: dir,
 	}
 	w.api = localapi.New(s, rpc.NewDispatcher(deps), w.pub, log)
+	w.api.SetMedia(m)
+	w.media = m
 	st := w.listen(t, localapi.Config{Enabled: true})
 	require.True(t, st.Listening, st.Error)
 	return w

@@ -13,6 +13,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +71,8 @@ type ChatDetail struct {
 
 // Attachment mirrors message attachment metadata from list_messages.
 type Attachment struct {
+	// ID is the media hash GET /v1/media/{hash} serves; empty from an older Courier.
+	ID       string `json:"id"`
 	Type     string `json:"type"`
 	FileName string `json:"fileName"`
 	MimeType string `json:"mimeType"`
@@ -260,6 +264,75 @@ func (c *Client) Accounts(ctx context.Context) ([]Account, error) {
 		return nil, fmt.Errorf("invalid accounts payload from Courier: %w", err)
 	}
 	return out, nil
+}
+
+// mediaMaxResponse is the most FetchMedia ever reads, whatever maxBytes asks for.
+const mediaMaxResponse = 800 * 1024
+
+// ErrMediaTooLarge says Courier could not shrink a picture under the limit asked for.
+var ErrMediaTooLarge = errors.New("the picture is too large to show here")
+
+// FetchMedia downloads one picture from GET /v1/media/{hash}. Courier scales it to fit maxDim pixels and maxBytes
+// bytes when those are above zero. The answer must be an image/* type, and is never read past the byte cap.
+func (c *Client) FetchMedia(ctx context.Context, hash string, maxDim, maxBytes int) (data []byte, mimeType string, err error) {
+	baseURL, token, offline := c.snapshot()
+	if offline {
+		return nil, "", errors.New("offline mode enabled")
+	}
+	if token == "" {
+		return nil, "", ErrUnauthorized
+	}
+	if strings.TrimSpace(hash) == "" {
+		return nil, "", errors.New("no picture to fetch")
+	}
+	q := url.Values{}
+	if maxDim > 0 {
+		q.Set("maxDim", strconv.Itoa(maxDim))
+	}
+	if maxBytes > 0 {
+		q.Set("maxBytes", strconv.Itoa(maxBytes))
+	}
+	target := baseURL + "/v1/media/" + url.PathEscape(hash)
+	if len(q) > 0 {
+		target += "?" + q.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, "", friendlyTransportErr(err)
+	}
+	defer resp.Body.Close()
+
+	limit := mediaMaxResponse
+	if maxBytes > 0 && maxBytes+4096 < limit {
+		limit = maxBytes + 4096
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, "", ErrUnauthorized
+	case http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
+		return nil, "", ErrMediaTooLarge
+	default:
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<12))
+		return nil, "", errors.New(extractHTTPError(raw, fmt.Sprintf("Courier media request failed (%s)", resp.Status)))
+	}
+	mimeType = strings.ToLower(strings.TrimSpace(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0]))
+	if !strings.HasPrefix(mimeType, "image/") {
+		return nil, "", fmt.Errorf("Courier returned %q, not a picture", mimeType)
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
+	if err != nil {
+		return nil, "", friendlyTransportErr(err)
+	}
+	if len(data) > limit {
+		return nil, "", ErrMediaTooLarge
+	}
+	return data, mimeType, nil
 }
 
 // CallTool invokes a Courier stateless MCP tool at POST /v0/mcp.

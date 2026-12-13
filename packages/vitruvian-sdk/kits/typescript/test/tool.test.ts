@@ -914,6 +914,7 @@ test("supports is true only for what the hello listed", () => {
     composer: "ui.composer",
     pinnedBars: "ui.pinnedBars",
     messageMarkdown: "ui.messageMarkdown",
+    imagePreview: "ui.imagePreview",
   });
 });
 
@@ -930,7 +931,7 @@ test("an app that says nothing has none of them", () => {
     );
   expect(tool.serve()).toBe(0);
   expect(has).toEqual(Object.values(Feature).map(() => false));
-  expect(has).toHaveLength(16);
+  expect(has).toHaveLength(17);
 });
 
 test("a choice is built as the protocol's example", () => {
@@ -1330,4 +1331,49 @@ test("pinned bars and message markdown are written", () => {
   const bare = tree([text("x")], { header: [null], footer: [] });
   expect("header" in bare).toBe(false);
   expect("footer" in bare).toBe(false);
+});
+
+test("message images and a preview answer are written", () => {
+  const { message, tree, image } = require("../src/index.js");
+  const page = tree([
+    message("Look", {
+      id: "msg-42",
+      image: "data:image/png;base64,iVBORw0KGgo=",
+      imageAlt: "A chart",
+    }),
+    message("plain"),
+    image("chart.png", { alt: "Deploys", id: "chart" }),
+  ]);
+  expect(page.blocks[0].id).toBe("msg-42");
+  expect(page.blocks[0].image).toBe("data:image/png;base64,iVBORw0KGgo=");
+  expect(page.blocks[0].imageAlt).toBe("A chart");
+  for (const key of ["id", "image", "imageAlt"]) {
+    expect(key in page.blocks[1]).toBe(false);
+  }
+  expect(page.blocks[2].id).toBe("chart");
+
+  const tool = bench
+    .hello('["1","2"]')
+    .app(open("deploys", 2))
+    .app(tap("deploys", "msg-42", 3))
+    .goodbye()
+    .tool((tool) => {
+      tool.panel("deploys", {
+        onOpen: () => undefined,
+        onEvent: () => ({
+          preview: {
+            source: "chart.png",
+            title: "chart.png",
+            caption: "Alice",
+          },
+        }),
+      });
+    });
+  expect(tool.serve()).toBe(0);
+  const written = bench.written();
+  expect(written[2]).toEqual(
+    result(3, {
+      preview: { source: "chart.png", title: "chart.png", caption: "Alice" },
+    }),
+  );
 });

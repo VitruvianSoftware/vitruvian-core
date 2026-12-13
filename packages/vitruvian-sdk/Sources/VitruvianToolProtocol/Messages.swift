@@ -87,6 +87,11 @@ public enum ProtocolFeature: String, CaseIterable, Sendable {
     /// Optional `markdown` on the `message` block: its text is inline
     /// Markdown, drawn styled. An app without it draws the text as written.
     case messageMarkdown = "ui.messageMarkdown"
+    /// Optional `image` and `imageAlt` on the `message` block, a `tap` when
+    /// the picture of a `message` or `image` block with an `id` is pressed,
+    /// and optional `preview` on `UIEventResult`: a picture shown large. An
+    /// app without it draws no picture in a message and shows no preview.
+    case imagePreview = "ui.imagePreview"
 }
 
 /// Every message of the protocol, by its name on the link. From `ui/open`

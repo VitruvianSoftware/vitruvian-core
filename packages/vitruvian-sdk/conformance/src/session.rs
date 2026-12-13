@@ -33,9 +33,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::json::{self, Value};
 use crate::protocol::{
-    check_params, gated_spec, is_text, is_tree, kind_of, misnamed, newer_than, service_spec,
-    Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, INVALID_PARAMS,
-    MAX_LINE_BYTES, MAX_STATUS_AFTER_REFUSAL, METHOD_NOT_FOUND, NOT_IN_USES, UNAVAILABLE, VERSIONS,
+    check_params, gated_spec, is_image_preview, is_text, is_tree, kind_of, misnamed, newer_than,
+    service_spec, Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS,
+    INVALID_PARAMS, MAX_LINE_BYTES, MAX_STATUS_AFTER_REFUSAL, METHOD_NOT_FOUND, NOT_IN_USES,
+    UNAVAILABLE, VERSIONS,
 };
 use crate::pystr;
 
@@ -889,9 +890,15 @@ impl<L: Transport> Run<L> {
                     return Err(Failure::new(newer));
                 }
             }
+            let previewed = self.previewed(result)?;
             let opened = self.opened(result)?;
             if let Some(opened_desc) = opened {
                 said.push_str(&format!(", and {} after a tap on {}", opened_desc, btn));
+            } else if previewed {
+                said.push_str(&format!(
+                    ", and a picture shown large after a tap on {}",
+                    btn
+                ));
             } else if result.get("keep").and_then(|k| k.as_bool()) != Some(true)
                 && nxt.as_ref().map_or(true, |n| json::py_eq(n, &first))
             {
@@ -912,6 +919,27 @@ impl<L: Transport> Run<L> {
             ),
         ]))?;
         Ok(said)
+    }
+
+    /// Whether a tap's answer shows a picture large: a well-formed
+    /// `preview`, to an app that names ui.imagePreview.
+    pub fn previewed(&self, result: &Value) -> Result<bool, Failure> {
+        let preview = match result.get("preview") {
+            Some(v) => v,
+            None => return Ok(false),
+        };
+        if !is_image_preview(preview) {
+            return Err(Failure::new(format!(
+                "a tap's preview is not a picture to show: {}",
+                result.py_repr()
+            )));
+        }
+        if !self.has_feature("ui.imagePreview") {
+            return Err(Failure::new(
+                "a tap was answered with preview, which an app without ui.imagePreview does not show: ask supports first".to_string(),
+            ));
+        }
+        Ok(true)
     }
 
     pub fn opened(&self, result: &Value) -> Result<Option<String>, Failure> {

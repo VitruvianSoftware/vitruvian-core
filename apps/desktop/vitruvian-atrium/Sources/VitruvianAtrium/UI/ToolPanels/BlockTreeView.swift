@@ -79,9 +79,16 @@ package struct BlockTreeContent: Equatable {
         /// (`MessageBlock.markdown`) and it has something to format; nil
         /// draws `text` exactly as written.
         package let markdown: [MessageMarkdownBlock]?
+        /// The picture in the bubble (`MessageBlock.image`), found in the
+        /// tool's folder or in its own bytes; nil for none, or one that
+        /// cannot be drawn.
+        package let image: ToolPanelImage?
+        /// What the picture shows, for VoiceOver and the preview's title.
+        package let imageAlt: String?
 
         package init(sender: String? = nil, text: String, timestamp: String? = nil, outgoing: Bool = false,
-                     avatar: ToolPanelImage? = nil, caption: String? = nil, markdown: [MessageMarkdownBlock]? = nil) {
+                     avatar: ToolPanelImage? = nil, caption: String? = nil, markdown: [MessageMarkdownBlock]? = nil,
+                     image: ToolPanelImage? = nil, imageAlt: String? = nil) {
             self.sender = sender
             self.text = text
             self.timestamp = timestamp
@@ -89,6 +96,8 @@ package struct BlockTreeContent: Equatable {
             self.avatar = avatar
             self.caption = caption
             self.markdown = markdown
+            self.image = image
+            self.imageAlt = imageAlt
         }
     }
 
@@ -154,6 +163,16 @@ package struct BlockTreeContent: Equatable {
         /// Where the block is in the page.
         package let id: Int
         package let kind: Kind
+        /// The block's own `id` in the protocol (`UIBlock.id`), kept for a
+        /// picture or a message, whose press it names. Apart from `id`,
+        /// which numbers the page's items and is never the tool's.
+        package let blockID: String?
+
+        package init(id: Int, kind: Kind, blockID: String? = nil) {
+            self.id = id
+            self.kind = kind
+            self.blockID = blockID
+        }
 
         /// Whether it is a heading that starts a section.
         package var isSection: Bool {
@@ -327,9 +346,18 @@ package struct BlockTreeContent: Equatable {
         func read(_ blocks: [UIBlock], from first: Int) -> [Item] {
             var items: [Item] = []
             for (offset, block) in blocks.enumerated() {
-                if let kind = kind(of: block) { items.append(Item(id: first + offset, kind: kind)) }
+                if let kind = kind(of: block) {
+                    items.append(Item(id: first + offset, kind: kind, blockID: pressable(block)))
+                }
             }
             return items
+        }
+        // A picture's or a message's id: what its press is sent as.
+        func pressable(_ block: UIBlock) -> String? {
+            switch block.content {
+            case .image, .message: return block.id.flatMap { $0.isEmpty ? nil : $0 }
+            default: return nil
+            }
         }
         func kind(of block: UIBlock) -> Kind? {
             let kind: Kind?
@@ -405,7 +433,11 @@ package struct BlockTreeContent: Equatable {
                                         avatar: avatarImg, caption: words(msg.caption),
                                         markdown: msg.markdown == true
                                             ? MessageMarkdown.blocks(text, linkSchemes: ToolPanelHost.linkSchemes)
-                                            : nil))
+                                            : nil,
+                                        image: msg.image.flatMap { src in
+                                            folder.flatMap { ToolPanelImage.resolve(src, in: $0) }
+                                        },
+                                        imageAlt: words(msg.imageAlt)))
             }
             return kind
         }
@@ -507,6 +539,10 @@ package struct BlockTreeView: View {
     package let act: (String, UIEventKind, JSONValue?) -> Void
     /// The person clicked a link block.
     package let follow: (URL) -> Void
+    /// The person pressed a picture, of an `image` block or in a message:
+    /// the block's protocol id when it has one, the picture, and what it
+    /// shows. Nil where pictures open nothing.
+    package let preview: ((String?, ToolPanelImage, String?) -> Void)?
     /// The focus of the view the page is drawn in, when that view keeps one
     /// for every control: a tool's detail in Settings.
     package let focus: FocusState<ExternalToolDetail.Focus?>.Binding?
@@ -527,12 +563,14 @@ package struct BlockTreeView: View {
 
     package init(content: BlockTreeContent, size: BlockTreeContent.Size,
                  act: @escaping (String, UIEventKind, JSONValue?) -> Void, follow: @escaping (URL) -> Void,
+                 preview: ((String?, ToolPanelImage, String?) -> Void)? = nil,
                  focus: FocusState<ExternalToolDetail.Focus?>.Binding? = nil, marksSections: Bool = false,
                  revision: Int = 0, layout: Layout = .stacked) {
         self.content = content
         self.size = size
         self.act = act
         self.follow = follow
+        self.preview = preview
         self.focus = focus
         self.marksSections = marksSections
         self.revision = revision
@@ -607,7 +645,7 @@ package struct BlockTreeView: View {
     private func column(_ items: [BlockTreeContent.Item]) -> some View {
         VStack(alignment: .leading, spacing: metrics.spacing) {
             ForEach(items) { item in
-                block(item.kind)
+                block(item.kind, blockID: item.blockID)
                     .padding(.top, item.isSection && item.id != items.first?.id ? metrics.sectionRoom : 0)
                     .modifier(SettingsSheetMark(anchor: marksSections && item.isSection ? .panelItem(item.id) : nil))
             }
@@ -616,7 +654,7 @@ package struct BlockTreeView: View {
     }
 
     @ViewBuilder
-    private func block(_ kind: BlockTreeContent.Kind) -> some View {
+    private func block(_ kind: BlockTreeContent.Kind, blockID: String?) -> some View {
         switch kind {
         case .text(let text, let style, let lines):
             Text(verbatim: text)
@@ -694,6 +732,7 @@ package struct BlockTreeView: View {
             .controlSize(.small)
         case .image(let image, let alt, let height):
             BlockImage(image: image, alt: alt, height: height, metrics: metrics)
+                .modifier(PressablePicture(image: image, alt: alt, blockID: blockID, open: openPreview))
         case .divider:
             Divider()
         case .link(let title, let url):
@@ -757,7 +796,7 @@ package struct BlockTreeView: View {
                 }
             }
         case .message(let msg):
-            messageBubble(msg)
+            messageBubble(msg, blockID: blockID)
         case .fallback(let text):
             Text(verbatim: text).font(metrics.caption).italic().foregroundStyle(metrics.secondary)
                 .lineLimit(BlockTreeContent.fallbackLines)
@@ -885,7 +924,18 @@ package struct BlockTreeView: View {
         .modifier(Focused(focus: focus, id: blockID + "/" + item.id))
     }
 
-    private func messageBubble(_ msg: BlockTreeContent.Message) -> some View {
+    /// Opens a pressed picture large, the page's fields sent first as for
+    /// any other press. Nil where pictures open nothing.
+    private var openPreview: ((String?, ToolPanelImage, String?) -> Void)? {
+        guard let preview else { return nil }
+        let pending = pending
+        return { block, image, alt in
+            pending.flush()
+            preview(block, image, alt)
+        }
+    }
+
+    private func messageBubble(_ msg: BlockTreeContent.Message, blockID: String?) -> some View {
         let bubbleFill: Color = msg.outgoing
             ? Color.accentColor.opacity(size == .island ? 0.36 : 0.16)
             : metrics.fill
@@ -907,9 +957,14 @@ package struct BlockTreeView: View {
                         .lineLimit(1)
                 }
                 VStack(alignment: .leading, spacing: 3) {
+                    if let image = msg.image {
+                        MessagePicture(image: image, alt: msg.imageAlt, size: size)
+                            .modifier(PressablePicture(image: image, alt: msg.imageAlt, blockID: blockID,
+                                                       open: openPreview))
+                    }
                     if let blocks = msg.markdown {
                         MessageMarkdownText(blocks: blocks, metrics: metrics, follow: follow)
-                    } else {
+                    } else if msg.image == nil || !msg.text.isEmpty {
                         Text(verbatim: msg.text)
                             .font(metrics.body)
                             .foregroundStyle(size == .island ? Color.white : Color.primary)
@@ -1362,6 +1417,104 @@ private struct BlockField: View {
             }
         }
         return kept
+    }
+}
+
+/// The bounds of a picture in a message bubble, so a tall or wide one never
+/// takes over the island or a window. Plain numbers, for the tests.
+package enum MessagePictureLook {
+    /// The widest and tallest a message's picture is drawn, in points.
+    package static func bounds(_ size: BlockTreeContent.Size) -> CGSize {
+        size == .island ? CGSize(width: 200, height: 140) : CGSize(width: 240, height: 180)
+    }
+
+    /// The size a picture of `pixels` is drawn at in a bubble: as large as
+    /// it is, made smaller, never larger, to fit `bounds`, its shape kept.
+    package static func fitted(_ pixels: CGSize, in bounds: CGSize) -> CGSize {
+        guard pixels.width > 0, pixels.height > 0 else { return bounds }
+        let scale = min(1, bounds.width / pixels.width, bounds.height / pixels.height)
+        return CGSize(width: (pixels.width * scale).rounded(), height: (pixels.height * scale).rounded())
+    }
+
+    /// How round a message picture's corners are.
+    package static let cornerRadius: CGFloat = 8
+}
+
+/// A message's picture: read once, fitted to its bounds, its corners
+/// rounded. One that cannot be read shows its alt text, or nothing.
+private struct MessagePicture: View {
+    let image: ToolPanelImage
+    let alt: String?
+    let size: BlockTreeContent.Size
+    @State private var loaded: NSImage?
+    @State private var failed = false
+
+    var body: some View {
+        Group {
+            if let loaded {
+                let drawn = MessagePictureLook.fitted(loaded.size, in: MessagePictureLook.bounds(size))
+                Image(nsImage: loaded)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: drawn.width, height: drawn.height)
+                    .clipShape(RoundedRectangle(cornerRadius: MessagePictureLook.cornerRadius, style: .continuous))
+                    .accessibilityLabel(Text(verbatim: alt ?? ""))
+                    .accessibilityHidden(alt == nil)
+            } else if failed, let alt {
+                Text(verbatim: alt).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(2)
+            } else if !failed {
+                RoundedRectangle(cornerRadius: MessagePictureLook.cornerRadius, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+                    .frame(width: MessagePictureLook.bounds(size).width / 2,
+                           height: MessagePictureLook.bounds(size).height / 2)
+            }
+        }
+        .task(id: image) {
+            loaded = BlockImage.load(image)
+            failed = loaded == nil
+        }
+    }
+}
+
+/// A picture the person may press to see it large: the pointing hand over
+/// it, a button for VoiceOver. Nothing changes where pictures open nothing.
+private struct PressablePicture: ViewModifier {
+    let image: ToolPanelImage?
+    let alt: String?
+    let blockID: String?
+    let open: ((String?, ToolPanelImage, String?) -> Void)?
+
+    /// Whether this picture has pushed the hand, so each push is popped once.
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        if let image, let open {
+            content
+                .contentShape(Rectangle())
+                .onTapGesture { open(blockID, image, alt) }
+                .onHover { inside in
+                    if inside, !hovering {
+                        hovering = true
+                        NSCursor.pointingHand.push()
+                    } else if !inside, hovering {
+                        hovering = false
+                        NSCursor.pop()
+                    }
+                }
+                // A message scrolled away or a panel closed while hovered
+                // gets no exit event: do not leave the hand stuck.
+                .onDisappear {
+                    if hovering {
+                        hovering = false
+                        NSCursor.pop()
+                    }
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { open(blockID, image, alt) }
+        } else {
+            content
+        }
     }
 }
 

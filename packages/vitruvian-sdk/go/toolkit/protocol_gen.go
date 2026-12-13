@@ -159,20 +159,23 @@ type InitializeParams struct {
 	// ui.status.activity, ui.open.settings, ui.chips, ui.sections,
 	// notify.notice, ui.slot, preferences.folder, ui.actions,
 	// ui.messages, ui.richRows, ui.composer, ui.pinnedBars,
-	// ui.messageMarkdown. A name the tool does not know is ignored. An
-	// app before 3.48 sends none, and has none of them; 3.48 and 3.49
-	// send the first three, 3.50 to 3.57 the first four, 3.58 and later
-	// at least the first five. ui.chips is the chips block; ui.sections
-	// is section on a heading and help on a control. notify.notice is
-	// notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose
-	// manifest declares contributes.slot; preferences.folder is picker:
-	// folder on a text preference; ui.actions is the actions block;
-	// ui.messages is the message block; ui.richRows is avatar, badge and
-	// emphasis on rows and list rows; ui.composer is submitTitle,
-	// submitIcon and clearOnSubmit on a field, plus scrollToBottom on
-	// uiTree; ui.pinnedBars is header and footer on uiTree, pinned above
-	// and below the scrolling blocks; ui.messageMarkdown is markdown on
-	// the message block.
+	// ui.messageMarkdown, ui.imagePreview. A name the tool does not know
+	// is ignored. An app before 3.48 sends none, and has none of them;
+	// 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four,
+	// 3.58 and later at least the first five. ui.chips is the chips
+	// block; ui.sections is section on a heading and help on a control.
+	// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for
+	// a tool whose manifest declares contributes.slot; preferences.folder
+	// is picker: folder on a text preference; ui.actions is the actions
+	// block; ui.messages is the message block; ui.richRows is avatar,
+	// badge and emphasis on rows and list rows; ui.composer is
+	// submitTitle, submitIcon and clearOnSubmit on a field, plus
+	// scrollToBottom on uiTree; ui.pinnedBars is header and footer on
+	// uiTree, pinned above and below the scrolling blocks;
+	// ui.messageMarkdown is markdown on the message block;
+	// ui.imagePreview is image and imageAlt on the message block, a tap
+	// when the picture of a message or image block with an id is pressed,
+	// and preview on uiEventResult.
 	Features []string `json:"features,omitempty"`
 }
 
@@ -460,6 +463,27 @@ type UIEventResult struct {
 	// panel the tool does not declare, or one of another place, opens
 	// nothing. A tool cannot open either at any other time.
 	Open *string `json:"open,omitempty"`
+
+	// A picture to show large, over the panel, in answer to what the
+	// person did, such as pressing a message's picture. The page stays as
+	// it is unless tree says otherwise. An app without ui.imagePreview
+	// ignores it.
+	Preview *UIImagePreview `json:"preview,omitempty"`
+}
+
+// UIImagePreview: A picture shown large, over the panel. The person closes
+// it.
+type UIImagePreview struct {
+	// A file in the tool's folder, as a path inside it, or the picture
+	// itself as a data: address of a PNG, JPEG, WebP or GIF
+	// (data:image/png;base64,…).
+	Source string `json:"source"`
+
+	// A line above the picture, such as its file name.
+	Title UIText `json:"title,omitempty"`
+
+	// A line under the picture, such as who sent it and when.
+	Caption UIText `json:"caption,omitempty"`
 }
 
 // UICloseParams: The panel went away: the person closed it, or the app did.
@@ -604,8 +628,9 @@ type UIBlock struct {
 
 	// The block's name within the page, as the events it causes name it.
 	// Required for button, toggle, field, list, choice, chips and
-	// actions; a row with one can be tapped. The same characters as a
-	// command id.
+	// actions; a row with one can be tapped, and, on an app with
+	// ui.imagePreview, so can the picture of an image block or of a
+	// message block with an image. The same characters as a command id.
 	ID *string `json:"id,omitempty"`
 
 	// What an app that does not know this kind draws instead, as plain
@@ -947,7 +972,8 @@ type ProgressBlock struct {
 	Label UIText `json:"label,omitempty"`
 }
 
-// ImageBlock: A picture.
+// ImageBlock: A picture. With an id, an app with ui.imagePreview sends tap
+// when it is pressed; answer with preview to show it large.
 type ImageBlock struct {
 	// A file in the tool's folder, as a path inside it, or the picture
 	// itself as a data: address of a PNG or JPEG. It counts toward the
@@ -1149,6 +1175,17 @@ type MessageBlock struct {
 	// strikethrough), drawn styled. False or left out: plain text. An app
 	// without ui.messageMarkdown draws the text as written.
 	Markdown *bool `json:"markdown,omitempty"`
+
+	// A picture in the bubble: a file in the tool's folder, as a path
+	// inside it, or the picture itself as a data: address of a PNG, JPEG,
+	// WebP or GIF (data:image/png;base64,…). It counts toward the page's
+	// 262,144 bytes. With the block's id, pressing it is the event tap;
+	// answer with preview to show it large. An app without
+	// ui.imagePreview draws no picture: say what it is in text too.
+	Image *string `json:"image,omitempty"`
+
+	// What the picture shows, for VoiceOver.
+	ImageAlt UIText `json:"imageAlt,omitempty"`
 }
 
 // Manifest: The file vitruvian-tool.json at the top of a tool's folder. It
@@ -1434,6 +1471,8 @@ func roundTrip(name string, raw []byte) ([]byte, bool, error) {
 		value = &UIEventParams{}
 	case "UIEventResult":
 		value = &UIEventResult{}
+	case "UIImagePreview":
+		value = &UIImagePreview{}
 	case "UICloseParams":
 		value = &UICloseParams{}
 	case "UIRenderParams":

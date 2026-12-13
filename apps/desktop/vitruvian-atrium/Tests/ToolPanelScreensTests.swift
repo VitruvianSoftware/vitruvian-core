@@ -37,6 +37,9 @@ enum ToolPanelScreensTests {
         messageMarkdownBlocks(suite)
         messageMarkdownLinks(suite)
         messageMarkdownFallsBackToVerbatim(suite)
+        messagePictures(suite)
+        picturesKeepTheirBlockID(suite)
+        messagePictureBounds(suite)
     }
 
     static let id = ExternalToolTests.id
@@ -767,5 +770,100 @@ extension ToolPanelScreensTests {
         } else {
             suite.expect(false, "a message is drawn")
         }
+    }
+
+    /// A message's picture (`MessageBlock.image`, `ui.imagePreview`) is read
+    /// as an `image` block's is: from the tool's folder or its own bytes,
+    /// never from outside; `imageAlt` names it in the person's language.
+    static func messagePictures(_ suite: TestSuite) {
+        ToolPanelTests.folder { root in
+            try? FileManager.default.createDirectory(at: root.appendingPathComponent("ui"), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: root.appendingPathComponent("ui/cat.png").path, contents: Data([1]))
+            let gif = Data("GIF89a".utf8)
+            let drawn = content(#"""
+                {"blocks": [
+                  {"type": "message", "id": "m1", "text": "Look", "image": "ui/cat.png",
+                   "imageAlt": {"en": "A cat", "fr": "Un chat"}},
+                  {"type": "message", "text": "", "image": "data:image/gif;base64,\#(gif.base64EncodedString())"},
+                  {"type": "message", "text": "Away", "image": "../secret.png", "imageAlt": "Secret"},
+                  {"type": "message", "text": "Plain"}
+                ]}
+                """#, language: "fr", folder: root)
+            let messages: [BlockTreeContent.Message] = drawn?.items.compactMap {
+                if case .message(let message) = $0.kind { return message }
+                return nil
+            } ?? []
+            let cat = root.appendingPathComponent("ui/cat.png").resolvingSymlinksInPath().standardizedFileURL
+            guard messages.count == 4 else { return suite.expect(false, "every message is drawn: \(messages)") }
+            suite.expect(messages[0].image == .file(cat) && messages[0].imageAlt == "Un chat"
+                             && messages[0].text == "Look",
+                         "a message's picture is found in the tool's folder, named in the person's language")
+            suite.expect(messages[1].image == .bytes(gif) && messages[1].imageAlt == nil && messages[1].text.isEmpty,
+                         "a message's picture may be its own bytes, a GIF among them, with no words beside it")
+            suite.expect(messages[2].image == nil && messages[2].imageAlt == "Secret",
+                         "a message's picture outside the tool's folder is not drawn")
+            suite.expect(messages[3].image == nil && messages[3].imageAlt == nil,
+                         "a message with no picture has none")
+        }
+        let nowhere = content(#"{"blocks": [{"type": "message", "text": "Hi", "image": "ui/cat.png"}]}"#)
+        if case .message(let message)? = nowhere?.items.first?.kind {
+            suite.expect(message.image == nil, "with no folder to look in, a message's picture is not drawn")
+        } else {
+            suite.expect(false, "a message with a picture and no folder is still drawn")
+        }
+        let decoded = try? JSONDecoder().decode(UIBlock.self, from: Data(#"""
+            {"type": "message", "id": "m9", "text": "Hi", "image": "ui/a.webp", "imageAlt": "A"}
+            """#.utf8))
+        if case .message(let block)? = decoded?.content {
+            suite.expect(decoded?.id == "m9" && block.image == "ui/a.webp" && block.imageAlt?.text(for: "en") == "A",
+                         "a message block's image, imageAlt and id are read from the page")
+        } else {
+            suite.expect(false, "a message block with a picture is read: \(String(describing: decoded))")
+        }
+    }
+
+    /// A picture's or a message's own id is kept apart from the item's place
+    /// in the page, so pressing it names the block; no other kind keeps one,
+    /// and a search's `keeping` keeps it. (An empty id refuses the page.)
+    static func picturesKeepTheirBlockID(_ suite: TestSuite) {
+        let drawn = content(#"""
+            {"header": [{"type": "message", "id": "0", "text": "pinned"}],
+             "blocks": [
+              {"type": "image", "id": "photo", "source": "data:image/png;base64,iVBORw==", "alt": "Photo"},
+              {"type": "image", "source": "data:image/png;base64,iVBORw=="},
+              {"type": "button", "id": "go", "title": "Go"},
+              {"type": "message", "id": "m2", "text": "Hi"}
+            ]}
+            """#, folder: URL(fileURLWithPath: "/nonexistent"))
+        let all = drawn?.allItems ?? []
+        suite.expect(all.map(\.id) == [0, 1, 2, 3, 4] && all.map(\.blockID) == ["0", "photo", nil, nil, "m2"],
+                     "a picture and a message keep their own id beside their place; a button and a picture with "
+                         + "none keep none, and the places stay numbered 0 to 4: \(all.map(\.blockID))")
+        if case .image(let image, let alt, _)? = all.dropFirst().first?.kind {
+            suite.expect(image == .bytes(Data([0x89, 0x50, 0x4E, 0x47])) && alt == "Photo",
+                         "an image block's picture of its own bytes is drawn with its alt text")
+        } else {
+            suite.expect(false, "an image block is drawn as a picture")
+        }
+        let kept = drawn?.keeping([1, 4])
+        suite.expect(kept?.allItems.map(\.blockID) == ["photo", "m2"] && kept?.allItems.map(\.id) == [1, 4],
+                     "a search keeps a picture's and a message's own id")
+    }
+
+    /// A message's picture is drawn no larger than its place allows, its
+    /// shape kept, and never made larger than it is.
+    static func messagePictureBounds(_ suite: TestSuite) {
+        let island = MessagePictureLook.bounds(.island)
+        let standard = MessagePictureLook.bounds(.standard)
+        suite.expect(island.width < standard.width && island.height < standard.height,
+                     "a message's picture is smaller in the island than in a window")
+        suite.expect(MessagePictureLook.fitted(CGSize(width: 2000, height: 1000), in: CGSize(width: 240, height: 180))
+                         == CGSize(width: 240, height: 120)
+                         && MessagePictureLook.fitted(CGSize(width: 300, height: 900), in: CGSize(width: 240, height: 180))
+                         == CGSize(width: 60, height: 180),
+                     "a wide picture fits the width and a tall one the height, their shapes kept")
+        suite.expect(MessagePictureLook.fitted(CGSize(width: 40, height: 30), in: standard) == CGSize(width: 40, height: 30)
+                         && MessagePictureLook.fitted(.zero, in: standard) == standard,
+                     "a small picture is drawn at its own size, never enlarged; one with no size takes the bounds")
     }
 }

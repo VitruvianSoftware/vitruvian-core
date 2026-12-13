@@ -129,12 +129,19 @@ package enum ToolPanelImage: Equatable, Sendable {
     /// The picture's own bytes, from a `data:` address.
     case bytes(Data)
 
+    /// The `data:` addresses a picture may be: a PNG, a JPEG, a WebP or a
+    /// GIF, in base64. Nothing else is decoded, so an SVG, say, which can
+    /// carry scripts and links, is never drawn.
+    package static let dataPrefixes = ["data:image/png;base64,", "data:image/jpeg;base64,",
+                                       "data:image/webp;base64,", "data:image/gif;base64,"]
+
     /// The picture `source` names, or nil for one the app does not draw: a
     /// path that leaves the folder, a file that is not there, or a `data:`
-    /// address that is not a PNG or a JPEG in base64.
+    /// address that is not a PNG, JPEG, WebP or GIF in base64. A web
+    /// address is never fetched.
     package static func resolve(_ source: String, in folder: URL) -> ToolPanelImage? {
         if source.hasPrefix("data:") {
-            for kind in ["data:image/png;base64,", "data:image/jpeg;base64,"] where source.hasPrefix(kind) {
+            for kind in dataPrefixes where source.hasPrefix(kind) {
                 return Data(base64Encoded: String(source.dropFirst(kind.count))).map(ToolPanelImage.bytes)
             }
             return nil
