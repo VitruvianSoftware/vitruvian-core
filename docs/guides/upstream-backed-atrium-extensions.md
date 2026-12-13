@@ -248,7 +248,7 @@ Every extension's `SYNC.md` must be self-contained so an agent or maintainer can
 
 ### 4.3 Hands-Off Weekly Sync Routine
 
-Just like [God's Eye View](../../apps/web/gods-eye-view/upstream/SYNC.md) and [Vitruvian Atrium](../../apps/desktop/vitruvian-atrium/upstream/SYNC.md), weekly sync PRs run hands-off through a single scheduled Claude Code cloud routine pointing at the **umbrella runbook** [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md):
+Just like [God's Eye View](../../apps/web/gods-eye-view/upstream/SYNC.md) and [Vitruvian Atrium](../../apps/desktop/vitruvian-atrium/upstream/SYNC.md) (all indexed together with `tinkerglass` in the [repo-wide upstream sync registry](./upstream-sync.md)), weekly sync PRs run hands-off through a single scheduled Claude Code cloud routine pointing at the **umbrella runbook** [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md):
 
 - **One routine covers every extension:** Adding a new extension to the registry table in [`apps/extensions/atrium/SYNC.md`](../../apps/extensions/atrium/SYNC.md) enrolls it in Monday syncs immediately with zero extra routine setup.
 - **Cloud-session contract for every `SYNC.md`:**

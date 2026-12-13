@@ -155,6 +155,7 @@ jobs:
             VitruvianSoftware/vitruvian-deck
             VitruvianSoftware/vitruvian-wand
             VitruvianSoftware/vitruvian-party
+            VitruvianSoftware/tinkerglass
           NOTIFY_BIN: ${{ steps.notify-bin.outputs.path }}
         run: '"$NOTIFY_BIN"'
 

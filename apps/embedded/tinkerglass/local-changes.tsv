@@ -1,0 +1,22 @@
+# How apps/embedded/tinkerglass differs from upstream tinkerglass-org/tinkerglass.
+#
+# This copy is upstream at the base commit below, plus exactly the changes listed here,
+# each with why. `bazel run //apps/embedded/tinkerglass:track_upstream -- check`
+# proves it; `sync` moves the base and rewrites the line itself. Paths are relative to
+# apps/embedded/tinkerglass; a path ending in / covers a directory prefix.
+# See UPSTREAM.md and SYNC.md.
+#
+# change: added (only here), modified (both, but different), deleted (only upstream)
+# base	f5042f0e659ed44044d432cf1161fec74ce1bbb6	tree	646c59940184ddab8df1af4e3b645648dbd153c9
+# path	change	why
+.github/	deleted	Upstream GitHub Actions workflows are replaced by monorepo workflows under .github/workflows/.
+.release-please-manifest.json	added	Release-please version manifest pinning tinkerglass in the monorepo.
+BUILD	added	Hermetic Bazel build, test, release zip, upstream tracking, and delivery targets.
+OWNERS	added	Monorepo code ownership (@VitruvianSoftware/platform-team).
+SYNC.md	added	Upstream sync runbook for apps/embedded/tinkerglass.
+UPSTREAM.md	added	Upstream tracking notes and pinned commit metadata.
+catalog-info.yaml	added	Backstage catalog entry for tinkerglass.
+host_tools/	added	Hermetic Bazel build/test runner (host_tools/scripts/tg_bazel.sh), release publisher (host_tools/src/publish/), and version lockstep test.
+local-changes.tsv	added	Machine-checked upstream diff ledger.
+release-please-config.json	added	Release-please configuration for tinkerglass-vX.Y.Z releases.
+version.bzl	added	Single Starlark version pin shared by BUILD and release-please.

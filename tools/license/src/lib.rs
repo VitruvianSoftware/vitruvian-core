@@ -67,6 +67,8 @@ const EXEMPT_PREFIXES: &[&str] = &[
     // Vendored MIT upstream Handy assets and transcribe.cpp headers
     "apps/extensions/atrium/vitruvian-scribe/upstream/",
     "apps/extensions/atrium/vitruvian-scribe/third_party/",
+    // AGPL-3.0-or-later upstream-tracked tree, kept with its upstream headers
+    "apps/embedded/tinkerglass/",
 ];
 
 /// Whether verify.sh's filters drop this `git ls-files` line.
@@ -320,6 +322,7 @@ mod tests {
             "apps/desktop/vitruvian-code/macos/claude-helper/bundle/claude-helper.mjs",
             "apps/desktop/vitruvian-code/macos/Sources/VitruvianCodeUI/Resources/mermaid.min.js",
             "apps/desktop/vitruvian-courier/a.swift",
+            "apps/embedded/tinkerglass/host/main.js",
             "bazel-/x.go",
         ] {
             assert!(is_exempt(p), "{p}");

@@ -912,6 +912,9 @@ pub fn check_pnpm_pin(ctx: &Context) {
 /// `grep -qiE '(^|[[:space:]])pnpm([[:space:]]|$)'`
 fn mentions_pnpm(content: &str) -> bool {
     for line in content.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
         let lower = line.to_ascii_lowercase();
         // Find each occurrence of "pnpm" and check word boundaries.
         let mut start = 0;
@@ -1971,8 +1974,11 @@ jobs:
         assert!(mentions_pnpm("RUN pnpm install"));
         assert!(mentions_pnpm("pnpm build"));
         assert!(mentions_pnpm("RUN corepack enable && pnpm"));
-        // Not standalone: part of another word.
+        // Not standalone: part of another word or a Dockerfile comment.
         assert!(!mentions_pnpm("RUN pnpmx install"));
+        assert!(!mentions_pnpm(
+            "# Node, pnpm at the version package.json names"
+        ));
         // But at end of line is fine.
         assert!(mentions_pnpm("corepack enable pnpm"));
     }

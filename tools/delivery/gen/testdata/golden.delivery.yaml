@@ -61,6 +61,10 @@
 #   - stripe  kind=pulumi  run=//infrastructure/pulumi/platform/stripe:up  envs=sandbox,production  promotion=push-all
 #       paths:  infrastructure/pulumi/platform/stripe/
 #       render: transcribed
+#   - tinkerglass  kind=publish  run=//apps/embedded/tinkerglass:publish  envs=beta,production  promotion=release:tinkerglass-v
+#       paths:  apps/embedded/tinkerglass/
+#       except: apps/embedded/tinkerglass/catalog-info\.yaml apps/embedded/tinkerglass/docs/ apps/embedded/tinkerglass/OWNERS apps/embedded/tinkerglass/CHANGELOG\.md apps/embedded/tinkerglass/AGENTS\.md apps/embedded/tinkerglass/UPSTREAM\.md apps/embedded/tinkerglass/SYNC\.md apps/embedded/tinkerglass/local-changes\.tsv apps/embedded/tinkerglass/(.*/)?README\.md$
+#       render: transcribed
 #   - vitruvian-atrium  kind=publish  run=//apps/desktop/vitruvian-atrium:publish  envs=beta,production  promotion=release:vitruvian-atrium-v
 #       paths:  apps/desktop/vitruvian-atrium/
 #       render: transcribed from .github/workflows/vitruvian-atrium-release.yaml job "package"
@@ -189,6 +193,7 @@ jobs:
       affected_oauth_user_inspector_identity: ${{ steps.manifest.outputs.affected_oauth_user_inspector_identity }}
       affected_pagerduty: ${{ steps.manifest.outputs.affected_pagerduty }}
       affected_stripe: ${{ steps.manifest.outputs.affected_stripe }}
+      affected_tinkerglass: ${{ steps.manifest.outputs.affected_tinkerglass }}
       affected_vitruvian_atrium: ${{ steps.manifest.outputs.affected_vitruvian_atrium }}
       affected_vitruvian_deck: ${{ steps.manifest.outputs.affected_vitruvian_deck }}
       affected_vitruvian_tabs_api: ${{ steps.manifest.outputs.affected_vitruvian_tabs_api }}
@@ -256,7 +261,7 @@ jobs:
           # The units THIS workflow delivers. The engine judges only these, so
           # one app's workflow never pays for another app's target-determinator
           # sweep. A name the engine cannot find fails the manifest open.
-          ORCHESTRATE_UNITS: charts gravastar-mouse-publish oauth-user-inspector oauth-user-inspector-identity pagerduty stripe vitruvian-atrium vitruvian-deck vitruvian-tabs-api vitruvian-tabs-build-stack vitruvian-tabs-dev-latest vitruvian-tabs-identity vitruvian-tabs-web zitadel-apps
+          ORCHESTRATE_UNITS: charts gravastar-mouse-publish oauth-user-inspector oauth-user-inspector-identity pagerduty stripe tinkerglass vitruvian-atrium vitruvian-deck vitruvian-tabs-api vitruvian-tabs-build-stack vitruvian-tabs-dev-latest vitruvian-tabs-identity vitruvian-tabs-web zitadel-apps
         run: bazel run //tools/delivery/orchestrate -- --out delivery-manifest.json
       - name: Upload the delivery manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

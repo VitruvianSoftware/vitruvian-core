@@ -17,6 +17,8 @@ Every registered extension matches its upstream's latest commit plus only the ch
 | `vitruvian-hub` | `//apps/extensions/atrium/vitruvian-hub:track_upstream` | [`vitruvian-hub/SYNC.md`](./vitruvian-hub/SYNC.md) | `feat(vitruvian-hub): sync upstream DashHub` |
 | `vitruvian-scribe` | `//apps/extensions/atrium/vitruvian-scribe:track_upstream` | [`vitruvian-scribe/SYNC.md`](./vitruvian-scribe/SYNC.md) | `feat(vitruvian-scribe): sync upstream Handy` |
 
+> **Other upstream-tracked components repo-wide:** Non-Atrium components (`gods-eye-view`, `vitruvian-atrium`, and embedded `tinkerglass`) are registered in the central repo-wide registry [`docs/guides/upstream-sync.md`](../../../docs/guides/upstream-sync.md). If a repo-wide scheduled sync runs from this entrypoint, consult [`docs/guides/upstream-sync.md`](../../../docs/guides/upstream-sync.md) so `tinkerglass` (`//apps/embedded/tinkerglass:track_upstream`) and siblings are discovered automatically.
+
 ## Where the work happens (cloud routine & local sessions)
 
 `agent-guard` blocks raw git writes (`git add`, `commit`, `push`, `checkout -b`, …) and `//tools/git:commit` refuses in the main checkout. In a scheduled cloud session, the main checkout already sits on a session-assigned branch (`claude/...`), and `//tools/worktree` cannot reuse a branch already checked out there. Follow these rules in order:

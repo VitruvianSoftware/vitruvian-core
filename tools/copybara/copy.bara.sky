@@ -979,6 +979,30 @@ COMPONENTS = [
         "export_only": True,
         "export_transformations": _mini_party_export_transforms(),
     },
+    # tinkerglass: EXPORT-ONLY mirror of apps/embedded/tinkerglass (AGPL-3.0-or-later),
+    # open-source mod platform for DJI Goggles 3.
+    {
+        "name": "tinkerglass",
+        "repo": "tinkerglass",
+        "subtree": "apps/embedded/tinkerglass",
+        "standalone_rev_id": "TINKERGLASS_REV_ID",
+        "mode": "SQUASH",
+        "standalone_only": [],
+        # Monorepo-only build, metadata, release-please, and upstream-tracking files.
+        "origin_only_exclude": [
+            "apps/embedded/tinkerglass/BUILD",
+            "apps/embedded/tinkerglass/version.bzl",
+            "apps/embedded/tinkerglass/OWNERS",
+            "apps/embedded/tinkerglass/catalog-info.yaml",
+            "apps/embedded/tinkerglass/release-please-config.json",
+            "apps/embedded/tinkerglass/.release-please-manifest.json",
+            "apps/embedded/tinkerglass/local-changes.tsv",
+            "apps/embedded/tinkerglass/UPSTREAM.md",
+            "apps/embedded/tinkerglass/SYNC.md",
+            "apps/embedded/tinkerglass/host_tools/**",
+        ],
+        "export_only": True,
+    },
 ]
 
 def _make_skip_guard(workflow_name, peer_label, origin_desc):

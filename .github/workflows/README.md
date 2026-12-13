@@ -255,3 +255,17 @@ When any price changes within the `--max-change` bound (default 50%), it mints
 the sync App token and opens or updates `chore(agents): refresh model prices` on
 `chore/model-prices` with the `old → new` table in the pull request body. See
 [`tools/model-prices/README.md`](../../tools/model-prices/README.md).
+
+### `*-upstream-watch.yaml` — daily upstream tracking issues
+
+Daily read-only scheduled workflows that run each tracked component's `:track_upstream`
+binary (`status --markdown --previous-body ...`) and maintain **one** GitHub tracking
+issue per upstream repository (created when `behind + drift > 0`, refreshed daily,
+commented only on new upstream landings, and closed automatically when caught up).
+See the central registry [`docs/guides/upstream-sync.md`](../../docs/guides/upstream-sync.md):
+
+- `vitruvian-atrium-upstream-watch.yaml` (`//apps/desktop/vitruvian-atrium:track_upstream`)
+- `gods-eye-view-upstream-watch.yaml` (`//apps/web/gods-eye-view:track_upstream`)
+- `vitruvian-hub-upstream-watch.yaml` (`//apps/extensions/atrium/vitruvian-hub:track_upstream`)
+- `vitruvian-scribe-upstream-watch.yaml` (`//apps/extensions/atrium/vitruvian-scribe:track_upstream`)
+- `tinkerglass-upstream-watch.yaml` (`//apps/embedded/tinkerglass:track_upstream`)
