@@ -1,0 +1,157 @@
+@import 'vars.css';
+
+@media screen and (max-width: 850px), compact {
+  :root[data-ui-theme="dark"] {
+    --header-shadow: 0 0 3rem .5rem #000;
+  }
+  .usercss body {
+    display: flex;
+    flex-direction: column;
+  }
+  #header {
+    $iconPad: 4px;
+    flex: 0;
+    height: unset;
+    width: 100%;
+    position: sticky;
+    overflow: visible;
+    border-right: none;
+    border-bottom: 1px dashed var(--c65);
+    padding: $pad05;
+    .popup-window & {
+      padding-right: calc($pad + $iconPad + 16px);
+    }
+    flex-flow: row wrap;
+    align-items: center;
+    align-content: start;
+    gap: $pad05;
+    &.sticky {
+      box-shadow: var(--header-shadow, 0 0 3rem -.75rem);
+    }
+    details > :not(summary) {
+      margin-left: 0;
+    }
+    summary::marker {
+      content: none;
+    }
+    h2 {
+      font-size: 14px;
+      height: 20px;
+      display: flex;
+      align-items: center;
+      padding: 0 $iconPad;
+      margin: 0 -$iconPad;
+    }
+    button {
+      height: var(--input-height); /* some buttons may be icons */
+    }
+    .i {
+      font-size: 0;
+      &::after {
+        font: var(--icon-font);
+      }
+    }
+  }
+  #header.sticky .hide-if-sticky,
+  .hide-if-compact {
+    display: none !important;
+  }
+  #basic-info {
+    flex: 100;
+    max-width: 100%;
+  }
+  #basic-info-name {
+    order: -1;
+    min-width: 10em;
+    max-width: 100%;
+    overflow: hidden;
+    padding: 1px; /* to fit the focus outline on the input */
+  }
+  #enabled-label {
+    order: -1;
+    input {
+      margin-left: $pad025;
+    }
+  }
+  #name {
+    field-sizing: content;
+    max-width: 100%;
+  }
+  #cancel-button {
+    background: none;
+    border: none;
+    padding: 0;
+  }
+  #details-wrapper {
+    display: flex;
+    align-items: center;
+    flex-flow: row wrap;
+    margin: 0;
+    gap: $pad05;
+    > details {
+      border: 1px solid transparent;
+    }
+    > details[open] {
+      z-index: 50;
+      background: var(--bg);
+      border-color: var(--c80);
+      &:hover, &:focus-within {
+        z-index: 51;
+      }
+      > summary {
+        color: var(--accent-1);
+        + * {
+          position: absolute;
+          overflow: hidden auto;
+          max-height: var(--max-height, 25vh);
+          max-width: calc(100vw - 2 * $pad);
+          width: max-content;
+          background: var(--bg);
+          box-shadow: 0 6px 20px rgba(0, 0, 0, .3);
+          padding: $pad;
+        }
+      }
+    }
+  }
+  #options > main {
+    display: flex;
+    flex-wrap: wrap;
+    > :first-child {
+      margin: 0 1em 0 0;
+    }
+    > :nth-child(n + 2) {
+      margin: 0;
+    }
+  }
+  @media (max-height: 500px) {
+    #details-wrapper {
+      --max-height: 50px;
+    }
+  }
+  #toc,
+  .lint-report-container {
+    max-width: 50vw;
+  }
+  #publish[open],
+  #lint:not([open]) {
+    flex: 0 0 auto;
+    overflow-x: hidden;
+  }
+  #publish dd {
+    white-space: normal;
+    max-height: 1.25em;
+  }
+  #lint {
+    padding: 0 4px;
+  }
+  #sections {
+    padding: 0;
+  }
+  .section {
+    padding: $pad05;
+  }
+  .single-editor {
+    overflow: hidden;
+    flex: 1;
+  }
+}

@@ -1,0 +1,143 @@
+/**
+ * Copyright (c) 2026 VitruvianSoftware
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ * SOFTWARE.
+ */
+
+/* Userkit's popup and dashboard, built from the Vitruvian design system:
+   tokens.css (loaded first) supplies the colours, type, spacing and the
+   .tabs / .tab / .seg / .seg-opt components; this file only lays them out.
+   Theme: <html data-theme> is set by theme.js (system, light or dark). */
+
+html,
+body {
+  height: 100%;
+}
+body {
+  display: flex;
+  flex-direction: column;
+  font-size: 13px;
+  line-height: 1.4;
+}
+body.popup {
+  width: 460px;
+  height: 580px;
+}
+
+/* ── Header: brand, tenant tabs, theme ───────────────────────────────────── */
+.bar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-5);
+  padding: 0 var(--space-4);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-divider);
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--hit-1);
+}
+.brand img {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.wordmark {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+  white-space: nowrap;
+}
+.wordmark b {
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+/* The tabs sit on the header's bottom rule, so the selected tab's accent
+   underline lands on it. */
+.bar .tabs {
+  align-self: stretch;
+  border-bottom: 0;
+}
+.bar .tab {
+  display: flex;
+  align-items: center;
+  margin-bottom: 0;
+}
+.bar .tab::after {
+  bottom: -1px;
+}
+
+.theme {
+  margin-left: auto;
+}
+.theme .seg-opt {
+  padding: 5px var(--space-3);
+  font-size: 10px;
+}
+/* tokens.css hides the radio itself; keep keyboard focus visible on its label. */
+.seg-opt:has(input:focus-visible) {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: -2px;
+}
+
+/* The popup is narrow: the tabs take a row of their own under the brand. */
+body.popup .bar .tabs {
+  order: 3;
+  flex-basis: 100%;
+  margin-inline: calc(-1 * var(--space-4));
+  padding-inline: var(--space-2);
+  border-top: 1px solid var(--color-line);
+}
+body.popup .bar .tab {
+  min-height: 38px;
+}
+body.dashboard .bar .tab {
+  min-height: var(--hit-1);
+}
+
+/* ── The tenant's own page ───────────────────────────────────────────────── */
+main {
+  flex: 1;
+  position: relative;
+  background: var(--color-bg);
+}
+main iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+main iframe[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tab::after {
+    transition: none;
+  }
+}

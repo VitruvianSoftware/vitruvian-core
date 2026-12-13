@@ -1,0 +1,10 @@
+{
+  "extName": {
+    "message": "Vitruvian Userkit",
+    "description": "Extension name"
+  },
+  "extDescription": {
+    "message": "Your own styles and scripts for any website, in one extension. Built on Stylus and Violentmonkey.",
+    "description": "Extension description in the Chrome Web Store and on chrome://extensions"
+  }
+}

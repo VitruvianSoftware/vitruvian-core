@@ -492,6 +492,19 @@ var syncedProjects = []syncedProject{
 		Description:    "Vitruvian Tool SDK: build extensions for Vitruvian Atrium with the protocol, the Swift kit and the vitruvian-tool command",
 	},
 	{
+		// Vitruvian Userkit (apps/extensions/chrome/vitruvian-userkit): Stylus and
+		// Violentmonkey as tenants of one Chrome extension, GPL-3.0. Export-only:
+		// developed here; the mirror is the public source the GPL owes and releases
+		// itself (its own release.yml tags vX.Y.Z and attaches the extension zip).
+		// Name uppercase-snakes to VITRUVIAN_USERKIT_SYNC_SSH_KEY, consumed by
+		// copybara-export-vitruvian-userkit.yaml.
+		Name:           "vitruvian-userkit",
+		StandaloneRepo: "vitruvian-userkit",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Vitruvian Userkit: your own styles and scripts for any website. Stylus and Violentmonkey in one Chrome extension (GPL-3.0)",
+	},
+	{
 		// Vitruvian GitHub for Vitruvian Atrium (apps/extensions/atrium/vitruvian-github).
 		// Export-only: developed here, released from the mirror, whose own
 		// release.yml tags vX.Y.Z and attaches the tool's zip, which

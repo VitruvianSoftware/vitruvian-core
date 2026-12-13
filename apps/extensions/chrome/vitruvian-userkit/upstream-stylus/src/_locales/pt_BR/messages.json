@@ -1,0 +1,1473 @@
+{
+  "addStyleLabel": {
+    "message": "Escrever novo estilo"
+  },
+  "addStyleTitle": {
+    "message": "Adicionar Estilo"
+  },
+  "alphaChannel": {
+    "message": "Opacidade"
+  },
+  "appliesAdd": {
+    "message": "Adicionar"
+  },
+  "appliesDisplay": {
+    "message": "Aplica-se a: $applies$",
+    "placeholders": {
+      "applies": {
+        "content": "$1"
+      }
+    }
+  },
+  "appliesDisplayTruncatedSuffix": {
+    "message": "e mais"
+  },
+  "appliesDomainOption": {
+    "message": "URLs no domínio"
+  },
+  "appliesHelp": {
+    "message": "Use os controles \"Aplica-se a\" para limitar a quais URLs o código desta seção se aplica."
+  },
+  "appliesLabel": {
+    "message": "Aplica-se a"
+  },
+  "appliesLineWidgetLabel": {
+    "message": "Mostrar informações de \"Aplica-se a\""
+  },
+  "appliesLineWidgetWarning": {
+    "message": "Não funciona com CSS minificado"
+  },
+  "appliesRegexpOption": {
+    "message": "URLs correspondentes a regexp"
+  },
+  "appliesRemove": {
+    "message": "Remover"
+  },
+  "appliesRemoveError": {
+    "message": "Não é possível remover a última entrada de 'aplica-se a'"
+  },
+  "appliesToEverything": {
+    "message": "Tudo"
+  },
+  "appliesUrlPrefixOption": {
+    "message": "URLs que começam com"
+  },
+  "applyAllUpdates": {
+    "message": "Aplicar todas as atualizações"
+  },
+  "author": {
+    "message": "Autor"
+  },
+  "checkAllUpdates": {
+    "message": "Verificar atualizações para todos os estilos"
+  },
+  "checkAllUpdatesForce": {
+    "message": "Check novamente, eu não editei nenhum estilo! "
+  },
+  "checkForUpdate": {
+    "message": "Verificar atualizações"
+  },
+  "checkingForUpdate": {
+    "message": "Verificando..."
+  },
+  "clickToUninstall": {
+    "message": "Clique para desistalar"
+  },
+  "cm_arrowKeysTraverse": {
+    "message": "Setas ↑↓ atravessam seções"
+  },
+  "cm_autoCloseBrackets": {
+    "message": "Fechar parênteses, colchetes e aspas automaticamente"
+  },
+  "cm_autoCloseBracketsTooltip": {
+    "message": "Adicione automaticamente um par de fechamento ao digitar uma abertura de ()[]{}''\"\""
+  },
+  "cm_autocompleteOnTyping": {
+    "message": "Autocompletar ao digitar"
+  },
+  "cm_colorpicker": {
+    "message": "Seletor para cores CSS"
+  },
+  "cm_indentWithTabs": {
+    "message": "Usar guias com indentação inteligente"
+  },
+  "cm_keyMap": {
+    "message": "Mapeamentos de teclado"
+  },
+  "cm_lineWrapping": {
+    "message": "Quebra de linha"
+  },
+  "cm_linter": {
+    "message": "Validar CSS"
+  },
+  "cm_matchHighlight": {
+    "message": "Destacar"
+  },
+  "cm_matchHighlightSelection": {
+    "message": "Somente seleção"
+  },
+  "cm_matchHighlightToken": {
+    "message": "Token sob cursor"
+  },
+  "cm_resizeGripHint": {
+    "message": "Duplo clique para maximizar/restaurar a altura"
+  },
+  "cm_selectByTokens": {
+    "message": "Clicar duas vezes seleciona tokens"
+  },
+  "cm_selectByTokensTooltip": {
+    "message": "Exemplos de tokens: .foo-bar-2 #aabbcc 0.32 !Important\nQuando desativado: as palavras delimitadas por pontuação são selecionadas."
+  },
+  "cm_smartIndent": {
+    "message": "Usar indentação inteligente"
+  },
+  "cm_tabSize": {
+    "message": "Tamanho da guia"
+  },
+  "cm_theme": {
+    "message": "Tema"
+  },
+  "colorpickerPaletteHint": {
+    "message": "Clique com o botão direito em uma amostra para percorrer suas linhas de código"
+  },
+  "colorpickerSwitchFormatTooltip": {
+    "message": "Trocar formatos: HEX -> RGB -> HSL.\nClique segurando Shift para inverter a direção.\nTambém por meio das teclas PgUp (PageUp) e PgDn (PageDown)."
+  },
+  "colorpickerTooltip": {
+    "message": "Abrir seletor de cores"
+  },
+  "configOnChange": {
+    "message": "ao alterar"
+  },
+  "configOnChangeTooltip": {
+    "message": "Salvar e aplicar mudanças automaticamente"
+  },
+  "configureStyle": {
+    "message": "Configurar"
+  },
+  "configureStyleOnHomepage": {
+    "message": "Configurar a página inicial"
+  },
+  "confirmCancel": {
+    "message": "Cancelar"
+  },
+  "confirmClose": {
+    "message": "Fechar"
+  },
+  "confirmDefault": {
+    "message": "Usar padrão "
+  },
+  "confirmDelete": {
+    "message": "Deletar"
+  },
+  "confirmDiscardChanges": {
+    "message": "Descartar as mudanças?"
+  },
+  "confirmNo": {
+    "message": "Não"
+  },
+  "confirmSave": {
+    "message": "Salvar"
+  },
+  "confirmStop": {
+    "message": "Parar"
+  },
+  "confirmYes": {
+    "message": "Sim"
+  },
+  "copy": {
+    "message": "Copiar para a área de transferência"
+  },
+  "customNameHint": {
+    "message": "Digite um nome personalizado para renomear o estilo na UI sem quebrar suas atualizações"
+  },
+  "customNameResetHint": {
+    "message": "Deixar de usar o nome personalizado, usar o próprio nome do estilo"
+  },
+  "dateAbbrYear": {
+    "message": "$value$a",
+    "placeholders": {
+      "value": {
+        "content": "$1"
+      }
+    }
+  },
+  "dateInstalled": {
+    "message": "Data de instalação"
+  },
+  "dateUpdated": {
+    "message": "Data de atualização"
+  },
+  "dbError": {
+    "message": "Não foi possível usar a base de dados do Stylus"
+  },
+  "defaultTheme": {
+    "message": "padrão"
+  },
+  "deleteStyleConfirm": {
+    "message": "Tem certeza de que deseja excluir este estilo?"
+  },
+  "deleteStyleLabel": {
+    "message": "Excluir"
+  },
+  "description": {
+    "message": "Mude o estilo da web com o Stylus, um gerenciador de estilos do usuário. O Stylus permite instalar facilmente temas e skins para vários sites populares."
+  },
+  "disableAllStyles": {
+    "message": "Desativar todos os estilos"
+  },
+  "disableAllStylesOff": {
+    "message": "Estilos estão desligados"
+  },
+  "disableStyleLabel": {
+    "message": "Desativar"
+  },
+  "draftAction": {
+    "message": "Escolha \"Sim\" para carregar este rascunho ou \"Não\" para descartá-lo."
+  },
+  "draftTitle": {
+    "message": "Recuperação de rascunho, criado em $date$",
+    "placeholders": {
+      "date": {
+        "content": "$1"
+      }
+    }
+  },
+  "dragDropMessage": {
+    "message": "Arraste seu arquivo de backup em qualquer lugar nessa página para importá-lo."
+  },
+  "dragDropUsercssTabstrip": {
+    "message": "Para instalar o arquivo, solte-o na linha das abas (a área onde os títulos das abas são mostrados)."
+  },
+  "editDeleteText": {
+    "message": "Apagar"
+  },
+  "editGotoLine": {
+    "message": "Ir para linha (ou linha:coluna)"
+  },
+  "editStyleHeading": {
+    "message": "Editar estilo"
+  },
+  "editStyleLabel": {
+    "message": "Editar"
+  },
+  "editTargetsFirst": {
+    "message": "Mostrar alvos antes do código"
+  },
+  "editorSettings": {
+    "message": "Configurações do editor"
+  },
+  "emptyCode": {
+    "message": "As seções de estilo deste URL estão vazias"
+  },
+  "emptyStyle": {
+    "message": "Estilo está vazio"
+  },
+  "enableStyleLabel": {
+    "message": "Ativar"
+  },
+  "exclude": {
+    "message": "Excluir"
+  },
+  "exportCompatible": {
+    "message": "Exportar (modo de compatibilidade)"
+  },
+  "exportLabel": {
+    "message": "Exportar "
+  },
+  "exportStyles": {
+    "message": "Exportar estilos"
+  },
+  "externalFeedback": {
+    "message": "Comentários"
+  },
+  "externalHomepage": {
+    "message": "Página inicial"
+  },
+  "externalLink": {
+    "message": "Link externo"
+  },
+  "externalSupport": {
+    "message": "Suporte"
+  },
+  "externalUsercssDocument": {
+    "message": "Documentação do UserCSS"
+  },
+  "filteredStyles": {
+    "message": "$numShown$ mostrados de $numTotal$ total",
+    "placeholders": {
+      "numShown": {
+        "content": "$1"
+      },
+      "numTotal": {
+        "content": "$2"
+      }
+    }
+  },
+  "filteredStylesAllHidden": {
+    "message": "Filtros aplicados não correspondem a nenhum estilo"
+  },
+  "find": {
+    "message": "Procurar"
+  },
+  "findStyles": {
+    "message": "Encontrar estilos"
+  },
+  "findStylesOnline": {
+    "message": "Clique para encontrar estilos online."
+  },
+  "general": {
+    "message": "Geral"
+  },
+  "genericAdd": {
+    "message": "Adicionar"
+  },
+  "genericClone": {
+    "message": "Clonar"
+  },
+  "genericDescription": {
+    "message": "Descrição"
+  },
+  "genericDisabledLabel": {
+    "message": "Desativado"
+  },
+  "genericEnabledLabel": {
+    "message": "Ativado"
+  },
+  "genericError": {
+    "message": "Erro"
+  },
+  "genericHistoryLabel": {
+    "message": "Histórico"
+  },
+  "genericMaximum": {
+    "message": "máximo"
+  },
+  "genericMinimum": {
+    "message": "mínimo"
+  },
+  "genericNext": {
+    "message": "Próximo"
+  },
+  "genericPrevious": {
+    "message": "Anterior"
+  },
+  "genericResetLabel": {
+    "message": "Redefinir"
+  },
+  "genericSize": {
+    "message": "Tamanho"
+  },
+  "genericTest": {
+    "message": "Teste"
+  },
+  "genericTitle": {
+    "message": "Título"
+  },
+  "genericUnknown": {
+    "message": "Desconhecido"
+  },
+  "gettingStyles": {
+    "message": "Obtendo todos os estilos..."
+  },
+  "headerResizerHint": {
+    "message": "Segure Shift para redimensionar apenas esse tipo de interface, ex: editor, gerenciador, instalador"
+  },
+  "helpAlt": {
+    "message": "Ajuda"
+  },
+  "helpKeyMapCommand": {
+    "message": "Digite um comando aqui"
+  },
+  "helpKeyMapHotkey": {
+    "message": "Pressione uma tecla de atalho"
+  },
+  "importAppendLabel": {
+    "message": "Anexar ao estilo"
+  },
+  "importAppendTooltip": {
+    "message": "Anexar o estilo importado ao atual"
+  },
+  "importLabel": {
+    "message": "Importar"
+  },
+  "importPreprocessor": {
+    "message": "Estilos que dependem de <@preprocessor> não funcionarão, pois o estilo não foi criado no modo<UserCSS>."
+  },
+  "importReplaceLabel": {
+    "message": "Sobrescrever estilo"
+  },
+  "importReplaceTooltip": {
+    "message": "Descartar conteúdo do estilo atual e sobrescreve-lo com o estilo importado"
+  },
+  "importReportLegendAdded": {
+    "message": "adicionado"
+  },
+  "importReportLegendIdentical": {
+    "message": "idênticos pulados"
+  },
+  "importReportLegendInvalid": {
+    "message": "inválidos pulados"
+  },
+  "importReportLegendOrphans": {
+    "message": "estilos instalados que não estão no backup"
+  },
+  "importReportLegendUpdatedBoth": {
+    "message": "tiveram o meta e código atualizados"
+  },
+  "importReportLegendUpdatedCode": {
+    "message": "código atualizado"
+  },
+  "importReportLegendUpdatedMeta": {
+    "message": "tiveram o meta atualizados"
+  },
+  "importReportTitle": {
+    "message": "Importação de estilos finalizada"
+  },
+  "importReportUnchanged": {
+    "message": "Nada foi alterado."
+  },
+  "importReportUndone": {
+    "message": "estilos foram revertidos"
+  },
+  "importReportUndoneTitle": {
+    "message": "A importação foi desfeita"
+  },
+  "importStyles": {
+    "message": "Importar estilos"
+  },
+  "include": {
+    "message": "Incluir"
+  },
+  "installButton": {
+    "message": "Instalar estilo"
+  },
+  "installButtonInstalled": {
+    "message": "Estilo instalado"
+  },
+  "installButtonReinstall": {
+    "message": "Reinstalar estilo"
+  },
+  "installButtonUpdate": {
+    "message": "Atualizar estilo"
+  },
+  "installUpdate": {
+    "message": "Instalar atualização"
+  },
+  "installUpdateFrom": {
+    "message": "Atualmente, o estilo é atualizado de $url$",
+    "placeholders": {
+      "url": {
+        "content": "$1"
+      }
+    }
+  },
+  "installUpdateFromLabel": {
+    "message": "Verificar se há atualizações"
+  },
+  "license": {
+    "message": "Licensa"
+  },
+  "linkGetHelp": {
+    "message": "Buscar ajuda"
+  },
+  "linkGetShareStyles": {
+    "message": " Obtenha e compartilhe estilos"
+  },
+  "linkGetStyles": {
+    "message": "Obter estilos"
+  },
+  "linkTranslate": {
+    "message": "Traduzir"
+  },
+  "linterCSSLintIncompatible": {
+    "message": "CSSLint não suporta o pré-processador $preprocessorname$",
+    "placeholders": {
+      "preprocessorname": {
+        "content": "$1"
+      }
+    }
+  },
+  "linterCSSLintSettings": {
+    "message": "(Definir regra como: 0 = desativado; 1 = aviso; 2 = erro)"
+  },
+  "linterConfigPopupTitle": {
+    "message": "Configurar regras do $linter$",
+    "placeholders": {
+      "linter": {
+        "content": "$1"
+      }
+    }
+  },
+  "linterConfigTooltip": {
+    "message": "Clique para configurar esse linter"
+  },
+  "linterIssues": {
+    "message": "Problemas"
+  },
+  "linterIssuesHelp": {
+    "message": "Esses problemas foram encontrados por $link$:",
+    "placeholders": {
+      "link": {
+        "content": "$1"
+      }
+    }
+  },
+  "linterJSONError": {
+    "message": "Formato JSON inválido"
+  },
+  "linterResetMessage": {
+    "message": "Para desfazer redefinições acidentais, pressione Ctrl-Z (ou Cmd-Z) na caixa de texto"
+  },
+  "linterRulesLink": {
+    "message": "Ver uma lista completa de regras"
+  },
+  "liveReloadAfterInstall": {
+    "message": "Recarregar após a instalação"
+  },
+  "liveReloadError": {
+    "message": "Não foi possível assistir o arquivo"
+  },
+  "liveReloadInstallHint": {
+    "message": "Mantenha esta guia aberta para atualizar automaticamente o estilo sob mudanças externas."
+  },
+  "liveReloadInstallHintFF": {
+    "message": "Mantenha juntamente esta guia e a guia original abertas para atualizar automaticamente o estilo sob mudanças externas."
+  },
+  "liveReloadLabel": {
+    "message": "Recarregamento dinâmico"
+  },
+  "manageFaviconsGray": {
+    "message": "Acinzentado(s)"
+  },
+  "manageFilters": {
+    "message": "Filtros"
+  },
+  "manageNewUI": {
+    "message": "Layout em tabela"
+  },
+  "manageOnlyDisabled": {
+    "message": "Somente estilos desativados"
+  },
+  "manageOnlyEnabled": {
+    "message": "Apenas estilos habilitados"
+  },
+  "manageOnlyExternal": {
+    "message": "Apenas estilos externos"
+  },
+  "manageOnlyLocal": {
+    "message": "Apenas estilos criados localmente"
+  },
+  "manageOnlyLocalTooltip": {
+    "message": "(os estilos não instalados através de uma página userstyles.org)"
+  },
+  "manageOnlyNonUsercss": {
+    "message": "Apenas estilos sem UserCSS"
+  },
+  "manageOnlyUpdates": {
+    "message": "Apenas com atualizações ou problemas"
+  },
+  "manageOnlyUsercss": {
+    "message": "Apenas estilos com UserCSS"
+  },
+  "manageStyles": {
+    "message": "Gerenciar estilos"
+  },
+  "masterSwitch": {
+    "message": "Interruptor mestre"
+  },
+  "menuShowBadge": {
+    "message": "Mostrar a contagem de estilos ativados"
+  },
+  "meta_invalidCheckboxDefault": {
+    "message": "Inválida @var checkbox: o valor deve ser 0 ou 1"
+  },
+  "meta_invalidColor": {
+    "message": "@var color inválida: $color$ não é uma cor.",
+    "placeholders": {
+      "color": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidNumber": {
+    "message": "Espera-se um número"
+  },
+  "meta_invalidRange": {
+    "message": "@var inválido $type$: valor deve ser um número ou um vetor",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeDefault": {
+    "message": "@var $type$ inválido: o valor padrão é null",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeMax": {
+    "message": "@var $type$ inválido: o valor padrão é maior que o máximo",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeMin": {
+    "message": "@var $type$ inválido: o valor padrão é menor que o mínimo",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeMultipleUnits": {
+    "message": "@var $type$ inválido: estão definidas várias unidades",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeStep": {
+    "message": "@var $type$ inválido: o valor não é múltiplo do passo",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeTooManyValues": {
+    "message": "@var $type$ inválido: o array contém excesso de itens",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidRangeUnits": {
+    "message": "@var $type$ inválido: '$units$' não é uma unidade válida",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      },
+      "units": {
+        "content": "$2"
+      }
+    }
+  },
+  "meta_invalidRangeValue": {
+    "message": "var $type$ inválido: os itens do array devem ser números, strings ou null",
+    "placeholders": {
+      "type": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidSelect": {
+    "message": "@var select inválido: o valor padrão deve ser um array ou objeto"
+  },
+  "meta_invalidSelectEmptyOptions": {
+    "message": "@var select inválido: a lista de opções está vazia"
+  },
+  "meta_invalidSelectLabel": {
+    "message": "@var select inválido: O rótulo da opção está vazio"
+  },
+  "meta_invalidSelectMultipleDefaults": {
+    "message": "@var select inválido: estão definidas várias opções padrões"
+  },
+  "meta_invalidSelectNameDuplicated": {
+    "message": "@var select inválido: o nome da opção está duplicado"
+  },
+  "meta_invalidSelectValue": {
+    "message": "@var select inválido: os valores dentro do array/objeto precisam ser strings"
+  },
+  "meta_invalidSelectValueMismatch": {
+    "message": "@var select inválido: o valor não existe na lista de opções"
+  },
+  "meta_invalidString": {
+    "message": "Espera-se um texto entre aspas"
+  },
+  "meta_invalidURLProtocol": {
+    "message": "Protocolo de URL inválido. Apenas http e https são permitidos: $protocol$",
+    "placeholders": {
+      "protocol": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_invalidVersion": {
+    "message": "Número de versão inválido"
+  },
+  "meta_invalidWord": {
+    "message": "Espera-se uma palavra"
+  },
+  "meta_missingChar": {
+    "message": "Caracteres esperados: $chars$",
+    "placeholders": {
+      "chars": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_missingEOT": {
+    "message": "Esperavam-se dados EOT"
+  },
+  "meta_missingMandatory": {
+    "message": "Metadata obrigatório não encontrado: $keys$",
+    "placeholders": {
+      "keys": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_unknownJSONLiteral": {
+    "message": "JSON inválido: $literal$ não é um valor JSON válido",
+    "placeholders": {
+      "literal": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_unknownMeta": {
+    "message": "Metadata desconhecido: $key$",
+    "placeholders": {
+      "key": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_unknownPreprocessor": {
+    "message": "@preprocessor desconhecido: $preprocessor$",
+    "placeholders": {
+      "preprocessor": {
+        "content": "$1"
+      }
+    }
+  },
+  "meta_unknownVarType": {
+    "message": "Tipo desconhecido da variável @$varkey$: $vartype$",
+    "placeholders": {
+      "varkey": {
+        "content": "$1"
+      },
+      "vartype": {
+        "content": "$2"
+      }
+    }
+  },
+  "newStyleAsUserCSS": {
+    "message": "Escrever novo estilo como UserCSS"
+  },
+  "newStyleAsUserCSSHint": {
+    "message": "Ativar essa opção também altera o estilo atual no editor se ele for novo, isto é, se acabou de ser criado e não foi editado ou salvo ainda."
+  },
+  "noStylesForSite": {
+    "message": "Nenhum estilo instalado para este site."
+  },
+  "numberedLine": {
+    "message": "Linha:"
+  },
+  "openAsPopupWindow": {
+    "message": "...sem barras de ferramentas e abas"
+  },
+  "openManage": {
+    "message": "Gerenciar estilos instalados"
+  },
+  "openOptions": {
+    "message": "Opções"
+  },
+  "optionCompactWidth": {
+    "message": "Largura máxima da janela para o layout compacto da UI (em pixels)"
+  },
+  "optionConfigSidePanel": {
+    "message": "Configuração do UserCSS"
+  },
+  "optionFOUC": {
+    "message": "Os estilos estão sendo aplicados tarde demais?"
+  },
+  "optionFOUCMV2": {
+    "message": "Considere ativar \"$optInst$\".",
+    "placeholders": {
+      "optInst": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionFOUCMV3": {
+    "message": "Considere ativar \"$optInst$\" e aumentar \"$optCache$\".",
+    "placeholders": {
+      "optInst": {
+        "content": "$1"
+      },
+      "optCache": {
+        "content": "$2"
+      }
+    }
+  },
+  "optionKeepAlive": {
+    "message": "Duração do cache de estilos"
+  },
+  "optionKeepAlive2": {
+    "message": "(em minutos, -1 = sem limite)"
+  },
+  "optionKeepAliveIdle": {
+    "message": "...mesmo que o navegador esteja inativo"
+  },
+  "optionSidePanelActions": {
+    "message": "Painel lateral para as ações de pop-up"
+  },
+  "optionSidePanelPopup": {
+    "message": "Abrir pop-up em um painel lateral"
+  },
+  "optionTargetIcons": {
+    "message": "Ícones para os sites de destino"
+  },
+  "optionTargetIconsNote": {
+    "message": "O Stylus usa um serviço externo $SRV$",
+    "placeholders": {
+      "SRV": {
+        "content": "$1"
+      }
+    }
+  },
+  "optionTargetNum": {
+    "message": "Número de sites de destino"
+  },
+  "optionsAdvanced": {
+    "message": "Avançadas"
+  },
+  "optionsAdvancedAutoSwitchSchemeBySystem": {
+    "message": "Seguir as preferências do sistema"
+  },
+  "optionsAdvancedAutoSwitchSchemeByTime": {
+    "message": "Por horário noturno:"
+  },
+  "optionsAdvancedAutoSwitchSchemeNever": {
+    "message": "Desativado. As configurações de modo escuro/claro nos estilos são ignoradas."
+  },
+  "optionsAdvancedContextDelete": {
+    "message": "Adicionar 'Eliminar' no menu de contexto do editor"
+  },
+  "optionsAdvancedExposeIframes": {
+    "message": "Expor <iframe>s via <html[stylus-iframe]>"
+  },
+  "optionsAdvancedExposeStyleName": {
+    "message": "Expor o nome do estilo"
+  },
+  "optionsAdvancedPatchCsp": {
+    "message": "Ajustar a <CSP> para permitir recursos do estilo"
+  },
+  "optionsAdvancedSites": {
+    "message": "...apenas em sites correspondentes"
+  },
+  "optionsAdvancedSitesNote": {
+    "message": "<abc.com> um site.\n<*.abc.com> site + subdomínios.\n<-m.abc.com> exclusão usando o prefixo \"-\".\n<*> todos os sites (útil com exclusões).\n<#abc.com> ignorado devido a caractere inválido.\n<*://abc.*/xyz> padrão de glob simples.\n<https://abc.com/xyz> URL completa.\nAs entradas são separadas por um espaço ou por uma nova linha. O texto é salvo automaticamente ao pressionar Ctrl-S ou ⌘S no campo, ao clicar fora dele ou ao fechar as opções."
+  },
+  "optionsAdvancedStyleViaASS": {
+    "message": "Contornar <CSP> <style-src> através de <adoptedStyleSheets>"
+  },
+  "optionsAdvancedStyleViaXhr": {
+    "message": "Modo de injeção instantânea"
+  },
+  "optionsBadgeDisabled": {
+    "message": "Cor de fundo quando desativado"
+  },
+  "optionsBadgeNormal": {
+    "message": "Cor de fundo"
+  },
+  "optionsCustomizeBadge": {
+    "message": "Distintivo no ícone da barra de ferramentas"
+  },
+  "optionsCustomizeIcon": {
+    "message": "Ícone da barra de ferramentas"
+  },
+  "optionsCustomizeSync": {
+    "message": "Sincronizar para a nuvem"
+  },
+  "optionsCustomizeUpdate": {
+    "message": "Atualizações"
+  },
+  "optionsHeading": {
+    "message": "Opções"
+  },
+  "optionsIconAuto": {
+    "message": "Seguir o modo Escuro/Claro"
+  },
+  "optionsIconDark": {
+    "message": "Temas escuros do browser"
+  },
+  "optionsIconLight": {
+    "message": "Temas claros do browser"
+  },
+  "optionsPopupWidth": {
+    "message": "Largura do popup (em pixels)"
+  },
+  "optionsReset": {
+    "message": "Restabelecer as opções aos valores predefinidos"
+  },
+  "optionsResetButton": {
+    "message": "Restabelecer opções"
+  },
+  "optionsSyncBranch": {
+    "message": "Ramo"
+  },
+  "optionsSyncBranchDefault": {
+    "message": "Ramo padrão"
+  },
+  "optionsSyncConnect": {
+    "message": "Conectar"
+  },
+  "optionsSyncDisconnect": {
+    "message": "Desconectar"
+  },
+  "optionsSyncNone": {
+    "message": "Nenhum"
+  },
+  "optionsSyncPassword": {
+    "message": "Senha"
+  },
+  "optionsSyncRepo": {
+    "message": "Repositório"
+  },
+  "optionsSyncStatusConnected": {
+    "message": "Conectado"
+  },
+  "optionsSyncStatusConnecting": {
+    "message": "Conectando..."
+  },
+  "optionsSyncStatusDisconnected": {
+    "message": "Desconectado"
+  },
+  "optionsSyncStatusDisconnecting": {
+    "message": "Desconectando..."
+  },
+  "optionsSyncStatusRelogin": {
+    "message": "Sessão expirada. Por favor, entre novamente."
+  },
+  "optionsSyncStatusSyncing": {
+    "message": "Sincronizando..."
+  },
+  "optionsSyncSyncNow": {
+    "message": "Sincronizar agora"
+  },
+  "optionsSyncToken": {
+    "message": "Token de acesso"
+  },
+  "optionsSyncUsername": {
+    "message": "Nome de usuário"
+  },
+  "optionsUpdateInterval": {
+    "message": "Intervalo de atualização automática do estilo de usuário em horas (especifique 0 para desativar)"
+  },
+  "optionsUrlInstaller": {
+    "message": "Abrir o instalador de estilos UserCSS em qualquer site"
+  },
+  "overwriteFileExport": {
+    "message": "Você gostaria de substituir um arquivo existente?"
+  },
+  "paginationCurrent": {
+    "message": "Pagina atual"
+  },
+  "paginationEstimated": {
+    "message": "Número estimado de páginas"
+  },
+  "paginationNext": {
+    "message": "Próxima página"
+  },
+  "paginationPrevious": {
+    "message": "Pagina anterior"
+  },
+  "paginationTotal": {
+    "message": "Páginas totais"
+  },
+  "parseUsercssError": {
+    "message": "Não foi possível analisar o UserCSS:"
+  },
+  "popupAutoResort": {
+    "message": "Reordenar estilos em pop-up após alternar"
+  },
+  "popupBorders": {
+    "message": "Adicionar margens laterais brancas "
+  },
+  "popupBordersTooltip": {
+    "message": "Útil para temas escuros no novo Chrome, já que não pinta mais as margens laterais"
+  },
+  "popupHotkeysInfo": {
+    "message": "<1>- <9>,<0>, também no teclado numérico - alterna o Nth estilo (0 é 10)\n<A>- <Z>alterna o primeiro estilo com um nome que começa com a letra\n<Shift>abre o editor em vez de alternar\n<+>ativa estilos listados\n<–>desativa estilos listados\n<*>e <`> (backtick) - alterna os estilos inicialmente ativados; não se aplica a estilos habilitados subsequentemente enquanto o popup está aberto, para que você possa restaurar a seleção inicial depois de testar o material: basta desabilitar todos e, em seguida, alternar, i.e. <–><*>\nMais informações no wiki"
+  },
+  "popupHotkeysTooltip": {
+    "message": "Clique para ver as teclas de atalho disponíveis"
+  },
+  "popupManageSiteStyles": {
+    "message": "Gerenciar estilos do site"
+  },
+  "popupMenuButtonTooltip": {
+    "message": "Menu de ações"
+  },
+  "popupOpenEditInWindow": {
+    "message": "Abra o editor em uma nova janela"
+  },
+  "popupOpenEditInWindowTooltip": {
+    "message": "Também ativado ao desanexar o separador do editor de uma janela do browser, e desativado por anexar um separador único do editor a outra janela."
+  },
+  "popupSidePanelOpenHint": {
+    "message": "Botão direito: no painel lateral"
+  },
+  "popupStylesFirst": {
+    "message": "Estilos antes de comandos"
+  },
+  "prefShowBadge": {
+    "message": "Número de estilos ativos para o site atual"
+  },
+  "preferScheme": {
+    "message": "Preferência de modo Escuro/Claro"
+  },
+  "preferSchemeAlways": {
+    "message": "Atualmente ignorado (o estilo é sempre aplicado) pois o modo Escuro/Claro global está desativado"
+  },
+  "preferSchemeDark": {
+    "message": "Escuro"
+  },
+  "preferSchemeLight": {
+    "message": "Claro"
+  },
+  "preferSchemeNone": {
+    "message": "Nenhum (sempre aplicado)"
+  },
+  "previewLabel": {
+    "message": "Pré-visualização dinâmica"
+  },
+  "previewTooltip": {
+    "message": "Temporariamente aplica as alterações sem guardar.\nGuarde o estilo para tornar as alterações permanentes."
+  },
+  "publish": {
+    "message": "Publicar"
+  },
+  "publishPush": {
+    "message": "Enviar atualização"
+  },
+  "publishReconnect": {
+    "message": "Tente desconectar e então publique novamente"
+  },
+  "publishStyle": {
+    "message": "Publicar estilo"
+  },
+  "publishUsw": {
+    "message": "Usando <userstyles.world>"
+  },
+  "reload": {
+    "message": "Recarregar"
+  },
+  "replace": {
+    "message": "Substituir"
+  },
+  "replaceAll": {
+    "message": "Substituir todos"
+  },
+  "replaceWith": {
+    "message": "Substituir com"
+  },
+  "reportBug": {
+    "message": "Reportar erro"
+  },
+  "saveAsTemplate": {
+    "message": "Salvar como modelo"
+  },
+  "saved": {
+    "message": "Salvo"
+  },
+  "search": {
+    "message": "Buscar"
+  },
+  "searchCaseSensitive": {
+    "message": "Sensível a maiúsculas e minúsculas"
+  },
+  "searchGlobalStyles": {
+    "message": "Também buscar estilos globais"
+  },
+  "searchNumberOfResults": {
+    "message": "Número de correspondências"
+  },
+  "searchNumberOfResults2": {
+    "message": "Número de correspondências no código e aplica-se a valores"
+  },
+  "searchRegexp": {
+    "message": "Use a sintaxe /re/ para busca por regexp"
+  },
+  "searchResultInstallCount": {
+    "message": "Instalações totais"
+  },
+  "searchResultNoneFound": {
+    "message": "Nenhum estilo encontrado para este site."
+  },
+  "searchResultRating": {
+    "message": "Classificação"
+  },
+  "searchResultUpdated": {
+    "message": "Atualizado"
+  },
+  "searchResultWeeklyCount": {
+    "message": "Instalações semanais"
+  },
+  "searchStylesAll": {
+    "message": "Todos"
+  },
+  "searchStylesCode": {
+    "message": "Código CSS"
+  },
+  "searchStylesMatchUrl": {
+    "message": "Por URL"
+  },
+  "searchStylesMeta": {
+    "message": "Metadados"
+  },
+  "searchStylesName": {
+    "message": "Nome"
+  },
+  "sectionAdd": {
+    "message": "Adicionar outra seção"
+  },
+  "sectionCode": {
+    "message": "Código"
+  },
+  "sectionRemove": {
+    "message": "Remover seção"
+  },
+  "sectionRestore": {
+    "message": "Restaurar secção removida"
+  },
+  "sections": {
+    "message": "Seções"
+  },
+  "settings": {
+    "message": "Configurações"
+  },
+  "shortcuts": {
+    "message": "Atalhos"
+  },
+  "shortcutsNote": {
+    "message": "Definir atalhos de teclado"
+  },
+  "sortDateNewestFirst": {
+    "message": "mais recente primeiro"
+  },
+  "sortDateOldestFirst": {
+    "message": "mais antigos primeiro"
+  },
+  "sortLabel": {
+    "message": "Selecione uma ordenação para aplicar aos estilos instalados"
+  },
+  "sortLabelTitleAsc": {
+    "message": "Título Ascendente"
+  },
+  "sortLabelTitleDesc": {
+    "message": "Título Descendente"
+  },
+  "sortStylesHelp": {
+    "message": "Escolha o tipo de ordenação a ser aplicado às entradas instaladas na lista suspensa de ordenação. A configuração predefinida aplica uma ordem crescente (A a Z) aos títulos de entrada. As ordenações dentro do grupo \"Título Decrescente\" aplicarão uma classificação decrescente (Z a A) ao título. Existem outras predefinições que permitirão classificar as entradas por vários critérios. Pense sobre isso como ordenar uma tabela com várias colunas e cada categoria em cada seleção (entre os sinais de mais) representa uma coluna ou grupo. Por exemplo, se a configuração for \"Ativado (primeiro) + Título\", as entradas serão ordenadas de modo que todas as entradas ativadas sejam classificadas no topo da lista, então uma classificação crescente de título de entrada (A a Z) será aplicada a ambas as entradas ativadas e desativadas separadamente."
+  },
+  "sortStylesHelpTitle": {
+    "message": "Ordenar conteúdos"
+  },
+  "styleBadRegexp": {
+    "message": "Expressão regular é inválida"
+  },
+  "styleBeautify": {
+    "message": "Embelezar"
+  },
+  "styleBeautifyHint": {
+    "message": "Dica: clique com o botão direito no botão \"Embelezar\" ou use o atalho de teclado definido para embelezar sem mostrar esse painel"
+  },
+  "styleBeautifyIndentConditional": {
+    "message": "Indentar @media, @supports"
+  },
+  "styleBeautifyPreserveNewlines": {
+    "message": "Preserve novas linhas"
+  },
+  "styleCancelEditLabel": {
+    "message": "Voltar ao gerenciamento"
+  },
+  "styleChangesNotSaved": {
+    "message": "Você fez alterações neste estilo sem salvar."
+  },
+  "styleEditor": {
+    "message": "Editor de estilos"
+  },
+  "styleEnabledLabel": {
+    "message": "Ativado"
+  },
+  "styleForceApplied": {
+    "message": "Aplicado à força através de \"$INC$\" nas configurações de estilo",
+    "placeholders": {
+      "INC": {
+        "content": "$1"
+      }
+    }
+  },
+  "styleForceAppliedTab": {
+    "message": "Aplicado à força para a aba atual no menu de estilo"
+  },
+  "styleForceTab": {
+    "message": "Apenas na aba atual"
+  },
+  "styleFromMozillaFormatError": {
+    "message": "Falha ao importar do formato Mozilla"
+  },
+  "styleFromMozillaFormatPrompt": {
+    "message": "Colar o código formato-Mozilla"
+  },
+  "styleInjectionImportance": {
+    "message": "Alternar a importância do estilo"
+  },
+  "styleInjectionOrder": {
+    "message": "Ordem de injeção de estilos"
+  },
+  "styleInstallFailed": {
+    "message": "Falha ao instalar o estilo de usuário!\n$error$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "styleInstallOverwrite": {
+    "message": "$stylename$já está instalado. Substituir?\nVersão:$oldVersion$-> $newVersion$",
+    "placeholders": {
+      "stylename": {
+        "content": "$1"
+      },
+      "oldVersion": {
+        "content": "$2"
+      },
+      "newVersion": {
+        "content": "$3"
+      }
+    }
+  },
+  "styleManager": {
+    "message": "Gestor de estilos"
+  },
+  "styleMissingName": {
+    "message": "Insira um nome"
+  },
+  "styleName": {
+    "message": "Nome do estilo"
+  },
+  "styleNotAppliedExcluded": {
+    "message": "Excluído por \"$EXC$\" nas configurações de estilo",
+    "placeholders": {
+      "EXC": {
+        "content": "$1"
+      }
+    }
+  },
+  "styleNotAppliedExcludedTab": {
+    "message": "Excluído para a aba atual no menu de estilos"
+  },
+  "styleNotAppliedOverridden": {
+    "message": "Seu \"$INC$\" nas configurações de estilo sobrepõe os sites originais do estilo",
+    "placeholders": {
+      "INC": {
+        "content": "$1"
+      }
+    }
+  },
+  "styleNotAppliedRegexpProblemTooltip": {
+    "message": "O estilo não foi aplicado devido ao uso incorreto de 'regexp ()'"
+  },
+  "styleNotAppliedSchemeDark": {
+    "message": "Esse estilo é aplicado apenas no modo escuro"
+  },
+  "styleNotAppliedSchemeLight": {
+    "message": "Esse estilo é aplicado apenas no modo claro"
+  },
+  "stylePreferSchemeLabel": {
+    "message": "Modo Escuro/Claro"
+  },
+  "styleRegexpInvalidExplanation": {
+    "message": "Algumas regras de 'regexp()' que não puderam ser compiladas."
+  },
+  "styleRegexpPartialExplanation": {
+    "message": "Este estilo usa regexps parcialmente correspondentes em violação da <a>CSS4 @document specification</a> que requer um URL correspondente inteiro. As secções de CSS afetadas não foram aplicadas nesta página. Este estilo foi provavelmente criado no Stylish-for-Chrome o qual verifica incorretamente as regras 'regexp()' desde a primeira versão (bug conhecido)."
+  },
+  "styleRegexpProblemTooltip": {
+    "message": "Número de secções não aplicadas devido ao uso incorreto de 'regexp ()'"
+  },
+  "styleRegexpTestFull": {
+    "message": "Separadores correspondentes"
+  },
+  "styleRegexpTestInvalid": {
+    "message": "Regexps inválidos ignorados"
+  },
+  "styleRegexpTestNone": {
+    "message": "Nenhum separador correspondente"
+  },
+  "styleRegexpTestNote": {
+    "message": "Nota: use um único \\ para escapar no campo de entrada regexp, que será automaticamente convertido para \\\\ no código de estilo conforme especificação para strings entre aspas em CSS."
+  },
+  "styleRegexpTestPartial": {
+    "message": "Não corresponde totalmente, portanto ignorado"
+  },
+  "styleRegexpTestTitle": {
+    "message": "Lista de separadores correspondentes abertos (clique no URL para focar no separador)"
+  },
+  "styleSaveLabel": {
+    "message": "Salvar"
+  },
+  "styleSettings": {
+    "message": "Configurações do estilo"
+  },
+  "styleSitesExclude": {
+    "message": "Sites pessoais excluídos"
+  },
+  "styleSitesInclude": {
+    "message": "Sites pessoais incluídos"
+  },
+  "styleSitesIncludeOvr": {
+    "message": "sobrepor o estilo"
+  },
+  "styleToMozillaFormatHelp": {
+    "message": "O formato Mozilla do código pode ser usado com o Stylish para Firefox e pode ser enviado para userstyles.org."
+  },
+  "styleToMozillaFormatTitle": {
+    "message": "Estilo no formato Mozilla"
+  },
+  "styleUpdateDiscardChanges": {
+    "message": "O estilo é alterado fora do editor. Gostaria de recarregar o estilo?"
+  },
+  "styleUpdateUrlLabel": {
+    "message": "Atualizar URL"
+  },
+  "stylusUnavailableForURL": {
+    "message": "O Stylus não funciona em páginas como esta."
+  },
+  "stylusUnavailableForURLdetails": {
+    "message": "Como precaução de segurança, o browser proíbe extensões de afetar as páginas embutidas (como chrome://version, a página de novo separador predefinido no Chrome 61, about:addons, e assim sucessivamente) tal como páginas de outras extensões. Cada browser também restringe acesso à sua própria galeria de extensões (como Chrome Web Store ou AMO)"
+  },
+  "syncError": {
+    "message": "Sincronização mal-sucedida"
+  },
+  "syncErrorRelogin": {
+    "message": "Sincronização mal-sucedida. Tente iniciar a sessão novamente nas opções do Stylus."
+  },
+  "syncGithubCompat": {
+    "message": "Compatível com GitHub"
+  },
+  "syncStorageErrorSaving": {
+    "message": "O valor não pode ser guardado. Tente reduzir a quantidade de texto."
+  },
+  "toggleCurrentTab": {
+    "message": "Alternar na aba atual"
+  },
+  "toggleStyle": {
+    "message": "Alternar estilo"
+  },
+  "toggleStylesHeading": {
+    "message": "Alternar estilos"
+  },
+  "toggleStylesHint": {
+    "message": "Alternar os estilos inicialmente ativados, tal como <✱>"
+  },
+  "toggleStylesPerm": {
+    "message": "permanentemente"
+  },
+  "toggleStylesTab": {
+    "message": "apenas nesta aba"
+  },
+  "undo": {
+    "message": "Desfazer"
+  },
+  "undoGlobal": {
+    "message": "Desfazer todas as seções"
+  },
+  "unreachableAMO": {
+    "message": "O Firefox proíbe o acesso ao site."
+  },
+  "unreachableAMOHint": {
+    "message": "Para permitir o acesso abra<about:config>,clique com o botão direito na lista, clique em \"Novo\", depois em \"Booleano\", cole <privacy.resistFingerprinting.block_mozAddonManager> e clique em OK,<true>,OK, recarregue a página <addons.mozilla.org>."
+  },
+  "unreachableCSP": {
+    "message": "Tente ativar \"$optCSP$\" nas opções de Stylus.",
+    "placeholders": {
+      "optCSP": {
+        "content": "$1"
+      }
+    }
+  },
+  "unreachableContentScript": {
+    "message": "Não foi possível comunicar com a página. Tente recarregar o separador."
+  },
+  "unreachableFileHint": {
+    "message": "O Stylus pode aceder URLs file:// apenas se ativar a checkbox correspondente para a extensão Stylus na página chrome://extensions"
+  },
+  "unreachableMozSiteHintOldFF": {
+    "message": "Somente o Firefox 59 e o mais recente podem ser configurados para permitir que WebExtensions incluam elementos de estilo em sites protegidos por <CSP> como este."
+  },
+  "updateAllCheckSucceededNoUpdate": {
+    "message": "Nenhuma atualização encontrada."
+  },
+  "updateAllCheckSucceededSomeEdited": {
+    "message": "Alguns estilos que podem ser atualizados não foram verificados para evitar perder possíveis edições locais. As atualizações podem ser forçadas ao verificar individualmente, ou fazendo outra verificação para todos os estilos (edições locais vão ser sobrescrevidas)"
+  },
+  "updateCheckFailBadResponseCode": {
+    "message": "A atualização falhou: o  servidor respondeu com código $code$.",
+    "placeholders": {
+      "code": {
+        "content": "$1"
+      }
+    }
+  },
+  "updateCheckFailServerUnreachable": {
+    "message": "A atualização falhou: servidor inacessível."
+  },
+  "updateCheckHistory": {
+    "message": "Histórico de verificação de atualizações"
+  },
+  "updateCheckManualUpdateForce": {
+    "message": "Instalar atualização (edições locais vão ser sobrescritas)"
+  },
+  "updateCheckManualUpdateHint": {
+    "message": "Forçar uma atualização irá sobrescrever qualquer alteração local."
+  },
+  "updateCheckSkippedLocallyEdited": {
+    "message": "Esse estilo foi editado localmente."
+  },
+  "updateCheckSkippedMaybeLocallyEdited": {
+    "message": "Este estilo parece ter sido editado localmente."
+  },
+  "updateCheckSucceededNoUpdate": {
+    "message": "O estilo está atualizado."
+  },
+  "updateCompleted": {
+    "message": "Atualização concluída."
+  },
+  "usercssAvoidOverwriting": {
+    "message": "Por favor modifique o valor de @name ou @namespace para evitar sobrescrever um estilo existente."
+  },
+  "usercssConfigIncomplete": {
+    "message": "O estilo foi atualizado ou eliminado após a exibição do diálogo de configuração. Essas variáveis não foram guardadas para evitar corromper os metadados do estilo:"
+  },
+  "usercssEditorNamePlaceholder": {
+    "message": "Especificar @name no código"
+  },
+  "usercssReplaceTemplateConfirmation": {
+    "message": "Substituir o template padrão por novos estilos com UserCSS com o código atual?"
+  },
+  "usercssReplaceTemplateSectionBody": {
+    "message": "Insira o código aqui..."
+  },
+  "versionInvalidOlder": {
+    "message": "A versão é mais velha que o estilo instalado."
+  },
+  "writeStyleFor": {
+    "message": "Escrever um estilo para:"
+  },
+  "writeStyleForURL": {
+    "message": "Essa URL"
+  }
+}

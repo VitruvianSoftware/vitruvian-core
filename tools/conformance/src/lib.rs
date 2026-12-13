@@ -125,6 +125,10 @@ impl Context {
             "packages/pulumi/examples/go-foundation/policy-library",
             "packages/pulumi/examples/ts-foundation",
             "packages/vitruvian-sdk",
+            // Vitruvian Userkit's verbatim upstreams: each installs its own
+            // pinned dependencies from its own lockfile (UPSTREAM.md there).
+            "apps/extensions/chrome/vitruvian-userkit/upstream-stylus",
+            "apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey",
         ]
         .iter()
         .map(|s| s.to_string())

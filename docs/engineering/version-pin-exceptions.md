@@ -26,6 +26,13 @@ a pin past its `review_by`; and a registry pin that is **not documented in this 
 - **Risk:** the kit using something of Go's standard library newer than 1.22. `//packages/vitruvian-sdk:go_kit_vet_test` runs `go vet` on the kit as its own module, which refuses exactly that; Bazel's build does not see it.
 - **Removal:** when the kit raises its floor to the canonical Go, or the repository decides a published module's floor is not a pin. Re-justify at each `review_by` while the kit supports Go 1.22.
 
+### Vitruvian Userkit's upstreams: their own pnpm, not the canonical one
+
+- **Files:** `apps/extensions/chrome/vitruvian-userkit/upstream-stylus/package.json` and `apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/package.json`.
+- **Why:** both folders are verbatim copies of upstream source (Stylus, Violentmonkey; see `apps/extensions/chrome/vitruvian-userkit/UPSTREAM.md`). Each is built with the pnpm its `packageManager` names and its own `pnpm-lock.yaml`, outside the monorepo workspace. Editing their `packageManager` would be a local patch that every upstream sync has to carry, and the copy would no longer prove byte-identical to upstream (`track_* -- check`).
+- **Risk:** none to the monorepo's own builds: neither folder is a pnpm workspace member. A pnpm bug that affects only the upstream's version would show in the Userkit build (`vitruvian-userkit-e2e.yaml`).
+- **Removal:** never while Userkit vendors these upstreams; each row moves to the upstream's new version in the sync that brings it (`apps/extensions/chrome/vitruvian-userkit/SYNC.md`). Re-justify at each `review_by`.
+
 > **Retired — `apps/suites/vitruvian-tabs/api/Dockerfile` (Node 20), removed 2026-06-25.** This was the seed exception. On review it turned out to be **vestigial**: vitruvian-tabs's API image is built by Bazel (`//apps/suites/vitruvian-tabs/api:image`, a `node_image`) whose Node version is bound to `.nvmrc` through the toolchain (`node_version_from_nvmrc`), so the standalone `node:20` Dockerfile was a pre-Bazel leftover that nothing built. It was **deleted** rather than bumped — the real build was already on canonical Node. The general lesson is below.
 
 ---

@@ -1,0 +1,15 @@
+# How apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey differs from upstream violentmonkey/violentmonkey.
+#
+# This copy is upstream at the base commit below, plus exactly the changes listed here,
+# each with why. `bazel run //apps/extensions/chrome/vitruvian-userkit:track_violentmonkey -- check`
+# proves it; `sync` moves the base and rewrites the line itself. Paths are relative to
+# apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey; a path ending in / covers a directory
+# prefix (exact match beats prefix, longest prefix wins). See UPSTREAM.md and SYNC.md.
+#
+# Userkit patches no upstream code: everything that makes Violentmonkey share one extension
+# with another lives in host/ (see README.md#tenants). Keep it that way.
+#
+# change: added (only here), modified (both, but different), deleted (only upstream)
+# base	15655b3b50e8ff12aeb599c50b56efc701b56b29	tree	853906cda732df805c37b557877abe6bdb7edfb4
+# path	change	why
+.github/	deleted	Upstream CI and release automation; Userkit builds, tests and releases both tenants through its own workflows.
