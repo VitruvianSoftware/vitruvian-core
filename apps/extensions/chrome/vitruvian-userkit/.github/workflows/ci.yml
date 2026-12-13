@@ -52,6 +52,7 @@ jobs:
         run: |
           node --test tests/tenant-chrome.test.mjs
           node --test tests/assemble.test.mjs
+          node --test tests/catalog-core.test.mjs
 
       - name: Build
         run: tools/build.sh --out "$RUNNER_TEMP/userkit"

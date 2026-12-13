@@ -102,6 +102,30 @@ pin one, in the header. Picking one also sets Stylus's "Dark/light mode" and Vio
 until you pick in Userkit again. Stylus ties that setting to which of a style's dark or light
 variants applies too, as it does on its own.
 
+### The Catalog tab
+
+The popup and the dashboard have a third tab, **Catalog**. It lists the
+[Userkit catalog](https://github.com/VitruvianSoftware/catalog-userkit): styles and scripts that
+anyone can contribute and VitruvianSoftware reviews. They are served from
+`https://vitruviansoftware.dev/userkit/catalog/`.
+
+- In the popup, items made for the page you are on come first, then ones that work on every
+  site. The page's address is matched in the extension and is never sent anywhere.
+- Search, kind (styles or scripts) and tag filters. Each item shows what it asks for: every
+  site, the network, the page's own scripts, the clipboard.
+- **Install** opens `install.html`, which loads the index, checks its Ed25519 signature with the
+  key in `tenants.json`, downloads the item and checks its SHA-256 against the index. Then it
+  hands the tab to Violentmonkey's or Stylus's own install screen, where you read the code and
+  confirm. Updates come from the same address through the tenants' own updaters.
+- Installed items show **Installed** or **Update to x.y.z**. Their versions come from the
+  tenants (Violentmonkey's `GetScriptVer`, Stylus's `styles.find`).
+- The last checked index is cached for six hours and used offline. A copy edited in storage no
+  longer verifies, so it is not used.
+
+`host/catalog-core.js` holds the checks (`tests/catalog-core.test.mjs`). `tests/e2e.mjs` serves
+a catalog signed with a key made for the run, then installs a style and a script through the
+real install screens. It also checks that a changed file and a bad signature are refused.
+
 ## Interface
 
 ```sh

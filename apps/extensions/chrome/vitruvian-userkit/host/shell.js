@@ -21,7 +21,8 @@
  */
 
 // Builds Userkit's popup and dashboard: one tab per tenant, each showing the
-// tenant's own popup or dashboard page in a frame. Frames load on first open.
+// tenant's own popup or dashboard page in a frame, and a Catalog tab
+// (catalog.html). Frames load on first open.
 // The header's theme control (theme.js) also sets each tenant's own theme
 // setting, through the message tenants.json names for it, so the tenant's
 // pages match Userkit's.
@@ -40,7 +41,25 @@
   const STORE = `userkit:last-tab:${view}`;
   document.body.classList.add(view);
 
-  const tabs = tenants
+  // The tenants' own pages, then Userkit's Catalog tab (catalog.html), which
+  // is shown the same way: a page in a frame, loaded on first open.
+  const pages = [
+    ...tenants,
+    ...(config.catalog
+      ? [
+          {
+            id: "catalog",
+            label: "Catalog",
+            tab: "Catalog",
+            views: {
+              popup: "/userkit/catalog.html?view=popup",
+              dashboard: "/userkit/catalog.html?view=dashboard",
+            },
+          },
+        ]
+      : []),
+  ];
+  const tabs = pages
     .filter((t) => t.views[view])
     .map((t) => {
       const button = document.createElement("button");

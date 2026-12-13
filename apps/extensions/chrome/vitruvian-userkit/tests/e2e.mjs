@@ -22,11 +22,15 @@
 // neither can see or break the other.
 //
 //   node tests/e2e.mjs <assembled extension dir>     (CHROME_BIN picks the browser)
+import crypto from "node:crypto";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
 import { launch, sleep, waitFor } from "./cdp.mjs";
 
-const extension = process.argv[2];
-if (!extension) {
+const built = process.argv[2];
+if (!built) {
   console.error("usage: e2e.mjs <assembled extension dir>");
   process.exit(2);
 }
@@ -47,6 +51,95 @@ const SCRIPT = `// ==UserScript==
 // ==/UserScript==
 document.documentElement.dataset.userkit = 'ran';`;
 
+// ── A catalog for the Catalog tab, signed with a key made for this run ──────
+// The built extension trusts the real catalog's key; a copy of it is pointed
+// at this one instead (the same change tools/assemble.mjs --catalog-index and
+// --catalog-key make).
+const NS = "https://vitruviansoftware.dev/userkit/catalog";
+const CATALOG_FILES = {
+  "items/e2e-style/e2e-style.user.css": `/* ==UserStyle==
+@name Userkit catalog e2e style
+@namespace ${NS}
+@version 1.0.0
+@description Colours the test page's heading.
+@author Userkit e2e
+@license MIT
+==/UserStyle== */
+@-moz-document domain("127.0.0.1") { h1 { color: rgb(7, 8, 9) !important; } }
+`,
+  "items/e2e-script/e2e-script.user.js": `// ==UserScript==
+// @name Userkit catalog e2e script
+// @namespace ${NS}
+// @version 1.0.0
+// @description Marks the test page.
+// @author Userkit e2e
+// @license MIT
+// @match ${PAGE}*
+// @grant none
+// ==/UserScript==
+document.documentElement.dataset.catalog = 'ran';
+`,
+  "items/e2e-tampered/e2e-tampered.user.js": "// what the index lists\n",
+};
+const catalogItem = (id, kind, file) => ({
+  id,
+  kind,
+  name: `Userkit catalog ${id.replace("e2e-", "e2e ")}`,
+  description: "A test item.",
+  version: "1.0.0",
+  author: "Userkit e2e",
+  license: "MIT",
+  tags: ["developer"],
+  file,
+  sha256: crypto.createHash("sha256").update(CATALOG_FILES[file]).digest("hex"),
+  size: CATALOG_FILES[file].length,
+  sites: kind === "style" ? [{ domain: "127.0.0.1" }] : [{ match: `${PAGE}*` }],
+  everywhere: false,
+  review: [],
+});
+const CATALOG_INDEX = Buffer.from(
+  JSON.stringify({
+    format: 1,
+    items: [
+      catalogItem(
+        "e2e-script",
+        "script",
+        "items/e2e-script/e2e-script.user.js",
+      ),
+      catalogItem("e2e-style", "style", "items/e2e-style/e2e-style.user.css"),
+      catalogItem(
+        "e2e-tampered",
+        "script",
+        "items/e2e-tampered/e2e-tampered.user.js",
+      ),
+    ],
+  }),
+);
+// Served after the index was signed: the tampered item's file changed.
+CATALOG_FILES["items/e2e-tampered/e2e-tampered.user.js"] =
+  "// changed after signing\n";
+const catalogKey = crypto.generateKeyPairSync("ed25519");
+const catalogSig = {
+  value: `${crypto.sign(null, CATALOG_INDEX, catalogKey.privateKey).toString("base64")}\n`,
+};
+
+const extension = fs.mkdtempSync(path.join(os.tmpdir(), "userkit-e2e-ext-"));
+fs.cpSync(built, extension, { recursive: true });
+{
+  const file = path.join(extension, "userkit/config.js");
+  const text = fs.readFileSync(file, "utf8");
+  const prefix = "(globalThis.__userkit ||= {}).config = ";
+  const config = JSON.parse(text.slice(prefix.length, text.lastIndexOf(";")));
+  config.catalog = {
+    index: `${PAGE}catalog/index.json`,
+    publicKey: Buffer.from(
+      catalogKey.publicKey.export({ format: "jwk" }).x,
+      "base64url",
+    ).toString("base64"),
+  };
+  fs.writeFileSync(file, `${prefix}${JSON.stringify(config)};\n`);
+}
+
 const results = [];
 function check(name, ok, detail) {
   results.push(ok);
@@ -56,7 +149,20 @@ function check(name, ok, detail) {
 }
 
 const server = http
-  .createServer((_, res) => {
+  .createServer((req, res) => {
+    const rel = new URL(req.url, PAGE).pathname.replace(/^\/catalog\//, "");
+    if (req.url.startsWith("/catalog/")) {
+      const body =
+        rel === "index.json"
+          ? CATALOG_INDEX
+          : rel === "index.json.sig"
+            ? catalogSig.value
+            : CATALOG_FILES[rel];
+      res.writeHead(body === undefined ? 404 : 200, {
+        "content-type": "text/plain; charset=utf-8",
+      });
+      return res.end(body ?? "not found");
+    }
     res.setHeader("content-type", "text/html");
     res.end(
       "<!doctype html><title>Userkit e2e</title><body><h1>hello</h1></body>",
@@ -131,11 +237,16 @@ try {
     background,
   );
   // Violentmonkey registers the new script with chrome.userScripts after
-  // installing it, which can land just after the page has loaded.
-  const ran = await waitFor(
-    () => site.evaluate("document.documentElement.dataset.userkit"),
-    { timeout: 5000 },
-  );
+  // installing it, which can land just after the page has loaded. A script
+  // registered after a page loaded runs from that page's next load, so wait,
+  // and if it has not run, load the page once more.
+  const marker = () =>
+    site.evaluate("document.documentElement.dataset.userkit");
+  let ran = await waitFor(marker, { timeout: 3000 });
+  if (ran !== "ran") {
+    await site.evaluate("location.reload()").catch(() => {});
+    ran = await waitFor(marker, { timeout: 5000 });
+  }
   check("the script runs on the page", ran === "ran", ran);
 
   // Stylus's popup asks the page's content script whether it is there; with
@@ -152,14 +263,14 @@ try {
     ping,
   );
 
-  // Userkit's own popup shows each tenant.
+  // Userkit's own popup shows each tenant, then the Catalog.
   const popup = await chrome.open(`${X}/userkit/shell.html?view=popup`);
   const tabs = await popup.evaluate(
     `[...document.querySelectorAll('nav button')].map(b => b.textContent)`,
   );
   check(
-    "the popup has a tab per tenant",
-    tabs.join() === "Styles,Scripts",
+    "the popup has a tab per tenant, and the Catalog",
+    tabs.join() === "Styles,Scripts,Catalog",
     tabs,
   );
 
@@ -231,6 +342,153 @@ try {
     "theme: picking Light turns Userkit and both tenants light",
     pinned === light,
     pinned,
+  );
+
+  // ── The Catalog tab ──────────────────────────────────────────────────────
+  const catalogTab = await chrome.open(
+    `${X}/userkit/catalog.html?view=dashboard`,
+  );
+  await waitFor(
+    () => catalogTab.evaluate("document.documentElement.dataset.catalogReady"),
+    { timeout: 10000 },
+  );
+  const listed = await catalogTab.evaluate(
+    "[...document.querySelectorAll('.card')].map(c => c.dataset.id).sort().join()",
+  );
+  check(
+    "catalog: the Catalog tab lists the signed catalog",
+    listed === "e2e-script,e2e-style,e2e-tampered",
+    listed,
+  );
+
+  // A script: install.html checks it, then Violentmonkey's confirm page takes the tab.
+  const scriptTab = await chrome.open(
+    `${X}/userkit/install.html?id=e2e-script`,
+  );
+  const confirmReady = await waitFor(
+    () =>
+      scriptTab.evaluate(
+        "location.pathname === '/confirm/index.html' && !!document.querySelector('#confirm:not([disabled])')",
+      ),
+    { timeout: 15000 },
+  );
+  check(
+    "catalog: Install opens Violentmonkey's confirm page for a script",
+    confirmReady === true,
+    await scriptTab.evaluate(
+      "location.href + ' ' + document.body.innerText.slice(0, 200)",
+    ),
+  );
+  await scriptTab.evaluate("document.querySelector('#confirm').click()");
+  const scriptVersion = await waitFor(
+    () =>
+      catalogTab.evaluate(
+        `chrome.runtime.sendMessage({ cmd: 'GetScriptVer', data: { meta: { name: 'Userkit catalog e2e script', namespace: '${NS}' } } }).then(r => r[0])`,
+      ),
+    { timeout: 10000 },
+  );
+  check(
+    "catalog: the script is installed, from the catalog",
+    scriptVersion === "1.0.0",
+    scriptVersion,
+  );
+
+  // A style: Stylus's own install page, which downloads the item from the catalog.
+  const styleTab = await chrome.open(`${X}/userkit/install.html?id=e2e-style`);
+  const styleReady = await waitFor(
+    () =>
+      styleTab.evaluate(
+        "location.pathname === '/install-usercss.html' && !!document.querySelector('button.install') && getComputedStyle(document.querySelector('button.install')).display !== 'none'",
+      ),
+    { timeout: 15000 },
+  );
+  check(
+    "catalog: Install opens Stylus's install page for a style",
+    styleReady === true,
+    await styleTab.evaluate("location.href"),
+  );
+  await styleTab.evaluate("document.querySelector('button.install').click()");
+  const styleUpdateUrl = await waitFor(
+    () =>
+      catalogTab.evaluate(
+        `chrome.runtime.sendMessage({ data: { method: 'invokeAPI', path: 'styles.find', args: [{ name: 'Userkit catalog e2e style', namespace: '${NS}' }, 'usercssData'] } }).then(r => r?.data?.updateUrl)`,
+      ),
+    { timeout: 10000 },
+  );
+  check(
+    "catalog: the style is installed and updates from the catalog",
+    styleUpdateUrl === `${PAGE}catalog/items/e2e-style/e2e-style.user.css`,
+    styleUpdateUrl,
+  );
+
+  const applied = await chrome.open(PAGE);
+  const both = await waitFor(
+    () =>
+      applied.evaluate(
+        "getComputedStyle(document.querySelector('h1')).color === 'rgb(7, 8, 9)' && document.documentElement.dataset.catalog === 'ran' && 'both'",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "catalog: both installed items work on the page",
+    both === "both",
+    await applied.evaluate(
+      "[getComputedStyle(document.querySelector('h1')).color, document.documentElement.dataset.catalog]",
+    ),
+  );
+
+  await catalogTab.evaluate("dispatchEvent(new Event('focus'))");
+  const buttons = await waitFor(
+    async () => {
+      const b = await catalogTab.evaluate(
+        "[...document.querySelectorAll('.card')].map(c => c.dataset.id + '=' + c.querySelector('.install').textContent).sort().join()",
+      );
+      return (
+        b.includes("e2e-script=Installed") &&
+        b.includes("e2e-style=Installed") &&
+        b
+      );
+    },
+    { timeout: 8000 },
+  );
+  check(
+    "catalog: the cards show what is installed",
+    buttons === "e2e-script=Installed,e2e-style=Installed,e2e-tampered=Install",
+    buttons,
+  );
+
+  // A file that is not the one the index lists is never handed to a tenant.
+  const tamperedTab = await chrome.open(
+    `${X}/userkit/install.html?id=e2e-tampered`,
+  );
+  const refused = await waitFor(
+    () =>
+      tamperedTab.evaluate(
+        "document.documentElement.dataset.installState === 'error' && document.querySelector('.status').textContent",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "catalog: a file that does not match the index is refused",
+    /not the file the catalog lists/.test(refused),
+    refused,
+  );
+
+  // An index whose signature does not check out is not used.
+  catalogSig.value = `${crypto.sign(null, Buffer.from("something else"), catalogKey.privateKey).toString("base64")}\n`;
+  await catalogTab.evaluate("document.querySelector('.refresh').click()");
+  const refusedIndex = await waitFor(
+    () =>
+      catalogTab.evaluate(
+        "document.querySelector('.status.error')?.textContent",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "catalog: a catalog with a bad signature is refused (the checked copy stays)",
+    /signature does not check out/.test(refusedIndex || "") &&
+      /copy from earlier/.test(refusedIndex || ""),
+    refusedIndex,
   );
 
   // Shared resources, from the service worker.
@@ -312,6 +570,7 @@ try {
 } finally {
   chrome.close();
   server.close();
+  fs.rmSync(extension, { recursive: true, force: true });
 }
 
 const failed = results.filter((ok) => !ok).length;
