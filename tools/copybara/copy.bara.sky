@@ -979,6 +979,26 @@ COMPONENTS = [
         "export_only": True,
         "export_transformations": _mini_party_export_transforms(),
     },
+    # catalog-userkit: the Vitruvian Userkit catalog (catalog/userkit/), styles
+    # and scripts people install from Userkit's Catalog tab. ONE-WAY with
+    # PR-import, because it takes contributions: anyone opens a pull request on
+    # VitruvianSoftware/catalog-userkit, a maintainer labels it
+    # import-to-monorepo, and it comes back as a monorepo pull request, where
+    # the catalog's checks and browser tests run before it merges. The naming
+    # convention for app catalogs is catalog-<app>.
+    #
+    # The CDP client the browser tests use (packages/cdp-client) goes to
+    # vendor/cdp-client, so `node tests/items.e2e.mjs` runs in the mirror too;
+    # like every extra_exports path, it is never imported back.
+    {
+        "name": "catalog-userkit",
+        "repo": "catalog-userkit",
+        "subtree": "catalog/userkit",
+        "standalone_rev_id": "CATALOG_USERKIT_REV_ID",
+        "standalone_only": [".github/workflows/sync-to-monorepo.yaml"],
+        "is_one_way": True,
+        "extra_exports": {"packages/cdp-client/src": "vendor/cdp-client"},
+    },
 ]
 
 def _make_skip_guard(workflow_name, peer_label, origin_desc):

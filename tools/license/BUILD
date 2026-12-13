@@ -104,6 +104,10 @@ _IGNORE_GLOBS = [
     # one-way mirrors stay Apache-2.0.
     "packages/pulumi/library/**",
     "packages/pulumi/examples/**",
+    # Userkit catalog items belong to their authors, under the licence each
+    # header's @license names (catalog/userkit/CONTRIBUTING.md); :add must not
+    # write this repo's MIT header into them. Their fixtures are test pages.
+    "catalog/userkit/items/**",
     # The vitruviansoftware.dev Jekyll site is published content, not source.
     # Pages, layouts and the stylesheet must START with Jekyll front matter
     # (a header above it turns the file into a plain static asset), and a

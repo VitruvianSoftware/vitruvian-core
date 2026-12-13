@@ -65,6 +65,19 @@ filegroup(
     visibility = ["//apps/mobile/vitruvian-remote:__pkg__"],
 )
 
+# The Vitruvian Userkit catalog as the site serves it (index.json, its
+# signature and each item's code file), written by catalog-publish.
+# //catalog/userkit:site_copy_test checks it. allow_empty: it is first written
+# after the catalog itself merges.
+filegroup(
+    name = "userkit_catalog",
+    srcs = glob(
+        ["userkit/catalog/**"],
+        allow_empty = True,
+    ),
+    visibility = ["//catalog/userkit:__pkg__"],
+)
+
 # The downloads catalog: //tools/sync-downloads keeps it current, and its test
 # checks each entry it updates has the labels it writes.
 exports_files(

@@ -98,3 +98,8 @@ apps/extensions/atrium/vitruvian-hub/upstream/** rules-lint-ignored=true
 # byte-identical to upstream so syncs diff cleanly.
 apps/extensions/atrium/vitruvian-scribe/upstream/**    rules-lint-ignored=true
 apps/extensions/atrium/vitruvian-scribe/third_party/** rules-lint-ignored=true
+# Userkit catalog items are their authors' code, published byte for byte and
+# pinned by sha256 in catalog/userkit/index.json, and index.json is generated
+# (tools/check.mjs) and signed as it is: the formatter leaves them as written.
+catalog/userkit/items/**    rules-lint-ignored=true
+catalog/userkit/index.json  rules-lint-ignored=true

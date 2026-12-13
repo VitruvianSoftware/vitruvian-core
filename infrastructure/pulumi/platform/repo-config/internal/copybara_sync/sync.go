@@ -150,6 +150,12 @@ type syncedProject struct {
 	// refuses it until the domain's certificate exists, so a new PagesDomain
 	// mirror starts with it off and turns it on once https://<domain>/ answers.
 	PagesHTTPS bool
+
+	// ImportLabel creates the import-to-monorepo label on a CreateRepo mirror
+	// that takes contributions (copy.bara.sky is_one_way without export_only).
+	// Applying the label is the maintainer's approval to import a mirror pull
+	// request, and copybara-import-pr.yaml fails while it is missing.
+	ImportLabel bool
 }
 
 // adoptedRepo mirrors the live GitHub repository settings for a brownfield
@@ -620,6 +626,23 @@ var syncedProjects = []syncedProject{
 		// "fix" this to true on its own.
 		PagesHTTPS: false,
 	},
+	{
+		// The Vitruvian Userkit catalog (catalog/userkit): styles and scripts
+		// people install from Userkit's Catalog tab. App catalogs are named
+		// catalog-<app>. It takes contributions: a pull request on the mirror
+		// that a maintainer labels import-to-monorepo comes back as a monorepo
+		// pull request (copybara-import-pr.yaml). OneWay: imports are polled
+		// with the shared App's token, so the mirror holds no App credentials;
+		// it needs only the export key (CATALOG_USERKIT_SYNC_SSH_KEY, consumed
+		// by copybara-export-catalog-userkit.yaml).
+		Name:           "catalog-userkit",
+		StandaloneRepo: "catalog-userkit",
+		OneWay:         true,
+		CreateRepo:     true,
+		ImportLabel:    true,
+		Description:    "Styles and scripts for Vitruvian Userkit, installable from its Catalog tab. Contributions welcome",
+		Topics:         []string{"userscripts", "userstyles", "userkit", "violentmonkey", "stylus", "chrome-extension"},
+	},
 }
 
 // secretPrefix converts a project name into the UPPER_SNAKE prefix used for its
@@ -697,6 +720,16 @@ func ManageSyncAuth(ctx *pulumi.Context) error {
 			repo, repoErr = github.NewRepository(ctx, repoResourceName(project), repoArgs, repoOpts...)
 			if repoErr != nil {
 				return repoErr
+			}
+			if project.ImportLabel {
+				if _, err := github.NewIssueLabel(ctx, project.Name+"-import-label", &github.IssueLabelArgs{
+					Repository:  repo.Name,
+					Name:        pulumi.String("import-to-monorepo"),
+					Color:       pulumi.String("0e8a16"),
+					Description: pulumi.String("Maintainer-approved: import this pull request into vitruvian-core for review and merge"),
+				}, pulumi.DependsOn([]pulumi.Resource{repo})); err != nil {
+					return err
+				}
 			}
 			if project.PagesDomain != "" {
 				// WARNING: an update that does not change the cname REMOVES the

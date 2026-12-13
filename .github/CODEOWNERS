@@ -25,8 +25,10 @@
 /packages/ @VitruvianSoftware/platform-team
 /tools/ @VitruvianSoftware/platform-team
 /apps/antigravity/ @VitruvianSoftware/platform-team
+/catalog/userkit/ @VitruvianSoftware/platform-team
 /packages/android-crash-privacy/ @VitruvianSoftware/platform-team
 /packages/android-launch-test/ @VitruvianSoftware/platform-team
+/packages/cdp-client/ @VitruvianSoftware/platform-team
 /packages/design-system/ @VitruvianSoftware/platform-team
 /packages/orchestrator-core/ @VitruvianSoftware/platform-team
 /packages/pulumi/ @VitruvianSoftware/platform-team

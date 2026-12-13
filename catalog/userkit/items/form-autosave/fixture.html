@@ -1,0 +1,13 @@
+<!doctype html>
+<title>Comment form</title>
+<form id="f" action="/sent" onsubmit="event.preventDefault()">
+  <textarea name="comment" rows="4" cols="60"></textarea>
+  <button>Post</button>
+</form>
+<textarea id="chat" rows="2" cols="60"></textarea>
+<script>
+  // A chat box that sends on Enter and empties itself.
+  document.getElementById("chat").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); e.target.value = ""; }
+  });
+</script>

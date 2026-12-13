@@ -20,7 +20,7 @@ bidirectionally — see [§0 Sync shapes](#0-sync-shapes-what-replaced-bidirecti
 
 | Shape | Flag | Components | Generates |
 |---|---|---|---|
-| **One-way w/ PR-import** | `is_one_way=True` | `vitruvian-slack-mcp`, `vitruvian-roborock-mcp`, `vitruvian-devx`, `vitruvian-homelab`, `vitruvian-code`, `oauth-user-inspector` | `export_<comp>` (push to mirror `main`) + `import_pr_<comp>` (a labelled mirror PR → a **monorepo PR**, `CHANGE_REQUEST` mode) |
+| **One-way w/ PR-import** | `is_one_way=True` | `vitruvian-slack-mcp`, `vitruvian-roborock-mcp`, `vitruvian-devx`, `vitruvian-homelab`, `vitruvian-code`, `oauth-user-inspector`, `catalog-userkit` | `export_<comp>` (push to mirror `main`) + `import_pr_<comp>` (a labelled mirror PR → a **monorepo PR**, `CHANGE_REQUEST` mode) |
 | **Export-only** | `export_only=True` | `pulumi-library`, `pulumi_go-example-foundation`, `pulumi_ts-example-foundation`, `site-vitruviansoftware-dev`, `gh-watch`, `vitruvian-tesla-mcp`, `vitruvian-pagerduty-mcp`, `vitruvian-orchestrator-antigravity`, `vitruvian-orchestrator-opencode`, `vitruvian-sdk`, `vitruvian-github`, `vitruvian-atrium`, `vitruvian-courier`, `vitruvian-speaker`, `vitruvian-remote`, `vitruvian-deck`, `vitruvian-wand`, `vitruvian-party` | `export_<comp>` only — no import path of any kind |
 | **Bidirectional** | `is_one_way=False` | *(none)* | legacy shape, retained as a knob only |
 
@@ -508,7 +508,14 @@ works, and avoids the extra run.
 Same two PRs, with these differences:
 - `is_one_way: True` instead of `export_only: True`, and leave `mode` at the default `ITERATIVE`
   (§5). `import_pr_<comp>` is generated for you.
-- Create the `import-to-monorepo` label on the mirror. The poll fails fast if it is missing.
+- The mirror needs the `import-to-monorepo` label; the poll fails fast if it is missing. For a
+  mirror `sync.go` creates (`CreateRepo`), set `ImportLabel: true` and the apply creates it
+  (`catalog-userkit` does). For an older mirror, create it by hand.
+- Add the repo to the `component:` matrix and the `only-component` list in
+  `copybara-import-pr.yaml`, and to the allowlist in `copybara-import-pr-close.yaml`.
+- A `CreateRepo` mirror starts with one commit (`AutoInit`), so its first export needs
+  `--init-history`: dispatch `copybara-export-<repo>.yaml` once with
+  `--init-history --force --ignore-noop` (§8b). Exports after that run on their own.
 - If the mirror carries a `sync-to-monorepo.yaml` (historically), list it in `standalone_only`.
   It **must pass the mirror's own CI**, which enforces the MIT header (§12), so header it before
   pushing: `addlicense -c "VitruvianSoftware" -l mit .github/workflows/sync-to-monorepo.yaml`.

@@ -1,0 +1,516 @@
+{
+  "format": 1,
+  "namespace": "https://vitruviansoftware.dev/userkit/catalog",
+  "base": "https://vitruviansoftware.dev/userkit/catalog/",
+  "items": [
+    {
+      "id": "clean-links",
+      "kind": "script",
+      "name": "Clean links",
+      "description": "Strips tracking tags (utm_*, fbclid, gclid and friends) from the address bar and from links before you open or copy them. Everything else in the link is kept.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "privacy"
+      ],
+      "file": "items/clean-links/clean-links.user.js",
+      "sha256": "839d3482cd8e0147abad11e447792a20af4059cc91cb06a9a2c8071a29d60053",
+      "size": 2941,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "none"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "code-font",
+      "kind": "style",
+      "name": "Your code font everywhere",
+      "description": "Shows code on every site (docs, blogs, forums) in the monospace font you like, with your tab width and ligatures on or off. Uses fonts already on your computer.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer",
+        "reading"
+      ],
+      "file": "items/code-font/code-font.user.css",
+      "sha256": "25f7c342c321a42181db3f691c7a4c41fdc48c2176cf44bd5abdcfa908cbb160",
+      "size": 1214,
+      "sites": [],
+      "everywhere": true,
+      "options": 3,
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "copy-as-markdown",
+      "kind": "script",
+      "name": "Copy as Markdown",
+      "description": "Alt+Shift+C copies what you selected as Markdown, with links, lists, code and tables intact. With nothing selected, it copies a link to the page.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "writing",
+        "developer",
+        "productivity"
+      ],
+      "file": "items/copy-as-markdown/copy-as-markdown.user.js",
+      "sha256": "440cdce8dfb26ddf432727e85582adf8a5a27dbbdb7fe03d3b633c29e76df03d",
+      "size": 8044,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_setClipboard",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "clipboard",
+        "every site"
+      ]
+    },
+    {
+      "id": "copy-code-buttons",
+      "kind": "script",
+      "name": "Copy buttons on code blocks",
+      "description": "Adds a Copy button to every code block on every site, including ones that appear as you scroll. Skips blocks that already have one.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer",
+        "productivity"
+      ],
+      "file": "items/copy-code-buttons/copy-code-buttons.user.js",
+      "sha256": "c2e625d8a0686841690a39fa78b651140724cfd8a2a4025b2b33195b30a8a636",
+      "size": 4057,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_setClipboard"
+      ],
+      "review": [
+        "clipboard",
+        "every site"
+      ]
+    },
+    {
+      "id": "dark-mode-anywhere",
+      "kind": "script",
+      "name": "Dark mode anywhere",
+      "description": "Press Alt+Shift+D to give a site without a dark mode a dark one. Photos and videos keep their real colours. Each site remembers your choice, with no flash of white.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "appearance",
+        "reading",
+        "accessibility"
+      ],
+      "file": "items/dark-mode-anywhere/dark-mode-anywhere.user.js",
+      "sha256": "d1418fa98b6dca787f11520c867fec654532fc2fc76bc4b3af8dd9f7f1deff98",
+      "size": 2319,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_getValue",
+        "GM_setValue",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "decode-selection",
+      "kind": "script",
+      "name": "Decode what you select",
+      "description": "Select a Unix timestamp, date, JWT, Base64, URL-encoded text or colour on any page and see it decoded right there, with a copy button. Nothing leaves the page.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer"
+      ],
+      "file": "items/decode-selection/decode-selection.user.js",
+      "sha256": "970837a3d07eb3d5fb27e0aac4fdd26bc466f2fe187444fc9e802181ef8e39d4",
+      "size": 11398,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_setClipboard"
+      ],
+      "review": [
+        "clipboard",
+        "every site"
+      ]
+    },
+    {
+      "id": "focus-rings",
+      "kind": "style",
+      "name": "Visible keyboard focus",
+      "description": "Puts a clear ring around whatever has keyboard focus, on every site, including sites that hide it. Mouse clicks stay ring-free. Colour and width are yours to pick.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "accessibility"
+      ],
+      "file": "items/focus-rings/focus-rings.user.css",
+      "sha256": "e561d6dbcbe394dd0da9b7608b5d2855382815b1c2ea99c4f8a184d3bf9544c7",
+      "size": 771,
+      "sites": [],
+      "everywhere": true,
+      "options": 2,
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "form-autosave",
+      "kind": "script",
+      "name": "Never lose what you typed",
+      "description": "Keeps a copy of long text you type into text boxes, on your computer only. If the page reloads or closes before you send it, a Restore button brings it back.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "writing",
+        "productivity"
+      ],
+      "file": "items/form-autosave/form-autosave.user.js",
+      "sha256": "f826ba3bc87ef49bd42490173aa03988f89bd2837bfbad1214861bc8875da512",
+      "size": 5851,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_getValue",
+        "GM_setValue",
+        "GM_deleteValue",
+        "GM_listValues"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "hacker-news-comfort",
+      "kind": "style",
+      "name": "Hacker News, comfortable",
+      "description": "Larger, easier-to-read Hacker News: a readable column, bigger titles and comments, easier vote arrows, and a dark theme that follows your system.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "reading",
+        "appearance"
+      ],
+      "try": "https://news.ycombinator.com/",
+      "file": "items/hacker-news-comfort/hacker-news-comfort.user.css",
+      "sha256": "4ea9ab02071aecb081847cb93e4bd76edb4433c869a597e35474ed5d4a34f914",
+      "size": 1965,
+      "sites": [
+        {
+          "domain": "news.ycombinator.com"
+        }
+      ],
+      "everywhere": false,
+      "options": 1,
+      "review": []
+    },
+    {
+      "id": "hide-cookie-banners",
+      "kind": "style",
+      "name": "Hide cookie banners",
+      "description": "Hides the consent pop-ups of the common cookie-banner providers and lets the page scroll again. Hiding a banner accepts nothing on your behalf.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "privacy",
+        "reading"
+      ],
+      "file": "items/hide-cookie-banners/hide-cookie-banners.user.css",
+      "sha256": "7b910bafe2374ffdaa53c9043a286001a4fd1f7cbfd1615e8191a337f4ebb98e",
+      "size": 1943,
+      "sites": [],
+      "everywhere": true,
+      "options": 0,
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "json-viewer",
+      "kind": "script",
+      "name": "JSON viewer",
+      "description": "Turns raw JSON responses into a tree you can fold, with clickable links, a raw view, and one click to copy the path to any value.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer"
+      ],
+      "file": "items/json-viewer/json-viewer.user.js",
+      "sha256": "e9922ccdeba423ba47bd29ac59ea0ed2fb1f9115228fa7b4414f168092af0665",
+      "size": 9218,
+      "sites": [
+        {
+          "match": "*://*/*"
+        },
+        {
+          "match": "file:///*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_addStyle",
+        "GM_setClipboard"
+      ],
+      "review": [
+        "clipboard",
+        "every site"
+      ]
+    },
+    {
+      "id": "let-me-paste",
+      "kind": "script",
+      "name": "Let me copy and paste",
+      "description": "On sites that block copy, paste, text selection or the right-click menu, press Alt+Shift+V to turn the blocking off for that site. Press it again to undo.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "productivity",
+        "writing"
+      ],
+      "file": "items/let-me-paste/let-me-paste.user.js",
+      "sha256": "efc2915b33c784d59fdea87b40415849fa7198a79fe59312230c1d576376980d",
+      "size": 3013,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_getValue",
+        "GM_setValue",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "measure-and-inspect",
+      "kind": "script",
+      "name": "Measure and inspect",
+      "description": "Alt+Shift+M, then hover anything: see its margin, padding and size, its font and colours. Click to copy a CSS selector for it. Esc to stop.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer"
+      ],
+      "file": "items/measure-and-inspect/measure-and-inspect.user.js",
+      "sha256": "177f91744c811207c2142c658069d475af8fda85e38ae60ee6d4e1c3c3a601ff",
+      "size": 9788,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_setClipboard",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "clipboard",
+        "every site"
+      ]
+    },
+    {
+      "id": "outline-layout",
+      "kind": "script",
+      "name": "Outline the layout",
+      "description": "Alt+Shift+O outlines every element on the page, coloured by how deeply it is nested, to see how a layout is built and find what overflows. Press again to hide.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "developer"
+      ],
+      "file": "items/outline-layout/outline-layout.user.js",
+      "sha256": "1ea261c4aa924c9aca4ebb9d0b2cfb17337bd15f4aa98e93f3e52899fe950dae",
+      "size": 1452,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "reduce-motion",
+      "kind": "style",
+      "name": "Reduce motion",
+      "description": "Stops animations, transitions and smooth scrolling on every site, for anyone motion bothers. Pages still work: animations jump straight to their end.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "accessibility",
+        "reading"
+      ],
+      "file": "items/reduce-motion/reduce-motion.user.css",
+      "sha256": "4b399e25b6acb7a495388b5ef35b1b6681ea0324943b200836696549e5b3f63c",
+      "size": 735,
+      "sites": [],
+      "everywhere": true,
+      "options": 0,
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "scroll-progress",
+      "kind": "script",
+      "name": "Reading progress bar",
+      "description": "A thin bar along the top of long pages shows how far through you are. It stays out of the way: no clicks, no layout shift, and it only appears where a page is long.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "reading"
+      ],
+      "file": "items/scroll-progress/scroll-progress.user.js",
+      "sha256": "bbb0ecd7f9af3ade8c8f657ac9cd0cc9ded06b4bd7a92aa4c99fe8da44acf8a2",
+      "size": 1925,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "none"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "slim-scrollbars",
+      "kind": "style",
+      "name": "Slim scrollbars",
+      "description": "Thin, quiet scrollbars on every site and in every scrolling box, in a colour you choose. They stay easy to grab.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "appearance"
+      ],
+      "file": "items/slim-scrollbars/slim-scrollbars.user.css",
+      "sha256": "37122321ce747efd9c1ef23614d037eda7fb1bffdd6d1bc2541bad0141688a58",
+      "size": 492,
+      "sites": [],
+      "everywhere": true,
+      "options": 1,
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "video-keys",
+      "kind": "script",
+      "name": "Video keyboard controls",
+      "description": "Control any web video from the keyboard: [ and ] change speed, \\ resets it, , and . step one frame, Alt+Shift+P pops it out. Remembers your speed for each site.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "video",
+        "productivity"
+      ],
+      "file": "items/video-keys/video-keys.user.js",
+      "sha256": "f4d0d555d0ba920cbef74eaab2b12ef8f76292cc291eabea8368e3df867a4ee4",
+      "size": 6058,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_getValue",
+        "GM_setValue",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
+      "id": "wikipedia-reading",
+      "kind": "style",
+      "name": "Wikipedia for reading",
+      "description": "Makes Wikipedia articles read like a well-set book: a serif or sans font of your choice, a larger size, generous line spacing and a comfortable line length.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "reading"
+      ],
+      "try": "https://en.wikipedia.org/wiki/Typography",
+      "file": "items/wikipedia-reading/wikipedia-reading.user.css",
+      "sha256": "87b9cc234d4ee3bd753478711cfd188b138f2d33393859681b9c56afea87ee44",
+      "size": 1135,
+      "sites": [
+        {
+          "domain": "wikipedia.org"
+        }
+      ],
+      "everywhere": false,
+      "options": 2,
+      "review": []
+    }
+  ]
+}

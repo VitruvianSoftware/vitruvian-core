@@ -1,0 +1,10 @@
+<!doctype html>
+<title>Busy page</title>
+<style>
+  html { scroll-behavior: smooth; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #spinner { width: 20px; height: 20px; background: red; animation: spin 2s 1s infinite; }
+  #fade { opacity: 0; transition: opacity 3s .5s; }
+  #fade.in { opacity: 1; }
+</style>
+<div id="spinner"></div><div id="fade">Hello</div>
