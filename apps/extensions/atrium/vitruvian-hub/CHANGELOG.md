@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.16...vitruvian-hub-v0.1.17) (2026-12-13)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** stop forcing ask on Antigravity PreToolUse hook ([#6467](https://github.com/VitruvianSoftware/vitruvian-core/issues/6467)) ([549fa63](https://github.com/VitruvianSoftware/vitruvian-core/commit/549fa63365118dadac2ef04f532f07aab2c8badc))
+
 ## [0.1.16](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.15...vitruvian-hub-v0.1.16) (2026-12-10)
 
 
