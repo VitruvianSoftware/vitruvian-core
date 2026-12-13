@@ -179,10 +179,6 @@ fn quiet_status_in(dir: Option<&Path>, prog: &str, args: &[&[u8]]) -> i32 {
     }
 }
 
-fn quiet_status(prog: &str, args: &[&[u8]]) -> i32 {
-    quiet_status_in(None, prog, args)
-}
-
 /// `command -v name`: the first executable file on PATH.
 fn on_path(name: &str) -> bool {
     let path = env_bytes("PATH");
@@ -741,25 +737,30 @@ fn py_compare(
     Ok(o)
 }
 
+/// Puts this change's osv-scanner.toml in the base tree (or removes the base's
+/// when this change has none), so the base is scanned under the same policy as
+/// the change. The comparison then isolates what the change's dependencies add:
+/// an exception the change adds or removes applies to both sides, and shows in
+/// review as the toml diff it is. (Scanning the base under its own policy
+/// mixed the two, so a policy change used to skip the comparison and block on
+/// every advisory in the tree, including those already on main.)
+fn use_head_policy(head_root: &Path, base_tree: &Path) -> std::io::Result<()> {
+    let head = head_root.join("osv-scanner.toml");
+    let base = base_tree.join("osv-scanner.toml");
+    if head.is_file() {
+        std::fs::copy(&head, &base).map(|_| ())
+    } else if base.exists() {
+        std::fs::remove_file(&base)
+    } else {
+        Ok(())
+    }
+}
+
 /// `advisories_added`, a subshell: (exit status, stdout). Its cd and its
 /// temporary directory are undone before returning.
 fn advisories_added(ctx: &Ctx) -> (i32, Vec<u8>) {
     let base = resolve_diff_base();
     if base.is_empty() || !commit_readable(&base) {
-        return (2, Vec::new());
-    }
-    if quiet_status(
-        "git",
-        &[
-            b"diff",
-            b"--quiet",
-            &base,
-            b"HEAD",
-            b"--",
-            b"osv-scanner.toml",
-        ],
-    ) != 0
-    {
         return (2, Vec::new());
     }
     let tmp = match mktemp_dir() {
@@ -805,6 +806,9 @@ fn advisories_in(ctx: &Ctx, base: &[u8], tmp: &Path) -> (i32, Vec<u8>) {
     let git_rc = archive.wait().map(code_of).unwrap_or(1);
     let tar_rc = tar.map(code_of).unwrap_or(127);
     if git_rc != 0 || tar_rc != 0 {
+        return (2, Vec::new());
+    }
+    if use_head_policy(Path::new(OsStr::from_bytes(&ctx.root)), &tree).is_err() {
         return (2, Vec::new());
     }
     if cd(tree.as_os_str().as_bytes()).is_err() {
@@ -1301,6 +1305,116 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.path);
         }
+    }
+
+    #[test]
+    fn the_base_is_scanned_under_this_changes_policy() {
+        let head = TempRepo::new();
+        let base = TempRepo::new();
+        head.write("osv-scanner.toml", "head-policy\n");
+        base.write("osv-scanner.toml", "base-policy\n");
+        use_head_policy(head.path(), base.path()).expect("copy the policy");
+        assert_eq!(
+            std::fs::read_to_string(base.path().join("osv-scanner.toml")).unwrap(),
+            "head-policy\n"
+        );
+
+        head.remove("osv-scanner.toml");
+        use_head_policy(head.path(), base.path()).expect("drop the base policy");
+        assert!(!base.path().join("osv-scanner.toml").exists());
+        use_head_policy(head.path(), base.path()).expect("neither has one");
+    }
+
+    /// A change to osv-scanner.toml used to skip the comparison with the base and
+    /// block on every advisory in the tree. It is compared now, with the base
+    /// scanned under the change's policy.
+    #[test]
+    fn a_policy_change_is_still_compared_against_the_base() {
+        let repo = TempRepo::new();
+        repo.write("osv-scanner.toml", "base-policy\n");
+        repo.write("package-lock.json", "{}\n");
+        let base = repo.commit("base");
+        repo.write("osv-scanner.toml", "head-policy\n");
+        repo.write("package-lock.json", "{\"changed\": true}\n");
+        repo.commit("change the policy and a lockfile");
+
+        // A stand-in osv-scanner: records the policy each scan was given and
+        // reports the same findings for any tree.
+        let bin = repo.path().join(".stub-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let log = repo.path().join(".stub-log");
+        let stub = bin.join("osv-scanner");
+        // The same findings for every tree: MIN_SOURCES lockfiles, one advisory.
+        let findings = |root: &str| {
+            let results: Vec<String> = (0..MIN_SOURCES)
+                .map(|i| {
+                    let vulns = if i == 0 {
+                        r#"[{"package":{"ecosystem":"npm","name":"left-pad","version":"1.0.0"},"vulnerabilities":[{"id":"GHSA-test"}]}]"#
+                    } else {
+                        "[]"
+                    };
+                    format!(r#"{{"source":{{"path":"{root}/lock{i}/package-lock.json"}},"packages":{vulns}}}"#)
+                })
+                .collect();
+            format!(r#"{{"results":[{}]}}"#, results.join(","))
+        };
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\nout=; cfg=\nwhile [ $# -gt 0 ]; do case \"$1\" in --output-file) out=\"$2\"; shift;; --config=*) cfg=\"${{1#--config=}}\";; esac; shift; done\nif [ -n \"$cfg\" ] && [ -f \"$cfg\" ]; then cat \"$cfg\" >> \"$STUB_LOG\"; else echo no-policy >> \"$STUB_LOG\"; fi\ncat > \"$out\" <<'JSON'\n{}\nJSON\nsed -i \"s#@ROOT@#$PWD#g\" \"$out\"\nexit 1\n",
+                findings("@ROOT@")
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let head_json = repo.path().join(".head.json");
+        std::fs::write(&head_json, findings(&repo.path().to_string_lossy())).unwrap();
+
+        let ctx = Ctx {
+            root: repo.path().as_os_str().as_bytes().to_vec(),
+            scan_args: ["scan", "source", "--recursive", "--config=osv-scanner.toml"]
+                .iter()
+                .map(|s| s.as_bytes().to_vec())
+                .collect(),
+            json: head_json,
+            scan_err: repo.path().join(".head.err"),
+            tree_before: None,
+            max_attempts: "1".into(),
+            retry_delay: "0".into(),
+        };
+
+        // advisories_added reads BASE_REV and PATH and changes directory, all
+        // process-wide; nothing else in these tests does.
+        let saved_path = std::env::var_os("PATH");
+        let saved_cwd = std::env::current_dir().unwrap();
+        let mut path = bin.as_os_str().to_os_string();
+        path.push(":");
+        path.push(saved_path.clone().unwrap_or_default());
+        std::env::set_var("PATH", &path);
+        std::env::set_var("BASE_REV", OsStr::from_bytes(&base));
+        std::env::set_var("STUB_LOG", &log);
+        std::env::set_current_dir(repo.path()).unwrap();
+        let (rc, out) = advisories_added(&ctx);
+        std::env::set_current_dir(saved_cwd).unwrap();
+        match saved_path {
+            Some(p) => std::env::set_var("PATH", p),
+            None => std::env::remove_var("PATH"),
+        }
+        std::env::remove_var("BASE_REV");
+        std::env::remove_var("STUB_LOG");
+
+        assert_eq!(rc, 0, "compared: {}", String::from_utf8_lossy(&out));
+        assert!(
+            out.starts_with(b"COUNTS\t1\t1"),
+            "same advisory on both sides, so nothing added: {}",
+            String::from_utf8_lossy(&out)
+        );
+        assert_eq!(
+            std::fs::read_to_string(&log).unwrap(),
+            "head-policy\n",
+            "the base was scanned once, under the change's policy"
+        );
     }
 
     #[test]
