@@ -51,9 +51,7 @@ def reply(agent, name, result):
         return {"permissionDecision": behavior or "ask"} if name == "PermissionRequest" else {}
     if agent == "muse":
         return {"permissionDecision": behavior} if behavior else None if name == "PermissionRequest" else {}
-    if agent == "antigravity":
-        return {"decision": "ask"} if name == "PreToolUse" else {}
-    if agent == "gemini":
+    if agent in ("antigravity", "gemini"):
         return {}
     return result if output else None
 

@@ -160,6 +160,14 @@ rust_test(
 )
 
 py_test(
+    name = "agents_approval_hook_test",
+    size = "small",
+    srcs = ["scripts/agents_approval_hook_test.py"],
+    data = [":upstream_files"],
+    main = "scripts/agents_approval_hook_test.py",
+)
+
+py_test(
     name = "power_test",
     size = "small",
     srcs = ["scripts/power_test.py"],
