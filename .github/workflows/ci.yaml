@@ -857,15 +857,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
       - name: Check for copied shared-package code
         env:
           BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           HEAD: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          bazel run //tools/dupcheck -- --diff "$BASE...$HEAD" --strict
+          # Plain rustc, no Bazel: dupcheck has no crate deps, so this skips
+          # setup-bazel's cache restore and analysis. //packages/pycompat/
+          # vitruvian-pycompat:rustc_build_test builds it this same way.
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" dupcheck tools/dupcheck/src/lib.rs tools/dupcheck/src/main.rs -O
+          "$RUNNER_TEMP/dupcheck" --diff "$BASE...$HEAD" --strict
       - name: Explain how to resolve duplicate-code findings
         if: failure()
         run: |
@@ -1626,6 +1628,12 @@ jobs:
       - uses: ./.github/actions/setup-go
         with:
           go-version-file: go.mod
+          # Key the module cache on the examples' and library's go.sum files,
+          # not the root go.mod: GOWORK is off, so these modules pull their
+          # own dependency graphs.
+          cache-dependency-path: |
+            packages/pulumi/library/go/**/go.sum
+            packages/pulumi/examples/**/go.sum
       # Runs BEFORE the build, because it is the same failure with a usable
       # error message. The examples `replace` the library with a local path but
       # pin their own copy of its transitive graph, and Dependabot tidies only
@@ -1648,15 +1656,41 @@ jobs:
       - name: go build (every example module)
         run: |
           set -euo pipefail
-          n=0
+          # Up to max_jobs modules build at once, each logging to its own file;
+          # the logs print in sorted order after all finish, one group each.
+          # Polls the running count instead of `wait -n` so it also runs under
+          # macOS bash 3.2 for local benchmarking.
+          max_jobs=4
+          logs="$RUNNER_TEMP/example-build-logs"
+          mkdir -p "$logs"
+          dirs=()
           while IFS= read -r mod; do
-            dir="$(dirname "$mod")"
-            n=$((n + 1))
-            echo "::group::go build $dir"
-            (cd "$dir" && go build ./...)
-            echo "::endgroup::"
+            dirs+=("$(dirname "$mod")")
           done < <(find packages/pulumi/examples -name go.mod -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
-          echo "compiled $n example module(s)"
+          pids=()
+          for i in "${!dirs[@]}"; do
+            while [ "$(jobs -rp | wc -l)" -ge "$max_jobs" ]; do sleep 0.2; done
+            (cd "${dirs[$i]}" && go build ./...) >"$logs/$i.log" 2>&1 &
+            pids+=("$!")
+          done
+          failed=0
+          for i in "${!dirs[@]}"; do
+            dir=${dirs[$i]}
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::go build $dir"
+            cat "$logs/$i.log"
+            echo "::endgroup::"
+            if [ "$rc" -ne 0 ]; then
+              echo "::error::go build failed in $dir (exit $rc)"
+              failed=$((failed + 1))
+            fi
+          done
+          if [ "$failed" -gt 0 ]; then
+            echo "$failed of ${#dirs[@]} example module(s) failed to build" >&2
+            exit 1
+          fi
+          echo "compiled ${#dirs[@]} example module(s)"
 
   validate-butane:
     # devx's Fedora CoreOS Butane template must render to valid Ignition. There
