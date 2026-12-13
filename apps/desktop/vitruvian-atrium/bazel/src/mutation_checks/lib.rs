@@ -496,8 +496,8 @@ mod tests {
     fn mutations_count() {
         assert_eq!(
             MUTATIONS.len(),
-            589,
-            "expected 589 mutations from the Python source"
+            603,
+            "expected 603 mutations from the Python source"
         );
     }
 

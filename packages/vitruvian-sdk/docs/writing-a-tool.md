@@ -596,8 +596,10 @@ heading's `section`, and a control's `help`), `ui.actions` (the `actions`
 block), `ui.messages` (the `message` block and `scrollToBottom`), `ui.richRows`
 (row `avatar`, `badge`, and `emphasis`), `ui.composer` (a field's
 `submitTitle`, `submitIcon`, and `clearOnSubmit`), `ui.pinnedBars` (a page's
-`header` and `footer`, pinned above and below the blocks that scroll), and
-`ui.messageMarkdown` (a message's `markdown`). Vitruvian Atrium 3.48 and later send
+`header` and `footer`, pinned above and below the blocks that scroll),
+`ui.messageMarkdown` (a message's `markdown`), and `ui.imagePreview` (a
+message's `image` and `imageAlt`, a `tap` on a picture, and an answer's
+`preview`). Vitruvian Atrium 3.48 and later send
 it; 3.48 and 3.49 name the first three, 3.50 to 3.57 the first four, and
 3.58 and later at least the first five. An older app sends no `features` at
 all, and has none of them. Ignore a name you do not know.
@@ -1915,6 +1917,22 @@ In each kit: Swift `UITree(blocks:header:footer:)`, or `UITree { … } header: {
 Python `tree(..., header=[...], footer=[...])` and `message(..., markdown=True)`; TypeScript
 `tree(blocks, { header, footer })` and `message(text, { markdown: true })`; Rust
 `tree![...].with_header(...).with_footer(...)` and `message(...).markdown(true)`.
+
+Pictures in messages and a large preview came next, again with no new version:
+
+| What your tool does | An app without `ui.imagePreview` | An app that names it |
+|---|---|---|
+| A `message` has `image` (and `imageAlt`) | No picture: the bubble's text alone. So say what the picture is in `text` too. | The picture in the bubble, with `imageAlt` read by VoiceOver. A path inside your tool's folder, or a `data:` PNG, JPEG, WebP or GIF; it counts toward the page's 256 KB. |
+| A `message` with `image`, or an `image` block, has an `id` | Nothing to press. | Pressing the picture sends `tap` with the block's `id`. `id` stays optional: without one the picture is drawn but cannot be pressed. |
+| An answer to `ui/event` has `preview` | Ignored; the page stays as it is. | The picture shown large over the panel, with its `title` above and `caption` below, until the person closes it. |
+
+In each kit: Swift `message(id:text:image:imageAlt:)`, `image(_:id:)` and the answer
+`.preview(UIImagePreview(source:title:caption:))`; Go `ui.MessageOptions{ID, Image, ImageAlt}`,
+`ui.ImageOptions{ID}` and `toolkit.Preview(toolkit.UIImagePreview{...})`; Python
+`message(..., id=, image=, image_alt=)`, `image(..., id=)` and `PanelAnswer.preview(UIImagePreview(...))`;
+TypeScript `message(text, { id, image, imageAlt })`, `image(source, { id })` and the answer
+`{ preview: { source, title, caption } }`; Rust `message(...).id(...).image(...).image_alt(...)`,
+`image(...).id(...)` and `PanelAnswer::Preview(UiImagePreview { ... })`.
 
 - **Never write a preference `type` the manifest's table does not list**,
   such as `"type": "choice"`. Every app refuses the whole tool for a type it

@@ -33,6 +33,19 @@ type mockCourierServer struct {
 	focused      []string
 	eventsCh     chan ChangeEvent
 	sseHits      int
+	media        map[string]mediaFixture
+	mediaQueries []string
+}
+
+// mediaFixture is what the mock's GET /v1/media/{hash} answers: a status other than 200, or bytes of a type.
+type mediaFixture struct {
+	status int
+	mime   string
+	data   []byte
+	// fullData, when set, is served instead of data to a request with no maxBytes (the original).
+	fullData []byte
+	// shrinkFails answers 422 to a full-size request that asks for shrinking (maxDim=2048); thumbnails are served.
+	shrinkFails bool
 }
 
 func newMockCourier() *mockCourierServer {
@@ -94,8 +107,55 @@ func newMockCourier() *mockCourierServer {
 	}
 }
 
+func (m *mockCourierServer) serveMedia(w http.ResponseWriter, r *http.Request) {
+	if !m.authorized(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	hash := strings.TrimPrefix(r.URL.Path, "/v1/media/")
+	m.mu.Lock()
+	m.mediaQueries = append(m.mediaQueries, hash+"?"+r.URL.RawQuery)
+	fx, ok := m.media[hash]
+	m.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	if fx.status != 0 && fx.status != http.StatusOK {
+		http.Error(w, `{"error":"x"}`, fx.status)
+		return
+	}
+	shrink := r.URL.Query().Get("maxBytes") != ""
+	if r.URL.Query().Get("maxDim") == "2048" && fx.shrinkFails {
+		http.Error(w, `{"error":"unprocessable"}`, http.StatusUnprocessableEntity)
+		return
+	}
+	data := fx.data
+	if !shrink && fx.fullData != nil {
+		data = fx.fullData
+	}
+	w.Header().Set("Content-Type", fx.mime)
+	_, _ = w.Write(data)
+}
+
+func (m *mockCourierServer) mediaHits(hash string) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, q := range m.mediaQueries {
+		if strings.HasPrefix(q, hash+"?") {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *mockCourierServer) handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1/media/") {
+			m.serveMedia(w, r)
+			return
+		}
 		switch r.URL.Path {
 		case "/v0/pair":
 			w.Header().Set("Content-Type", "application/json")
@@ -813,6 +873,19 @@ func assertValidUITree(t *testing.T, treeObj any) {
 				}
 				seenVals[val] = true
 			}
+		case "message":
+			if _, ok := block["text"].(string); !ok {
+				t.Fatalf("blocks[%d] message must carry a text string (it may be empty): %v", bi, block)
+			}
+			if img, has := block["image"]; has {
+				uri, _ := img.(string)
+				if !strings.HasPrefix(uri, "data:image/") || !strings.Contains(uri, ";base64,") || len(uri) <= len("data:image/png;base64,") {
+					t.Fatalf("blocks[%d].image is not a non-empty image data address", bi)
+				}
+				if !hasID || !strings.HasPrefix(idVal, "img_") {
+					t.Fatalf("blocks[%d] with an image must carry an img_ id, got %q", bi, idVal)
+				}
+			}
 		case "text":
 			if linesVal, ok := block["lines"].(float64); ok && (linesVal < 1 || linesVal > 10) {
 				t.Fatalf("blocks[%d].lines out of range: %v", bi, linesVal)
@@ -1173,5 +1246,305 @@ func TestPinnedThreadStaysWithinBlockLimit(t *testing.T) {
 	assertValidUITree(t, window)
 	if n := len(treeBlocks(window, "blocks")); n < 100 {
 		t.Fatalf("expected the window to show a long history, got %d blocks", n)
+	}
+}
+
+func imageFeatures() []string {
+	return append(richFeatures(), toolkit.FeatureImagePreview)
+}
+
+func fakeImage(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i*7 + 3)
+	}
+	return b
+}
+
+// imageHarness opens the thread of the mock's first chat and returns the thread tree's blocks.
+func openImageThread(t *testing.T, h *hostHarness) map[string]any {
+	t.Helper()
+	_ = h.call("ui/open", map[string]any{"panel": "inbox"})
+	res := h.call("ui/event", map[string]any{"panel": "inbox", "block": "chats", "event": "tap", "value": chatRowID("!AbCdEf123:beeper.local")})
+	tree := res["result"].(map[string]any)["tree"]
+	assertValidUITree(t, tree)
+	return tree.(map[string]any)
+}
+
+func messageBlockAt(t *testing.T, tree map[string]any, text string) map[string]any {
+	t.Helper()
+	for _, raw := range treeBlocks(tree, "blocks") {
+		b := raw
+		if b["type"] == "message" && b["text"] == text {
+			return b
+		}
+	}
+	t.Fatalf("no message block with text %q in %v", text, tree)
+	return nil
+}
+
+func imageMessages() []Message {
+	return []Message{ // newest first, as Courier returns them
+		{
+			ID: "m-doc", ChatID: "!AbCdEf123:beeper.local", SenderName: "Bob", Timestamp: "2026-12-07T18:58:00Z",
+			Attachments: []Attachment{{ID: "h-doc", Type: "file", FileName: "notes.pdf", MimeType: "application/pdf"}},
+		},
+		{
+			ID: "m-cap", ChatID: "!AbCdEf123:beeper.local", SenderName: "Bob", Timestamp: "2026-12-07T18:57:00Z", Text: "Look at this",
+			Attachments: []Attachment{{ID: "h-cap", Type: "image", FileName: "cap.png", MimeType: "image/png"}},
+		},
+		{
+			ID: "m-img", ChatID: "!AbCdEf123:beeper.local", SenderName: "Bob", Timestamp: "2026-12-07T18:56:00Z",
+			Attachments: []Attachment{{ID: "h-img", Type: "image", FileName: "image.png", MimeType: "image/png"}},
+		},
+	}
+}
+
+func TestInlineThumbnailsRenderCacheAndFallBack(t *testing.T) {
+	mock := newMockCourier()
+	const chat = "!AbCdEf123:beeper.local"
+	msgs := imageMessages()
+	msgs = append([]Message{
+		{
+			ID: "m-multi", ChatID: chat, SenderName: "Bob", Timestamp: "2026-12-07T18:59:00Z",
+			Attachments: []Attachment{
+				{ID: "h-img", Type: "image", FileName: "image.png"},
+				{ID: "h-pdf", Type: "file", FileName: "extra.pdf"},
+			},
+		},
+		{
+			ID: "m-noid", ChatID: chat, SenderName: "Bob", Timestamp: "2026-12-07T19:00:00Z",
+			Attachments: []Attachment{{Type: "image", FileName: "old.png"}},
+		},
+		{
+			ID: "m-video", ChatID: chat, SenderName: "Bob", Timestamp: "2026-12-07T19:01:00Z",
+			Attachments: []Attachment{{ID: "h-vid", Type: "video", FileName: "clip.mp4"}},
+		},
+		{
+			ID: "m-broken", ChatID: chat, SenderName: "Bob", Timestamp: "2026-12-07T19:02:00Z",
+			Attachments: []Attachment{{ID: "h-broken", Type: "sticker", FileName: "broken.webp"}},
+		},
+	}, msgs...)
+	mock.messages[chat] = msgs
+	mock.media = map[string]mediaFixture{
+		"h-img":    {mime: "image/png", data: fakeImage(3000)},
+		"h-cap":    {mime: "image/png", data: fakeImage(2000)},
+		"h-broken": {status: http.StatusInternalServerError},
+	}
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+	h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+		map[string]any{"token": mock.token}, imageFeatures())
+	defer h.close()
+
+	tree := openImageThread(t, h)
+
+	// Captionless picture: drawn inline, the "[Attachment: image.png]" placeholder is gone, the text is empty.
+	var pic map[string]any
+	for _, raw := range treeBlocks(tree, "blocks") {
+		b := raw
+		if b["image"] != nil && b["text"] == "" && b["id"] == imageBlockID("m-img", "h-img") {
+			pic = b
+		}
+	}
+	if pic == nil {
+		raw, _ := json.Marshal(tree)
+		t.Fatalf("expected an inline captionless picture for m-img: %s", raw)
+	}
+	if pic["imageAlt"] != "image.png" || !strings.HasPrefix(pic["image"].(string), "data:image/png;base64,") {
+		t.Fatalf("unexpected picture block: %v", pic)
+	}
+	for _, b := range treeBlocks(tree, "blocks") {
+		if b["type"] == "message" && b["text"] == "[Attachment: image.png]" {
+			t.Fatalf("redundant placeholder text for a message that shows its picture: %v", b["id"])
+		}
+	}
+
+	// Caption and picture together.
+	cap := messageBlockAt(t, tree, "Look at this")
+	if cap["image"] == nil || cap["id"] != imageBlockID("m-cap", "h-cap") {
+		t.Fatalf("caption message must also carry its picture: %v", cap)
+	}
+
+	// Picture plus a document: the picture inline, the document listed.
+	multi := messageBlockAt(t, tree, "[Attachment: extra.pdf]")
+	if multi["image"] == nil {
+		t.Fatalf("expected inline picture on the multi-attachment message: %v", multi)
+	}
+
+	// Fallbacks: non-image, no id, failed thumbnail, document.
+	for _, text := range []string{"[Attachment: clip.mp4]", "[Attachment: old.png]", "[Attachment: broken.webp]", "[Attachment: notes.pdf]"} {
+		b := messageBlockAt(t, tree, text)
+		if b["image"] != nil || b["id"] != nil {
+			t.Fatalf("%s must fall back to text without a picture: %v", text, b)
+		}
+	}
+
+	// Thumbnails are small and asked for with the compact limits, once each.
+	mock.mu.Lock()
+	queries := append([]string(nil), mock.mediaQueries...)
+	mock.mu.Unlock()
+	for _, q := range queries {
+		if !strings.HasSuffix(q, "?maxBytes=24000&maxDim=400") {
+			t.Fatalf("thumbnail request without the compact limits: %q", q)
+		}
+	}
+
+	// A re-render (refresh) is served from the cache: no new fetch for pictures that worked.
+	before := mock.mediaHits("h-img") + mock.mediaHits("h-cap")
+	_ = h.call("ui/event", map[string]any{"panel": "inbox", "block": "thread_actions", "event": "tap", "value": "refresh"})
+	_ = h.call("ui/open", map[string]any{"panel": "thread"})
+	if after := mock.mediaHits("h-img") + mock.mediaHits("h-cap"); after != before {
+		t.Fatalf("re-render refetched cached thumbnails: before=%d after=%d", before, after)
+	}
+	if before != 2 {
+		t.Fatalf("expected exactly one thumbnail fetch per picture, got %d", before)
+	}
+}
+
+func TestInlineThumbnailsHonourPageBudgetNewestFirst(t *testing.T) {
+	mock := newMockCourier()
+	const chat = "!AbCdEf123:beeper.local"
+	mock.media = map[string]mediaFixture{}
+	var msgs []Message
+	for i := 0; i < 12; i++ { // newest first
+		hash := "h" + strings.Repeat("a", i)
+		id := "m" + strings.Repeat("b", i)
+		mock.media[hash] = mediaFixture{mime: "image/jpeg", data: fakeImage(24000)}
+		msgs = append(msgs, Message{
+			ID: id, ChatID: chat, SenderName: "Bob", Timestamp: "2026-12-07T18:50:00Z",
+			Attachments: []Attachment{{ID: hash, Type: "image", FileName: "p" + strings.Repeat("x", i) + ".jpg"}},
+		})
+	}
+	mock.messages[chat] = msgs
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+	h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+		map[string]any{"token": mock.token}, imageFeatures())
+	defer h.close()
+
+	tree := openImageThread(t, h)
+	var order []string // reading order: oldest first
+	total := 0
+	for _, raw := range treeBlocks(tree, "blocks") {
+		b := raw
+		if b["type"] != "message" {
+			continue
+		}
+		if img, ok := b["image"].(string); ok {
+			order = append(order, "img")
+			total += len(img)
+		} else {
+			order = append(order, "text")
+		}
+	}
+	if total > 140*1024 || total == 0 {
+		t.Fatalf("picture payload %d bytes outside (0, %d]", total, 140*1024)
+	}
+	// Newest messages are last: the pictures sit at the end, the older messages fall back to text.
+	seenImg := false
+	for _, kind := range order {
+		if kind == "img" {
+			seenImg = true
+		} else if seenImg {
+			t.Fatalf("an older message got a picture before a newer one lost it: %v", order)
+		}
+	}
+	if order[0] != "text" || order[len(order)-1] != "img" {
+		t.Fatalf("expected older messages as text and the newest as a picture: %v", order)
+	}
+	if raw, _ := json.Marshal(tree); len(raw) > 262144 {
+		t.Fatalf("tree %d bytes exceeds the page limit", len(raw))
+	}
+}
+
+func TestInlineThumbnailsNeedImagePreviewFeature(t *testing.T) {
+	mock := newMockCourier()
+	const chat = "!AbCdEf123:beeper.local"
+	mock.messages[chat] = imageMessages()
+	mock.media = map[string]mediaFixture{
+		"h-img": {mime: "image/png", data: fakeImage(1000)},
+		"h-cap": {mime: "image/png", data: fakeImage(1000)},
+	}
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+	h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+		map[string]any{"token": mock.token}, richFeatures())
+	defer h.close()
+
+	tree := openImageThread(t, h)
+	raw, _ := json.Marshal(tree)
+	if strings.Contains(string(raw), `"image"`) || strings.Contains(string(raw), `"img_`) {
+		t.Fatalf("a legacy Atrium must not get pictures: %s", raw)
+	}
+	_ = messageBlockAt(t, tree, "[Attachment: image.png]")
+	if n := len(mock.mediaQueries); n != 0 {
+		t.Fatalf("a legacy Atrium must not fetch media, got %d requests", n)
+	}
+}
+
+func TestTappingPictureReturnsPreview(t *testing.T) {
+	mock := newMockCourier()
+	const chat = "!AbCdEf123:beeper.local"
+	mock.messages[chat] = imageMessages()
+	mock.media = map[string]mediaFixture{
+		"h-img": {mime: "image/png", data: fakeImage(3000)},
+		"h-cap": {mime: "image/webp", data: fakeImage(2000), shrinkFails: true, fullData: fakeImage(500000)},
+	}
+	srv := httptest.NewServer(mock.handler())
+	defer srv.Close()
+	h := startHarness(t, Deps{BaseURL: srv.URL, PollInterval: time.Hour, Debounce: 10 * time.Millisecond},
+		map[string]any{"token": mock.token}, imageFeatures())
+	defer h.close()
+	_ = openImageThread(t, h)
+
+	// Full picture, shrunk by Courier to the protocol-safe limits.
+	res := h.call("ui/event", map[string]any{"panel": "inbox", "block": imageBlockID("m-img", "h-img"), "event": "tap"})
+	result := res["result"].(map[string]any)
+	preview, _ := result["preview"].(map[string]any)
+	// toolkit.Preview answers with the picture alone: the page stays as it is, with no tree sent.
+	if preview == nil || result["tree"] != nil {
+		t.Fatalf("expected a preview and no new tree, got %d-key result", len(result))
+	}
+	src := preview["source"].(string)
+	if !strings.HasPrefix(src, "data:image/png;base64,") || len(src) >= 1<<20 {
+		t.Fatalf("preview source must be an image data address under 1 MB, got %d bytes", len(src))
+	}
+	if preview["title"] != "image.png" || !strings.HasPrefix(preview["caption"].(string), "Bob") {
+		t.Fatalf("unexpected preview title/caption: %v", preview)
+	}
+	mock.mu.Lock()
+	last := mock.mediaQueries[len(mock.mediaQueries)-1]
+	mock.mu.Unlock()
+	if last != "h-img?maxBytes=650000&maxDim=2048" {
+		t.Fatalf("full picture requested with %q", last)
+	}
+
+	// A WebP Courier cannot shrink (422) comes unscaled when it fits under 680,000 bytes.
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": imageBlockID("m-cap", "h-cap"), "event": "tap"})
+	preview, _ = res["result"].(map[string]any)["preview"].(map[string]any)
+	if preview == nil || !strings.HasPrefix(preview["source"].(string), "data:image/webp;base64,") || len(preview["source"].(string)) >= 1<<20 {
+		t.Fatalf("expected the unscaled WebP as a preview, got %v", res["result"])
+	}
+
+	// Too big even unscaled: a clean message on the page, no preview, no crash.
+	mock.mu.Lock()
+	mock.media["h-cap"] = mediaFixture{mime: "image/webp", data: fakeImage(10), shrinkFails: true, fullData: fakeImage(700000)}
+	mock.mu.Unlock()
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": imageBlockID("m-cap", "h-cap"), "event": "tap"})
+	result = res["result"].(map[string]any)
+	if result["preview"] != nil {
+		t.Fatalf("an oversized picture must not be previewed: %v", result)
+	}
+	raw, _ := json.Marshal(result)
+	if !strings.Contains(string(raw), "too large") {
+		t.Fatalf("expected an inline too-large message: %s", raw)
+	}
+	assertValidUITree(t, result["tree"])
+
+	// An unknown img_ block (stale page) keeps the page.
+	res = h.call("ui/event", map[string]any{"panel": "inbox", "block": "img_" + strings.Repeat("0", 32), "event": "tap"})
+	if res["error"] != nil || res["result"].(map[string]any)["keep"] != true {
+		t.Fatalf("unknown picture block must keep the page: %v", res)
 	}
 }

@@ -1114,6 +1114,7 @@ class PanelTests(unittest.TestCase):
                 Feature.COMPOSER,
                 Feature.PINNED_BARS,
                 Feature.MESSAGE_MARKDOWN,
+                Feature.IMAGE_PREVIEW,
             ),
             (
                 "ui.status",
@@ -1132,6 +1133,7 @@ class PanelTests(unittest.TestCase):
                 "ui.composer",
                 "ui.pinnedBars",
                 "ui.messageMarkdown",
+                "ui.imagePreview",
             ),
         )
 
@@ -1163,13 +1165,14 @@ class PanelTests(unittest.TestCase):
                             Feature.COMPOSER,
                             Feature.PINNED_BARS,
                             Feature.MESSAGE_MARKDOWN,
+                            Feature.IMAGE_PREVIEW,
                         )
                     ),
                 )
             )
         )
         self.assertEqual(tool.serve(), 0)
-        self.assertEqual(has, [False] * 16)
+        self.assertEqual(has, [False] * 17)
 
     def test_a_choice_is_built_as_the_protocols_example(self):
         options = [
@@ -1467,3 +1470,58 @@ class PanelTests(unittest.TestCase):
         self.assertIsNone(bare.header)
         self.assertIsNone(bare.footer)
         self.assertNotIn("header", bare.to_json())
+
+    def test_message_images_and_a_preview_answer(self):
+        from vitruvian_tool_kit import UIImagePreview, image, message
+
+        page = tree(
+            message(
+                "Look",
+                id="msg-42",
+                image="data:image/png;base64,iVBORw0KGgo=",
+                image_alt="A chart",
+            ),
+            message("plain"),
+            image("chart.png", alt="Deploys", id="chart"),
+        )
+        written = page.to_json()
+        first, second, third = written["blocks"]
+        self.assertEqual(first["id"], "msg-42")
+        self.assertEqual(first["image"], "data:image/png;base64,iVBORw0KGgo=")
+        self.assertEqual(first["imageAlt"], "A chart")
+        for key in ("id", "image", "imageAlt"):
+            self.assertNotIn(key, second)
+        self.assertEqual(third["id"], "chart")
+
+        tool = (
+            self.bench.hello('["1","2"]')
+            .app(open_("deploys", 2))
+            .app(tap("deploys", "msg-42", 3))
+            .goodbye()
+            .tool(
+                lambda t: t.panel(
+                    "deploys",
+                    on_open=lambda app, panel: None,
+                    on_event=lambda app, panel, event: PanelAnswer.preview(
+                        UIImagePreview(
+                            source="chart.png", title="chart.png", caption="Alice"
+                        )
+                    ),
+                )
+            )
+        )
+        self.assertEqual(tool.serve(), 0)
+        written = self.bench.written()
+        self.assertEqual(
+            written[2],
+            result(
+                3,
+                {
+                    "preview": {
+                        "source": "chart.png",
+                        "title": "chart.png",
+                        "caption": "Alice",
+                    }
+                },
+            ),
+        )

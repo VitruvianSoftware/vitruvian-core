@@ -62,6 +62,7 @@ package struct ToolPanelView: View {
                 size: size,
                 act: { block, event, value in host.act(key, block: block, event: event, value: value) },
                 follow: { host.follow(key, $0) },
+                preview: { block, image, alt in host.showPreview(key, block: block, image: image, alt: alt) },
                 focus: focus,
                 marksSections: marksSections,
                 revision: host.revisions[key] ?? 0,

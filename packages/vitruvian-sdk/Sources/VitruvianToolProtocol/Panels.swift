@@ -528,7 +528,9 @@ public struct ProgressBlock: Codable, Equatable, Sendable {
 }
 
 /// A picture: a file in the tool's folder, by a path inside it, or the
-/// image itself as a `data:` address of a PNG or JPEG.
+/// image itself as a `data:` address of a PNG or JPEG. With the block's
+/// `id`, an app with `ProtocolFeature.imagePreview` sends `tap` when it is
+/// pressed.
 public struct ImageBlock: Codable, Equatable, Sendable {
     public let source: String
     /// What the picture shows, for VoiceOver.
@@ -806,9 +808,17 @@ public struct MessageBlock: Codable, Equatable, Sendable {
     /// True: `text` is inline Markdown, drawn styled. An app without
     /// `ProtocolFeature.messageMarkdown` draws the text as written.
     public let markdown: Bool?
+    /// A picture in the bubble: a file in the tool's folder, by a path
+    /// inside it, or the image itself as a `data:` address of a PNG, JPEG,
+    /// WebP or GIF. With the block's `id`, pressing it is the event `tap`.
+    /// An app without `ProtocolFeature.imagePreview` draws no picture.
+    public let image: String?
+    /// What the picture shows, for VoiceOver.
+    public let imageAlt: UIText?
 
     public init(sender: UIText? = nil, text: UIText, timestamp: UIText? = nil, outgoing: Bool? = nil,
-                avatar: String? = nil, caption: UIText? = nil, markdown: Bool? = nil) {
+                avatar: String? = nil, caption: UIText? = nil, markdown: Bool? = nil, image: String? = nil,
+                imageAlt: UIText? = nil) {
         self.sender = sender
         self.text = text
         self.timestamp = timestamp
@@ -816,6 +826,8 @@ public struct MessageBlock: Codable, Equatable, Sendable {
         self.avatar = avatar
         self.caption = caption
         self.markdown = markdown
+        self.image = image
+        self.imageAlt = imageAlt
     }
 }
 
@@ -874,21 +886,43 @@ public struct UIEventParams: Codable, Equatable, Sendable {
     }
 }
 
+/// A picture shown large, over the panel, in answer to what the person
+/// did: pressing a message's picture, say. The person closes it.
+public struct UIImagePreview: Codable, Equatable, Sendable {
+    /// A file in the tool's folder, by a path inside it, or the image
+    /// itself as a `data:` address of a PNG, JPEG, WebP or GIF.
+    public let source: String
+    /// A line above the picture, such as its file name.
+    public let title: UIText?
+    /// A line under the picture, such as who sent it and when.
+    public let caption: UIText?
+
+    public init(source: String, title: UIText? = nil, caption: UIText? = nil) {
+        self.source = source
+        self.title = title
+        self.caption = caption
+    }
+}
+
 /// The answer to `ui/event`. `tree` is the next page; with none, or with
 /// `keep`, the page stays as it is. `reply` is what a page's
 /// `window.vitruvian.call` gets back. `open` is a window panel of the same
-/// tool to open, in answer to what the person did.
+/// tool to open, in answer to what the person did. `preview` is a picture
+/// to show large; an app without `ProtocolFeature.imagePreview` ignores it.
 public struct UIEventResult: Codable, Equatable, Sendable {
     public let tree: UITree?
     public let keep: Bool?
     public let reply: JSONValue?
     public let open: String?
+    public let preview: UIImagePreview?
 
-    public init(tree: UITree? = nil, keep: Bool? = nil, reply: JSONValue? = nil, open: String? = nil) {
+    public init(tree: UITree? = nil, keep: Bool? = nil, reply: JSONValue? = nil, open: String? = nil,
+                preview: UIImagePreview? = nil) {
         self.tree = tree
         self.keep = keep
         self.reply = reply
         self.open = open
+        self.preview = preview
     }
 }
 

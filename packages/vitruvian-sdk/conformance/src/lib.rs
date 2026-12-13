@@ -30,10 +30,10 @@ pub mod session;
 pub use cli::{check, check_to, main_with_args, parse_args, resolve_folder, Options, ParseOutcome};
 pub use protocol::{
     check_params, is_actions, is_block, is_chips, is_choice, is_count, is_equivalent, is_flag,
-    is_id, is_message, is_number, is_saved, is_since, is_state, is_text, is_tree, is_ui_text,
-    is_whole, kind_of, misnamed, name_rule_broken, newer_than, Failure, MsgKind, ANSWER_SECONDS,
-    EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS, MAX_ACTIONS,
-    MAX_BLOCKS, MAX_CHOICE_OPTIONS, MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME,
+    is_id, is_image_preview, is_message, is_number, is_saved, is_since, is_state, is_text, is_tree,
+    is_ui_text, is_whole, kind_of, misnamed, name_rule_broken, newer_than, Failure, MsgKind,
+    ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS,
+    MAX_ACTIONS, MAX_BLOCKS, MAX_CHOICE_OPTIONS, MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME,
     MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES, METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES,
     UNAVAILABLE, VERSIONS,
 };
@@ -44,6 +44,50 @@ mod tests {
     use super::*;
     use crate::json::Value;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn test_message_images_and_previews() {
+        let message = json::loads(
+            r#"{"type": "message", "id": "m1", "text": "Look", "image": "data:image/png;base64,iVBORw0KGgo=", "imageAlt": "A chart"}"#,
+        )
+        .unwrap();
+        assert!(is_message(&message));
+        assert!(is_block(&message));
+        let bad =
+            json::loads(r#"{"type": "message", "text": "Look", "image": {"source": "a.png"}}"#)
+                .unwrap();
+        assert!(
+            !is_message(&bad),
+            "an image that is not a string is refused"
+        );
+        let bad_alt = json::loads(r#"{"type": "message", "text": "Look", "imageAlt": 3}"#).unwrap();
+        assert!(
+            !is_message(&bad_alt),
+            "an imageAlt that is not text is refused"
+        );
+
+        assert!(is_image_preview(
+            &json::loads(r#"{"source": "a.png", "title": "a.png", "caption": "Alice"}"#).unwrap()
+        ));
+        assert!(!is_image_preview(
+            &json::loads(r#"{"title": "a.png"}"#).unwrap()
+        ));
+        assert!(!is_image_preview(&json::loads(r#""a.png""#).unwrap()));
+
+        let tree = Value::Obj(vec![("blocks".into(), Value::Arr(vec![message]))]);
+        let older: Vec<String> = ["ui.messages", "ui.messageMarkdown"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let said = newer_than(&tree, Some(&older), "chat").expect("an older app is warned");
+        assert!(said.contains("ui.imagePreview"), "{}", said);
+        let newer: Vec<String> = ["ui.messages", "ui.imagePreview"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(newer_than(&tree, Some(&newer), "chat"), None);
+        assert!(FEATURES.contains(&"ui.imagePreview"));
+    }
 
     #[test]
     fn test_pystr_repr_and_bytes() {

@@ -79,6 +79,7 @@ type extensionState struct {
 	notice         string
 	errMsg         string
 	chatIDByRow    map[string]string
+	media          *mediaCache
 
 	// Watcher lifecycle
 	watchMu     sync.RWMutex
@@ -118,6 +119,7 @@ func NewToolWithIO(deps Deps, in io.Reader, out io.Writer) *toolkit.Tool {
 		filter:           "all",
 		liveMode:         LiveModeOffline,
 		chatIDByRow:      make(map[string]string),
+		media:            newMediaCache(),
 		client:           NewClient(initialURL, "", deps.Offline, deps.PollInterval),
 		tool:             tool,
 	}
@@ -576,6 +578,12 @@ func (st *extensionState) handlePanelEvent(app *toolkit.App, panelID string, eve
 	if event.Kind == "tap" {
 		if a, ok := event.Action(); ok && a != "" {
 			actionID = a
+		}
+	}
+
+	if event.Kind == "tap" && isImageBlockID(event.Block) {
+		if answer, ok := st.previewFor(app, panelID, event.Block); ok {
+			return answer, nil
 		}
 	}
 
@@ -1299,17 +1307,23 @@ func (st *extensionState) chatRow(app *toolkit.App, c Chat) toolkit.UIListRow {
 	return row
 }
 
+func messageSender(m Message) string {
+	sender := strings.TrimSpace(m.SenderName)
+	if m.IsSender {
+		sender = "You"
+	} else if sender == "" {
+		sender = m.SenderID
+	}
+	return sender
+}
+
 func (st *extensionState) messageBlocks(app *toolkit.App, msgs []Message) []toolkit.UIBlock {
 	blocks := make([]toolkit.UIBlock, 0, len(msgs))
 	useRich := app.Supports(toolkit.FeatureMessages)
 	markdown := app.Supports(toolkit.FeatureMessageMarkdown)
-	for _, m := range msgs {
-		sender := strings.TrimSpace(m.SenderName)
-		if m.IsSender {
-			sender = "You"
-		} else if sender == "" {
-			sender = m.SenderID
-		}
+	pictures := st.inlinePictures(app, msgs, messageSender)
+	for i, m := range msgs {
+		sender := messageSender(m)
 		body := messageDisplayText(m)
 		ts := formatMessageTime(m.Timestamp)
 		var caption toolkit.UIText
@@ -1324,6 +1338,16 @@ func (st *extensionState) messageBlocks(app *toolkit.App, msgs []Message) []tool
 				Caption:   caption,
 				// Only real text is Markdown: a placeholder like "[Attachment: a_b.png]" is drawn as written.
 				Markdown: markdown && strings.TrimSpace(m.Text) != "",
+			}
+			if pic, ok := pictures[i]; ok {
+				// The picture says what the "[Attachment: ...]" placeholder would, so only real text or the
+				// other attachments stay in words; a captionless picture has an empty body.
+				body0 := body
+				body = pictureCaption(m, pic.attachment)
+				opts.ID = pic.blockID
+				opts.Image = pic.dataURI
+				opts.ImageAlt = pic.alt
+				opts.Fallback = body0
 			}
 			blocks = append(blocks, ui.Message(body, opts))
 		} else {

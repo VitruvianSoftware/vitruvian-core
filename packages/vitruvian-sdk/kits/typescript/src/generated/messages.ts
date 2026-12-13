@@ -210,7 +210,7 @@ export interface InitializeParams {
   language: string;
   /** The folder the tool may keep its own files in. It is also the folder the tool is started in. */
   dataFolder: string;
-  /** What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block. */
+  /** What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown, ui.imagePreview. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block; ui.imagePreview is image and imageAlt on the message block, a tap when the picture of a message or image block with an id is pressed, and preview on uiEventResult. */
   features?: string[];
 }
 
@@ -619,6 +619,8 @@ export interface UIEventResult {
   reply?: JSONValue;
   /** A panel of the same tool to open, in answer to what the person did: a window panel, or, on an app that names ui.open.settings, the tool's settings panel, which opens Settings on the tool's detail. A panel the tool does not declare, or one of another place, opens nothing. A tool cannot open either at any other time. */
   open?: string;
+  /** A picture to show large, over the panel, in answer to what the person did, such as pressing a message's picture. The page stays as it is unless tree says otherwise. An app without ui.imagePreview ignores it. */
+  preview?: UIImagePreview;
 }
 
 export function readUIEventResult(value: unknown, where = "uiEventResult"): UIEventResult {
@@ -635,6 +637,33 @@ export function readUIEventResult(value: unknown, where = "uiEventResult"): UIEv
   }
   if (object["open"] !== undefined) {
     read.open = expectString(object["open"], `${where}.open`);
+  }
+  if (object["preview"] !== undefined) {
+    read.preview = readUIImagePreview(object["preview"], `${where}.preview`);
+  }
+  return read;
+}
+
+/** A picture shown large, over the panel. The person closes it. */
+export interface UIImagePreview {
+  /** A file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG, JPEG, WebP or GIF (data:image/png;base64,…). */
+  source: string;
+  /** A line above the picture, such as its file name. */
+  title?: UIText;
+  /** A line under the picture, such as who sent it and when. */
+  caption?: UIText;
+}
+
+export function readUIImagePreview(value: unknown, where = "uiImagePreview"): UIImagePreview {
+  const object = expectObject(value, where);
+  const read: UIImagePreview = {
+    source: expectString(object["source"], `${where}.source`),
+  };
+  if (object["title"] !== undefined) {
+    read.title = readUIText(object["title"], `${where}.title`);
+  }
+  if (object["caption"] !== undefined) {
+    read.caption = readUIText(object["caption"], `${where}.caption`);
   }
   return read;
 }
@@ -794,7 +823,7 @@ export function readUITree(value: unknown, where = "uiTree"): UITree {
 
 /** The fields every kind of UIBlock has. */
 export interface UIBlockFields {
-  /** The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped. The same characters as a command id. */
+  /** The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped, and, on an app with ui.imagePreview, so can the picture of an image block or of a message block with an image. The same characters as a command id. */
   id?: string;
   /** What an app that does not know this kind draws instead, as plain text. */
   fallback?: UIText;
@@ -1157,7 +1186,7 @@ export function readProgressBlock(value: unknown, where = "progressBlock"): Prog
   return read;
 }
 
-/** A picture. */
+/** A picture. With an id, an app with ui.imagePreview sends tap when it is pressed; answer with preview to show it large. */
 export interface ImageBlock {
   /** A file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG or JPEG. It counts toward the page's 262,144 bytes. */
   source: string;
@@ -1391,6 +1420,10 @@ export interface MessageBlock {
   caption?: UIText;
   /** True: text is inline Markdown (bold, italic, code, links, strikethrough), drawn styled. False or left out: plain text. An app without ui.messageMarkdown draws the text as written. */
   markdown?: boolean;
+  /** A picture in the bubble: a file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG, JPEG, WebP or GIF (data:image/png;base64,…). It counts toward the page's 262,144 bytes. With the block's id, pressing it is the event tap; answer with preview to show it large. An app without ui.imagePreview draws no picture: say what it is in text too. */
+  image?: string;
+  /** What the picture shows, for VoiceOver. */
+  imageAlt?: UIText;
 }
 
 export function readMessageBlock(value: unknown, where = "messageBlock"): MessageBlock {
@@ -1415,6 +1448,12 @@ export function readMessageBlock(value: unknown, where = "messageBlock"): Messag
   }
   if (object["markdown"] !== undefined) {
     read.markdown = expectBoolean(object["markdown"], `${where}.markdown`);
+  }
+  if (object["image"] !== undefined) {
+    read.image = expectString(object["image"], `${where}.image`);
+  }
+  if (object["imageAlt"] !== undefined) {
+    read.imageAlt = readUIText(object["imageAlt"], `${where}.imageAlt`);
   }
   return read;
 }

@@ -264,7 +264,7 @@ class InitializeParams:
     data_folder: str
     """The folder the tool may keep its own files in. It is also the folder the tool is started in."""
     features: Optional[List[str]] = None
-    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block."""
+    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown, ui.imagePreview. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block; ui.imagePreview is image and imageAlt on the message block, a tap when the picture of a message or image block with an id is pressed, and preview on uiEventResult."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "initializeParams") -> "InitializeParams":
@@ -832,6 +832,8 @@ class UIEventResult:
     """For bridge: what the page's call gets back."""
     open: Optional[str] = None
     """A panel of the same tool to open, in answer to what the person did: a window panel, or, on an app that names ui.open.settings, the tool's settings panel, which opens Settings on the tool's detail. A panel the tool does not declare, or one of another place, opens nothing. A tool cannot open either at any other time."""
+    preview: Optional[UIImagePreview] = None
+    """A picture to show large, over the panel, in answer to what the person did, such as pressing a message's picture. The page stays as it is unless tree says otherwise. An app without ui.imagePreview ignores it."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "uiEventResult") -> "UIEventResult":
@@ -841,6 +843,7 @@ class UIEventResult:
             keep=None if found.get("keep") is None else _boolean(found["keep"], where + ".keep"),
             reply=None if found.get("reply") is None else _any(found["reply"], where + ".reply"),
             open=None if found.get("open") is None else _string(found["open"], where + ".open"),
+            preview=None if found.get("preview") is None else UIImagePreview.from_json(found["preview"], where + ".preview"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -853,6 +856,38 @@ class UIEventResult:
             out["reply"] = self.reply
         if self.open is not None:
             out["open"] = self.open
+        if self.preview is not None:
+            out["preview"] = self.preview.to_json()
+        return out
+
+
+@dataclass(frozen=True)
+class UIImagePreview:
+    """A picture shown large, over the panel. The person closes it."""
+
+    source: str
+    """A file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG, JPEG, WebP or GIF (data:image/png;base64,…)."""
+    title: Optional[UIText] = None
+    """A line above the picture, such as its file name."""
+    caption: Optional[UIText] = None
+    """A line under the picture, such as who sent it and when."""
+
+    @classmethod
+    def from_json(cls, value: Any, where: str = "uiImagePreview") -> "UIImagePreview":
+        found = _object(value, where)
+        return cls(
+            source=_string(_required(found, "source", where), where + ".source"),
+            title=None if found.get("title") is None else _text(found["title"], where + ".title"),
+            caption=None if found.get("caption") is None else _text(found["caption"], where + ".caption"),
+        )
+
+    def to_json(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        out["source"] = self.source
+        if self.title is not None:
+            out["title"] = self.title
+        if self.caption is not None:
+            out["caption"] = self.caption
         return out
 
 
@@ -1055,7 +1090,7 @@ class UIBlock:
     content: Union[TextBlock, HeadingBlock, RowBlock, ButtonBlock, ToggleBlock, FieldBlock, ListBlock, ProgressBlock, ImageBlock, DividerBlock, LinkBlock, SpacerBlock, ChoiceBlock, ChipsBlock, ActionsBlock, MessageBlock, Dict[str, Any]]
     """The kind's own fields: the one `type` names, or, for a kind these types do not have, its fields as they came."""
     id: Optional[str] = None
-    """The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped. The same characters as a command id."""
+    """The block's name within the page, as the events it causes name it. Required for button, toggle, field, list, choice, chips and actions; a row with one can be tapped, and, on an app with ui.imagePreview, so can the picture of an image block or of a message block with an image. The same characters as a command id."""
     fallback: Optional[UIText] = None
     """What an app that does not know this kind draws instead, as plain text."""
 
@@ -1450,7 +1485,7 @@ class ProgressBlock:
 
 @dataclass(frozen=True)
 class ImageBlock:
-    """A picture."""
+    """A picture. With an id, an app with ui.imagePreview sends tap when it is pressed; answer with preview to show it large."""
 
     source: str
     """A file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG or JPEG. It counts toward the page's 262,144 bytes."""
@@ -1750,6 +1785,10 @@ class MessageBlock:
     """A quiet metadata line under the bubble, such as reactions or edited status."""
     markdown: Optional[bool] = None
     """True: text is inline Markdown (bold, italic, code, links, strikethrough), drawn styled. False or left out: plain text. An app without ui.messageMarkdown draws the text as written."""
+    image: Optional[str] = None
+    """A picture in the bubble: a file in the tool's folder, as a path inside it, or the picture itself as a data: address of a PNG, JPEG, WebP or GIF (data:image/png;base64,…). It counts toward the page's 262,144 bytes. With the block's id, pressing it is the event tap; answer with preview to show it large. An app without ui.imagePreview draws no picture: say what it is in text too."""
+    image_alt: Optional[UIText] = None
+    """What the picture shows, for VoiceOver."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "messageBlock") -> "MessageBlock":
@@ -1762,6 +1801,8 @@ class MessageBlock:
             avatar=None if found.get("avatar") is None else _string(found["avatar"], where + ".avatar"),
             caption=None if found.get("caption") is None else _text(found["caption"], where + ".caption"),
             markdown=None if found.get("markdown") is None else _boolean(found["markdown"], where + ".markdown"),
+            image=None if found.get("image") is None else _string(found["image"], where + ".image"),
+            image_alt=None if found.get("imageAlt") is None else _text(found["imageAlt"], where + ".imageAlt"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -1779,4 +1820,8 @@ class MessageBlock:
             out["caption"] = self.caption
         if self.markdown is not None:
             out["markdown"] = self.markdown
+        if self.image is not None:
+            out["image"] = self.image
+        if self.image_alt is not None:
+            out["imageAlt"] = self.image_alt
         return out

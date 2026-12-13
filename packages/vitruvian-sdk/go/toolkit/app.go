@@ -123,6 +123,11 @@ const (
 	// FeatureMessageMarkdown is markdown on the message block: its text is
 	// inline Markdown, drawn styled. An app without it draws it as written.
 	FeatureMessageMarkdown = "ui.messageMarkdown"
+	// FeatureImagePreview is image and imageAlt on the message block, a tap
+	// when the picture of a message or image block with an id is pressed,
+	// and preview on uiEventResult: a picture shown large. An app without
+	// it draws no picture in a message and shows no preview.
+	FeatureImagePreview = "ui.imagePreview"
 )
 
 // Supports is whether this app has something a later release added to the

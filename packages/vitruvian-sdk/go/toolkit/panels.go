@@ -101,7 +101,7 @@ func (e PanelEvent) Values() ([]string, bool) {
 }
 
 // PanelAnswer is how a handler answers what the person did: one of Page,
-// Keep, OpenWindow and Reply.
+// Keep, OpenWindow, Reply and Preview.
 type PanelAnswer struct {
 	result UIEventResult
 }
@@ -131,6 +131,13 @@ func Reply(value any) PanelAnswer {
 		value = map[string]any{}
 	}
 	return PanelAnswer{UIEventResult{Reply: value}}
+}
+
+// Preview answers with a picture shown large, over the panel, which stays
+// as it is: in answer to a press on a message's or image block's picture.
+// Requires FeatureImagePreview; an app without it shows nothing.
+func Preview(preview UIImagePreview) PanelAnswer {
+	return PanelAnswer{UIEventResult{Preview: &preview}}
 }
 
 // PanelOpened gives the first page when the person opens the panel; a web

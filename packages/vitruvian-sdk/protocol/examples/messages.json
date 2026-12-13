@@ -2323,6 +2323,93 @@
           }
         }
       }
+    },
+    {
+      "about": "a message with a picture, which the person can press on an app that names ui.imagePreview, and a picture block that can be pressed too",
+      "valid": true,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "message",
+                "id": "msg-42",
+                "sender": "Alice",
+                "text": "The new dashboard",
+                "image": "data:image/png;base64,iVBORw0KGgo=",
+                "imageAlt": "A screenshot of the deploy dashboard",
+                "fallback": "Alice: The new dashboard (a picture)"
+              },
+              {
+                "type": "image",
+                "id": "chart",
+                "source": "images/chart.webp",
+                "alt": "Deploys this week",
+                "height": 120
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "about": "the person presses a message's picture",
+      "valid": true,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "method": "ui/event",
+        "params": { "panel": "deploys", "block": "msg-42", "event": "tap" }
+      }
+    },
+    {
+      "about": "in answer, the picture is shown large, on an app that names ui.imagePreview",
+      "valid": true,
+      "answers": "ui/event",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "result": {
+          "preview": {
+            "source": "data:image/png;base64,iVBORw0KGgo=",
+            "title": "dashboard.png",
+            "caption": "Alice, 9:41"
+          }
+        }
+      }
+    },
+    {
+      "about": "a preview with no source",
+      "valid": false,
+      "answers": "ui/event",
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 65,
+        "result": { "preview": { "title": "dashboard.png" } }
+      }
+    },
+    {
+      "about": "a message whose image is not a string",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "method": "ui/render",
+        "params": {
+          "panel": "deploys",
+          "tree": {
+            "blocks": [
+              {
+                "type": "message",
+                "text": "Look",
+                "image": { "source": "a.png" }
+              }
+            ]
+          }
+        }
+      }
     }
   ]
 }

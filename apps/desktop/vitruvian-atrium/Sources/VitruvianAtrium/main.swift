@@ -53,6 +53,8 @@ MainActor.assumeIsolated { SampleTool.install() }
 MainActor.assumeIsolated { ExternalToolStore.shared.restore() }
 // The windows those tools open, made and closed as the panel host says.
 MainActor.assumeIsolated { ToolPanelWindows.shared.start() }
+// The picture a tool's panel shows large, over everything, while one is open.
+MainActor.assumeIsolated { ToolImagePreviewWindow.shared.start() }
 #if VITRUVIAN_SAMPLE_TOOL
 // A rehearsal of the tool catalog on this Mac, for the checks by hand: only
 // when both of its variables are set, as `bazel run //catalog:rehearse`

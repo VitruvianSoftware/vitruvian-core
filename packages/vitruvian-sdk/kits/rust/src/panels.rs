@@ -33,7 +33,7 @@ use crate::generated::{
     methods, ActionsBlock, ButtonBlock, ChipsBlock, ChoiceBlock, DividerBlock, Error, FieldBlock,
     HeadingBlock, ImageBlock, LinkBlock, ListBlock, LocalizedText, MessageBlock, ProgressBlock,
     RowBlock, SpacerBlock, TextBlock, ToggleBlock, UiAction, UiBlock, UiBlockContent, UiChipOption,
-    UiChoiceOption, UiEventResult, UiListRow, UiRenderParams, UiText, UiTree,
+    UiChoiceOption, UiEventResult, UiImagePreview, UiListRow, UiRenderParams, UiText, UiTree,
 };
 
 /// What the person did in one of the tool's panels, as a handler sees it.
@@ -103,6 +103,9 @@ pub enum PanelAnswer {
     Open(String),
     /// What a web panel's `window.vitruvian.call` gets back.
     Reply(Value),
+    /// A picture shown large, over the panel, which stays as it is. Needs
+    /// [`crate::features::IMAGE_PREVIEW`]; an app without it shows nothing.
+    Preview(UiImagePreview),
 }
 
 impl PanelAnswer {
@@ -123,6 +126,10 @@ impl PanelAnswer {
             },
             PanelAnswer::Reply(value) => UiEventResult {
                 reply: Some(value),
+                ..UiEventResult::default()
+            },
+            PanelAnswer::Preview(preview) => UiEventResult {
+                preview: Some(preview),
                 ..UiEventResult::default()
             },
         }
@@ -931,7 +938,9 @@ pub fn progress(value: impl Into<Option<f64>>) -> Progress {
 }
 
 /// A picture: a file in the tool's folder, as a path inside it, or the
-/// picture itself as a `data:` address of a PNG or JPEG.
+/// picture itself as a `data:` address of a PNG or JPEG. With
+/// [`Image::id`], an app with [`crate::features::IMAGE_PREVIEW`] sends
+/// `tap` when it is pressed; answer with [`PanelAnswer::Preview`].
 pub fn image(source: impl Into<String>) -> Image {
     Image(UiBlock::of(UiBlockContent::Image(ImageBlock {
         source: source.into(),
@@ -1062,6 +1071,29 @@ impl Message {
     pub fn markdown(mut self, markdown: bool) -> Message {
         self.own().markdown = Some(markdown);
         self
+    }
+
+    /// A picture in the bubble: a path inside the tool's folder, or a
+    /// `data:` address of a PNG, JPEG, WebP or GIF. With [`Message::id`],
+    /// pressing it is the event `tap`; answer with
+    /// [`PanelAnswer::Preview`] to show it large. Needs
+    /// [`crate::features::IMAGE_PREVIEW`]; an app without it draws no
+    /// picture.
+    pub fn image(mut self, image: impl Into<String>) -> Message {
+        self.own().image = Some(image.into());
+        self
+    }
+
+    /// What the picture shows, for VoiceOver.
+    pub fn image_alt(mut self, alt: impl Into<UiText>) -> Message {
+        self.own().image_alt = Some(alt.into());
+        self
+    }
+
+    /// The block's name within the page, as the events it causes name it:
+    /// a press on its picture, with [`crate::features::IMAGE_PREVIEW`].
+    pub fn id(self, id: impl Into<String>) -> Message {
+        Message(self.0.id(id))
     }
 
     pub fn fallback(self, text: impl Into<UiText>) -> Message {
