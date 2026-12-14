@@ -1,6 +1,6 @@
 # Written by tools/sync-site-tools from catalog/tools.json. Do not edit:
 #   bazel run //tools/sync-site-tools:sync
-generated: "2026-12-14T04:39:43Z"
+generated: "2026-12-14T06:09:33Z"
 public_key: "ysvqcMifelrOyxEx01sOS4B5VN585nBLKkdaaT0xyWY="
 tools:
   - id: "dev.vitruvian.reference"
@@ -134,10 +134,10 @@ tools:
     name: "Vitruvian PagerDuty"
     publisher: "VitruvianSoftware"
     summary: "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
-    version: "0.1.7"
+    version: "0.1.8"
     source: "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension"
-    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.7/VitruvianPagerDuty-0.1.7-tool.zip"
-    size: "761 KB"
-    sha256: "92bcb153b307eb64112dfd7e757ef1c76ff503a6adcc679c235d4737179f65d2"
+    download: "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.8/VitruvianPagerDuty-0.1.8-tool.zip"
+    size: "762 KB"
+    sha256: "c9de134eed49185ea2ef19b38c866c3a37e8edd42d7e1c8983f1c1621d54eb4e"
     uses:
       - "Show messages and play the alert sound"
