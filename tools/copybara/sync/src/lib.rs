@@ -47,6 +47,14 @@ pub const MAX_ATTEMPTS: i32 = 3;
 /// text Go's error would print.
 pub trait Runner {
     fn run(&mut self, image: &[u8], docker_args: &[Vec<u8>]) -> Result<i32, Vec<u8>>;
+
+    /// The commit messages on the mirror's main, newest first, at most two
+    /// (a shallow clone is enough to tell one commit from more). None when the
+    /// mirror cannot be read. The default reads nothing, so a runner that
+    /// does not override it never triggers the first-export seed.
+    fn mirror_commits(&mut self, _url: &[u8]) -> Option<Vec<Vec<u8>>> {
+        None
+    }
 }
 
 /// `docker run <args> <image> copybara`, sharing this process's stdout and
@@ -84,6 +92,119 @@ impl Runner for DockerRunner {
             }
         }
     }
+
+    /// `git clone --bare --depth 2` of the mirror's main over SSH with the
+    /// deploy key the export uses (the workflow writes it to ~/.ssh), then
+    /// `git log`. Any failure is None: the export then fails as it would have.
+    fn mirror_commits(&mut self, url: &[u8]) -> Option<Vec<Vec<u8>>> {
+        let home = getenv("HOME");
+        let ssh = cat(&[
+            b"ssh -i ",
+            &home,
+            b"/.ssh/id_rsa -o UserKnownHostsFile=",
+            &home,
+            b"/.ssh/known_hosts -o BatchMode=yes",
+        ]);
+        let mut state = 0u64;
+        let mut dir = std::env::temp_dir().into_os_string().into_vec();
+        dir.extend_from_slice(format!("/mirror-probe.{}", next_random(&mut state)).as_bytes());
+        let dir = OsString::from_vec(dir);
+        let cloned = std::process::Command::new("git")
+            .args(["clone", "--quiet", "--bare", "--no-tags", "--depth", "2"])
+            .args(["--single-branch", "--branch", "main"])
+            .arg(OsStr::from_bytes(url))
+            .arg(&dir)
+            .env("GIT_SSH_COMMAND", OsStr::from_bytes(&ssh))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        let log = if cloned {
+            std::process::Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(["log", "--max-count=2", "--format=%B%x00", "main"])
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+        } else {
+            None
+        };
+        let _ = std::fs::remove_dir_all(&dir);
+        let out = log?.stdout;
+        Some(
+            out.split(|&b| b == 0)
+                .map(|m| m.strip_prefix(b"\n").unwrap_or(m).to_vec())
+                .filter(|m| !m.is_empty())
+                .collect(),
+        )
+    }
+}
+
+/// The export label every export stamps on the mirror (copy.bara.sky's
+/// MONOREPO_REV_ID).
+pub const EXPORT_LABEL: &[u8] = b"MONOREPO_REV_ID";
+
+/// The quoted string value after `key` in s, from index `from` on.
+fn quoted_after(s: &[u8], from: usize, key: &[u8]) -> Option<(usize, Vec<u8>)> {
+    let at = from + find(&s[from..], key)?;
+    let start = at + key.len();
+    let len = find(&s[start..], b"\"")?;
+    Some((start, s[start..start + len].to_vec()))
+}
+
+fn find(s: &[u8], needle: &[u8]) -> Option<usize> {
+    s.windows(needle.len()).position(|w| w == needle)
+}
+
+/// The mirror's SSH URL for a component, read from copy.bara.sky:
+/// STANDALONE_SSH_PREFIX + the "repo" of the entry whose "name" is the
+/// component (the two differ for many components). None if either is missing.
+pub fn mirror_url(sky: &[u8], component: &[u8]) -> Option<Vec<u8>> {
+    let (_, prefix) = quoted_after(sky, 0, b"STANDALONE_SSH_PREFIX = \"")?;
+    let entry = cat(&[b"\"name\": \"", component, b"\","]);
+    let at = find(sky, &entry)? + entry.len();
+    // The repo key belongs to this entry only if it comes before the next one.
+    let end = find(&sky[at..], b"\"name\": \"").map_or(sky.len(), |n| at + n);
+    let (start, repo) = quoted_after(sky, at, b"\"repo\": \"")?;
+    if start > end || repo.is_empty() {
+        return None;
+    }
+    Some(cat(&[&prefix, &repo, b".git"]))
+}
+
+/// A mirror no export has reached yet: its main is exactly one commit (the
+/// AutoInit commit repo-config's CreateRepo makes) and that commit carries no
+/// export label. Only then may an export seed it with --init-history: on any
+/// mirror with history, a missing label is a real fault to look at, not a
+/// first export.
+pub fn is_unseeded_mirror(commits: &[Vec<u8>]) -> bool {
+    commits.len() == 1 && find(&commits[0], EXPORT_LABEL).is_none()
+}
+
+/// The options for the seeding retry: the given ones plus --force and
+/// --init-history, each added only if missing.
+pub fn seed_options(options: &[u8]) -> Vec<u8> {
+    let mut out = options.to_vec();
+    let words: Vec<&[u8]> = options.split(|&b| b == b' ').collect();
+    for flag in [&b"--force"[..], b"--init-history"] {
+        if !words.contains(&flag) {
+            if !out.is_empty() {
+                out.push(b' ');
+            }
+            out.extend_from_slice(flag);
+        }
+    }
+    out
+}
+
+/// Whether the options already pick the baseline themselves.
+fn names_baseline(options: &[u8]) -> bool {
+    options
+        .split(|&b| b == b' ')
+        .any(|w| w == b"--init-history" || w.starts_with(b"--last-rev"))
 }
 
 /// ("import", "mcp-slack") -> "import_mcp_slack".
@@ -206,30 +327,7 @@ pub fn run(
     let workspace = resolve_workspace();
     let home = getenv("HOME");
 
-    let docker_args: Vec<Vec<u8>> = vec![
-        b"--rm".to_vec(),
-        b"-v".to_vec(),
-        cat(&[&workspace, b":/usr/src/app"]),
-        b"-v".to_vec(),
-        cat(&[&home, b"/.ssh/id_rsa:/root/.ssh/id_rsa"]),
-        b"-v".to_vec(),
-        cat(&[&home, b"/.ssh/known_hosts:/root/.ssh/known_hosts"]),
-        b"-v".to_vec(),
-        cat(&[
-            &workspace,
-            b"/tools/copybara/copy.bara.sky:/root/copy.bara.sky",
-        ]),
-        b"-v".to_vec(),
-        cat(&[&home, b"/.git-credentials:/root/.git-credentials"]),
-        b"-v".to_vec(),
-        cat(&[&home, b"/.gitconfig:/root/.gitconfig"]),
-        b"-e".to_vec(),
-        b"COPYBARA_CONFIG=/root/copy.bara.sky".to_vec(),
-        b"-e".to_vec(),
-        cat(&[b"COPYBARA_WORKFLOW=", &wf]),
-        b"-e".to_vec(),
-        cat(&[b"COPYBARA_OPTIONS=", &options]),
-    ];
+    let docker_args = sync_docker_args(&workspace, &home, &wf, &options);
 
     let mut attempt = 1;
     loop {
@@ -247,6 +345,14 @@ pub fn run(
                 &[format!("Copybara OK (exit {exit_code}; 4 = no-op/up-to-date)\n").as_bytes()],
             );
             return 0;
+        }
+
+        if direction == b"export" && !names_baseline(&options) {
+            if let Some(code) = seed_new_mirror(
+                component, &workspace, &home, &wf, &options, exit_code, r, out, err,
+            ) {
+                return code;
+            }
         }
 
         if direction != b"import" || attempt >= MAX_ATTEMPTS {
@@ -272,6 +378,97 @@ pub fn run(
         );
         sleeper(attempt * 5);
     }
+}
+
+/// A failed export of a brand-new mirror: Copybara refuses it ("Previous
+/// revision label MONOREPO_REV_ID could not be found ... --init-history ...
+/// not passed") until one run seeds the baseline. When the mirror is
+/// unseeded (is_unseeded_mirror), run the export once more with
+/// --init-history and return its result. None leaves the failure as it was:
+/// the mirror is not new, cannot be found in copy.bara.sky, or cannot be read.
+#[allow(clippy::too_many_arguments)]
+fn seed_new_mirror(
+    component: &[u8],
+    workspace: &[u8],
+    home: &[u8],
+    wf: &[u8],
+    options: &[u8],
+    exit_code: i32,
+    r: &mut dyn Runner,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Option<i32> {
+    let sky_path = gostr::join(&[workspace, b"tools", b"copybara", b"copy.bara.sky"]);
+    let url = mirror_url(&read_file(&sky_path).ok()?, component)?;
+    let commits = r.mirror_commits(&url)?;
+    if !is_unseeded_mirror(&commits) {
+        return None;
+    }
+    let seeded = seed_options(options);
+    put(
+        out,
+        &[
+            format!("Copybara exit {exit_code}: ").as_bytes(),
+            &url,
+            b" has only its initial commit and no ",
+            EXPORT_LABEL,
+            b", so this is its first export. Seeding the baseline: retrying once with ",
+            &seeded,
+            b"\n",
+        ],
+    );
+    let args = sync_docker_args(workspace, home, wf, &seeded);
+    match r.run(PINNED_IMAGE, &args) {
+        Err(e) => {
+            put(err, &[b"docker error: ", &e, b"\n"]);
+            Some(1)
+        }
+        Ok(c) if is_success(c) => {
+            put(
+                out,
+                &[
+                    format!("Copybara OK (exit {c}; 4 = no-op/up-to-date), baseline seeded\n")
+                        .as_bytes(),
+                ],
+            );
+            Some(0)
+        }
+        Ok(c) => {
+            put(
+                err,
+                &[format!("Copybara failed (exit {c}) seeding a new mirror\n").as_bytes()],
+            );
+            Some(c)
+        }
+    }
+}
+
+/// The docker arguments for an export or import run.
+fn sync_docker_args(workspace: &[u8], home: &[u8], wf: &[u8], options: &[u8]) -> Vec<Vec<u8>> {
+    vec![
+        b"--rm".to_vec(),
+        b"-v".to_vec(),
+        cat(&[workspace, b":/usr/src/app"]),
+        b"-v".to_vec(),
+        cat(&[home, b"/.ssh/id_rsa:/root/.ssh/id_rsa"]),
+        b"-v".to_vec(),
+        cat(&[home, b"/.ssh/known_hosts:/root/.ssh/known_hosts"]),
+        b"-v".to_vec(),
+        cat(&[
+            workspace,
+            b"/tools/copybara/copy.bara.sky:/root/copy.bara.sky",
+        ]),
+        b"-v".to_vec(),
+        cat(&[home, b"/.git-credentials:/root/.git-credentials"]),
+        b"-v".to_vec(),
+        cat(&[home, b"/.gitconfig:/root/.gitconfig"]),
+        b"-e".to_vec(),
+        b"COPYBARA_CONFIG=/root/copy.bara.sky".to_vec(),
+        b"-e".to_vec(),
+        cat(&[b"COPYBARA_WORKFLOW=", wf]),
+        b"-e".to_vec(),
+        cat(&[b"COPYBARA_OPTIONS=", options]),
+    ]
 }
 
 /// Whether s is a non-empty run of ASCII digits.

@@ -1041,6 +1041,10 @@ COMPONENTS = [
     # The CDP client the browser tests use (packages/cdp-client) goes to
     # vendor/cdp-client, so `node tests/items.e2e.mjs` runs in the mirror too;
     # like every extra_exports path, it is never imported back.
+    #
+    # The mirror was created by repo-config with a single AutoInit commit, so
+    # its first export has no MONOREPO_REV_ID baseline. //tools/copybara/sync
+    # seeds it on that run (--init-history), with no manual dispatch.
     {
         "name": "catalog-userkit",
         "repo": "catalog-userkit",

@@ -31,7 +31,10 @@ rust_test(
     name = "sync_test",
     size = "small",
     crate = ":copybara_sync_lib",
+    data = ["//tools/copybara:copy.bara.sky"],
     edition = "2021",
+    # mirror_url is checked against every component in the real config.
+    env = {"COPY_BARA_SKY": "$(rootpath //tools/copybara:copy.bara.sky)"},
 )
 
 test_suite(

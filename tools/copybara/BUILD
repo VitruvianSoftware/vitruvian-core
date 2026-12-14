@@ -58,6 +58,7 @@ exports_files(
     ["copy.bara.sky"],
     visibility = [
         "//apps/web/mini-party:__pkg__",
+        "//tools/copybara/sync:__pkg__",
         "//tools/registry-trust:__pkg__",
     ],
 )
