@@ -629,7 +629,9 @@ let meetings: MeetingController? = {
         activity: meetingActivity,
         downloader: meetingDownloader,
         colab: colabTranscriber,
-        systemAudioPermission: meetingPermission
+        systemAudioPermission: meetingPermission,
+        // A dry run reads no calendar; its activity probe reports no browsers to ask.
+        calendar: dryRun ? NoCalendar() : MeetingEnvironment.systemCalendar()
     )
     let controller = MeetingController(host: host, env: environment, catalog: catalog, resolver: resolver)
     scribe.attachMeetings(controller)

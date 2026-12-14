@@ -42,7 +42,7 @@ extension MeetingController {
     public func islandBlocks(sections: Bool) -> [UIBlock] {
         var blocks: [UIBlock] = [divider(), heading("Meetings", section: sections ? true : nil)]
         if let app = offer, live == nil {
-            blocks.append(row(nil, .plain("\(CallAppCatalog.name(of: app)) call detected"),
+            blocks.append(row(nil, .plain("\(callName(app)) call detected"),
                               subtitle: "Record it with Scribe? Nothing joins the call.", icon: "phone.fill"))
             blocks.append(button("meeting_offer_record", "Record This Call", style: .prominent))
             blocks.append(button("meeting_offer_dismiss", "Not Now", style: .plain))
@@ -168,7 +168,7 @@ extension MeetingController {
                                                     title: "Up to 4 voices (Sortformer, 139 MB)"),
                                      UIChoiceOption(value: "", title: "Off: everyone on the call is \"Them\""),
                                  ],
-                                 help: sections ? "Runs on this Mac after the meeting ends." : nil))
+                                 help: sections ? "Runs on this Mac, during the call and again once it ends." : nil))
         }
         if let model = speakerModel {
             if resolver.resolve(model) != nil {
@@ -182,6 +182,10 @@ extension MeetingController {
                                      style: .plain))
             }
         }
+        if !settings.diarizationModel.isEmpty {
+            blocks.append(toggle("mset_live_speakers", "Name speakers during the call", isOn: settings.liveSpeakers,
+                                 help: sections ? "Labels voices as the call goes; they are redone once it ends." : nil))
+        }
         blocks.append(toggle("mset_diarize_mic", "Several people share my microphone", isOn: settings.diarizeMicrophone,
                              help: sections ? "Also separates voices on the microphone, for a room on one Mac." : nil))
         blocks.append(toggle("mset_echo", "Hide my speakers' echo", isOn: settings.suppressEcho,
@@ -194,6 +198,16 @@ extension MeetingController {
         }
         blocks.append(toggle("mset_autostop", "Stop recording when the call ends", isOn: settings.stopWhenCallEnds,
                              help: sections ? "For meetings started for a detected call." : nil))
+        let calendarAccess = env.calendar.access
+        blocks.append(toggle("mset_calendar", "Name meetings from my calendar", isOn: settings.useCalendar,
+                             help: sections ? .plain(Self.calendarHelp(calendarAccess)) : nil))
+        if settings.useCalendar, calendarAccess == .notAsked {
+            blocks.append(button("mset_calendar_allow", "Allow Calendar Access", style: .plain))
+        } else if settings.useCalendar, calendarAccess == .denied {
+            blocks.append(button("mset_calendar_settings", "Open Calendar Privacy Settings", style: .plain))
+        }
+        blocks.append(toggle("mset_webcalls", "Spot calls in browser tabs", isOn: settings.detectWebCalls,
+                             help: sections ? .plain(webCallHelp()) : nil))
         if choices {
             blocks.append(choice("mset_retention", title: "Keep meetings", value: settings.retention.rawValue,
                                  options: MeetingRetention.allCases.map {
@@ -311,6 +325,8 @@ extension MeetingController {
             }
         case "mset_speakers_download":
             ensureSpeakerModel()
+        case "mset_live_speakers":
+            if let on = event.isOn { updateSettings { $0.liveSpeakers = on } }
         case "mset_diarize_mic":
             if let on = event.isOn { updateSettings { $0.diarizeMicrophone = on } }
         case "mset_echo":
@@ -321,6 +337,24 @@ extension MeetingController {
             }
         case "mset_autostop":
             if let on = event.isOn { updateSettings { $0.stopWhenCallEnds = on } }
+        case "mset_calendar":
+            if let on = event.isOn {
+                calendarReadAt = nil
+                updateSettings { $0.useCalendar = on }
+            }
+        case "mset_calendar_allow":
+            let controller = self
+            let hostRef = host
+            env.calendar.requestAccess { _ in
+                hostRef.scheduleOnToolThread {
+                    controller.calendarReadAt = nil
+                    controller.changed()
+                }
+            }
+        case "mset_calendar_settings":
+            _ = host.open(Self.calendarSettingsURL)
+        case "mset_webcalls":
+            if let on = event.isOn { updateSettings { $0.detectWebCalls = on } }
         case "mset_retention":
             if let value = event.text, let retention = MeetingRetention(rawValue: value) {
                 updateSettings { $0.retention = retention }
@@ -896,5 +930,31 @@ extension MeetingController {
         }
         if !current.isEmpty { out.append(current) }
         return out
+    }
+}
+
+extension MeetingController {
+    static let calendarSettingsURL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars"
+
+    static func calendarHelp(_ access: CalendarAccess) -> String {
+        let what = "Uses the event under way for the meeting's title and who was invited, and trusts a call sooner during one."
+        switch access {
+        case .granted: return what
+        case .notAsked: return what + " macOS asks once, for Vitruvian Atrium."
+        case .denied:
+            return "Calendar access is off for Vitruvian Atrium: allow it in System Settings › Privacy & Security › Calendars."
+        case .unavailable: return "There is no calendar to read here."
+        }
+    }
+
+    func webCallHelp() -> String {
+        var help = "Reads the tab addresses of a browser that is using your microphone, so a Google Meet, Teams or "
+            + "Zoom call in it is noticed in seconds. macOS asks once per browser."
+        let refused = webCallsRefused.keys.sorted().map(CallAppCatalog.name(of:))
+        if !refused.isEmpty {
+            help += " \(refused.joined(separator: ", ")) said no: allow Vitruvian Atrium to control it in System "
+                + "Settings › Privacy & Security › Automation."
+        }
+        return help
     }
 }
