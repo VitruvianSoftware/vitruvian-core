@@ -375,6 +375,7 @@ package enum Preferences {
     package static let screenOCRRemoveLineBreaks = Preference(DefaultsKey.screenOCRRemoveLineBreaks, default: false)
     package static let screenOCRDetectQRCodes = Preference(DefaultsKey.screenOCRDetectQRCodes, default: true)
     package static let micMuteShortcutEnabled = Preference(DefaultsKey.micMuteShortcutEnabled, default: false)
+    package static let micMuteFollowCallApps = Preference(DefaultsKey.micMuteFollowCallApps, default: false)
     package static let quitAppsShortcutEnabled = Preference(DefaultsKey.quitAppsShortcutEnabled, default: false)
     package static let quitAppsExceptFrontShortcutEnabled = Preference(
         DefaultsKey.quitAppsExceptFrontShortcutEnabled, default: false)

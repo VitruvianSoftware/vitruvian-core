@@ -93,6 +93,11 @@ enum MixerInputVolumeContract {
         nonisolated(unsafe) static var running: Set<UInt32> = []
         /// Virtual drivers: their transport type reads as virtual.
         nonisolated(unsafe) static var virtual: Set<UInt32> = []
+        /// The audio server's process list: each process, whether it is
+        /// recording, and from which devices.
+        nonisolated(unsafe) static var processes: [(object: UInt32, pid: Int32, recording: Bool, devices: [UInt32])] = []
+        nonisolated(unsafe) static var processListReads = 0
+        nonisolated(unsafe) static var afterProcessListRead: (() -> Void)?
         static func key(_ d: UInt32, _ e: UInt32 = 0, _ s: UInt32 = kAudioDevicePropertyVolumeScalar)
             -> Key
         {
@@ -193,6 +198,9 @@ enum MixerInputVolumeContract {
             streamReadFails = false
             afterWrite = nil
             afterUIDRead = nil
+            processes = []
+            processListReads = 0
+            afterProcessListRead = nil
             if !suite.isEmpty { defaults.removePersistentDomain(forName: suite) }
             let name = "vitru.tests.mixer-input.\(UUID().uuidString)"
             suite = name
@@ -238,6 +246,15 @@ enum MixerInputVolumeContract {
                 size.pointee = 0
                 return noErr
             }
+            if a.pointee.mSelector == kAudioHardwarePropertyProcessObjectList {
+                size.pointee = UInt32(processes.count * 4)
+                return noErr
+            }
+            if a.pointee.mSelector == kAudioProcessPropertyDevices {
+                guard a.pointee.mScope == kAudioObjectPropertyScopeInput else { return -1 }
+                size.pointee = UInt32((processes.first { $0.object == d }?.devices.count ?? 0) * 4)
+                return noErr
+            }
             size.pointee =
                 a.pointee.mSelector == kAudioHardwarePropertyDevices ? UInt32(devices.count * 4) : 4
             return noErr
@@ -267,6 +284,26 @@ enum MixerInputVolumeContract {
                     p.storeBytes(of: v, toByteOffset: i * 4, as: UInt32.self)
                 }
             case kAudioHardwarePropertyDefaultInputDevice: p.storeBytes(of: current, as: UInt32.self)
+            case kAudioHardwarePropertyProcessObjectList:
+                processListReads += 1
+                for (i, process) in processes.enumerated() {
+                    p.storeBytes(of: process.object, toByteOffset: i * 4, as: UInt32.self)
+                }
+                let callback = afterProcessListRead
+                afterProcessListRead = nil
+                callback?()
+            case kAudioProcessPropertyPID:
+                guard let process = processes.first(where: { $0.object == d }) else { return -1 }
+                p.storeBytes(of: process.pid, as: Int32.self)
+            case kAudioProcessPropertyIsRunningInput:
+                guard let process = processes.first(where: { $0.object == d }) else { return -1 }
+                p.storeBytes(of: UInt32(process.recording ? 1 : 0), as: UInt32.self)
+            case kAudioProcessPropertyDevices:
+                guard a.pointee.mScope == kAudioObjectPropertyScopeInput,
+                      let process = processes.first(where: { $0.object == d }) else { return -1 }
+                for (i, device) in process.devices.enumerated() {
+                    p.storeBytes(of: device, toByteOffset: i * 4, as: UInt32.self)
+                }
             case kAudioDevicePropertyDeviceUID, kAudioObjectPropertyName:
                 p.assumingMemoryBound(to: CFString.self).pointee = (uids[d] ?? "device-\(d)") as CFString
                 let callback = afterUIDRead
@@ -1286,11 +1323,13 @@ enum MixerInputVolumeContract {
               "a virtual driver that resets after successful readback cannot loop on its own notifications")
         HAL.now += 0.25
         HAL.muteQueue.runTimers()
+        Queue.drain()
         check(HAL.levels[HAL.key(10)] == 0, "a virtual driver that recovers without notifying is silenced")
         HAL.muteService.setMuted(false)
         Queue.drain()
         HAL.now += 1
         HAL.muteQueue.runTimers()
+        Queue.drain()
         check(HAL.levels[HAL.key(10)] == 1, "an explicit unmute cancels a pending virtual driver retry")
 
         HAL.reset()
@@ -1433,5 +1472,275 @@ enum MixerInputVolumeContract {
                 && HAL.levels[HAL.key(10)] == 0.5
                 && HAL.levels[HAL.key(20)] == 0.75,
               "the requested unmute reaches a device that arrives before publication")
+
+        runCallAppUnmuteTests(suite)
+    }
+
+    /// "Allow call apps to unmute the microphone": while the mute is on, a
+    /// microphone that reopens while another app records from it ends the
+    /// mute, and nothing else does.
+    private static func runCallAppUnmuteTests(_ suite: TestSuite) {
+        let text = L10n.shared.s
+        let microphone = HAL.key(10)
+        let secondInput = HAL.key(20)
+        let ownPID = ProcessInfo.processInfo.processIdentifier
+        let callPID: Int32 = ownPID == 4242 ? 4243 : 4242
+        func prepare(_ followCalls: Bool? = true) {
+            HAL.reset()
+            if let followCalls {
+                HAL.defaults.set(followCalls, forKey: DefaultsKey.micMuteFollowCallApps)
+            }
+            HAL.levels[microphone] = 0.5
+        }
+        func mute() {
+            HAL.muteService.setMuted(true)
+            Queue.drain()
+            Feedback.messages = []
+        }
+        func record(_ device: UInt32 = 10) {
+            HAL.processes = [(object: 100, pid: callPID, recording: true, devices: [device])]
+        }
+        func notify(_ device: UInt32 = 10, selector: AudioObjectPropertySelector = kAudioDevicePropertyVolumeScalar) {
+            HAL.notify(device, selector)
+            Queue.drain()
+        }
+        func topologyChanged() {
+            HAL.notify(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDevices)
+            Queue.drain()
+        }
+
+        for preference: Bool? in [nil, false] {
+            prepare(preference)
+            HAL.devices = [10, 20]
+            HAL.levels[secondInput] = 0.75
+            mute()
+            record()
+            HAL.levels[microphone] = 0.7
+            notify()
+            suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                            && HAL.levels[secondInput] == 0 && HAL.processListReads == 0
+                            && Feedback.messages.isEmpty,
+                         "the default and disabled settings hold the global mute during another app's capture")
+        }
+
+        prepare(false)
+        mute()
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.defaults.set(true, forKey: DefaultsKey.micMuteFollowCallApps)
+        HAL.muteService.syncWithPreferences()
+        Queue.drain()
+        suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0 && Feedback.messages.isEmpty,
+                     "enabling call following during mute establishes the quiet input before accepting changes")
+        HAL.levels[microphone] = 0.7
+        notify()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                        && Feedback.messages == [text.micUnmutedHUD],
+                     "the next click is followed after changing the preference during an active mute")
+
+        for switchOnly in [false, true] {
+            prepare()
+            HAL.mute[10] = 0
+            let priorLifetime = HAL.muteService.inputVolumeAdjustmentLifetime
+            mute()
+            record()
+            notify()
+            suite.expect(HAL.processListReads == 0 && HAL.mute[10] == 1 && HAL.levels[microphone] == 0,
+                         "a microphone that is still quiet does not need a process-list lookup")
+            if switchOnly {
+                HAL.mute[10] = 0
+                notify(selector: kAudioDevicePropertyMute)
+            } else {
+                HAL.levels[microphone] = 0.7
+                notify()
+            }
+            suite.expect(!HAL.muteService.isMuted
+                            && !HAL.defaults.bool(forKey: DefaultsKey.micMuteActive)
+                            && HAL.levels[microphone] == 0.5 && HAL.mute[10] == 0
+                            && Feedback.messages == [text.micUnmutedHUD],
+                         "with call following enabled, a gain change or switch release restores the saved controls")
+            var staleGainApplied = false
+            var currentGainApplied = false
+            if let priorLifetime {
+                HAL.muteService.withUnmutedInput(lifetime: priorLifetime) { staleGainApplied = true }
+            }
+            if let restoredLifetime = HAL.muteService.inputVolumeAdjustmentLifetime {
+                HAL.muteService.withUnmutedInput(lifetime: restoredLifetime) { currentGainApplied = true }
+            }
+            suite.expect(priorLifetime != nil && !staleGainApplied && currentGainApplied,
+                         "following a call releases gain adjustment with a new lifetime")
+            mute()
+            suite.expect(HAL.muteService.isMuted && HAL.mute[10] == 1 && HAL.levels[microphone] == 0,
+                         "the shortcut can mute again after following a call app")
+        }
+
+        let otherProcesses: [(String, [(object: UInt32, pid: Int32, recording: Bool, devices: [UInt32])])] = [
+            ("nobody", []),
+            ("this app", [(object: 100, pid: ownPID, recording: true, devices: [10])]),
+            ("an idle app", [(object: 100, pid: callPID, recording: false, devices: [10])]),
+            ("a different input", [(object: 100, pid: callPID, recording: true, devices: [20])]),
+        ]
+        for (label, processes) in otherProcesses {
+            prepare()
+            mute()
+            HAL.processes = processes
+            HAL.levels[microphone] = 0.7
+            notify()
+            suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                            && Feedback.messages.isEmpty,
+                         "an external gain change leaves mute active with \(label)")
+        }
+
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.levels[secondInput] = 0.75
+        mute()
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.writes = []
+        HAL.afterProcessListRead = { HAL.levels[microphone] = 0 }
+        notify()
+        suite.expect(HAL.processListReads > 0 && HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                        && HAL.levels[secondInput] == 0 && HAL.writes.isEmpty && Feedback.messages.isEmpty,
+                     "a call that silences the microphone again during the process query stays muted")
+
+        prepare()
+        HAL.uids[10] = "old input"
+        mute()
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.afterProcessListRead = {
+            HAL.uids[10] = "replacement input"
+            HAL.levels[microphone] = 0.8
+        }
+        notify()
+        suite.expect(HAL.processListReads > 0 && HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                        && Feedback.messages.isEmpty,
+                     "reusing the opened device ID during the process lookup mutes the replacement as a new input")
+        HAL.muteService.setMuted(false)
+        Queue.drain()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.8
+                        && HAL.defaults.stringArray(forKey: DefaultsKey.micMuteMutedDevices) == ["old input"],
+                     "the replacement gets its own level back and the detached microphone keeps its restore claim")
+
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.levels[secondInput] = 0.75
+        mute()
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.writes = []
+        HAL.afterProcessListRead = { MainActor.assumeIsolated { HAL.muteService.setMuted(true) } }
+        notify()
+        suite.expect(HAL.processListReads > 0 && HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                        && HAL.levels[secondInput] == 0 && !HAL.writes.contains(secondInput)
+                        && Feedback.messages == [text.micMutedHUD],
+                     "a new mute requested during detection prevents even a temporary restore on the other input")
+
+        prepare()
+        mute()
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.notify(10, kAudioDevicePropertyVolumeScalar)
+        Queue.main.run()
+        HAL.muteQueue.run()
+        HAL.muteService.setMuted(true)
+        Queue.drain()
+        suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0
+                        && Feedback.messages == [text.micMutedHUD],
+                     "a newer manual mute wins before the call's unmute can be announced")
+
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.levels[secondInput] = 0.75
+        HAL.mute[10] = 0
+        mute()
+        record()
+        HAL.readFails.insert(microphone)
+        notify()
+        suite.expect(HAL.muteService.isMuted && HAL.mute[10] == 1 && HAL.levels[secondInput] == 0
+                        && Feedback.messages.isEmpty,
+                     "an unreadable gain cannot release another muted input while the first is recording")
+
+        for disconnectWasDelivered in [true, false] {
+            prepare()
+            HAL.uids[10] = "USB headset"
+            mute()
+            if disconnectWasDelivered {
+                HAL.devices = []
+                topologyChanged()
+            }
+            HAL.devices = [20]
+            HAL.uids[20] = "USB headset"
+            HAL.levels[secondInput] = 0.8
+            record(20)
+            topologyChanged()
+            suite.expect(HAL.muteService.isMuted && HAL.levels[secondInput] == 0 && Feedback.messages.isEmpty,
+                         "a returning UID on a new audio object starts muted even when a call is recording from it")
+            HAL.levels[secondInput] = 0.7
+            notify(20)
+            suite.expect(!HAL.muteService.isMuted && HAL.levels[secondInput] == 0.5,
+                         "a fresh unmute on the returning headset restores the original saved level")
+        }
+
+        prepare()
+        HAL.mute[10] = 0
+        mute()
+        HAL.ignoredWrites = [HAL.key(10, 0, kAudioDevicePropertyMute)]
+        HAL.mute[10] = 0
+        notify(selector: kAudioDevicePropertyMute)
+        record()
+        notify()
+        suite.expect(HAL.muteService.isMuted && HAL.levels[microphone] == 0 && Feedback.messages.isEmpty,
+                     "a switch cleared before capture cannot release mute when recording starts later")
+
+        prepare()
+        HAL.now = 60
+        HAL.devices = [10, 20]
+        HAL.uids[20] = "MSLoopbackDriverDevice_UID"
+        HAL.levels[secondInput] = 0.75
+        mute()
+        // The loopback takes each mute and springs back, the way a virtual
+        // driver that resets itself does, until it is put in backoff.
+        for _ in 0..<2 {
+            HAL.levels[secondInput] = 0.75
+            notify(20)
+        }
+        suite.expect(HAL.muteService.retryDeadline != nil, "the loopback has a retry waiting")
+        record()
+        HAL.levels[microphone] = 0.7
+        HAL.now += 0.25
+        HAL.muteQueue.runTimers()
+        notify()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                        && Feedback.messages == [text.micUnmutedHUD],
+                     "a loopback retry ahead of the microphone listener still follows the call's unmute")
+
+        // The second input's write runs after the first input has been verified silent.
+        prepare()
+        HAL.devices = [10, 20]
+        HAL.levels[secondInput] = 0.75
+        record()
+        HAL.afterWrite = { HAL.afterWrite = { HAL.levels[microphone] = 0.7 } }
+        Feedback.messages = []
+        HAL.muteService.setMuted(true)
+        Queue.drain()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5
+                        && HAL.levels[secondInput] == 0.75 && Feedback.messages.last == text.micUnmutedHUD,
+                     "a click before the first mute installs its listeners is followed without another notification")
+
+        prepare()
+        mute()
+        HAL.writeFails = [microphone]
+        HAL.muteService.setMuted(false)
+        Queue.drain()
+        suite.expect(HAL.muteService.isMuted && HAL.muteService.hasOutstandingClaims,
+                     "a failed manual restore retains the active mute")
+        HAL.writeFails = []
+        record()
+        HAL.levels[microphone] = 0.7
+        notify()
+        suite.expect(!HAL.muteService.isMuted && HAL.levels[microphone] == 0.5,
+                     "a call's next unmute can recover after a failed manual restoration")
     }
 }

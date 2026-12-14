@@ -865,6 +865,7 @@ package enum Defaults {
         DefaultsKey.screenOCRDetectQRCodes: Preferences.screenOCRDetectQRCodes.defaultValue,
         DefaultsKey.micMuteShortcutEnabled: Preferences.micMuteShortcutEnabled.defaultValue,
         DefaultsKey.micMuteShortcut: Preferences.micMuteShortcut.defaultValue,
+        DefaultsKey.micMuteFollowCallApps: Preferences.micMuteFollowCallApps.defaultValue,
         DefaultsKey.quitAppsShortcutEnabled: Preferences.quitAppsShortcutEnabled.defaultValue,
         DefaultsKey.quitAppsShortcut: Preferences.quitAppsShortcut.defaultValue,
         DefaultsKey.quitAppsExceptFrontShortcutEnabled: Preferences.quitAppsExceptFrontShortcutEnabled.defaultValue,

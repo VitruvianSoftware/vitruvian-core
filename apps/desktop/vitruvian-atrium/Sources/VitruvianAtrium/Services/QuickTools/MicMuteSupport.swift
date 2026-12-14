@@ -65,6 +65,28 @@ package enum MicMuteSupport {
         !owned && captureSilenced
     }
 
+    /// What one read of an input's gain and mute switch found.
+    package struct InputControls: Sendable, Equatable {
+        package enum Gain: Sendable { case unavailable, unreadable, silent, audible }
+        package let gain: Gain
+        package let muteSwitch: UInt32?
+
+        package init(gain: Gain, muteSwitch: UInt32?) {
+            self.gain = gain
+            self.muteSwitch = muteSwitch
+        }
+
+        package var isSilenced: Bool {
+            gain == .silent || (gain == .unavailable && muteSwitch == 1)
+        }
+
+        /// A driver losing a readable gain control does not establish that it opened.
+        package func opened(since previous: InputControls) -> Bool {
+            previous.isSilenced && ((previous.gain == .silent && gain == .audible)
+                || (previous.muteSwitch == 1 && muteSwitch == 0))
+        }
+    }
+
     /// What an unmute has to do to a device this app muted. The mute switch
     /// and the volume are separate controls: clearing one must not skip the
     /// other, or a mute that zeroed the level would leave the microphone dead.
