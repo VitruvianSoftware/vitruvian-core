@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-14T03:59:21Z",
+  "generated": "2026-12-14T04:39:43Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -555,14 +555,14 @@
       "summary": {
         "en": "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
       },
-      "version": "0.1.4",
+      "version": "0.1.5",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.4/VitruvianScribe-0.1.4-tool.zip",
-        "sha256": "c6adfb448981243cc7acfa3eaa07228ad346ba571474c6ec5c39ca6b745fc5c6",
-        "size": 2963193
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.5/VitruvianScribe-0.1.5-tool.zip",
+        "sha256": "0e1949c87ea089ff85ecaa870cc78c2662831b40a4c535da80fcad4a8cba0c17",
+        "size": 3050646
       },
       "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
