@@ -8,7 +8,7 @@
     "@pulumi/pulumi": "^3.280.0"
   },
   "devDependencies": {
-    "typescript": "^5.0.0"
+    "typescript": "^6.0.3"
   },
   "overrides": {
     "brace-expansion": "^5.0.12",
