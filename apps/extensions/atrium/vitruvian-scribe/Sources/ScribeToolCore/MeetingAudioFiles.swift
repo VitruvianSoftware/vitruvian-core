@@ -103,6 +103,22 @@ public final class WAVTrackWriter: @unchecked Sendable {
         try handle.seek(toOffset: end)
     }
 
+    /// Up to `count` samples from `start` of a track this writer is still writing: the
+    /// samples sit right after the 44-byte header, whatever sizes the header says so far.
+    public static func readSamples(from url: URL, start: Int64, count: Int64) throws -> [Float] {
+        guard count > 0, start >= 0 else { return [] }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(44 + start * 2))
+        let data = try handle.read(upToCount: Int(count * 2)) ?? Data()
+        let samples = data.count / 2
+        return data.withUnsafeBytes { raw in
+            (0..<samples).map { i in
+                Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32_767
+            }
+        }
+    }
+
     static func header(dataBytes: UInt32) -> Data {
         var d = Data()
         d.append(contentsOf: Array("RIFF".utf8))

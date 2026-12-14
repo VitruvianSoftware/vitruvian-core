@@ -174,6 +174,8 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
     public var diarizationModel: String = MeetingSettings.defaultDiarizationModel
     /// Split the microphone track too, for people sharing one microphone in a room.
     public var diarizeMicrophone: Bool = false
+    /// Name the call's voices while it records, not only once it ends.
+    public var liveSpeakers: Bool = true
     public var suppressEcho: Bool = true
     public var retention: MeetingRetention = .forever
     public var keepAudio: Bool = true
@@ -182,6 +184,10 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
     /// Folder for exported Markdown; empty means `~/Documents/Scribe Meetings`.
     public var exportFolder: String = ""
     public var detection: MeetingDetectionMode = .offer
+    /// Name a meeting from the calendar event under way, and trust a call sooner during one.
+    public var useCalendar: Bool = true
+    /// Read the tab addresses of a browser using the microphone, to spot web calls.
+    public var detectWebCalls: Bool = true
     public var stopWhenCallEnds: Bool = true
     public var summaryProvider: SummaryProviderKind = .automatic
     public var autoSummarize: Bool = true
@@ -192,8 +198,9 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
     public init() {}
 
     private enum CodingKeys: String, CodingKey {
-        case speechModel, diarizationModel, diarizeMicrophone, suppressEcho, retention, keepAudio
-        case compressAudio, autoExport, exportFolder, detection, stopWhenCallEnds, summaryProvider
+        case speechModel, diarizationModel, diarizeMicrophone, liveSpeakers, suppressEcho, retention, keepAudio
+        case compressAudio, autoExport, exportFolder, detection, useCalendar, detectWebCalls, stopWhenCallEnds
+        case summaryProvider
         case autoSummarize, summaryModels, ollamaBaseURL
     }
 
@@ -205,6 +212,7 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
         speechModel = (try? c.decodeIfPresent(String.self, forKey: .speechModel)) ?? d.speechModel
         diarizationModel = (try? c.decodeIfPresent(String.self, forKey: .diarizationModel)) ?? d.diarizationModel
         diarizeMicrophone = (try? c.decodeIfPresent(Bool.self, forKey: .diarizeMicrophone)) ?? d.diarizeMicrophone
+        liveSpeakers = (try? c.decodeIfPresent(Bool.self, forKey: .liveSpeakers)) ?? d.liveSpeakers
         suppressEcho = (try? c.decodeIfPresent(Bool.self, forKey: .suppressEcho)) ?? d.suppressEcho
         retention = (try? c.decodeIfPresent(MeetingRetention.self, forKey: .retention)) ?? d.retention
         keepAudio = (try? c.decodeIfPresent(Bool.self, forKey: .keepAudio)) ?? d.keepAudio
@@ -212,6 +220,8 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
         autoExport = (try? c.decodeIfPresent(Bool.self, forKey: .autoExport)) ?? d.autoExport
         exportFolder = (try? c.decodeIfPresent(String.self, forKey: .exportFolder)) ?? d.exportFolder
         detection = (try? c.decodeIfPresent(MeetingDetectionMode.self, forKey: .detection)) ?? d.detection
+        useCalendar = (try? c.decodeIfPresent(Bool.self, forKey: .useCalendar)) ?? d.useCalendar
+        detectWebCalls = (try? c.decodeIfPresent(Bool.self, forKey: .detectWebCalls)) ?? d.detectWebCalls
         stopWhenCallEnds = (try? c.decodeIfPresent(Bool.self, forKey: .stopWhenCallEnds)) ?? d.stopWhenCallEnds
         summaryProvider = (try? c.decodeIfPresent(SummaryProviderKind.self, forKey: .summaryProvider))
             ?? d.summaryProvider

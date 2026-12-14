@@ -106,8 +106,10 @@ Anthropic requests use the Messages API (`anthropic-version: 2026-10-21`, defaul
 
 ## Out of scope for this change
 
-- Live speaker labels during the call (the diarizer runs after Stop).
-- Calendar matching and browser tab URLs (Hex reads both; Scribe detects by app only).
+- Live speaker labels during the call (the diarizer runs after Stop). Added in a follow-up: see
+  "Follow-up" below.
+- Calendar matching and browser tab URLs (Hex reads both; Scribe detects by app only). Added in
+  the same follow-up.
 - Signal-level echo classification (Hex's energy correlation); the text filter covers the common case.
 - Choosing one app or one output device to record.
 
@@ -120,3 +122,15 @@ Anthropic requests use the Messages API (`anthropic-version: 2026-10-21`, defaul
 - The `minos` test keeps `bin/tool` loadable on Atrium's minimum macOS.
 - By hand on a Mac (James): record a call with two or more remote speakers, stop, check speakers, notes,
   the Markdown file, `bin/tool --meetings show latest`, and the MCP tools from Claude Code.
+
+## Follow-up: live speakers, calendar and browser tabs
+
+Asked for once the first version shipped (Scribe 0.1.4).
+
+| Decision | Choice | Why |
+|---|---|---|
+| Live speakers | Every 20 s, when new call speech has been transcribed, the diarizer runs over the last 4 minutes of the call track (read back from the WAV being written) on a worker of its own, so transcription never waits. `LiveSpeakerTracker` keeps one numbering for the call: a window's voice takes the number of the earlier voice it overlaps most where the windows meet (at least 0.5 s), else the next number. One voice stays "Them". The first time a second voice appears the whole call so far is relabelled; then only the window. The full pass after Stop still has the final say. On by default; "Name speakers during the call". | A window keeps each pass short however long the call is; the overlap keeps "Speaker 2" the same person from pass to pass. |
+| Browser tabs | Only for a browser already using the microphone, `osascript` reads its tabs' addresses in one Apple Event (Chromium browsers and Safari; Firefox has no AppleScript tabs), every 5 s, off the tool thread. A call address (Meet code, Teams, Zoom `/wc/` or `/j/`, Webex, Whereby, Jitsi, Slack huddle, Discord channel, FaceTime link) makes that browser trusted after 2 s instead of 20 s and names the meeting after the service. A refusal is shown in Settings and asked again after 5 minutes. | The Automation prompt comes up only when it can matter; landing pages and chats are not calls. |
+| Calendar | EventKit, through Atrium's calendar permission (its notch calendar already asks for it); Settings › Meetings offers to ask when it has not been. The event under way (or starting within 10 minutes) with a meeting link or guests, the one starting nearest now, names the meeting (`titleSource` "calendar", which notes do not overwrite), adds `attendees` to the Markdown and the notes prompt, and makes any call app's microphone a call after 2 s. All-day events and events without a link or guests are not meetings. | The event's title is the name people use; guests help the notes model tell "Them" apart. |
+| Permission prompts | Atrium's System Audio Recording, Microphone, Calendars and Automation prompts name Scribe's meeting uses, in every language (separate Atrium PR). | Tools run as Atrium's children, so macOS shows Atrium's prompts. |
+

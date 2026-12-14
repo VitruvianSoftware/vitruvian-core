@@ -191,6 +191,10 @@ public struct MeetingRecord: Codable, Equatable, Sendable, Identifiable {
     public var diarizationModel: String?
     /// Distinct remote speakers the diarizer found (0 when it did not run).
     public var remoteSpeakerCount: Int
+    /// Who else the calendar event invited, when the meeting was named from one.
+    public var attendees: [String]
+    /// The calendar event it was named from (EventKit's identifier).
+    public var calendarEvent: String?
 
     public init(id: String = UUID().uuidString.lowercased(), title: String, titleSource: String = "default",
                 startedAt: Date, endedAt: Date? = nil, status: MeetingStatus = .recording, stage: String? = nil,
@@ -198,7 +202,8 @@ public struct MeetingRecord: Codable, Equatable, Sendable, Identifiable {
                 speakerNames: [String: String] = [:], notes: MeetingNotes? = nil, notesError: String? = nil,
                 speakersError: String? = nil, exportError: String? = nil, error: String? = nil,
                 micAudio: String? = nil, systemAudio: String? = nil, exportPath: String? = nil,
-                echoSuppressed: Int = 0, diarizationModel: String? = nil, remoteSpeakerCount: Int = 0) {
+                echoSuppressed: Int = 0, diarizationModel: String? = nil, remoteSpeakerCount: Int = 0,
+                attendees: [String] = [], calendarEvent: String? = nil) {
         self.id = id
         self.title = title
         self.titleSource = titleSource
@@ -221,12 +226,14 @@ public struct MeetingRecord: Codable, Equatable, Sendable, Identifiable {
         self.echoSuppressed = echoSuppressed
         self.diarizationModel = diarizationModel
         self.remoteSpeakerCount = remoteSpeakerCount
+        self.attendees = attendees
+        self.calendarEvent = calendarEvent
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, title, titleSource, startedAt, endedAt, status, stage, app, modelID, language, speakerNames
         case notes, notesError, speakersError, exportError, error, micAudio, systemAudio, exportPath
-        case echoSuppressed, diarizationModel, remoteSpeakerCount
+        case echoSuppressed, diarizationModel, remoteSpeakerCount, attendees, calendarEvent
     }
 
     public init(from decoder: any Decoder) throws {
@@ -253,6 +260,8 @@ public struct MeetingRecord: Codable, Equatable, Sendable, Identifiable {
         echoSuppressed = try c.decodeIfPresent(Int.self, forKey: .echoSuppressed) ?? 0
         diarizationModel = try c.decodeIfPresent(String.self, forKey: .diarizationModel)
         remoteSpeakerCount = try c.decodeIfPresent(Int.self, forKey: .remoteSpeakerCount) ?? 0
+        attendees = (try? c.decodeIfPresent([String].self, forKey: .attendees)) ?? []
+        calendarEvent = try? c.decodeIfPresent(String.self, forKey: .calendarEvent)
     }
 
     public var durationMs: Int64 {

@@ -205,7 +205,8 @@ public struct MeetingProcessor: Sendable {
                                                        now: clock(), progress: progress)
         meeting.notes = notes
         meeting.notesError = nil
-        if meeting.titleSource != "user", !notes.title.isEmpty {
+        // A title the person typed, or the calendar event's, says more than one guessed.
+        if meeting.titleSource != "user", meeting.titleSource != "calendar", !notes.title.isEmpty {
             meeting.title = notes.title
             meeting.titleSource = "notes"
         }

@@ -39,6 +39,10 @@ public struct MeetingEnvironment: Sendable {
     public var appleIntelligenceAvailable: @Sendable () -> Bool
     public var systemAudioPermission: @Sendable () -> SystemAudioPermission
     public var runner: any ColabCommandRunning
+    /// The person's calendar, to name a meeting after the event under way.
+    public var calendar: CalendarProbing
+    /// Reads a browser's tabs for a call in Google Meet, Teams, Zoom, …
+    public var webCalls: WebCallProbing
     /// `bin/tool`, for the MCP command people add to their agents.
     public var toolExecutable: String
     public var home: URL
@@ -56,6 +60,8 @@ public struct MeetingEnvironment: Sendable {
                 appleIntelligenceAvailable: @escaping @Sendable () -> Bool = { AppleIntelligence.isAvailable },
                 systemAudioPermission: @escaping @Sendable () -> SystemAudioPermission = { SystemAudioPermission.current() },
                 runner: any ColabCommandRunning = ProcessColabRunner(),
+                calendar: CalendarProbing = MeetingEnvironment.systemCalendar(),
+                webCalls: WebCallProbing? = nil,
                 toolExecutable: String = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath().path,
                 home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.store = store
@@ -71,8 +77,19 @@ public struct MeetingEnvironment: Sendable {
         self.appleIntelligenceAvailable = appleIntelligenceAvailable
         self.systemAudioPermission = systemAudioPermission
         self.runner = runner
+        self.calendar = calendar
+        self.webCalls = webCalls ?? AppleScriptWebCallProbe(runner: runner)
         self.toolExecutable = toolExecutable
         self.home = home
+    }
+
+    /// EventKit on macOS; no calendar where it is missing.
+    public static func systemCalendar() -> CalendarProbing {
+        #if canImport(EventKit)
+        EventKitCalendar()
+        #else
+        NoCalendar()
+        #endif
     }
 }
 
@@ -86,6 +103,8 @@ public struct LiveMeeting {
     public let recordingSystemAudio: Bool
     let session: MeetingLiveSession
     let engine: TranscriptionEngine
+    /// The diarizer's worker, once live speakers are on.
+    var speakerEngine: TranscriptionEngine?
     /// What the transcript shows so far (echoes left out), oldest first.
     public internal(set) var segments: [MeetingSegment] = []
     public internal(set) var stopping = false
@@ -125,6 +144,19 @@ public final class MeetingController: @unchecked Sendable {
     public internal(set) var offer: String?
     private var tracker = MeetingDetectionTracker()
     private var lastRetention: Date?
+    /// Calendar events around now, read at most once a minute.
+    var calendarMeetings: [CalendarMeeting] = []
+    var calendarReadAt: Date?
+    static let calendarRefresh: TimeInterval = 60
+    /// Calls found in the tabs of browsers using the microphone, by browser.
+    public internal(set) var webCalls: [String: WebCall] = [:]
+    private var webCallsReadAt: [String: Date] = [:]
+    private var webCallsReading: Set<String> = []
+    /// Browsers macOS would not let Atrium ask, and when; asked again after a while, in case
+    /// the person allowed it in System Settings meanwhile.
+    var webCallsRefused: [String: Date] = [:]
+    static let webCallRefresh: TimeInterval = 5
+    static let webCallRetryRefused: TimeInterval = 300
     /// Progress of the speaker model's download, while it runs.
     public internal(set) var speakerModelProgress: Double?
     var speakerModelError: String?
@@ -217,6 +249,8 @@ public final class MeetingController: @unchecked Sendable {
                 live = state
                 changed()
             }
+            enableLiveSpeakersIfReady()
+            if settings.liveSpeakers { state.session.refreshSpeakers() }
         }
         runRetentionIfDue(force: false)
         if windowDirty { renderWindow(force: false) }
@@ -293,14 +327,19 @@ public final class MeetingController: @unchecked Sendable {
 
         let now = clock()
         let id = UUID().uuidString.lowercased()
-        let appName = appBundleID.map(CallAppCatalog.name(of:))
+        refreshCalendar(now: now)
+        let event = currentCalendarMeeting(at: now)
+        let eventTitle = event.map { $0.title.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        let appName = appBundleID.map(callName) ?? event?.service
         let micRelative = settings.keepAudio || !settings.diarizationModel.isEmpty ? "audio/\(id)/mic.wav" : nil
         let systemRelative = "audio/\(id)/system.wav"
         let record = MeetingRecord(
-            id: id, title: MeetingRecord.defaultTitle(startedAt: now, app: appName),
-            titleSource: appName == nil ? "default" : "app", startedAt: now, status: .recording, app: appName,
+            id: id, title: eventTitle ?? MeetingRecord.defaultTitle(startedAt: now, app: appName),
+            titleSource: eventTitle != nil ? "calendar" : (appName == nil ? "default" : "app"), startedAt: now,
+            status: .recording, app: appName,
             modelID: model.id, language: scribePrefs.language == "auto" ? nil : scribePrefs.language,
-            micAudio: micRelative, systemAudio: systemRelative
+            micAudio: micRelative, systemAudio: systemRelative,
+            attendees: event?.attendees ?? [], calendarEvent: event?.id
         )
         do {
             try env.store.save(record)
@@ -355,8 +394,21 @@ public final class MeetingController: @unchecked Sendable {
             _ = try? engine.loadModel(modelPath: modelPath)
         }
         ensureSpeakerModel()
+        enableLiveSpeakersIfReady()
         reloadRecent()
         changed()
+    }
+
+    /// Starts naming the call's voices during the meeting once the speaker model is on this
+    /// Mac (it may finish downloading after the meeting starts), with a worker of its own.
+    func enableLiveSpeakersIfReady() {
+        guard var state = live, !state.stopping, state.speakerEngine == nil, state.recordingSystemAudio,
+              settings.liveSpeakers, let model = catalog.model(id: settings.diarizationModel),
+              let resolved = resolver.resolve(model) else { return }
+        let engine = env.makeEngine()
+        state.session.enableLiveSpeakers(modelPath: resolved.url.path, engine: engine)
+        state.speakerEngine = engine
+        live = state
     }
 
     public func stopMeeting() {
@@ -367,9 +419,11 @@ public final class MeetingController: @unchecked Sendable {
         changed()
         let id = state.meetingID
         let engine = state.engine
+        let speakerEngine = state.speakerEngine
         let hostRef = host
         state.session.stop { [weak self] summary in
             engine.shutdown()
+            speakerEngine?.shutdown()
             guard let controller = self else { return }
             hostRef.scheduleOnToolThread { controller.finishedRecording(id, summary: summary) }
         }
@@ -409,6 +463,11 @@ public final class MeetingController: @unchecked Sendable {
                 if state.segments.count > Self.maxLiveSegments {
                     state.segments.removeFirst(state.segments.count - Self.maxLiveSegments)
                 }
+            }
+        case .speakers(let relabelled):
+            let byID = Dictionary(relabelled.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+            for index in state.segments.indices {
+                if let updated = byID[state.segments[index].id] { state.segments[index] = updated }
             }
         case .problem(let message):
             state.warning = message
@@ -551,12 +610,24 @@ public final class MeetingController: @unchecked Sendable {
             }
             return
         }
-        let events = tracker.update(env.activity.activity(), now: now)
+        let activity = env.activity.activity()
+        refreshCalendar(now: now)
+        refreshWebCalls(activity, now: now)
+        // A browser with a call in a tab, or any call app during a calendar meeting, is
+        // trusted as soon as a call app would be.
+        var trusted = Set(webCalls.keys)
+        let calendarMeeting = currentCalendarMeeting(at: now)
+        if calendarMeeting != nil {
+            for process in activity where process.capturingInput {
+                if let app = CallAppCatalog.app(forBundleID: process.bundleID) { trusted.insert(app) }
+            }
+        }
+        let events = tracker.update(activity, now: now, trusted: trusted)
         for event in events {
             switch event {
             case .callStarted(let app):
                 guard live == nil else { continue }
-                let name = CallAppCatalog.name(of: app)
+                let name = callName(app)
                 if settings.detection == .record {
                     do {
                         try startMeeting(appBundleID: app)
@@ -566,7 +637,11 @@ public final class MeetingController: @unchecked Sendable {
                     }
                 } else {
                     offer = app
-                    host.showMessage("\(name) call: open Scribe to record it", icon: "phone.fill")
+                    if let title = calendarMeeting?.title, !title.isEmpty {
+                        host.showMessage("“\(title)” on \(name): open Scribe to record it", icon: "phone.fill")
+                    } else {
+                        host.showMessage("\(name) call: open Scribe to record it", icon: "phone.fill")
+                    }
                     changed()
                 }
             case .callEnded(let app):
@@ -579,7 +654,78 @@ public final class MeetingController: @unchecked Sendable {
         if let state = live, !state.stopping, settings.stopWhenCallEnds, let app = state.appBundleID,
            let gone = tracker.secondsSinceSeen(app, now: now), gone >= Self.autoStopAfter {
             stopMeeting()
-            host.showMessage("The \(CallAppCatalog.name(of: app)) call ended: meeting saved", icon: "checkmark.circle")
+            host.showMessage("The \(callName(app)) call ended: meeting saved", icon: "checkmark.circle")
+        }
+    }
+
+    /// What to call an app's call: the service open in a browser's tab ("Google Meet"),
+    /// else the app ("Zoom").
+    public func callName(_ app: String) -> String {
+        webCalls[app]?.service ?? CallAppCatalog.name(of: app)
+    }
+
+    /// The calendar meeting under way, when the calendar is used and readable.
+    public func currentCalendarMeeting(at now: Date) -> CalendarMeeting? {
+        guard settings.useCalendar else { return nil }
+        return CalendarMeetingPicker.current(calendarMeetings, at: now)
+    }
+
+    func refreshCalendar(now: Date) {
+        guard settings.useCalendar, env.calendar.access == .granted else {
+            calendarMeetings = []
+            return
+        }
+        if let last = calendarReadAt, now.timeIntervalSince(last) < Self.calendarRefresh, now >= last { return }
+        calendarReadAt = now
+        // Meetings that started hours ago may still be under way.
+        calendarMeetings = env.calendar.meetings(from: now.addingTimeInterval(-6 * 3_600),
+                                                 to: now.addingTimeInterval(3_600))
+    }
+
+    /// Reads the tabs of each browser using the microphone, every few seconds, off the tool
+    /// thread; what it finds is used from the next tick.
+    private func refreshWebCalls(_ activity: [AudioProcessActivity], now: Date) {
+        guard settings.detectWebCalls else {
+            webCalls = [:]
+            return
+        }
+        let browsers = Set(activity.filter(\.capturingInput)
+            .compactMap { CallAppCatalog.app(forBundleID: $0.bundleID) }
+            .filter(WebCallCatalog.canReadTabs))
+        for browser in webCalls.keys where !browsers.contains(browser) && live?.appBundleID != browser {
+            webCalls[browser] = nil
+        }
+        for browser in browsers.sorted() where !webCallsReading.contains(browser) {
+            if let refused = webCallsRefused[browser], now.timeIntervalSince(refused) < Self.webCallRetryRefused { continue }
+            if let last = webCallsReadAt[browser], now.timeIntervalSince(last) < Self.webCallRefresh, now >= last { continue }
+            webCallsReading.insert(browser)
+            webCallsReadAt[browser] = now
+            let probe = env.webCalls
+            let hostRef = host
+            Task { [weak self] in
+                let result = await probe.probe(browser: browser)
+                guard let controller = self else { return }
+                hostRef.scheduleOnToolThread {
+                    controller.webCallsReading.remove(browser)
+                    controller.webCallRead(browser, result, at: now)
+                }
+            }
+        }
+    }
+
+    func webCallRead(_ browser: String, _ result: WebCallProbeResult, at time: Date) {
+        switch result {
+        case .read(let call):
+            webCallsRefused[browser] = nil
+            if webCalls[browser] != call {
+                webCalls[browser] = call
+                changed()
+            }
+        case .notAllowed:
+            if webCallsRefused[browser] == nil { changed() }
+            webCallsRefused[browser] = time
+        case .unavailable:
+            break
         }
     }
 
@@ -607,7 +753,7 @@ public final class MeetingController: @unchecked Sendable {
             )
         }
         if let app = offer {
-            return ScribeIslandStatus(state: .attention, text: .plain("Record this \(CallAppCatalog.name(of: app)) call?"),
+            return ScribeIslandStatus(state: .attention, text: .plain("Record this \(callName(app)) call?"),
                                       icon: "phone.fill")
         }
         if let stage = processing.values.sorted().first {
