@@ -18,8 +18,15 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(CoreAudio)
 import CoreAudio
+#endif
 import Foundation
+
+#if !canImport(CoreAudio)
+/// Core Audio's device id, so the portable code compiles where Core Audio is missing.
+public typealias AudioDeviceID = UInt32
+#endif
 
 /// A macOS audio input device discovered via CoreAudio.
 public struct AudioInputDevice: Equatable, Identifiable, Sendable {
@@ -38,6 +45,7 @@ public struct AudioInputDevice: Equatable, Identifiable, Sendable {
     }
 }
 
+#if canImport(CoreAudio)
 /// Enumerates macOS audio input devices using CoreAudio.
 public enum AudioDeviceManager {
     public static func defaultInputDeviceID() -> AudioDeviceID? {
@@ -132,3 +140,4 @@ public enum AudioDeviceManager {
         return unwrapped.takeRetainedValue() as String
     }
 }
+#endif

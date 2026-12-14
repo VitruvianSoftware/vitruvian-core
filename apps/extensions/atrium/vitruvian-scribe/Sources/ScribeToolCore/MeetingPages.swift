@@ -835,7 +835,7 @@ extension MeetingController {
         tasks[id]?.cancel()
         let folder = env.store.audioFolder(for: id)
         if FileManager.default.fileExists(atPath: folder.path) {
-            if (try? FileManager.default.trashItem(at: folder, resultingItemURL: nil)) == nil {
+            if (try? FileManager.default.trash(folder)) == nil {
                 try? FileManager.default.removeItem(at: folder)
             }
         }

@@ -21,6 +21,9 @@
 import AgentTelemetry
 import ColabGPU
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(FoundationModels)
 import FoundationModels
 #endif

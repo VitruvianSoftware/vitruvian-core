@@ -18,9 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(AVFoundation)
 @preconcurrency import AVFoundation
 import AudioToolbox
 import CoreAudio
+#endif
 import Foundation
 
 public enum MicrophonePermissionStatus: String, Equatable, Sendable {
@@ -59,6 +61,7 @@ public protocol AudioCapturing: Sendable {
     func cancelCapture()
 }
 
+#if canImport(AVFoundation)
 /// Real macOS audio capture using `AVAudioEngine` + `AVAudioConverter` to 16 kHz mono Float32 PCM.
 ///
 /// Dictation keeps every sample for `stopCapture()`. A meeting passes `retainSamples: false`
@@ -300,3 +303,4 @@ public final class AVAudioEngineAudioCapture: AudioCapturing, @unchecked Sendabl
         _ = stopCapture()
     }
 }
+#endif

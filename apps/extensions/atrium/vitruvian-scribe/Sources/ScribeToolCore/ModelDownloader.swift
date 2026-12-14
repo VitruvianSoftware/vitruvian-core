@@ -19,6 +19,9 @@
 // SOFTWARE.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public enum ModelDownloadError: Error, LocalizedError, Equatable, Sendable {
     case missingFileVariant(String)
@@ -271,9 +274,11 @@ private final class ResumableDownloadDelegate: NSObject, URLSessionDownloadDeleg
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
         if let error {
             let nsErr = error as NSError
+            #if canImport(Darwin)
             if let resumeData = nsErr.userInfo[NSURLSessionDownloadTaskResumeData] as? Data {
                 try? resumeData.write(to: resumeDataFile, options: .atomic)
             }
+            #endif
             completeOnce(.failure(error))
         }
     }

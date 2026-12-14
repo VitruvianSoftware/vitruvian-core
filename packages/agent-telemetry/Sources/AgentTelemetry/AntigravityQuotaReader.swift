@@ -18,8 +18,15 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 public enum AntigravityQuotaReader {
     private struct DaemonConnection: Sendable {
@@ -84,12 +91,14 @@ public enum AntigravityQuotaReader {
             didReceive challenge: URLAuthenticationChallenge,
             completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
         ) {
+            #if canImport(Darwin)
             if challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
                let serverTrust = challenge.protectionSpace.serverTrust {
                 completionHandler(.useCredential, URLCredential(trust: serverTrust))
-            } else {
-                completionHandler(.performDefaultHandling, nil)
+                return
             }
+            #endif
+            completionHandler(.performDefaultHandling, nil)
         }
     }
 
@@ -459,7 +468,7 @@ public enum AntigravityQuotaReader {
 
     private static func numericValue(_ raw: Any?) -> Double? {
         guard let number = raw as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !number.isJSONBoolean,
               number.doubleValue.isFinite else {
             return nil
         }

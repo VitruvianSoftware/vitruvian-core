@@ -26,6 +26,7 @@
 
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
+load("//tools/swift-linux:defs.bzl", "SWIFT_LINUX_ONLY", "swift_linux_module")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 swift_library(
@@ -34,6 +35,17 @@ swift_library(
     features = ["swift.enable_v6"],
     module_name = "ColabGPU",
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    visibility = ["//visibility:public"],
+)
+
+# The same module compiled with Linux's Swift, which catches its compile errors
+# where the swift_library above is skipped (//tools/swift-linux).
+swift_linux_module(
+    name = "ColabGPU_linux",
+    srcs = glob(["Sources/ColabGPU/**/*.swift"]),
+    module_name = "ColabGPU",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
     visibility = ["//visibility:public"],
 )
 

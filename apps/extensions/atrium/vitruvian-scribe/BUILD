@@ -28,6 +28,7 @@ macOS pipeline unit (`xcode-27`) builds and tests Swift, conformance, and minos.
 
 # gazelle:ignore
 
+load("@bazel_skylib//rules:build_test.bzl", "build_test")
 load("@build_bazel_rules_swift//swift:swift_binary.bzl", "swift_binary")
 load("@build_bazel_rules_swift//swift:swift_interop_hint.bzl", "swift_interop_hint")
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
@@ -35,6 +36,7 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//packages/upstream-track:defs.bzl", "upstream_tracking")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
+load("//tools/swift-linux:defs.bzl", "SWIFT_LINUX_ONLY", "swift_linux_c_module", "swift_linux_module")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 load(":tool_folder.bzl", "vitruvian_scribe_folder")
 
@@ -144,6 +146,79 @@ swift_binary(
         "//packages/colab-gpu:ColabGPU",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+# Scribe's Swift, compiled with Linux's Swift so a compile error shows up
+# without a Mac: the targets above are Apple-only and skipped on Linux.
+#
+#   bazel test //apps/extensions/atrium/vitruvian-scribe:linux_typecheck
+#
+# Code that needs an Apple framework (Core Audio, AVFoundation) stays behind
+# `#if canImport(...)`; see //tools/swift-linux. Run it before pushing a Swift
+# change from a Linux machine; the macOS lane still builds and tests for real.
+swift_linux_c_module(
+    name = "CTranscribe_linux",
+    hdrs = glob(["third_party/transcribe-cpp/include/**"]),
+    include_dir = "third_party/transcribe-cpp/include",
+)
+
+swift_linux_module(
+    name = "ScribeToolCore_linux",
+    srcs = glob(["Sources/ScribeToolCore/*.swift"]),
+    module_name = "ScribeToolCore",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    testable = True,
+    deps = [
+        ":CTranscribe_linux",
+        "//packages/agent-telemetry:AgentTelemetry_linux",
+        "//packages/colab-gpu:ColabGPU_linux",
+        "//packages/mcp-server:MCPServerKit_linux",
+        "//packages/vitruvian-sdk:VitruvianToolKit_linux",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol_linux",
+        "//tools/swift-linux:CryptoKit",
+        "//tools/swift-linux:SQLite3",
+    ],
+)
+
+swift_linux_module(
+    name = "ScribeTool_linux",
+    srcs = glob(["Sources/ScribeTool/*.swift"]),
+    executable = True,
+    module_name = "ScribeTool",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    deps = [
+        ":ScribeToolCore_linux",
+        "//packages/colab-gpu:ColabGPU_linux",
+        "//packages/vitruvian-sdk:VitruvianToolKit_linux",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol_linux",
+    ],
+)
+
+swift_linux_module(
+    name = "ScribeToolCoreTests_linux",
+    srcs = glob(["Tests/ScribeToolCoreTests/*.swift"]),
+    module_name = "ScribeToolCoreTests",
+    swift_version = "5",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    deps = [
+        ":ScribeToolCore_linux",
+        "//packages/colab-gpu:ColabGPU_linux",
+        "//packages/vitruvian-sdk:VitruvianToolKit_linux",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol_linux",
+    ],
+)
+
+build_test(
+    name = "linux_typecheck",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    targets = [
+        ":ScribeToolCoreTests_linux",
+        ":ScribeTool_linux",
     ],
 )
 
