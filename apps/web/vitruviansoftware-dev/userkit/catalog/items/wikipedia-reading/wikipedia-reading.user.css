@@ -1,0 +1,29 @@
+/* ==UserStyle==
+@name         Wikipedia for reading
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Makes Wikipedia articles read like a well-set book: a serif or sans font of your choice, a larger size, generous line spacing and a comfortable line length.
+@author       Vitruvian Software
+@license      MIT
+@var select uk-wiki-font "Font" {"Serif*": "Charter, 'Iowan Old Style', Georgia, 'Times New Roman', serif", "Sans-serif": "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"}
+@var select uk-wiki-size "Text size" {"Normal": "16px", "Large*": "18px", "Larger": "20px"}
+==/UserStyle== */
+
+@-moz-document domain("wikipedia.org") {
+  .mw-parser-output > p,
+  .mw-parser-output > ul > li,
+  .mw-parser-output > ol > li,
+  .mw-parser-output > dl > dd,
+  .mw-parser-output > blockquote {
+    font-family: var(--uk-wiki-font) !important;
+    font-size: var(--uk-wiki-size) !important;
+    line-height: 1.7 !important;
+  }
+  .mw-parser-output > p {
+    max-width: 40em;
+    margin-bottom: 0.9em !important;
+  }
+  .mw-parser-output .reference {
+    font-size: 0.7em !important;
+  }
+}

@@ -1,0 +1,14 @@
+/* ==UserStyle==
+@name         Slim scrollbars
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Thin, quiet scrollbars on every site and in every scrolling box, in a colour you choose. They stay easy to grab.
+@author       Vitruvian Software
+@license      MIT
+@var color uk-scrollbar-thumb "Scrollbar colour" #8b949e
+==/UserStyle== */
+
+* {
+  scrollbar-width: thin !important;
+  scrollbar-color: var(--uk-scrollbar-thumb) transparent !important;
+}

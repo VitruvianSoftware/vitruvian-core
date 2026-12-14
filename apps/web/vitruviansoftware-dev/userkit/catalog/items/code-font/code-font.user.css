@@ -1,0 +1,27 @@
+/* ==UserStyle==
+@name         Your code font everywhere
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Shows code on every site (docs, blogs, forums) in the monospace font you like, with your tab width and ligatures on or off. Uses fonts already on your computer.
+@author       Vitruvian Software
+@license      MIT
+@var select uk-code-font "Font (installed on this computer)" {"JetBrains Mono*": "'JetBrains Mono'", "Fira Code": "'Fira Code'", "Cascadia Code": "'Cascadia Code'", "Source Code Pro": "'Source Code Pro'", "SF Mono": "'SF Mono'", "Menlo": "Menlo", "Consolas": "Consolas", "System monospace": "ui-monospace"}
+@var select uk-code-ligatures "Ligatures" {"On*": "normal", "Off": "none"}
+@var select uk-code-tab "Tab width" {"2 spaces": "2", "4 spaces*": "4", "8 spaces": "8"}
+==/UserStyle== */
+
+/* The fallbacks keep code monospaced when the chosen font is not installed. */
+pre,
+code,
+kbd,
+samp,
+tt,
+pre * {
+  font-family: var(--uk-code-font), ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace !important;
+  font-variant-ligatures: var(--uk-code-ligatures) !important;
+}
+
+pre,
+code {
+  tab-size: var(--uk-code-tab) !important;
+}

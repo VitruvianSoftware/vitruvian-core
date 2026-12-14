@@ -1,0 +1,71 @@
+/* ==UserStyle==
+@name         Hacker News, comfortable
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Larger, easier-to-read Hacker News: a readable column, bigger titles and comments, easier vote arrows, and a dark theme that follows your system.
+@author       Vitruvian Software
+@license      MIT
+@var select uk-hn-size "Comment size" {"Normal": "14px", "Large*": "15px", "Larger": "17px"}
+==/UserStyle== */
+
+@-moz-document domain("news.ycombinator.com") {
+  #hnmain {
+    width: min(100% - 24px, 1040px) !important;
+  }
+  body, td, input, textarea {
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif !important;
+  }
+  .titleline {
+    font-size: 15px !important;
+    line-height: 1.45 !important;
+  }
+  .subtext, .subline, .comhead {
+    font-size: 12px !important;
+  }
+  .commtext {
+    font-size: var(--uk-hn-size) !important;
+    line-height: 1.6 !important;
+  }
+  .comment {
+    max-width: 75ch !important;
+  }
+  .votearrow {
+    transform: scale(1.35);
+    transform-origin: center;
+  }
+  .athing.comtr > td > table td.default {
+    padding-bottom: 6px !important;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    body, #hnmain {
+      background-color: #141414 !important;
+    }
+    body, td {
+      color: #d4d4d4 !important;
+    }
+    .titleline > a:link, a:link {
+      color: #ececec !important;
+    }
+    .titleline > a:visited, a:visited {
+      color: #8f8f8f !important;
+    }
+    .subtext, .subtext a, .subline, .subline a, .comhead, .comhead a, .sitebit, .sitestr, .rank {
+      color: #8f8f8f !important;
+    }
+    .commtext.c00, .commtext.c00 a:link, .commtext a:link {
+      color: #d4d4d4 !important;
+    }
+    .commtext a:link {
+      text-decoration: underline;
+    }
+    .votearrow {
+      filter: invert(0.75);
+    }
+    input, textarea {
+      background: #1f1f1f !important;
+      color: #e0e0e0 !important;
+      border: 1px solid #3a3a3a !important;
+    }
+  }
+}
