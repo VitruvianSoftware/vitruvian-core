@@ -202,6 +202,15 @@ js_test(
     entry_point = "scripts/claude_questions_widget_test.mjs",
 )
 
+js_test(
+    name = "opencode_bridge_test",
+    size = "small",
+    data = [
+        "upstream/plugins/agents/bridges/opencode.js",
+    ],
+    entry_point = "scripts/opencode_bridge_test.mjs",
+)
+
 py_test(
     name = "security_test",
     size = "small",
