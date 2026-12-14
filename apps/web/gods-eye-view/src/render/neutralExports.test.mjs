@@ -44,6 +44,7 @@ const NEUTRAL = [
   './render/contract',
   './render/conformance',
   './render/input/router',
+  './render/camera/anchoredZoom',
   './render/stub/camera',
   './render/stub/viewRectangle',
   './render/stub/harness',

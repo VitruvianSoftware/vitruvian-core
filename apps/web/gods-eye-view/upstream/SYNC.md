@@ -137,9 +137,10 @@ a sync that passed every check was never committed. Work like this instead:
 - Upstream's CelesTrak provider asks for OMM JSON (2026-12); the TLE mirror
   publishes `<group>.json` to match. If upstream changes the format again,
   change `scripts/src/tle_mirror.rs` with it, or production loses satellites.
-- `:unit_tests` is a suite of a sharded `:unit_tests_parallel` and an
-  exclusive `:unit_tests_allocation`, because upstream's tests outgrew one
-  presubmit job. If it times out again, raise the shard count.
+- `:unit_tests` is a suite of the sharded `:unit_tests_parallel`, because
+  upstream's tests outgrew one presubmit job. If it times out again, raise
+  the shard count. (Upstream dropped its allocation probes in #2325, and the
+  exclusive `:unit_tests_allocation` that ran them went with them.)
 
 - `BUILD.bazel` is named so because a file named `BUILD` collides with upstream's
   `build/` directory on case-insensitive file systems. Never add a `BUILD` file.

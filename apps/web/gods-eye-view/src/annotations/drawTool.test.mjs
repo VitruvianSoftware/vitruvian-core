@@ -84,21 +84,19 @@ test('the engine resolves manual geometry before any name resolution', () => {
 });
 
 test('the Draw control markup carries the ids the tool binds to', () => {
-  // TOOLS ▸ Draw is a Vue view (DrawControls, with DrawMarkList for the
-  // drawn shapes' rows), rendered into the Tools panel.
+  // TOOLS ▸ Draw is its toggle (DrawControls); the rest lives in Context:
+  // Draw's settings (DrawSettings), the shapes' list (Areas, AreasPanel) and
+  // each shape's page (AreaPage, with DrawnShapeControls).
   const html = [
     read('src/ui/views/panels/DrawControls.vue'),
-    read('src/ui/views/panels/DrawMarkList.vue'),
+    read('src/ui/views/panels/DrawSettings.vue'),
+    read('src/ui/views/panels/AreasPanel.vue'),
+    read('src/ui/views/panels/DrawnShapeControls.vue'),
+    read('src/ui/views/panels/EntityCard.vue'),
+    // A name typed on a shape's card.
+    read('src/ui/drawMarkNaming.js'),
   ].join('\n');
-  const ids = [
-    'draw-toggle',
-    'draw-mode-row',
-    'draw-colors',
-    'draw-label-row',
-    'draw-clear',
-    'draw-hint',
-    'draw-mark-list',
-  ];
+  const ids = ['draw-toggle', 'draw-mode-row', 'draw-colors', 'draw-hint'];
   for (const id of ids) {
     assert.match(
       html,
@@ -109,6 +107,8 @@ test('the Draw control markup carries the ids the tool binds to', () => {
   // Shapes are icons, named for screen readers and tooltips.
   for (const [shape, icon] of [
     ['area', 'pentagon'],
+    ['rect', 'crop_square'],
+    ['free', 'gesture'],
     ['line', 'timeline'],
     ['pin', 'location_on'],
   ]) {
@@ -123,6 +123,16 @@ test('the Draw control markup carries the ids the tool binds to', () => {
     'the Tools panel renders Draw',
   );
   assert.ok(
+    read('src/ui/views/panels/AreasPanel.vue').includes(
+      '<DrawSettings v-if="drawing" />',
+    ),
+    'Context ▸ Areas holds Draw’s settings while it is on',
+  );
+  assert.ok(
+    !/DrawnObjects/.test(read('src/ui/views/panels/ViewContext.vue')),
+    'Inspect no longer lists drawn shapes: they are in Areas',
+  );
+  assert.ok(
     !read('src/ui/views/panels/DisplayPanel.vue').includes('draw-toggle'),
     'Draw is no longer in DISPLAY',
   );
@@ -132,12 +142,12 @@ test('the Draw control markup carries the ids the tool binds to', () => {
     "act('toggleDraw')",
     "act('setDrawShape', $event)",
     "act('setDrawColor', $event)",
-    "act('clearDraw')",
     "act('renameDrawMark', row.id, next)",
-    "act('recolorDrawMark', row.id, color)",
+    "act('recolorDrawMark', props.markId, color)",
     "act('toggleDrawMark', row.id)",
-    "act('flyToDrawMark', row.id)",
+    "act('flyToDrawMark', markId)",
     "act('removeDrawMark', row.id)",
+    "act('runDrawMarkAction', row.id, action.id)",
   ]) {
     assert.ok(html.includes(action), `the Draw views must call ${action}`);
     const name = /act\('([a-zA-Z]+)'/.exec(action)[1];
@@ -167,10 +177,8 @@ test('the DISPLAY rail styles live in their current owner, not the shim', () => 
   const controls = read('src/ui/styles/controls.css');
   for (const rule of [
     '#draw-mode-row',
-    '#draw-label-row',
     '.draw-color',
     '.draw-mark-name',
-    '.draw-clear-btn',
     '.draw-hint',
     'body.gev-drawing',
   ]) {

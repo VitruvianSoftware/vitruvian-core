@@ -411,6 +411,15 @@ html:not([lang='en']) .radio-transport button {
   line-height: 1;
 }
 
+/* A fixed icon box, so every name (and the meta line under it, 26px in)
+   starts at the same x whatever the glyph's width: a colour emoji is wider
+   than a one-colour symbol. */
+.data-toggle-left .data-icon {
+  flex: none;
+  width: 18px;
+  text-align: center;
+}
+
 .data-name {
   font-family: var(--font-sans);
   font-size: 13px;
@@ -441,14 +450,6 @@ html:not([lang='en']) .radio-transport button {
 html:not([lang='en']) .data-toggle-left {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-/* A fixed icon box, so every name (and the meta line under it, 26px in)
-   starts at the same x whatever the glyph's width. */
-html:not([lang='en']) .data-toggle-left .data-icon {
-  flex: none;
-  width: 18px;
-  text-align: center;
 }
 
 /* Translated layer names are longer: break between words, and hyphenate a
@@ -631,7 +632,7 @@ html:not([lang='en'])
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
+  gap: 4px 5px;
   padding-left: 26px;
   margin-top: 5px;
 }
@@ -719,7 +720,9 @@ html:not([lang='en'])
 .data-toggle-chip.chip-keyed {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
+  padding: 2px 6px;
+  letter-spacing: 0.8px;
 }
 
 /* Async sub-controls: a chip must never read ACTIVE before the data it turns
@@ -751,7 +754,24 @@ html:not([lang='en'])
   cursor: default;
 }
 
+/* The colours of the layer's map marks, leading the line under its name: no
+   row's name or status gives up room for them. */
+.data-swatch {
+  display: inline-flex;
+  gap: 3px;
+  margin-inline-end: 6px;
+  vertical-align: middle;
+  /* Centred on the 9px capitals beside it, not on their x-height. */
+  position: relative;
+  top: -0.5px;
+}
+
+.data-swatch-dot {
+  display: block;
+}
+
 .data-toggle-legend-swatch,
+.data-swatch-dot,
 .data-toggle-chip-swatch {
   width: 6px;
   height: 6px;

@@ -21,7 +21,13 @@
  */
 
 import { WGS84 } from '../../geo/ellipsoid.js';
-import { dot, magnitude, normalize, toDegrees } from '../../geo/vector.js';
+import {
+  dot,
+  hypot2,
+  magnitude,
+  normalize,
+  toDegrees,
+} from '../../geo/vector.js';
 import { canvasOf, findQuery } from '../../render/rendererOf.js';
 import { t, msg } from '../../i18n/index.js';
 import {
@@ -523,7 +529,7 @@ export function createOverlays({ state: layerState, services, parts }) {
         ? query.project(tangentPosition)
         : null;
       if (tangentWindowPosition) {
-        const screenDelta = Math.hypot(
+        const screenDelta = hypot2(
           tangentWindowPosition.x - windowPosition.x,
           tangentWindowPosition.y - windowPosition.y,
         );

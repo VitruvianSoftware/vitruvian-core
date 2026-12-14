@@ -8,7 +8,7 @@
 # files upstream does not have. See upstream/README.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	2fd61c4aadb30f262349820dc87747cb518a7cfd	tree	bb6e9cba21ff3567ec8321f190416f7e34e862ab
+# base	d1329bbefa57cb6376e8fa1feb2a3ca3f8dbecdc	tree	7878c3ab9bbb6097497df8fe6bfe5df89b56bdb3
 # path	change	why
 .dockerignore	modified	Legacy local-context filter (superseded for repo-root builds by Dockerfile.dockerignore). Upstream ships its own for its dev container; this copy keeps the monorepo's.
 BUILD.bazel	added	Bazel targets. Named BUILD.bazel because a file named BUILD collides with upstream's build/ directory on case-insensitive file systems.
@@ -18,7 +18,7 @@ OWNERS	added	Monorepo code ownership.
 catalog-info.yaml	added	Backstage catalog entry, as every app in this repository has, so the developer portal lists the app with its owner and source.
 compose.yaml	modified	Points compose build at the monorepo root context with apps/web/gods-eye-view/Dockerfile.
 server.mjs	added	The production server the image runs. Upstream serves its /api routes from its Vite dev server; this serves dist/ and mounts upstream's own provider plugins through their configurePreviewServer hooks, as `vite preview` does, so upstream's routes reach production with each sync.
-scripts/bazel-unit-tests.mjs	added	Bazel entry point for upstream's test runner: puts a real node ahead of the rules_js shim, which upstream's spawned scripts cannot use; and runs the part of the suite its target names (GEV_UNIT_PART): the ordinary files split across shards, or the allocation probes.
+scripts/bazel-unit-tests.mjs	added	Bazel entry point for upstream's test runner: puts a real node ahead of the rules_js shim, which upstream's spawned scripts cannot use; and runs the part of the suite its target names (GEV_UNIT_PART): the files split across shards.
 scripts/build-military-names.py	deleted	Superseded by the native Rust port in `scripts/src/build_military_names.rs` (`//apps/web/gods-eye-view:build_military_names`).
 scripts/dev-cctv.sh	deleted	Superseded by the native Rust port in `scripts/src/dev_helpers.rs` (`//apps/web/gods-eye-view:dev_cctv`).
 scripts/dev-fresh.sh	deleted	Superseded by the native Rust port in `scripts/src/dev_helpers.rs` (`//apps/web/gods-eye-view:dev_fresh`).
@@ -51,8 +51,8 @@ tests/server/	added	:server_test, which boots server.mjs from the Dockerfile's r
 upstream/	added	This tracking: the tool, its tests, this list and the sync brief.
 package-lock.json	deleted	The monorepo is one pnpm workspace; pnpm-lock.yaml at the repository root is the lockfile.
 .github/workflows/ci.yml	modified	Upstream's CI, which never runs here; Dependabot bumps its action pins with the rest of the repository's.
-build/vite.js	modified	Browser build at target es2022 with ES-module workers: satellite.js 7, at the monorepo's one version, ships an Emscripten wasm build that spawns a module worker and uses top-level await, which Vite's defaults (iife workers, es2020) cannot bundle (#3581).
-package.json	modified	Dependencies at the monorepo's one version (cesium, sharp, satellite.js 7, vite 8, happy-dom and its global registrator 21, since 20.14.6 carries GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8 and the osv-scan gate refuses new advisories, @vitejs/plugin-vue 6 for vite 8; build/vite.js and src/data/infrastructure.test.mjs carry what the last two need); @cesium/core, @cesium/engine and @cesium/widgets declared, which upstream's tests import and npm hoists but pnpm does not; ws a runtime dependency, since upstream's AIS provider requires it at run time and the image installs dependencies only; `engines` asks for Node 26, the repository's one Node version (#5569); `start` runs server.mjs; `dev:secure`, `opensky:import` and `check:boundaries` run the Rust ports through `bazel run`, since their scripts are not in this copy.
+build/vite.js	modified	Browser build at target es2022 with ES-module workers: satellite.js 7, at the monorepo's one version, ships an Emscripten wasm build that spawns a module worker and uses top-level await, which upstream's iife workers and es2020 browser list cannot bundle (#3581).
+package.json	modified	Dependencies at the monorepo's one version (cesium, sharp, satellite.js 7, vite 8, happy-dom and its global registrator 21, since 20.14.6 carries GHSA-834v-8h66-3h79 and GHSA-c8p4-j97h-3vg8 and the osv-scan gate refuses new advisories, @vitejs/plugin-vue 6 for vite 8; build/vite.js carries what satellite.js 7 needs); @cesium/core, @cesium/engine and @cesium/widgets declared, which upstream's tests import and npm hoists but pnpm does not; ws a runtime dependency, since upstream's AIS provider requires it at run time and the image installs dependencies only; `engines` asks for Node 26, the repository's one Node version (#5569); `start` runs server.mjs; `dev:secure`, `opensky:import` and `check:boundaries` run the Rust ports through `bazel run`, since their scripts are not in this copy.
 CONTRIBUTING.md	modified	Setup names Node 26.13.1, the repository's one Node version (.nvmrc), as `engines` in package.json does (#5569); upstream still allows Node 24.
 server/providers/space/celestrak.js	modified	Tries a mirror of CelesTrak's groups first when CELESTRAK_TLE_MIRROR_URL is set, then CelesTrak: production cannot reach celestrak.org (see scripts/src/tle_mirror.rs).
 src/app/controls.js	modified	Starts on HOME_START_VIEW (Irvine, CA) by default instead of the whole planet; a host's own startView still wins.
@@ -60,7 +60,6 @@ src/camera.js	modified	HOME_VIEW and HOME_START_VIEW: one constant for the landi
 src/data/bundledJson.test.mjs	modified	git grep exits 128 in the Bazel sandbox, which has no .git, as well as 1 for no match.
 src/tools/places.test.mjs	modified	The stalled lookup rejects at once when its signal is already aborted: the lookup can reach fetch after its caller aborted, and the abort listener would then never fire, leaving a pending promise node exits on under Bazel.
 vite.config.js	modified	Replaces vite-plugin-cesium's asset copy with a dereferencing one, because the rules_js fs patches reject its walk over pnpm's symlinks and the bundle shipped without dist/cesium; materializes index.html in place during Bazel builds so Rolldown's native canonicalize stays inside darwin-sandbox.
-src/data/infrastructure.test.mjs	modified	Asserts the consumer build stays in src/data and src/sources rather than an exact module list: Vite 8, at the monorepo's one version, chunks the build differently from upstream's Vite 6 (#3601).
 scripts/i18n.mjs	modified	The Bazel test sandbox has no .git, so `git ls-files` fails and the i18n catalog tests could not list the sources; it falls back to walking the tree for the same pathspecs.
 src/tooling/dockerLauncher.test.mjs	modified	Expects this copy's Dockerfile, whose entry point is the production server (server.mjs), not upstream's dev launcher.
 server/providers/gemini/geminiServer.test.mjs	modified	Vite 8, at the monorepo's one version, words its refusal 'This host ("x") is not allowed'; the match accepts both wordings.
@@ -68,7 +67,7 @@ server/providers/cctv/wsdot.test.mjs	modified	The expected title follows the run
 server/providers/cctv/vegvesen.test.mjs	modified	The Kartverket height lookups hold no handle while they wait, so a keep-alive timer holds the loop for each heights test: under Bazel node exits with them pending.
 src/render/cesium/starrySky.js	modified	STARRY_SKY_CESIUM_VERSION names the cesium release the repository resolves (package.json pins it at the monorepo version), so it follows that version, not upstream's.
 src/render/cesium/screenModulation.js	modified	SCREEN_MODULATION_CESIUM_VERSION names the cesium release the repository resolves (package.json pins it at the monorepo version), so it follows that version, not upstream's. Its GPU revalidation at that version is still owed.
-src/tooling/viteBuild.test.mjs	modified	Vite 8, at the monorepo's one version, refuses a disallowed Host before any plugin middleware runs, so that refusal carries no API headers; the test checks only its status; and the worker format may be 'es', which build/vite.js uses for satellite.js 7's module worker, as well as upstream's 'iife'.
+src/tooling/viteBuild.test.mjs	modified	The worker format may be 'es', which build/vite.js uses for satellite.js 7's module worker, as well as upstream's 'iife'.
 server/standalone/sentry.js	added	Server-side Sentry error monitoring and diagnostics endpoint (/api/diagnostics/sentry-test).
 server/standalone/sentry.test.mjs	added	Unit tests for server-side Sentry initialization, error capture, and diagnostics plugin.
 src/sentry.js	added	Client-side Sentry SDK initialization and error reporting sending to public Relay ingest.
@@ -187,7 +186,7 @@ src/voice/README.md	added	Monorepo README contract (#4586): the generated Interf
 src/voice/panel/README.md	added	Monorepo README contract (#4586): the generated Interface/Invariants/Side Effects/Verification sections every component README carries here. Upstream has none.
 src/tooling/buildRailPathsCli.test.mjs	modified	The stalled download holds no timer, so node does not exit before the abort under Bazel; a keep-alive timer holds the loop until the abort.
 src/render/conformance/goldens/camera.json	modified	Re-recorded at the Cesium the repository resolves (1.147.0); package.json pins it at the monorepo version, and the traces are otherwise identical to upstream's 1.138.0 ones.
-src/render/cesium/internals.test.mjs	modified	Reads Event's source from @cesium/core, where the Cesium the repository resolves (1.147.0, past 1.146's move) keeps it; upstream's 1.138 kept it in the engine.
+src/render/cesium/internals.test.mjs	modified	Reads Event's source from @cesium/core, where the Cesium the repository resolves (1.147.0, past 1.146's move) keeps it; upstream's 1.138 kept it in the engine. CameraEventAggregator's key may also be built as 1.147's getKey() builds it (`${type}+${modifierList.join("+")}`), the same shape forgetWheelMovements reads.
 src/render/noCesiumOutsideRender.test.mjs	modified	The Bazel test sandbox has no .git, so `git ls-files` fails and the file list could not be built; it walks the same directories, and the allow-list ratchet, which compares with origin/main's history, skips there. src/sentry.ts, this copy's Sentry setup (#4595), is exempt from the unreadable-language check: it never touches Cesium.
 src/testSupport/viewerAccess.mjs	modified	The Bazel test sandbox has no .git, so `git ls-files` fails and the counted files could not be listed; scopedFiles walks the same directories instead.
 src/render/viewerAccess.test.mjs	modified	The record-only-shrinks check compares with origin/main's history, which the Bazel test sandbox (no .git) does not have; it skips there.

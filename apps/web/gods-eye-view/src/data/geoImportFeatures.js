@@ -483,6 +483,12 @@ export function readKmlFeatures(doc) {
   const out = [];
   out.entities = 0;
   let positionless = false;
+  // Each placemark and overlay is one source feature; its parts say which.
+  let sources = 0;
+  const tagged = (from) => {
+    for (let k = from; k < out.length; k++) out[k].source = sources;
+    sources += 1;
+  };
   const visit = (node) => {
     switch (node.localName) {
       case 'Document':
@@ -500,18 +506,24 @@ export function readKmlFeatures(doc) {
         const geometry = [...node.childNodes].find(
           (kid) => kid.nodeType === 1 && KML_GEOMETRIES.has(kid.localName),
         );
-        if (geometry) kmlGeometry(geometry, name, style, out);
-        else {
+        if (geometry) {
+          const from = out.length;
+          kmlGeometry(geometry, name, style, out);
+          tagged(from);
+        } else {
           // No geometry: an icon with nowhere to stand.
           const pin = kmlPin(name, style, null, 'absolute');
           if (pin.image) positionless = true;
         }
         return;
       }
-      case 'GroundOverlay':
+      case 'GroundOverlay': {
         out.entities += 1;
+        const from = out.length;
         kmlOverlay(node, featureName(node), out);
+        tagged(from);
         return;
+      }
       default:
     }
   };
@@ -625,6 +637,8 @@ export function readGeoJsonFeatures(geojson, color) {
   const features = [];
   let entityCount = 0;
   const at = (c) => [c[0], c[1], c[2] ?? 0];
+  // The index in the file of the feature being read: its parts carry it.
+  let source = 0;
   const geometry = (g, name) => {
     switch (g?.type) {
       case 'Point':
@@ -666,6 +680,7 @@ export function readGeoJsonFeatures(geojson, color) {
   const geoPin = (name, c) => ({
     kind: 'pin',
     name,
+    source,
     lon: c[0],
     lat: c[1],
     height: c[2] ?? 0,
@@ -678,6 +693,9 @@ export function readGeoJsonFeatures(geojson, color) {
   const geoLine = (name, coords) => ({
     kind: 'line',
     name,
+    source,
+    // As the file gave it, for the feature's geometry; `coords` is drawn.
+    raw: coords,
     coords: rhumbPath(coords.map(at), budget),
     mode: 'draped',
     color: rgba,
@@ -686,6 +704,8 @@ export function readGeoJsonFeatures(geojson, color) {
   const geoPolygon = (name, rings) => ({
     kind: 'polygon',
     name,
+    source,
+    raw: rings,
     rings: rings.map((ring) => rhumbPath(ring.map(at), budget)),
     clamp: true,
     extrude: false,
@@ -701,7 +721,10 @@ export function readGeoJsonFeatures(geojson, color) {
     geometry(f.geometry, f.properties?.name || undefined);
   };
   if (geojson?.type === 'FeatureCollection')
-    for (const f of geojson.features) feature(f);
+    geojson.features.forEach((f, i) => {
+      source = i;
+      feature(f);
+    });
   else if (geojson?.type === 'Feature') feature(geojson);
   else geometry(geojson, undefined);
   return { features, entityCount, drawable: features.some(drawable) };

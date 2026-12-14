@@ -20,8 +20,9 @@
  * SOFTWARE.
  */
 
-// Ship types that mention a helicopter or an aircraft stay vessels; only the
-// MMSI makes a SAR aircraft or a beacon.
+// Ship types that mention a helicopter or an aircraft stay vessels; aircraft
+// type words without ship compounds, MMSI prefixes, or Message 9 altitude mark
+// SAR aircraft, and only the MMSI makes a distress beacon.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { nonVesselKind, isVessel } from './vesselTypes.js';

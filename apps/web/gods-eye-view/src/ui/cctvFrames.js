@@ -21,6 +21,7 @@
  */
 
 import { msg, t } from '../i18n/index.js';
+import { bytesKey } from '../data/bytesKey.js';
 
 /**
  * Display text for the CCTV source health the server reports
@@ -170,6 +171,7 @@ function dropPendingFrame(controls) {
   controls._cctvFramePreloader = null;
   revoke(controls._cctvFramePendingUrl);
   controls._cctvFramePendingUrl = null;
+  controls._cctvFramePendingKey = null;
 }
 
 export function _clearCctvFrame() {
@@ -177,19 +179,22 @@ export function _clearCctvFrame() {
   dropPendingFrame(this);
   revoke(this._cctvFrameShownUrl);
   this._cctvFrameShownUrl = null;
+  this._cctvFrameShownKey = null;
   if (this._cctvFrame) this._setCctvFrame(EMPTY_CCTV_FRAME);
 }
 
 /**
- * Read a frame and the time its source gives it: the bytes become an object
- * URL, so the picture shown is the one the time belongs to.
+ * Read a frame and the time its source gives it, with its bytes' key: the
+ * bytes become an object URL, so the picture shown is the one the time
+ * belongs to.
  */
 async function fetchCctvFrame(src, signal) {
   const response = await globalThis.fetch(src, { signal });
   if (!response.ok) throw new Error('Camera frame HTTP ' + response.status);
   const timeMs = cctvFrameTimeMs(response.headers.get(CCTV_FRAME_TIME_HEADER));
   const blob = await response.blob();
-  return { url: URL.createObjectURL(blob), timeMs };
+  const key = bytesKey(new Uint8Array(await blob.arrayBuffer()));
+  return { blob, key, timeMs };
 }
 
 /**
@@ -210,6 +215,7 @@ export function _queueCctvFrame(
   if (cameraChanged) {
     revoke(this._cctvFrameShownUrl);
     this._cctvFrameShownUrl = null;
+    this._cctvFrameShownKey = null;
   }
   // A different camera gets an honest acquisition state. Never retain the
   // prior camera's pixels under the newly selected metadata.
@@ -231,13 +237,25 @@ export function _queueCctvFrame(
   const request = new AbortController();
   this._cctvFrameFetch = request;
   fetchCctvFrame(src, request.signal).then(
-    ({ url, timeMs }) => {
-      if (this.destroyed || token !== this._cctvFrameRequestToken) {
-        revoke(url);
+    ({ blob, key, timeMs }) => {
+      if (this.destroyed || token !== this._cctvFrameRequestToken) return;
+      this._cctvFrameFetch = null;
+      // The picture already shown (the refresh tick asks again whether or
+      // not the camera published a new one): keep it, with this answer's
+      // time, and decode nothing.
+      if (
+        this._cctvFrameShownUrl &&
+        key === this._cctvFrameShownKey &&
+        this._frame.hasFrame
+      ) {
+        this._cctvFramePendingUrl = this._cctvFrameShownUrl;
+        this._cctvFramePendingKey = key;
+        this._settleCctvFrame(token, this._frame.src, true, timeMs);
         return;
       }
-      this._cctvFrameFetch = null;
+      const url = URL.createObjectURL(blob);
       this._cctvFramePendingUrl = url;
+      this._cctvFramePendingKey = key;
       loadCctvFrameImage(this, token, url, timeMs);
     },
     () => {
@@ -297,8 +315,11 @@ export function _settleCctvFrame(token, src, ok, timeMs = null) {
     if (this._cctvFrameShownUrl !== this._cctvFramePendingUrl)
       revoke(this._cctvFrameShownUrl);
     this._cctvFrameShownUrl = this._cctvFramePendingUrl;
-  } else revoke(this._cctvFramePendingUrl);
+    this._cctvFrameShownKey = this._cctvFramePendingKey ?? null;
+  } else if (this._cctvFramePendingUrl !== this._cctvFrameShownUrl)
+    revoke(this._cctvFramePendingUrl);
   this._cctvFramePendingUrl = null;
+  this._cctvFramePendingKey = null;
   // A failure leaves a settled frame, and its time, on screen.
   this._setCctvFrame(
     ok

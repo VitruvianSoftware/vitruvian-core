@@ -22,6 +22,7 @@
 
 /** Satellite and launch-feed middleware for Node development servers. */
 export { celestrakProxy } from './space/celestrak.js';
+export { amateurSatellitesProxy } from './space/amateurSatellites.js';
 export {
   rocketLaunchesProxy,
   LL2_CACHE_TTL_MS,

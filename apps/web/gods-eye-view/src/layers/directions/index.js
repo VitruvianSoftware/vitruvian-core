@@ -949,14 +949,18 @@ export function createDirectionsLayer({ services, source, overlayHost }) {
     };
   }
 
+  /** Who hears every change the row hears (`subscribe`): the Context card. */
+  const _listeners = new Set();
+
   function notifyRow() {
     _panel?.invalidate();
+    for (const listener of [..._listeners]) listener();
   }
 
   function syncRenderHold() {
     const shouldHold = _enabled && _routeDrawn;
     if (shouldHold && !_renderHeld) {
-      services.render.holdContinuousRender('directions');
+      services.render.holdContinuousRender('directions', { maxFps: 30 });
       _renderHeld = true;
     } else if (!shouldHold && _renderHeld) {
       services.render.releaseContinuousRender('directions');
@@ -1671,6 +1675,7 @@ export function createDirectionsLayer({ services, source, overlayHost }) {
           typeof pickedId === 'string' && pickedId.startsWith('directions:'),
       );
       syncRenderHold();
+      notifyRow();
     },
 
     /**
@@ -1686,6 +1691,7 @@ export function createDirectionsLayer({ services, source, overlayHost }) {
       services.picking.unregisterPickOwner('directions');
       if (_sets) _sets.steps.show = false;
       syncRenderHold();
+      notifyRow();
     },
 
     /** Nothing to poll: routes are requested on placement and mode change. */
@@ -1729,6 +1735,21 @@ export function createDirectionsLayer({ services, source, overlayHost }) {
 
     getRowControls() {
       return directionsRowControls(state());
+    },
+
+    /** The state the row and the Context card are drawn from. */
+    getSnapshot() {
+      return state();
+    },
+
+    /**
+     * Hear every change the row hears, switching on and off included.
+     * @param {() => void} listener
+     * @returns {() => void} Stops listening.
+     */
+    subscribe(listener) {
+      _listeners.add(listener);
+      return () => _listeners.delete(listener);
     },
 
     getStats() {

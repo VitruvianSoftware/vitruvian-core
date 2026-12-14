@@ -28,6 +28,9 @@ const terrainHeights = createTerrainHeights({
 export const {
   cachedEllipsoidalGround,
   cachedRealEllipsoidalGround,
+  cachedRealEllipsoidalGroundAtCell,
   cachedRealOrthometricGround,
   resolveEllipsoidalGround,
+  takeCacheChanges,
+  importCacheChanges,
 } = terrainHeights;

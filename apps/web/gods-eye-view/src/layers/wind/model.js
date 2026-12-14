@@ -20,7 +20,7 @@
  * SOFTWARE.
  */
 
-import { wrapLongitude } from '../../geo/vector.js';
+import { hypot2, wrapLongitude } from '../../geo/vector.js';
 
 const cell = { a: 0, b: 0, c: 0, d: 0, tx: 0, ty: 0 };
 
@@ -77,7 +77,7 @@ export function metersPerDegreeLon(lat) {
 
 /** Calculate wind magnitude. */
 export function windSpeed(u, v) {
-  return Math.hypot(u, v);
+  return hypot2(u, v);
 }
 
 /** Advance a particle by a wind vector, mutating and returning it. */

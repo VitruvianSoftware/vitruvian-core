@@ -82,6 +82,7 @@ export {
 export {
   VESSEL_SPRITE_PX,
   aidSprite,
+  nonVesselAircraftGlyph,
   nonVesselSprite,
   vesselSprite,
 } from '../data/vesselSprites.js';

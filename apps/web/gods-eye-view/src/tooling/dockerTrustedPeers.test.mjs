@@ -145,7 +145,11 @@ test('Compose resolves shell and project dotenv policy before the launcher start
   for (const key of Object.keys(baseEnv)) {
     if (
       key.startsWith('COMPOSE_') ||
-      ['GEV_KEY_SETUP_TRUSTED_PEERS', 'GEV_ALLOWED_HOSTS'].includes(key)
+      [
+        'GEV_KEY_SETUP_TRUSTED_PEERS',
+        'GEV_ALLOWED_HOSTS',
+        'GEV_TRUSTED_PROXY_IPS',
+      ].includes(key)
     )
       delete baseEnv[key];
   }
@@ -177,11 +181,13 @@ test('Compose resolves shell and project dotenv policy before the launcher start
   const unset = config();
   assert.ok(unset.GEV_KEY_SETUP_TRUSTED_PEERS == null);
   assert.ok(unset.GEV_ALLOWED_HOSTS == null);
+  assert.ok(unset.GEV_TRUSTED_PROXY_IPS == null);
   const dotenv =
-    'GEV_KEY_SETUP_TRUSTED_PEERS=none\nGEV_ALLOWED_HOSTS=globe.example.lan\n';
+    'GEV_KEY_SETUP_TRUSTED_PEERS=none\nGEV_ALLOWED_HOSTS=globe.example.lan\nGEV_TRUSTED_PROXY_IPS=127.0.0.1\n';
   assert.deepEqual(config(dotenv), {
     GEV_KEY_SETUP_TRUSTED_PEERS: 'none',
     GEV_ALLOWED_HOSTS: 'globe.example.lan',
+    GEV_TRUSTED_PROXY_IPS: '127.0.0.1',
   });
   assert.equal(
     config(dotenv, { GEV_KEY_SETUP_TRUSTED_PEERS: '10.9.8.7' })

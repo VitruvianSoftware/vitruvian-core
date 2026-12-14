@@ -22,6 +22,7 @@
 
 import { msg } from '../../i18n/marker.js';
 import { gridCell, interpolateCell, sampleWind } from './model.js';
+import { hypot2 } from '../../geo/vector.js';
 
 // Imported by src/tools: the catalog-free marker, not src/i18n/index.js. The
 // texts stay English data and the wind layer and layer panel show them
@@ -119,7 +120,7 @@ export function sampleScalar(
       lon,
       lat,
     );
-    const speed = Math.hypot(wind.u, wind.v);
+    const speed = hypot2(wind.u, wind.v);
     return Number.isFinite(speed) ? speed : null;
   }
   const scalar = snapshot.scalar;

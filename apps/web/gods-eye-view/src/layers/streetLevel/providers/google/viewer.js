@@ -82,8 +82,9 @@ export function createGoogleViewer({ loader, getService, render } = {}) {
     render?.governorRequestRender?.('google-street-view');
   }
 
+  // Through the loader each time: it refuses while the host refuses Google.
   async function ensureLibrary() {
-    library ||= await loader.importLibrary('streetView');
+    library = await loader.importLibrary('streetView');
     return library;
   }
 
@@ -546,6 +547,7 @@ export function createGoogleViewer({ loader, getService, render } = {}) {
       releaseLookups();
       generation++;
       destroyPanorama();
+      service = null;
     },
 
     resize() {

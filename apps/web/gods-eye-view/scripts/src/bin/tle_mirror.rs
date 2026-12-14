@@ -101,6 +101,30 @@ mod tests {
         assert_eq!(err, "requested by the client but not mirrored: cubesat, molniya");
     }
 
+    /// A group with a route of its own needs no mirror, but only while the
+    /// client reads it from that route.
+    #[test]
+    fn verify_client_groups_skips_own_route_groups_only_while_routed() {
+        let tmp = std::env::temp_dir().join(format!("gev_tle_own_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("src/layers/satellites")).unwrap();
+        std::fs::create_dir_all(tmp.join("src/tools/queries")).unwrap();
+        std::fs::write(
+            tmp.join("src/layers/satellites/policy.js"),
+            "const CATALOG_GROUPS = [\n  { id: 'iss', path: 'stations' },\n  { tag: 'classified', path: 'classified' },\n];\n",
+        )
+        .unwrap();
+        std::fs::write(tmp.join("src/tools/queries/space.js"), "const GROUPS = ['active'];\n").unwrap();
+        let routed = "return group === 'classified' ? '/api/satellites/classified' : `/api/celestrak/${group}`;\n";
+        std::fs::write(tmp.join("src/layers/satellites/source.js"), routed).unwrap();
+        let ok = verify_client_groups_mirrored(&tmp);
+        std::fs::write(tmp.join("src/layers/satellites/source.js"), "return `/api/celestrak/${group}`;\n").unwrap();
+        let err = verify_client_groups_mirrored(&tmp).unwrap_err();
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(ok.unwrap(), vec!["active".to_string(), "stations".to_string()]);
+        assert!(err.contains("no longer reads classified"), "{}", err);
+    }
+
     /// mirror.test.mjs: "the mirror fetches the URL the server would".
     #[test]
     fn fetches_the_url_the_server_would() {

@@ -31,6 +31,7 @@ import {
   getAircraftInfo,
   getAircraftTrack,
 } from './queries/aviation.js';
+import { getAirQuality } from './queries/airQuality.js';
 import { getWeatherMap, getWind } from './queries/atmosphere.js';
 import { findSubmarineCables } from './queries/cables.js';
 import { militaryAwareness, situationBrief } from './queries/brief.js';
@@ -44,6 +45,7 @@ import {
   getWeather,
 } from './queries/environment.js';
 import { getBhoteKoshiFlood } from './queries/events.js';
+import { getGnssIntegrity } from './queries/gnss.js';
 import { getActiveFires, getEarthquakes } from './queries/hazards.js';
 import { getRecentImagery } from './queries/imagery.js';
 import { findInfrastructure } from './queries/infrastructure.js';
@@ -69,6 +71,7 @@ import {
 import {
   getRecentLaunches,
   nextSatellitePass,
+  satellitePasses,
   satellitesOverhead,
 } from './queries/space.js';
 
@@ -87,6 +90,26 @@ export {
 } from './area.js';
 export { LIMIT_SCHEMA, DEFAULT_LIMIT, MAX_LIMIT, capRows } from './results.js';
 export { toFunctionOutput, toFunctionTools } from './functions.js';
+// The pass maths and satellite lookup Core's pass tools use, for a host that
+// judges passes its own way (a workflow of its own on the same orbits).
+export {
+  candidatesFor as satelliteCandidates,
+  LEO_MIN_REVS_PER_DAY,
+} from './queries/space.js';
+export {
+  DAYLIGHT_SUN_DEG,
+  compassOf,
+  coverageOf,
+  elevationAtGroundKm,
+  findPasses,
+  meanAltitudeKm,
+  offNadirAtGroundKm,
+  passTrack,
+  sensorField,
+} from '../data/satellitePasses.js';
+export { observerSolarElevation } from '../data/satellitePass.js';
+export { loadImagingSensors } from '../data/imagingSensors.js';
+export { matchImagingSensor } from '../layers/satellites/sensors.js';
 export {
   SURFACES,
   TOOL_SURFACES,
@@ -113,6 +136,7 @@ export const coreTools = Object.freeze([
   findVessel,
   getVesselTrack,
   nextSatellitePass,
+  satellitePasses,
   satellitesOverhead,
   findCctvCameras,
   getCctvSnapshot,
@@ -125,8 +149,10 @@ export const coreTools = Object.freeze([
   getTransitVehicles,
   getTrafficFlow,
   getWeather,
+  getAirQuality,
   getWeatherMap,
   getWind,
+  getGnssIntegrity,
   getRecentImagery,
   findSubmarineCables,
   findInfrastructure,

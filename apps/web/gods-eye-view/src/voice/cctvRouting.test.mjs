@@ -160,7 +160,6 @@ for (const action of ['enable', 'disable']) {
   ]) {
     test(
       `CCTV ${action}: ${outcome} preserves the manager outcome`,
-      { timeout: 2000 },
       async (t) => {
         const h = await lifecycleFixture(t, targetEnabled);
         const controller = new AbortController();
@@ -271,7 +270,6 @@ for (const action of ['enable', 'disable']) {
 
   test(
     `CCTV ${action}: already-aborted caller cannot enter lifecycle work`,
-    { timeout: 2000 },
     async (t) => {
       const h = await lifecycleFixture(t, targetEnabled);
       const controller = new AbortController();
@@ -294,7 +292,6 @@ for (const action of ['enable', 'disable']) {
 
 test(
   'CCTV toggles retain missing-module errors without calling visibility',
-  { timeout: 2000 },
   async (t) => {
     for (const layers of [new Map(), new Map([['cctv', {}]])]) {
       const runner = runnerFixture(t, {
@@ -330,7 +327,6 @@ test('exported controlCctv refuses toggles without calling the manager', async (
 
 test(
   'CCTV fallback managers report rejection, transitional state, and uncertainty',
-  { timeout: 2000 },
   async (t) => {
     for (const enabled of [true, false]) {
       const action = enabled ? 'enable' : 'disable';
@@ -384,7 +380,6 @@ test(
 
 test(
   'CCTV visibility composes only its outer speech envelope',
-  { timeout: 2000 },
   async (t) => {
     let enabled = false;
     const calls = [];
@@ -426,7 +421,6 @@ test(
 
 test(
   'CCTV non-toggle actions retain camera navigation and durable coverage',
-  { timeout: 2000 },
   async (t) => {
     const calls = [];
     const cameras = [
@@ -436,8 +430,12 @@ test(
     let activeCameraId = 'a';
     let coverageMode = 'viewshed';
     const module = {
+      getAnalystRecords: () => cameras,
       getUIState: () => ({
-        cameras,
+        count: cameras.length,
+        get cameras() {
+          assert.fail('voice selection only needs camera IDs and names');
+        },
         activeCameraId,
         activeCamera: cameras.find((camera) => camera.id === activeCameraId),
         coverageMode,

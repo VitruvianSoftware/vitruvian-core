@@ -21,13 +21,9 @@
  */
 
 import { cameraOf, findFrame, frameOf } from '../../render/rendererOf.js';
-import {
-  cableClassificationTypeForScene,
-  cableClassificationTypeForStack,
-} from './surface.js';
 import { cableAnalystRecords } from './records.js';
 
-export function createLifecycle({ state, parts, source, subscribeMapStack }) {
+export function createLifecycle({ state, parts, source }) {
   return {
     id: 'telegeography-submarine-cables',
     name: 'Submarine Cables',
@@ -38,17 +34,7 @@ export function createLifecycle({ state, parts, source, subscribeMapStack }) {
 
     init(viewer) {
       state._viewer = viewer;
-      state._clampTo = cableClassificationTypeForScene(viewer);
       parts.rendering.attach(viewer);
-      if (!state._mapStackRemover && subscribeMapStack) {
-        state._mapStackRemover = subscribeMapStack((event) => {
-          parts.rendering.applyCableClassification(
-            event?.detail?.activeId
-              ? cableClassificationTypeForStack(event.detail.activeId)
-              : cableClassificationTypeForScene(state._viewer),
-          );
-        });
-      }
       parts.interaction.beginInteraction(viewer);
       // The eye the sweep gate's motion probe reads, only when it probes.
       const eye = {
@@ -59,7 +45,6 @@ export function createLifecycle({ state, parts, source, subscribeMapStack }) {
       if (!state._preRenderRemover) {
         state._preRenderRemover = frameOf(viewer).on('preRender', () => {
           if (!state._enabled || !state._loaded) return;
-          parts.rendering.revealLandingMarkers();
           // The camera is handed to the gate so tracked/orbit cameras — which
           // never emit moveEnd — reach the motion fallback. No render is
           // requested for a fallback sweep: it only fires while the camera is
@@ -134,8 +119,6 @@ export function createLifecycle({ state, parts, source, subscribeMapStack }) {
         state._moveEndRemover();
         state._moveEndRemover = null;
       }
-      state._mapStackRemover?.();
-      state._mapStackRemover = null;
       state._viewer = null;
       state._enabled = false;
       state._loading = false;

@@ -40,6 +40,8 @@ export function useLiveScreen() {
   const loading = computed(() => view.value?.state === 'loading');
   const offline = computed(() => view.value?.state === 'offline');
   const unavailable = computed(() => view.value?.state === 'unavailable');
+  /** Play was pressed, and YouTube waits for the viewer's permission. */
+  const consent = computed(() => view.value?.state === 'consent');
   const idle = computed(
     () => Boolean(view.value) && view.value.state === 'idle',
   );
@@ -56,6 +58,8 @@ export function useLiveScreen() {
         return t('This stream cannot play here');
       case 'loading':
         return t('Starting…');
+      case 'consent':
+        return t('Waiting for your permission');
       default:
         return t('Click to play');
     }
@@ -69,6 +73,7 @@ export function useLiveScreen() {
     loading,
     offline,
     unavailable,
+    consent,
     badgeText,
     statusText,
   };
