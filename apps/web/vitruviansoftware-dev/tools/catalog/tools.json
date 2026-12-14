@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-14T03:59:21Z",
+  "generated": "2026-12-14T06:09:33Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -555,14 +555,14 @@
       "summary": {
         "en": "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
       },
-      "version": "0.1.4",
+      "version": "0.1.5",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.4/VitruvianScribe-0.1.4-tool.zip",
-        "sha256": "c6adfb448981243cc7acfa3eaa07228ad346ba571474c6ec5c39ca6b745fc5c6",
-        "size": 2963193
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.5/VitruvianScribe-0.1.5-tool.zip",
+        "sha256": "0e1949c87ea089ff85ecaa870cc78c2662831b40a4c535da80fcad4a8cba0c17",
+        "size": 3050646
       },
       "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
@@ -649,14 +649,14 @@
       "summary": {
         "en": "See the incidents that need you in the Dynamic Island: acknowledge, snooze or resolve them in a tap, and see who is on call. Runs on pdctl."
       },
-      "version": "0.1.7",
+      "version": "0.1.8",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mcp/vitruvian-pagerduty-mcp/atrium-extension",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.7/VitruvianPagerDuty-0.1.7-tool.zip",
-        "sha256": "92bcb153b307eb64112dfd7e757ef1c76ff503a6adcc679c235d4737179f65d2",
-        "size": 778893
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pagerduty-mcp-v0.1.8/VitruvianPagerDuty-0.1.8-tool.zip",
+        "sha256": "c9de134eed49185ea2ef19b38c866c3a37e8edd42d7e1c8983f1c1621d54eb4e",
+        "size": 779940
       },
       "uses": ["notify"],
       "commands": [

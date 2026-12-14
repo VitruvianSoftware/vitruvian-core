@@ -1,0 +1,21 @@
+/* ==UserStyle==
+@name         Reduce motion
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Stops animations, transitions and smooth scrolling on every site, for anyone motion bothers. Pages still work: animations jump straight to their end.
+@author       Vitruvian Software
+@license      MIT
+==/UserStyle== */
+
+/* One millisecond, not zero: pages that wait for an animation or transition
+   to end still get the event and carry on. */
+*,
+*::before,
+*::after {
+  animation-duration: 1ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 1ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+}

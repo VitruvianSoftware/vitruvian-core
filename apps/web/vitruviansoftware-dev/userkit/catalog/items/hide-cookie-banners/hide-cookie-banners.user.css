@@ -1,0 +1,66 @@
+/* ==UserStyle==
+@name         Hide cookie banners
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Hides the consent pop-ups of the common cookie-banner providers and lets the page scroll again. Hiding a banner accepts nothing on your behalf.
+@author       Vitruvian Software
+@license      MIT
+==/UserStyle== */
+
+/* Banners and their dimmed backdrops, by provider: OneTrust, Cookiebot,
+   Google Funding Choices, Quantcast, Usercentrics, Didomi, TrustArc,
+   Sourcepoint, Osano and cookieconsent, CookieYes, Complianz, iubenda,
+   Termly, Klaro, Axeptio, tarteaucitron, HubSpot, Cookie Script, Borlabs,
+   GDPR Cookie Compliance, Cookie Notice. */
+#onetrust-consent-sdk,
+#onetrust-banner-sdk,
+#CybotCookiebotDialog,
+#CybotCookiebotDialogBodyUnderlay,
+.fc-consent-root,
+.qc-cmp2-container,
+#qc-cmp2-container,
+#usercentrics-root,
+#usercentrics-cmp-ui,
+#didomi-host,
+#truste-consent-track,
+#consent_blackbar,
+.truste_overlay,
+.truste_box_overlay,
+[id^="sp_message_container_"],
+.osano-cm-window,
+.cc-window,
+.cc-banner,
+#cookie-law-info-bar,
+.cky-consent-container,
+.cky-overlay,
+#cmplz-cookiebanner-container,
+.cmplz-cookiebanner,
+#iubenda-cs-banner,
+#termly-code-snippet-support,
+.klaro .cookie-modal,
+.klaro .cookie-notice,
+#axeptio_overlay,
+#tarteaucitronRoot,
+#hs-eu-cookie-confirmation,
+#cookiescript_injected,
+#cookiescript_injected_wrapper,
+#BorlabsCookieBox,
+#moove_gdpr_cookie_info_bar,
+#cookie-notice {
+  display: none !important;
+}
+
+/* Providers that stop the page scrolling while their banner is up. */
+html.sp-message-open,
+html.sp-message-open body,
+body.didomi-popup-open,
+body.qc-cmp-ui-showing,
+body.cmplz-blocked-content-notice-body,
+html:has(#onetrust-consent-sdk) body.ot-overflow-hidden,
+html:has(#usercentrics-root),
+html:has(#usercentrics-root) body,
+html:has(.fc-consent-root),
+html:has(.fc-consent-root) body {
+  overflow: auto !important;
+  position: static !important;
+}
