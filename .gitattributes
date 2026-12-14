@@ -131,3 +131,6 @@ apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/** rules-lint-ig
 # (tools/check.mjs) and signed as it is: the formatter leaves them as written.
 catalog/userkit/items/**    rules-lint-ignored=true
 catalog/userkit/index.json  rules-lint-ignored=true
+# The same files as the website serves them (catalog-publish writes them):
+# index.json there is the signed copy, so a reformatted one no longer verifies.
+apps/web/vitruviansoftware-dev/userkit/catalog/** rules-lint-ignored=true
