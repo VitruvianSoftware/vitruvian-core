@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.18](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.17...vitruvian-hub-v0.1.18) (2026-12-14)
+
+
+### Bug Fixes
+
+* **vitruvian-hub:** port OpenCode bridge plugin to OpenCode V2 API ([#6495](https://github.com/VitruvianSoftware/vitruvian-core/issues/6495)) ([f1a8617](https://github.com/VitruvianSoftware/vitruvian-core/commit/f1a8617fca67f7a84f6aa2a5f6e3beef41eee982))
+
 ## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-hub-v0.1.16...vitruvian-hub-v0.1.17) (2026-12-13)
 
 
