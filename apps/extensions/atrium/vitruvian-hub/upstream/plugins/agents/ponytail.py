@@ -3,9 +3,11 @@
 import csv
 import os
 import re
+import time
 from pathlib import Path
 
 _cache = {}
+_listing = [-60.0, {}]
 
 
 def _folder():
@@ -34,13 +36,25 @@ def _rows(file):
     return _cache[file][1]
 
 
+def _ledger(name):
+    direct = _folder() / name
+    if direct.exists():
+        return direct
+    if time.monotonic() - _listing[0] > 30:
+        try:
+            _listing[:] = [time.monotonic(), {f.name.lower(): f for f in _folder().iterdir()}]
+        except OSError:
+            _listing[:] = [time.monotonic(), {}]
+    return _listing[1][name]
+
+
 def find(cwd, session):
     """The ledger row of a Claude session, or None when Ponytail isn't installed or hasn't booked it yet."""
     name = re.sub(r"[^\w.-]", "_", cwd, flags=re.ASCII).lower() + ".csv"
     try:
-        file = next(f for f in _folder().iterdir() if f.name.lower() == name)
+        file = _ledger(name)
         row = next((r for r in reversed(_rows(file)) if str(r.get("key") or "").startswith(session[:8] + "-")), None)
-    except (OSError, StopIteration, csv.Error, UnicodeDecodeError):
+    except (OSError, KeyError, StopIteration, csv.Error, UnicodeDecodeError):
         return None
     if not row:
         return None

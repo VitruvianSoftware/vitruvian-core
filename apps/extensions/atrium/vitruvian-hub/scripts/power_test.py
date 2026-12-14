@@ -70,7 +70,7 @@ def _load_web_on_power():
         def _reg(self, *_args, **_kwargs):
             return lambda fn: fn
 
-        get = post = put = delete = route = _reg
+        get = post = put = patch = delete = route = _reg
 
     aiohttp_web = types.ModuleType("aiohttp.web")
     aiohttp_web.AppKey = lambda *_args, **_kw: object()

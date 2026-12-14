@@ -5,12 +5,14 @@ import traceback
 from collections import deque
 
 from .deck import checks
+from .hotkeys import KINDS as PRESSED, Hotkeys
 from .logic import resolve, test_all
 
 from .vision_studio import (MAX_CONDITIONS, VisionAutomationLoop, choice, granted, grants_for,
                             reference_folder, source, synthetic_plugin)
 
 START_DELAY = 3
+WATCHED = {"when", "change", "interval", "timer"}
 HISTORY = 60
 
 
@@ -35,12 +37,21 @@ class Automations:
         self.history = deque(maxlen=HISTORY)
         self.last = {}
         self.armed, self.since, self.seen, self.due, self.rang = {}, {}, {}, {}, {}
+        self.wake = asyncio.Event()
+        self.hotkeys = Hotkeys(self.launch, self._cannot_listen)
+
+    def _cannot_listen(self):
+        for auto in self.host.deck.get("automations", []):
+            if auto.get("enabled", True) and auto.get("trigger", {}).get("kind") in PRESSED:
+                self.history.append({"id": auto["id"], "name": auto.get("name", auto["id"]), "at": time.time(), "ms": 0,
+                                     "source": "trigger", "errors": ["input_unavailable"]})
 
     def start(self):
         self.task = asyncio.create_task(self._loop())
         self.vision_task = asyncio.create_task(VisionAutomationLoop(self.host, self).run())
 
     async def stop(self):
+        self.hotkeys.stop()
         for task in [self.task, self.vision_task, *self.running.values()]:
             if task:
                 task.cancel()
@@ -162,8 +173,11 @@ class Automations:
         for auto in self.host.deck.get("automations", []):
             if auto.get("enabled", True) and auto.get("trigger", {}).get("kind") == "start":
                 self.launch(auto)
-        minute = None
+        minute = synced = None
         while True:
+            if synced is not self.host.deck:
+                synced = self.host.deck
+                self.hotkeys.sync(synced.get("automations", []))
             now = datetime.datetime.now()
             new_minute = now.strftime("%Y-%m-%d %H:%M") != minute
             minute = now.strftime("%Y-%m-%d %H:%M")
@@ -172,7 +186,22 @@ class Automations:
                     self._check(auto, now, new_minute, time.monotonic())
                 except Exception as e:
                     print(f"Automation \"{auto.get('name')}\" is unreadable: {e!r}", flush=True)
-            await asyncio.sleep(checks(self.host.deck)["automations"])
+            await self._rest(now)
+
+    async def _rest(self, now):
+        autos = [a for a in self.host.deck.get("automations", []) if a.get("enabled", True)]
+        kinds = {a.get("trigger", {}).get("kind") for a in autos}
+        if kinds & WATCHED:
+            delay = checks(self.host.deck)["automations"]
+        else:
+            for tracked in (self.armed, self.since, self.seen, self.due, self.rang):
+                tracked.clear()
+            delay = 60.05 - now.second - now.microsecond / 1e6 if "time" in kinds else None
+        try:
+            await asyncio.wait_for(self.wake.wait(), delay)
+        except asyncio.TimeoutError:
+            pass
+        self.wake.clear()
 
     def _check(self, auto, now, new_minute, mono):
         trigger, on, aid = auto.get("trigger", {}), auto.get("enabled", True), auto["id"]

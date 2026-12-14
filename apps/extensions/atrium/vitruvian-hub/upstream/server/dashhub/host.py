@@ -9,11 +9,12 @@ from contextvars import ContextVar
 
 import aiohttp
 
-from . import deck, i18n, market
+from . import appearance, deck, i18n, market
 from .api import Plugin
 from .audio import AudioFeatures
 from .vision import VisionService
 from .logic import OPS
+from .usage import Usage
 from .paths import DATA, PLUGINS, USER_PLUGINS, raw_settings, read_json, save_disabled, write_json
 
 _depth = ContextVar("depth", default=0)
@@ -43,11 +44,13 @@ class Host:
         self.disabled = set(settings.get("disabled", []))
         self.opted = set(settings.get("opted", []))  # opt-in extensions the owner turned on
         self.notify_sink = None
+        self.managed = False
         self.http = None
         self.taps = OrderedDict()
         self.chimes = set()
         self.audio = AudioFeatures(self._audio_track)
         self.vision = VisionService()
+        self.usage = Usage(self)
 
     def _audio_track(self):
         media = self.state.get("media") or {}
@@ -87,7 +90,10 @@ class Host:
         plugin = cls(self, folder)
         plugin.builtin = folder is None
         plugin.config = {f["key"]: f.get("default") for f in cls.settings}
-        plugin.config.update(read_json(DATA / "plugins" / f"{cls.id}.json", {}))
+        stored = read_json(DATA / "plugins" / f"{cls.id}.json", {})
+        if [k for k in cls.retired if stored.pop(k, None) is not None]:
+            write_json(DATA / "plugins" / f"{cls.id}.json", stored)
+        plugin.config.update(stored)
         self.plugins[cls.id] = plugin
         if plugin.private_state:
             self.private_state_ids.add(cls.id)
@@ -104,11 +110,14 @@ class Host:
     async def start(self):
         self.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=8))
         self.discover()
+        self.usage.refresh()
+        self.appearance = asyncio.create_task(self._follow_appearance())
         for plugin in self.plugins.values():
             if self.enabled(plugin):
                 await self._start(plugin)
 
     async def stop(self):
+        self.appearance.cancel()
         for plugin in list(self.plugins.values()):
             await self._stop(plugin)
         await self.vision.close()
@@ -128,6 +137,15 @@ class Host:
         if plugin.interval:
             self.kicks[plugin.id] = asyncio.Event()
             self.tasks[plugin.id] = asyncio.create_task(self._poll(plugin))
+
+    async def _follow_appearance(self):
+        # The PC's accent and light or dark choice, for the editor and the screens that follow them.
+        while True:
+            try:
+                self.set_state("appearance", await asyncio.to_thread(appearance.read))
+            except Exception as e:
+                print(f"appearance: {e!r}", flush=True)
+            await asyncio.sleep(10)
 
     async def _stop(self, plugin):
         task = self.tasks.pop(plugin.id, None)
@@ -149,7 +167,7 @@ class Host:
         kick = self.kicks[plugin.id]
         task = asyncio.current_task()
         while True:
-            if plugin.always or self.clients:
+            if (plugin.always or self.clients) and self.usage.wants(plugin):
                 try:
                     state = await plugin.poll()
                     if task.cancelling():
@@ -186,6 +204,7 @@ class Host:
         if plugin and self.enabled(plugin):
             await self._stop(plugin)
         self.kicks.pop(plugin_id, None)
+        self.usage.changed()
         self.extension_errors.pop(plugin_id, None)
         self.set_state("extension_updates", [u for u in self.state.get("extension_updates") or [] if u["slug"] != plugin_id])
         self.publish("manifest", {})
@@ -200,6 +219,7 @@ class Host:
             (self.disabled.discard if on else self.disabled.add)(plugin_id)
         save_disabled(self.disabled, self.opted)
         await (self._start(plugin) if on else self._stop(plugin))
+        self.usage.changed()
         self.publish("manifest", {})
 
     async def set_config(self, plugin_id, values):
@@ -211,6 +231,7 @@ class Host:
         write_json(DATA / "plugins" / f"{plugin_id}.json", plugin.config)
         if self.enabled(plugin):
             await plugin.configure()
+            self.usage.changed()
             self.kick(plugin_id)
         self.publish("manifest", {})
 
@@ -246,12 +267,13 @@ class Host:
                 "version": None if p.builtin or not p.folder else market.installed_tag(p.folder),
                 "actions": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("action").items()] if on else [],
                 "controls": [{**self._meta(m, loc), "id": f"{p.id}.{k}"} for k, (m, _) in p.declared("control").items()] if on else [],
-                "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if on else [],
-                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if on else [],
+                "widgets": [{"fields": [], **i18n.translate_widget(w, loc)} for w in p.widgets] if on or admin else [],
+                "presets": [i18n.translate_widget(x, loc) for x in self._presets(p)] if on or admin else [],
                 "strings": i18n.catalog(loc) if on and loc else {},
                 "script": f"/ext/{p.id}/widget.js" if on and p.folder and (p.folder / "widget.js").exists() else None,
                 "style": f"/ext/{p.id}/widget.css" if on and p.folder and (p.folder / "widget.css").exists() else None,
                 "credits": [{"name": name, "url": url} for name, url in p.credits],
+                "setup_help": i18n.t(p.setup_help, loc) if p.setup_help else None,
                 "adds": {
                     "widgets": len(p.widgets),
                     "presets": sum(not x.get("hidden") for x in self._presets(p)),
@@ -264,6 +286,7 @@ class Host:
                 entry["settings"] = [i18n.translate_field(f, loc) for f in p.settings]
                 entry["config"] = {f["key"]: ("" if f["kind"] == "secret" else p.config.get(f["key"])) for f in p.settings}
                 entry["secrets_set"] = [f["key"] for f in p.settings if f["kind"] == "secret" and p.config.get(f["key"])]
+                entry["missing"] = p.missing_settings()
             out.append(entry)
         if admin:
             for pid, error in self.extension_errors.items():
@@ -354,7 +377,7 @@ class Host:
             self.taps.popitem(last=False)
         item["tap"] = True
 
-    def notify(self, app, title, body="", sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None, safe=None):
+    def notify(self, app, title, body="", sticky=False, *, approval_id=None, until=None, open=None, page=None, actions=None, kind=None, safe=None, ips=None):
         now = time.time()
         item = {"id": f"x{now}", "app": app, "title": title, "body": body, "time": now, "sticky": sticky}
         if safe is not None:
@@ -369,10 +392,10 @@ class Host:
             item["page"] = page
         if actions:
             self.tap(item, actions)
-        if self.notify_sink:
+        if self.notify_sink and ips is None:
             self.notify_sink(item)
         else:
-            self.publish("notify", item)
+            self.publish("notify", item, ips)
         self._chime(kind)
 
     def _chime(self, kind):
@@ -398,6 +421,10 @@ class Host:
         cfg = deck.clean(cfg)
         deck.save(cfg)
         self.deck = cfg
+        self.usage.changed()
+        automations = getattr(self, "automations", None)
+        if automations:
+            automations.wake.set()
         self.publish("deck", cfg)
         self.kick()
 
@@ -424,6 +451,7 @@ class Host:
                     out["errors"].append(i18n.t("core.action_unavailable_action", action=a.get("do")))
                     continue
                 meta, fn = entry
+                self.usage.touch(a["do"].partition(".")[0])
                 keys = [f["key"] for f in meta["fields"]] + meta.get("legacy", [])
                 params = {k: a[k] for k in keys if k in a}
                 try:
@@ -434,9 +462,12 @@ class Host:
                         out["client"] += result.get("client", [])
                         out["errors"] += result.get("errors", [])
                 except Exception as e:
+                    if not isinstance(e, OSError):
+                        expected = isinstance(e, (RuntimeError, ValueError))
+                        print(f"Action {a['do']} failed: " + (f"{type(e).__name__}: {e}" if expected else traceback.format_exc()), flush=True)
                     plugin = self.plugins.get(a["do"].split(".")[0])
                     loc = plugin.folder / "locales" if plugin and plugin.folder else None
-                    out["errors"].append(f"{i18n.t(meta['label'], loc)}: {e or type(e).__name__}")
+                    out["errors"].append(f"{i18n.t(meta['label'], loc)}: {plain(e, a['do'])}")
         finally:
             _depth.reset(token)
             if budget is not None:
@@ -468,3 +499,15 @@ class Host:
 
 def _dict(value):
     return value if isinstance(value, dict) else {}
+
+
+def plain(e, what=""):
+    """What a screen says when an action fails: the system's own wording goes to the log, not to the toast."""
+    if not isinstance(e, OSError):
+        return str(e) or type(e).__name__
+    print(f"{what}: {type(e).__name__}: {e}", flush=True)
+    if isinstance(e, (FileNotFoundError, PermissionError)):
+        return i18n.t("core.not_available_on_this_pc")
+    if isinstance(e, (ConnectionError, TimeoutError)) or type(e).__module__.startswith("aiohttp"):
+        return i18n.t("core.no_answer")
+    return i18n.t("core.didnt_work_on_this_pc")

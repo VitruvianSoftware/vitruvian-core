@@ -6,6 +6,7 @@ const REFRESH = 15_000;
 const PRIVATE = new Set([401, 403]);
 const MAX_REQUESTS = 3;
 const LIMIT = 80;
+const KEEP = 5 * 60_000;
 
 const requests = new Map();
 let busy = 0;
@@ -25,13 +26,13 @@ function tick() {
       : { error: PRIVATE.has(response.status) ? "private" : "unavailable" })
       .catch(() => ({ error: "unavailable" }))
       .then((result) => {
-        if (requests.get(url) !== entry) return;
+        if (entry.controller !== controller) return;
         entry.at = Date.now();
         entry.result = result;
         for (const notify of entry.listen) notify(result);
       }).finally(() => {
         clearTimeout(timeout);
-        entry.controller = undefined;
+        if (entry.controller === controller) entry.controller = undefined;
         busy--;
         tick();
       });
@@ -44,6 +45,7 @@ function listen(url, callback) {
     entry = { at: 0, listen: new Set() };
     requests.set(url, entry);
   }
+  clearTimeout(entry.drop);
   entry.listen.add(callback);
   if (entry.result) callback(entry.result);
   if (!timer) {
@@ -53,16 +55,17 @@ function listen(url, callback) {
   tick();
   return () => {
     entry.listen.delete(callback);
-    if (!entry.listen.size) {
-      // Do not retain activity details after the last visible consumer leaves.
+    if (entry.listen.size) return;
+    entry.controller?.abort();
+    entry.controller = undefined;
+    // A page reopened soon after shows its last numbers at once while they refresh. Left longer, they are dropped.
+    entry.drop = setTimeout(() => {
       requests.delete(url);
-      entry.controller?.abort();
-    }
-    if (!requests.size) {
+      if (requests.size) return;
       clearInterval(timer);
       timer = undefined;
       document.removeEventListener("visibilitychange", tick);
-    }
+    }, KEEP);
   };
 }
 
@@ -95,7 +98,7 @@ function useActivity(w, period) {
   }, [connected, visible, preview, url, w.activityPrivate]);
   return [ref, preview ? { data: EXAMPLE, preview: true }
     : w.activityPrivate ? { error: "private" }
-    : !connected ? { error: "unavailable" } : visible && result?.url === url ? result : {}];
+    : !connected ? { error: "unavailable" } : (result?.url === url ? result : requests.get(url)?.result) || {}];
 }
 
 function labelFor(key) {

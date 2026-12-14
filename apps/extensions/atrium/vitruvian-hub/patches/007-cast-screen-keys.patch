@@ -1,7 +1,9 @@
+diff --git a/server/dashhub/cast.py b/server/dashhub/cast.py
+index ebd7e3f..4700440 100644
 --- a/server/dashhub/cast.py
 +++ b/server/dashhub/cast.py
-@@ -22,10 +22,14 @@
- TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
+@@ -19,10 +19,14 @@ TOUCH = re.compile(r"hub|smart display|link view|wk9", re.I)
+ SHOW = re.compile(r"profile:[\w-]{1,64}|pages:[\w-]{1,64}(,[\w-]{1,64}){0,99}")
  
  
 -def cast_url(hub_url, show):
@@ -18,17 +20,19 @@
  
  
  def shown(query):
+diff --git a/server/dashhub/routes/preferences.py b/server/dashhub/routes/preferences.py
+index 729a03a..fd339f3 100644
 --- a/server/dashhub/routes/preferences.py
 +++ b/server/dashhub/routes/preferences.py
-@@ -11,6 +11,7 @@
- 
+@@ -12,6 +12,7 @@ from aiohttp import web
+ from ..android import SCREEN_PREFIX
  from .. import i18n, whatsnew
- from ..cast import CastKeeper, cast_url
+ from ..cast import SHOW, CastKeeper, cast_url
 +from .. import screen_key
  from ..market import app_version
  from ..updates import ACTIONS
  from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
-@@ -61,7 +62,7 @@
+@@ -72,7 +73,7 @@ def _casts(value, errors):
  
  def _keepers(app):
      settings, page = app["settings"], app["shown"].get
@@ -37,19 +41,21 @@
              for cast in settings["casts"]}
  
  
+diff --git a/server/dashhub/web.py b/server/dashhub/web.py
+index 192a1ba..cfa3c2d 100644
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -6,7 +6,7 @@
+@@ -10,7 +10,7 @@ from urllib.parse import urlencode, urlsplit
  
  from aiohttp import web
  
--from . import i18n, power
-+from . import i18n, power, screen_key
+-from . import i18n, overlay, power
++from . import i18n, overlay, power, screen_key
+ from .android import AndroidBridge
  from .automations import Automations
  from .cast import shown
- from .host import Host
-@@ -34,7 +34,7 @@
-     queue.ip = req.remote
+@@ -78,7 +78,7 @@ async def events(req):
+     queue.editing = urlsplit(req.headers.get("Referer", "")).path.startswith(EDITORS)
      host.clients.add(queue)
      viewers[req.remote] = viewers.get(req.remote, 0) + 1
 -    req.app["shown"][req.remote] = shown(req.query)

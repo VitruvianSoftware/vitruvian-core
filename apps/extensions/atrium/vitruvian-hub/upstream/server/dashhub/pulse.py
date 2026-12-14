@@ -7,8 +7,10 @@ from .xdg import arun, clean_env, which
 
 NORM = 65536
 WATCHED = re.compile(rb"on (sink|source|card) #|on server")
+MISSING_RECHECK = 60
 _cache = {}
 _watch = None
+_missing = [False]
 
 
 def available():
@@ -26,7 +28,10 @@ async def _subscribe(live):
             proc = await asyncio.create_subprocess_exec("pactl", "subscribe", env=clean_env(), stdin=subprocess.DEVNULL,
                                                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
         except OSError:
-            return
+            _missing[0] = True
+            await asyncio.sleep(MISSING_RECHECK)
+            continue
+        _missing[0] = False
         try:
             live.set()
             async for line in proc.stdout:
@@ -47,6 +52,8 @@ async def _cached(key, read):
         live = asyncio.Event()
         _watch = (asyncio.create_task(_subscribe(live)), live)
     if not _watch[1].is_set():
+        if _missing[0]:
+            raise RuntimeError("pactl not found")
         return await read()
     if key not in _cache:
         _cache[key] = asyncio.ensure_future(read())
@@ -82,6 +89,11 @@ async def _default(kind):
 
 async def set_volume(kind, name, value):
     await arun("pactl", f"set-{kind}-volume", name, f"{round(min(max(float(value), 0.0), 1.0) * 100)}%")
+    _cache.clear()
+
+
+async def set_default(kind, name):
+    await arun("pactl", f"set-default-{kind}", name)
     _cache.clear()
 
 

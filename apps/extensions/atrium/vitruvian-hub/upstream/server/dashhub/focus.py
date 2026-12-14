@@ -165,6 +165,9 @@ def is_fullscreen(cls, caption, maximized, window, monitor):
     return cls.lower() not in SHELL and not (caption and maximized) and fills_monitor(window, monitor)
 
 
+_named = [(None, 0, "")]
+
+
 def _windows(fullscreen, details=False):
     import win32api
     import win32con
@@ -176,7 +179,11 @@ def _windows(fullscreen, details=False):
         if not window:
             return Window()
         pid = win32process.GetWindowThreadProcessId(window)[1]
-        name = name_of(pid)
+        hit = _named[0]
+        if hit[:2] == (window, pid):
+            name = hit[2]
+        else:
+            name = name_of(pid)
         if name in HOSTS:
             others = []
 
@@ -195,6 +202,8 @@ def _windows(fullscreen, details=False):
                 if child_name:
                     name, pid = child_name, owner
                     break
+        elif name:
+            _named[0] = (window, pid, name)
         full = None
         if fullscreen and name:
             try:
@@ -550,6 +559,9 @@ async def foreground(fullscreen=False, details=False):
             window = await (_gnome(details) if kind == "gnome" else _kwin())
             if kind == "kwin" and not details and window is not None:
                 window = Window(window.app, window.fullscreen)
+        elif kind == "windows" and details is not True:
+            # Only the title read sends a message to the window, and a hung window would block it: the rest runs in microseconds.
+            window = _windows(fullscreen, details)
         elif kind:
             reader = {"windows": _windows, "mac": _mac, "x11": _x11_preferred, "hyprland": _hyprland, "sway": _sway}[kind]
             window = await asyncio.to_thread(reader, fullscreen, details)

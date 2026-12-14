@@ -9,12 +9,17 @@ from aiohttp import web
 
 from dashhub.api import LYRICS_STYLE, Plugin, action, field, player
 
-if sys.platform == "win32":
-    from .gsmtc import Backend
-elif sys.platform == "darwin":
-    from .macos import Backend
-else:
-    from .mpris import Backend
+def make_backend(http):
+    if sys.platform == "win32":
+        from .gsmtc import Backend
+
+        return Backend()
+    if sys.platform == "darwin":
+        from .macos import Backend
+    else:
+        from .mpris import Backend
+    return Backend(http)
+
 
 HEADERS = {"User-Agent": "DashHub (https://github.com/alexistb2904/DashHub; contact@alexitb.com)"}
 LOOKUP_TIMEOUT = 8
@@ -247,6 +252,7 @@ class Media(Plugin):
     icon = "music"
     description = "media.title_cover_art_and_playback_controls"
     interval = 1
+    on_demand = True
     credits = [
         ("LRCLIB", "https://lrclib.net"),
         ("Unison", "https://unison.betterlyrics.org"),
@@ -255,6 +261,8 @@ class Media(Plugin):
     ]
     settings = [
         field("prefer", "media.preferred_app", default="Music", kind="select", choices=[["Music", "Apple Music"], ["Spotify", "Spotify"]], help="media.if_several_apps_are_playing_sound") if sys.platform == "darwin" else field("prefer", "media.preferred_app", default="Spotify", help="media.if_several_apps_are_playing_sound"),
+        *([field("mediaremote", "media.system_now_playing_helper", kind="bool", default=False,
+                 help="media.system_now_playing_helper_help")] if sys.platform == "darwin" else []),
         field("ambient", "media.tint_the_whole_interface_to_match", kind="bool", default=False, quick=True),
         field(
             "offset",
@@ -272,6 +280,15 @@ class Media(Plugin):
         ),
         field("words", "media.word_by_word_lyrics_when_available", kind="bool", default=True, quick=True),
         field(
+            "whole",
+            "media.whole_line_without_word_timing",
+            kind="bool",
+            default=False,
+            quick=True,
+            when="words",
+            help="media.whole_line_help",
+        ),
+        field(
             "lyrics",
             "media.look_up_lyrics_online",
             kind="bool",
@@ -281,15 +298,26 @@ class Media(Plugin):
         ),
     ]
     widgets = [
-        player("media.player", "media.player_text", may=["media.toggle", "media.next", "media.prev", "media.seek"]),
+        player("media.player", "media.now_playing_any_app", may=["media.toggle", "media.next", "media.prev", "media.seek"]),
         dict(type="media.lyrics", may=[], label="media.lyrics_text", icon="type", w=6, h=4, fields=[LYRICS_STYLE]),
     ]
 
+    def wanted(self):
+        return bool(self.config.get("ambient"))
+
     async def start(self):
-        self.backend = Backend() if sys.platform == "win32" else Backend(self.http)
+        self._backend = None
         self.last = {}
         self.sent_at = 0
         self.lyrics_cache = {}
+
+    @property
+    def backend(self):
+        if self._backend is None:
+            self._backend = make_backend(self.http)
+            if hasattr(self._backend, "options"):
+                self._backend.options = lambda: self.config
+        return self._backend
 
     @property
     def prefer(self):
@@ -317,6 +345,7 @@ class Media(Plugin):
                 "at": round(time.time(), 2),
                 "ambient": bool(self.config.get("ambient")),
                 "offset": float(self.config.get("offset") or 0),
+                "whole": bool(self.config.get("words", True) and self.config.get("whole")),
                 "pos": round(min(pos, dur) if dur else pos, 1),
                 "dur": round(dur, 1),
             }
@@ -473,7 +502,7 @@ class Media(Plugin):
     def routes(self):
         return [("GET", "art", self.art), ("GET", "lyrics", self.lyrics)]
 
-    @action("toggle", "shared.player_play_or_pause", icon="play", icon_on="pause", short="shared.player_play", active="media.playing")
+    @action("toggle", "shared.player_play_or_pause", icon="play", icon_on="pause", short="shared.player_play_or_pause", active="media.playing")
     async def toggle(self):
         await self.backend.toggle(self.prefer)
 

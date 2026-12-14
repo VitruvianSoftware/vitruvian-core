@@ -46,6 +46,7 @@ class Elgato(Plugin):
     description = "elgato.description"
     icon = "sun"
     interval = 3
+    on_demand = True
     settings = [field("addresses", "elgato.addresses", kind="list", help="elgato.addresses_help")]
     presets = [
         button("elgato.light_action", "sun", "elgato.light", mode="toggle"),

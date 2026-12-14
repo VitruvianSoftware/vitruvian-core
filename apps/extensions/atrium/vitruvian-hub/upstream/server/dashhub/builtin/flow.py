@@ -1,6 +1,6 @@
 import asyncio
 
-from .. import i18n
+from .. import i18n, overlay
 from ..api import Plugin, action, button, field
 from ..logic import convert, render, test_all
 
@@ -76,10 +76,33 @@ class Flow(Plugin):
     @action("notify", "core.show_a_notification_on_the_hub", icon="bell", fields=[
         field("title", "core.title", default=""),
         field("body", "core.message", kind="textarea", help="core.use_a_value_in_braces"),
+        field("screens", "core.which_screens", kind="remote", url="/api/admin/screens", multi=True, help="core.empty_means_every_screen"),
     ])
-    def notify(self, title="", body=""):
+    def notify(self, title="", body="", screens=None):
         state = self.host.state
-        self.host.notify("DashHub", render(title, state) or "DashHub", render(body, state))
+        ips = [s.get("value") if isinstance(s, dict) else s for s in screens or []]
+        self.host.notify("DashHub", render(title, state) or "DashHub", render(body, state), ips=ips or None)
+
+    @action("pc_notify", "core.show_a_notification_on_the_pc", icon="monitor", fields=[
+        field("title", "core.title", default=""),
+        field("body", "core.message", kind="textarea", help="core.use_a_value_in_braces"),
+    ])
+    async def pc_notify(self, title="", body=""):
+        state = self.host.state
+        await overlay.notify(render(title, state) or "DashHub", render(body, state))
+
+    @action("desktop_message", "core.show_a_message_on_the_desktop", icon="window", fields=[
+        field("title", "core.title", default=""),
+        field("body", "core.message", kind="textarea", help="core.use_a_value_in_braces"),
+        field("position", "core.where_on_the_desktop", kind="select", default="top-right",
+              choices=[[key, f"core.spot_{key.replace('-', '_')}"] for key in overlay.SPOTS]),
+        field("seconds", "core.shown_for_seconds", kind="number", default=5),
+    ])
+    def desktop_message(self, title="", body="", position="top-right", seconds=5):
+        if not self.host.managed:
+            raise RuntimeError(i18n.t("core.needs_the_dashhub_app"))
+        state = self.host.state
+        overlay.show(self.host.settings["port"], render(title, state), render(body, state), position, seconds)
 
     @action("page", "core.go_to_page", icon="layers", fields=[field("page", "core.page", kind="page")])
     def page(self, page=None):

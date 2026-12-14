@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import re
+import select
 import struct
 import subprocess
 import threading
@@ -310,3 +311,84 @@ def move(x, y, relative=False):
         ax = round(min(max(float(x) / max(width - 1, 1), 0), 1) * ABS_RANGE)
         ay = round(min(max(float(y) / max(height - 1, 1), 0), 1) * ABS_RANGE)
         _emit(_device("pointer"), [(EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay)])
+
+
+# ---- Passive listener for the keyboard and mouse triggers ----
+
+EVIOCSMASK, EV_MSC = 0x40104593, 4
+WATCH_BUTTONS = BTN | {"back": 0x113, "forward": 0x114} | {f"button{n}": 0x10F + n for n in range(6, 17)}
+HELD = {29: "ctrl", 97: "ctrl", 42: "shift", 54: "shift", 56: "alt", 125: "win", 126: "win"}
+DEVICES, RESCAN = "/dev/input", 5
+
+
+def key_names():
+    names = {code: char for char, code in QWERTY.items()}
+    names |= {code: char.lower() for char, (code, mods) in layout().items() if not mods and not char.isspace()}
+    names |= {code: name for name, code in reversed(KEY.items())} | {code: digit for digit, code in DIGITS.items()}
+    names |= {code: f"f{i + 1}" for i, code in enumerate(FKEYS)} | {code: f"numpad{i}" for i, code in enumerate(NUMPAD)}
+    return names | {code: "mouse:" + name for name, code in WATCH_BUTTONS.items()}
+
+
+class Watch:
+    # Reads the event devices without grabbing them, so every key and click still reaches the desktop.
+    # The kernel is asked to keep pointer movement to itself, so a moving mouse never wakes this thread.
+
+    def __init__(self, emit, fail, mouse):
+        self.emit, self.fail = emit, fail
+        self.quit, self.wake = os.pipe()
+        threading.Thread(target=self._run, daemon=True, name="input-watch").start()
+
+    def stop(self):
+        os.write(self.wake, b"x")
+
+    def _open(self, open_devices):
+        for node in Path(DEVICES).glob("event*"):
+            if str(node) in open_devices:
+                continue
+            try:
+                # DashHub's own virtual keyboard and mouse are left out, so its actions never trigger anything.
+                own = Path(f"/sys/class/input/{node.name}/device/name").read_text().startswith("DashHub virtual")
+            except OSError:
+                own = False
+            try:
+                fd = None if own else os.open(node, os.O_RDONLY | os.O_NONBLOCK)
+            except OSError:
+                fd = None
+            if fd is None:
+                continue
+            nothing = ctypes.create_string_buffer(8)
+            for kind in (EV_REL, EV_ABS, EV_MSC):
+                try:
+                    fcntl.ioctl(fd, EVIOCSMASK, struct.pack("IIQ", kind, 8, ctypes.addressof(nothing)))
+                except OSError:
+                    pass
+            open_devices[str(node)] = fd
+
+    def _run(self):
+        names, open_devices, held, told = key_names(), {}, set(), False
+        while True:
+            self._open(open_devices)
+            if not open_devices and not told:
+                told = True
+                self.fail()
+            ready = select.select([self.quit, *open_devices.values()], [], [], RESCAN)[0]
+            if self.quit in ready:
+                break
+            for fd in ready:
+                try:
+                    data = os.read(fd, EVENT.size * 64)
+                except OSError:
+                    data = b""
+                if not data:
+                    os.close(fd)
+                    open_devices.pop(next(path for path, other in open_devices.items() if other == fd))
+                    continue
+                for _, _, kind, code, value in EVENT.iter_unpack(data[:len(data) - len(data) % EVENT.size]):
+                    if kind != EV_KEY:
+                        continue
+                    if code in HELD:
+                        (held.add if value else held.discard)(code)
+                    elif value == 1 and code in names:
+                        self.emit(frozenset(HELD[c] for c in held), names[code])
+        for fd in (self.quit, self.wake, *open_devices.values()):
+            os.close(fd)

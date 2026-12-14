@@ -1,6 +1,6 @@
 --- a/server/dashhub/host.py
 +++ b/server/dashhub/host.py
-@@ -281,13 +281,15 @@
+@@ -304,13 +304,15 @@
          and a screen without commands also gets what hide_commands() leaves."""
          private = getattr(self, "private_state_ids", ())
          if role == "admin" or (role != "view" and commands

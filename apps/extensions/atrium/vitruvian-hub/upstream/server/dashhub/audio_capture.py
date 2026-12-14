@@ -8,11 +8,14 @@ import sys
 from .audio import RATE, FRAMES, FRAME_TIME
 from .xdg import clean_env
 
+SCALE = 1 / 32768
+
+
 def _pcm16(data):
     samples = array("h", data)
     if sys.byteorder != "little":
         samples.byteswap()
-    return [(samples[i] / 32768, samples[i + 1] / 32768) for i in range(0, len(samples), 2)]
+    return list(zip(map(SCALE.__mul__, samples[0::2]), map(SCALE.__mul__, samples[1::2])))
 
 async def _pulse():
     proc = await asyncio.create_subprocess_exec(
@@ -55,10 +58,10 @@ async def _wasapi():
     endpoint_id = endpoint.GetId()
     client = endpoint.Activate(IAudioClient._iid_, comtypes.CLSCTX_INPROC_SERVER, None).QueryInterface(IAudioClient)
     format = WAVEFORMATEX(1, 2, RATE, RATE * 4, 4, 16, 0)
-    client.Initialize(0, 0x80020000, 1_000_000, 0, byref(format), None)
+    client.Initialize(0, 0x80020000, 3_000_000, 0, byref(format), None)
     capture = client.GetService(byref(IAudioCaptureClient._iid_)).QueryInterface(IAudioCaptureClient)
     loop = asyncio.get_running_loop()
-    last_data, check_device = loop.time(), loop.time() + 2
+    last_data, check_device, held = loop.time(), loop.time() + 2, 0
     client.Start()
     try:
         while True:
@@ -72,6 +75,7 @@ async def _wasapi():
             now = loop.time()
             if packet:
                 last_data = now
+                held = (held + len(packet) // 4) % FRAMES
                 yield _pcm16(packet)
             elif now - last_data >= FRAME_TIME:
                 last_data = now
@@ -80,7 +84,7 @@ async def _wasapi():
                 if devices.GetDefaultAudioEndpoint(0, 1).GetId() != endpoint_id:
                     return
                 check_device = now + 2
-            await asyncio.sleep(.018)
+            await asyncio.sleep(max(.018, (FRAMES - held) / RATE - .01))
     finally:
         with suppress(OSError, comtypes.COMError):
             client.Stop()

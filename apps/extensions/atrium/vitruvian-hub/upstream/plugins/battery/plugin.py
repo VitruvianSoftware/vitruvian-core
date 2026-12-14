@@ -182,9 +182,11 @@ def kind_of(name, source=""):
 class Battery(Plugin):
     id = "battery"
     name = "battery.batteries"
+    category = "windows"
     icon = "battery"
     description = "battery.battery_level_of_wireless_mice_headsets"
     interval = 60
+    reads = ("sonar",)
     settings = [
         field("low", "battery.warn_below_this_level", kind="number", default=15, quick=True, help="battery.use_0_to_turn_warnings_off"),
         field("shown", "battery.devices_to_show", kind="list", default=[], source="battery.names", quick=True,

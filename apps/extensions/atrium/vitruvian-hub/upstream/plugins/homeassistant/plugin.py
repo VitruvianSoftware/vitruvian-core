@@ -188,10 +188,11 @@ class HomeAssistant(Plugin):
     always = True
     name = "homeassistant.name"
     description = "homeassistant.description"
+    setup_help = "homeassistant.setup_help"
     icon = "home"
     settings = [
-        field("url", "homeassistant.address", default="http://homeassistant.local:8123", help="homeassistant.address_help"),
-        field("token", "homeassistant.token", kind="secret", help="homeassistant.token_help"),
+        field("url", "homeassistant.address", default="http://homeassistant.local:8123", help="homeassistant.address_help", required=True),
+        field("token", "homeassistant.token", kind="secret", help="homeassistant.token_help", required=True),
         field("event", "homeassistant.banner_event", default="dashhub_notify", help="homeassistant.banner_event_help"),
         field("persistent", "homeassistant.show_notifications", kind="bool", default=False, help="homeassistant.show_notifications_help"),
         field("alarm_code", "homeassistant.alarm_code", kind="secret", help="homeassistant.alarm_code_help", advanced=True),
@@ -265,13 +266,13 @@ class HomeAssistant(Plugin):
             field("add", "homeassistant.allow_adding", kind="bool", default=True),
             field("done", "homeassistant.show_ticked_items", kind="bool", default=False),
         ]),
-        dict(type="homeassistant.activity", may=[], label="homeassistant.activity", icon="bell", w=4, h=4, fields=[]),
+        dict(type="homeassistant.activity", may=[], label="homeassistant.messages", icon="bell", w=4, h=4, fields=[]),
     ]
     presets = [
-        button("homeassistant.light", "lightbulb", "homeassistant.light", mode="toggle"),
-        slider("homeassistant.brightness", "lightbulb", "homeassistant.brightness"),
-        slider("homeassistant.level", "sliders", "homeassistant.level"),
-        button("homeassistant.scene", "star", "homeassistant.scene"),
+        button("homeassistant.light_action", "lightbulb", "homeassistant.light", mode="toggle"),
+        slider("homeassistant.light_brightness", "lightbulb", "homeassistant.brightness"),
+        slider("homeassistant.device_level", "sliders", "homeassistant.level"),
+        button("homeassistant.scene_action", "star", "homeassistant.scene"),
         button("homeassistant.script", "play", "homeassistant.script"),
         button("homeassistant.lights_off", "lightbulb", "homeassistant.area", what="lights", mode="off"),
         button("homeassistant.ask_assist", "chat", "homeassistant.assist"),
@@ -537,7 +538,8 @@ class HomeAssistant(Plugin):
         areas = await self._try("config/area_registry/list") or []
         devices = await self._try("config/device_registry/list") or []
         shown = await self._try("config/entity_registry/list_for_display") or {}
-        self.services = await self._try("get_services") or {}
+        catalogue = await self._try("get_services") or {}
+        self.services = {domain: dict.fromkeys(catalogue.get(domain) or {}, True) for domain in ("notify", "tts")}
         self.areas = {a["area_id"]: str(a.get("name") or a["area_id"]) for a in areas if a.get("area_id")}
         device_area = {d.get("id"): d.get("area_id") for d in devices}
         self.registry = {e["ei"]: e for e in shown.get("entities") or [] if e.get("ei")}

@@ -1,6 +1,6 @@
 --- a/plugins/agents/approval_hook.py
 +++ b/plugins/agents/approval_hook.py
-@@ -51,8 +51,6 @@
+@@ -108,9 +108,7 @@
          return {"permissionDecision": behavior or "ask"} if name == "PermissionRequest" else {}
      if agent == "muse":
          return {"permissionDecision": behavior} if behavior else None if name == "PermissionRequest" else {}
@@ -10,3 +10,4 @@
 +    if agent in ("antigravity", "gemini"):
          return {}
      return result if output else None
+ 

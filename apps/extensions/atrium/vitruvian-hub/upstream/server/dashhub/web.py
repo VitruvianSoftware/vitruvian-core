@@ -1,19 +1,27 @@
 import asyncio
 import os
+import platform
 import sys
 import threading
 import time
+from collections import deque
+
+from urllib.parse import urlencode, urlsplit
 
 from aiohttp import web
 
-from . import i18n, power, screen_key
+from . import i18n, overlay, power, screen_key
+from .android import AndroidBridge
 from .automations import Automations
 from .cast import shown
-from .host import Host
+from .companion import Companions
+from .host import Host, plain
+from .market import app_version
 from .updates import Updates
+from .usage import EDITORS
 from .paths import ICONS, PLUGINS, WEB, free_port, load_settings, local_ip, raw_settings, save_settings
 from .routes import TABLES
-from .routes.base import RESTART, EXT_TYPES, NO_CACHE, CLOCK_SYNC_INTERVAL, access, guard, lens, _host, _widget, _sse, _announce
+from .routes.base import LOCAL, RESTART, EXT_TYPES, NO_CACHE, CLOCK_SYNC_INTERVAL, access, follow_names, guard, lens, screen_of, _host, _widget, _sse, _announce
 from .routes.extensions import _extension_updates
 from .routes.preferences import _keepers
 
@@ -25,6 +33,41 @@ async def hub_page(_):
     return web.FileResponse(WEB / "index.html", headers=NO_CACHE)
 
 
+# The colour of DESIGN.md's ground: the status bar and the splash screen of a screen added to a home screen.
+APP_GROUND = "#08070d"
+
+
+def app_manifest(query):
+    """The web app manifest of the Hub page. A screen pinned to a profile or to some pages keeps them once added to its home screen."""
+    pinned = {kind: query[kind] for kind in ("profile", "pages") if query.get(kind)}
+    start = "/" + ("?" + urlencode(pinned, safe=",") if pinned else "")
+    icons = [{"src": "/app-icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+             {"src": "/app-icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+             {"src": "/app-icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}]
+    return {"id": start, "name": "DashHub", "short_name": "DashHub", "lang": i18n.current(), "start_url": start, "scope": "/",
+            "display": "fullscreen", "display_override": ["fullscreen", "standalone"], "orientation": "any",
+            "theme_color": APP_GROUND, "background_color": APP_GROUND, "icons": icons}
+
+
+@routes.get("/manifest.webmanifest")
+async def web_app_manifest(req):
+    return web.json_response(app_manifest(req.query), content_type="application/manifest+json", headers=NO_CACHE)
+
+
+def _shell_file(name):
+    async def handler(_):
+        path = WEB / name
+        if not path.is_file():
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers=NO_CACHE)
+    return handler
+
+
+# Only registered where the browser allows it (localhost, or HTTPS): it shows offline.html when the PC can't be reached.
+routes.get("/sw.js")(_shell_file("sw.js"))
+routes.get("/offline.html")(_shell_file("offline.html"))
+
+
 @routes.get("/api/events")
 async def events(req):
     host, settings, viewers = _host(req), req.app["settings"], req.app["viewers"]
@@ -32,6 +75,7 @@ async def events(req):
     await resp.prepare(req)
     queue = asyncio.Queue()
     queue.ip = req.remote
+    queue.editing = urlsplit(req.headers.get("Referer", "")).path.startswith(EDITORS)
     host.clients.add(queue)
     viewers[req.remote] = viewers.get(req.remote, 0) + 1
     req.app["shown"][req.remote] = screen_key.mark(req.remote, req.query, shown(req.query))
@@ -100,6 +144,8 @@ def _screen_deck(cfg, role, req):
 
     shared = _activity_shared(req)
     out["pages"] = [{**page, "widgets": [activity_share(w, shared=shared) for w in page["widgets"]]} for page in cfg.get("pages", [])]
+    screen = screen_of(req.app["settings"], req.remote) or {}
+    out["screen"] = {k: screen[k] for k in ("side", "size", "show") if screen.get(k)}
     return out
 
 
@@ -210,13 +256,22 @@ async def control(req):
         raise web.HTTPNotFound()
     if widget.get("review"):
         raise web.HTTPForbidden()
-    await host.set_control(widget, (await req.json())["value"])
+    try:
+        await host.set_control(widget, (await req.json())["value"])
+    except OSError as e:
+        said = plain(e, widget.get("control"))
+        raise web.HTTPBadRequest(text=said[:1].upper() + said[1:]) from None
     return web.json_response({"ok": True})
 
 
 @routes.post("/api/tap/{wid}")
 async def tap(req):
-    host, widget = _host(req), _widget(req)
+    host = _host(req)
+    # A notification's tap comes here too: its id names what the plugin attached, never a widget.
+    attached = host.taps.get(req.match_info["wid"])
+    if attached:
+        return web.json_response(await host.run(attached))
+    widget = _widget(req)
     entry = host.controls.get(widget.get("control"))
     if not entry or not entry[0].get("tap"):
         raise web.HTTPNotFound()
@@ -232,15 +287,6 @@ async def widget_do(req):
     if not host.widget_may(widget, body.get("do", "")):
         raise web.HTTPForbidden()
     return web.json_response(await host.run([body]))
-
-
-@routes.post("/api/tap/{nid}")
-async def notification_tap(req):
-    host = _host(req)
-    actions = host.taps.get(req.match_info["nid"])
-    if not actions:
-        raise web.HTTPNotFound()
-    return web.json_response(await host.run(actions))
 
 
 @routes.get("/ext/{pid}/{file}")
@@ -267,6 +313,28 @@ async def extension_route(req):
                 return await handler(req)
     raise web.HTTPNotFound()
 
+
+
+@routes.get("/overlay")
+async def overlay_page(req):
+    if req.remote not in LOCAL:
+        raise web.HTTPForbidden()
+    return web.Response(text=overlay.page(req.query.get("id", "")), content_type="text/html", headers=NO_CACHE)
+
+
+@routes.post("/api/client-error")
+async def client_error(req):
+    seen, now = req.app["client_errors"], time.monotonic()
+    if len(seen) == seen.maxlen and now - seen[0] < 60:
+        raise web.HTTPTooManyRequests()
+    seen.append(now)
+    try:
+        body = await req.json()
+    except ValueError:
+        raise web.HTTPBadRequest() from None
+    text = " ".join(str(body.get("message") if isinstance(body, dict) else "").split())[:600]
+    print(f"Screen {req.remote} error: {text}", flush=True)
+    return web.json_response({"ok": True})
 
 
 @routes.get("/app")
@@ -315,6 +383,7 @@ async def _close_streams(app):
         agents.defer_pending_approvals()
     for queue in list(app["host"].clients):
         queue.put_nowait((None, None))
+    app["companion"].notify()
     await app["host"].audio.close()
 
 
@@ -335,6 +404,7 @@ def _on_power(app, loop, event):
 async def _watch_address(app):
     while True:
         await asyncio.sleep(10)
+        app["companion"].sweep(app["android"].screen)
         if raw_settings()["pc_ip"] not in ("", "auto"):
             continue
         current = await asyncio.to_thread(local_ip, app["settings"]["hub_ip"] or "192.168.0.1")
@@ -347,14 +417,18 @@ async def _watch_address(app):
 
 async def _lifecycle(app):
     await app["host"].start()
+    host = app["host"]
+    print("Extensions on: " + (", ".join(sorted(p.id for p in host.plugins.values() if host.enabled(p) and not p.builtin)) or "none"), flush=True)
     app["automations"].start()
     for keeper in app["casts"].values():
         keeper.start(force=app["recast"])
     power.watch(lambda event: _on_power(app, app["loop"], event))
     watcher = asyncio.create_task(_watch_address(app))
+    names = asyncio.create_task(follow_names(app))
     checker = asyncio.create_task(_extension_updates(app))
     yield
     watcher.cancel()
+    names.cancel()
     checker.cancel()
     await app["automations"].stop()
     for keeper in app["casts"].values():
@@ -365,17 +439,24 @@ async def _lifecycle(app):
 
 def make_app(settings, managed=False):
     from .vision_packs import OCRInstall
+    from .routes.device_names import DeviceNames
     from .routes.vision import PREVIEW_STATE, PreviewState
 
     ICONS.mkdir(parents=True, exist_ok=True)
     settings["hub_url"] = f"http://{settings['pc_ip']}:{settings['port']}/"
     app = web.Application(middlewares=[guard(settings)], client_max_size=2_000_000)
     app["settings"] = settings
+    app["android"] = AndroidBridge()
     app["refused"] = {}
+    app["device_names"] = DeviceNames()
+    app["client_errors"] = deque(maxlen=20)
     app["viewers"] = {}
     app["shown"] = {}
     app["managed"] = managed
     app["host"] = Host(settings)
+    app["companion"] = Companions(app["host"].data / "companions.json")
+    settings["_companion_screen"] = app["companion"].screen_for
+    app["host"].managed = managed
     app["ocr_install"] = OCRInstall(app["host"].data)
     app[PREVIEW_STATE] = PreviewState()
 
@@ -384,12 +465,15 @@ def make_app(settings, managed=False):
     app["automations"] = app["host"].automations = Automations(app["host"])
     app["casts"] = _keepers(app)
     app["stop"] = asyncio.Event()
+    app["names_changed"] = asyncio.Event()
     app["exit"] = None
     for table in (routes, *TABLES):
         app.add_routes(table)
     if (WEB / "assets").exists():
         app.router.add_static("/assets", WEB / "assets")
     app.router.add_static("/icons", ICONS)
+    if (WEB / "app-icons").exists():
+        app.router.add_static("/app-icons", WEB / "app-icons")
     app.cleanup_ctx.append(_lifecycle)
     app.on_shutdown.append(_close_streams)
     return app
@@ -412,16 +496,22 @@ async def _run(state):
         print(f"Port {settings['port']} is busy, switching to port {port}.", flush=True)
         save_settings({"port": port})
         return RESTART
+    app["android"].runner = runner
     state["app"], state["loop"] = app, asyncio.get_running_loop()
     if state["managed"] and not state.get("listening"):
         state["listening"] = True
         _listen_stdin(state)
     _announce(app, "ready")
-    print(f"DashHub is listening on port {settings['port']}.", flush=True)
+    version = app_version(app["updates"].snapshot()) or "dev"
+    print(f"DashHub {version} is listening on port {settings['port']} ({platform.platform()}, Python {platform.python_version()}).", flush=True)
     try:
         await app["stop"].wait()
     finally:
-        await runner.cleanup()
+        try:
+            async with app["android"].lock:
+                await app["android"].stop(settings)
+        finally:
+            await runner.cleanup()
     return app["exit"]
 
 

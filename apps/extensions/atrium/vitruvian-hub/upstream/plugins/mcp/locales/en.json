@@ -1,0 +1,10 @@
+{
+  "mcp.name": "AI assistants (MCP)",
+  "mcp.description": "Let an AI app on this PC, such as Claude or Cursor, work on your deck with you. Ask it for a button or a whole page and it builds them, with your real scenes, devices and apps. It can also press your buttons, read what your screens show and turn extensions on. Only an app on this PC that has the address below can connect.",
+  "mcp.what_it_may_do": "What the AI may do",
+  "mcp.what_it_may_do_help": "An AI that can change the deck can also run any action, since it could add a button and press it. Ask it to undo and it puts the deck back the way it was.",
+  "mcp.only_look": "Only look",
+  "mcp.look_and_use_the_deck": "Look, press your buttons and show messages",
+  "mcp.use_and_change_the_deck": "All of that, plus change the deck and its extensions",
+  "mcp.add_this_address_to_your_ai_app": "Add this address to your AI app as an MCP server (HTTP), and keep it to yourself: {url} (setup guide: dashhub.alexistb.com/docs/mcp)"
+}
