@@ -745,7 +745,6 @@ pub fn is_test_file(file: &str) -> bool {
         || file == "src/input/testDoubles.mjs"
         || file == "src/layers/recentImagery/testDoubles.mjs"
         || file == "src/layers/wildlifeSightings/renderPerformanceFixtures.mjs"
-        || file == "src/overlays/worldOverlayAllocation.worker.mjs"
 }
 
 pub fn is_source_file(file: &str) -> bool {

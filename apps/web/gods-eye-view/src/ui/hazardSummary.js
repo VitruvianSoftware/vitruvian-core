@@ -20,8 +20,8 @@
  * SOFTWARE.
  */
 
-import { formatNumber, t } from '../i18n/index.js';
-import { contextAgeText, frpNumber, utcStamp } from './contextTime.js';
+import { formatNumber, formatUtcStamp, t } from '../i18n/index.js';
+import { contextAgeText, frpNumber } from './contextTime.js';
 import { cardFactText, factLabel, factValue } from './stores/entityCard.js';
 
 const joined = (...parts) => parts.filter(Boolean).join(' · ');
@@ -117,7 +117,7 @@ function quakeSummary(card, facts) {
             ],
           },
     rows: [
-      at !== null && { label: t('Time'), value: utcStamp(at) },
+      at !== null && { label: t('Time'), value: formatUtcStamp(at) },
       magnitude !== null && {
         label: t('Magnitude'),
         value: joined(t('M {n}', { n: mag }), severity),
@@ -177,7 +177,7 @@ function fireSummary(card, facts, module) {
         value: source,
         fields: ['satellite', 'sensor'],
       },
-      at !== null && { label: t('Detected'), value: utcStamp(at) },
+      at !== null && { label: t('Detected'), value: formatUtcStamp(at) },
     ].filter(Boolean),
   };
 }

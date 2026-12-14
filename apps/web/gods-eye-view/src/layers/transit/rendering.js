@@ -30,6 +30,7 @@ import {
 } from '../../render/rendererOf.js';
 import { poseSignature } from '../../render/camera/poseSignature.js';
 import { heightsOf } from '../../queries/heights.js';
+import { createCoverageMarkers } from '../../data/coverageMarkers.js';
 import { fromDegreesInto } from '../../geo/ellipsoid.js';
 import { liftedForHorizonInto } from '../../geo/horizon.js';
 import { Vec3 } from '../../geo/vector.js';
@@ -153,11 +154,12 @@ export function createRendering({ state, services, parts }) {
   function createMarkers(viewer) {
     destroyMarkers(viewer);
     const draw = drawOf(viewer);
+    const stillOrder = services.sprites.spriteDrawOrder('transit');
     state._stillIcons = draw.icons({
       id: `transit:${instance}:still`,
       blend: 'translucent',
       show: false,
-      drawOrder: services.sprites.spriteDrawOrder('transit'),
+      drawOrder: stillOrder,
     });
     state._movingIcons = draw.icons({
       id: `transit:${instance}:moving`,
@@ -180,6 +182,17 @@ export function createRendering({ state, services, parts }) {
     state._stillIcons.set([]);
     state._movingIcons.set([]);
     state._markersShown = false;
+    // One marker per covered feed, shown while the camera is too high for
+    // vehicles (viewport.js): the globe shows where the layer has vehicles.
+    state._coverage = createCoverageMarkers({
+      viewer,
+      id: `transit:${instance}:coverage`,
+      layerId: 'transit',
+      drawOrder: stillOrder,
+      color: TRANSIT_MODE_COLORS.tram,
+      requestRender: governorRequestRender,
+      navigation: () => state._runNavigation,
+    });
   }
 
   /** Show both sets. */
@@ -218,6 +231,8 @@ export function createRendering({ state, services, parts }) {
       state._movingIcons.dispose();
       state._movingIcons = null;
     }
+    state._coverage?.dispose();
+    state._coverage = null;
     state._markersShown = false;
   }
 
@@ -1001,7 +1016,7 @@ export function createRendering({ state, services, parts }) {
     // frames on — it is not moving.
     const working = state._enabled && state._moving.size > 0;
     if (working && !state._renderHeld) {
-      holdContinuousRender('transit');
+      holdContinuousRender('transit', { maxFps: 30 });
       state._renderHeld = true;
     } else if (!working && state._renderHeld) {
       releaseContinuousRender('transit');

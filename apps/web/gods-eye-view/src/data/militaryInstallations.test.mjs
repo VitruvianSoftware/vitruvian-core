@@ -332,6 +332,7 @@ async function runInstallationLoad({
   const originalWindow = globalThis.window;
   const originalFetch = globalThis.fetch;
   const requests = [];
+  const tileRequests = [];
   const contextEvents = [];
   _resetRenderGovernorForTest();
   globalThis.document = { addEventListener() {}, removeEventListener() {} };
@@ -345,6 +346,14 @@ async function runInstallationLoad({
     const href = String(url);
     if (href.includes('/api/terrain/heights')) {
       return { ok: true, status: 200, json: async () => ({ results: [] }) };
+    }
+    if (href.includes('tiles.openfreemap.org')) {
+      tileRequests.push(href);
+      return {
+        ok: false,
+        status: 503,
+        json: async () => ({ error: failWith || 'tiles unavailable' }),
+      };
     }
     requests.push(href);
     if (failWith) {
@@ -413,6 +422,7 @@ async function runInstallationLoad({
 
   return {
     requests,
+    tileRequests,
     cameraFlights,
     // Each drawn site's carrier: its id, and its record of what the tracked
     // card and the shared selection read.

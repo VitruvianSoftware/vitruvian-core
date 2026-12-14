@@ -94,6 +94,7 @@ export class ShareLinkManager {
     viewer,
     {
       onRestore,
+      onExplicitHeading,
       isNavigationCurrent,
       cancelOwnedNavigation,
       initialShareCode = null,
@@ -112,6 +113,8 @@ export class ShareLinkManager {
     this.rejectedShareCode = null;
     this._followSubjectProvider = null;
     this._onRestore = onRestore; // callback: ({ style, bloom, sharpen }) => void
+    this._onExplicitHeading =
+      typeof onExplicitHeading === 'function' ? onExplicitHeading : null;
     this._debounceTimer = null;
     this._currentStyle = 'normal';
     this._bloomEnabled = false;
@@ -457,6 +460,7 @@ export class ShareLinkManager {
       status: applyCamera ? 'superseded' : 'skipped',
     });
     if (applyCamera && this._isNavigationCurrent(navigationToken)) {
+      this._onExplicitHeading?.(state.heading);
       const restoreGeneration = ++this._restoreGeneration;
       let settleCamera;
       cameraPromise = new Promise((resolve) => {

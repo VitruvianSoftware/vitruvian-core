@@ -245,6 +245,8 @@ export function flowSegmentsToRoads(segments) {
         roadCategory: segment.roadCategory,
       },
       oneway: segment.coverage === 'full' ? 0 : 1,
+      paired: segment.coverage === 'full',
+      leftHandTraffic: Boolean(segment.leftHandTraffic),
       flow: { level: segment.trafficLevel, closure: segment.closure === true },
       directFlow: true,
     };
@@ -252,8 +254,10 @@ export function flowSegmentsToRoads(segments) {
       segment.coverage !== 'full' &&
       sides &&
       pairedSampleShare(segment, sides) >= 0.5
-    )
+    ) {
       road.densityWeight = 0.5;
+      road.paired = true;
+    }
     return road;
   });
 }
@@ -369,6 +373,7 @@ export function createHybridFill(segments) {
         ...fill,
         coordinates: piece,
         oneway: direction,
+        paired: !road.oneway,
         // A two-way road's single direction keeps its half share of dots.
         densityWeight: road.oneway ? 1 : 0.5,
       })),

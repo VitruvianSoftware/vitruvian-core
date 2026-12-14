@@ -62,6 +62,13 @@ pub const MIRRORED_GROUPS: &[&str] = &[
     "starlink",
 ];
 
+/// Catalog groups the client reads from a route of their own, not from
+/// CelesTrak, so the mirror has nothing to carry for them: `classified` comes
+/// from amateur observers' element sets (`/api/satellites/classified`,
+/// server/providers/space/amateurSatellites.js). The scan checks the client
+/// still routes each one away from `/api/celestrak/`.
+pub const OWN_ROUTE_GROUPS: &[&str] = &["classified"];
+
 /// CelesTrak 403s bulk groups (`active`) without a descriptive User-Agent.
 pub const USER_AGENT: &str =
     "vitruvian-core-gods-eye-view-tle-mirror/1.0 (+https://github.com/VitruvianSoftware/vitruvian-core)";
@@ -487,6 +494,20 @@ pub fn verify_client_groups_mirrored(app_root: &Path) -> Result<Vec<String>, Str
     }
     for g in scan_literal_celestrak_groups(&app_root.join("src")) {
         requested.insert(g);
+    }
+
+    if !OWN_ROUTE_GROUPS.is_empty() && requested.iter().any(|g| OWN_ROUTE_GROUPS.contains(&g.as_str())) {
+        let source_src = std::fs::read_to_string(app_root.join("src/layers/satellites/source.js"))
+            .map_err(|e| format!("Cannot read src/layers/satellites/source.js: {}", e))?;
+        for g in OWN_ROUTE_GROUPS {
+            if requested.contains(*g) && !source_src.contains(&format!("'/api/satellites/{}'", g)) {
+                return Err(format!(
+                    "the client no longer reads {} from /api/satellites/{}; mirror it or drop it from OWN_ROUTE_GROUPS",
+                    g, g
+                ));
+            }
+        }
+        requested.retain(|g| !OWN_ROUTE_GROUPS.contains(&g.as_str()));
     }
 
     if !requested.contains("stations") || !requested.contains("active") {

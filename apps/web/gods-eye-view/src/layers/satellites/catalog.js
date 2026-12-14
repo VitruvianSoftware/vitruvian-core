@@ -21,6 +21,7 @@
  */
 
 import { gstime } from 'satellite.js';
+import { satelliteOrbitClass } from '../../data/satelliteClass.js';
 import { noradIdFromSatnum } from '../../sources/tle.js';
 import {
   elementsCosparId,
@@ -159,6 +160,10 @@ export function createCatalog({ state: layerState, services, parts, source }) {
             name: entry.name,
             satrec,
             group: 'dense',
+            groups: ['starlink'],
+            constellation: 'starlink',
+            countryCode: 'US',
+            orbitClass: satelliteOrbitClass(satrec),
             launchYear: elementsLaunchYear(entry),
             line1: entry.line1,
             cosparId: elementsCosparId(entry),

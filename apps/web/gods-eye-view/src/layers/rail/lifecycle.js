@@ -58,6 +58,18 @@ export function createLifecycle({ state, services, parts, timetable }) {
     icon: '🚆',
     source: 'GTFS-RT',
 
+    /**
+     * The shell's services: `runNavigation(navigate)` runs a covered feed's
+     * flight as an explicit camera action, as the other camera controls are.
+     * @param {{ runNavigation?: Function }|null} shellServices
+     */
+    attachShellServices(shellServices) {
+      state._runNavigation =
+        typeof shellServices?.runNavigation === 'function'
+          ? shellServices.runNavigation
+          : null;
+    },
+
     /** Create the train icon set. Called once at bootstrap. */
     init(viewer, { panel = null } = {}) {
       state._viewer = viewer;
@@ -86,7 +98,12 @@ export function createLifecycle({ state, services, parts, timetable }) {
       setOverlaySourceVisible(RAIL_SELECTED_OVERLAY_SOURCE_ID, true);
       setOverlaySourceVisible(RAIL_STOP_OVERLAY_SOURCE_ID, true);
       parts.selection.installClickHandler(viewer);
-      registerPickOwner('rail', (pickedId) => state._trains.has(pickedId));
+      registerPickOwner(
+        'rail',
+        (pickedId) =>
+          state._trains.has(pickedId) ||
+          state._coverage?.feedOf(pickedId) != null,
+      );
       // Skip when already listening; watchCamera attaches only when the viewer
       // has a camera, so a later enable retries.
       if (!state._cameraChangedOff) parts.viewport.watchCamera(viewer);
@@ -125,11 +142,35 @@ export function createLifecycle({ state, services, parts, timetable }) {
       parts.rendering.reset();
       parts.routes.hideAll();
       parts.rendering.showMarkers(false);
+      state._coverage?.show(false);
       state._altitudeGateOpen = false;
       if (state._renderHeld) {
         releaseContinuousRender('rail');
         state._renderHeld = false;
       }
+    },
+
+    /** Set or clear constrained-device train volume cap (null = desktop default). */
+    setVolumeCap(cap) {
+      const prevCap = parts.ingestion.effectiveTrainCap();
+      state._volumeCap = cap && typeof cap === 'object' ? cap : null;
+      const nextCap = parts.ingestion.effectiveTrainCap();
+      if (nextCap === prevCap) return;
+      if (nextCap < prevCap) {
+        parts.ingestion.reconcileVolumeCap();
+      } else {
+        state._capWarned = false;
+        if (state._enabled && state._activeFeeds.size > 0) {
+          void methods.update();
+        }
+      }
+    },
+
+    /** Confirm rail caches are released while disabled (`disable()` drops all trains and models). */
+    releaseMemory() {
+      if (state._enabled) return false;
+      parts.routes.releaseIdleFeeds?.(Infinity);
+      return true;
     },
 
     /** Manager tick (every RAIL_POLL_MS): sweep, then re-poll active feeds. */

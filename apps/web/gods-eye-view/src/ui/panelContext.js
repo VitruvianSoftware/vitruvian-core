@@ -69,12 +69,7 @@ import { approximatePosition } from './distanceText.js';
 import { cardShown } from './cardsShown.js';
 import { contextRadiusKm, overheadRangeKm } from './contextRadius.js';
 import { imageryInInspect, lastLoadedCounts } from './contextLists.js';
-import {
-  nearbyGroups,
-  ownLayerFirst,
-  readsLocalScope,
-  remembersSeen,
-} from './nearbyGroups.js';
+import { nearbyGroups, ownLayerFirst, remembersSeen } from './nearbyGroups.js';
 import {
   frameMissing,
   layerColorScale,
@@ -119,6 +114,7 @@ import {
   factValue,
   LIST_BEYOND_ROWS,
   LIST_ROWS,
+  readsLocalScope,
   viewMeasure,
   sayWords,
 } from './stores/entityCard.js';
@@ -1144,7 +1140,7 @@ function layerStates(cards, fields, missionsOn, now) {
     )
     .map((row) => {
       const module = cards.layerModule(row.id);
-      const { tone, updatedAt } = presentLayerRow(row);
+      const { tone, updatedAt, atMs } = presentLayerRow(row);
       // Inspect says No imagery for an observed overlay with no frame now.
       const noFrame =
         tone === 'nominal' &&
@@ -1164,7 +1160,9 @@ function layerStates(cards, fields, missionsOn, now) {
         layerName: text(row.name),
         status: noFrame ? 'stale' : tone === 'nominal' ? 'ok' : tone,
         ...(text(detail) && { detail: text(detail) }),
-        updatedAgeMs: updatedAt === null ? null : Math.max(0, now - updatedAt),
+        // At a past time the age counts from that time, as Inspect's tile does.
+        updatedAgeMs:
+          updatedAt === null ? null : Math.max(0, (atMs ?? now) - updatedAt),
         ...(scale && {
           scale: { label: text(scale.label), range: text(scale.range) },
         }),
@@ -1251,7 +1249,12 @@ function viewLists(cards, missionsOn, query, counts, now) {
       if (query && list.status !== 'unavailable' && tone === 'unavailable')
         return { ...list, status: 'unavailable' };
       if (globe && !query) {
-        const known = worldwideCountOf(counts, group.layerId, tone);
+        const known = worldwideCountOf(
+          counts,
+          group.layerId,
+          tone,
+          row?.enabled ? row.stats : null,
+        );
         if (Number.isFinite(known?.count)) {
           const ageMs = Number.isFinite(known.at)
             ? Math.max(0, now - known.at)
@@ -1374,6 +1377,14 @@ function inspectorListMatches(cards, query) {
       ...(list === 'cameras' && {
         scope: current.scope,
         loadedCount: current.loadedCount,
+        ...(current.near && {
+          near: {
+            name: text(current.near.name),
+            lat: round(current.near.lat, 4),
+            lon: round(current.near.lon, 4),
+            radiusKm: round(current.near.radiusKm),
+          },
+        }),
       }),
       items: current.items.slice(0, PANEL_LIST_CAP).map((row) => ({
         layerId,

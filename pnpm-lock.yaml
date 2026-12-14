@@ -961,6 +961,9 @@ importers:
       cesium:
         specifier: 1.147.0
         version: 1.147.0
+      clipper2-ts:
+        specifier: 3.0.0
+        version: 3.0.0
       egm96-universal:
         specifier: ^1.1.1
         version: 1.1.1
@@ -10641,6 +10644,10 @@ packages:
     resolution: {integrity: sha512-CXkMQxU6s9GklO/1f714dkKBMu1lopS1WFF0B8o4AxPykR1hpozxSiUZ5ZUeBjfPgCWqbcNOtZVFhB8Lkfp1+Q==}
     peerDependencies:
       typanion: '*'
+
+  clipper2-ts@3.0.0:
+    resolution: {integrity: sha512-fpWBZ+rP3Hv7B1IfqoNZ2XI1Nc3yxbpAsd+mp+mlo7MQoj1hN83YInLSgy7JxHmUZNtn+QGehvPP9HZEZ+doKA==}
+    engines: {node: '>=14.0.0'}
 
   cliui@7.0.4:
     resolution: {integrity: sha512-OcRE68cOsVMXp1Yvonl/fzkQOyjLSu/8bhPDfQt0e0/Eb283TKP20Fs2MqoPsr9SwA595rRCA+QMzYc9nBP+JQ==}
@@ -34335,6 +34342,8 @@ snapshots:
   clipanion@4.0.0-rc.4(typanion@3.14.0):
     dependencies:
       typanion: 3.14.0
+
+  clipper2-ts@3.0.0: {}
 
   cliui@7.0.4:
     dependencies:

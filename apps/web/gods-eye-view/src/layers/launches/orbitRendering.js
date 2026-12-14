@@ -21,7 +21,7 @@
  */
 
 import { temeToPseudoFixed } from '../../geo/celestial.js';
-import { smoothstep } from '../../geo/vector.js';
+import { hypot2, smoothstep } from '../../geo/vector.js';
 import {
   MISSION_ORBIT_PATTERN_GROUPS,
   MISSION_ORBIT_DASHES_PER_GROUP,
@@ -67,7 +67,7 @@ function drawMissionOrbitPattern(canvas, css, alpha) {
       let visible;
       if (isDot) {
         const across = (t - 0.5) / 0.5;
-        visible = 1 - smoothstep(0.78, 1, Math.hypot(dotAlong, across));
+        visible = 1 - smoothstep(0.78, 1, hypot2(dotAlong, across));
       } else {
         const dashAcross = 1 - smoothstep(0.12, 0.24, Math.abs(t - 0.5));
         visible = dashAlong * dashAcross;

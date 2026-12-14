@@ -119,6 +119,56 @@ test('infrastructure factory preserves identity and creates independent state wi
   });
 });
 
+test('the datacenter layer builds footprints by their size on screen by default, and a presentation override builds them all', async (t) => {
+  const lines = ['dc-a', 'dc-b']
+    .map((id, i) => {
+      const lon = i * 0.02;
+      return JSON.stringify({
+        type: 'Feature',
+        id,
+        properties: {},
+        geometry: {
+          type: 'Polygon',
+          coordinates: [
+            [
+              [lon, 0],
+              [lon + 0.01, 0],
+              [lon + 0.01, 0.01],
+              [lon, 0.01],
+              [lon, 0],
+            ],
+          ],
+        },
+      });
+    })
+    .join('\n');
+  t.mock.method(globalThis, 'fetch', async () => ({
+    ok: true,
+    text: async () => lines,
+  }));
+  for (const [presentation, expected] of [
+    [undefined, 0],
+    [{ datacenters: { footprintMinPx: 0 } }, 2],
+  ]) {
+    const [layer] = createInfrastructureLayers(services(), presentation);
+    const viewer = {
+      scene: { screenSpaceCameraController: { enableInputs: true } },
+    };
+    const fake = bindFakeGroundRenderer(viewer, {
+      eye: { lon: 0, lat: 0, height: 5_000_000 },
+    });
+    fakeInput(viewer);
+    t.after(() => {
+      layer.destroy(viewer);
+      fake.unbind();
+    });
+    await layer.enable(viewer);
+    fake.preRender.raise();
+    assert.equal(fake.set('fills').items.size, expected);
+    assert.equal(layer.getLodDiagnostics().footprints, expected);
+  }
+});
+
 test('dataset URLs still name the complete bundled sources', () => {
   for (const [file, count] of [
     ['datacenters', 4352],
@@ -258,7 +308,7 @@ test('two viewers use their supplied contexts and dispose independently', async 
   assert.equal(hosts[0].records.size, 0);
   assert.equal(hosts[1].records.size, 1);
   assert.equal(instances[0].fake.liveSets().length, 0);
-  assert.equal(instances[1].fake.liveSets().length, 6);
+  assert.equal(instances[1].fake.liveSets().length, 7);
 });
 
 test('consumer build includes only infrastructure code and resolves assets under a non-root base', async () => {
@@ -271,7 +321,7 @@ test('consumer build includes only infrastructure code and resolves assets under
     build: {
       write: false,
       assetsInlineLimit: 0,
-      rollupOptions: {
+      rolldownOptions: {
         input: fileURLToPath(
           import.meta.resolve('gods-eye-view/infrastructure'),
         ),
@@ -286,28 +336,38 @@ test('consumer build includes only infrastructure code and resolves assets under
   // It draws and takes clicks through the renderer's ports: a viewer with no
   // renderer bound draws once the caller has loaded
   // `./render/cesium/unbound`.
-  //
-  // Assert the property the test is named after rather than the exact chunk
-  // composition, which belongs to the bundler: Vite 8 (Rolldown) chunks the
-  // build differently from Vite 6's Rollup, so an exact list breaks on every
-  // chunking change. The ids are Bazel paths (bazel-out/... under test), and
-  // the build resolves the package's own sources, never a dependency's.
-  for (const id of sources) {
-    assert.doesNotMatch(
-      id,
-      /(^|\/)node_modules\//,
-      `${id} comes from a dependency; the consumer build must need none`,
-    );
-  }
-  const names = sources.map((id) => id.split('/').at(-1));
-  for (const name of [
+  assert.deepEqual(sources.map((id) => id.split('/').at(-1)).sort(), [
+    'analystRecordLimit.js',
+    // The Atlas tier resolvers `atlasTiers` reads (pure, no imports).
+    'atlasMarkers.js',
+    'color.js',
+    'contextGeometry.js',
+    'dispatcher.js',
+    'ellipsoid.js',
+    'frustum.js',
+    'geoDistance.js',
+    'geojsonPins.js',
+    'heights.js',
+    'horizon.js',
     'infrastructure.js',
+    'infrastructureData.js',
+    'infrastructureOverlayEntry.js',
+    'inputOwnership.js',
     'localGeojsonCore.js',
     'localGeojsonLod.js',
+    'pickRegistry.js',
     'rendererOf.js',
-  ]) {
-    assert.ok(names.includes(name), `${name} must stay in the consumer build`);
-  }
+    'rhumb.js',
+    'scenePick.js',
+    'sensorPick.js',
+    // The sensor styles' lens and aperture, which a pick maps a click through.
+    'sensorWarp.js',
+    'spatialHierarchy.js',
+    'sphere.js',
+    'spriteOrder.js',
+    'styleStages.js',
+    'vector.js',
+  ]);
   assert.deepEqual(entry.imports, [], 'it reaches no Cesium of its own');
   for (const name of ['datacenters', 'dams']) {
     const asset = output.find(

@@ -27,7 +27,7 @@ import test from 'node:test';
 import { createTestVoiceUi } from '../testSupport/voiceUi.mjs';
 import { GevRealtimeController } from './realtimeController.js';
 import { responseInstructionForToolResult } from './realtimeProtocol.js';
-import { until } from '../testSupport/until.mjs';
+import { turns } from '../testSupport/until.mjs';
 
 function harness(runner) {
   const sent = [];
@@ -108,7 +108,8 @@ test('a reply for several calls is told about the one that failed, though a late
   );
 });
 
-test('a reply stops waiting for a call that never answers once the turn cap passes', async () => {
+test('a reply stops waiting for a call that never answers once the turn cap passes', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, call, done, replies } = harness(async (name) =>
     name === 'set_layer_visibility'
       ? new Promise(() => {})
@@ -119,8 +120,10 @@ test('a reply stops waiting for a call that never answers once the turn cap pass
   await call('control_time');
   done();
   assert.equal(replies().length, 0, 'the reply waits within the cap');
+  await elapse(t, 29);
+  assert.equal(replies().length, 0, 'the reply still waits within the cap');
   // The cap's timer releases the reply.
-  await until(() => replies().length > 0);
+  await elapse(t, 1);
   assert.equal(replies().length, 1);
 });
 
@@ -166,6 +169,19 @@ test("a reply waits only for its own response's calls", async () => {
   assert.equal(replies().length, 1);
 });
 
+/**
+ * Moves mocked time on by `ms`, a millisecond at a time, letting the work
+ * each timer that fires starts run before the next one is due.
+ */
+async function elapse(t, ms) {
+  for (let step = 0; step < ms; step += 1) {
+    await turns();
+    t.mock.timers.tick(1);
+  }
+  await turns();
+}
+
+/** A mocked-time sleep, for a call that takes a while to answer. */
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const outputOf = (sent, callId) =>
   JSON.parse(sent.find((e) => e.item?.call_id === callId).item.output);
@@ -197,7 +213,8 @@ function orderedRunner(cap, run) {
   };
 }
 
-test('a call still waiting its turn is not taken as stuck', async () => {
+test('a call still waiting its turn is not taken as stuck', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const failed = { ok: false, action: 'control_time', error: 'No.' };
   const { controller, sent, call, done, replies } = harness(
     orderedRunner(50, async (name) => {
@@ -211,6 +228,8 @@ test('a call still waiting its turn is not taken as stuck', async () => {
   void call('track_entity');
   const last = call('control_time');
   done();
+  // set_layer_visibility answers at 30 ms; track_entity is passed over at 80.
+  await elapse(t, 100);
   await last;
   // The last call ran after the stuck one and answered for itself.
   assert.deepEqual(outputOf(sent, 'call-response-1-control_time'), failed);
@@ -228,14 +247,15 @@ test('a call still waiting its turn is not taken as stuck', async () => {
   );
 });
 
-test('a lone call that never answers is answered as still running after the cap', async () => {
+test('a lone call that never answers is answered as still running after the cap', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, call, done, replies } = harness(
     async () => new Promise(() => {}),
   );
   controller._turns.callTurnMs = 30;
   void call('set_layer_visibility');
   done();
-  await wait(60);
+  await elapse(t, 60);
   const output = outputOf(sent, 'call-response-1-set_layer_visibility');
   assert.equal(output.ok, false);
   assert.equal(output.stillRunning, true);
@@ -246,7 +266,8 @@ test('a lone call that never answers is answered as still running after the cap'
   );
 });
 
-test('a call whose viewport image never settles still gets its reply after the cap', async () => {
+test('a call whose viewport image never settles still gets its reply after the cap', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, call, done, replies } = harness(async (name) => ({
     ok: true,
     action: name,
@@ -255,11 +276,12 @@ test('a call whose viewport image never settles still gets its reply after the c
   controller.sendVisualContextIfUseful = () => new Promise(() => {});
   void call('set_layer_visibility');
   done();
-  await wait(60);
+  await elapse(t, 60);
   assert.equal(replies().length, 1);
 });
 
-test('a response whose stuck call never settles is forgotten once replied', async () => {
+test('a response whose stuck call never settles is forgotten once replied', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, call, done, replies } = harness(async (name) =>
     name === 'set_layer_visibility'
       ? new Promise(() => {})
@@ -269,7 +291,7 @@ test('a response whose stuck call never settles is forgotten once replied', asyn
   void call('set_layer_visibility');
   await call('control_time');
   done();
-  await wait(60);
+  await elapse(t, 60);
   assert.equal(replies().length, 1);
   assert.equal(controller._turns.responseCalls.size, 0);
 });
@@ -291,21 +313,23 @@ test('calls without a response id share one reply', async () => {
   assert.equal(replies().length, 1);
 });
 
-test('a reset stops the cap of a call without a response id', async () => {
+test('a reset stops the cap of a call without a response id', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, call, done } = harness(
     async () => new Promise(() => {}),
   );
   controller._turns.callTurnMs = 30;
   done();
   void call('set_layer_visibility', null);
-  await wait(5);
+  await elapse(t, 5);
   controller._turns.reset();
   const before = sent.length;
-  await wait(60);
+  await elapse(t, 60);
   assert.equal(sent.length, before, 'nothing is sent after the reset');
 });
 
-test('a call waiting at the globe gates for a reset that never settles is answered as not run', async () => {
+test('a call waiting at the globe gates for a reset that never settles is answered as not run', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, call, done, replies } = harness(async (name) =>
     name === 'zoom_to_globe'
       ? new Promise(() => {})
@@ -324,7 +348,7 @@ test('a call waiting at the globe gates for a reset that never settles is answer
     }),
   });
   done();
-  await wait(100);
+  await elapse(t, 100);
   assert.equal(
     outputOf(sent, 'call-response-1-zoom_to_globe').stillRunning,
     true,
@@ -334,7 +358,8 @@ test('a call waiting at the globe gates for a reset that never settles is answer
   assert.equal(controller._turns.responseCalls.size, 0);
 });
 
-test('a call queued behind another whose turn never comes is still answered', async () => {
+test('a call queued behind another whose turn never comes is still answered', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, call, done, replies } = harness(
     async (name, args, options) => {
       options.onQueued?.();
@@ -344,7 +369,7 @@ test('a call queued behind another whose turn never comes is still answered', as
   controller._turns.callTurnMs = 30;
   void call('set_layer_visibility');
   done();
-  await wait(120);
+  await elapse(t, 120);
   const outputs = sent.filter(
     (e) => e.item?.call_id === 'call-response-1-set_layer_visibility',
   );
@@ -379,7 +404,8 @@ const functionCall = (controller, id, name, args = {}, type = 'arguments') =>
     ),
   });
 
-test('a sibling held at the globe gate behind healthy slow calls still runs', async () => {
+test('a sibling held at the globe gate behind healthy slow calls still runs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const ran = [];
   const { controller, sent, done, replies } = harness(async (name) => {
     ran.push(name);
@@ -395,13 +421,16 @@ test('a sibling held at the globe gate behind healthy slow calls still runs', as
     functionCall(controller, 'time', 'control_time'),
   ];
   done();
+  // 40 + 40 + 1 ms of calls, each well within its 60 ms turn.
+  await elapse(t, 100);
   await Promise.all(all);
   assert.deepEqual(ran, ['zoom_to_globe', 'move_camera', 'control_time']);
   assert.equal(outputOf(sent, 'time').ok, true);
   assert.equal(replies().length, 1);
 });
 
-test('a reset passed over lets its siblings at the gate go ahead', async () => {
+test('a reset passed over lets its siblings at the gate go ahead', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const ran = [];
   const { controller, sent, done, replies } = harness(async (name) => {
     ran.push(name);
@@ -416,6 +445,8 @@ test('a reset passed over lets its siblings at the gate go ahead', async () => {
   });
   const time = functionCall(controller, 'time', 'control_time');
   done();
+  // The reset is passed over at its 30 ms cap.
+  await elapse(t, 40);
   await time;
   assert.equal(outputOf(sent, 'reset').stillRunning, true);
   assert.equal(outputOf(sent, 'rotation').reason, 'globe-reset-failed');
@@ -424,7 +455,8 @@ test('a reset passed over lets its siblings at the gate go ahead', async () => {
   assert.equal(replies().length, 1);
 });
 
-test('a call whose event repeats gets one output', async () => {
+test('a call whose event repeats gets one output', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, done, replies } = harness(async (name) =>
     name === 'zoom_to_globe'
       ? new Promise(() => {})
@@ -446,7 +478,7 @@ test('a call whose event repeats gets one output', async () => {
   for (const type of ['arguments', 'item'])
     void functionCall(controller, 'time', 'control_time', {}, type);
   done();
-  await wait(150);
+  await elapse(t, 150);
   const outputs = sent
     .filter((e) => e.item?.type === 'function_call_output')
     .map((e) => e.item.call_id)
@@ -455,7 +487,8 @@ test('a call whose event repeats gets one output', async () => {
   assert.equal(replies().length, 1);
 });
 
-test('a still-running answer that fails to send leaves the real result to be sent', async () => {
+test('a still-running answer that fails to send leaves the real result to be sent', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let finish;
   const { controller, sent, call, done } = harness(
     () =>
@@ -479,7 +512,7 @@ test('a still-running answer that fails to send leaves the real result to be sen
   const running = call('set_layer_visibility');
   done();
   // Past the cap (30 ms), before the backstop (60 ms).
-  await wait(45);
+  await elapse(t, 45);
   assert.equal(attempts.length, 1);
   assert.equal(attempts[0].stillRunning, true);
   finish({ ok: true, action: 'set_layer_visibility' });
@@ -488,7 +521,8 @@ test('a still-running answer that fails to send leaves the real result to be sen
   assert.equal(attempts[1].ok, true);
 });
 
-test('a call answered as not run while it waited does nothing once released', async () => {
+test('a call answered as not run while it waited does nothing once released', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const ran = [];
   const { controller, sent, done } = harness(async (name) => {
     ran.push(name);
@@ -515,7 +549,7 @@ test('a call answered as not run while it waited does nothing once released', as
     action: 'stop',
   });
   done();
-  await wait(80);
+  await elapse(t, 80);
   assert.equal(outputOf(sent, 'radio').skipped, true);
   turns.globeAdmissionGates.delete('response-1');
   open();
@@ -524,7 +558,8 @@ test('a call answered as not run while it waited does nothing once released', as
   assert.deepEqual(ran, []);
 });
 
-test('after a still-running answer fails to send, the backstop answers the call once', async () => {
+test('after a still-running answer fails to send, the backstop answers the call once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let finish;
   const { controller, sent, call, done } = harness(
     () =>
@@ -547,7 +582,7 @@ test('after a still-running answer fails to send, the backstop answers the call 
   const running = call('set_layer_visibility');
   done();
   // Past the cap (30 ms) and the backstop (60 ms for a lone call).
-  await wait(140);
+  await elapse(t, 140);
   // The call is answered by the backstop, even though its run never settled.
   assert.equal(attempts.length, 2);
   assert.equal(attempts[1].ok, false);
@@ -557,7 +592,8 @@ test('after a still-running answer fails to send, the backstop answers the call 
   assert.equal(attempts.length, 2);
 });
 
-test('a reset after a failed still-running answer leaves no backstop to fire', async () => {
+test('a reset after a failed still-running answer leaves no backstop to fire', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const { controller, sent, call, done } = harness(() => new Promise(() => {}));
   controller._turns.callTurnMs = 30;
   const attempts = [];
@@ -571,10 +607,10 @@ test('a reset after a failed still-running answer leaves no backstop to fire', a
   };
   call('set_layer_visibility');
   done();
-  await wait(40);
+  await elapse(t, 40);
   assert.equal(attempts.length, 1);
   controller._turns.reset();
-  await wait(100);
+  await elapse(t, 100);
   assert.equal(attempts.length, 1, 'nothing answers after the reset');
   assert.equal(
     sent.filter((event) => event.type === 'response.create').length,

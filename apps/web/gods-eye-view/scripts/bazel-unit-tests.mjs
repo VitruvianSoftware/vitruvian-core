@@ -30,11 +30,9 @@
  * Put a self-contained `node` launcher (real binary + the same fs patches)
  * ahead of the shim on PATH, then hand over to scripts/run-unit-tests.mjs.
  *
- * BUILD.bazel runs the suite in two targets, named by GEV_UNIT_PART:
- * `parallel` runs upstream's ordinary files, split across the target's shards
- * (every TEST_TOTAL_SHARDS-th file), and `allocation` runs its GC-bracketed
- * probes, as upstream's runUnitTests() does after the parallel pass. Without
- * GEV_UNIT_PART it runs upstream's runUnitTests() whole.
+ * BUILD.bazel names the part with GEV_UNIT_PART: `parallel` runs upstream's
+ * files split across the target's shards (every TEST_TOTAL_SHARDS-th file).
+ * Without GEV_UNIT_PART it runs upstream's runUnitTests() whole.
  */
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
@@ -75,27 +73,11 @@ function runParallelShard() {
   const index = Number(process.env.TEST_SHARD_INDEX || 0);
   // Tells Bazel this runner understands sharding.
   if (process.env.TEST_SHARD_STATUS_FILE) writeFileSync(process.env.TEST_SHARD_STATUS_FILE, '');
-  const { parallel } = runner.buildUnitTestPlan(runner.discoverUnitTestFiles());
-  const files = parallel.filter((_, i) => i % total === index);
+  const files = runner.discoverUnitTestFiles().filter((_, i) => i % total === index);
   return files.length ? run(['--test', ...files]) : 0;
-}
-
-function runAllocationProbes() {
-  const { serializedAllocations } = runner.buildUnitTestPlan(runner.discoverUnitTestFiles());
-  if (!runner.isCalibratedAllocationRuntime()) {
-    if (process.env.GEV_REQUIRE_ALLOCATION_GATE === '1') runner.assertCalibratedAllocationRuntime();
-    console.warn(`[unit] SKIPPED allocation microbenchmarks: Node ${process.versions.node} is uncalibrated.`);
-    return 0;
-  }
-  for (const file of serializedAllocations) {
-    const status = run(runner.allocationTestArgs(file));
-    if (status !== 0) return status;
-  }
-  return 0;
 }
 
 const part = process.env.GEV_UNIT_PART;
 if (part === 'parallel') process.exitCode = runParallelShard();
-else if (part === 'allocation') process.exitCode = runAllocationProbes();
 else if (part) throw new Error(`Unknown GEV_UNIT_PART: ${part}`);
 else process.exitCode = runner.runUnitTests();

@@ -111,6 +111,8 @@ export function createControlledCamera({
   report,
   thresholds,
   followFrame,
+  keepEarthFramed = true,
+  northLock = true,
   keyTarget = globalThis.document,
 }) {
   const camera = scene.camera;
@@ -203,6 +205,8 @@ export function createControlledCamera({
   });
   const port = made.port;
   if (!followFrame) delete port.followFrame;
+  if (!keepEarthFramed) delete port.controls.keepEarthFramed;
+  if (!northLock) delete port.controls.northLocked;
 
   // Cesium's own controls stay off while the controller drives the camera.
   const ownInput = acquireCameraInput(scene);
