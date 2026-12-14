@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.5...vitruvian-scribe-v0.1.6) (2026-12-14)
+
+
+### Features
+
+* **vitruvian-scribe:** sync upstream Handy to da0efb5e43 ([#6520](https://github.com/VitruvianSoftware/vitruvian-core/issues/6520)) ([14a0e16](https://github.com/VitruvianSoftware/vitruvian-core/commit/14a0e160513a4d9c64f99425a4709326e430f512))
+
 ## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.4...vitruvian-scribe-v0.1.5) (2026-12-14)
 
 
