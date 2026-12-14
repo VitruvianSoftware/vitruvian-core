@@ -21,7 +21,7 @@
 name: Copybara Import PR
 
 # ONE-WAY PR-import for EVERY mirrored component (vitruvian-devx, vitruvian-homelab, vitruvian-slack-mcp,
-# vitruvian-code, oauth-user-inspector) -- SCHEDULED-POLL variant. One matrix leg
+# vitruvian-code, oauth-user-inspector, catalog-userkit) -- SCHEDULED-POLL variant. One matrix leg
 # per component (the authoritative list is the `component:` matrix below).
 #
 # The MONOREPO polls VitruvianSoftware/<component> for open PRs labelled
@@ -76,7 +76,7 @@ on:
     workflow_dispatch:
         inputs:
             only-component:
-                description: "Limit this manual run to one component (vitruvian-devx|vitruvian-homelab|vitruvian-slack-mcp|vitruvian-code|oauth-user-inspector). Empty = all."
+                description: "Limit this manual run to one component (vitruvian-devx|vitruvian-homelab|vitruvian-slack-mcp|vitruvian-code|oauth-user-inspector|catalog-userkit). Empty = all."
                 default: ""
                 required: false
             poll-only:
@@ -95,7 +95,7 @@ jobs:
         strategy:
             fail-fast: false
             matrix:
-                component: [vitruvian-devx, vitruvian-homelab, vitruvian-slack-mcp, vitruvian-code, oauth-user-inspector]
+                component: [vitruvian-devx, vitruvian-homelab, vitruvian-slack-mcp, vitruvian-code, oauth-user-inspector, catalog-userkit]
         # Serialize poll cycles PER COMPONENT so two runs cannot race the same
         # monorepo PR branch / GitHub API. cancel-in-progress:false means a queued
         # cycle waits rather than pre-empting an in-flight import.

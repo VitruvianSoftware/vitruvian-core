@@ -1,0 +1,17 @@
+/* ==UserStyle==
+@name         Visible keyboard focus
+@namespace    https://vitruviansoftware.dev/userkit/catalog
+@version      1.0.0
+@description  Puts a clear ring around whatever has keyboard focus, on every site, including sites that hide it. Mouse clicks stay ring-free. Colour and width are yours to pick.
+@author       Vitruvian Software
+@license      MIT
+@var color uk-focus-ring "Ring colour" #1f6feb
+@var select uk-focus-width "Ring width" {"Thin": "2px", "Medium*": "3px", "Thick": "4px"}
+==/UserStyle== */
+
+/* :focus-visible is the browser's own judgement of keyboard focus, so a
+   mouse click on a button does not draw the ring. */
+:focus-visible {
+  outline: var(--uk-focus-width) solid var(--uk-focus-ring) !important;
+  outline-offset: 2px !important;
+}

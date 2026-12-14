@@ -243,8 +243,14 @@ The website serves a byte copy of it at `/tools/catalog/tools.json` and the
 signature at `/tools/catalog/tools.json.sig`: the 64 bytes of the signature in
 base64, then a newline.
 
+The same key signs two other things that catalog-publish writes into the
+website: Vitruvian Remote's update feed (`android/vitruvian-remote.json`) and
+the Vitruvian Userkit catalog's index (`userkit/index.json`, served at
+`/userkit/catalog/`). Each client checks the signature with the public half it
+is built with, so a key change reaches all three.
+
 A new key is a new line in `public-key.txt`, a new constant in a new release
-of the app, and a new secret. A release that has the old constant refuses
+of each app, and a new secret. A release that has the old constant refuses
 every list the new key signs, so the old key keeps signing until that release
 is out; after that it signs nothing.
 
@@ -256,4 +262,6 @@ installed: removing it is theirs to do.
 
 ## Subdirectories & Boundaries
 - [src](./src/README.md): Component package providing implementation for catalog/src.
+- [userkit](./userkit/README.md): the Vitruvian Userkit catalog of user scripts and user styles, mirrored to
+  `VitruvianSoftware/catalog-userkit` where it takes contributions. App catalogs are named `catalog-<app>`.
 

@@ -728,3 +728,32 @@ func TestCreateRepoMirrorsDeclareDiscoveryTopics(t *testing.T) {
 		t.Errorf("mcp-slack.topics = %v, must include rust and drop typescript", gotSlack)
 	}
 }
+
+// The Userkit catalog's mirror takes contributions, so it is created with the
+// label that approves an import, and holds the export key but no App key.
+func TestTheUserkitCatalogMirrorTakesContributions(t *testing.T) {
+	got := run(t)
+	if v := text(t, got, "catalog-userkit", "name"); v != "catalog-userkit" {
+		t.Errorf("the repository is named %q, want catalog-userkit", v)
+	}
+	if v := text(t, got, "catalog-userkit", "visibility"); v != "public" {
+		t.Errorf("visibility is %q, want public: anyone may contribute", v)
+	}
+	if v := text(t, got, "catalog-userkit-import-label", "name"); v != "import-to-monorepo" {
+		t.Errorf("the import label is %q, want import-to-monorepo", v)
+	}
+	if v := text(t, got, "catalog-userkit-import-label", "repository"); v != "catalog-userkit" {
+		t.Errorf("the import label is on %q, want catalog-userkit", v)
+	}
+	if v := text(t, got, "catalog-userkit-sync-ssh-key-secret", "secretName"); v != "CATALOG_USERKIT_SYNC_SSH_KEY" {
+		t.Errorf("the export secret is %q, want CATALOG_USERKIT_SYNC_SSH_KEY", v)
+	}
+	if _, ok := got["catalog-userkit-dispatch-app-private-key-secret"]; ok {
+		t.Error("the mirror must not hold the App's key: imports are polled from the monorepo")
+	}
+	for _, p := range syncedProjects {
+		if p.ImportLabel && (!p.CreateRepo || !p.OneWay) {
+			t.Errorf("%s: ImportLabel is for mirrors this package creates (CreateRepo, OneWay)", p.Name)
+		}
+	}
+}

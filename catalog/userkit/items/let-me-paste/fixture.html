@@ -1,0 +1,12 @@
+<!doctype html>
+<title>A site that blocks pasting</title>
+<style>body { user-select: none; }</style>
+<body oncontextmenu="return false">
+<p id="text">You cannot select or copy this.</p>
+<input id="code" placeholder="Confirm your email">
+<script>
+  document.addEventListener("copy", (e) => e.preventDefault());
+  document.getElementById("code").addEventListener("paste", (e) => e.preventDefault());
+  document.addEventListener("keydown", (e) => { if (e.ctrlKey && e.code === "KeyV") e.preventDefault(); });
+</script>
+</body>

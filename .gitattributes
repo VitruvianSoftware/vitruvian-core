@@ -125,3 +125,9 @@ apps/embedded/tinkerglass/tg.cmd             rules-lint-ignored=true
 # syncs diff cleanly, so neither the formatter nor the linters touch them.
 apps/extensions/chrome/vitruvian-userkit/upstream-stylus/** rules-lint-ignored=true
 apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/** rules-lint-ignored=true
+
+# Userkit catalog items are their authors' code, published byte for byte and
+# pinned by sha256 in catalog/userkit/index.json, and index.json is generated
+# (tools/check.mjs) and signed as it is: the formatter leaves them as written.
+catalog/userkit/items/**    rules-lint-ignored=true
+catalog/userkit/index.json  rules-lint-ignored=true

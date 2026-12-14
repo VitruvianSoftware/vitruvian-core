@@ -99,6 +99,7 @@ updates:
       - "/packages/pulumi/examples/ts-foundation/build"
       - "/apps/extensions/atrium/vitruvian-github/.github/workflows"
       - "/apps/extensions/chrome/vitruvian-userkit/.github/workflows"
+      - "/catalog/userkit/.github/workflows"
       - "/packages/vitruvian-sdk/.github/workflows"
     schedule:
       interval: "weekly"

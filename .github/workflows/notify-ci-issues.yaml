@@ -130,6 +130,7 @@ jobs:
           # repo appearing here means "we alert on it", which is a decision, not
           # a side effect of an export existing.
           MIRRORS: >-
+            VitruvianSoftware/catalog-userkit
             VitruvianSoftware/vitruvian-slack-mcp
             VitruvianSoftware/vitruvian-roborock-mcp
             VitruvianSoftware/vitruvian-tesla-mcp
