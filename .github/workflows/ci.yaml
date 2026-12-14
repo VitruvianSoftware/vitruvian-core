@@ -479,6 +479,7 @@ jobs:
               - 'packages/colab-gpu/**'
               - 'packages/macos-permissions/**'
               - 'packages/macos-test-support/**'
+              - 'packages/mcp-server/**'
               - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/sentry-lite/**'
