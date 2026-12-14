@@ -51,9 +51,11 @@ import { displayDay, displayMetres } from '../layers/recentImagery/display.js';
 import { channelImage } from '../layers/recentImagery/channels.js';
 import {
   canShow,
+  displayForDay,
   defaultDisplay,
   displayFor,
   displaysFor,
+  layerFor,
 } from '../layers/recentImagery/displays.js';
 import {
   ARCHIVE_SATELLITES,
@@ -717,19 +719,25 @@ export function createRecentImageryPanel({
     return null;
   }
 
+  /** The SHOW preset as picked, or the kind's default. */
+  const pickedDisplay = () =>
+    displayFor(snapshot.show) ?? defaultDisplay(snapshot.kind ?? 'optical');
+
   /** The SHOW recipe a day of `product` draws with, or null for its own tile. */
   function drawnRecipe(product) {
-    const chosen =
-      displayFor(snapshot.show) ?? defaultDisplay(snapshot.kind ?? 'optical');
-    return canShow(chosen, product) ? chosen.recipe : null;
+    return displayForDay(pickedDisplay(), product)?.recipe ?? null;
   }
 
-  /** Whether the SHOW preset is one the day `key` cannot make. */
-  function fallsBack(key) {
-    const kind = snapshot.kind ?? 'optical';
-    const chosen = displayFor(snapshot.show) ?? defaultDisplay(kind);
+  /**
+   * For a day that cannot make the picked preset, the name of what it draws
+   * with instead (another preset, or its own true colour); else ''.
+   */
+  function drawnInstead(key) {
+    const chosen = pickedDisplay();
     const product = key ? parseCandidateKey(key)?.product : null;
-    return Boolean(chosen && product && !canShow(chosen, product));
+    if (!chosen || !product || canShow(chosen, product)) return '';
+    const shown = displayForDay(chosen, product);
+    return shown ? t(shown.label) : t('true colour');
   }
 
   function slotsView() {
@@ -745,7 +753,7 @@ export function createRecentImageryPanel({
         text = [
           image.sourceOff ? t('Source off') : '',
           image.label,
-          fallsBack(image.key) ? t('true colour') : '',
+          drawnInstead(image.key),
           image.preview
             ? t('preview')
             : image.candidate && !image.drapable && !image.sourceOff
@@ -886,9 +894,12 @@ export function createRecentImageryPanel({
     const kind = snapshot.kind ?? 'optical';
     const displays = displaysFor(kind);
     if (!displays.length) return null;
-    const chosen = displayFor(snapshot.show) ?? defaultDisplay(kind);
     const dayKey = snapshot.preview?.key || snapshot.shown?.a || null;
     const product = dayKey ? parseCandidateKey(dayKey)?.product : null;
+    // What the day on the map draws with: the pick, or the first preset the
+    // day can make (the pick itself is kept for the next day that can).
+    const picked = displayFor(snapshot.show) ?? defaultDisplay(kind);
+    const chosen = (product && displayForDay(picked, product)) || picked;
     const picture = dayKey
       ? snapshot.candidates.find((c) => c.key === dayKey)?.thumbnail
           ?.objectUrl || ''
@@ -1166,7 +1177,7 @@ export function createRecentImageryPanel({
         const recipe = drawnRecipe(candidate.product);
         blob = await worldviewSnapshot(
           candidate,
-          recipe?.type === 'layer' ? recipe.gibsLayer : undefined,
+          layerFor(recipe, candidate.product),
         );
         if (recipe?.type === 'channels')
           blob = await recolour(blob, recipe.expr);

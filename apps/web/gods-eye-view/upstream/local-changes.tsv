@@ -8,7 +8,7 @@
 # files upstream does not have. See upstream/README.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	b3744488df854345ab7a7bb559592780cd65b041	tree	5300a31feaeefbb78a4f5c17c13fd2f3753fa13f
+# base	ff11aaaa2c71987b4fc04f1e7b36f20cbdc6675b	tree	b8063448d4ac0b3f5e7f1c718e4d4455a5c971d8
 # path	change	why
 .dockerignore	modified	Legacy local-context filter (superseded for repo-root builds by Dockerfile.dockerignore). Upstream ships its own for its dev container; this copy keeps the monorepo's.
 BUILD.bazel	added	Bazel targets. Named BUILD.bazel because a file named BUILD collides with upstream's build/ directory on case-insensitive file systems.

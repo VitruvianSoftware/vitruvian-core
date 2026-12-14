@@ -55,11 +55,19 @@ import {
  *   day's year, as Sentinel-2 credits carry it: "Contains modified
  *   Copernicus Sentinel data {year} · …". No other placeholder is allowed.
  * - `satelliteOf(umm)`: optional; names the satellite of a CMR granule.
+ * - `wms: { url, layer }` in place of `gibsLayer`: the days come from a
+ *   keyless WMS server (https) as GetMap requests with `TIME` the day, for
+ *   tiles, thumbnails and EXPORT; a thumbnail with no opaque pixel is a day
+ *   with no data over the box. A `layer` recipe names another layer there.
+ * - `overview: true` with `cmrCollection: null`: a daily global mosaic; its
+ *   days are listed one a UTC date, as Core's daily overview is, under the
+ *   satellite ids in `satellites` (optional).
  *
  * A display preset is `{ id, label, kinds, products, notes, unavailable?,
  * unavailableHint?, default?, recipe }`. `unavailable` is the full reason a
  * day cannot use it; `unavailableHint`, a few words for the SHOW row. Recipes: `{ type: 'tile' }`, `{ type: 'layer',
- * gibsLayer }`, `{ type: 'channels', expr }` with `expr` `{ grey: 'r'|'g'|'b' }`
+ * gibsLayer }` (`gibsLayer` one layer, or `{ [product]: layer }` naming one
+ * for each of its products), `{ type: 'channels', expr }` with `expr` `{ grey: 'r'|'g'|'b' }`
  * or `{ ratio: [a, b] }`, and, for Sentinel-2 10 m days, `{ type: 'bands',
  * bands, op: 'rgb'|'nd', ramp? }` (`ramp`: `[value, '#rrggbb']` stops over
  * -1…1, needed for `nd`).
@@ -81,6 +89,17 @@ const isText = (value) =>
 const fail = (message) => {
   throw new TypeError(`Recent imagery extensions: ${message}`);
 };
+
+/** A keyless WMS server's https address and the layer a day draws. */
+function isWms(wms) {
+  if (!wms || typeof wms !== 'object') return false;
+  if (typeof wms.layer !== 'string' || !wms.layer) return false;
+  try {
+    return new URL(wms.url).protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
 
 function checkProduct(key, spec, letters) {
   if (!PRODUCT_KEY.test(key)) fail(`bad product key ${key}`);
@@ -108,12 +127,25 @@ function checkProduct(key, spec, letters) {
     fail(`product ${key} needs maxLevel 0-22`);
   if (spec.format !== 'png' && spec.format !== 'jpg')
     fail(`product ${key} format must be png or jpg`);
-  if (typeof spec.gibsLayer !== 'string' || !spec.gibsLayer)
-    fail(`product ${key} needs gibsLayer`);
+  const hasGibs = typeof spec.gibsLayer === 'string' && spec.gibsLayer !== '';
+  if (spec.wms !== undefined && spec.gibsLayer !== undefined)
+    fail(`product ${key} needs gibsLayer or wms, not both`);
+  if (spec.wms === undefined && !hasGibs)
+    fail(`product ${key} needs gibsLayer or wms`);
+  if (spec.wms !== undefined && !isWms(spec.wms))
+    fail(`product ${key} wms needs an https url and a layer`);
   if (spec.cmrCollection !== null && typeof spec.cmrCollection !== 'string')
     fail(`product ${key} cmrCollection must be a string or null`);
   if (spec.satelliteOf !== undefined && typeof spec.satelliteOf !== 'function')
     fail(`product ${key} satelliteOf must be a function`);
+  if (
+    spec.satellites !== undefined &&
+    !(
+      Array.isArray(spec.satellites) &&
+      spec.satellites.every((id) => typeof id === 'string' && id)
+    )
+  )
+    fail(`product ${key} satellites must be a list of satellite ids`);
   const letter = spec.linkLetter;
   if (typeof letter !== 'string' || !/^[A-Z]$/.test(letter))
     fail(`product ${key} needs a capital linkLetter`);
@@ -126,6 +158,12 @@ function checkProduct(key, spec, letters) {
     cloud: spec.cloud ?? true,
     overview: Boolean(spec.overview),
     cmrCollection: spec.cmrCollection ?? null,
+    ...(spec.wms
+      ? { wms: Object.freeze({ url: spec.wms.url, layer: spec.wms.layer }) }
+      : {}),
+    ...(spec.satellites
+      ? { satellites: Object.freeze([...spec.satellites]) }
+      : {}),
     cog: false,
   };
 }
@@ -165,10 +203,19 @@ function checkRecipe(display, products) {
   switch (recipe?.type) {
     case 'tile':
       return;
-    case 'layer':
-      if (typeof recipe.gibsLayer !== 'string' || !recipe.gibsLayer)
-        fail(`${where} needs gibsLayer`);
+    case 'layer': {
+      const layer = recipe.gibsLayer;
+      const named = (value) => typeof value === 'string' && value !== '';
+      const perProduct =
+        layer !== null &&
+        typeof layer === 'object' &&
+        !Array.isArray(layer) &&
+        products.every((key) => named(layer[key])) &&
+        Object.keys(layer).every((key) => products.includes(key));
+      if (!named(layer) && !perProduct)
+        fail(`${where} needs gibsLayer, or one for each of its products`);
       return;
+    }
     case 'channels': {
       const expr = recipe.expr;
       const grey = CHANNELS.includes(expr?.grey);
@@ -287,6 +334,10 @@ export function registerRecentImageryExtensions({
       checkSatellite(id, satellite, codes),
     ]),
   );
+  for (const [key, spec] of Object.entries(checkedProducts))
+    for (const id of spec.satellites ?? [])
+      if (!isBuiltInArchiveSatellite(id) && !checkedSatellites[id])
+        fail(`product ${key} names an unknown satellite ${id}`);
   const kinds = [
     ...new Set(
       Object.values(checkedProducts)
