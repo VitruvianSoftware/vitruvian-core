@@ -21,4 +21,5 @@ host_tools/	added	Hermetic Bazel build/test runner (host_tools/scripts/tg_bazel.
 local-changes.tsv	added	Machine-checked upstream diff ledger.
 package.json	modified	Monorepo release-please maintains package.json version in lockstep with version.bzl.
 release-please-config.json	added	Release-please configuration for tinkerglass-vX.Y.Z releases.
+tg.cmd	modified	.gitattributes checks *.cmd out with CRLF line endings while upstream stores LF in git.
 version.bzl	added	Single Starlark version pin shared by BUILD and release-please.
