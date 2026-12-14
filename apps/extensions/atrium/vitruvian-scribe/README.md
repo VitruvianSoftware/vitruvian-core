@@ -90,8 +90,9 @@ Record a call without a bot joining it: **Record Meeting** on the island (or the
   repeat the call (speaker echo) are hidden.
 - **Speakers:** Nemotron-3-Diarization (up to 8 voices, 109 MB) or Streaming Sortformer (up
   to 4) splits "Them" into Speaker 1, 2, …: during the call, every 20 s or so over its last four
-  minutes on a worker of its own (keeping each voice's number from pass to pass), and again
-  over the whole call after Stop, which has the final say. Tap a speaker in the meetings window
+  minutes on a worker of its own (keeping each voice's number from pass to pass; a voice quiet
+  for longer than that may come back with a new one), and again over the whole call after Stop,
+  which has the final say. Tap a speaker in the meetings window
   to name them. **Transcribe on Colab** re-does a long or messy call with whisperX + pyannote.
 - **Notes:** title, summary, key points, decisions, action items and chapters. Automatic uses
   Apple Intelligence on this Mac when it is available. Or choose Claude Code (`claude`, your

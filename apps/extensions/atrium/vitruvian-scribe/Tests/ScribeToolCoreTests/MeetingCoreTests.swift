@@ -442,27 +442,39 @@ final class MeetingCoreTests: XCTestCase {
 
     func testLiveSpeakerTrackerKeepsNumbersAcrossWindows() {
         var tracker = LiveSpeakerTracker()
-        // First window, 0-20 s: two voices.
+        // First window, 0-20 s: Ana, Bob, Ana.
         tracker.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 8_000, speaker: 1),
-                                    WorkerSpeakerSegment(startMs: 8_000, endMs: 20_000, speaker: 2)],
+                                    WorkerSpeakerSegment(startMs: 8_000, endMs: 14_000, speaker: 2),
+                                    WorkerSpeakerSegment(startMs: 14_000, endMs: 20_000, speaker: 1)],
                       windowStartMs: 0, windowEndMs: 20_000)
         XCTAssertEqual(tracker.speakerCount, 2)
-        // Second window, 10-40 s: the diarizer numbers the same two voices the other way round
-        // and hears a third.
-        tracker.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 10_000, speaker: 1),
-                                    WorkerSpeakerSegment(startMs: 10_000, endMs: 20_000, speaker: 2),
-                                    WorkerSpeakerSegment(startMs: 20_000, endMs: 30_000, speaker: 3)],
+        // Second window, 10-40 s, overlapping the first: the diarizer numbers Bob 1 and Ana 2
+        // this time, and Cy joins.
+        tracker.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 4_000, speaker: 1),
+                                    WorkerSpeakerSegment(startMs: 4_000, endMs: 10_000, speaker: 2),
+                                    WorkerSpeakerSegment(startMs: 10_000, endMs: 20_000, speaker: 3),
+                                    WorkerSpeakerSegment(startMs: 20_000, endMs: 30_000, speaker: 2)],
                       windowStartMs: 10_000, windowEndMs: 40_000)
-        XCTAssertEqual(tracker.speakerCount, 3, "only the new voice gets a new number")
-        XCTAssertEqual(tracker.turns.map(\.speaker), [1, 2, 1, 3],
-                       "the window's first voice is the call's second, its second the call's first")
-        XCTAssertEqual(tracker.turns.first, WorkerSpeakerSegment(startMs: 0, endMs: 8_000, speaker: 1),
+        XCTAssertEqual(tracker.speakerCount, 3, "only Cy gets a new number")
+        XCTAssertEqual(tracker.turns.map(\.speaker), [1, 2, 2, 1, 3, 1],
+                       "Ana stays 1 and Bob 2 although this window numbered them the other way round")
+        XCTAssertEqual(tracker.turns[0], WorkerSpeakerSegment(startMs: 0, endMs: 8_000, speaker: 1),
                        "turns before the window are kept")
         XCTAssertEqual(tracker.turns[1], WorkerSpeakerSegment(startMs: 8_000, endMs: 10_000, speaker: 2),
                        "a turn the window starts inside is cut where it starts")
-        let labels = SpeakerAssigner.assign([(startMs: 1_000, endMs: 5_000), (startMs: 12_000, endMs: 18_000),
-                                             (startMs: 31_000, endMs: 38_000)], turns: tracker.turns)
-        XCTAssertEqual(labels, [1, 2, 3])
+        let labels = SpeakerAssigner.assign([(startMs: 1_000, endMs: 5_000), (startMs: 11_000, endMs: 13_000),
+                                             (startMs: 21_000, endMs: 29_000), (startMs: 31_000, endMs: 39_000)],
+                                            turns: tracker.turns)
+        XCTAssertEqual(labels, [1, 2, 3, 1])
+
+        // A voice the windows do not share cannot be matched: it takes a new number, which the
+        // pass over the whole call after Stop puts right.
+        var apart = LiveSpeakerTracker()
+        apart.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 5_000, speaker: 1)],
+                    windowStartMs: 0, windowEndMs: 5_000)
+        apart.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 5_000, speaker: 1)],
+                    windowStartMs: 300_000, windowEndMs: 305_000)
+        XCTAssertEqual(apart.speakerCount, 2)
     }
 
     func testClocksDurationsAndSubtitleTimes() {
