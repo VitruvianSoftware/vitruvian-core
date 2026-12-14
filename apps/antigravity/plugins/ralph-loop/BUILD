@@ -26,10 +26,7 @@ exports_files([
 
 sh_library(
     name = "hook_scripts",
-    srcs = glob(
-        ["hooks/*.sh"],
-        exclude = ["hooks/*_test.sh"],
-    ),
+    srcs = glob(["hooks/*.sh"]),
 )
 
 # The hooks Antigravity runs (hooks.json) go through hooks/rust-hook.sh, which
@@ -39,7 +36,7 @@ sh_library(
 sh_test(
     name = "rust_hook_test",
     size = "medium",
-    srcs = ["hooks/rust-hook_test.sh"],
+    srcs = ["//apps/antigravity:hook_rust_hook_test.sh"],
     data = glob(["hooks/src/**/*.rs"]) + [
         "hooks.json",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",

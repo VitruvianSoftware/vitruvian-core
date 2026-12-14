@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: MIT
 #
 # Tests rust-hook.sh, the launcher every hook in hooks.json goes through, on a
-# copy of this plugin's folder:
+# copy of one plugin's folder:
 #
 # - with Bazel's own rustc (RUST_HOOK_RUSTC, from BUILD) it builds the real
 #   hooks/src in the background and each hook then answers, as a fresh
@@ -23,9 +23,9 @@
 # its own folder (plugin copy, HOME, cache, stub log), and their output is
 # printed afterwards in order.
 #
-# Each plugin's copy is generated from apps/antigravity/hook_rust_hook_test.sh
-# by //apps/antigravity:hooks-gen; plugin-specific checks are in the hook's
-# own Rust tests.
+# This one script serves every hook plugin: each plugin's :rust_hook_test runs
+# it with HOOKS_JSON, PLUGIN_NAME and REAL_RUSTC pointing at that plugin.
+# Plugin-specific checks are in the hook's own Rust tests.
 
 set -u
 
@@ -52,12 +52,11 @@ contains() {
 	esac
 }
 
-# Set by BUILD: Bazel's rustc and the plugin's folder name.
-: "${REAL_RUSTC:?}" "${PLUGIN_NAME:?}"
+# Set by the plugin's BUILD: Bazel's rustc, the plugin's folder name, and its
+# hooks.json, which locates the plugin's folder (this script lives elsewhere).
+: "${REAL_RUSTC:?}" "${PLUGIN_NAME:?}" "${HOOKS_JSON:?}"
 real_rustc=$(cd "$(dirname "$REAL_RUSTC")" && pwd)/$(basename "$REAL_RUSTC")
-# HOOKS_JSON (from BUILD) locates the plugin; by default, beside this file.
-hooks_json=${HOOKS_JSON:-$(dirname "$0")/../hooks.json}
-plugin_src=$(cd "$(dirname "$hooks_json")" && pwd)
+plugin_src=$(cd "$(dirname "$HOOKS_JSON")" && pwd)
 plugin_name=$PLUGIN_NAME
 root=${TEST_TMPDIR:-$(mktemp -d)}
 tmp=$root

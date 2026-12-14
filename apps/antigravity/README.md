@@ -33,8 +33,12 @@ plugin copies by hand; `-- --check` and `//apps/antigravity:hooks_drift_test`
 fail on drift):
 
 - [`hook_rust_hook.sh`](hook_rust_hook.sh) → `hooks/rust-hook.sh` in all 9 hook-bearing plugins
-- [`hook_rust_hook_test.sh`](hook_rust_hook_test.sh) → `hooks/rust-hook_test.sh` in all 9 hook-bearing plugins
 - [`hook_json_helper.rs`](hook_json_helper.rs) → `hooks/src/json.rs` in `hookify`, `live-context`, `ralph-loop`, and `security-guidance`
+
+The launcher's test, [`hook_rust_hook_test.sh`](hook_rust_hook_test.sh), is not
+copied into the plugins: it only runs under Bazel, so each plugin's
+`:rust_hook_test` runs this one script against its own folder (`HOOKS_JSON`
+and `PLUGIN_NAME` in the plugin's `BUILD`).
 
 The hooks.json shape, each guard's tool list and each hook's fallback are pinned
 in `//apps/antigravity:hooks_json_test`.
