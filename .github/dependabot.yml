@@ -356,6 +356,9 @@ updates:
         update-types:
           - "minor"
           - "patch"
+    ignore:
+      - dependency-name: "typescript"
+        versions: [">= 7.0.0"]
   # ─── infrastructure/pulumi Go modules (issue #462 — previously uncovered).
   #     Each is its own go.mod (GOWORK=off); a bump PR that breaks a stack fails
   #     CI and won't merge. ───
