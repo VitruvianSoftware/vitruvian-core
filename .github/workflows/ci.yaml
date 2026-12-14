@@ -857,15 +857,17 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
       - name: Check for copied shared-package code
         env:
           BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.pull_request.base.sha }}
           HEAD: ${{ github.event_name == 'merge_group' && github.event.merge_group.head_sha || github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          bazel run //tools/dupcheck -- --diff "$BASE...$HEAD" --strict
+          # Plain rustc, no Bazel: dupcheck has no crate deps, so this skips
+          # setup-bazel's cache restore and analysis. //packages/pycompat/
+          # vitruvian-pycompat:rustc_build_test builds it this same way.
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" dupcheck tools/dupcheck/src/lib.rs tools/dupcheck/src/main.rs -O
+          "$RUNNER_TEMP/dupcheck" --diff "$BASE...$HEAD" --strict
       - name: Explain how to resolve duplicate-code findings
         if: failure()
         run: |

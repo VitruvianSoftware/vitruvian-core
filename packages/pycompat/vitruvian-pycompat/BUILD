@@ -50,6 +50,7 @@ sh_test(
         "//catalog:srcs",
         "//packages/jq:srcs",
         "//tools/agent-app:rust_sources",
+        "//tools/dupcheck:rust_sources",
         "//tools/gitops/appset-render:srcs",
         "//tools/osv-scan:rust_sources",
         "//tools/pipeline-status:rust_sources",

@@ -5,8 +5,9 @@
 # The tools that scheduled workflows and package-desktop build with plain
 # rustc still build that way and run: sync-downloads (site-sync-downloads,
 # package-desktop --sync-downloads) and agent-app's permission-drift
-# (agent-app-permissions), and release-scope with its tests (the required
-# release-scope check). Their only CI is a schedule or a push to main, so
+# (agent-app-permissions), release-scope with its tests (the required
+# release-scope check), and dupcheck with its tests (the required dupcheck
+# check). Their only CI is a schedule or a push to main, so
 # without this a missing link surfaces the next morning, not on the PR.
 #
 # The tools build concurrently, one job per output directory (a tool's binary
@@ -121,8 +122,17 @@ registry_trust() {
 	echo "PASS registry_trust builds with plain rustc (linking vitruvian_pycompat)"
 }
 
+dupcheck() {
+	bash "$build" "$out/dupcheck" dupcheck \
+		tools/dupcheck/src/lib.rs tools/dupcheck/src/main.rs -O
+	"$out/dupcheck/dupcheck" --help >/dev/null
+	bash "$build" --test "$out/dupcheck" dupcheck tools/dupcheck/src/lib.rs -O
+	"$out/dupcheck/dupcheck-test" >/dev/null
+	echo "PASS dupcheck and its tests build with plain rustc and run"
+}
+
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
-	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust)
+	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust dupcheck)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"

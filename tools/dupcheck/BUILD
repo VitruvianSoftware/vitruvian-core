@@ -55,6 +55,15 @@ rust_test(
     edition = "2021",
 )
 
+# Sources for //packages/pycompat/vitruvian-pycompat:rustc_build_test, which
+# builds dupcheck with plain rustc the way CI's dupcheck job does. allow.txt is
+# read only by the tests (include_str! under #[cfg(test)]).
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]) + ["allow.txt"],
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)
+
 test_suite(
     name = "dupcheck_test",
     tests = [":dupcheck_lib_test"],
