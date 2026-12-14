@@ -12,11 +12,13 @@
 .github/	deleted	Upstream GitHub Actions workflows are replaced by monorepo workflows under .github/workflows/.
 .release-please-manifest.json	added	Release-please version manifest pinning tinkerglass in the monorepo.
 BUILD	added	Hermetic Bazel build, test, release zip, upstream tracking, and delivery targets.
+CHANGELOG.md	modified	Monorepo release-please changelog entries added alongside upstream changelog.
 OWNERS	added	Monorepo code ownership (@VitruvianSoftware/platform-team).
 SYNC.md	added	Upstream sync runbook for apps/embedded/tinkerglass.
 UPSTREAM.md	added	Upstream tracking notes and pinned commit metadata.
 catalog-info.yaml	added	Backstage catalog entry for tinkerglass.
 host_tools/	added	Hermetic Bazel build/test runner (host_tools/scripts/tg_bazel.sh), release publisher (host_tools/src/publish/), and version lockstep test.
 local-changes.tsv	added	Machine-checked upstream diff ledger.
+package.json	modified	Monorepo release-please maintains package.json version in lockstep with version.bzl.
 release-please-config.json	added	Release-please configuration for tinkerglass-vX.Y.Z releases.
 version.bzl	added	Single Starlark version pin shared by BUILD and release-please.
