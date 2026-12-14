@@ -99,7 +99,6 @@ Then, in vitruvian-core, add the version's row to `tools/registry-trust/bootstra
 
 ## Developing the plugin
 
-- **In vitruvian-core**: OpenCode loads `.opencode/plugins/vitruvian-orchestrator/` when started from the repository root.
-- **From a checkout, for every project**: run `./install.sh` to write loader files into `~/.config/opencode/plugins/vitruvian-orchestrator/` that import this folder. Do not also add the npm entry, or the plugin loads twice.
+- **From a checkout, for every project (including vitruvian-core)**: run `bazel run //tools/agent-plugins:refresh` (or `./install.sh`) to write user-level loader files into `~/.config/opencode/plugins/vitruvian-orchestrator/` that import this folder. Do not also add a repo-local copy under `.opencode/plugins/` or the npm entry in `opencode.json`, or OpenCode will reject the second copy with `Duplicate plugin ID`.
 - **Subdirectory**: [lib](./lib/README.md)
 - **Verification**: `bazel test //apps/opencode/plugins/vitruvian-orchestrator/...`
