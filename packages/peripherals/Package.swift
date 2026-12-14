@@ -30,6 +30,11 @@ let package = Package(
         .library(name: "StatusSignals", targets: ["StatusSignals"]),
         .executable(name: "gravastar-mouse", targets: ["GravaStarMouseTool"]),
     ],
+    dependencies: [
+        // MCPServerKit, the MCP plumbing shared with other Vitruvian servers
+        // (//packages/mcp-server:MCPServerKit in BUILD).
+        .package(path: "../mcp-server"),
+    ],
     targets: [
         // MUST MIRROR packages/peripherals/BUILD, target for target. These
         // sources have two build definitions and CI only runs the Bazel one; a
@@ -51,7 +56,10 @@ let package = Package(
         ),
         .target(
             name: "GravaStarCLI",
-            dependencies: ["CompXProtocol", "CompXHID", "StatusSignals"],
+            dependencies: [
+                "CompXProtocol", "CompXHID", "StatusSignals",
+                .product(name: "MCPServerKit", package: "mcp-server"),
+            ],
             path: "Sources/GravaStarCLI"
         ),
         .executableTarget(
@@ -61,7 +69,10 @@ let package = Package(
         ),
         .testTarget(
             name: "PeripheralsTests",
-            dependencies: ["CompXProtocol", "CompXHID", "StatusSignals", "GravaStarCLI"],
+            dependencies: [
+                "CompXProtocol", "CompXHID", "StatusSignals", "GravaStarCLI",
+                .product(name: "MCPServerKit", package: "mcp-server"),
+            ],
             path: "Tests/PeripheralsTests"
         ),
     ]

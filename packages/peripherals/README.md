@@ -43,7 +43,7 @@ pub fn apply_signal(gravastar_bin: &str, signal: &LedSignal) -> i32 {
 
 - **macOS 14+ and `--config=macos-app` required** for every Swift target (`APPLE_TOOLCHAIN_ONLY`).
 - **`Package.swift` and `BUILD` must mirror each other** target for target.
-- **Zero third-party Swift dependencies** — talks directly to IOKit HID and speaks newline-delimited JSON-RPC 2.0 in `mcp` mode without an SDK.
+- **Zero third-party Swift dependencies** — talks directly to IOKit HID, and speaks newline-delimited JSON-RPC 2.0 in `mcp` mode through the first-party `MCPServerKit` (`packages/mcp-server`), not an SDK.
 - Supported hardware: GravaStar Mercury, CompX chipset, USB `3554:F549`, over the 2.4 GHz dongle.
 
 ## Install
@@ -204,9 +204,10 @@ Any client that reads an `mcpServers` file (Vitruvian's Settings has a
 {"mcpServers": {"gravastar-mouse": {"command": "gravastar-mouse", "args": ["mcp"]}}}
 ```
 
-The server is `MCPServer` in `GravaStarCLI`: newline-delimited JSON-RPC 2.0,
-`initialize`, `ping`, `tools/list` and `tools/call`, no SDK. Nothing but
-protocol messages is written to stdout. `--baseline PATH` before `mcp` moves
+The server is `MCPServer` in `GravaStarCLI`, which brings the tools to
+`MCPToolServer` from [`packages/mcp-server`](../mcp-server): newline-delimited
+JSON-RPC 2.0, `initialize`, `ping`, `tools/list` and `tools/call`, no
+third-party SDK. Nothing but protocol messages is written to stdout. `--baseline PATH` before `mcp` moves
 the saved lighting, as it does for every command.
 
 ## Layout
