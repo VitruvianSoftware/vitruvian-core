@@ -4,9 +4,9 @@
 
 - **Upstream repository:** https://github.com/cjpais/handy
 - **License:** MIT (Copyright (c) 2025 CJ Pais)
-- **Pinned commit:** `bd77b22ee33231114da09aff91b37810b9d0e955` (2026-12-07, `release v0.10.3`)
-- **Pinned tree:** `8defdd9f42584124d0cb9d5baa256ffd27b3e23c`
-- **Last synced:** `2026-12-07`
+- **Pinned commit:** `da0efb5e43273ce8bd5901362079726b9843d62d` (2026-12-10, `fix: sign RPM packages for RPM 6 / Fedora 45 (#2624)`)
+- **Pinned tree:** `531d13067afafa0288f15fc4c1c291d5b0c29e16`
+- **Last synced:** `2026-12-14`
 
 ### Vendored Tree (`upstream/`)
 
