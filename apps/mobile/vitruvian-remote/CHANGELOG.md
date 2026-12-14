@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.82](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.81...vitruvian-remote-v0.1.82) (2026-12-14)
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** tell people a new signing key needs a one-time reinstall ([#6558](https://github.com/VitruvianSoftware/vitruvian-core/issues/6558)) ([c28f1f4](https://github.com/VitruvianSoftware/vitruvian-core/commit/c28f1f45d5929747725486162b20dab5b3955c2d))
+
 ## [0.1.81](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.80...vitruvian-remote-v0.1.81) (2026-12-12)
 
 
