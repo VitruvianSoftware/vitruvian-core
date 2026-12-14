@@ -12,8 +12,7 @@ import VitruvianAtriumServices
 /// screen (issue #2636), decided from window-server snapshots alone.
 enum SwitcherExclusiveFullscreenTests {
     static func run(_ suite: TestSuite) {
-        suite.run("SwitcherExclusiveFullscreen") {
-            let display = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+        let display = CGRect(x: 0, y: 0, width: 2560, height: 1440)
             let second = CGRect(x: 2560, y: 0, width: 1920, height: 1080)
             let displays = [display, second]
             let game: pid_t = 400, dock: pid_t = 300, own: pid_t = 500
@@ -83,10 +82,7 @@ enum SwitcherExclusiveFullscreenTests {
                                                          windowShortcut: .switcherWindowDefault,
                                                          liveEntries: liveEntries) == [1, 2, 27, 220],
                          "once the game's full screen ends the switcher takes its four ids again")
-        }
-        suite.run("SwitcherExclusiveFullscreenWatch") {
-            watchChecks(suite)
-        }
+        watchChecks(suite)
     }
 
     private static func watchChecks(_ suite: TestSuite) {

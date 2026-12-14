@@ -1702,7 +1702,7 @@ enum MixerInputVolumeContract {
         mute()
         // The loopback takes each mute and springs back, the way a virtual
         // driver that resets itself does, until it is put in backoff.
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             HAL.levels[secondInput] = 0.75
             notify(20)
         }
