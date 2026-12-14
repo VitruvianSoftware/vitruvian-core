@@ -23,6 +23,7 @@ import XCTest
 import CompXHID
 import CompXProtocol
 import GravaStarCLI
+import MCPServerKit
 import StatusSignals
 
 final class MCPServerTests: XCTestCase {
@@ -72,9 +73,13 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual((result["serverInfo"] as? [String: Any])?["version"] as? String, CLI.version)
         XCTAssertEqual(known["id"] as? Int, 1)
 
+        let newest = try request(server(), "initialize", ["protocolVersion": "2025-11-25"])
+        XCTAssertEqual((newest["result"] as? [String: Any])?["protocolVersion"] as? String, "2025-11-25",
+                       "the newest MCP version, which MCPServerKit speaks, is agreed to")
+
         let unknown = try request(server(), "initialize", ["protocolVersion": "1999-01-01"], id: "a")
         XCTAssertEqual((unknown["result"] as? [String: Any])?["protocolVersion"] as? String,
-                       MCPServer.protocolVersions[0], "an unknown version gets the newest one")
+                       MCPToolServer.protocolVersions[0], "an unknown version gets the newest one")
         XCTAssertEqual(unknown["id"] as? String, "a", "a string id comes back as given")
     }
 
@@ -87,8 +92,12 @@ final class MCPServerTests: XCTestCase {
         XCTAssertEqual((missing["error"] as? [String: Any])?["code"] as? Int, -32601)
         let garbage = try XCTUnwrap(server.handle("{not json"))
         XCTAssertTrue(garbage.contains("-32700"), garbage)
+        let methodless = try XCTUnwrap(server.handle(#"{"jsonrpc":"2.0","id":7}"#))
+        XCTAssertTrue(methodless.contains("-32600"), "a request without a method is invalid: \(methodless)")
         let unknownTool = try request(server, "tools/call", ["name": "mouse_explode"])
         XCTAssertEqual((unknownTool["error"] as? [String: Any])?["code"] as? Int, -32602)
+        let nameless = try XCTUnwrap(server.handle(#"{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{}}"#))
+        XCTAssertTrue(nameless.contains("tools/call needs a tool name"), "slashes are not escaped: \(nameless)")
     }
 
     func testToolsListEveryCommand() throws {

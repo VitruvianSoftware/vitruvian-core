@@ -82,6 +82,7 @@ swift_library(
         ":CompXHID",
         ":CompXProtocol",
         ":StatusSignals",
+        "//packages/mcp-server:MCPServerKit",
     ],
 )
 
@@ -128,6 +129,7 @@ swift_test(
         ":CompXProtocol",
         ":GravaStarCLI",
         ":StatusSignals",
+        "//packages/mcp-server:MCPServerKit",
     ],
 )
 

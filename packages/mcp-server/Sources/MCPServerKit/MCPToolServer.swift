@@ -137,9 +137,11 @@ public struct MCPToolServer {
         return encode(["jsonrpc": "2.0", "id": id, "error": error])
     }
 
-    /// One line of JSON, keys sorted so replies are stable.
+    /// One line of JSON, keys sorted so replies are stable, and `/` left as it is (as the Rust
+    /// crate's serde_json writes it) rather than escaped as `\/`.
     public static func encode(_ object: [String: Any]) -> String? {
-        guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: object,
+                                                     options: [.sortedKeys, .withoutEscapingSlashes]) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 }

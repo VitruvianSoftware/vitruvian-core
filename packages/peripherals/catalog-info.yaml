@@ -36,3 +36,5 @@ spec:
   type: library
   lifecycle: production
   owner: platform-team
+  dependsOn:
+    - component:vitruvian-mcp-server

@@ -62,21 +62,22 @@ stdio::serve(&mut stdin.lock(), &mut stdout.lock(), 1 << 20, |msg| match msg {
 
 Rust: add `//packages/mcp-server:vitruvian_mcp_server` to the target's `deps` in `BUILD`, then
 `use vitruvian_mcp_server`. Swift: add `//packages/mcp-server:MCPServerKit`, then
-`import MCPServerKit`.
+`import MCPServerKit`. A Swift package that also builds with SwiftPM adds
+`.package(path: "<relative path>/mcp-server")` and
+`.product(name: "MCPServerKit", package: "mcp-server")` to its `Package.swift`, as
+`packages/peripherals` does; this folder's `Package.swift` mirrors the `BUILD` target.
 
 ## Constraints
 
 - **Standard library only, and no JSON type in the public API.** Each crate hub (`@crates`, `@vitruvian_slack_mcp_crates`, `@vitruvian_wand_crates`, ...) has its own `serde_json`, and their `Value` types are different Rust types. Passing JSON as text keeps one build of this crate usable from all of them, and from servers with their own parser (the Remote mac agent).
 - Error messages stay with each server. Clients and tests match on them, so this crate never writes one for you.
-- `MCPServerKit` is Foundation only and builds with the Apple toolchain (macOS), like the other
-  Swift packages here.
+- `MCPServerKit` is Foundation only. It builds with the Apple toolchain (macOS), and with Linux's
+  Swift as `MCPServerKit_linux`, which `//tools/swift-linux` compiles to catch errors off a Mac.
 
 ## Who uses it
 
 - `apps/mobile/vitruvian-remote/macagent` (`POST /mcp/phone`).
 - `apps/extensions/atrium/vitruvian-scribe` (`bin/tool --mcp`, Swift).
-
-Not yet, in Swift: `packages/peripherals` (`gravastar-mouse mcp`), which predates
-`MCPServerKit` and releases on its own.
+- `packages/peripherals` (`gravastar-mouse mcp`, Swift).
 
 Not yet, in Rust: the Relay server and connector (`apps/suites/vitruvian-relay`) and the Roborock MCP (`apps/mcp/vitruvian-roborock-mcp`). All three are also built by `cargo build --locked` outside Bazel (the Relay image and the Roborock mirror's `cargo install`), so moving them needs a Cargo path dependency, a re-lock of their `Cargo.lock`, the crate in the Relay image's build context, and a Copybara `extra_exports` entry for the Roborock mirror, as `packages/mcp-auth` has for the Slack MCP.
