@@ -228,11 +228,24 @@ public object ApkCheck {
             "The download isn't the version the update list names, so it wasn't installed."
         installed.signers.isEmpty() || facts.signers.isEmpty() ->
             "The app's signature couldn't be read, so nothing was installed."
-        !signedLikeInstalled(facts, installed) ->
-            "This update is signed with a different key from the app on this phone, so " +
-                "Android would refuse it. Nothing was installed and your settings are untouched."
+        !signedLikeInstalled(facts, installed) -> REINSTALL_NEEDED
         else -> null
       }
+
+  /**
+   * Shown when a genuine release is signed with a different key from the installed app.
+   *
+   * Only a genuine release can get this far: the feed's Ed25519 signature and the download's
+   * SHA-256 are checked first. So a signer mismatch here means Vitruvian moved to a new signing
+   * key, as it did when releases moved from the public Android debug key to the company's release
+   * key. Android cannot install across that change, so the only way forward is a one-time reinstall
+   * from the website; saying so beats a bare "refused".
+   */
+  public const val REINSTALL_NEEDED: String =
+      "This version is signed with Vitruvian's new release key, so it needs a one-time " +
+          "reinstall: uninstall Vitruvian Remote, then install it again from " +
+          "vitruviansoftware.dev and pair your Mac again. Nothing was installed and this copy " +
+          "keeps working until you do."
 
   private fun signedLikeInstalled(facts: ApkFacts, installed: InstalledSigning): Boolean =
       if (installed.multipleSigners) {

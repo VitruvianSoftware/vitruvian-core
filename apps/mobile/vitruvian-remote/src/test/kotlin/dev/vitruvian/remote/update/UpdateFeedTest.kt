@@ -192,9 +192,18 @@ class UpdateFeedTest {
         ApkCheck.refusal(facts(release, versionCode = 146), release, installed)!!.contains(
             "version"))
     val stranger = setOf("bb".repeat(32))
+    // A genuine release on a new key: the person is told exactly how to move over.
+    val moved = ApkCheck.refusal(facts(release, signers = stranger), release, installed)
+    assertEquals(ApkCheck.REINSTALL_NEEDED, moved)
+    assertTrue(moved!!.contains("uninstall"))
+    assertTrue(moved.contains("vitruviansoftware.dev"))
+    assertTrue(moved.contains("pair your Mac again"))
+    // A checksum mismatch still wins over the signer, so a tampered file never gets the
+    // reinstall advice.
     assertTrue(
-        ApkCheck.refusal(facts(release, signers = stranger), release, installed)!!.contains(
-            "different key"))
+        ApkCheck.refusal(
+                facts(release, sha256 = "cd".repeat(32), signers = stranger), release, installed)!!
+            .contains("checksum"))
     assertTrue(
         ApkCheck.refusal(facts(release, signers = emptySet()), release, installed)!!.contains(
             "couldn't be read"))
