@@ -32,6 +32,9 @@ struct FakeRunner {
     calls: usize,
     captured: Vec<Vec<Vec<u8>>>,
     images: Vec<Vec<u8>>,
+    /// What mirror_commits answers, and the URLs it was asked for.
+    mirror: Option<Vec<Vec<u8>>>,
+    probed: Vec<Vec<u8>>,
 }
 
 impl FakeRunner {
@@ -41,6 +44,8 @@ impl FakeRunner {
             calls: 0,
             captured: vec![],
             images: vec![],
+            mirror: None,
+            probed: vec![],
         }
     }
     fn args(&self, i: usize) -> Vec<String> {
@@ -58,6 +63,10 @@ impl Runner for FakeRunner {
         self.images.push(image.to_vec());
         let idx = (self.calls - 1).min(self.codes.len() - 1);
         Ok(self.codes[idx])
+    }
+    fn mirror_commits(&mut self, url: &[u8]) -> Option<Vec<Vec<u8>>> {
+        self.probed.push(url.to_vec());
+        self.mirror.clone()
     }
 }
 
@@ -341,4 +350,222 @@ fn resolve_import_pr_config_rewrites_placeholder() {
     std::fs::remove_file(p).unwrap();
     assert!(!data.contains("@@PR_NUMBER@@"));
     assert!(data.contains("import-pr-77"));
+}
+
+// ---- First export of a brand-new mirror ----
+
+const SKY: &str = r#"STANDALONE_SSH_PREFIX = "git@github.com:VitruvianSoftware/"
+COMPONENTS = [
+    {
+        "name": "mcp-slack",
+        "repo": "vitruvian-slack-mcp",
+    },
+    {
+        "name": "norepo",
+        "subtree": "x",
+    },
+    {
+        "name": "next",
+        "repo": "next-repo",
+    },
+]
+"#;
+
+/// A workspace whose copy.bara.sky is SKY.
+fn sky_workspace() -> Workspace {
+    let ws = setup_workspace();
+    std::fs::write(ws.0.join("tools/copybara/copy.bara.sky"), SKY).unwrap();
+    ws
+}
+
+fn options_of(fr: &FakeRunner, i: usize) -> String {
+    fr.args(i)
+        .into_iter()
+        .find(|a| a.starts_with("COPYBARA_OPTIONS="))
+        .unwrap()
+}
+
+#[test]
+fn mirror_url_reads_the_repo_not_the_name() {
+    let s = SKY.as_bytes();
+    assert_eq!(
+        mirror_url(s, b"mcp-slack").unwrap(),
+        b"git@github.com:VitruvianSoftware/vitruvian-slack-mcp.git"
+    );
+    // An entry without "repo" must not borrow the next entry's.
+    assert_eq!(mirror_url(s, b"norepo"), None);
+    assert_eq!(mirror_url(s, b"missing"), None);
+    // A name that is a prefix of another is not a match.
+    assert_eq!(mirror_url(s, b"mcp"), None);
+    assert_eq!(mirror_url(b"\"name\": \"a\",\n\"repo\": \"b\"", b"a"), None);
+}
+
+#[test]
+fn mirror_url_resolves_every_component_in_the_real_config() {
+    let path = std::env::var("COPY_BARA_SKY").expect("COPY_BARA_SKY (set by BUILD)");
+    let sky = std::fs::read(path).unwrap();
+    assert_eq!(
+        mirror_url(&sky, b"catalog-userkit").unwrap(),
+        b"git@github.com:VitruvianSoftware/catalog-userkit.git"
+    );
+    let text = String::from_utf8(sky.clone()).unwrap();
+    let names: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("\"name\": \""))
+        .filter_map(|l| l.strip_suffix("\","))
+        .collect();
+    assert!(names.len() > 20, "found only {names:?}");
+    for n in names {
+        let url = mirror_url(&sky, n.as_bytes())
+            .unwrap_or_else(|| panic!("no mirror URL for component {n}"));
+        assert!(url.starts_with(b"git@github.com:VitruvianSoftware/"), "{n}");
+    }
+}
+
+#[test]
+fn only_a_single_unlabelled_commit_is_unseeded() {
+    let one = |m: &str| vec![m.as_bytes().to_vec()];
+    assert!(is_unseeded_mirror(&one("Initial commit")));
+    assert!(!is_unseeded_mirror(&one(
+        "Project import\n\nMONOREPO_REV_ID: abc"
+    )));
+    assert!(!is_unseeded_mirror(&[
+        b"a".to_vec(),
+        b"Initial commit".to_vec()
+    ]));
+    assert!(!is_unseeded_mirror(&[]));
+}
+
+#[test]
+fn seed_options_add_only_what_is_missing() {
+    assert_eq!(
+        seed_options(b"--force --ignore-noop"),
+        b"--force --ignore-noop --init-history"
+    );
+    assert_eq!(
+        seed_options(b"--ignore-noop"),
+        b"--ignore-noop --force --init-history"
+    );
+    assert_eq!(seed_options(b""), b"--force --init-history");
+}
+
+#[test]
+fn first_export_of_a_new_mirror_seeds_itself() {
+    let _g = ENV.lock().unwrap();
+    let _ws = sky_workspace();
+    let mut fr = FakeRunner::new(&[2, 0]);
+    fr.mirror = Some(vec![b"Initial commit".to_vec()]);
+    let (code, out, err) = go1(
+        &["export", "mcp-slack", "--options", "--force --ignore-noop"],
+        &mut fr,
+    );
+    assert_eq!(code, 0, "out={out} err={err}");
+    assert_eq!(fr.calls, 2);
+    assert_eq!(
+        fr.probed,
+        vec![b"git@github.com:VitruvianSoftware/vitruvian-slack-mcp.git".to_vec()]
+    );
+    assert_eq!(options_of(&fr, 0), "COPYBARA_OPTIONS=--force --ignore-noop");
+    assert_eq!(
+        options_of(&fr, 1),
+        "COPYBARA_OPTIONS=--force --ignore-noop --init-history"
+    );
+    assert!(out.contains("first export"), "{out}");
+    assert!(out.ends_with("baseline seeded\n"), "{out}");
+    assert_eq!(err, "");
+}
+
+#[test]
+fn a_failed_seed_reports_its_own_exit_code() {
+    let _g = ENV.lock().unwrap();
+    let _ws = sky_workspace();
+    let mut fr = FakeRunner::new(&[2, 3]);
+    fr.mirror = Some(vec![b"Initial commit".to_vec()]);
+    let (code, _, err) = go1(&["export", "mcp-slack"], &mut fr);
+    assert_eq!(code, 3);
+    assert_eq!(fr.calls, 2);
+    assert_eq!(err, "Copybara failed (exit 3) seeding a new mirror\n");
+}
+
+#[test]
+fn a_mirror_with_history_is_never_seeded() {
+    let _g = ENV.lock().unwrap();
+    let _ws = sky_workspace();
+    for mirror in [
+        Some(vec![b"x\n\nMONOREPO_REV_ID: 1".to_vec()]),
+        Some(vec![b"b".to_vec(), b"a".to_vec()]),
+        None, // unreadable
+    ] {
+        let mut fr = FakeRunner::new(&[2]);
+        fr.mirror = mirror;
+        let (code, _, err) = go1(&["export", "mcp-slack"], &mut fr);
+        assert_eq!((code, fr.calls), (2, 1));
+        assert_eq!(err, "Copybara failed (exit 2)\n");
+    }
+}
+
+#[test]
+fn seed_is_not_tried_when_options_pick_a_baseline_or_for_imports() {
+    let _g = ENV.lock().unwrap();
+    let _ws = sky_workspace();
+    for opts in ["--init-history --force", "--last-rev=abc"] {
+        let mut fr = FakeRunner::new(&[2]);
+        fr.mirror = Some(vec![b"Initial commit".to_vec()]);
+        go1(&["export", "mcp-slack", "--options", opts], &mut fr);
+        assert!(fr.probed.is_empty(), "{opts}");
+        assert_eq!(fr.calls, 1);
+    }
+    // Unknown component: nothing to probe.
+    let mut fr = FakeRunner::new(&[2]);
+    fr.mirror = Some(vec![b"Initial commit".to_vec()]);
+    assert_eq!(go1(&["export", "nope"], &mut fr).0, 2);
+    assert!(fr.probed.is_empty());
+    // Import keeps its own retry loop and never seeds.
+    let mut fr = FakeRunner::new(&[2]);
+    fr.mirror = Some(vec![b"Initial commit".to_vec()]);
+    go(&["import", "mcp-slack"], &mut fr, &mut vec![]);
+    assert!(fr.probed.is_empty());
+    assert_eq!(fr.calls, MAX_ATTEMPTS as usize);
+}
+
+/// DockerRunner's real probe, against a local repository standing in for the
+/// mirror (git clones a path as it does an SSH URL).
+#[test]
+fn docker_runner_reads_the_mirror_commits() {
+    let _g = ENV.lock().unwrap();
+    let ws = setup_workspace();
+    let repo = ws.0.join("mirror");
+    let git = |args: &[&str]| {
+        let ok = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "git {args:?}");
+    };
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&["init", "--quiet", "--initial-branch=main"]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "Initial commit"]);
+    let url = format!("file://{}", repo.to_str().unwrap());
+    let url = url.as_bytes();
+    let commits = DockerRunner.mirror_commits(url).unwrap();
+    assert_eq!(commits, vec![b"Initial commit\n".to_vec()]);
+    assert!(is_unseeded_mirror(&commits));
+
+    git(&[
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        "Project import\n\nMONOREPO_REV_ID: abc",
+    ]);
+    git(&["commit", "--quiet", "--allow-empty", "-m", "third"]);
+    let commits = DockerRunner.mirror_commits(url).unwrap();
+    assert_eq!(commits.len(), 2, "a depth-2 clone reads two: {commits:?}");
+    assert!(!is_unseeded_mirror(&commits));
+
+    assert_eq!(DockerRunner.mirror_commits(b"/nonexistent/mirror"), None);
 }
