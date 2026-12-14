@@ -1393,6 +1393,45 @@ http_archive(
     url = "https://github.com/theseus-rs/postgresql-binaries/releases/download/{v}/postgresql-{v}-x86_64-apple-darwin.tar.gz".format(v = _PG_VERSION),
 )
 
+# swift.org's Swift toolchain for Linux x86_64, used only to type-check Swift on
+# Linux (//tools/swift-linux): every swift_library here is Apple-only and is
+# skipped there. 6.4 is the Swift of the Xcode in .xcode-version (27.0); move
+# both together. About 1.1 GB, fetched only when a //tools/swift-linux target
+# is built, and they are all tagged manual.
+http_archive(
+    name = "swift_linux_x86_64",
+    build_file_content = """
+exports_files(["usr/bin/swiftc"])
+
+filegroup(
+    name = "toolchain",
+    # What `swiftc -c` reads: the driver, the frontend, the macro plugin server
+    # and the Linux SDK (Swift modules, Foundation, XCTest, Clang's headers).
+    # The debuggers, SourceKit and clang binaries are left out.
+    srcs = [
+        "usr/bin/swift",
+        "usr/bin/swift-driver",
+        "usr/bin/swift-frontend",
+        "usr/bin/swift-plugin-server",
+        "usr/bin/swiftc",
+    ] + glob(
+        ["usr/lib/clang/**", "usr/lib/swift/**"],
+        exclude = [
+            "usr/lib/swift/embedded/**",
+            "usr/lib/swift/migrator/**",
+            "usr/lib/swift/pm/**",
+        ],
+    ),
+    visibility = ["//visibility:public"],
+)
+""",
+    # Checked against swift.org's detached PGP signature (.sig), signed by
+    # "Swift 6.x Release Signing Key", 52BB 7E3D E28A 71BE 22EC 05FF EF80 A866 B47A 981F.
+    sha256 = "d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6",
+    strip_prefix = "swift-6.4.4-RELEASE-ubuntu24.04",
+    url = "https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-ubuntu24.04.tar.gz",
+)
+
 # Prisma's `migrate deploy` is the one Prisma command that still executes the
 # native schema-engine (6.x and 7.x lines alike) (the client itself is engine-free via
 # the `prisma-client` generator + driver adapters). Vendor the engine pinned to

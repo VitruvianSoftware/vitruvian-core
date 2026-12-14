@@ -112,6 +112,9 @@ public enum MeetingFormat {
         if let app = meeting.app, !app.isEmpty { md += "- **App:** \(app)\n" }
         let names = speakerNames(turns)
         if !names.isEmpty { md += "- **Speakers:** \(names.joined(separator: ", "))\n" }
+        if !meeting.attendees.isEmpty {
+            md += "- **Invited:** \(meeting.attendees.map(oneLine).joined(separator: ", "))\n"
+        }
         md += "\n"
 
         if let notes = meeting.notes, !notes.isEmpty {

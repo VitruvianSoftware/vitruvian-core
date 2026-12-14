@@ -18,6 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// Framed binary IPC protocol between the main Protocol 2 tool and `--transcribe-worker`:
@@ -177,7 +182,7 @@ public enum WorkerFraming {
             guard let base = raw.baseAddress else { return }
             var written = 0
             while written < data.count {
-                let n = Darwin.write(fd, base.advanced(by: written), data.count - written)
+                let n = LibC.write(fd, base.advanced(by: written), data.count - written)
                 if n > 0 {
                     written += n
                 } else if n < 0 && errno == EINTR {
@@ -195,7 +200,7 @@ public enum WorkerFraming {
             guard let base = raw.baseAddress else { return }
             var got = 0
             while got < count {
-                let n = Darwin.read(fd, base.advanced(by: got), count - got)
+                let n = LibC.read(fd, base.advanced(by: got), count - got)
                 if n > 0 {
                     got += n
                 } else if n == 0 {
@@ -208,5 +213,51 @@ public enum WorkerFraming {
             }
         }
         return data
+    }
+}
+
+/// The C library's descriptor calls under a name of their own, so that a type with its own
+/// `read`, `write` or `close` still reaches them: Darwin's on macOS, Glibc's on Linux.
+enum LibC {
+    static func read(_ fd: Int32, _ buffer: UnsafeMutableRawPointer, _ count: Int) -> Int {
+        #if canImport(Darwin)
+        Darwin.read(fd, buffer, count)
+        #else
+        Glibc.read(fd, buffer, count)
+        #endif
+    }
+
+    static func write(_ fd: Int32, _ buffer: UnsafeRawPointer, _ count: Int) -> Int {
+        #if canImport(Darwin)
+        Darwin.write(fd, buffer, count)
+        #else
+        Glibc.write(fd, buffer, count)
+        #endif
+    }
+
+    static func dup(_ fd: Int32) -> Int32 {
+        #if canImport(Darwin)
+        Darwin.dup(fd)
+        #else
+        Glibc.dup(fd)
+        #endif
+    }
+
+    @discardableResult
+    static func dup2(_ fd: Int32, _ fd2: Int32) -> Int32 {
+        #if canImport(Darwin)
+        Darwin.dup2(fd, fd2)
+        #else
+        Glibc.dup2(fd, fd2)
+        #endif
+    }
+
+    @discardableResult
+    static func close(_ fd: Int32) -> Int32 {
+        #if canImport(Darwin)
+        Darwin.close(fd)
+        #else
+        Glibc.close(fd)
+        #endif
     }
 }

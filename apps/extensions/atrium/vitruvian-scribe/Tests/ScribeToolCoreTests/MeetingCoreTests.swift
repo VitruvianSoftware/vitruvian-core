@@ -259,6 +259,38 @@ private struct FakeMeetingColab: ColabBatchTranscribing {
     }
 }
 
+private final class FakeCalendar: CalendarProbing, @unchecked Sendable {
+    let lock = NSLock()
+    var accessValue: CalendarAccess = .granted
+    var events: [CalendarMeeting] = []
+    var requests = 0
+
+    var access: CalendarAccess { lock.withLock { accessValue } }
+    func requestAccess(_ done: @escaping @Sendable (Bool) -> Void) {
+        lock.withLock {
+            requests += 1
+            accessValue = .granted
+        }
+        done(true)
+    }
+    func meetings(from: Date, to: Date) -> [CalendarMeeting] {
+        lock.withLock { events.filter { $0.end > from && $0.start < to } }
+    }
+}
+
+private final class FakeWebCalls: WebCallProbing, @unchecked Sendable {
+    let lock = NSLock()
+    var results: [String: WebCallProbeResult] = [:]
+    var asked: [String] = []
+
+    func probe(browser bundleID: String) async -> WebCallProbeResult {
+        lock.withLock {
+            asked.append(bundleID)
+            return results[bundleID] ?? .read(nil)
+        }
+    }
+}
+
 private final class MutableClock: @unchecked Sendable {
     let lock = NSLock()
     var now = fixedStart
@@ -276,6 +308,8 @@ private struct MeetingFixture {
     let generator = FakeGenerator()
     let activity = FakeActivity(box: FakeActivity.Box())
     let downloader = FakeMeetingDownloader()
+    let calendar = FakeCalendar()
+    let webCalls = FakeWebCalls()
     let store: SQLiteMeetingStore
     let settingsStore: MeetingSettingsStore
     let controller: MeetingController
@@ -314,7 +348,8 @@ private struct MeetingFixture {
             makeMicrophone: { mic }, makeSystemAudio: { tap }, makeEngine: { worker }, activity: activity,
             downloader: downloader, colab: FakeMeetingColab(),
             makeGenerator: { _, _, _ in notes }, appleIntelligenceAvailable: { false },
-            systemAudioPermission: { .unknown }, toolExecutable: "/tmp/scribe/bin/tool", home: folder
+            systemAudioPermission: { .unknown }, calendar: calendar, webCalls: webCalls,
+            toolExecutable: "/tmp/scribe/bin/tool", home: folder
         )
         controller = MeetingController(host: host, env: environment, catalog: ModelCatalog(models: [model, speakerModel]),
                                        resolver: resolver, clock: clock)
@@ -404,6 +439,43 @@ final class MeetingCoreTests: XCTestCase {
     }
 
     // MARK: Formats
+
+    func testLiveSpeakerTrackerKeepsNumbersAcrossWindows() {
+        var tracker = LiveSpeakerTracker()
+        // First window, 0-20 s: Ana, Bob, Ana.
+        tracker.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 8_000, speaker: 1),
+                                    WorkerSpeakerSegment(startMs: 8_000, endMs: 14_000, speaker: 2),
+                                    WorkerSpeakerSegment(startMs: 14_000, endMs: 20_000, speaker: 1)],
+                      windowStartMs: 0, windowEndMs: 20_000)
+        XCTAssertEqual(tracker.speakerCount, 2)
+        // Second window, 10-40 s, overlapping the first: the diarizer numbers Bob 1 and Ana 2
+        // this time, and Cy joins.
+        tracker.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 4_000, speaker: 1),
+                                    WorkerSpeakerSegment(startMs: 4_000, endMs: 10_000, speaker: 2),
+                                    WorkerSpeakerSegment(startMs: 10_000, endMs: 20_000, speaker: 3),
+                                    WorkerSpeakerSegment(startMs: 20_000, endMs: 30_000, speaker: 2)],
+                      windowStartMs: 10_000, windowEndMs: 40_000)
+        XCTAssertEqual(tracker.speakerCount, 3, "only Cy gets a new number")
+        XCTAssertEqual(tracker.turns.map(\.speaker), [1, 2, 2, 1, 3, 1],
+                       "Ana stays 1 and Bob 2 although this window numbered them the other way round")
+        XCTAssertEqual(tracker.turns[0], WorkerSpeakerSegment(startMs: 0, endMs: 8_000, speaker: 1),
+                       "turns before the window are kept")
+        XCTAssertEqual(tracker.turns[1], WorkerSpeakerSegment(startMs: 8_000, endMs: 10_000, speaker: 2),
+                       "a turn the window starts inside is cut where it starts")
+        let labels = SpeakerAssigner.assign([(startMs: 1_000, endMs: 5_000), (startMs: 11_000, endMs: 13_000),
+                                             (startMs: 21_000, endMs: 29_000), (startMs: 31_000, endMs: 39_000)],
+                                            turns: tracker.turns)
+        XCTAssertEqual(labels, [1, 2, 3, 1])
+
+        // A voice the windows do not share cannot be matched: it takes a new number, which the
+        // pass over the whole call after Stop puts right.
+        var apart = LiveSpeakerTracker()
+        apart.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 5_000, speaker: 1)],
+                    windowStartMs: 0, windowEndMs: 5_000)
+        apart.merge(windowTurns: [WorkerSpeakerSegment(startMs: 0, endMs: 5_000, speaker: 1)],
+                    windowStartMs: 300_000, windowEndMs: 305_000)
+        XCTAssertEqual(apart.speakerCount, 2)
+    }
 
     func testClocksDurationsAndSubtitleTimes() {
         XCTAssertEqual(MeetingFormat.clock(0), "00:00")
@@ -593,6 +665,8 @@ final class MeetingCoreTests: XCTestCase {
         XCTAssertEqual(decoded.summaryProvider, .automatic)
         XCTAssertFalse(decoded.autoExport)
         XCTAssertTrue(decoded.keepAudio)
+        XCTAssertTrue(decoded.liveSpeakers && decoded.useCalendar && decoded.detectWebCalls,
+                      "settings added later are on for an older file")
         XCTAssertEqual(decoded.exportFolderURL(home: URL(fileURLWithPath: "/Users/x")).path, "/Users/x/Notes")
 
         let folder = try tempFolder()
@@ -675,6 +749,67 @@ final class MeetingCoreTests: XCTestCase {
     }
 
     // MARK: Detection
+
+    func testWebCallsAreCallsNotLandingPages() {
+        XCTAssertEqual(WebCallCatalog.service(for: "https://meet.google.com/abc-defg-hij?authuser=0"), "Google Meet")
+        XCTAssertNil(WebCallCatalog.service(for: "https://meet.google.com/"))
+        XCTAssertNil(WebCallCatalog.service(for: "https://meet.google.com/landing"))
+        XCTAssertEqual(WebCallCatalog.service(for: "https://teams.microsoft.com/v2/"), "Microsoft Teams")
+        XCTAssertEqual(WebCallCatalog.service(for: "https://app.zoom.us/wc/81234567890/join"), "Zoom")
+        XCTAssertNil(WebCallCatalog.service(for: "https://zoom.us/pricing"))
+        XCTAssertEqual(WebCallCatalog.service(for: "https://app.slack.com/huddle/T1/C2"), "Slack huddle")
+        XCTAssertNil(WebCallCatalog.service(for: "https://app.slack.com/client/T1/C2"))
+        XCTAssertNil(WebCallCatalog.service(for: "https://www.youtube.com/watch?v=x"))
+        XCTAssertEqual(WebCallCatalog.service(inText: ["Weekly sync", "Join: <https://meet.google.com/abc-defg-hij>"]),
+                       "Google Meet", "a link in an event's notes")
+        XCTAssertEqual(WebCallCatalog.call(in: ["https://github.com", "https://meet.google.com/abc-defg-hij"]),
+                       WebCall(service: "Google Meet", url: "https://meet.google.com/abc-defg-hij"))
+        XCTAssertTrue(WebCallCatalog.canReadTabs(of: "com.apple.Safari"))
+        XCTAssertFalse(WebCallCatalog.canReadTabs(of: "org.mozilla.firefox"))
+    }
+
+    func testAppleScriptProbeReadsAddressesAndRefusals() {
+        XCTAssertNil(AppleScriptWebCallProbe.script(for: "org.mozilla.firefox"), "Firefox's tabs cannot be read")
+        XCTAssertTrue(AppleScriptWebCallProbe.script(for: "com.google.Chrome")?
+            .contains(#"tell application id "com.google.Chrome""#) == true)
+        let tabs = ColabCommandResult(exitCode: 0, stdout: "https://github.com\nhttps://meet.google.com/abc-defg-hij\n",
+                                      stderr: "")
+        XCTAssertEqual(AppleScriptWebCallProbe.read(tabs),
+                       .read(WebCall(service: "Google Meet", url: "https://meet.google.com/abc-defg-hij")))
+        XCTAssertEqual(AppleScriptWebCallProbe.read(ColabCommandResult(exitCode: 0, stdout: "https://github.com\n",
+                                                                       stderr: "")), .read(nil))
+        let refused = ColabCommandResult(exitCode: 1, stdout: "",
+                                         stderr: "execution error: Not authorized to send Apple events to Google Chrome. (-1743)")
+        XCTAssertEqual(AppleScriptWebCallProbe.read(refused), .notAllowed)
+        XCTAssertEqual(AppleScriptWebCallProbe.read(ColabCommandResult(exitCode: 1, stdout: "", stderr: "boom")),
+                       .unavailable)
+    }
+
+    func testCalendarPickerTakesTheMeetingUnderWay() {
+        let now = fixedStart
+        let focus = CalendarMeeting(id: "f", title: "Focus", start: now.addingTimeInterval(-600),
+                                    end: now.addingTimeInterval(3_000))
+        let offsite = CalendarMeeting(id: "a", title: "Offsite", start: now.addingTimeInterval(-36_000),
+                                      end: now.addingTimeInterval(36_000), isAllDay: true, attendees: ["Ana"])
+        let sync = CalendarMeeting(id: "s", title: "Weekly sync", start: now.addingTimeInterval(120),
+                                   end: now.addingTimeInterval(1_920), attendees: ["Ana", "Bob"])
+        let standup = CalendarMeeting(id: "e", title: "Standup", start: now.addingTimeInterval(-1_200),
+                                      end: now.addingTimeInterval(300), service: "Google Meet")
+        XCTAssertEqual(CalendarMeetingPicker.current([focus, offsite, sync, standup], at: now)?.id, "s",
+                       "of two meetings, the one starting nearest now; not focus time, not an all-day event")
+        XCTAssertEqual(CalendarMeetingPicker.current([focus, standup], at: now)?.id, "e")
+        XCTAssertNil(CalendarMeetingPicker.current([focus, offsite], at: now))
+        XCTAssertNil(CalendarMeetingPicker.current([sync], at: now.addingTimeInterval(-900)), "too early to count")
+    }
+
+    func testTrustedAppsWaitLikeCallApps() {
+        var tracker = MeetingDetectionTracker()
+        let chrome = [AudioProcessActivity(pid: 7, bundleID: "com.google.Chrome.helper", capturingInput: true,
+                                           playingOutput: false)]
+        XCTAssertEqual(tracker.update(chrome, now: fixedStart, trusted: ["com.google.Chrome"]), [])
+        XCTAssertEqual(tracker.update(chrome, now: fixedStart.addingTimeInterval(2.5), trusted: ["com.google.Chrome"]),
+                       [.callStarted(bundleID: "com.google.Chrome")])
+    }
 
     func testDetectionOffersAfterTwoSecondsAndEndsAfterThree() {
         var tracker = MeetingDetectionTracker()
@@ -924,6 +1059,43 @@ final class MeetingCoreTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(fixture.engine.shutdowns, 2, "both workers were let go")
     }
 
+    func testLiveSpeakersNameTheCallsVoicesDuringTheMeeting() throws {
+        let clock = MutableClock()
+        let fixture = try MeetingFixture(clock: clock.read)
+        let controller = fixture.controller
+        controller.start()
+        try controller.startMeeting(appBundleID: nil)
+        XCTAssertEqual(controller.live?.session.liveSpeakersEnabled, true,
+                       "the speaker model is on this Mac, so voices are named as the call goes")
+
+        // Two people on the call, about 14 s of it: one speaks, a pause, the other.
+        fixture.system.emit(speech(seconds: 6) + silence(seconds: 1) + speech(seconds: 6) + silence(seconds: 1))
+        XCTAssertTrue(fixture.host.wait { (controller.live?.segments.count ?? 0) >= 2 }, "both lines are transcribed")
+        XCTAssertNil(controller.live?.segments.first?.speaker, "before a speaker pass the call is \"Them\"")
+
+        fixture.engine.lock.withLock {
+            fixture.engine.turns = [WorkerSpeakerSegment(startMs: 0, endMs: 6_500, speaker: 1),
+                                    WorkerSpeakerSegment(startMs: 6_500, endMs: 14_000, speaker: 2)]
+        }
+        controller.tick()
+        XCTAssertTrue(fixture.host.wait {
+            controller.live?.segments.compactMap(\.speaker) == ["speaker1", "speaker2"]
+        }, "a speaker pass names both voices in the live transcript")
+        let meetingID = try XCTUnwrap(controller.live?.meetingID)
+        XCTAssertEqual(try fixture.store.segments(meetingID: meetingID).compactMap(\.speaker), ["speaker1", "speaker2"],
+                       "and in the store")
+        XCTAssertTrue(fixture.engine.lock.withLock { fixture.engine.diarized.contains { $0.contains("scribe-live-speakers-") } },
+                      "the pass ran on a window of the call audio")
+
+        let passes = fixture.engine.lock.withLock { fixture.engine.diarized.count }
+        controller.tick()
+        XCTAssertFalse(controller.live?.session.refreshSpeakers() ?? true, "no new pass so soon, with nothing new")
+        XCTAssertEqual(fixture.engine.lock.withLock { fixture.engine.diarized.count }, passes)
+
+        controller.stopMeeting()
+        XCTAssertTrue(fixture.host.wait { controller.live == nil && controller.processing.isEmpty })
+    }
+
     func testDetectedCallIsOfferedRecordedAndStoppedWhenItEnds() throws {
         let clock = MutableClock()
         let fixture = try MeetingFixture(clock: clock.read)
@@ -954,6 +1126,64 @@ final class MeetingCoreTests: XCTestCase {
         clock.advance(25)
         controller.tick()
         XCTAssertTrue(fixture.host.wait { controller.live == nil }, "the meeting stopped when the call ended")
+    }
+
+    func testACallInABrowserTabIsTrustedSoonerAndNamedAfterIt() throws {
+        let clock = MutableClock()
+        let fixture = try MeetingFixture(clock: clock.read)
+        let controller = fixture.controller
+        controller.start()
+        fixture.webCalls.lock.withLock {
+            fixture.webCalls.results["com.google.Chrome"] =
+                .read(WebCall(service: "Google Meet", url: "https://meet.google.com/abc-defg-hij"))
+        }
+        fixture.activity.box.lock.withLock {
+            fixture.activity.box.value = [AudioProcessActivity(pid: 7, bundleID: "com.google.Chrome.helper",
+                                                               capturingInput: true, playingOutput: true)]
+        }
+        controller.tick()
+        XCTAssertTrue(fixture.host.wait { controller.webCalls["com.google.Chrome"] != nil },
+                      "the tabs of the browser using the microphone were read")
+        clock.advance(2.5)
+        controller.tick()
+        XCTAssertEqual(controller.offer, "com.google.Chrome", "a call in a tab is offered after 2 s, not 20")
+        XCTAssertTrue(fixture.host.messages.contains("Google Meet call: open Scribe to record it"), "\(fixture.host.messages)")
+
+        try controller.acceptOffer()
+        let record = try XCTUnwrap(try fixture.store.meetings(since: nil, limit: 1).first)
+        XCTAssertEqual(record.app, "Google Meet")
+        XCTAssertTrue(record.title.hasPrefix("Google Meet call, "), record.title)
+        controller.stopMeeting()
+        XCTAssertTrue(fixture.host.wait { controller.live == nil && controller.processing.isEmpty })
+    }
+
+    func testTheCalendarEventNamesTheMeetingAndSaysWhoWasInvited() throws {
+        let clock = MutableClock()
+        let fixture = try MeetingFixture(clock: clock.read)
+        fixture.calendar.lock.withLock {
+            fixture.calendar.events = [CalendarMeeting(id: "evt-1", title: "Roadmap review",
+                                                       start: fixedStart.addingTimeInterval(-60),
+                                                       end: fixedStart.addingTimeInterval(1_800),
+                                                       attendees: ["Ana Lima", "Bob Chen"], service: "Zoom")]
+        }
+        let controller = fixture.controller
+        controller.start()
+        try controller.startMeeting(appBundleID: nil)
+        fixture.system.emit(tone(seconds: 2))
+        controller.stopMeeting()
+        XCTAssertTrue(fixture.host.wait { controller.live == nil && controller.processing.isEmpty })
+
+        let record = try XCTUnwrap(try fixture.store.meetings(since: nil, limit: 1).first)
+        XCTAssertEqual(record.title, "Roadmap review", "the notes' title does not replace the calendar's")
+        XCTAssertEqual(record.titleSource, "calendar")
+        XCTAssertEqual(record.attendees, ["Ana Lima", "Bob Chen"])
+        XCTAssertEqual(record.calendarEvent, "evt-1")
+        XCTAssertEqual(record.app, "Zoom", "a meeting started by hand takes the event's call service")
+        let markdown = try String(contentsOfFile: try XCTUnwrap(record.exportPath), encoding: .utf8)
+        XCTAssertTrue(markdown.contains("- **Invited:** Ana Lima, Bob Chen"), markdown)
+        XCTAssertTrue(fixture.generator.lock.withLock {
+            fixture.generator.prompts.contains { $0.1.contains("Invited") && $0.1.contains("Bob Chen") }
+        }, "the notes model is told who was invited")
     }
 
     func testWindowListsMeetingsAndRenamesSpeakers() throws {

@@ -19,6 +19,9 @@
 // SOFTWARE.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Architecture-pinned `transcribe.cpp` native release artifact.
 public struct RuntimeArtifactSpec: Equatable, Sendable {

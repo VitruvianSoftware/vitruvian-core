@@ -205,7 +205,8 @@ public struct MeetingProcessor: Sendable {
                                                        now: clock(), progress: progress)
         meeting.notes = notes
         meeting.notesError = nil
-        if meeting.titleSource != "user", !notes.title.isEmpty {
+        // A title the person typed, or the calendar event's, says more than one guessed.
+        if meeting.titleSource != "user", meeting.titleSource != "calendar", !notes.title.isEmpty {
             meeting.title = notes.title
             meeting.titleSource = "notes"
         }
@@ -302,7 +303,7 @@ public struct MeetingProcessor: Sendable {
                 let segments = (try? store.segments(meetingID: meeting.id)) ?? []
                 try MeetingFormat.markdown(meeting: meeting, segments: segments)
                     .write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
-                try fm.trashItem(at: folder, resultingItemURL: nil)
+                try fm.trash(folder)
                 try store.deleteMeeting(id: meeting.id)
                 removed += 1
             } catch {

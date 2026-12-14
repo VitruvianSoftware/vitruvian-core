@@ -60,6 +60,7 @@ pub const REQUIRED_SUBTREES: &[&str] = &[
     "apps/cli/vitruvian-devx",
     "apps/cli/vitruvian-homelab",
     "apps/desktop/vitruvian-code",
+    "apps/embedded/tinkerglass",
     "apps/embedded/vitruvian-deck",
     "apps/mcp/vitruvian-slack-mcp",
     "apps/mobile/vitruvian-remote",

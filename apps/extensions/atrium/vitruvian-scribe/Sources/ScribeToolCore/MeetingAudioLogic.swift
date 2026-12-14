@@ -289,3 +289,65 @@ public enum SpeakerAssigner {
         return (labels, order.count)
     }
 }
+
+/// Speaker numbers for a call while it records. The diarizer runs on the last few minutes of
+/// call audio again and again, and numbers the voices of each window from scratch; this keeps
+/// one set of numbers for the whole call. A window's voice takes the number of the earlier
+/// voice it overlaps most in the stretch the windows share, or the next new number.
+public struct LiveSpeakerTracker: Sendable {
+    /// Speaking turns on the meeting's clock, with call-wide numbers from 1, oldest first.
+    public private(set) var turns: [WorkerSpeakerSegment] = []
+    /// Voices heard so far.
+    public private(set) var speakerCount = 0
+    /// Two voices sharing less than this are not taken for the same person.
+    public static let minimumSharedMs: Int64 = 500
+
+    public init() {}
+
+    /// Folds in one window's turns (`windowTurns` count from the window's start).
+    public mutating func merge(windowTurns: [WorkerSpeakerSegment], windowStartMs: Int64, windowEndMs: Int64) {
+        let shifted = windowTurns.map {
+            WorkerSpeakerSegment(startMs: $0.startMs + windowStartMs, endMs: $0.endMs + windowStartMs,
+                                 speaker: $0.speaker)
+        }
+        // How long each of the window's voices speaks over each earlier voice.
+        var shared: [Int: [Int: Int64]] = [:]
+        for new in shifted {
+            for old in turns where old.endMs > windowStartMs && old.startMs < windowEndMs {
+                let overlap = min(new.endMs, old.endMs) - max(new.startMs, old.startMs)
+                if overlap > 0 { shared[new.speaker, default: [:]][old.speaker, default: 0] += overlap }
+            }
+        }
+        var pairs: [(local: Int, global: Int, ms: Int64)] = []
+        for (local, byGlobal) in shared {
+            for (global, ms) in byGlobal where ms >= Self.minimumSharedMs {
+                pairs.append((local, global, ms))
+            }
+        }
+        pairs.sort { ($0.ms, -$0.local, -$0.global) > ($1.ms, -$1.local, -$1.global) }
+        var mapping: [Int: Int] = [:]
+        var taken = Set<Int>()
+        for pair in pairs where mapping[pair.local] == nil && !taken.contains(pair.global) {
+            mapping[pair.local] = pair.global
+            taken.insert(pair.global)
+        }
+        // Voices new to the call get the next numbers, in the order they first speak.
+        for turn in shifted.sorted(by: { ($0.startMs, $0.speaker) < ($1.startMs, $1.speaker) })
+            where mapping[turn.speaker] == nil {
+            speakerCount += 1
+            mapping[turn.speaker] = speakerCount
+        }
+
+        var kept: [WorkerSpeakerSegment] = []
+        for turn in turns where turn.startMs < windowStartMs {
+            kept.append(WorkerSpeakerSegment(startMs: turn.startMs, endMs: min(turn.endMs, windowStartMs),
+                                             speaker: turn.speaker))
+        }
+        for turn in shifted {
+            if let number = mapping[turn.speaker] {
+                kept.append(WorkerSpeakerSegment(startMs: turn.startMs, endMs: turn.endMs, speaker: number))
+            }
+        }
+        turns = kept.sorted { ($0.startMs, $0.endMs) < ($1.startMs, $1.endMs) }
+    }
+}

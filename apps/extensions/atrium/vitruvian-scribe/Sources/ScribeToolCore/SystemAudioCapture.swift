@@ -18,10 +18,16 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(CoreAudio)
 @preconcurrency import AVFoundation
 import CoreAudio
 import CScribeAudioTap
+#endif
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 public enum SystemAudioCaptureError: Error, LocalizedError, Equatable {
@@ -50,6 +56,7 @@ public enum SystemAudioPermission: String, Equatable, Sendable {
     /// Asks TCC without prompting. TCC's preflight is private, so it is looked up at run time;
     /// without it the answer is `.unknown` and the meeting just tries.
     public static func current() -> SystemAudioPermission {
+        #if canImport(Darwin)
         typealias Preflight = @convention(c) (CFString, CFDictionary?) -> Int32
         guard let handle = dlopen("/System/Library/PrivateFrameworks/TCC.framework/TCC", RTLD_LAZY) else {
             return .unknown
@@ -62,6 +69,9 @@ public enum SystemAudioPermission: String, Equatable, Sendable {
         case 1: return .denied
         default: return .unknown
         }
+        #else
+        return .unknown
+        #endif
     }
 }
 
@@ -75,6 +85,7 @@ public protocol SystemAudioCapturing: AnyObject, Sendable {
     func stop()
 }
 
+#if canImport(CoreAudio)
 /// A private, mono Core Audio process tap of every process except Scribe and Atrium (whose
 /// volume mixer re-renders other apps' sound), read through a private aggregate device
 /// clocked by the default output, and rebuilt when the default output changes.
@@ -444,3 +455,4 @@ public final class ProcessTapAudioCapture: SystemAudioCapturing, @unchecked Send
 private struct UncheckedIOProc: @unchecked Sendable {
     let value: AudioDeviceIOProcID?
 }
+#endif

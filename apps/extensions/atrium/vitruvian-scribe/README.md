@@ -88,8 +88,11 @@ Record a call without a bot joining it: **Record Meeting** on the island (or the
 - **Live transcript:** each track is cut at pauses (3–14 s pieces) and transcribed on this Mac
   by a dedicated worker, so dictation keeps working during a call. Microphone lines that only
   repeat the call (speaker echo) are hidden.
-- **Speakers:** after Stop, Nemotron-3-Diarization (up to 8 voices, 109 MB) or Streaming
-  Sortformer (up to 4) splits "Them" into Speaker 1, 2, … in the meetings window; tap a speaker
+- **Speakers:** Nemotron-3-Diarization (up to 8 voices, 109 MB) or Streaming Sortformer (up
+  to 4) splits "Them" into Speaker 1, 2, …: during the call, every 20 s or so over its last four
+  minutes on a worker of its own (keeping each voice's number from pass to pass; a voice quiet
+  for longer than that may come back with a new one), and again over the whole call after Stop,
+  which has the final say. Tap a speaker in the meetings window
   to name them. **Transcribe on Colab** re-does a long or messy call with whisperX + pyannote.
 - **Notes:** title, summary, key points, decisions, action items and chapters. Automatic uses
   Apple Intelligence on this Mac when it is available. Or choose Claude Code (`claude`, your
@@ -101,7 +104,16 @@ Record a call without a bot joining it: **Record Meeting** on the island (or the
   `~/Documents/Scribe Meetings`; copy as Markdown, text, SRT or WebVTT from the window.
 - **Call detection:** when Zoom, Teams, Meet in a browser, Slack, FaceTime or another call app
   takes the microphone, Scribe offers to record (or records, if you choose), and stops a
-  meeting it started for that call 30 s after the call ends.
+  meeting it started for that call 30 s after the call ends. A browser or chat app is trusted
+  after 20 s, a call app after 2 s; a browser with a Google Meet, Teams, Zoom, Webex, Whereby,
+  Jitsi, Slack huddle or Discord call open in a tab is trusted after 2 s too, and the meeting is
+  named after the service. Scribe reads the tab addresses (with AppleScript; Chrome, Edge, Brave,
+  Arc, Vivaldi, Opera and Safari, not Firefox) only of a browser using the microphone, so macOS
+  asks for Automation for that browser only then.
+- **Calendar:** the event under way that has a meeting link or guests names the meeting (notes
+  keep that title) and lists who was invited, in the Markdown and for the notes model; during
+  one, any call app is trusted after 2 s. It uses Atrium's calendar access (the notch calendar's),
+  or asks for it from Settings › Meetings.
 
 ### Meetings from the command line and AI agents
 

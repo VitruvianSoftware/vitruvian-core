@@ -1,8 +1,8 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "Vitruvian Atrium; dosyaları taşımak, öğeleri Çöp Sepeti’ne göndermek, istenen komutları açmak ve medya uygulamalarınızda oynatmayı denetlemek için Otomasyon kullanır. Eklediğiniz araçlar da Otomasyon kullanır: Vitruvian Speaker konuşurken tarayıcılarınızı ve medya oynatıcılarınızı duraklatır, Vitruvian Remote aracısı ise System Events üzerinden oynatmayı denetler ve tuşlara basar.";
+"NSAppleEventsUsageDescription" = "Vitruvian Atrium; dosyaları taşımak, öğeleri Çöp Sepeti’ne göndermek, istenen komutları açmak ve medya uygulamalarınızda oynatmayı denetlemek için Otomasyon kullanır. Eklediğiniz araçlar da Otomasyon kullanır: Vitruvian Speaker konuşurken tarayıcılarınızı ve medya oynatıcılarınızı duraklatır, Vitruvian Scribe Google Meet, Microsoft Teams veya Zoom’daki bir aramayı fark etmek için tarayıcı sekmelerinizin adreslerini okur, Vitruvian Remote aracısı ise System Events üzerinden oynatmayı denetler ve tuşlara basar.";
 
 /* macOS Screen & System Audio Recording permission prompt. */
-"NSAudioCaptureUsageDescription" = "Vitruvian Atrium, mikserde ses düzeyini ayarlamak, Dynamic Island'ın müzik çubuklarını hareket ettirmek ve başlattığın ekran kayıtlarına Mac'in sesini eklemek için her uygulamanın sesini kullanır. Hiçbir şey Mac'inden çıkmaz.";
+"NSAudioCaptureUsageDescription" = "Vitruvian Atrium, mikserde ses düzeyini ayarlamak, Dynamic Island'ın müzik çubuklarını hareket ettirmek ve başlattığın ekran kayıtlarına Mac'in sesini eklemek için her uygulamanın sesini kullanır. Vitruvian Atrium'a eklediğin bir araç olan Vitruvian Scribe da bir toplantıyı kaydederken aramalarının sesini kaydeder. Paylaşmayı seçmediğin sürece ses Mac'inde kalır.";
 
 /* macOS Bluetooth permission prompt. */
 "NSBluetoothAlwaysUsageDescription" = "Vitruvian Atrium, Bluetooth'u bağlı çevre birimlerinin pil düzeyini okumak ve eşleşmiş bir aksesuar bağlandığında, bağlantısı kesildiğinde ya da pili azaldığında Dynamic Island uyarıları göstermek için kullanır. Hiçbir veri Mac'inden çıkmaz.";
@@ -11,7 +11,7 @@
 "NSLocalNetworkUsageDescription" = "Vitruvian Atrium’a eklediğiniz araçlar yerel ağınızı kullanır: Vitruvian Speaker duyurular için Google Home ve Nest hoparlörlerinizi bulur, Vitruvian Hub Nest Hub ekranlarınızda panolar gösterir, Vitruvian TV televizyonunuzu denetler ve Vitruvian Remote telefonunuza bağlanır.";
 
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "Vitruvian Atrium, mikrofonunuzu yalnızca ekran kaydı için açtığınızda kaydeder. Geçici bir bağlantı oluşturmadığınız sürece ses Mac'inizde kalır. Vitruvian Atrium’a eklediğiniz bir araç olan Vitruvian Scribe da dikte ederken mikrofonu kullanır ve bu ses de Mac'inizde kalır.";
+"NSMicrophoneUsageDescription" = "Vitruvian Atrium, mikrofonunuzu yalnızca ekran kaydı için açtığınızda kaydeder. Geçici bir bağlantı oluşturmadığınız sürece ses Mac'inizde kalır. Vitruvian Atrium’a eklediğiniz bir araç olan Vitruvian Scribe da dikte ederken veya bir toplantıyı kaydederken mikrofonu kullanır ve başka bir yere göndermeyi seçmediğiniz sürece bu ses de Mac'inizde kalır.";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "Vitruvian Atrium, kameranızı yalnızca açtığınız önizleme penceresinde gösterir; böylece aramadan önce nasıl göründüğünüzü kontrol edebilirsiniz. Hiçbir şey kaydedilmez veya Mac'inizden çıkmaz.";
@@ -24,4 +24,4 @@
 "NSDocumentsFolderUsageDescription" = "Vitruvian Atrium, doğrulanmış WhatsApp indirmelerini açıkça seçtiğiniz bir hedef klasörde düzenler. Ekran görüntülerinizi buraya kaydediyorsanız Temizlik unutulan ekran görüntülerini de arar.";
 "NSNetworkVolumesUsageDescription" = "Vitruvian Atrium, doğrulanmış WhatsApp indirmelerini açıkça seçtiğiniz bir hedef klasörde düzenler. Ekran görüntülerinizi buraya kaydediyorsanız Temizlik unutulan ekran görüntülerini de arar.";
 "NSRemovableVolumesUsageDescription" = "Vitruvian Atrium, doğrulanmış WhatsApp indirmelerini açıkça seçtiğiniz bir hedef klasörde düzenler. Ekran görüntülerinizi buraya kaydediyorsanız Temizlik unutulan ekran görüntülerini de arar.";
-"NSCalendarsFullAccessUsageDescription" = "Yaklaşan randevularınızı ekranın üst kısmında gösterir. Takvim etkinlikleri bu Mac’te kalır.";
+"NSCalendarsFullAccessUsageDescription" = "Yaklaşan randevularınızı ekranın üst kısmında gösterir. Vitruvian Atrium’a eklediğiniz bir araç olan Vitruvian Scribe da kaydettiğiniz toplantıya ad vermek ve aramayı daha erken fark etmek için devam eden etkinliği okur. Takvim etkinlikleri bu Mac’te kalır.";

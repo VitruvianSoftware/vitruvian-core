@@ -242,21 +242,45 @@ sequenceDiagram
 | Phase | Ships | Status |
 |---|---|---|
 | 1 | Userkit: both engines in one extension, upstream tracking, mirror, release zip | **this PR** |
-| 2 | Catalog repo + signed index + Catalog tab (browse, "for this site", install, update) | proposed |
+| 2 | Catalog repo + signed index + Catalog tab (browse, "for this site", install, update) | **built**: the catalog in its own PR (`catalog/userkit/`), the Catalog tab in this one |
 | 3 | Kits: create from installed items, export/import `.userkit.json`, contribute-by-PR helper | proposed |
 | 4 | Community signals (install counts, ratings, reports) | needs a server — decide later |
 
-## Decisions for James before phase 2
+## Decisions for phase 2 (made 2026-12-13)
 
-1. **Where the catalog lives.** Recommended: a new public repo `VitruvianSoftware/userkit-catalog`
-   (contributors fork it, so it should not be the monorepo), with CI and signing modelled on
-   `catalog/`.
-2. **Where the index is served.** Recommended: GitHub Pages on that repo
-   (`vitruviansoftware.github.io/userkit-catalog/`); Cloudflare is the alternative if we want a
-   `vitruviansoftware.dev` URL.
-3. **Signing key.** Recommended: a new key for the Userkit catalog rather than the tool
-   catalog's, so the two can be rotated or revoked independently.
-4. **Seed content.** Recommended: James's two VR-player customisations as the first kit.
+James decided these on 2026-12-13; each follows a pattern the repo already had.
+
+1. **Where the catalog lives.** In the monorepo at `catalog/userkit/`, next to the tool
+   catalog, mirrored by Copybara to **`VitruvianSoftware/catalog-userkit`**. That sets the
+   convention `catalog-<app>` for every app catalog. The mirror is one-way with PR import, like
+   `oauth-user-inspector`. Contributors fork the mirror. A maintainer labels their pull request
+   `import-to-monorepo`, and it comes back as a monorepo pull request, where the checks and
+   browser tests run before it merges.
+2. **Where the index is served.** `https://vitruviansoftware.dev/userkit/catalog/`, the way the
+   tool catalog is served at `/tools/catalog/`. `catalog-publish` writes the files into the site
+   by pull request, so nothing reaches the website that the merge queue did not see.
+3. **Signing key.** The existing catalog key (`CATALOG_SIGNING_KEY`, public half in
+   `catalog/public-key.txt`), which already signs both the tool catalog and Vitruvian Remote's
+   update feed. A separate key would only add a secret to keep and a step for James.
+   `:catalog_key_test` keeps `tenants.json`'s copy of the key equal to `catalog/public-key.txt`.
+4. **Seed content.** Nothing tied to a particular site's brand. Instead, 19 original, broadly
+   useful items for people and developers: video keyboard controls (the frame stepping from the
+   first customisation, for any video), a JSON viewer, a selection decoder, dark mode, link
+   cleaning, and more.
+
+What changed from the design above:
+
+- An item is `items/<id>/` with the code and a small `userkit.json`, which holds only the tags
+  and an optional page to try it on. Name, version, author and licence come from the code's own
+  header, so they live in one place.
+- No `@updateURL` in the items. Userkit installs from the catalog address, and both tenants
+  update from the address they installed from. Violentmonkey uses `lastInstallURL`; Stylus
+  keeps the install page's `updateUrl`.
+- `@require` and `@resource` are refused outright rather than pinned: phase 2 items are
+  self-contained.
+- Installing opens `install.html` in a new tab. It checks the item, then hands that tab to the
+  tenant. From a tab, Violentmonkey replaces the sender's tab with its confirm page; from the
+  popup, which has no tab, its confirm page would open in the background.
 
 ## Verification (phase 1)
 

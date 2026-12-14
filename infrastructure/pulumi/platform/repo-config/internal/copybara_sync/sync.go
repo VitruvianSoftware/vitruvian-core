@@ -640,6 +640,17 @@ var syncedProjects = []syncedProject{
 		PagesHTTPS: false,
 	},
 	{
+		// Tinkerglass (apps/embedded/tinkerglass), AGPL-3.0-or-later: open-source
+		// mod platform for DJI Goggles 3. Export-only: the mirror is the public
+		// source the AGPL owes; releases ship from the monorepo.
+		// TINKERGLASS_SYNC_SSH_KEY, consumed by copybara-export-tinkerglass.yaml.
+		Name:           "tinkerglass",
+		StandaloneRepo: "tinkerglass",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Vitruvian mirror of tinkerglass: open-source mod platform for DJI Goggles 3 (AGPL-3.0)",
+	},
+	{
 		// The Vitruvian Userkit catalog (catalog/userkit): styles and scripts
 		// people install from Userkit's Catalog tab. App catalogs are named
 		// catalog-<app>. It takes contributions: a pull request on the mirror

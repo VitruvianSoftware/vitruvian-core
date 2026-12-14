@@ -72,6 +72,10 @@
 #   - stripe  kind=pulumi  run=//infrastructure/pulumi/platform/stripe:up  envs=sandbox,production  promotion=push-all
 #       paths:  infrastructure/pulumi/platform/stripe/
 #       render: transcribed
+#   - tinkerglass  kind=publish  run=//apps/embedded/tinkerglass:publish  envs=beta,production  promotion=release:tinkerglass-v
+#       paths:  apps/embedded/tinkerglass/
+#       except: apps/embedded/tinkerglass/catalog-info\.yaml apps/embedded/tinkerglass/docs/ apps/embedded/tinkerglass/OWNERS apps/embedded/tinkerglass/CHANGELOG\.md apps/embedded/tinkerglass/AGENTS\.md apps/embedded/tinkerglass/UPSTREAM\.md apps/embedded/tinkerglass/SYNC\.md apps/embedded/tinkerglass/local-changes\.tsv apps/embedded/tinkerglass/(.*/)?README\.md$
+#       render: transcribed
 #   - vitruvian-atrium  kind=publish  run=//apps/desktop/vitruvian-atrium:publish  envs=beta,production  promotion=release:vitruvian-atrium-v
 #       paths:  apps/desktop/vitruvian-atrium/
 #       render: transcribed from .github/workflows/vitruvian-atrium-release.yaml job "package"
@@ -124,6 +128,7 @@ on:
           - oauth-user-inspector-identity
           - pagerduty
           - stripe
+          - tinkerglass
           - vitruvian-atrium
           - vitruvian-deck
           - vitruvian-tabs-api
@@ -248,6 +253,7 @@ jobs:
       affected_oauth_user_inspector_identity: ${{ steps.manifest.outputs.affected_oauth_user_inspector_identity }}
       affected_pagerduty: ${{ steps.manifest.outputs.affected_pagerduty }}
       affected_stripe: ${{ steps.manifest.outputs.affected_stripe }}
+      affected_tinkerglass: ${{ steps.manifest.outputs.affected_tinkerglass }}
       affected_vitruvian_atrium: ${{ steps.manifest.outputs.affected_vitruvian_atrium }}
       affected_vitruvian_deck: ${{ steps.manifest.outputs.affected_vitruvian_deck }}
       affected_vitruvian_tabs_api: ${{ steps.manifest.outputs.affected_vitruvian_tabs_api }}
@@ -315,7 +321,7 @@ jobs:
           # The units THIS workflow delivers. The engine judges only these, so
           # one app's workflow never pays for another app's target-determinator
           # sweep. A name the engine cannot find fails the manifest open.
-          ORCHESTRATE_UNITS: charts gravastar-mouse-publish oauth-user-inspector oauth-user-inspector-identity pagerduty stripe vitruvian-atrium vitruvian-deck vitruvian-tabs-api vitruvian-tabs-build-stack vitruvian-tabs-dev-latest vitruvian-tabs-identity vitruvian-tabs-web zitadel-apps
+          ORCHESTRATE_UNITS: charts gravastar-mouse-publish oauth-user-inspector oauth-user-inspector-identity pagerduty stripe tinkerglass vitruvian-atrium vitruvian-deck vitruvian-tabs-api vitruvian-tabs-build-stack vitruvian-tabs-dev-latest vitruvian-tabs-identity vitruvian-tabs-web zitadel-apps
         run: bazel run //tools/delivery/orchestrate -- --out delivery-manifest.json
       - name: Upload the delivery manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1133,6 +1139,81 @@ jobs:
             pulumi stack output --json --stack production
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ======== unit: tinkerglass → beta → production ========
+  # Declared in apps/embedded/tinkerglass/BUILD; break-glass target: //apps/embedded/tinkerglass:publish
+
+  # The push rung: delivers on an affected push. The later rungs are
+  # release-gated promotions and do not chain behind this one.
+  tinkerglass-beta:
+    needs: [orchestrate]
+    if: vars.DELIVERY_ORCHESTRATOR_ENABLED == 'true' && !cancelled() && ((github.event_name == 'push' && (needs.orchestrate.result != 'success' || needs.orchestrate.outputs.affected_tinkerglass == 'true')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.unit == 'tinkerglass' && inputs.environment == 'beta'))
+    concurrency:
+      group: delivery-tinkerglass-beta
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Job-level permissions REPLACE the workflow-level block, which is
+    # narrower than this job needs.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free up runner disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build, stamp and publish the tinkerglass release bundle
+        env:
+          GRADE: beta
+          # Empty on a push; the script requires it for the production grade.
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/tinkerglass/host_tools/src/publish/lib.rs -o "$RUNNER_TEMP/libpublish.rlib"
+          rustc --edition 2021 apps/embedded/tinkerglass/host_tools/src/publish/main.rs -L "$RUNNER_TEMP" --extern publish="$RUNNER_TEMP/libpublish.rlib" -o "$RUNNER_TEMP/tinkerglass-publish"
+          "$RUNNER_TEMP/tinkerglass-publish"
+
+  # PROMOTION rung 1/1 — release-gated on a tinkerglass-v* release, never reached by a push.
+  tinkerglass-production:
+    if: vars.DELIVERY_ORCHESTRATOR_ENABLED == 'true' && !cancelled() && ((github.event_name == 'release' && startsWith(github.event.release.tag_name, 'tinkerglass-v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.unit == 'tinkerglass' && inputs.environment == 'production'))
+    concurrency:
+      group: delivery-tinkerglass-production
+      cancel-in-progress: false
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    # Job-level permissions REPLACE the workflow-level block, which is
+    # narrower than this job needs.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free up runner disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Build, stamp and publish the tinkerglass release bundle
+        env:
+          GRADE: production
+          # Empty on a push; the script requires it for the production grade.
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/tinkerglass/host_tools/src/publish/lib.rs -o "$RUNNER_TEMP/libpublish.rlib"
+          rustc --edition 2021 apps/embedded/tinkerglass/host_tools/src/publish/main.rs -L "$RUNNER_TEMP" --extern publish="$RUNNER_TEMP/libpublish.rlib" -o "$RUNNER_TEMP/tinkerglass-publish"
+          "$RUNNER_TEMP/tinkerglass-publish"
 
   # ======== unit: vitruvian-atrium → beta → production ========
   # Declared in apps/desktop/vitruvian-atrium/BUILD; break-glass target: //apps/desktop/vitruvian-atrium:publish

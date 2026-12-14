@@ -26,6 +26,13 @@ a pin past its `review_by`; and a registry pin that is **not documented in this 
 - **Risk:** the kit using something of Go's standard library newer than 1.22. `//packages/vitruvian-sdk:go_kit_vet_test` runs `go vet` on the kit as its own module, which refuses exactly that; Bazel's build does not see it.
 - **Removal:** when the kit raises its floor to the canonical Go, or the repository decides a published module's floor is not a pin. Re-justify at each `review_by` while the kit supports Go 1.22.
 
+### Upstream tinkerglass dev container and isolated pnpm manifest (`24.11.0` / `12.23.0`)
+
+- **Files:** `apps/embedded/tinkerglass/host/dev/Dockerfile` (`node 24.11.0`) and `apps/embedded/tinkerglass/package.json` (`pnpm 12.23.0`).
+- **Why:** `apps/embedded/tinkerglass/` is an upstream-tracked AGPL-3.0 tree (`tinkerglass-org/tinkerglass`) kept verbatim against `local-changes.tsv` so three-way upstream syncs stay conflict-free. Upstream's `host/dev/Dockerfile` is only for upstream's `./tg dev test --container`, and its isolated `package.json`/`pnpm-lock.yaml` is never joined to the root pnpm workspace.
+- **Risk:** Low. Bazel builds and CI (`//apps/embedded/tinkerglass:release_zip`, `:web`, `:cli`) use the monorepo's canonical `@nodejs_toolchains` and `@pnpm` toolchains via `host_tools/scripts/tg_bazel.sh`, not `host/dev/Dockerfile`.
+- **Removal:** Remove once upstream `tinkerglass-org/tinkerglass` advances to canonical Node/pnpm or once `//tools/conformance` treats upstream-tracked vendored subtrees as exempt from root tool pins.
+
 ### Vitruvian Userkit's upstreams: their own pnpm, not the canonical one
 
 - **Files:** `apps/extensions/chrome/vitruvian-userkit/upstream-stylus/package.json` and `apps/extensions/chrome/vitruvian-userkit/upstream-violentmonkey/package.json`.

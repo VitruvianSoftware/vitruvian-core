@@ -27,6 +27,7 @@ market/	deleted	Upstream hosted marketplace web app excluded from the runtime bu
 packaging/	deleted	Upstream Windows/Linux packaging scripts excluded from the runtime bundle.
 plugins/_template/	deleted	Upstream plugin template omitted from the shipped runtime bundle.
 plugins/agents/approval_hook.py	modified	Patch 010: returns {} instead of {"decision": "ask"} for Antigravity PreToolUse so Turbo/auto-execution policies are not overridden.
+plugins/agents/bridges/opencode.js	modified	Patch 011: exports an OpenCode V2 plugin definition ({ id: "dashhub", setup, server }) using ctx.event.subscribe, ctx.tool.hook, ctx.permission.reply, ctx.session.form, and ctx.vcs.diff while keeping V1 server() support.
 plugins/agents/plugin.py	modified	Patch 003: prevents _refresh_hooks from rewriting ~/.claude, ~/.codex, or ~/.gemini hooks unless VITRUVIAN_HUB_AUTO_HOOKS=1.
 plugins/agents/test_approvals.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.
 plugins/agents/test_hooks.py	deleted	Upstream plugin test omitted from the shipped runtime bundle.

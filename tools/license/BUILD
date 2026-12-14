@@ -132,6 +132,10 @@ _IGNORE_GLOBS = [
     # transcribe.cpp headers (MIT); keep upstream files verbatim.
     "apps/extensions/atrium/vitruvian-scribe/upstream/**",
     "apps/extensions/atrium/vitruvian-scribe/third_party/**",
+    # apps/embedded/tinkerglass is an imported AGPL-3.0-or-later upstream tree
+    # (see its UPSTREAM.md). Its upstream headers must stay verbatim and :add
+    # must never write an MIT header into it.
+    "apps/embedded/tinkerglass/**",
     # Vitruvian Userkit's verbatim upstreams: Stylus (GPL-3.0) and Violentmonkey
     # (MIT). Byte-identical to upstream so syncs diff cleanly (UPSTREAM.md there);
     # :add must never write a header into them.

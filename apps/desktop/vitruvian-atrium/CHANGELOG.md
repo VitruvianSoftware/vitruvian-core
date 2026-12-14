@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.112.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.111.0...vitruvian-atrium-v3.112.0) (2026-12-14)
+
+
+### Features
+
+* **vitruvian-atrium:** name Scribe's meeting recording in permission prompts ([#6490](https://github.com/VitruvianSoftware/vitruvian-core/issues/6490)) ([10f9ea0](https://github.com/VitruvianSoftware/vitruvian-core/commit/10f9ea0ff16086960c4f8053d57a8350e56e6e6b))
+
 ## [3.111.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.110.1...vitruvian-atrium-v3.111.0) (2026-12-13)
 
 

@@ -21,6 +21,9 @@
 import AgentTelemetry
 import ColabGPU
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -112,6 +115,10 @@ public enum MeetingNotesWriter {
         var prompt = "Meeting length: \(MeetingFormat.duration(meeting.durationMs))."
         if !speakers.isEmpty { prompt += " Speakers: \(speakers.joined(separator: ", "))." }
         if let app = meeting.app, !app.isEmpty { prompt += " Call app: \(app)." }
+        if !meeting.attendees.isEmpty {
+            prompt += " Invited (the calendar event's guests; \"Them\" lines may be any of them): "
+                + meeting.attendees.joined(separator: ", ") + "."
+        }
         prompt += "\n\nAnswer with only a JSON object shaped like:\n\(jsonShape)\n\n\(body)"
         return prompt
     }

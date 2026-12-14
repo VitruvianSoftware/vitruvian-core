@@ -37,6 +37,7 @@
 /apps/cli/vitruvian-devx/ @VitruvianSoftware/devx-team @VitruvianSoftware/platform-team
 /apps/cli/vitruvian-homelab/ @VitruvianSoftware/homelab-team @VitruvianSoftware/platform-team
 /apps/desktop/vitruvian-code/ @VitruvianSoftware/nexus-agent-team @VitruvianSoftware/platform-team
+/apps/embedded/tinkerglass/ @VitruvianSoftware/platform-team
 /apps/embedded/vitruvian-deck/ @VitruvianSoftware/platform-team
 /apps/mcp/vitruvian-pagerduty-mcp/ @VitruvianSoftware/platform-team
 /apps/mcp/vitruvian-roborock-mcp/ @VitruvianSoftware/platform-team

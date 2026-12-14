@@ -18,8 +18,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(CoreAudio)
 import CoreAudio
+#endif
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// One process the audio system says is capturing or playing.
@@ -42,6 +48,7 @@ public protocol AudioActivityProbing: Sendable {
     func activity() -> [AudioProcessActivity]
 }
 
+#if canImport(CoreAudio)
 /// Core Audio's process objects (macOS 14.4 and later here): the same list a process tap uses.
 public struct CoreAudioActivityProbe: AudioActivityProbing {
     public init() {}
@@ -87,6 +94,7 @@ public struct CoreAudioActivityProbe: AudioActivityProbing {
         }
     }
 }
+#endif
 
 /// Call apps Scribe recognises, from Hex's list.
 public enum CallAppCatalog {
@@ -201,8 +209,10 @@ public struct MeetingDetectionTracker: Sendable {
     public var activeCalls: Set<String> { active }
 
     /// Feeds which call apps use the microphone (and, for apps already in a call, the
-    /// speakers: some drop the microphone while muted) and answers what changed.
-    public mutating func update(_ activity: [AudioProcessActivity], now: Date) -> [Event] {
+    /// speakers: some drop the microphone while muted) and answers what changed. `trusted`
+    /// apps get the call apps' short wait even if they are browsers or chat apps: a browser
+    /// with a call open in a tab, any app during a calendar meeting.
+    public mutating func update(_ activity: [AudioProcessActivity], now: Date, trusted: Set<String> = []) -> [Event] {
         var present = Set<String>()
         for process in activity {
             guard let app = CallAppCatalog.app(forBundleID: process.bundleID) else { continue }
@@ -217,7 +227,7 @@ public struct MeetingDetectionTracker: Sendable {
             }
             if firstSeen[app] == nil { firstSeen[app] = now }
             lastSeen[app] = now
-            let wait = CallAppCatalog.slowToTrust.contains(app) ? slowStableFor : stableFor
+            let wait = CallAppCatalog.slowToTrust.contains(app) && !trusted.contains(app) ? slowStableFor : stableFor
             if !active.contains(app), !snoozed.contains(app),
                let first = firstSeen[app], now.timeIntervalSince(first) >= wait {
                 active.insert(app)

@@ -90,6 +90,7 @@ fn concurrency_group_expr(phase: i64) -> &'static str {
 
 const BUILD_CI_TOOL_ACTION: &str = "./.github/actions/build-ci-tool";
 const SETUP_BAZEL_ACTION: &str = "./.github/actions/setup-bazel";
+const FREE_DISK_SPACE_ACTION: &str = "./.github/actions/free-disk-space";
 const SETUP_GO_ACTION: &str = "./.github/actions/setup-go";
 const SELECT_XCODE_ACTION: &str = "./.github/actions/select-xcode";
 
@@ -351,6 +352,13 @@ fn transcribed_job(name: &str) -> Option<TranscribedSpec> {
             "",
             render_vitruvian_deck_publish_steps,
         )),
+        "tinkerglass" => Some(spec(
+            30,
+            &["contents: write"],
+            &[],
+            "",
+            render_tinkerglass_publish_steps,
+        )),
         "vitruvian-atrium" => Some(spec(
             60,
             &["contents: write"],
@@ -503,6 +511,32 @@ fn render_vitruvian_deck_publish_steps(b: &mut String, _u: &Unit, env: &str, opt
     b.push_str("          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/vitruvian-deck/host_tools/src/publish/lib.rs -o \"$RUNNER_TEMP/libpublish.rlib\"\n");
     b.push_str("          rustc --edition 2021 apps/embedded/vitruvian-deck/host_tools/src/publish/main.rs -L \"$RUNNER_TEMP\" --extern publish=\"$RUNNER_TEMP/libpublish.rlib\" -o \"$RUNNER_TEMP/vitruvian-deck-publish\"\n");
     b.push_str("          \"$RUNNER_TEMP/vitruvian-deck-publish\"\n");
+    Ok(())
+}
+
+fn render_tinkerglass_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: &Opts) -> R {
+    b.push_str("    steps:\n");
+    w!(b, "      - uses: {}\n", opts.pin("actions/checkout")?);
+    b.push_str("        with:\n");
+    b.push_str("          persist-credentials: false\n");
+    b.push('\n');
+    b.push_str("      - name: Free up runner disk space\n");
+    w!(b, "        uses: {}\n", FREE_DISK_SPACE_ACTION);
+    b.push('\n');
+    b.push_str("      - name: Set up Bazel\n");
+    w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
+    b.push('\n');
+    b.push_str("      - name: Build, stamp and publish the tinkerglass release bundle\n");
+    b.push_str("        env:\n");
+    w!(b, "          GRADE: {}\n", env);
+    b.push_str("          # Empty on a push; the script requires it for the production grade.\n");
+    b.push_str("          RELEASE_TAG: ${{ github.event.release.tag_name }}\n");
+    b.push_str("          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
+    b.push_str("          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}\n");
+    b.push_str("        run: |\n");
+    b.push_str("          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/tinkerglass/host_tools/src/publish/lib.rs -o \"$RUNNER_TEMP/libpublish.rlib\"\n");
+    b.push_str("          rustc --edition 2021 apps/embedded/tinkerglass/host_tools/src/publish/main.rs -L \"$RUNNER_TEMP\" --extern publish=\"$RUNNER_TEMP/libpublish.rlib\" -o \"$RUNNER_TEMP/tinkerglass-publish\"\n");
+    b.push_str("          \"$RUNNER_TEMP/tinkerglass-publish\"\n");
     Ok(())
 }
 

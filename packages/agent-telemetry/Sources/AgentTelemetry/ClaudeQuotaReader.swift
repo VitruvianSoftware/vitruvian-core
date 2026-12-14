@@ -18,7 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 public enum ClaudeQuotaReader {
@@ -167,7 +171,7 @@ public enum ClaudeQuotaReader {
                 case let text as String:
                     env[key] = text
                 case let number as NSNumber:
-                    env[key] = CFGetTypeID(number) == CFBooleanGetTypeID()
+                    env[key] = number.isJSONBoolean
                         ? (number.boolValue ? "true" : "false")
                         : number.stringValue
                 default:
@@ -206,7 +210,7 @@ public enum ClaudeQuotaReader {
             percentKey: String
         ) -> QuotaWindow? {
             guard let number = window[percentKey] as? NSNumber,
-                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  !number.isJSONBoolean,
                   number.doubleValue.isFinite else {
                 return nil
             }

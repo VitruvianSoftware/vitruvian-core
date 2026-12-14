@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(AVFoundation)
 @preconcurrency import AVFoundation
+#endif
 import Foundation
 
 /// Writes one meeting track as a 16 kHz mono 16-bit WAV while it records. The header's sizes
@@ -101,6 +103,22 @@ public final class WAVTrackWriter: @unchecked Sendable {
         try handle.seek(toOffset: end)
     }
 
+    /// Up to `count` samples from `start` of a track this writer is still writing: the
+    /// samples sit right after the 44-byte header, whatever sizes the header says so far.
+    public static func readSamples(from url: URL, start: Int64, count: Int64) throws -> [Float] {
+        guard count > 0, start >= 0 else { return [] }
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        try handle.seek(toOffset: UInt64(44 + start * 2))
+        let data = try handle.read(upToCount: Int(count * 2)) ?? Data()
+        let samples = data.count / 2
+        return data.withUnsafeBytes { raw in
+            (0..<samples).map { i in
+                Float(Int16(littleEndian: raw.loadUnaligned(fromByteOffset: i * 2, as: Int16.self))) / 32_767
+            }
+        }
+    }
+
     static func header(dataBytes: UInt32) -> Data {
         var d = Data()
         d.append(contentsOf: Array("RIFF".utf8))
@@ -143,6 +161,7 @@ public enum MeetingAudioFiles {
         return out
     }
 
+    #if canImport(AVFoundation)
     /// Kept in its own function so the output file is closed (released) before it is checked.
     private static func encodeAAC(from wav: URL, to out: URL) throws {
         let input = try AVAudioFile(forReading: wav)
@@ -202,4 +221,14 @@ public enum MeetingAudioFiles {
         try writer.finish()
         return (temp, true)
     }
+    #else
+    private static func encodeAAC(from wav: URL, to out: URL) throws {
+        throw CocoaError(.featureUnsupported)
+    }
+
+    public static func wavForAnalysis(_ url: URL) throws -> (url: URL, isTemporary: Bool) {
+        if url.pathExtension.lowercased() == "wav" { return (url, false) }
+        throw CocoaError(.featureUnsupported)
+    }
+    #endif
 }

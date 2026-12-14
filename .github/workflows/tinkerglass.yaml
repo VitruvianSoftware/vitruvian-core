@@ -1,0 +1,106 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# PR and push-to-main build/test check for tinkerglass.
+#
+# Runs the manual/network-isolated targets (:test, :release_zip) alongside the
+# fast offline tests (:upstream_test, :publish_test, :version_test) without
+# duplicating the repo-wide presubmit planner.
+#
+# Delivery is NOT here: the beta rolling prerelease (push to main) and the
+# production upload (release-please release) are the `tinkerglass` delivery unit
+# declared in apps/embedded/tinkerglass/BUILD and rendered into the generated
+# .github/workflows/delivery-tinkerglass.yaml. The release-please machinery that
+# cuts the production tag is tinkerglass-release.yaml.
+name: tinkerglass
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/embedded/tinkerglass/**"
+      - "!apps/embedded/tinkerglass/.github/**"
+      - "!apps/embedded/tinkerglass/docs/**"
+      - "!apps/embedded/tinkerglass/catalog-info.yaml"
+      - "!apps/embedded/tinkerglass/OWNERS"
+      - "!apps/embedded/tinkerglass/LICENSE"
+      - "!apps/embedded/tinkerglass/release-please-config.json"
+      - "!apps/embedded/tinkerglass/.release-please-manifest.json"
+      - "!apps/embedded/tinkerglass/**/*.md"
+      - ".github/workflows/tinkerglass.yaml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/embedded/tinkerglass/**"
+      - "!apps/embedded/tinkerglass/.github/**"
+      - "!apps/embedded/tinkerglass/docs/**"
+      - "!apps/embedded/tinkerglass/catalog-info.yaml"
+      - "!apps/embedded/tinkerglass/OWNERS"
+      - "!apps/embedded/tinkerglass/LICENSE"
+      - "!apps/embedded/tinkerglass/release-please-config.json"
+      - "!apps/embedded/tinkerglass/.release-please-manifest.json"
+      - "!apps/embedded/tinkerglass/**/*.md"
+      - ".github/workflows/tinkerglass.yaml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free up runner disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Run tinkerglass tests
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel test "${cache_flags[@]}" \
+            //apps/embedded/tinkerglass:upstream_test \
+            //apps/embedded/tinkerglass:publish_test \
+            //apps/embedded/tinkerglass:version_test \
+            //apps/embedded/tinkerglass:test
+
+      - name: Build tinkerglass release zip
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel build "${cache_flags[@]}" //apps/embedded/tinkerglass:release_zip
