@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.3.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/tinkerglass-v0.3.0...tinkerglass-v0.3.1) (2026-12-14)
+
+
+### Features
+
+* **tinkerglass:** import tinkerglass Goggles 3 mod platform, pipelines, upstream sync, and mirror ([#6475](https://github.com/VitruvianSoftware/vitruvian-core/issues/6475)) ([5563424](https://github.com/VitruvianSoftware/vitruvian-core/commit/55634244d2d4ae171dd110fcd52b8ad730fafb78))
+
+## Changelog
+
 What each version of the mod SDK and of the core modules adds, so a mod can require it in its
 manifest's `sdk` and `requires` ([docs/mods.md](docs/mods.md)). Newest first.
 
