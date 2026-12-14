@@ -45,6 +45,9 @@ exports_files(
         "pmd.xml",
         ".shellcheckrc",
         ".clippy.toml",
+        # Read by //catalog/userkit:catalog_test: published catalog files must
+        # stay byte-exact, so the formatter has to leave them alone.
+        ".gitattributes",
     ],
     visibility = ["//:__subpackages__"],
 )

@@ -53,6 +53,16 @@ js_test(
     entry_point = "tests/catalog.test.mjs",
 )
 
+# The catalog's signed and hashed files are exempt from the formatter.
+js_test(
+    name = "gitattributes_test",
+    size = "small",
+    # .gitattributes belongs to the root package; read it in place.
+    copy_data_to_bin = False,
+    data = ["//:.gitattributes"],
+    entry_point = "tests/gitattributes.test.mjs",
+)
+
 # Rewrites index.json, and the README's list of items, from the items:
 #   bazel run //catalog/userkit:check -- --write
 js_binary(
