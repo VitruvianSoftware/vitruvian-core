@@ -20,6 +20,9 @@ load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
+# The shims are files for the Swift compiler, not C++ to build: gazelle leaves them alone.
+# gazelle:exclude shims
+
 load(":defs.bzl", "SWIFT_LINUX_ONLY", "swift_linux_c_module", "swift_linux_module")
 
 # Stand-ins for the Apple SDK modules the portable Swift imports. See README.md.
