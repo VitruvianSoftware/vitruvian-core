@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.7...vitruvian-pagerduty-mcp-v0.1.8) (2026-12-14)
+
+
+### Bug Fixes
+
+* **vitruvian-pagerduty-mcp:** lock credentials during OAuth token refresh ([#6504](https://github.com/VitruvianSoftware/vitruvian-core/issues/6504)) ([d7e2736](https://github.com/VitruvianSoftware/vitruvian-core/commit/d7e27367f3e6e511416a5494c1f2e897b641b4ab))
+
 ## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.6...vitruvian-pagerduty-mcp-v0.1.7) (2026-12-10)
 
 
