@@ -203,6 +203,7 @@ enum TestGroups {
                 PermissionRowsTests.run(suite)
                 FeatureRuntimeContract.run(suite)
                 MenuPanelSectionGateContract.run(suite)
+                StartupGatingTests.run(suite)
             }),
             ("platform", {
                 ToolPlatformTests.run(suite)

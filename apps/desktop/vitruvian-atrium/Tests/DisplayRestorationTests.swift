@@ -480,7 +480,7 @@ enum DisplayRestorationTests {
     /// A relaunch that finds a display a previous run left off, with display
     /// control itself off: the service was never started.
     private static func relaunch(_ suite: TestSuite) {
-        func idle(saved identity: String?) -> (Rig.Desk, BrightnessService) {
+        func idle(saved identity: String?, list: [Int] = [2]) -> (Rig.Desk, BrightnessService) {
             let desk = Rig.Desk()
             let panel = Rig.Display(id: 1, systemLevel: 0.5)
             panel.builtIn = true
@@ -488,7 +488,7 @@ enum DisplayRestorationTests {
             external.online = false
             external.active = false
             desk.displays = [panel, external]
-            desk.defaults.set([2], forKey: DefaultsKey.displaysSwitchedOff)
+            desk.defaults.set(list, forKey: DefaultsKey.displaysSwitchedOff)
             if let identity {
                 desk.defaults.set(["2": identity], forKey: DefaultsKey.displaysSwitchedOffFingerprints)
             }
@@ -548,6 +548,28 @@ enum DisplayRestorationTests {
         suite.expect(desk.configurations == beforeDisable + ["off:2"] && !desk.isWatchingLid
                      && switchedOff(desk) == [2] && savedIdentities(desk) == ["2": "monitor-2"],
                      "an explicit disable cancels a pending wake enable and keeps the monitor off")
+        desk.tearDown()
+
+        // The saved list is plain numbers on disk and can arrive edited or
+        // imported: zero, a negative and a number past a display id are not
+        // displays, and are neither tried nor kept for a wake retry.
+        (desk, service) = idle(saved: "monitor-2", list: [0, -1, Int.max, 2])
+        let mixedAttempts = desk.configurations
+        suite.expect(!mixedAttempts.isEmpty && mixedAttempts.allSatisfy { $0 == "on:2" },
+                     "a mixed saved list attempts recovery for the valid display alone")
+        wake(desk)
+        desk.runDelayed()
+        suite.expect(desk.configurations.count == mixedAttempts.count + 1
+                     && desk.configurations.allSatisfy { $0 == "on:2" },
+                     "a mixed saved list keeps wake retries only for the valid display")
+        withExtendedLifetime(service) {}
+        desk.tearDown()
+
+        (desk, service) = idle(saved: nil, list: [0])
+        wake(desk)
+        desk.runDelayed()
+        suite.expect(desk.configurations.isEmpty, "the null display id is never switched on, at launch or on wake")
+        withExtendedLifetime(service) {}
         desk.tearDown()
 
         // A record from before identities were saved is switched on by number.

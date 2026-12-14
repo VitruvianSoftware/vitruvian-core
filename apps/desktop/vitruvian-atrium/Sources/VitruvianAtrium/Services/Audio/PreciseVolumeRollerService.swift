@@ -80,8 +80,21 @@ package final class PreciseVolumeRollerService: ObservableObject {
                         callback: callback,
                         userInfo: userInfo)
                 },
-                monitorTakesVolumeKeys: { BrightnessService.shared.wantsMonitorVolumeKeys })
+                monitorTakesVolumeKeys: {
+                    PreciseVolumeRollerService.monitorTakesVolumeKeys(
+                        brightnessAvailable: AppFeature.brightness.isAvailable,
+                        wantsMonitorVolumeKeys: { BrightnessService.shared.wantsMonitorVolumeKeys })
+                })
         }
+    }
+
+    /// Whether the volume keys may reach a monitor's own speakers. Display
+    /// controls that are not installed take no keys, and their service is
+    /// not built just to say so: a launch with the mixer and no brightness
+    /// starts without it.
+    package static func monitorTakesVolumeKeys(brightnessAvailable: Bool,
+                                               wantsMonitorVolumeKeys: () -> Bool) -> Bool {
+        brightnessAvailable && wantsMonitorVolumeKeys()
     }
 
     private let environment: Environment

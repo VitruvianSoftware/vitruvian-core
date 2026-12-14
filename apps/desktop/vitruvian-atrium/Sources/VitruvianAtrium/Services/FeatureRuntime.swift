@@ -50,10 +50,13 @@ package final class FeatureRuntime: ObservableObject {
                 defaults: .standard,
                 perform: { FeatureRuntime.perform($0) },
                 // The Command Bar drops rows of features that just left the
-                // hub, so a pin cannot linger as a bare id.
+                // hub, so a pin cannot linger as a bare id. A Command Bar
+                // that is not installed has already dropped all of them in
+                // its own sync, so it is not asked and its service is never
+                // built just to be told.
                 availabilityDidChange: {
                     ToolRegistry.shared.noteAvailabilityChanged()
-                    CommandBarService.shared.noteHubChange()
+                    if AppFeature.commandBar.isAvailable { CommandBarService.shared.noteHubChange() }
                     if AppFeature.notch.isAvailable { NotchService.shared.syncWithPreferences() }
                 },
                 savedPreferences: {

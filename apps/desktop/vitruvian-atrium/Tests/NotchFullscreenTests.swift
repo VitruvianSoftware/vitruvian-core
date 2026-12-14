@@ -164,6 +164,7 @@ enum NotchFullscreenTests {
                      "fullscreen hover is a separate opt-in included in settings backup")
         fullscreenMotionChecks(suite)
         appFullscreenWindowChecks(suite)
+        volumeLaunchChecks(suite)
         volumeLifecycleChecks(topology, suite)
     }
 
@@ -343,6 +344,45 @@ enum NotchFullscreenTests {
                      "the Dock's full-display level 20 window alone never covers")
         suite.expect(read([video], front: 7, hidden: false, confirmed: [10]).displays == [1],
                      "the island's own focus does not uncover a confirmed full-screen window")
+    }
+
+    /// Monitor volume keys are asked about only while display controls are
+    /// installed, so a launch with the mixer and no brightness never builds
+    /// the brightness service for them; with brightness installed they still
+    /// start the tap on their own.
+    private static func volumeLaunchChecks(_ suite: TestSuite) {
+        var reads = 0
+        suite.expect(!PreciseVolumeRollerService.monitorTakesVolumeKeys(
+                        brightnessAvailable: false,
+                        wantsMonitorVolumeKeys: { reads += 1; return true }) && reads == 0,
+                     "the Essential preset's mixer starts without loading brightness for monitor volume keys")
+        suite.expect(PreciseVolumeRollerService.monitorTakesVolumeKeys(
+                        brightnessAvailable: true,
+                        wantsMonitorVolumeKeys: { reads += 1; return true }) && reads == 1,
+                     "installed display controls are asked whether a monitor takes the volume keys")
+
+        let suiteName = "vitru.tests.notch-volume-launch-\(UUID().uuidString)"
+        let defaults = ScratchDefaults.suite(named: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(false, forKey: DefaultsKey.preciseVolumeRollerEnabled)
+        var monitorTakesKeys = false
+        var taps = 0
+        let volume = PreciseVolumeRollerService(environment: .init(
+            defaults: defaults,
+            mixerAvailable: { true },
+            islandTakesVolume: { false },
+            accessibilityGranted: { true },
+            sessionIsActive: { true },
+            createTap: { _, _ in
+                taps += 1
+                return nil
+            },
+            monitorTakesVolumeKeys: { monitorTakesKeys }))
+        volume.syncWithPreferences()
+        suite.expect(taps == 0 && !volume.tapFailed, "with nothing taking the volume keys, no tap is made")
+        monitorTakesKeys = true
+        volume.syncWithPreferences()
+        suite.expect(taps > 0, "monitor volume keys alone still start the tap when brightness is installed")
     }
 
     /// The precise volume roller wants its tap while its own option is on, or
