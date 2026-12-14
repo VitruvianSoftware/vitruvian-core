@@ -207,8 +207,10 @@ Any client that reads an `mcpServers` file (Vitruvian's Settings has a
 The server is `MCPServer` in `GravaStarCLI`, which brings the tools to
 `MCPToolServer` from [`packages/mcp-server`](../mcp-server): newline-delimited
 JSON-RPC 2.0, `initialize`, `ping`, `tools/list` and `tools/call`, no
-third-party SDK. Nothing but protocol messages is written to stdout. `--baseline PATH` before `mcp` moves
-the saved lighting, as it does for every command.
+third-party SDK. It agrees to MCP 2025-11-25, or to 2025-06-18, 2025-03-26 or
+2024-11-05 when a client asks for one of those. Nothing but protocol messages
+is written to stdout. `--baseline PATH` before `mcp` moves the saved lighting,
+as it does for every command.
 
 ## Layout
 
