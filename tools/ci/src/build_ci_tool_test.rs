@@ -170,6 +170,7 @@ fn caller_deps() -> BTreeSet<(String, String)> {
 /// The crates the action's `deps` input may name, plus pycompat for plain rustc.
 const DEP_SOURCES: &[&str] = &[
     "tools/ci/src/transient_lib/lib.rs",
+    "tools/ci/src/go_test_with_retry/lib.rs",
     "tools/gitops/appset-render/src",
     "packages/pycompat/vitruvian-pycompat/rustc-build.sh",
     "packages/pycompat/vitruvian-pycompat/src",
@@ -196,6 +197,11 @@ fn workspace(tools: &BTreeSet<String>) -> PathBuf {
     for t in tools {
         copy(&format!("tools/ci/src/{t}/lib.rs"));
         copy(&format!("tools/ci/src/{t}/main.rs"));
+        // go_test_lanes compiles its allowlist in with include_str!.
+        let allowlist = format!("tools/ci/src/{t}/allowlist.txt");
+        if Path::new(&allowlist).exists() {
+            copy(&allowlist);
+        }
     }
     ws
 }
@@ -472,6 +478,45 @@ fn every_tool_under_test_is_one_a_workflow_builds() {
         listed, built,
         "TOOLS in tools/ci/BUILD vs tools the workflows build"
     );
+}
+
+/// go_test_lanes links go_test_with_retry, which links transient_lib and
+/// shell_compat: the one tool whose dep needs another dep. Each dep is built
+/// with the ones before it, so the order the caller gives is the build order.
+#[test]
+fn go_test_lanes_builds_with_go_test_with_retry_after_transient_lib() {
+    let script = build_script(&read(ACTION));
+    let tools: BTreeSet<String> = ["go_test_lanes".to_string()].into_iter().collect();
+    let ws = workspace(&tools);
+    let shim = rustc_shim();
+
+    if let Err(e) = check_built(
+        &script,
+        "go_test_lanes",
+        "transient_lib go_test_with_retry",
+        &ws,
+        &tmp(),
+        &shim,
+        true,
+    ) {
+        panic!("{e}");
+    }
+
+    // The checks below show the deps are really used, so the build above
+    // proves the step passes them on rather than ignores them.
+    for bad in ["transient_lib", "go_test_with_retry transient_lib"] {
+        let runner_temp = tmp();
+        let s = run_step_deps(&script, "go_test_lanes", bad, &ws, &runner_temp, &shim);
+        assert!(
+            !s.out.status.success(),
+            "go_test_lanes with deps {bad:?} must not build:\n{}",
+            text(&s.out.stderr)
+        );
+        assert_eq!(
+            s.github_output, "",
+            "deps {bad:?}: a failed build sets no output"
+        );
+    }
 }
 
 #[test]

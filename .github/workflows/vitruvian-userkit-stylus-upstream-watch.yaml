@@ -29,6 +29,7 @@ name: Vitruvian Userkit Stylus Upstream Watch
 # Userkit's host rules each change touches (watch hints in the package BUILD),
 # and closes it once a sync has landed. See
 # apps/extensions/chrome/vitruvian-userkit/SYNC.md.
+# The shared steps live in _upstream-watch.yaml.
 
 on:
   schedule:
@@ -45,51 +46,9 @@ permissions:
 
 jobs:
   watch:
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    env:
+    uses: ./.github/workflows/_upstream-watch.yaml
+    with:
+      title: "Upstream Stylus: changes to sync"
+      target: //apps/extensions/chrome/vitruvian-userkit:track_stylus
+    secrets:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: List upstream changes to sync
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TITLE: "Upstream Stylus: changes to sync"
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          existing="$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')"
-          previous="${RUNNER_TEMP}/previous.md"
-          : > "${previous}"
-          if [ -n "${existing}" ]; then
-            gh issue view "${existing}" --json body --jq .body > "${previous}"
-          fi
-          body="${RUNNER_TEMP}/body.md"
-          bazel run "${cache_flags[@]}" //apps/extensions/chrome/vitruvian-userkit:track_stylus -- \
-            --cache "${RUNNER_TEMP}/upstream-cache" status --markdown --previous-body "${previous}" > "${body}"
-
-          marker="$(head -n 1 "${body}")"
-          read -r behind drift new < <(sed -E 's/.*behind: ([0-9]+) drift: ([0-9]+) new: ([0-9]+).*/\1 \2 \3/' <<<"${marker}")
-          echo "behind=${behind} drift=${drift} new=${new}"
-
-          if [ "$((behind + drift))" -eq 0 ]; then
-            if [ -n "${existing}" ]; then
-              gh issue close "${existing}" --comment "This copy matches upstream's latest, plus only the listed local changes."
-            fi
-          elif [ -z "${existing}" ]; then
-            gh issue create --title "${TITLE}" --body-file "${body}"
-          else
-            gh issue edit "${existing}" --body-file "${body}"
-            if [ "${new}" -gt 0 ]; then
-              gh issue comment "${existing}" --body "${new} new upstream pull request(s) or commit(s) to sync. ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
-            fi
-          fi

@@ -1,0 +1,132 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: _upstream-watch
+
+# Reusable daily upstream watch, called by every *-upstream-watch.yaml.
+# It runs the caller's tracker binary (`status --markdown --previous-body`)
+# and keeps ONE tracking issue per upstream: created when there is work, its
+# body refreshed every run, a comment only when new upstream changes land (so
+# watchers are told once, not daily), closed when nothing is left.
+#
+# The tracker's first output line is a marker such as
+# `<!-- upstream-watch behind: 1 drift: 0 new: 1 -->`. The two counters named
+# in inputs.open-counts add up to the work left; `new` drives the comment.
+#
+# The caller keeps the workflow `name:`, the `on:` triggers, the
+# `concurrency:` group and the `permissions:` (contents: read, issues: write).
+# BUILDBUDDY_API_KEY is passed explicitly and is optional.
+#
+# Read-only on the repository: it changes no code and gates nothing.
+
+on:
+  workflow_call:
+    inputs:
+      title:
+        description: 'The tracking issue title, e.g. "Upstream DashHub: changes to sync".'
+        required: true
+        type: string
+      target:
+        description: 'The tracker binary label, e.g. "//apps/web/gods-eye-view:track_upstream".'
+        required: true
+        type: string
+      step-name:
+        description: 'The title of the step that updates the issue.'
+        required: false
+        type: string
+        default: List upstream changes to sync
+      open-counts:
+        description: 'The two marker counters that add up to the work left, space-separated.'
+        required: false
+        type: string
+        default: behind drift
+      close-comment:
+        description: 'The comment left when the issue is closed.'
+        required: false
+        type: string
+        default: "This copy matches upstream's latest, plus only the listed local changes."
+      new-comment:
+        description: 'The comment text after the count of new upstream changes.'
+        required: false
+        type: string
+        default: new upstream pull request(s) or commit(s) to sync.
+    secrets:
+      BUILDBUDDY_API_KEY:
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: ${{ inputs.step-name }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: ${{ inputs.title }}
+          TARGET: ${{ inputs.target }}
+          OPEN_COUNTS: ${{ inputs.open-counts }}
+          CLOSE_COMMENT: ${{ inputs.close-comment }}
+          NEW_COMMENT: ${{ inputs.new-comment }}
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          existing="$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')"
+          previous="${RUNNER_TEMP}/previous.md"
+          : > "${previous}"
+          if [ -n "${existing}" ]; then
+            gh issue view "${existing}" --json body --jq .body > "${previous}"
+          fi
+          body="${RUNNER_TEMP}/body.md"
+          bazel run "${cache_flags[@]}" "${TARGET}" -- \
+            --cache "${RUNNER_TEMP}/upstream-cache" status --markdown --previous-body "${previous}" > "${body}"
+
+          read -r a_name b_name <<<"${OPEN_COUNTS}"
+          marker="$(head -n 1 "${body}")"
+          read -r a b new < <(sed -E "s/.*${a_name}: ([0-9]+) ${b_name}: ([0-9]+) new: ([0-9]+).*/\1 \2 \3/" <<<"${marker}")
+          echo "${a_name}=${a} ${b_name}=${b} new=${new}"
+
+          if [ "$((a + b))" -eq 0 ]; then
+            if [ -n "${existing}" ]; then
+              gh issue close "${existing}" --comment "${CLOSE_COMMENT}"
+            fi
+          elif [ -z "${existing}" ]; then
+            gh issue create --title "${TITLE}" --body-file "${body}"
+          else
+            gh issue edit "${existing}" --body-file "${body}"
+            if [ "${new}" -gt 0 ]; then
+              gh issue comment "${existing}" --body "${new} ${NEW_COMMENT} ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            fi
+          fi
