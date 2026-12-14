@@ -395,6 +395,19 @@ enum ClipboardFeatureTests {
         let initialFoldCount = searchCache.foldCount
         suite.expect(initialFoldCount == testEntries.count, "first search folds every entry exactly once")
 
+        // Golden: a text inside the index limit folds into exactly the
+        // candidate a fresh fold produces, so the rankings compared below are
+        // the naive ones rather than merely similar.
+        let naiveInitialCandidates = testEntries.enumerated().map { index, entry in
+            ClipboardHistorySearchCandidate(index: index,
+                                            text: entry.searchableText(imageLabel: "Image"),
+                                            isPinned: entry.isPinned)
+        }
+        suite.expect(initialCandidates == naiveInitialCandidates,
+                     "a short corpus produces the same candidates as a fresh fold")
+        suite.expect(initialCandidates.allSatisfy { !$0.isIndexTruncated && $0.words != nil },
+                     "every text within the index limit keeps its whole word set")
+
         let testQueries = ["deploy", "dep", "clean", "joao", "сервер", "istanbul", "exact", "missing", ""]
         for q in testQueries {
             let nextCandidates = searchCache.candidates(for: testEntries, stamp: 1, imageLabel: "Image")
@@ -440,7 +453,8 @@ enum ClipboardFeatureTests {
         suite.expect(searchCache.isCached(id: editedID), "edited entry re-folded during next search")
         suite.expect(searchCache.foldCount == foldsAfterAppend + 1, "only the edited entry refolds")
         suite.expect(editedCandidates[0].normalizedText.contains("refactored"), "candidate normalizedText updated after text edit")
-        suite.expect(editedCandidates[0].words.contains("refactored"), "candidate words set updated after text edit")
+        suite.expect(editedCandidates[0].words?.contains("refactored") == true,
+                     "candidate words set updated after text edit")
         let editedRanked = ClipboardHistorySearch.rankedIndexes(candidates: editedCandidates, matching: "refactored")
         suite.expect(editedRanked == [0], "search finds edited text")
 
@@ -510,8 +524,13 @@ enum ClipboardFeatureTests {
         let foldsBeforeSwap = searchCache.foldCount
         testEntries.swapAt(0, 1)
         let swappedCandidates = searchCache.candidates(for: testEntries, stamp: 9, imageLabel: "Image")
-        suite.expect(swappedCandidates[0].text == testEntries[0].text, "candidate 0 reflects swapped entry")
-        suite.expect(swappedCandidates[1].text == testEntries[1].text, "candidate 1 reflects swapped entry")
+        suite.expect(swappedCandidates[0].index == 0 && swappedCandidates[1].index == 1,
+                     "candidate 0 reflects swapped entry")
+        suite.expect(swappedCandidates[0].normalizedText
+                     == ClipboardHistorySearch.normalized(testEntries[0].text)
+                     && swappedCandidates[1].normalizedText
+                     == ClipboardHistorySearch.normalized(testEntries[1].text),
+                     "candidate 1 reflects swapped entry")
         suite.expect(searchCache.cachedEntryCount == testEntries.count, "folded texts reused during swap")
         suite.expect(searchCache.foldCount == foldsBeforeSwap, "reordering entries refolds nothing")
 
@@ -554,6 +573,69 @@ enum ClipboardFeatureTests {
                 suite.expect(matches.first == 42, "finds target entry among 100 long entries")
             }
         }
+
+        // A saved document is indexed only as far as `indexCharacters`, so the
+        // cache stays small however long the entry is. The rest of the text is
+        // left to the deferred pass.
+        let longChunk = "Серверная конфигурация nginx и логи приложения. "
+        let deepMarker = "уникальныймаркервглубинедокумента"
+        var longText = String(repeating: longChunk, count: 3_600)
+        let deepOffset = longText.count
+        longText += deepMarker
+        longText += String(repeating: longChunk, count: 3_600)
+        suite.expect(longText.utf8.count > 300_000 && deepOffset > 100_000,
+                     "the long fixture is a 300 KB document whose marker sits far past the index limit")
+        let longEntry = ClipboardHistoryEntry(text: longText)
+        var longCache = ClipboardHistorySearchCache()
+        let longCandidates = longCache.candidates(for: [longEntry], stamp: 1, imageLabel: "Image")
+        suite.expect(longCache.cachedEntryCount == 1 && longCandidates.count == 1,
+                     "a long entry is cached like any other")
+        suite.expect(longCandidates[0].isIndexTruncated && longCandidates[0].words == nil,
+                     "a long entry is marked truncated and keeps no word set")
+        suite.expect(longCandidates[0].normalizedText.count <= ClipboardHistoryEntry.indexCharacters,
+                     "the folded index text stops at the index limit")
+        suite.expect(ClipboardHistorySearch.rankedIndexes(candidates: longCandidates,
+                                                          matching: "nginx") == [0],
+                     "a match in the indexed opening of a long entry is found at once")
+        suite.expect(ClipboardHistorySearch.rankedIndexes(candidates: longCandidates,
+                                                          matching: deepMarker) == [],
+                     "a match past the index limit is left to the deferred pass")
+        suite.expect(ClipboardHistorySearch.matches(longText, query: deepMarker),
+                     "the deferred pass reads the same deep match in the full text")
+        _ = longCache.candidates(for: [longEntry], stamp: 2, imageLabel: "Image")
+        suite.expect(longCache.foldCount == 1 && longCache.cachedEntryCount == 1,
+                     "a repeat request reuses the long entry's single fold")
+
+        // The limit counts grapheme clusters: a cut inside a decomposed or
+        // composed Character would break the text it indexes.
+        let multilingual = String(repeating: "あ", count: 1500) + " term"
+        let multilingualCandidate = ClipboardHistorySearchCandidate(index: 0, text: multilingual, isPinned: false)
+        suite.expect(!multilingualCandidate.isIndexTruncated && multilingualCandidate.words?.contains("term") == true,
+                     "short multibyte text keeps its word boundaries after passing 4096 bytes")
+        let cut = ClipboardHistorySearchCandidate(index: 0, text: "term      remainder", isPinned: false, limit: 10)
+        let exact = ClipboardHistorySearchCandidate(index: 1, text: "term", isPinned: false)
+        suite.expect(ClipboardHistorySearch.rankedIndexes(candidates: [cut, exact], matching: "term") == [1, 0],
+                     "a trimmed prefix does not take the exact match bonus from a complete entry")
+        let padding = String(repeating: "z", count: 4200)
+        let rankCases: [(texts: [String], pinned: Int?, query: String, order: [Int])] = [
+            ([padding + " xneedlez", "a xneedlez"], 0, "needle", [0, 1]),
+            (["a xneedlez", "a needle " + padding], nil, "needle", [1, 0]),
+            ([padding + " alpha zz beta", padding + " alpha beta"], nil, "alpha beta", [1, 0])
+        ]
+        for example in rankCases {
+            let candidates = example.texts.enumerated().map {
+                ClipboardHistorySearchCandidate(index: $0.offset, text: $0.element, isPinned: $0.offset == example.pinned)
+            }
+            let complete = ClipboardHistorySearch.rankedIndexes(candidates: candidates, matching: example.query,
+                                                                completeText: { example.texts[$0] })
+            suite.expect(complete == example.order, "deep results preserve pin, word and contiguous phrase ranking")
+        }
+        let clusterText = String(repeating: "a👨‍👩‍👧‍👦", count: 3_000)
+        let clusterIndex = ClipboardHistoryEntry.indexedText(clusterText).text
+        suite.expect(clusterIndex.count == ClipboardHistoryEntry.indexCharacters
+                     && clusterIndex.unicodeScalars.count > ClipboardHistoryEntry.indexCharacters
+                     && clusterText.hasPrefix(clusterIndex),
+                     "the index cut keeps every Character whole")
 
         // MARK: Clipboard history color swatches
 
@@ -1221,6 +1303,24 @@ enum ClipboardFeatureTests {
         } else {
             suite.expect(false, "clipboard legacy history decodes")
         }
+        // The search index is derived at runtime: an entry saves no index of
+        // its own, so an older build reads the file exactly as it wrote it.
+        let longSavedText = String(repeating: "строка документации\n", count: 400)
+        if let encoded = try? JSONEncoder().encode([ClipboardHistoryEntry(text: longSavedText)]),
+           let rows = try? JSONSerialization.jsonObject(with: encoded) as? [[String: Any]] {
+            suite.expect(rows.count == 1
+                         && Set(rows[0].keys) == ["id", "text", "copiedAt", "kind", "filePaths"],
+                         "a saved history entry carries no search index key")
+        } else {
+            suite.expect(false, "clipboard entry encodes to JSON")
+        }
+        if let encoded = try? JSONEncoder().encode([ClipboardHistoryEntry(text: longSavedText)]),
+           let decoded = try? JSONDecoder().decode([ClipboardHistoryEntry].self, from: encoded) {
+            suite.expect(decoded.first?.text == longSavedText,
+                         "the whole text of a long entry survives a save and load")
+        } else {
+            suite.expect(false, "a long clipboard entry round-trips")
+        }
         var editedTextEntry = ClipboardHistoryEntry(text: "before", pinnedAt: Date(timeIntervalSince1970: 42))
         editedTextEntry.sourceBundleID = "com.apple.TextEdit"
         editedTextEntry.text = ClipboardHistoryEditing.storableText("after") ?? editedTextEntry.text
@@ -1713,6 +1813,7 @@ enum ClipboardPreviewContract {
         savedFileLimit(suite)
         saving(suite)
         searchFolding(suite)
+        deepSearch(suite)
         reuseOrder(suite)
     }
 
@@ -2079,5 +2180,131 @@ enum ClipboardPreviewContract {
         service.remove(pinned)
         suite.expect(service.searchCache.cachedEntryCount == 0 && service.searchCache.candidateCount == 0,
                      "removing the last item empties the search cache without another search")
+    }
+
+    /// Counts the deferred pass's calls back; main-actor isolated, so the
+    /// service's `@MainActor @Sendable` callback may hold it.
+    final class Calls {
+        var count = 0
+    }
+
+    /// Runs the main run loop until `done`, or until `seconds` pass, so the
+    /// deferred pass can sleep, fold off the main thread and come back.
+    private static func settle(_ seconds: TimeInterval, until done: () -> Bool) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while !done() && Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.01))
+        }
+    }
+
+    /// #4076: a long entry is indexed only as far as
+    /// `ClipboardHistoryEntry.indexCharacters`, so its opening is searched at
+    /// once and the rest of the text arrives from a deferred pass, kept apart
+    /// for each surface that searches.
+    private static func deepSearch(_ suite: TestSuite) {
+        var document = String(repeating: "Серверная конфигурация nginx и логи приложения. ", count: 3_600)
+        let deepMarker = "уникальныймаркервглубинедокумента"
+        document += deepMarker
+        document += String(repeating: " хвост документа", count: 3_600)
+        let documentEntry = ClipboardHistoryEntry(text: document)
+        let shortNote = ClipboardHistoryEntry(text: "Short note about nginx")
+        let deep = History([shortNote, documentEntry])
+        let service = deep.service
+        suite.expect(service.filteredEntries(matching: deepMarker).isEmpty,
+                     "the indexed pass alone cannot see a match deep inside a long entry")
+        let islandSurface = ClipboardHistorySearchSurface.view(UUID())
+        let commandBar = Calls()
+        _ = service.filteredEntries(matching: " хвост", surface: .commandBar,
+                                    onDeferredResults: { commandBar.count += 1 })
+        _ = service.filteredEntries(matching: "", surface: islandSurface)
+        var deepMatches = service.filteredEntries(matching: deepMarker)
+        settle(5) {
+            deepMatches = service.filteredEntries(matching: deepMarker)
+            return !deepMatches.isEmpty
+        }
+        suite.expect(deepMatches.map(\.id) == [documentEntry.id],
+                     "the deferred pass adds the deep match once the typing settles")
+        settle(5) { commandBar.count > 0 }
+        suite.expect(commandBar.count == 1
+                     && service.filteredEntries(matching: " хвост", surface: .commandBar).map(\.id) == [documentEntry.id],
+                     "the command bar and the quick window both receive their deep results while the island browses")
+        suite.expect(service.filteredEntries(matching: "nginx").map(\.id) == [shortNote.id, documentEntry.id],
+                     "an indexed match keeps its place above the deferred one")
+
+        // The final order is the one a search of the whole text gives: a pin
+        // and a whole word deep inside a document count, and ties keep the
+        // history's order.
+        let filler = String(repeating: ".", count: ClipboardHistoryEntry.indexCharacters)
+        let partials = (0..<4).map { ClipboardHistoryEntry(text: "a tool-needle-\($0)") }
+        let pinnedDeep = ClipboardHistoryEntry(text: filler + " needle", pinnedAt: Date())
+        let improved = ClipboardHistoryEntry(text: "partial-needle " + filler + " needle")
+        let tied = ClipboardHistoryEntry(text: filler + " needle")
+        let ranked = History(partials + [pinnedDeep, improved, tied])
+        let loaded = ranked.service.entries
+        let panelSurface = ClipboardHistorySearchSurface.view(UUID())
+        var completed: [ClipboardHistorySearchSurface: Calls] = [:]
+        for surface in [panelSurface, .commandBar] {
+            let calls = Calls()
+            completed[surface] = calls
+            let instant = ranked.service.filteredEntries(matching: "needle", surface: surface,
+                                                         onDeferredResults: { calls.count += 1 }).map(\.id)
+            suite.expect(!instant.contains(pinnedDeep.id) && instant.contains(improved.id),
+                         "a search returns the indexed matches at once, before ranking the full documents")
+        }
+        settle(5) { completed.values.allSatisfy { $0.count > 0 } }
+        let whole = loaded.enumerated().map {
+            ClipboardHistorySearchCandidate(index: $0.offset, text: $0.element.text,
+                                            isPinned: $0.element.isPinned, limit: .max)
+        }
+        let expected = ClipboardHistorySearch.rankedIndexes(candidates: whole, matching: "needle").map { loaded[$0].id }
+        for surface in [panelSurface, .commandBar] {
+            let final = ranked.service.filteredEntries(matching: "needle", surface: surface).map(\.id)
+            suite.expect(completed[surface]?.count == 1 && final == expected
+                         && Array(final.prefix(3)) == [pinnedDeep.id, improved.id, tied.id],
+                         "the final ranking puts deep whole words and pins first and breaks ties in history order")
+        }
+
+        // Closing one surface stops its pass and leaves the others running;
+        // a history change stops every pass before it can call back.
+        let prefix = String(repeating: "x", count: ClipboardHistoryEntry.indexCharacters) + " "
+        let old = ClipboardHistoryEntry(text: prefix + "find old")
+        let other = ClipboardHistoryEntry(text: "unrelated")
+        let overlapping = History([old, other])
+        let firstPanel = ClipboardHistorySearchSurface.view(UUID())
+        let secondPanel = ClipboardHistorySearchSurface.view(UUID())
+        let abandoned = Calls(), surviving = Calls(), superseded = Calls()
+        _ = overlapping.service.filteredEntries(matching: "find", surface: firstPanel,
+                                                onDeferredResults: { abandoned.count += 1 })
+        _ = overlapping.service.filteredEntries(matching: "old", surface: secondPanel,
+                                                onDeferredResults: { surviving.count += 1 })
+        overlapping.service.cancelSearch(on: firstPanel)
+        settle(5) { surviving.count > 0 }
+        suite.expect(abandoned.count == 0 && surviving.count == 1
+                     && overlapping.service.filteredEntries(matching: "old", surface: secondPanel).map(\.id) == [old.id],
+                     "closing one panel cancels its search and leaves the other panel's alive")
+        _ = overlapping.service.filteredEntries(matching: "find", surface: .commandBar,
+                                                onDeferredResults: { superseded.count += 1 })
+        overlapping.service.remove(other)
+        settle(0.5) { superseded.count > 0 }
+        suite.expect(superseded.count == 0,
+                     "a history change cancels a pending search before it can call back")
+        overlapping.service.remove(old)
+        suite.expect(overlapping.service.filteredEntries(matching: "find", surface: .commandBar).isEmpty,
+                     "a cleared history leaves no result behind")
+
+        // An entry exactly as long as the index grows past it with an edit,
+        // and the added words become searchable.
+        let boundary = ClipboardHistoryEntry(text: String(repeating: "x", count: ClipboardHistoryEntry.indexCharacters))
+        let growing = History([boundary])
+        suite.expect(growing.service.filteredEntries(matching: "boundary").isEmpty,
+                     "an entry that fits the index has no deferred pass to wait for")
+        suite.expect(growing.service.updateText(boundary, to: boundary.text + " boundary"),
+                     "the entry at the index limit can grow")
+        var boundaryIDs: [UUID] = []
+        settle(5) {
+            boundaryIDs = growing.service.filteredEntries(matching: "boundary").map(\.id)
+            return !boundaryIDs.isEmpty
+        }
+        suite.expect(boundaryIDs == [boundary.id], "appending to an exact-length index makes its suffix searchable")
     }
 }
