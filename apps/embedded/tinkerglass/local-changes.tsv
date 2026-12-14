@@ -7,7 +7,7 @@
 # See UPSTREAM.md and SYNC.md.
 #
 # change: added (only here), modified (both, but different), deleted (only upstream)
-# base	93a7c0809760d60466b125164736aa056460af1f	tree	20410391acdb29e3780167f723fbe0f15357adb6
+# base	57ef715e70c4164219f8d8586d0cfdfe9a431e14	tree	cf86f02fa41013ec2e7965d0d4fafdca50902f71
 # path	change	why
 .github/	deleted	Upstream GitHub Actions workflows are replaced by monorepo workflows under .github/workflows/.
 .release-please-manifest.json	added	Release-please version manifest pinning tinkerglass in the monorepo.

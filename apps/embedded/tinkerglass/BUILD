@@ -81,9 +81,15 @@ _UPSTREAM_ALL_SRCS = _UPSTREAM_CORE_SRCS + _UPSTREAM_WEB_SRCS + [
     "host/testing.ts",
 ] + glob(["host/proxy/**"])
 
+# mod-release-workflow.test.ts reads .github/workflows/mod-release.yml, which
+# local-changes.tsv excludes alongside the rest of upstream .github/.
 filegroup(
     name = "upstream_test_srcs",
-    srcs = _UPSTREAM_ALL_SRCS,
+    srcs = [
+        s
+        for s in _UPSTREAM_ALL_SRCS
+        if s != "host/cli/test/mod-release-workflow.test.ts"
+    ],
 )
 
 # Device bundle (tinkerglass-<version>.zip + bundle.json) built hermetically
