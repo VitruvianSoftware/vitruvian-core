@@ -298,6 +298,7 @@ TEST_PRODUCTION_SOURCES = [
     "Sources/VitruvianAtrium/Core/Switcher/SwitcherModels.swift",
     "Sources/VitruvianAtrium/Services/Switcher/WindowServerCaptureQueue.swift",
     "Sources/VitruvianAtrium/Core/Switcher/SwitcherSupport.swift",
+    "Sources/VitruvianAtrium/Services/Switcher/SwitcherExclusiveFullscreenWatch.swift",
     "Sources/VitruvianAtrium/Core/Switcher/SpaceHopSupport.swift",
     "Sources/VitruvianAtrium/Services/Switcher/WindowUseOrder.swift",
     "Sources/VitruvianAtrium/Services/Switcher/WindowEnumeratorAccessibilityPrefetch.swift",
