@@ -67,7 +67,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-test:
+  # Not `build-test`: that name is a required status check (ci.yaml's job), and
+  # a second check run with the same name on a pull request makes the required
+  # check ambiguous, so this job's result could stand in for the repo-wide one.
+  tinkerglass-build-test:
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     env:
