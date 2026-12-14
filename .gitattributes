@@ -99,6 +99,27 @@ apps/extensions/atrium/vitruvian-hub/upstream/** rules-lint-ignored=true
 apps/extensions/atrium/vitruvian-scribe/upstream/**    rules-lint-ignored=true
 apps/extensions/atrium/vitruvian-scribe/third_party/** rules-lint-ignored=true
 
+# Upstream AGPL-3.0-or-later tinkerglass tree (apps/embedded/tinkerglass/UPSTREAM.md):
+# upstream files stay byte-identical to upstream so track_upstream passes and
+# future syncs diff cleanly (and flake.lock has no Prettier parser). Monorepo-owned
+# BUILD, version.bzl, host_tools/**, release-please files, and docs remain formatted.
+apps/embedded/tinkerglass/contract/**        rules-lint-ignored=true
+apps/embedded/tinkerglass/device/**          rules-lint-ignored=true
+apps/embedded/tinkerglass/docs/**            rules-lint-ignored=true
+apps/embedded/tinkerglass/host/**            rules-lint-ignored=true
+apps/embedded/tinkerglass/mods/**            rules-lint-ignored=true
+apps/embedded/tinkerglass/AGENTS.md          rules-lint-ignored=true
+apps/embedded/tinkerglass/CHANGELOG.md       rules-lint-ignored=true
+apps/embedded/tinkerglass/README.md          rules-lint-ignored=true
+apps/embedded/tinkerglass/flake.lock         rules-lint-ignored=true
+apps/embedded/tinkerglass/flake.nix          rules-lint-ignored=true
+apps/embedded/tinkerglass/package.json       rules-lint-ignored=true
+apps/embedded/tinkerglass/pnpm-lock.yaml     rules-lint-ignored=true
+apps/embedded/tinkerglass/pnpm-workspace.yaml rules-lint-ignored=true
+apps/embedded/tinkerglass/tsconfig.json      rules-lint-ignored=true
+apps/embedded/tinkerglass/tg                 rules-lint-ignored=true
+apps/embedded/tinkerglass/tg.cmd             rules-lint-ignored=true
+
 # Vitruvian Userkit's verbatim upstreams (apps/extensions/chrome/vitruvian-userkit/UPSTREAM.md):
 # Stylus (GPL-3.0) and Violentmonkey (MIT) stay byte-identical to upstream so
 # syncs diff cleanly, so neither the formatter nor the linters touch them.

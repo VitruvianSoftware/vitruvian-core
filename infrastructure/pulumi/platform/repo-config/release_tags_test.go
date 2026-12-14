@@ -144,6 +144,7 @@ func TestReleaseTagsProtected(t *testing.T) {
 		"vitruvian-sdk-v0.14.0",
 		"home-speaker-v2.3.0",
 		"vitruvian-deck-v0.1.12",
+		"tinkerglass-v0.1.0",
 		"gravastar-mouse-v0.2.0",
 		"foundation-gcp-projects-v0.30.0",
 		"go-network-v2.0.0",
@@ -273,7 +274,7 @@ func TestProgramRegistersReleaseTagRuleset(t *testing.T) {
 	}
 	exc := propStrings(ref["excludes"])
 	var wantExc []string
-	for _, tag := range []string{"vitruvian-atrium-beta-latest", "vitruvian-deck-beta-latest", "gravastar-mouse-beta-latest", "vitruvian-tabs-extension-dev-latest"} {
+	for _, tag := range []string{"vitruvian-atrium-beta-latest", "vitruvian-deck-beta-latest", "gravastar-mouse-beta-latest", "vitruvian-tabs-extension-dev-latest", "tinkerglass-beta-latest"} {
 		wantExc = append(wantExc, "refs/tags/"+tag)
 	}
 	if strings.Join(exc, " ") != strings.Join(wantExc, " ") {

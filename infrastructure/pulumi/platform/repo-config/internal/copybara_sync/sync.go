@@ -633,6 +633,17 @@ var syncedProjects = []syncedProject{
 		// "fix" this to true on its own.
 		PagesHTTPS: false,
 	},
+	{
+		// Tinkerglass (apps/embedded/tinkerglass), AGPL-3.0-or-later: open-source
+		// mod platform for DJI Goggles 3. Export-only: the mirror is the public
+		// source the AGPL owes; releases ship from the monorepo.
+		// TINKERGLASS_SYNC_SSH_KEY, consumed by copybara-export-tinkerglass.yaml.
+		Name:           "tinkerglass",
+		StandaloneRepo: "tinkerglass",
+		OneWay:         true,
+		CreateRepo:     true,
+		Description:    "Vitruvian mirror of tinkerglass: open-source mod platform for DJI Goggles 3 (AGPL-3.0)",
+	},
 }
 
 // secretPrefix converts a project name into the UPPER_SNAKE prefix used for its

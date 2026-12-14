@@ -38,6 +38,7 @@ const FIXTURES: &[&str] = &[
     "oauth-user-inspector",
     "pagerduty",
     "stripe",
+    "tinkerglass",
     "vitruvian-atrium",
     "vitruvian-deck",
     "vitruvian-tabs-api",
@@ -417,6 +418,7 @@ fn group_by_app_gives_every_app_its_own_workflow() {
         ),
         ("pagerduty", vec!["pagerduty"]),
         ("stripe", vec!["stripe"]),
+        ("tinkerglass", vec!["tinkerglass"]),
         ("vitruvian-atrium", vec!["vitruvian-atrium"]),
         ("vitruvian-deck", vec!["vitruvian-deck"]),
         (
@@ -1063,4 +1065,41 @@ fn vitruvian_atrium_beta_and_production_both_notarize() {
     }
     assert!(!beta_job.contains("HOMEBREW_TAP_TOKEN"));
     assert!(prod_job.contains("HOMEBREW_TAP_TOKEN"));
+}
+
+#[test]
+fn tinkerglass_rungs_render_beta_and_production_publish() {
+    let tg: Vec<Unit> = fixtures()
+        .into_iter()
+        .filter(|u| u.name == "tinkerglass")
+        .collect();
+    assert_eq!(tg.len(), 1);
+    let rendered = must_render(&tg, 2);
+    let (_, after_beta) = rendered
+        .split_once("\n  tinkerglass-beta:\n")
+        .expect("tinkerglass-beta job");
+    let (beta_job, prod_job) = after_beta
+        .split_once("\n  tinkerglass-production:\n")
+        .expect("tinkerglass-production job");
+
+    assert!(beta_job.contains("GRADE: beta\n"));
+    assert!(prod_job.contains("GRADE: production\n"));
+    assert!(prod_job.contains("startsWith(github.event.release.tag_name, 'tinkerglass-v')"));
+    for (name, job) in [("beta", beta_job), ("production", prod_job)] {
+        for want in [
+            "    permissions:\n      contents: write\n",
+            "        uses: ./.github/actions/free-disk-space\n",
+            "        uses: ./.github/actions/setup-bazel\n",
+            "          RELEASE_TAG: ${{ github.event.release.tag_name }}\n",
+            "          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n",
+            "          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}\n",
+            "          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/tinkerglass/host_tools/src/publish/lib.rs",
+            "          \"$RUNNER_TEMP/tinkerglass-publish\"\n",
+        ] {
+            assert!(
+                job.contains(want),
+                "tinkerglass-{name} job must include {want:?}:\n{job}"
+            );
+        }
+    }
 }

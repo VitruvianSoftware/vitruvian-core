@@ -182,6 +182,7 @@ func TestTheShippedAppMirrorsAreMadePublicWithTheirExportKeys(t *testing.T) {
 		{"vitruvian-orchestrator-claude", "vitruvian-orchestrator-claude", "VITRUVIAN_ORCHESTRATOR_CLAUDE_SYNC_SSH_KEY"},
 		{"vitruvian-tesla-mcp", "vitruvian-tesla-mcp", "VITRUVIAN_TESLA_MCP_SYNC_SSH_KEY"},
 		{"vitruvian-pagerduty-mcp", "vitruvian-pagerduty-mcp", "VITRUVIAN_PAGERDUTY_MCP_SYNC_SSH_KEY"},
+		{"tinkerglass", "tinkerglass", "TINKERGLASS_SYNC_SSH_KEY"},
 	} {
 		t.Run(mirror.repo, func(t *testing.T) {
 			if r := got[mirror.resource]; r.typeToken != "github:index/repository:Repository" {

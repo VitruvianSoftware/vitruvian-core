@@ -85,6 +85,7 @@ var environmentTagPatterns = []string{
 //   - vitruvian-deck-beta-latest: apps/embedded/vitruvian-deck/host_tools/src/publish/lib.rs
 //   - gravastar-mouse-beta-latest: packages/peripherals/scripts/src/lib.rs
 //   - vitruvian-tabs-extension-dev-latest: apps/suites/vitruvian-tabs/extension/scripts/src/publish_dev_latest.rs
+//   - tinkerglass-beta-latest: apps/embedded/tinkerglass/host_tools/src/publish/lib.rs
 //
 // A new rolling tag that is not listed fails its publish job on the first
 // push (the ruleset refuses the move), which is the safe way round.
@@ -94,6 +95,7 @@ var rollingTags = []string{
 	"vitruvian-deck-beta-latest",
 	"gravastar-mouse-beta-latest",
 	"vitruvian-tabs-extension-dev-latest",
+	"tinkerglass-beta-latest",
 	// rolling-tags:end
 }
 
