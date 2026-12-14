@@ -181,7 +181,7 @@ bundle)
     cd "$work"
     export ANDROID_NDK_HOME="$ndk_home"
     export TG_VERSION_SUFFIX="${TG_VERSION_SUFFIX:-none}"
-    ./tg dev build --no-cache
+    ./tg dev build --core-only --no-cache
   )
   built_zip="$(find "$work/out" -maxdepth 1 -name 'tinkerglass-*.zip' -print -quit)"
   if [[ -z "$built_zip" || ! -f "$work/out/bundle.json" ]]; then
