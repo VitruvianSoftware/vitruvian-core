@@ -1951,22 +1951,6 @@ enum SwitcherModelFeatureTests {
                && displayScopedList.items.map(\.id) == ["right"]
                && displayScopedList.sourceItems.map(\.id) == ["left", "right"],
                "activation retains the foreground window even when the displayed list excludes its monitor")
-        do {
-            var order: [String] = []
-            var queued: [@Sendable () -> Void] = []
-            let walked = KeepAwakeLidSleepContract.Box<Int?>(nil)
-            SwitcherSessionSteps.enumerate(displayScope: { () -> Int in
-                order.append("display")
-                return 2
-            }, enqueue: { work in
-                order.append("enqueue")
-                queued.append(work)
-            }, walk: { scope in walked.value = scope })
-            let beforeWalk = order
-            for work in queued { work() }
-            suite.expect(beforeWalk == ["display", "enqueue"] && order == beforeWalk && walked.value == 2,
-                   "the target display is captured before window enumeration can delay the session")
-        }
 
         // MARK: Switcher entries for apps with no window (issue #351)
         suite.expect(SwitcherWindowlessApps.mode(storedValue: nil,

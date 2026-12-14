@@ -110,12 +110,21 @@ package enum WindowEnumerator {
         }
     }
 
-    package struct WindowList {
-        package let items: [SwitcherItem]
+    /// Sendable by hand for `accessibilityElements`: an `AXUIElement` is an
+    /// immutable reference that the Accessibility API takes on any thread,
+    /// and the inventory only hands a finished list from its walk to main.
+    package struct WindowList: @unchecked Sendable {
+        package var items: [SwitcherItem]
         /// Unfiltered source context keeps activation and panel placement tied
         /// to the foreground window even when it belongs to another display.
         package let sourceItems: [SwitcherItem]
         package var activationSnapshot: SwitcherWindowServerSnapshot? = nil
+        /// Filled only for the switcher's remembered inventory
+        /// (`rememberSwitcherWindows`); every other list leaves them empty.
+        package var bundleIdentifiers: [pid_t: String] = [:]
+        package var nativeFullscreenWindowIDs: Set<CGWindowID> = []
+        package var observedWindowIDs: Set<CGWindowID> = []
+        package var accessibilityElements: [CGWindowID: AXUIElement] = [:]
 
         // Spelled out because a memberwise initializer never leaves its module.
         package init(items: [SwitcherItem], sourceItems: [SwitcherItem],
@@ -242,7 +251,7 @@ package enum WindowEnumerator {
     /// thumbnail cache in `WindowPreviewProvider`, which already budgets for
     /// this many previews. `visibleSelectionIndices` spends the budget so every
     /// app keeps an entry before any app gets a second one.
-    private static let maximumCount = 48
+    package static let maximumCount = 48
     /// AX calls normally return in a few milliseconds. A process that cannot
     /// answer within this ceiling must not hold the switcher behind it.
     private static let messagingTimeout: Float = 0.1
@@ -366,12 +375,11 @@ package enum WindowEnumerator {
             beforeRead: { windowServerCapture.waitForWindowIDs(isCancelled: isCancelled) })
     }
 
-    /// Copies all AppKit-owned enumeration inputs into values that can safely
-    /// cross to the serial enumeration queue.
-    @MainActor
-    package static func snapshot() -> Snapshot {
-        dispatchPrecondition(condition: .onQueue(.main))
-        let runningApps = NSWorkspace.shared.runningApplications.compactMap { app -> AppSnapshot? in
+    /// The running apps, read wherever the caller is: the inventory reads
+    /// them on its own queue, so a launch it has not been told of yet is
+    /// still in its walk.
+    package static func runningApplications() -> [AppSnapshot] {
+        NSWorkspace.shared.runningApplications.compactMap { app -> AppSnapshot? in
             guard !app.isTerminated else { return nil }
             return AppSnapshot(pid: app.processIdentifier,
                                bundleIdentifier: app.bundleIdentifier,
@@ -381,6 +389,13 @@ package enum WindowEnumerator {
                                bundlePath: app.bundleURL?.path,
                                executablePath: app.executableURL?.path)
         }
+    }
+
+    /// Copies all AppKit-owned enumeration inputs into values that can safely
+    /// cross to the serial enumeration queue.
+    @MainActor
+    package static func snapshot(includingRunningApps: Bool = true) -> Snapshot {
+        dispatchPrecondition(condition: .onQueue(.main))
         var ownWindowTitles: [CGWindowID: String] = [:]
         for window in NSApp.windows {
             guard window.windowNumber > 0,
@@ -393,7 +408,7 @@ package enum WindowEnumerator {
             ownWindowTitles[windowID] = window.title.isEmpty ? AppInfo.name : window.title
         }
         return Snapshot(accessibilityGranted: Permissions.accessibilityGranted,
-                        runningApps: runningApps,
+                        runningApps: includingRunningApps ? runningApplications() : [],
                         ownWindowTitles: ownWindowTitles,
                         screenFrames: NSScreen.screens.map(\.frame),
                         displayIDsByUUID: SpaceWindowBridge.displayIDsByUUID())
@@ -439,6 +454,31 @@ package enum WindowEnumerator {
             isCancelled: isCancelled
         )
         return result
+    }
+
+    /// Every switcher window, with none of the switcher's preferences
+    /// applied, for the inventory to remember. A session filters it when it
+    /// opens (`SwitcherWindowSelection`).
+    package static func rememberSwitcherWindows(
+        snapshot: Snapshot,
+        filterPID: pid_t? = nil,
+        isCancelled: @escaping @Sendable () -> Bool
+    ) -> WindowList {
+        listWindows(filterPID: filterPID,
+                    maximumCount: .max,
+                    windowlessApps: .all,
+                    appRules: [:],
+                    groupByApp: false,
+                    minimizedPlacement: .normal,
+                    treatHiddenAppsLikeMinimized: false,
+                    showFullscreenWindows: true,
+                    preservingGroupedWindows: false,
+                    currentSpaceOnly: false,
+                    includesFullscreenAcrossSpaces: true,
+                    marksHiddenSpaces: true,
+                    snapshot: snapshot,
+                    remembersWindows: true,
+                    isCancelled: isCancelled)
     }
 
     /// The Command Bar shares the window walk, not the Switcher's visibility
@@ -567,6 +607,7 @@ package enum WindowEnumerator {
                                     sourcePrefetch: WindowEnumeratorAccessibilityPrefetch<AXUIElement>? = nil,
                                     windowServerCapture: WindowServerWindowList? = nil,
                                     resolveSource: (([SwitcherItem]) -> SwitcherItem?)? = nil,
+                                    remembersWindows: Bool = false,
                                     isCancelled: @escaping @Sendable () -> Bool = { false }) -> WindowList {
         guard !isCancelled() else {
             return WindowList(items: [], sourceItems: [])
@@ -597,7 +638,7 @@ package enum WindowEnumerator {
             return WindowList(items: [], sourceItems: [])
         }
         let windowServerSnapshot = SwitcherWindowServerSnapshot(
-            windowInfo: raw, capturesActivationBaseline: sourcePID != nil)
+            windowInfo: raw, capturesActivationBaseline: sourcePID != nil || remembersWindows)
         let normalLevelWindowIDs = windowServerSnapshot.normalLevelWindowIDs
         let windowOwnerPIDs = windowServerSnapshot.normalLevelOwnerPIDs
         // Snapshot apps plus regular owners the window server named and the
@@ -951,8 +992,25 @@ package enum WindowEnumerator {
                       marksHiddenSpaces: marksHiddenSpaces,
                       isOnHiddenSpace: { isOnHiddenSpace($0) })
         // The snapshot belongs to the activation baseline of a session, which
-        // only a session with a source window captures.
-        list.activationSnapshot = sourcePID == nil ? nil : windowServerSnapshot
+        // only a session with a source window captures, or of the remembered
+        // inventory a later session opens from.
+        list.activationSnapshot = sourcePID != nil || remembersWindows ? windowServerSnapshot : nil
+        if remembersWindows {
+            list.bundleIdentifiers = bundleIdentifiers
+            list.observedWindowIDs = normalLevelWindowIDs
+            for item in list.items {
+                if let id = item.windowID,
+                   let element = accessibilityWindows[item.windowOwnerPID]?.byID[id]?.element {
+                    list.accessibilityElements[id] = element
+                }
+            }
+            list.nativeFullscreenWindowIDs = Set(list.items.compactMap { item in
+                guard let id = item.windowID,
+                      accessibilityWindows[item.windowOwnerPID]?.byID[id]?.isNativeFullscreen == true
+                        || isOnFullscreenSpace(id) else { return nil }
+                return id
+            })
+        }
         return list
     }
 
@@ -1106,6 +1164,7 @@ package enum WindowEnumerator {
         let isFullscreen: Bool
         /// Desktop scope needs native fullscreen state, not the frame heuristic.
         let isNativeFullscreen: Bool
+        var element: AXUIElement? = nil
     }
 
     private struct AccessibilityWindowSnapshotList {
@@ -1369,12 +1428,13 @@ package enum WindowEnumerator {
             if reading == .userFacing, !isCancelled(), let id = AXWindowResolver.windowID(for: window) {
                 let frame = attributes.frame
                 let isNativeFullscreen = attributes.isNativeFullscreen
-                let snapshot = AccessibilityWindowSnapshot(
+                var snapshot = AccessibilityWindowSnapshot(
                     title: attributes.string(.title) ?? "",
                     frame: frame,
                     isMinimized: attributes.bool(.minimized),
                     isFullscreen: isNativeFullscreen || frameLooksFullscreen(frame, screenFrames: screenFrames),
                     isNativeFullscreen: isNativeFullscreen)
+                snapshot.element = window
                 byID[id] = snapshot
                 ordered.append((id, snapshot))
             }
@@ -1663,7 +1723,7 @@ package enum WindowEnumerator {
     /// Orders windows by how recently the user used them, so the entry next to
     /// the current one is the window they came from — another app's window, or
     /// another window of the same app, whichever was really used last.
-    private static func orderByUse(_ windows: [SwitcherItem],
+    package static func orderByUse(_ windows: [SwitcherItem],
                                    frontToBack: WindowUseTracker.FrontToBack) -> [SwitcherItem] {
         let tracker = WindowUseTracker.shared
         let entries = windows.map { WindowUseOrder.Entry(windowID: $0.windowID, pid: $0.pid) }

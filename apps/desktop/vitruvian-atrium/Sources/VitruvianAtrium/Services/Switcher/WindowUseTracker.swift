@@ -76,6 +76,14 @@ package final class WindowUseTracker: @unchecked Sendable {
 
     package var historyRevision: UUID { stateLock.withLock { focusHistory.revision } }
 
+    package func recordObservedFocus(windowID: CGWindowID, pid: pid_t) {
+        stateLock.withLock {
+            guard recording, let request = focusHistory.current, request.pid == pid,
+                  focusHistory.focus(windowID, for: request) else { return }
+            windowHistory = WindowUseOrder.promoting(windowID, in: windowHistory)
+        }
+    }
+
     /// Rank of an application; one never seen sorts after every known one.
     package func rank(of pid: pid_t) -> Int {
         stateLock.withLock { appHistory.firstIndex(of: pid) ?? Int.max }

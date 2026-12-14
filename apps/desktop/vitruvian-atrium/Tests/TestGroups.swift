@@ -325,6 +325,7 @@ enum TestGroups {
                 SwitcherScrollContract.run(suite)
                 SwitcherActivationTests.run(suite)
                 SwitcherLatencyTests.run(suite)
+                SwitcherRememberedSelectionTests.run(suite)
                 WindowServerCaptureContract.run(suite)
             }),
             ("keep-awake", {
