@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/tinkerglass-v0.3.2...tinkerglass-v0.3.3) (2026-12-14)
+
+
+### Features
+
+* **tinkerglass:** sync upstream to 57ef715e70 ([#6540](https://github.com/VitruvianSoftware/vitruvian-core/issues/6540)) ([8f31657](https://github.com/VitruvianSoftware/vitruvian-core/commit/8f31657288928f660c9f624c232194de5dea28b2))
+
 ## [0.3.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/tinkerglass-v0.3.1...tinkerglass-v0.3.2) (2026-12-14)
 
 

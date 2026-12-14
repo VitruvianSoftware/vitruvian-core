@@ -20,4 +20,4 @@
 
 """TinkerGlass version, kept in lockstep with package.json and .release-please-manifest.json."""
 
-TINKERGLASS_VERSION = "0.3.2"  # x-release-please-version
+TINKERGLASS_VERSION = "0.3.3"  # x-release-please-version
