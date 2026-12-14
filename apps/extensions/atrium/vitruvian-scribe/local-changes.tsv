@@ -1,4 +1,4 @@
-# base	bd77b22ee33231114da09aff91b37810b9d0e955	tree	8defdd9f42584124d0cb9d5baa256ffd27b3e23c
+# base	da0efb5e43273ce8bd5901362079726b9843d62d	tree	531d13067afafa0288f15fc4c1c291d5b0c29e16
 .cargo/	deleted	Upstream Rust Cargo config not used by Swift Atrium extension
 .gitattributes	deleted	Upstream repository metadata excluded from vendored assets
 .github/	deleted	Upstream GitHub workflows excluded from vendored assets
@@ -18,6 +18,7 @@ docs/	deleted	Upstream docs excluded from vendored assets
 eslint.config.js	deleted	Upstream frontend linter config excluded from vendored assets
 flake.lock	deleted	Upstream Nix flake excluded from vendored assets
 flake.nix	deleted	Upstream Nix flake excluded from vendored assets
+handy-rpm.asc	deleted	Upstream Fedora/RPM package signing key excluded from macOS Atrium extension
 index.html	deleted	Upstream Tauri frontend excluded; replaced by Atrium Protocol 2 panels
 nix/	deleted	Upstream Nix packaging excluded from vendored assets
 package.json	deleted	Upstream Tauri frontend manifest excluded from vendored assets
