@@ -203,6 +203,7 @@ enum TestGroups {
                 PermissionRowsTests.run(suite)
                 FeatureRuntimeContract.run(suite)
                 MenuPanelSectionGateContract.run(suite)
+                StartupGatingTests.run(suite)
             }),
             ("platform", {
                 ToolPlatformTests.run(suite)
@@ -322,9 +323,11 @@ enum TestGroups {
             ("spaces-order", { SpacesOrderTests.run(suite) }),
             ("switcher", {
                 SwitcherAllWindowsTests.run(suite)
+                SwitcherExclusiveFullscreenTests.run(suite)
                 SwitcherScrollContract.run(suite)
                 SwitcherActivationTests.run(suite)
                 SwitcherLatencyTests.run(suite)
+                SwitcherRememberedSelectionTests.run(suite)
                 WindowServerCaptureContract.run(suite)
             }),
             ("keep-awake", {

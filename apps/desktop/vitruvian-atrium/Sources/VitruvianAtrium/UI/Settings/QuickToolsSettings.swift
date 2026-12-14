@@ -19,6 +19,7 @@ package struct QuickToolsSettings: View {
     @ObservedObject private var brightness = BrightnessService.shared
     @AppStorage(Preferences.quickLauncherShortcutEnabled) private var launcherShortcutEnabled: Bool
     @AppStorage(Preferences.micMuteShortcutEnabled) private var micShortcutEnabled: Bool
+    @AppStorage(Preferences.micMuteFollowCallApps) private var micFollowCallApps: Bool
     @AppStorage(Preferences.quitAppsShortcutEnabled) private var quitAllShortcutEnabled: Bool
     @AppStorage(Preferences.quitAppsExceptFrontShortcutEnabled) private var quitOthersShortcutEnabled: Bool
     @AppStorage(Preferences.cameraPreviewShortcutEnabled) private var cameraShortcutEnabled: Bool
@@ -166,6 +167,13 @@ package struct QuickToolsSettings: View {
                             .foregroundStyle(.orange)
                     }
                     Text(l10n.s.micMuteCaption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Toggle(l10n.s.micMuteFollowCallAppsToggle, isOn: $micFollowCallApps)
+                        .onChange(of: micFollowCallApps) { _, _ in
+                            micMute.syncWithPreferences()
+                        }
+                    Text(l10n.s.micMuteFollowCallAppsCaption)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Toggle(l10n.s.micMuteMenuBarToggle, isOn: $micMenuBarIndicator)

@@ -630,6 +630,7 @@ package enum DefaultsKey {
     package static let screenOCRDetectQRCodes = "screenOCRDetectQRCodes" // QR content wins over OCR text
     package static let micMuteShortcutEnabled = "micMuteShortcutEnabled"
     package static let micMuteShortcut = "micMuteShortcut"
+    package static let micMuteFollowCallApps = "micMuteFollowCallApps"
     package static let quitAppsShortcutEnabled = "quitAppsShortcutEnabled"
     package static let quitAppsShortcut = "quitAppsShortcut"
     package static let quitAppsExceptFrontShortcutEnabled = "quitAppsExceptFrontShortcutEnabled"

@@ -51,6 +51,17 @@ package struct FanControlTemperatureReading: Codable, Equatable, Sendable {
     }
 }
 
+package struct FanControlTemperatureSample: Sendable {
+    package let readings: [FanControlTemperatureReading]
+    package let gpuPoweredDown: Bool
+
+    // Spelled out because a memberwise initializer never leaves its module.
+    package init(readings: [FanControlTemperatureReading], gpuPoweredDown: Bool) {
+        self.readings = readings
+        self.gpuPoweredDown = gpuPoweredDown
+    }
+}
+
 package struct FanControlCurvePoint: Codable, Equatable, Sendable {
     package var temperature: Int
     package var coolingLevel: Int
@@ -131,6 +142,7 @@ package struct FanControlSnapshot: Codable, Equatable, Sendable {
     package var coolingLevel: Int?
     package var configuration: FanControlConfiguration?
     package var temperatures: [FanControlTemperatureReading]?
+    package var gpuPoweredDown: Bool?
 
     package static let empty = FanControlSnapshot(fans: [], isCooling: false,
                                           endsAt: nil, stopReason: nil,
@@ -139,7 +151,7 @@ package struct FanControlSnapshot: Codable, Equatable, Sendable {
                                           temperatures: nil)
 
     // Spelled out because a memberwise initializer never leaves its module.
-    package init(fans: [FanControlFanReading], isCooling: Bool, endsAt: Date? = nil, stopReason: FanControlStopReason? = nil, coolingLevel: Int? = nil, configuration: FanControlConfiguration? = nil, temperatures: [FanControlTemperatureReading]? = nil) {
+    package init(fans: [FanControlFanReading], isCooling: Bool, endsAt: Date? = nil, stopReason: FanControlStopReason? = nil, coolingLevel: Int? = nil, configuration: FanControlConfiguration? = nil, temperatures: [FanControlTemperatureReading]? = nil, gpuPoweredDown: Bool? = nil) {
         self.fans = fans
         self.isCooling = isCooling
         self.endsAt = endsAt
@@ -147,6 +159,22 @@ package struct FanControlSnapshot: Codable, Equatable, Sendable {
         self.coolingLevel = coolingLevel
         self.configuration = configuration
         self.temperatures = temperatures
+        self.gpuPoweredDown = gpuPoweredDown
+    }
+
+    package var availableTemperatureSources: Set<FanControlTemperatureSource> {
+        var sources = Set((temperatures ?? []).map(\.source))
+        if gpuPoweredDown == true { sources.insert(.hottestGPU) }
+        return sources
+    }
+
+    /// What the app keeps once the helper stops answering: the fans and the
+    /// session stay for recovery, the live readings and GPU sleep go.
+    package var withoutLiveReadings: FanControlSnapshot {
+        var last = self
+        last.temperatures = nil
+        last.gpuPoweredDown = nil
+        return last
     }
 }
 
@@ -331,26 +359,34 @@ package enum FanControlPolicy {
 
     package static func curveCoolingLevel(curves: [FanControlCurve],
                                   temperatures: [FanControlTemperatureReading],
+                                  gpuPoweredDown: Bool = false,
                                   previousLevel: Int? = nil) -> Int? {
         guard let requested = evaluatedCurveCoolingLevel(curves: curves,
-                                                         temperatures: temperatures) else { return nil }
+                                                         temperatures: temperatures,
+                                                         gpuPoweredDown: gpuPoweredDown) else { return nil }
         guard let previousLevel, requested < previousLevel else { return requested }
         let warmerReadings = temperatures.map {
             FanControlTemperatureReading(source: $0.source,
                                          celsius: $0.celsius + curveHysteresis)
         }
         guard let held = evaluatedCurveCoolingLevel(curves: curves,
-                                                    temperatures: warmerReadings) else { return nil }
+                                                    temperatures: warmerReadings,
+                                                    gpuPoweredDown: gpuPoweredDown) else { return nil }
         return min(previousLevel, max(requested, held))
     }
 
     private static func evaluatedCurveCoolingLevel(curves: [FanControlCurve],
-                                                   temperatures: [FanControlTemperatureReading]) -> Int? {
+                                                   temperatures: [FanControlTemperatureReading],
+                                                   gpuPoweredDown: Bool) -> Int? {
         guard validCurves(curves) else { return nil }
         let values = Dictionary(temperatures.map { ($0.source, $0.celsius) },
                                 uniquingKeysWith: { _, newest in newest })
         var levels: [Int] = []
         for curve in curves {
+            if curve.sensor == .hottestGPU, gpuPoweredDown, values[.hottestGPU] == nil {
+                levels.append(curve.points[0].coolingLevel)
+                continue
+            }
             guard let temperature = values[curve.sensor], validTemperature(temperature) else {
                 return nil
             }
@@ -384,6 +420,21 @@ package enum FanControlPolicy {
 
     package static func validTemperature(_ value: Double) -> Bool {
         value.isFinite && value >= 1 && value < 125
+    }
+
+    /// On MacBookPro18,3 these four keys reported 0.0 and 9.2 °C (to one
+    /// decimal place) during GPU sleep. Other M1 layouts can return zeros
+    /// when no working GPU sensor is available.
+    package static func gpuIsPoweredDown(modelIdentifier: String?,
+                                         readings: [(key: String, value: Double?)]) -> Bool {
+        guard modelIdentifier == "MacBookPro18,3", readings.count == 4 else { return false }
+        let answers = readings.compactMap { reading in
+            reading.value.map { (reading.key, $0) }
+        }
+        let values = Dictionary(answers, uniquingKeysWith: { _, latest in latest })
+        guard values["Tg04"] == 0, values["Tg0C"] == 0,
+              let tg05 = values["Tg05"], let tg0D = values["Tg0D"] else { return false }
+        return (tg05 * 10).rounded() == 92 && (tg0D * 10).rounded() == 92
     }
 
     package static func aggregatedTemperatures(

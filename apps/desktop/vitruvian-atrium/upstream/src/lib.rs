@@ -95,14 +95,19 @@ pub fn git(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("git {} spawn failed: {}", args.join(" "), e))?;
-    if let Some(bytes) = input {
-        if let Some(mut stdin) = child.stdin.take() {
-            let _ = stdin.write_all(bytes);
+    // Write the input on its own thread while this one drains stdout and
+    // stderr. Writing all of it first deadlocks once git's output fills the
+    // pipe (64 KiB on Linux): `patch-id` over 900 upstream commits did.
+    let stdin = child.stdin.take();
+    let proc = std::thread::scope(|scope| {
+        if let (Some(bytes), Some(mut stdin)) = (input, stdin) {
+            scope.spawn(move || {
+                let _ = stdin.write_all(bytes);
+            });
         }
-    }
-    let proc = child
-        .wait_with_output()
-        .map_err(|e| format!("git {} wait failed: {}", args.join(" "), e))?;
+        child.wait_with_output()
+    })
+    .map_err(|e| format!("git {} wait failed: {}", args.join(" "), e))?;
     if check && !proc.status.success() {
         let code = proc.status.code().unwrap_or(-1);
         let stderr = String::from_utf8_lossy(&proc.stderr).trim().to_string();
@@ -2479,6 +2484,32 @@ fn run_cli_inner(args: &[String]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_git_input_larger_than_a_pipe_does_not_deadlock() {
+        // `patch-id` answers each commit as it reads it, so over a long
+        // history its output fills the pipe (64 KiB on Linux) long before
+        // its input ends. 3000 commits give about 240 KiB of output.
+        let n = 3000;
+        let mut input = String::new();
+        for i in 0..n {
+            input.push_str(&format!(
+                "commit {:040x}\n\ndiff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -1 +1 @@\n-{}\n+{}\n",
+                i + 1,
+                i,
+                i + 1
+            ));
+        }
+        let proc = git(
+            &["patch-id", "--stable"],
+            Some(&std::env::temp_dir()),
+            None,
+            true,
+            Some(input.as_bytes()),
+        )
+        .unwrap();
+        assert_eq!(String::from_utf8_lossy(&proc.stdout).lines().count(), n);
+    }
 
     #[test]
     fn test_rewrites_identifiers_and_bundle_ids() {
