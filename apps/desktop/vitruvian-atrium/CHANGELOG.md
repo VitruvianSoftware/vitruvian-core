@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.113.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.112.0...vitruvian-atrium-v3.113.0) (2026-12-14)
+
+
+### Features
+
+* **vitruvian-atrium:** port upstream batch 49, background switcher window list, faster clipboard search and 6 more ([#6516](https://github.com/VitruvianSoftware/vitruvian-core/issues/6516)) ([936466b](https://github.com/VitruvianSoftware/vitruvian-core/commit/936466babc3147b9fd8740b23abde1cec88404bf))
+
 ## [3.112.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.111.0...vitruvian-atrium-v3.112.0) (2026-12-14)
 
 
