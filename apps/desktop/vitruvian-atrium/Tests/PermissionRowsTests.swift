@@ -178,11 +178,20 @@ enum PermissionRowsTests {
             let events = table["NSAppleEventsUsageDescription"] as? String ?? ""
             suite.expect(events.contains("Vitruvian Speaker") && events.contains("Vitruvian Remote"),
                          "the Automation prompt names Speaker's media pausing and Remote's agent (\(language))")
+            // Scribe records meetings with the system audio and the microphone,
+            // names them from the calendar event and spots web calls from the
+            // browser's tab addresses: each prompt it relies on says so.
+            suite.expect(events.contains("Vitruvian Scribe") && events.contains("Google Meet"),
+                         "the Automation prompt names Scribe reading browser tabs to notice web calls (\(language))")
+            for key in ["NSAudioCaptureUsageDescription", "NSCalendarsFullAccessUsageDescription"] {
+                suite.expect((table[key] as? String ?? "").contains("Vitruvian Scribe"),
+                             "\(key) names Vitruvian Scribe's meeting recording (\(language))")
+            }
             let bluetooth = table["NSBluetoothAlwaysUsageDescription"] as? String ?? ""
             suite.expect(bluetooth.contains("Dynamic Island"),
                          "the Bluetooth prompt names Dynamic Island's accessory alerts as well as battery levels (\(language))")
             guard language != "en" else { continue }
-            for key in ["NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription"] {
+            for key in ["NSBluetoothAlwaysUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription", "NSAppleEventsUsageDescription", "NSAudioCaptureUsageDescription", "NSCalendarsFullAccessUsageDescription"] {
                 suite.expect((table[key] as? String) != (info[key] as? String),
                              "\(key) is translated (\(language))")
             }
@@ -190,6 +199,10 @@ enum PermissionRowsTests {
         let events = info["NSAppleEventsUsageDescription"] as? String ?? ""
         suite.expect(["move files", "Trash", "playback"].allSatisfy(events.contains),
                      "the Automation prompt still names Atrium's own uses")
+        let microphone = info["NSMicrophoneUsageDescription"] as? String ?? ""
+        let audio = info["NSAudioCaptureUsageDescription"] as? String ?? ""
+        suite.expect(microphone.contains("record a meeting") && audio.contains("record a meeting"),
+                     "the Microphone and System Audio prompts name Scribe's meeting recording")
         let bonjour = info["NSBonjourServices"] as? [String] ?? []
         suite.expect(bonjour.contains(Permissions.localNetworkServiceType),
                      "Local Network is read by browsing for a service type the app declares")
