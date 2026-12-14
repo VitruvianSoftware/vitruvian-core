@@ -6,9 +6,13 @@
 //!
 //! Each Antigravity plugin installs standalone and compiles `hooks/src/*.rs`
 //! on the user's machine with bare `rustc` (`hooks/rust-hook.sh`), so the
-//! shared launcher, its test script, and the JSON helper must be checked in
-//! inside every plugin that uses them. This library keeps all copies
-//! generated from single sources of truth under `apps/antigravity/`.
+//! shared launcher and the JSON helper must be checked in inside every plugin
+//! that uses them. This library keeps all copies generated from single sources
+//! of truth under `apps/antigravity/`.
+//!
+//! The launcher's test (`apps/antigravity/hook_rust_hook_test.sh`) is not
+//! copied: it only runs under Bazel, so every plugin's `:rust_hook_test` runs
+//! the one canonical script against its own folder.
 //!
 //! The same holds for the sidecar panels' JavaScript: every plugin's
 //! `sidecars/panel/main.mjs` runs on the user's Node.js and imports its shared
@@ -75,7 +79,7 @@ pub struct GeneratedGroup {
     pub plugins: &'static [&'static str],
 }
 
-pub const GROUPS: [GeneratedGroup; 5] = [
+pub const GROUPS: [GeneratedGroup; 4] = [
     GeneratedGroup {
         source: "apps/antigravity/hook_json_helper.rs",
         plugin_rel_path: "hooks/src/json.rs",
@@ -85,12 +89,6 @@ pub const GROUPS: [GeneratedGroup; 5] = [
     GeneratedGroup {
         source: "apps/antigravity/hook_rust_hook.sh",
         plugin_rel_path: "hooks/rust-hook.sh",
-        kind: FileKind::Shell,
-        plugins: &ALL_PLUGINS,
-    },
-    GeneratedGroup {
-        source: "apps/antigravity/hook_rust_hook_test.sh",
-        plugin_rel_path: "hooks/rust-hook_test.sh",
         kind: FileKind::Shell,
         plugins: &ALL_PLUGINS,
     },
@@ -107,6 +105,16 @@ pub const GROUPS: [GeneratedGroup; 5] = [
         plugins: &SIDECAR_RUNTIME_PLUGINS,
     },
 ];
+
+/// Plugin files the generator used to write and no longer does. A leftover
+/// copy would ship in the plugin unused, so the check reports it.
+pub const RETIRED_PLUGIN_FILES: [&str; 1] = ["hooks/rust-hook_test.sh"];
+
+pub fn retired_file_message(rel: &str) -> String {
+    format!(
+        "{rel} is no longer generated (each plugin's :rust_hook_test runs //apps/antigravity:hook_rust_hook_test.sh); delete it"
+    )
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -364,6 +372,11 @@ fn find_unlisted_plugins_on_disk(repo_root: &Path) -> Result<Vec<String>, String
             .map(|g| g.plugin_rel_path.to_string())
             .collect();
         unlisted.extend(unlisted_files_message(&plugin, &found));
+        for retired in RETIRED_PLUGIN_FILES {
+            if plugin_dir.join(retired).exists() {
+                unlisted.push(retired_file_message(&output_path(&plugin, retired)));
+            }
+        }
     }
 
     Ok(unlisted)
@@ -592,6 +605,23 @@ mod tests {
             );
         }
 
+        for retired in RETIRED_PLUGIN_FILES {
+            let suffix = format!("/{retired}");
+            let leftovers: Vec<&str> = conformance_files
+                .split_whitespace()
+                .filter(|p| p.ends_with(&suffix))
+                .collect();
+            assert!(
+                leftovers.is_empty(),
+                "{}",
+                leftovers
+                    .iter()
+                    .map(|p| retired_file_message(p))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            );
+        }
+
         let unlisted_env = std::env::var("UNLISTED_HOOK_FILES")
             .expect("UNLISTED_HOOK_FILES must be set by BUILD for hooks_drift_test");
         let subpackages_env = std::env::var("PLUGIN_SUBPACKAGES")
@@ -662,16 +692,13 @@ mod tests {
         let tmp = TempDirGuard::new("drift");
         let rust_sample = "// canonical\npub fn answer() -> i32 { 42 }\n";
         let sh_sample = "#!/bin/sh\n# canonical\necho ok\n";
-        let test_sample = "#!/bin/sh\n# canonical test\necho pass\n";
-
         let js_sample = "// canonical js\nexport const answer = 42;\n";
 
         let samples = [
             (GROUPS[0].source, rust_sample),
             (GROUPS[1].source, sh_sample),
-            (GROUPS[2].source, test_sample),
+            (GROUPS[2].source, js_sample),
             (GROUPS[3].source, js_sample),
-            (GROUPS[4].source, js_sample),
         ];
         for (src_rel, body) in samples {
             let p = tmp.0.join(src_rel);
@@ -685,7 +712,8 @@ mod tests {
 
         let json_out_rel = output_path(JSON_HELPER_PLUGINS[0], GROUPS[0].plugin_rel_path);
         let sh_out_rel = output_path(ALL_PLUGINS[0], GROUPS[1].plugin_rel_path);
-        let test_out_rel = output_path(ALL_PLUGINS[1], GROUPS[2].plugin_rel_path);
+        // A second plugin's launcher: its executable bit is dropped below.
+        let mode_out_rel = output_path(ALL_PLUGINS[1], GROUPS[1].plugin_rel_path);
 
         #[cfg(unix)]
         {
@@ -696,11 +724,11 @@ mod tests {
                 .mode();
             assert_eq!(sh_mode & 0o777, 0o755);
 
-            let mut perms = fs::metadata(tmp.0.join(&test_out_rel))
+            let mut perms = fs::metadata(tmp.0.join(&mode_out_rel))
                 .unwrap()
                 .permissions();
             perms.set_mode(0o644);
-            fs::set_permissions(tmp.0.join(&test_out_rel), perms).unwrap();
+            fs::set_permissions(tmp.0.join(&mode_out_rel), perms).unwrap();
         }
 
         let mut drifted_json = fs::read_to_string(tmp.0.join(&json_out_rel)).unwrap();
@@ -722,7 +750,7 @@ mod tests {
                 vec![
                     json_out_rel.clone(),
                     sh_out_rel.clone(),
-                    test_out_rel.clone()
+                    mode_out_rel.clone()
                 ]
             );
             assert_eq!(diff.unchanged, total_outputs() - 3);
@@ -736,7 +764,7 @@ mod tests {
         );
         #[cfg(unix)]
         {
-            assert!(has_owner_exec(&tmp.0.join(&test_out_rel)).unwrap());
+            assert!(has_owner_exec(&tmp.0.join(&mode_out_rel)).unwrap());
         }
     }
 
@@ -879,13 +907,12 @@ mod tests {
                 "// canonical\npub fn answer() -> i32 { 42 }\n",
             ),
             (GROUPS[1].source, "#!/bin/sh\n# canonical\necho ok\n"),
-            (GROUPS[2].source, "#!/bin/sh\n# canonical test\necho pass\n"),
             (
-                GROUPS[3].source,
+                GROUPS[2].source,
                 "// canonical js\nexport const answer = 42;\n",
             ),
             (
-                GROUPS[4].source,
+                GROUPS[3].source,
                 "// canonical js\nexport const answer = 42;\n",
             ),
         ];
@@ -919,5 +946,29 @@ mod tests {
                 true,
             )]
         );
+    }
+
+    #[test]
+    fn leftover_retired_file_is_reported() {
+        let tmp = TempDirGuard::new("retired");
+        for group in GROUPS {
+            let p = tmp.0.join(group.source);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            let body = match group.kind {
+                FileKind::Shell => "#!/bin/sh\necho ok\n",
+                FileKind::Rust | FileKind::Js => "// canonical\n",
+            };
+            fs::write(&p, body).unwrap();
+        }
+        assert_eq!(run_in_workspace(&tmp.0, Mode::Write), 0);
+        assert_eq!(run_in_workspace(&tmp.0, Mode::Check), 0);
+
+        let leftover = output_path(ALL_PLUGINS[0], RETIRED_PLUGIN_FILES[0]);
+        fs::write(tmp.0.join(&leftover), "#!/bin/sh\n").unwrap();
+
+        let (_, diff) = check_in_root(&tmp.0).unwrap();
+        assert_eq!(diff.unlisted, vec![retired_file_message(&leftover)]);
+        assert_eq!(run_in_workspace(&tmp.0, Mode::Check), 1);
+        assert_eq!(run_in_workspace(&tmp.0, Mode::Write), 1);
     }
 }

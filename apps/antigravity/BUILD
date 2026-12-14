@@ -31,7 +31,6 @@ NO_HOOK_PLUGINS = [
 UNLISTED_HOOK_FILES = glob(
     [
         "plugins/*/hooks/rust-hook.sh",
-        "plugins/*/hooks/rust-hook_test.sh",
         "plugins/*/hooks/src/json.rs",
         "plugins/*/sidecars/panel/lib/openui-runtime.mjs",
         "plugins/*/sidecars/panel/lib/sidecar-runtime.mjs",
@@ -80,9 +79,14 @@ rust_test(
     deps = ["@crates//:serde_json"],
 )
 
-# The version-consistency test every plugin runs as :version_rs_test.
+# The version-consistency test every plugin runs as :version_rs_test, and the
+# launcher test every hook plugin runs as :rust_hook_test against its own
+# folder (one script, not a generated copy per plugin: it only runs here).
 exports_files(
-    ["plugin_version_test.rs"],
+    [
+        "hook_rust_hook_test.sh",
+        "plugin_version_test.rs",
+    ],
     visibility = ["//apps/antigravity/plugins:__subpackages__"],
 )
 
@@ -117,7 +121,6 @@ rust_test(
     data = [
         "hook_json_helper.rs",
         "hook_rust_hook.sh",
-        "hook_rust_hook_test.sh",
         "sidecar_runtime.mjs",
         "//packages/openui:js/openui-runtime.mjs",
     ] + DRIFT_CONFORMANCE + UNLISTED_HOOK_FILES,
