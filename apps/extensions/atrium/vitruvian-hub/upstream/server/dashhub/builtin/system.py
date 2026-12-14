@@ -5,6 +5,7 @@ import os
 import re
 import sys
 import time
+from types import SimpleNamespace
 
 import psutil
 
@@ -15,7 +16,7 @@ METRICS = [["cpu", "core.cpu"], ["ram", "core.memory"], ["gpu", "core.gpu"], ["v
            ["disk", "core.system_disk"], ["net", "core.network"], ["swap", "core.page_file"],
            ["cpu_temp", "core.cpu_temperature"], ["gpu_temp", "core.gpu_temperature"], ["gpu_fan", "core.gpu_fan"]]
 if sys.platform == "darwin":
-    METRICS = [metric for metric in METRICS if metric[0] not in ("vram", "cpu_temp", "gpu_temp", "gpu_fan")]
+    METRICS = [metric for metric in METRICS if metric[0] not in ("vram", "gpu_fan")]
 GB = 2 ** 30
 
 
@@ -68,13 +69,75 @@ def slug(name):
     return re.sub(r"\W+", "_", name, flags=re.ASCII).strip("_").lower() or "root"
 
 
+HARDWARE_TTL = 30
+IDLE_CHECK = 1
+HOOK_SAFETY = 5
+WATCH_EVERY = 2
+GPU_KEYS = ("gpu", "vram", "gpus", "card", "vram_used", "vram_total", "gpu_temp", "gpu_fan")
+SENSOR_KEYS = ("gpu_temp", "gpu_fan")
+
+
+def cached(fn):
+    box = [-HARDWARE_TTL, None]
+
+    def call():
+        now = time.monotonic()
+        if now - box[0] >= HARDWARE_TTL:
+            box[:] = [now, fn()]
+        return box[1]
+
+    return call
+
+
+@cached
+def up_nics():
+    return {name for name, stat in psutil.net_if_stats().items() if stat.isup and "loopback" not in name.lower() and name != "lo"}
+
+
+# psutil lists the adapters with GetAdaptersAddresses on every call, which costs milliseconds of machine CPU.
+# The list is refreshed like up_nics, and each poll reads the counters of the known adapters with GetIfEntry2.
+ROW2, INDEX, IN_OCTETS, OUT_OCTETS = 1352, 8, 1208, 1280
+
+
+@cached
+def nic_indexes():
+    names, table, found = set(psutil.net_io_counters(pernic=True)), ctypes.c_void_p(), {}
+    iphlp = ctypes.windll.iphlpapi
+    if iphlp.GetIfTable2(ctypes.byref(table)):
+        return None
+    try:
+        for i in range(ctypes.c_ulong.from_address(table.value).value):
+            row = table.value + 8 + i * ROW2
+            alias = ctypes.wstring_at(row + 28)
+            if alias in names:
+                found.setdefault(alias, ctypes.c_ulong.from_address(row + INDEX).value)
+    finally:
+        iphlp.FreeMibTable(table)
+    return found if len(found) == len(names) else None
+
+
+def nic_counters():
+    known = nic_indexes() if sys.platform == "win32" else None
+    if known is None:
+        return psutil.net_io_counters(pernic=True)
+    out, row = {}, ctypes.create_string_buffer(ROW2)
+    for name, index in known.items():
+        ctypes.memset(row, 0, ROW2)
+        ctypes.c_ulong.from_buffer(row, INDEX).value = index
+        if not ctypes.windll.iphlpapi.GetIfEntry2(row):
+            out[name] = SimpleNamespace(bytes_recv=ctypes.c_uint64.from_buffer(row, IN_OCTETS).value,
+                                        bytes_sent=ctypes.c_uint64.from_buffer(row, OUT_OCTETS).value)
+    return out
+
+
 def nics():
-    up = {name for name, stat in psutil.net_if_stats().items() if stat.isup and "loopback" not in name.lower() and name != "lo"}
-    return {name: c for name, c in psutil.net_io_counters(pernic=True).items() if name in up and (c.bytes_recv or c.bytes_sent)}
+    every, up = nic_counters(), up_nics()
+    total = SimpleNamespace(bytes_recv=sum(c.bytes_recv for c in every.values()), bytes_sent=sum(c.bytes_sent for c in every.values()))
+    return total, {name: c for name, c in every.items() if name in up and (c.bytes_recv or c.bytes_sent)}
 
 
-def disks():
-    system = SYSTEM_DISK.rstrip("\\/").upper() or "/"
+@cached
+def partitions():
     out, seen = [], set()
     for part in psutil.disk_partitions(all=False):
         if {"cdrom", "remote"} & set(part.opts.split(",")):
@@ -83,11 +146,19 @@ def disks():
             if part.fstype in HIDDEN_FS or part.mountpoint.startswith(HIDDEN_MOUNTS) or part.device in seen:
                 continue
             seen.add(part.device)
+        out.append(part.mountpoint)
+    return out
+
+
+def disks():
+    system = SYSTEM_DISK.rstrip("\\/").upper() or "/"
+    out = []
+    for mountpoint in partitions():
         try:
-            use = psutil.disk_usage(part.mountpoint)
+            use = psutil.disk_usage(mountpoint)
         except OSError:
             continue
-        name = part.mountpoint.rstrip("\\/") or "/"
+        name = mountpoint.rstrip("\\/") or "/"
         out.append({"name": name, "percent": round(use.percent), "used": round(use.used / GB), "total": round(use.total / GB),
                     "system": name.upper() == system})
     return sorted(out, key=lambda d: not d["system"])
@@ -203,6 +274,7 @@ class System(Plugin):
     icon = "cpu"
     description = "core.cpu_memory_graphics_card_disk_and"
     category = "windows"
+    on_demand = True
     presets = [
         preset("core.cpu", "cpu", "gauge", w=4, h=2, label="core.cpu", path="system.cpu", max=100, unit="%"),
         preset("core.memory", "cpu", "gauge", w=4, h=2, label="core.memory", path="system.ram", max=100, unit="%"),
@@ -212,14 +284,14 @@ class System(Plugin):
         preset("core.gpu_graph", "sliders", "graph", w=4, h=2, label="core.gpu", path="system.gpu", max=100, unit="%"),
         preset("core.cpu_temperature", "thermometer", "gauge", w=4, h=2, label="core.cpu_temperature", path="system.cpu_temp", max=100, unit="°C"),
         preset("core.gpu_temperature", "thermometer", "gauge", w=4, h=2, label="core.gpu_temperature", path="system.gpu_temp", max=100, unit="°C"),
-        preset("core.uptime", "clock", "value", label="core.uptime", icon="clock", text="{system.uptime}"),
+        preset("core.pc_uptime", "clock", "value", label="core.uptime", icon="clock", text="{system.uptime}"),
         preset("core.processes", "app", "value", label="core.processes", icon="app", text="{system.processes}"),
     ]
     if sys.platform == "darwin":
-        presets = [p for p in presets if p["widget"].get("path") not in ("system.vram", "system.gpu_temp")]
-    if not sys.platform.startswith("linux"):
+        presets = [p for p in presets if p["widget"].get("path") != "system.vram"]
+    if not sys.platform.startswith("linux") and sys.platform != "darwin":
         presets = [p for p in presets if p["widget"].get("path") != "system.cpu_temp"]
-    widgets = [dict(type="system.stats", label="core.pc_load", icon="cpu", w=4, h=2, fields=[
+    widgets = [dict(type="system.stats", label="core.pc_load_bars", icon="cpu", w=4, h=2, fields=[
         field("metrics", "core.metrics_shown", kind="multi", choices=METRICS, default=["cpu", "ram", "disk"] if sys.platform == "darwin" else ["cpu", "ram", "vram"]),
     ])]
 
@@ -234,7 +306,7 @@ class System(Plugin):
         self.gpu = None
         self.cards = {}
         self.sizes = vram_sizes()
-        self.net = (time.time(), psutil.net_io_counters(), nics())
+        self.net = (time.time(), *nics())
         self.speed = (0.0, 0.0)
         self.nic_speed = {}
         psutil.cpu_percent(None)
@@ -250,7 +322,7 @@ class System(Plugin):
         except Exception:
             self.gpu = None
         self.linux_gpu = LinuxGpus() if sys.platform.startswith("linux") else None
-        self.nvml = Nvml() if self.gpu else None
+        self.nvml = None
         self.mac_gpu = None
         if sys.platform == "darwin":
             from ..macos.hardware import MacGpus
@@ -273,7 +345,7 @@ class System(Plugin):
 
     async def poll(self):
         mem = psutil.virtual_memory()
-        now, counters, cards = time.time(), psutil.net_io_counters(), nics()
+        now, (counters, cards) = time.time(), nics()
         then, old, old_cards = self.net
         if now - then >= 0.5:
             span = now - then
@@ -303,7 +375,15 @@ class System(Plugin):
             "uptime": self._since(now - psutil.boot_time()),
             **board_sensors(),
         }
-        if self.gpu:
+        usage = self.host.usage
+        if self.mac_gpu and usage.reads("system", "cpu_temp", "gpu_temp"):
+            # SMC temperatures (macos/smc.py); missing on Macs that do not expose them.
+            from ..macos.hardware import temperatures
+            out.update(await asyncio.to_thread(temperatures))
+        gpu = usage.reads("system", *GPU_KEYS)
+        if self.gpu and self.nvml is None and usage.reads("system", *SENSOR_KEYS, strict=True):
+            self.nvml = await asyncio.to_thread(Nvml)
+        if self.gpu and gpu:
             try:
                 query, mem_counter, load_counter = self.gpu
                 self.pdh.CollectQueryData(query)
@@ -327,7 +407,7 @@ class System(Plugin):
                         card.update(vram_total=round(total / GB, 1), vram=round(bytes_used / total * 100))
                     cards.append((total, card))
                 gpus = [card for _, card in sorted(cards, key=lambda c: -c[0])]
-                read = {name: self.nvml.sensors(handle) for handle, name in self.nvml.handles}
+                read = {name: self.nvml.sensors(handle) for handle, name in self.nvml.handles} if self.nvml else {}
                 for card in gpus:
                     card.update(read.get(card["name"], {}))
                 if gpus:
@@ -335,7 +415,7 @@ class System(Plugin):
                     out.update({k: v for k, v in gpus[0].items() if k != "name"})
             except Exception:
                 pass
-        if self.linux_gpu:
+        if self.linux_gpu and gpu:
             try:
                 gpus = await asyncio.to_thread(self.linux_gpu.read)
                 if gpus:
@@ -343,7 +423,7 @@ class System(Plugin):
                     out.update({k: v for k, v in gpus[0].items() if k != "name"})
             except Exception:
                 pass
-        if self.mac_gpu:
+        if self.mac_gpu and gpu:
             try:
                 gpus = await asyncio.to_thread(self.mac_gpu.read)
                 if gpus:
@@ -374,6 +454,7 @@ class System(Plugin):
         return unsubscribe
 
     async def _follow(self, wake):
+        woke, detailed_at, detailed = True, 0.0, None
         while True:
             profiles = self.host.deck.get("profiles") or []
             modes = {deck.profile_trigger(p) for p in profiles if p.get("apps")}
@@ -381,12 +462,19 @@ class System(Plugin):
             profiles_need = bool(self.host.clients and modes & {"foreground", "fullscreen"})
             watchers = self.focus_listeners
             details = True if any(v is True for v in watchers.values()) else "app" if any(watchers.values()) else False
+            due = not details or woke or time.monotonic() - detailed_at >= WATCH_EVERY
             if profiles_need or watchers:
                 wake.clear()
-                window = await focus.foreground(fullscreen=profiles_need and "fullscreen" in modes, details=details)
+                fullscreen = profiles_need and "fullscreen" in modes
+                # Profiles may check many times a second: the window title the listeners want is read on focus changes and every WATCH_EVERY.
+                window = await focus.foreground(fullscreen=fullscreen, details=details if due else False)
+                if not due and window and detailed and window.app != detailed.app:
+                    window, due = await focus.foreground(fullscreen=fullscreen, details=details), True
+                if due and details:
+                    detailed_at, detailed = time.monotonic(), window
             else:
                 window = None
-            if watchers:
+            if watchers and due:
                 now = time.time()
                 for listener in tuple(watchers):
                     if listener not in self.focus_listeners:
@@ -405,9 +493,14 @@ class System(Plugin):
                         self.host.set_state("system", {**{k: v for k, v in current.items() if k not in ("focus", "fullscreen")}, **found})
             try:
                 interval = focus.poll_every(deck.checks(self.host.deck)["focus"])
-                if watchers and not profiles_need:
-                    interval = max(interval, 2)
+                if not (profiles_need or watchers):
+                    interval = IDLE_CHECK
+                elif watchers and not profiles_need:
+                    interval = max(interval, WATCH_EVERY)
+                elif not watchers and focus.backend() == "windows" and "fullscreen" not in modes:
+                    interval = max(interval, HOOK_SAFETY)
                 await asyncio.wait_for(wake.wait(), interval)
             except asyncio.TimeoutError:
                 pass
+            woke = wake.is_set()
             wake.clear()

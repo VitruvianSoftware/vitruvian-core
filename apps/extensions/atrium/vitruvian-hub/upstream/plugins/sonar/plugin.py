@@ -27,6 +27,7 @@ class Sonar(Plugin):
     icon = "sliders"
     description = "sonar.volume_and_mute_for_each_sonar" if WINDOWS else "sonar.volume_and_mute_for_each_channel_of"
     interval = 1
+    on_demand = True
     presets = (
         [slider(label, icon, "sonar.volume", channel=channel, mix="monitoring")
          for channel, label, icon in (("master", "sonar.master", "volume"), ("game", "sonar.game", "gamepad"), ("chatRender", "sonar.chat", "chat"),

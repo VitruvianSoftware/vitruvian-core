@@ -9,13 +9,15 @@ import aiohttp
 import psutil
 from aiohttp import web
 
+from ..android import SCREEN_PREFIX
 from .. import i18n, whatsnew
-from ..cast import CastKeeper, cast_url
+from ..cast import SHOW, CastKeeper, cast_url
 from .. import screen_key
 from ..market import app_version
 from ..updates import ACTIONS
 from ..paths import KEYBOARDS, LOG, local_ip, port_free, raw_settings, save_settings
-from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, _host, _announce
+from .base import LOCAL, ROLES, RESTART, VIRTUAL, access, device_address, _host, _announce
+from .device_names import known_names
 
 routes = web.RouteTableDef()
 
@@ -27,34 +29,43 @@ def _ipv4(value):
         return False
 
 
+SIDES = ("left", "right", "top", "bottom")
+
+
+def _rail(screen):
+    size = screen.get("size")
+    return {**({"side": screen["side"]} if screen.get("side") in SIDES else {}),
+            **({"size": size} if type(size) is int and 40 <= size <= 120 else {})}
+
+
 def _clients(value, errors):
     out = {}
     for client in value if isinstance(value, list) else [None]:
-        ip = str(client.get("ip", "")).strip() if isinstance(client, dict) else ""
+        ip = str(client.get("ip", "")).strip().lower() if isinstance(client, dict) else ""
         can = client.get("can") if isinstance(client, dict) else None
-        if not _ipv4(ip) or ip.startswith("127.") or ip == "0.0.0.0" or can not in ROLES[1:]:
+        if not device_address(ip) or can not in ROLES[1:]:
             errors.append(i18n.t("core.invalid_device_address_ip", ip=ip or "?"))
             continue
-        out[ip] = {"ip": ip, "can": can, "commands": client.get("commands") is not False}
+        show = client.get("show")
+        out[ip] = {"ip": ip, "can": can, "name": str(client.get("name") or "")[:80],
+                   "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "",
+                   "commands": client.get("commands") is not False, **_rail(client)}
     if len(out) > 64:
         errors.append(i18n.t("core.too_many_devices"))
     return list(out.values())
 
 
-SHOW = re.compile(r"profile:[\w-]{1,64}|pages:[\w-]{1,64}(,[\w-]{1,64}){0,99}")
-
-
 def _casts(value, errors):
     out = {}
     for cast in value if isinstance(value, list) else [None]:
-        ip = str(cast.get("ip", "")).strip() if isinstance(cast, dict) else ""
-        if not _ipv4(ip) or ip.startswith("127.") or ip == "0.0.0.0":
+        ip = str(cast.get("ip", "")).strip().lower() if isinstance(cast, dict) else ""
+        if not device_address(ip):
             errors.append(i18n.t("core.invalid_cast_device_address"))
             continue
         show = cast.get("show")
         out[ip] = {"ip": ip, "name": str(cast.get("name") or "")[:80],
                    "show": show if isinstance(show, str) and SHOW.fullmatch(show) else "", "patient": cast.get("patient") is True,
-                   "commands": cast.get("commands") is not False}
+                   "commands": cast.get("commands") is not False, **_rail(cast)}
     if len(out) > 16:
         errors.append(i18n.t("core.too_many_devices"))
     return list(out.values())
@@ -155,8 +166,12 @@ async def send_feedback(req):
     text = body["text"].strip() if isinstance(body, dict) and isinstance(body.get("text"), str) else ""
     if not text or len(text) > whatsnew.MAX_FEEDBACK:
         raise web.HTTPBadRequest()
+    web_engine = body.get("web")
+    payload = {"text": text, "version": _version(req.app), "os": sys.platform, "lang": i18n.current(), **whatsnew.system()}
+    if isinstance(web_engine, str) and web_engine:
+        payload["web"] = web_engine[:120]
     try:
-        status = await whatsnew.send_feedback({"text": text, "version": _version(req.app), "os": sys.platform, "lang": i18n.current()})
+        status = await whatsnew.send_feedback(payload)
     except (aiohttp.ClientError, asyncio.TimeoutError):
         status = 0
     if status == 429:
@@ -199,8 +214,8 @@ async def put_settings(req):
         patch["casts"] = _casts(body["casts"], errors)
     elif "hub_ip" in body:
         # The setup wizard picks one screen: it goes first, the others stay.
-        ip = body["hub_ip"] or ""
-        if ip and not _ipv4(ip):
+        ip = str(body["hub_ip"] or "").strip().lower()
+        if ip and not device_address(ip):
             errors.append(i18n.t("core.invalid_cast_device_address"))
         first = next((c for c in running["casts"] if c["ip"] == ip), {"ip": ip, "name": "", "show": ""})
         patch["casts"] = [first, *(c for c in running["casts"] if c["ip"] != ip)] if ip else []
@@ -225,6 +240,10 @@ async def put_settings(req):
         if body["keyboard"] not in KEYBOARDS:
             errors.append(i18n.t("core.unknown_keyboard_layout"))
         patch["keyboard"] = body["keyboard"]
+    if "editor_accent" in body:
+        if body["editor_accent"] != "system" and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(body["editor_accent"])):
+            errors.append(i18n.t("core.invalid_color"))
+        patch["editor_accent"] = body["editor_accent"]
     for key in ("onboarded", "autostart"):
         if key in body:
             patch[key] = bool(body[key])
@@ -250,23 +269,37 @@ async def put_settings(req):
     if "language" in patch or "keyboard" in patch:
         host.publish("manifest", {})
     running["clients"], running["others"], running["api_limits"] = saved["clients"], saved["others"], saved["api_limits"]
+    app["names_changed"].set()
     if "casts" in patch and patch["casts"] != running["casts"]:
         running["hub_ip"], running["casts"] = saved["hub_ip"], saved["casts"]
         _sync_casts(app)
     if "casts" in patch or "clients" in patch or "others" in patch:
         host.publish("state", dict(host.state))
+        # The screen's rights and pages changed: it reloads its manifest, so a view-only screen can control at once.
+        host.publish("deck", host.deck)
+        host.publish("manifest", {})
     _announce(app, "settings")
-    resolved_pc = saved["pc_ip"] if saved["pc_ip"] != "auto" else local_ip(saved["hub_ip"] or "192.168.0.1")
+    resolved_pc = saved["pc_ip"] if saved["pc_ip"] != "auto" else await asyncio.to_thread(local_ip, saved["hub_ip"] or "192.168.0.1")
     restart = saved["port"] != running["port"] or resolved_pc != running["pc_ip"]
     return web.json_response({**_settings_view(app), "restart": restart})
 
 
 @routes.get("/api/admin/access")
 async def access_route(req):
-    settings, now = req.app["settings"], time.time()
-    refused = [ip for ip, at in reversed(req.app["refused"].items()) if now - at < 900 and access(settings, ip) == "none"]
-    return web.json_response({"refused": refused, "connected": sorted(ip for ip in req.app["viewers"] if ip not in LOCAL)},
-                             headers={"Cache-Control": "no-store"})
+    app = req.app
+    settings, now = app["settings"], time.time()
+    refused = [ip for ip, at in reversed(app["refused"].items()) if now - at < 900 and access(settings, ip) == "none"]
+    service = app.get("companion")
+    wifi = service.wifi_devices() if service else {}
+    clients = {c["ip"]: c for c in settings["clients"] if isinstance(c, dict) and c.get("ip")}
+    for ip, uid in wifi.items():
+        if ip not in clients:
+            clients[ip] = {"ip": ip, "companionId": uid, **service.screen(uid)}
+    casts = [c["ip"] for c in settings["casts"]]
+    connected = sorted(ip for ip in set(app["viewers"]) | wifi.keys() if ip not in LOCAL and not ip.startswith(SCREEN_PREFIX))
+    names = known_names(app, dict.fromkeys([*clients, *casts, *refused, *connected]), wifi)
+    return web.json_response({"refused": refused, "connected": connected, "clients": list(clients.values()),
+                              "casts": casts, "names": names}, headers={"Cache-Control": "no-store"})
 
 
 @routes.post("/api/admin/restart")

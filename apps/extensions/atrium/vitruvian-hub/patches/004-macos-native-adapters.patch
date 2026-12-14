@@ -9,7 +9,7 @@
  elif sys.platform.startswith("linux"):
      from .linux import Backend
  else:
---- /dev/null
+--- a/plugins/sonar/macos.py
 +++ b/plugins/sonar/macos.py
 @@ -0,0 +1,40 @@
 +import asyncio

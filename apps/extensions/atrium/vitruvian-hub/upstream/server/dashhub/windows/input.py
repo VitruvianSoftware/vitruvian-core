@@ -1,4 +1,6 @@
 import ctypes
+import struct
+import threading
 import time
 from ctypes import wintypes
 
@@ -81,3 +83,130 @@ def move(x, y, relative=False):
         user32.mouse_event(MOUSEEVENTF_MOVE, int(x), int(y), 0, 0)
     else:
         user32.SetCursorPos(int(x), int(y))
+
+
+# ---- Passive listener for the keyboard and mouse triggers ----
+
+_u32 = ctypes.WinDLL("user32", use_last_error=True)
+_u32.CreateWindowExW.restype = wintypes.HWND
+_u32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD] + [ctypes.c_int] * 4 + [wintypes.HWND] * 2 + [ctypes.c_void_p] * 2
+_u32.GetRawInputData.restype = wintypes.UINT
+_u32.GetRawInputData.argtypes = [ctypes.c_void_p, wintypes.UINT, ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT]
+_u32.GetRawInputBuffer.restype = wintypes.UINT
+_u32.GetRawInputBuffer.argtypes = [ctypes.c_void_p, ctypes.POINTER(wintypes.UINT), wintypes.UINT]
+_u32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+_u32.DestroyWindow.argtypes = [wintypes.HWND]
+_k32 = ctypes.WinDLL("kernel32")
+
+WM_INPUT, WM_QUIT, RID_INPUT, RIDEV_INPUTSINK, HWND_MESSAGE = 0x00FF, 0x0012, 0x10000003, 0x100, -3
+HEADER = 8 + 2 * ctypes.sizeof(ctypes.c_void_p)
+# shortcut: a 32-bit Python on 64-bit Windows gets a misaligned buffer from GetRawInputBuffer, so it reads one event at a time. Parse the WOW64 layout if a 32-bit build ever ships.
+BATCHED, PILE_UP_MS = ctypes.sizeof(ctypes.c_void_p) == 8, 20
+MOUSE_SIZE = HEADER + 24
+ALL_MOUSE = bytes([MOUSE_SIZE]) * 512
+BUTTONS = {0x0001: "left", 0x0004: "right", 0x0010: "middle", 0x0040: "back", 0x0100: "forward"}
+ANY_BUTTON = sum(BUTTONS)
+HELD = {"ctrl": (0x11,), "shift": (0x10,), "alt": (0x12,), "win": (0x5B, 0x5C)}
+MODIFIER_CODES = {0x10, 0x11, 0x12, 0x5B, 0x5C}
+NAMES = {code: name for name, code in VK.items()}
+_head, _mouse, _keyboard = struct.Struct("II"), struct.Struct("H"), struct.Struct("4H")
+
+
+class _Device(ctypes.Structure):
+    _fields_ = [("page", wintypes.USHORT), ("usage", wintypes.USHORT), ("flags", wintypes.DWORD), ("hwnd", wintypes.HWND)]
+
+
+def key_name(code):
+    if code in NAMES:
+        return NAMES[code]
+    if 0x30 <= code <= 0x39 or 0x41 <= code <= 0x5A:
+        return chr(code).lower()
+    if 0x60 <= code <= 0x69:
+        return f"numpad{code - 0x60}"
+    if 0x70 <= code <= 0x87:
+        return f"f{code - 0x6F}"
+    char = chr(_u32.MapVirtualKeyW(code, 2) & 0xFFFF).lower()
+    return char if char.isprintable() and not char.isspace() else None
+
+
+class Watch:
+    # Raw Input on a message-only window: Windows queues a copy of each event for this thread,
+    # so nothing here sits in the path of the keyboard or the mouse, unlike a low-level hook.
+    # Injected events (no source device) are skipped, so DashHub's own keys and clicks never trigger anything.
+
+    def __init__(self, emit, fail, mouse, injected=False):
+        self.emit, self.fail, self.mouse, self.injected = emit, fail, mouse, injected
+        self.down, self.tid, self.ready, self.stopping = set(), 0, threading.Event(), False
+        threading.Thread(target=self._run, daemon=True, name="input-watch").start()
+
+    def stop(self):
+        self.ready.wait(2)
+        self.stopping = True
+        _u32.PostThreadMessageW(self.tid, WM_QUIT, 0, 0)
+
+    def _mods(self):
+        return frozenset(name for name, codes in HELD.items() if any(_u32.GetAsyncKeyState(c) & 0x8000 for c in codes))
+
+    def _event(self, buf, at=0):
+        if buf[at] == b"\x00":
+            flags = _mouse.unpack_from(buf, at + HEADER + 4)[0] & ANY_BUTTON
+            if flags and (self.injected or any(buf[at + 8:at + HEADER // 2 + 4])):
+                mods = self._mods()
+                for bit, name in BUTTONS.items():
+                    if flags & bit:
+                        self.emit(mods, "mouse:" + name)
+            return
+        _, flags, _, code = _keyboard.unpack_from(buf, at + HEADER)
+        if code >= 0xFF or not (self.injected or any(buf[at + 8:at + HEADER // 2 + 4])):
+            return
+        if flags & 1:
+            self.down.discard(code)
+        elif code not in self.down:
+            self.down.add(code)
+            name = None if code in MODIFIER_CODES else key_name(code)
+            if name:
+                self.emit(self._mods(), name)
+
+    def _drain(self, buf, size):
+        read = False
+        while True:
+            size.value = len(buf)
+            count = _u32.GetRawInputBuffer(buf, ctypes.byref(size), HEADER)
+            if not 0 < count < 0xFFFFFFFF:
+                return read
+            read, end = True, count * MOUSE_SIZE
+            # A mouse only moving is by far the usual batch: same-size entries, no button or wheel flag.
+            # That is checked in three slices, without looking at the entries one by one.
+            if buf[4:end:MOUSE_SIZE] != ALL_MOUSE[:count] or any(buf[HEADER + 4:end:MOUSE_SIZE]) or any(buf[HEADER + 5:end:MOUSE_SIZE]):
+                at = 0
+                for _ in range(count):
+                    kind, length = _head.unpack_from(buf, at)
+                    if kind or _mouse.unpack_from(buf, at + HEADER + 4)[0] & ANY_BUTTON:
+                        self._event(buf, at)
+                    at += (length + 7) & -8
+            if end + MOUSE_SIZE <= len(buf):
+                return read
+
+    def _run(self):
+        self.tid = _k32.GetCurrentThreadId()
+        hwnd = _u32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, HWND_MESSAGE, None, None, None)
+        devices = [_Device(1, 6, RIDEV_INPUTSINK, hwnd)] + ([_Device(1, 2, RIDEV_INPUTSINK, hwnd)] if self.mouse else [])
+        ok = hwnd and _u32.RegisterRawInputDevices((_Device * len(devices))(*devices), len(devices), ctypes.sizeof(_Device))
+        msg, buf, size = wintypes.MSG(), ctypes.create_string_buffer(16384), wintypes.UINT()
+        _u32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 0)
+        self.ready.set()
+        if not ok:
+            return self.fail()
+        while not self.stopping and _u32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message != WM_INPUT:
+                continue
+            size.value = len(buf)
+            if _u32.GetRawInputData(msg.lParam, RID_INPUT, buf, ctypes.byref(size), HEADER) <= len(buf):
+                self._event(buf)
+            # Waking for each mouse move costs about 40 microseconds a move. So while the mouse keeps moving,
+            # this thread sleeps and reads what piled up in one call, and only waits on the queue again once it is still.
+            while self.mouse and BATCHED and not self.stopping:
+                _k32.Sleep(PILE_UP_MS)
+                if not self._drain(buf, size):
+                    break
+        _u32.DestroyWindow(hwnd)

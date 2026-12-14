@@ -1,23 +1,24 @@
 --- a/server/dashhub/power.py
 +++ b/server/dashhub/power.py
-@@ -6,6 +6,16 @@
- PBT_APMSUSPEND = 0x0004
+@@ -7,7 +7,17 @@
  PBT_APMRESUMESUSPEND = 0x0007
  PBT_APMRESUMEAUTOMATIC = 0x0012
-+
+ 
 +IOKIT_FRAMEWORK = "/System/Library/Frameworks/IOKit.framework/IOKit"
 +COREFOUNDATION_FRAMEWORK = "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation"
-+
+ 
 +# <IOKit/IOMessage.h>: iokit_common_msg(msg) = 0xe0000000 | msg
 +K_IO_MESSAGE_CAN_SYSTEM_SLEEP = 0xE0000270
 +K_IO_MESSAGE_SYSTEM_WILL_SLEEP = 0xE0000280
 +K_IO_MESSAGE_SYSTEM_WILL_NOT_SLEEP = 0xE0000290
 +K_IO_MESSAGE_SYSTEM_HAS_POWERED_ON = 0xE0000300
 +K_IO_MESSAGE_SYSTEM_WILL_POWER_ON = 0xE0000320
- 
- 
++
++
  _listener = None
-@@ -17,39 +27,12 @@
+ 
+ 
+@@ -17,41 +27,14 @@
      _listener = on_event
      if sys.platform == "win32" and not started:
          threading.Thread(target=_pump, daemon=True, name="power").start()
@@ -33,8 +34,8 @@
          import asyncio
  
          asyncio.get_running_loop().create_task(_logind())
--
--
+ 
+ 
 -async def _mac_watch():
 -    # The server runs asyncio on its main thread. Pump a bounded Cocoa run-loop
 -    # slice so NSWorkspace can deliver native sleep/wake notifications.
@@ -56,9 +57,11 @@
 -    finally:
 -        for token in tokens:
 -            center.removeObserver_(token)
- 
- 
+-
+-
  async def _logind():
+     from . import dbus
+ 
 @@ -95,3 +78,122 @@
      win32gui.RegisterClass(wc)
      win32gui.CreateWindow(wc.lpszClassName, "DashHub", 0, 0, 0, 0, 0, 0, 0, wc.hInstance, None)

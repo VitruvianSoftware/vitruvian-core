@@ -1,0 +1,10 @@
+{
+  "mcp.name": "Assistants IA (MCP)",
+  "mcp.description": "Laisse une appli d'IA de ce PC, comme Claude ou Cursor, travailler sur ton deck avec toi. Demande-lui un bouton ou une page entière et elle les construit, avec tes vraies scènes, tes vrais périphériques et tes vraies applis. Elle peut aussi appuyer sur tes boutons, lire ce que tes écrans affichent et activer des extensions. Seule une appli de ce PC qui a l'adresse ci-dessous peut se connecter.",
+  "mcp.what_it_may_do": "Ce que l'IA a le droit de faire",
+  "mcp.what_it_may_do_help": "Une IA qui peut modifier le deck peut aussi lancer n'importe quelle action, puisqu'elle pourrait ajouter un bouton et appuyer dessus. Demande-lui d'annuler et elle remet le deck comme avant.",
+  "mcp.only_look": "Seulement regarder",
+  "mcp.look_and_use_the_deck": "Regarder, appuyer sur tes boutons et afficher des messages",
+  "mcp.use_and_change_the_deck": "Tout ça, et modifier le deck et ses extensions",
+  "mcp.add_this_address_to_your_ai_app": "Ajoute cette adresse à ton appli d'IA comme serveur MCP (HTTP), et garde-la pour toi : {url} (guide d'installation : dashhub.alexistb.com/docs/mcp)"
+}

@@ -3,11 +3,13 @@ import os
 import shlex
 
 import psutil
+from aiohttp import web
 
 from .. import elevate, i18n, pulse, xdg
 from . import input as linput
 from .. import dbus
 from ..appwatch import AppWatch
+from ..capture import Capture
 from ..api import Plugin, action, button, control, field, slider
 
 SETTINGS_PAGES = [["", "core.home"], ["sound", "core.sound"], ["display", "core.display"], ["bluetooth", "core.bluetooth_devices"],
@@ -144,7 +146,7 @@ def _launch(*cmd):
     xdg.spawn(list(cmd))
 
 
-class Linux(Plugin):
+class Linux(Capture, Plugin):
     id = "windows"
     name = "core.computer"
     icon = "monitor"
@@ -157,6 +159,7 @@ class Linux(Plugin):
         button("core.sign_out", "user", "windows.power", what="signout"),
         button("core.volume", "volume", "windows.volume_step", step=5),
         button("core.volume_2", "volume", "windows.volume_step", step=-5),
+        button("core.sound_output", "headphones", "windows.audio_device", device="", other=""),
         button("core.app", "app", "windows.app", mode="toggle", path="", process=""),
         button("core.folder_or_website", "folder", "windows.open", target=""),
         button("core.command", "terminal", "windows.command", cmd=""),
@@ -177,7 +180,24 @@ class Linux(Plugin):
             _, out["mic_muted"] = await master_volume(microphone=True)
         except Exception:
             pass
+        try:
+            out["audio"] = {await pulse.default("sink"): True, await pulse.default("source"): True}
+        except Exception:
+            pass
         return out
+
+    def routes(self):
+        return [("GET", "audio_devices", self._audio_devices)]
+
+    async def _audio_devices(self, req):
+        return web.json_response(await self.audio_devices(req.query.get("kind")))
+
+    async def audio_devices(self, kind=None):
+        outputs, inputs = ([(n["name"], n["description"] or n["name"]) for n in await pulse.nodes(nodes) if not n["monitor"]]
+                           for nodes in ("sinks", "sources"))
+        groups = (("output", outputs, "core.outputs", "speaker"), ("input", inputs, "core.microphones", "mic"))
+        return [{"value": value, "label": label, "group": i18n.t(group), "icon": icon}
+                for name, devices, group, icon in groups if kind in (None, name) for value, label in devices]
 
     @control("volume", "core.windows_master_volume", icon="volume", value="windows.volume", muted="windows.muted", tap="windows.mute")
     async def volume(self, value):
@@ -188,10 +208,21 @@ class Linux(Plugin):
         _, muted = await master_volume()
         await master_volume(None, not muted)
 
-    @action("mic_mute", "core.mute_or_unmute_the_pc_mic", icon="mic", icon_on="mic-off", short="core.mic", active="windows.mic_muted")
+    @action("mic_mute", "core.mute_or_unmute_the_pc_mic", icon="mic", icon_on="mic-off", short="core.pc_microphone", active="windows.mic_muted")
     async def mic_mute(self):
         _, muted = await master_volume(microphone=True)
         await master_volume(mute=not muted, microphone=True)
+
+    @action("audio_device", "core.switch_the_sound_device", icon="headphones", select=True, active="windows.audio.{device}", fields=[
+        field("device", "core.device", kind="remote", url="/p/windows/audio_devices"),
+        field("other", "core.second_device", kind="remote", url="/p/windows/audio_devices", help="core.a_second_press_switches_to_it"),
+    ])
+    async def audio_device(self, device="", other=""):
+        target = other if other and device in (await pulse.default("sink"), await pulse.default("source")) else device
+        if not target:
+            raise ValueError(i18n.t("core.pick_a_device"))
+        kind = "source" if any(n["name"] == target for n in await pulse.nodes("sources")) else "sink"
+        await pulse.set_default(kind, target)
 
     @action("volume_step", "core.turn_the_pc_volume_up_or", icon="volume", fields=[
         field("step", "core.by_how_much_in_negative_to", kind="number", default=5),
@@ -225,7 +256,7 @@ class Linux(Plugin):
                      lambda: _launch("xset", "dpms", "force", "off"),
                      lambda: dbus.call("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver", "org.gnome.ScreenSaver", "SetActive", "b", [True]))
 
-    @action("screenshot", "core.capture_part_of_the_screen", icon="camera", short="core.screenshot_2")
+    @action("screenshot", "core.capture_part_of_the_screen", icon="camera", short="core.capture_part_of_the_screen")
     async def screenshot(self):
         await _first(lambda: _launch("spectacle", "--region"),
                      lambda: _launch("gnome-screenshot", "--area", "--clipboard"),

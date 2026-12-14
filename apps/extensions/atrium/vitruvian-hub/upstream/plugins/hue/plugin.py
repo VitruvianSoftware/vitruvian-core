@@ -50,8 +50,10 @@ class Hue(Plugin):
     opt_in = True
     name = "hue.name"
     description = "hue.description"
+    setup_help = "hue.setup_help"
     icon = "sun"
     interval = 2
+    on_demand = True
     settings = [field("bridge", "hue.bridge_address", help="hue.bridge_address_help")]
     presets = [
         button("hue.light_action", "sun", "hue.light", mode="toggle"),

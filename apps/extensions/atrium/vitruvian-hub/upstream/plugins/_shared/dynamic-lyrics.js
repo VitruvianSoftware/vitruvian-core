@@ -52,11 +52,13 @@ function estimate(text, start, end) {
 	});
 }
 
-function wordsOf(text, timed, start, end, explicit) {
+function wordsOf(text, timed, start, end, explicit, whole) {
 	const lanes = [[], []];
 	const open = [null, null];
 	let depth = 0;
-	let parts = timed.length ? timed : estimate(text, start, end);
+	// With "whole line" on, a line without word timing is not spread over guessed times: every word comes in with the line.
+	const together = whole && !timed.length ? Math.min(end, start + 0.2) : 0;
+	let parts = timed.length ? timed : together ? (text.match(/\S+\s*/gu) ?? []).map((part) => [start, together, part]) : estimate(text, start, end);
 	if (
 		!explicit &&
 		timed.length &&
@@ -204,7 +206,7 @@ export function layoutPhrase(advances, width, height, ideal, minimum, requestedS
 	return { font: low, split, pages: whole };
 }
 
-export function planLyrics(data) {
+export function planLyrics(data, whole = false) {
 	const phrases = [];
 	const explicit = Boolean(data.voices?.length);
 	const entries = explicit ? data.voices : data.lines.map(([start, text, timed, duet]) => [start, null, text, timed, duet ? "duet" : "lead", null]);
@@ -213,13 +215,13 @@ export function planLyrics(data) {
 		const next = ordered[index + 1]?.[0] ?? start + 5;
 		const fallback = start + clamp(0.65 + text.length * 0.094, 0.6, 4.8);
 		end = Number.isFinite(end) && end > start ? end : Math.min(next > start ? next : fallback, fallback);
-		const [main, back] = wordsOf(text, timed, start, end, role === "back" || declared === true);
+		const [main, back] = wordsOf(text, timed, start, end, role === "back" || declared === true, whole);
 		[main, back].forEach((words, lane) => {
 			if (!words.length) return;
 			words.sort((a, b) => a.start - b.start);
 			const before = lane || role === "back" ? words[0].start : Math.min(start, words[0].start);
 			const finish = words.reduce((latest, word) => Math.max(latest, word.end), !lane && !timed.length ? end : 0);
-			phrases.push({ words, start: before, end: finish, role: lane ? "back" : role, agent, text: canonical(words.map((word) => word.text).join(" ")) });
+			phrases.push({ words, start: before, end: finish, whole: whole && !timed.length, role: lane ? "back" : role, agent, text: canonical(words.map((word) => word.text).join(" ")) });
 		});
 	});
 
@@ -268,7 +270,7 @@ export function planLyrics(data) {
 		}
 		const gap = (phrase.next ?? Infinity) - phrase.end;
 		const hold = gap <= 0 ? 0 : gap <= 2.45 ? gap : 0.88;
-		const { words, start, end: sungEnd, role, agent } = phrase;
+		const { words, start, end: sungEnd, role, agent, whole: together } = phrase;
 		const end = role === "back" ? Math.max(sungEnd + 0.32, start + Math.min(1.25, 0.76 + 0.09 * words.length)) : sungEnd + hold;
 		cues.push({
 			words,
@@ -285,6 +287,7 @@ export function planLyrics(data) {
 			split,
 			zigzag,
 			pivot: split ? splitPoint(words) : words.length,
+			whole: together,
 		});
 	}
 
@@ -441,7 +444,9 @@ function setLane(lane, cue, width, height, pos, solo, withBacking = false) {
 	}
 	const pages = lane.fit.pages;
 	let page = pages[0];
-	for (let i = 1; i < pages.length && cue.words[pages[i][0]].start <= pos; i++) page = pages[i];
+	// A whole line that needs several pages has no word times to turn them on, so they share its length equally.
+	const turns = (i) => (cue.whole ? cue.start + ((cue.sungEnd - cue.start) * i) / pages.length : cue.words[pages[i][0]].start);
+	for (let i = 1; i < pages.length && turns(i) <= pos; i++) page = pages[i];
 	if (page === lane.page) return;
 	lane.page = page;
 	lane.shown = cue.words.slice(...page);
@@ -762,16 +767,17 @@ function mount(stage, plan, latest) {
 if (typeof window !== "undefined" && window.DashHub) {
 	const { html, hooks, now } = window.DashHub;
 	const plans = new WeakMap();
-	window.DashHub.dynamicLyrics = function DynamicLyrics({ data, position, playing, withAudio, track, credit }) {
+	window.DashHub.dynamicLyrics = function DynamicLyrics({ data, position, playing, withAudio, track, credit, whole }) {
 		const stage = hooks.useRef(null);
 		const runtime = hooks.useRef(null);
 		const latest = hooks.useRef(null);
 		latest.current = { position, playing, withAudio, key: track, now };
 		const plan = hooks.useMemo(() => {
 			const key = data.voices?.length ? data.voices : data.lines;
-			if (!plans.has(key)) plans.set(key, planLyrics(data));
-			return plans.get(key);
-		}, [data]);
+			const made = plans.get(key) ?? [];
+			plans.set(key, made);
+			return (made[Number(Boolean(whole))] ??= planLyrics(data, Boolean(whole)));
+		}, [data, whole]);
 		hooks.useLayoutEffect(() => {
 			runtime.current = mount(stage.current, plan, latest);
 			return () => {

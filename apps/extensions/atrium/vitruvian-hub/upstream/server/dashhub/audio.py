@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import aclosing, asynccontextmanager, suppress
 import math
+from operator import mul
 import time
 
 RATE = 16000
@@ -14,13 +15,12 @@ def _pitch(samples):
     rate = RATE // 4
     size = 136
     first = len(samples) - size
-    energy = sum(x * x for x in samples[first:])
+    tail = samples[first:]
+    energy = sum(map(mul, tail, tail))
     scores = [0.0] * 8
     for lag in range(8, 59):
-        offset = first - lag
-        power = sum(samples[offset + i] ** 2 for i in range(size))
-        product = sum(samples[first + i] * samples[offset + i] for i in range(size))
-        scores.append(product / math.sqrt(max(1e-12, energy * power)))
+        before = samples[first - lag:first - lag + size]
+        scores.append(sum(map(mul, tail, before)) / math.sqrt(max(1e-12, energy * sum(map(mul, before, before)))))
     peak = max(scores)
     if peak < .82:
         return 0.0, 0.0, 0.0
@@ -33,7 +33,8 @@ def _pitch(samples):
 
     def harmonic(n):
         w = 2 * math.pi * n * hz / rate
-        return sum(x * math.sin(i * w) for i, x in enumerate(window)) ** 2 + sum(x * math.cos(i * w) for i, x in enumerate(window)) ** 2
+        angles = [i * w for i in range(size)]
+        return sum(map(mul, window, map(math.sin, angles))) ** 2 + sum(map(mul, window, map(math.cos, angles))) ** 2
 
     fundamental, second, third = harmonic(1), harmonic(2), harmonic(3)
     if fundamental < energy * size * .065 or min(second, third) < fundamental * .022:

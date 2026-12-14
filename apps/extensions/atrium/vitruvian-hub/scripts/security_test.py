@@ -54,23 +54,26 @@ def _load_routes_modules():
     for name in stub_names:
         saved[name] = sys.modules.get(name)
 
-    class _HTTPForbidden(Exception):
+    class _HTTPException(Exception):
+        pass
+
+    class _HTTPForbidden(_HTTPException):
         def __init__(self, text=None):
             super().__init__(text or "forbidden")
 
-    class _HTTPBadRequest(Exception):
+    class _HTTPBadRequest(_HTTPException):
         pass
 
-    class _HTTPNotFound(Exception):
+    class _HTTPNotFound(_HTTPException):
         pass
 
-    class _HTTPNotAcceptable(Exception):
+    class _HTTPNotAcceptable(_HTTPException):
         pass
 
-    class _HTTPConflict(Exception):
+    class _HTTPConflict(_HTTPException):
         pass
 
-    class _HTTPFound(Exception):
+    class _HTTPFound(_HTTPException):
         def __init__(self, location):
             super().__init__(location)
             self.location = location
@@ -83,12 +86,13 @@ def _load_routes_modules():
         def _reg(self, *_args, **_kwargs):
             return lambda fn: fn
 
-        get = post = put = delete = route = _reg
+        get = post = put = patch = delete = route = _reg
 
     aiohttp_web = types.ModuleType("aiohttp.web")
     aiohttp_web.AppKey = lambda *_args, **_kw: object()
     aiohttp_web.RouteTableDef = _RouteTableDef
     aiohttp_web.middleware = lambda fn: fn
+    aiohttp_web.HTTPException = _HTTPException
     aiohttp_web.HTTPForbidden = _HTTPForbidden
     aiohttp_web.HTTPBadRequest = _HTTPBadRequest
     aiohttp_web.HTTPNotFound = _HTTPNotFound

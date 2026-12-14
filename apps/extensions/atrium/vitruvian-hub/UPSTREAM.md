@@ -2,8 +2,8 @@
 
 - **Upstream repository:** https://github.com/alexistb2904/DashHub
 - **License:** MIT (Copyright (c) 2026 Alexis Thierry-Bellefond)
-- **Pinned commit:** `485079b87ccabc2a81f04335cd9f7c6f2bfde2f4` (2026-12-09)
-- **Last synced:** `2026-12-10`
+- **Pinned commit:** `7a808a5cbe27565c6ee5d3a033adfe545494866c` (2026-12-13, `v0.4.0`)
+- **Last synced:** `2026-12-14`
 - **Local changes ledger:** [`local-changes.tsv`](./local-changes.tsv)
 - **Sync runbook:** [`SYNC.md`](./SYNC.md)
 - **Daily watch workflow:** [`.github/workflows/vitruvian-hub-upstream-watch.yaml`](../../../../.github/workflows/vitruvian-hub-upstream-watch.yaml)
@@ -22,7 +22,8 @@ Only the runtime-required DashHub components live in `upstream/`:
 - `promo/` (109 MB promotional media)
 - `market/` (DashHub hosted marketplace web app)
 - `desktop/` (Tauri wrapper; replaced by Vitruvian Hub's Atrium Protocol 2 Rust supervisor)
-- `packaging/`, `docs/`, `.github/`, `.impeccable/`
+- `companion/`, `install.ps1`, `install.sh` (Android Companion app and standalone installers)
+- `packaging/`, `docs/`, `.github/`, `.impeccable/`, `examples/`, `external-plugins/`
 - `web/src/`, `web/package.json`, `web/pnpm-lock.yaml` (omitted from the checked-in tree so DashHub's TypeScript 7 frontend does not conflict with `vitruvian-core`'s TypeScript 6 pnpm workspace; rebuild `web/dist/` from the pinned upstream tarball via `pnpm install --frozen-lockfile && pnpm build` when syncing)
 
 ## Added plugins (`upstream/plugins/claude_questions/`, `upstream/plugins/vitruvian_cluster/`, `upstream/plugins/vitruvian_dev_focus/`, `upstream/plugins/vitruvian_github/`, `upstream/plugins/vitruvian_pagerduty/`, `upstream/plugins/vitruvian_telemetry/`)
@@ -47,7 +48,7 @@ All patches are env-gated so upstream semantics stay intact when env vars are un
 5. [`patches/005-macos-power-watch.patch`](./patches/005-macos-power-watch.patch) — adds a stdlib `ctypes` macOS (`darwin`) IOKit power watcher (`IORegisterForSystemPower` + `CFRunLoop`) in `server/dashhub/power.py` that acknowledges `kIOMessageCanSystemSleep` / `kIOMessageSystemWillSleep` via `IOAllowPowerChange`, emits `"sleep"` on `kIOMessageSystemWillSleep` (so DashHub publishes SSE `power: {"state": "sleep"}` to Cast displays), and emits `"wake"` on `kIOMessageSystemHasPoweredOn` (waking `CastKeeper` instances immediately).
 6. [`patches/006-phone-client-token.patch`](./patches/006-phone-client-token.patch) — honors `VITRUVIAN_HUB_CLIENT_TOKEN` (`X-Vitruvian-Hub-Client` header) in `server/dashhub/routes/base.py` (`guard`) to force `role = "control"` and `req["phone_client"] = True` (never `"admin"`, even from loopback, keeping `/api/admin/*` and `/edit`, `/setup`, `/app` returning `403 Forbidden`), preserves that `"control"` role in `server/dashhub/web.py` SSE/manifest responses, and exposes read-only `GET /api/client/meta` (allowed for `"control"` and `"admin"`).
 7. [`patches/007-cast-screen-keys.patch`](./patches/007-cast-screen-keys.patch) — gives each registered Cast display a key (`server/dashhub/screen_key.py`, added: an HMAC of the display's address under `VITRUVIAN_HUB_ADMIN_TOKEN`). `cast_url` in `server/dashhub/cast.py` appends it as `k=`, `_keepers` in `server/dashhub/routes/preferences.py` passes it, and `server/dashhub/web.py`'s events stream marks a page without its key so `CastKeeper` recasts it. The Claude questions widget requires the key to answer. Off when `VITRUVIAN_HUB_ADMIN_TOKEN` is unset.
-8. [`patches/008-macos-coreaudio-volume.patch`](./patches/008-macos-coreaudio-volume.patch) — reads macOS output volume, mute state, and input volume in-process via stdlib `ctypes` (`CoreAudio.framework`) in `server/dashhub/macos/builtin.py` (`volume_state`) instead of spawning `osascript -e 'set v to get volume settings...'` every 2 seconds in `MacOS.poll()`, avoiding a `WindowServer` Mach port leak on macOS. Falls back to `osascript` only when CoreAudio is unavailable (non-darwin).
+8. _Superseded upstream_: Patch 008 (`008-macos-coreaudio-volume.patch`) was adopted by upstream DashHub as `server/dashhub/macos/coreaudio.py` (in-process `ctypes` CoreAudio reads with `SlowReading` fallback).
 9. [`patches/009-redact-underscore-plugin-ids.patch`](./patches/009-redact-underscore-plugin-ids.patch) — `server/dashhub/host.py` (`visible`) found the extension behind a state key by the text before the first `_`, so for ids that contain `_` (`vitruvian_github`, `vitruvian_telemetry`, `claude_questions`) it found nothing and view-only screens got the unredacted state. It now picks the longest extension id the key equals or starts with (`<id>_`). Upstream behaviour for single-word ids is unchanged.
 10. [`patches/010-antigravity-pretooluse-passthrough.patch`](./patches/010-antigravity-pretooluse-passthrough.patch) — `plugins/agents/approval_hook.py` (`reply`) returned `{"decision": "ask"}` on Antigravity `PreToolUse` even though Antigravity is telemetry-only (not in `APPROVERS`), forcing permission prompts in Turbo mode. It now returns `{}` like `gemini`.
 11. [`patches/011-opencode-v2-plugin.patch`](./patches/011-opencode-v2-plugin.patch) — `plugins/agents/bridges/opencode.js` exported a bare OpenCode V1 plugin function, which OpenCode V2 rejects (`Plugin must export a default definition with an id and an effect or setup function`). It now default-exports `{ id: "dashhub", setup, server: DashHubPlugin }` so OpenCode V2 loads cleanly via `setup(ctx)` (`ctx.event.subscribe`, `ctx.tool.hook`, `ctx.permission.reply`, `ctx.session.form`, `ctx.vcs.diff`) while retaining V1 (`1.18.29+`) compatibility via `server()`.

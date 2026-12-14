@@ -1,19 +1,22 @@
+diff --git a/server/dashhub/routes/base.py b/server/dashhub/routes/base.py
+index 766879a..dd3b74e 100644
 --- a/server/dashhub/routes/base.py
 +++ b/server/dashhub/routes/base.py
-@@ -1,9 +1,12 @@
- import asyncio
-+import hmac
+@@ -4,11 +4,13 @@ import hmac
+ import html
  import ipaddress
  import json
 +import os
  import re
+ import socket
  import sys
  import time
+ import traceback
 +from urllib.parse import urlencode
  
  from aiohttp import web
  
-@@ -88,6 +91,22 @@
+@@ -279,6 +281,22 @@ def guard(settings):
              raise web.HTTPForbidden()
          if role != "admin" and (req.path in PC_ONLY or req.path.startswith("/api/admin/")):
              raise web.HTTPForbidden()
@@ -36,6 +39,8 @@
          if role == "view" and req.method not in READ_ONLY:
              raise web.HTTPForbidden()
          req["role"] = role
+diff --git a/server/dashhub/routes/extensions.py b/server/dashhub/routes/extensions.py
+index 462818c..e403c9c 100644
 --- a/server/dashhub/routes/extensions.py
 +++ b/server/dashhub/routes/extensions.py
 @@ -1,6 +1,7 @@
@@ -46,7 +51,7 @@
  import shutil
  import tempfile
  import time
-@@ -189,6 +190,8 @@
+@@ -189,6 +190,8 @@ async def remove_extension(req):
  
  @routes.post("/api/admin/market/install")
  async def market_install(req):
@@ -55,7 +60,7 @@
      try:
          body = await req.json()
          slug, tag = market.check_slug(body.get("slug")), body.get("tag")
-@@ -210,6 +213,8 @@
+@@ -210,6 +213,8 @@ async def market_install(req):
  
  @routes.post("/api/admin/market/manual")
  async def market_manual(req):

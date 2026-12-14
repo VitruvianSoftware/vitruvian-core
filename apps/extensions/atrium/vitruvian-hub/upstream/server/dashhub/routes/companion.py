@@ -1,0 +1,177 @@
+import asyncio
+import io
+import json
+from urllib.parse import urlencode
+
+from aiohttp import web
+
+from ..companion import clean_screen, clean_settings, integer
+from ..paths import save_settings
+
+routes = web.RouteTableDef()
+NO_STORE = {"Cache-Control": "no-store"}
+NATIVE = {"/api/companion/pair", "/api/companion/sync"}
+
+
+def reply(body, status=200):
+    return web.json_response(body, status=status, headers=NO_STORE)
+
+
+async def json_body(req):
+    if req.content_type != "application/json":
+        raise web.HTTPUnsupportedMediaType()
+    try:
+        raw = await asyncio.wait_for(req.content.readexactly(8193), timeout=5)
+    except asyncio.IncompleteReadError as error:
+        raw = error.partial
+    except TimeoutError:
+        raise web.HTTPRequestTimeout() from None
+    if len(raw) > 8192:
+        raise web.HTTPRequestEntityTooLarge(max_size=8192, actual_size=len(raw))
+    try:
+        body = json.loads(raw)
+    except (UnicodeError, ValueError):
+        raise web.HTTPBadRequest() from None
+    if not isinstance(body, dict):
+        raise web.HTTPBadRequest()
+    return body
+
+
+def _link(req):
+    return req.get("companion_link", "")
+
+
+@routes.post("/api/companion/pair")
+async def pair(req):
+    body = await json_body(req)
+    try:
+        result = req.app["companion"].pair(body.get("ticket"), body.get("name"), body.get("model"), _link(req), req.remote,
+                                           req.headers.get("Authorization", "").removeprefix("Bearer "))
+    except PermissionError:
+        req.app["companion"].rejected("invalid_or_expired_ticket", _link(req))
+        return reply({"error": "ticket"}, 403)
+    except OverflowError:
+        req.app["companion"].rejected("device_limit", _link(req))
+        return reply({"error": "limit"}, 409)
+    return reply(result)
+
+
+@routes.post("/api/companion/sync")
+async def sync(req):
+    service = req.app["companion"]
+    auth = req.headers.get("Authorization", "")
+    uid = service.authenticate(auth.removeprefix("Bearer ") if auth.startswith("Bearer ") else "", _link(req))
+    if uid is None:
+        service.rejected("not_paired", _link(req))
+        return reply({"error": "not_paired"}, 401)
+    body = await json_body(req)
+    result = service.sync(uid, body, _link(req), req.remote)
+    # A waiting device gets nothing new now: hold the answer until the PC changes something for it.
+    if integer(body.get("wait"), 1, 60) and result["revision"] == body.get("ack") and "action" not in result:
+        await service.wait(uid, body["wait"])
+        if uid in service.devices:
+            # The settings this request carried may be stale by now: a newer sync could have sent fresher ones.
+            result = service.sync(uid, {k: v for k, v in body.items() if k != "settings"}, _link(req), req.remote)
+    return reply(result)
+
+
+def _url(req, ticket):
+    return req.app["settings"]["hub_url"] + "?" + urlencode({"companion_pair": ticket["ticket"]})
+
+
+@routes.post("/api/admin/companion/pair")
+async def ticket(req):
+    ticket = req.app["companion"].issue()
+    return reply({"url": _url(req, ticket), "expires": ticket["expires"]})
+
+
+@routes.get("/api/admin/companion/qr")
+async def qr(req):
+    import segno
+
+    active = req.app["companion"].current()
+    if not active:
+        raise web.HTTPNotFound()
+    out = io.BytesIO()
+    segno.make(_url(req, active), error="m").save(out, kind="svg", scale=4, border=2, dark="#141012", light="#fff7f4", xmldecl=False)
+    return web.Response(body=out.getvalue(), content_type="image/svg+xml", headers=NO_STORE)
+
+
+RELEASES = "https://github.com/alexistb2904/DashHub/releases/latest"
+
+
+@routes.get("/api/admin/companion/download-qr")
+async def download_qr(req):
+    import segno
+
+    out = io.BytesIO()
+    segno.make(RELEASES, error="m").save(out, kind="svg", scale=4, border=2, dark="#141012", light="#fff7f4", xmldecl=False)
+    return web.Response(body=out.getvalue(), content_type="image/svg+xml", headers={"Cache-Control": "max-age=86400"})
+
+
+@routes.get("/api/admin/companion")
+async def devices(req):
+    app = req.app
+    service = app["companion"]
+    return reply({"devices": [service.view(uid, link=app["android"].screen, clients=app["settings"]["clients"])
+                              for uid in service.devices]})
+
+
+@routes.patch("/api/admin/companion/{device}")
+async def patch(req):
+    app = req.app
+    service, uid = app["companion"], req.match_info["device"]
+    if uid not in service.devices:
+        raise web.HTTPNotFound()
+    body = await json_body(req)
+    if uid not in service.devices:
+        raise web.HTTPNotFound()
+    try:
+        screen = clean_screen(body.pop("screen")) if "screen" in body else None
+        native = clean_settings(body, strict=True)
+        if not native and not screen:
+            raise ValueError("settings")
+    except ValueError:
+        return reply({"error": "settings"}, 400)
+    settings = app["settings"]
+    client = service.browser_client(uid, settings["clients"]) if screen else None
+    if client is not None:
+        # The explicit IP policy already decides what the browser can see and do.
+        clients = [{**c, **screen} if c is client else c for c in settings["clients"]]
+        settings["clients"] = save_settings({"clients": clients})["clients"]
+    if native or (screen and client is None):
+        service.patch(uid, native, None if client is not None else screen)
+    view = service.view(uid, link=app["android"].screen, clients=settings["clients"])
+    host = app.get("host")
+    if screen and host and view["online"] and service.wifi_devices().get(view["address"]) == uid:
+        targets = {view["address"]}
+        host.publish("state", dict(host.state), targets)
+        host.publish("deck", host.deck, targets)
+        host.publish("manifest", {}, targets)
+    return reply(view)
+
+
+@routes.delete("/api/admin/companion/{device}")
+async def forget(req):
+    service, uid = req.app["companion"], req.match_info["device"]
+    if uid not in service.devices:
+        raise web.HTTPNotFound()
+    service.forget(uid)
+    return reply({"ok": True})
+
+
+
+@routes.post("/api/admin/companion/{device}/action")
+async def action(req):
+    service, uid = req.app["companion"], req.match_info["device"]
+    if uid not in service.devices:
+        raise web.HTTPNotFound()
+    try:
+        body = await json_body(req)
+        return reply(service.queue_action(uid, body.get("kind"), req.app["android"].screen))
+    except ValueError:
+        return reply({"error": "action"}, 400)
+    except BlockingIOError:
+        return reply({"error": "busy"}, 409)
+    except ConnectionError:
+        return reply({"error": "offline"}, 409)

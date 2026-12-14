@@ -1,9 +1,12 @@
+diff --git a/server/dashhub/routes/base.py b/server/dashhub/routes/base.py
+index dd3b74e..d2ee400 100644
 --- a/server/dashhub/routes/base.py
 +++ b/server/dashhub/routes/base.py
-@@ -76,6 +76,13 @@
-     @web.middleware
-     async def middleware(req, handler):
+@@ -260,7 +260,14 @@ def guard(settings):
+         if usb:
+             req = bridge.request(req)
          role = access(settings, req.remote)
+-        if role != "admin" and _webhook_path(req.path) and (level := webhook(req, address)):
 +        client_token = os.environ.get("VITRUVIAN_HUB_CLIENT_TOKEN", "")
 +        client_hdr = req.headers.get("X-Vitruvian-Hub-Client", "")
 +        if client_token and client_hdr:
@@ -11,21 +14,24 @@
 +                raise web.HTTPForbidden()
 +            role = "control"
 +            req["phone_client"] = True
-         # Speakers on the network fetch the built-in sounds without being allowed as screens.
-         if role == "none" and not (req.method == "GET" and req.path.startswith("/sounds/") and _private(req.remote)):
-             _refused(req.app, req.remote)
-@@ -110,7 +117,7 @@
++        elif role != "admin" and _webhook_path(req.path) and (level := webhook(req, address)):
+             # A webhook sender is a program, not a screen: no Host or Origin of ours to check, the key is the proof.
+             req["role"] = req["see"] = "webhook"
+             req["webhook"] = level
+@@ -300,7 +307,7 @@ def guard(settings):
          if role == "view" and req.method not in READ_ONLY:
              raise web.HTTPForbidden()
          req["role"] = role
 -        req["see"], req["commands"] = lens(settings, req.remote)
 +        req["see"], req["commands"] = ("control", True) if req.get("phone_client") else lens(settings, req.remote)
-         return await handler(req)
- 
-     return middleware
+         try:
+             return await handler(req)
+         except (web.HTTPException, ConnectionError):
+diff --git a/server/dashhub/web.py b/server/dashhub/web.py
+index 8c261fe..192a1ba 100644
 --- a/server/dashhub/web.py
 +++ b/server/dashhub/web.py
-@@ -62,7 +62,10 @@
+@@ -106,7 +106,10 @@ async def events(req):
                  if held[0] != "state":
                      break
                  data, held = {**data, **held[1]}, None
@@ -37,7 +43,7 @@
              if event is None or see == "none":
                  break
              visible = (host.visible(data, see, commands) if event == "state" else _screen_deck(data, see, req) if event == "deck"
-@@ -109,7 +112,7 @@
+@@ -155,7 +158,7 @@ async def audio_events(req):
      await resp.prepare(req)
      try:
          async with host.audio.listen() as frames:
@@ -46,7 +52,7 @@
                  try:
                      async with asyncio.timeout(2):
                          frame = await frames.get()
-@@ -174,10 +177,22 @@
+@@ -220,10 +223,22 @@ async def ping(_):
  
  @routes.get("/api/manifest")
  async def manifest(req):

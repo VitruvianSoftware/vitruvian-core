@@ -1,6 +1,6 @@
 --- a/plugins/agents/bridges/opencode.js
 +++ b/plugins/agents/bridges/opencode.js
-@@ -10,9 +10,12 @@ const EVENTS = {
+@@ -10,9 +10,12 @@
    "session.execution.succeeded": "Stop",
    "session.execution.failed": "StopFailure",
    "session.compacted": "PostCompact",
@@ -13,7 +13,7 @@
  };
  const PERMISSION_WAIT = 55000;
  const QUESTION_WAIT = 600000;
-@@ -34,7 +37,14 @@ function run(payload, wait) {
+@@ -34,7 +37,14 @@
  }
  
  function ask(payload, ms) {
@@ -29,7 +29,7 @@
  }
  
  function answer(out) {
-@@ -46,11 +56,212 @@ function decision(out) {
+@@ -46,11 +56,212 @@
    return behavior === "allow" || behavior === "deny" ? behavior : "ask";
  }
  
@@ -65,7 +65,7 @@
 +  }
 +  return mapped.length ? mapped : null;
 +}
-+
+ 
 +async function setup(ctx) {
 +  const directory = String(ctx?.location?.directory || "");
 +  const calls = new Map();
@@ -237,7 +237,7 @@
 +
 +  return () => controller.abort();
 +}
- 
++
  export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
 +  const calls = new Map();
 +  const parents = new Map();
@@ -245,7 +245,7 @@
    const base = serverUrl ? String(serverUrl).replace(/\/$/, "") : "";
    const post = async (paths, body) => {
      for (const path of paths) {
-@@ -162,4 +373,8 @@ export const DashHubPlugin = async ({ directory = "", serverUrl } = {}) => {
+@@ -162,4 +373,8 @@
    };
  };
  

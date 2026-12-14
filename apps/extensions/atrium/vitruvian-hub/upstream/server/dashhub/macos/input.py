@@ -1,4 +1,5 @@
 """Native macOS input, with no elevated privileges or automatic TCC prompts."""
+import os
 import threading
 import time
 
@@ -21,6 +22,11 @@ MODS = {"ctrl":(59,Q.kCGEventFlagMaskControl),"control":(59,Q.kCGEventFlagMaskCo
         "option":(58,Q.kCGEventFlagMaskAlternate),"cmd":(55,Q.kCGEventFlagMaskCommand)}
 for alias in ("win","super","meta","command"):
     MODS[alias] = MODS["cmd"]
+# NX_KEYTYPE_PLAY/NEXT/PREVIOUS (IOKit hidsystem/ev_keymap.h). macOS routes these to the
+# Now Playing app, like the keyboard's own media keys. There is no stop key.
+MEDIA_KEYS = {"mediaplay": 16, "medianext": 17, "mediaprev": 18}
+SYSTEM_DEFINED = 14  # NSEventTypeSystemDefined
+AUX_CONTROL_BUTTONS = 8  # NX_SUBTYPE_AUX_CONTROL_BUTTONS
 
 
 def require_access():
@@ -49,6 +55,8 @@ def hotkey(combo):
     if len(keys) == 1 and keys[0] in ("volumeup","volumedown","volumemute"):
         from .builtin import volume_key
         return volume_key(keys[0])
+    if len(keys) == 1 and keys[0] in MEDIA_KEYS:
+        return media_key(keys[0])
     require_access()
     from .layout import mapping
     with LOCK:
@@ -77,6 +85,27 @@ def hotkey(combo):
             for code, flag in reversed(pressed):
                 flags &= ~flag
                 _key(code, False, flags)
+
+
+def _media_event(code, down):
+    from AppKit import NSEvent
+    state = 0xA if down else 0xB
+    return NSEvent.otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2_(
+        SYSTEM_DEFINED, (0, 0), state << 8, 0, 0, None, AUX_CONTROL_BUTTONS, (code << 16) | (state << 8), -1)
+
+
+def media_key(name):
+    """Press and release a system media key (play/pause, next, previous) for whatever app owns Now Playing.
+
+    With no Now Playing app, macOS may open Apple Music on play, exactly as the keyboard key does.
+    """
+    code = MEDIA_KEYS[name]
+    require_access()
+    import objc
+    with LOCK, objc.autorelease_pool():
+        for down in (True, False):
+            event = _media_event(code, down)
+            _post(event.CGEvent() if event is not None else None)
 
 
 def type_text(text):
@@ -126,3 +155,72 @@ def move(x, y, relative=False):
             px, py = _position()
             x, y = px + float(x), py + float(y)
         _post(Q.CGEventCreateMouseEvent(None, Q.kCGEventMouseMoved, (float(x), float(y)), Q.kCGMouseButtonLeft))
+
+
+# ---- Passive listener for the keyboard and mouse triggers ----
+
+HELD = {"ctrl": Q.kCGEventFlagMaskControl, "shift": Q.kCGEventFlagMaskShift,
+        "alt": Q.kCGEventFlagMaskAlternate, "cmd": Q.kCGEventFlagMaskCommand}
+WATCH_BUTTONS = {0: "left", 1: "right", 2: "middle", 3: "back", 4: "forward"}
+
+
+def key_names():
+    """Names by key code: the character a key types alone, and the one it types with Shift."""
+    from .layout import mapping
+    plain = {code: name for name, code in reversed(KEYS.items())}
+    shifted = {}
+    for char, (code, extra) in mapping().items():
+        if not extra:
+            plain[code] = char
+        elif tuple(extra) == ("shift",):
+            shifted[code] = char
+    return plain, shifted
+
+
+class Watch:
+    # A listen-only event tap: macOS only calls it for key presses and clicks, never for pointer
+    # movement, and never waits for it, so it cannot slow the keyboard or the mouse down.
+
+    def __init__(self, emit, fail, mouse):
+        self.emit, self.fail, self.mouse = emit, fail, mouse
+        self.plain, self.shifted = key_names()
+        self.tap = self.loop = None
+        self.ready = threading.Event()
+        threading.Thread(target=self._run, daemon=True, name="input-watch").start()
+
+    def stop(self):
+        self.ready.wait(2)
+        if self.loop is not None:
+            Q.CFRunLoopStop(self.loop)
+
+    def _event(self, proxy, kind, event, refcon):
+        if kind in (Q.kCGEventTapDisabledByTimeout, Q.kCGEventTapDisabledByUserInput):
+            Q.CGEventTapEnable(self.tap, True)
+        elif Q.CGEventGetIntegerValueField(event, Q.kCGEventSourceUnixProcessID) != os.getpid():
+            flags = Q.CGEventGetFlags(event)
+            mods = frozenset(name for name, bit in HELD.items() if flags & bit)
+            if kind != Q.kCGEventKeyDown:
+                number = Q.CGEventGetIntegerValueField(event, Q.kCGMouseEventButtonNumber)
+                self.emit(mods, "mouse:" + WATCH_BUTTONS.get(number, f"button{number + 1}"))
+            elif not Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventAutorepeat):
+                code = Q.CGEventGetIntegerValueField(event, Q.kCGKeyboardEventKeycode)
+                for name in {self.plain.get(code), self.shifted.get(code) if "shift" in mods else None} - {None}:
+                    self.emit(mods, name)
+        return event
+
+    def _run(self):
+        kinds = [Q.kCGEventKeyDown] + ([Q.kCGEventLeftMouseDown, Q.kCGEventRightMouseDown, Q.kCGEventOtherMouseDown] if self.mouse else [])
+        mask = sum(Q.CGEventMaskBit(kind) for kind in kinds)
+        # Without Accessibility, creating the tap would make macOS show its own permission prompt.
+        self.tap = AXIsProcessTrusted() and Q.CGEventTapCreate(Q.kCGSessionEventTap, Q.kCGHeadInsertEventTap,
+                                                               Q.kCGEventTapOptionListenOnly, mask, self._event, None)
+        if not self.tap:
+            self.ready.set()
+            return self.fail()
+        self.loop = Q.CFRunLoopGetCurrent()
+        Q.CFRunLoopAddSource(self.loop, Q.CFMachPortCreateRunLoopSource(None, self.tap, 0), Q.kCFRunLoopCommonModes)
+        Q.CGEventTapEnable(self.tap, True)
+        self.ready.set()
+        Q.CFRunLoopRun()
+        Q.CGEventTapEnable(self.tap, False)
+        Q.CFMachPortInvalidate(self.tap)

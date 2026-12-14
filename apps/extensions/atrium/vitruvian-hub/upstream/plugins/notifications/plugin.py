@@ -1,4 +1,5 @@
 import html
+import os
 import re
 import subprocess
 import sys
@@ -10,6 +11,9 @@ from dashhub.api import Plugin, action, field
 if sys.platform == "win32":
     from winsdk.windows.ui.notifications import KnownNotificationBindings, NotificationKinds
     from winsdk.windows.ui.notifications.management import UserNotificationListener
+
+    STORE = [os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Notifications", name)
+             for name in ("wpndatabase.db", "wpndatabase.db-wal")]
 else:
     from dashhub import dbus
 
@@ -18,6 +22,18 @@ else:
 
 
 APP_ID = re.compile(r"[\w.!{}\\ :-]{1,300}")
+RECHECK = 60
+
+
+def _stamp():
+    marks = []
+    for path in STORE:
+        try:
+            info = os.stat(path)
+            marks.append((info.st_mtime_ns, info.st_size))
+        except OSError:
+            marks.append(None)
+    return tuple(marks) if marks[0] else None
 
 
 class Notifications(Plugin):
@@ -26,7 +42,7 @@ class Notifications(Plugin):
     icon = "bell"
     description = ("notifications.mac_extension_only" if sys.platform == "darwin"
                    else "notifications.shows_windows_and_extension_notifications_as")
-    interval = 2
+    interval = 1 if sys.platform == "win32" else 2
     always = True
     settings = [
         field("banner", "notifications.show_a_banner_when_one_arrives", kind="bool", default=True, quick=True),
@@ -41,6 +57,7 @@ class Notifications(Plugin):
 
     async def start(self):
         self.seen = None
+        self.stamp, self.read_at = None, 0.0
         self.history = []
         self.apps = set()
         self.monitor = None
@@ -95,35 +112,42 @@ class Notifications(Plugin):
             return self._state()
         if sys.platform != "win32":
             return await self._poll_dbus()
+        # Reading the action center costs about 1 ms of CPU per toast, while Windows writes its store on disk when one arrives.
+        stamp, now = _stamp(), time.monotonic()
+        if self.seen is not None and stamp is not None and stamp == self.stamp and now - self.read_at < RECHECK:
+            return self._state()
         listener = UserNotificationListener.current
         if self.seen is None:
             await listener.request_access_async()
-        items = []
-        for n in await listener.get_notifications_async(NotificationKinds.TOAST):
-            try:
-                app = n.app_info.display_info.display_name
-            except Exception:
-                app = "Windows"
-            binding = n.notification.visual.get_binding(KnownNotificationBindings.toast_generic)
-            texts = [t.text.strip() for t in binding.get_text_elements() if t.text and t.text.strip()] if binding else []
-            try:
-                self.app_ids[str(n.id)] = n.app_info.app_user_model_id
-            except Exception:
-                pass
-            items.append({"id": n.id, "app": app, "title": texts[0] if texts else app,
-                          "body": " ".join(texts[1:]), "time": n.creation_time.timestamp()})
-        items.sort(key=lambda i: i["time"])
+        toasts = {n.id: n for n in await listener.get_notifications_async(NotificationKinds.TOAST)}
         if self.seen is None:
+            items = [self._read(n) for n in toasts.values()]
+            items.sort(key=lambda i: i["time"])
             self.apps.update(i["app"] for i in items)
             self.history = sorted(items + self.history, key=lambda item: item["time"])[-40:]
         else:
-            for item in items:
-                if item["id"] not in self.seen:
-                    self._arrive(item)
-        self.seen = {i["id"] for i in items}
+            for item in sorted((self._read(n) for i, n in toasts.items() if i not in self.seen), key=lambda i: i["time"]):
+                self._arrive(item)
+        self.seen = set(toasts)
+        self.stamp, self.read_at = stamp, now
         while len(self.app_ids) > 200:
             self.app_ids.popitem(last=False)
         return self._state()
+
+    def _read(self, n):
+        try:
+            info = n.app_info
+            app = info.display_info.display_name
+        except Exception:
+            info, app = None, "Windows"
+        binding = n.notification.visual.get_binding(KnownNotificationBindings.toast_generic)
+        texts = [t.text.strip() for t in binding.get_text_elements() if t.text and t.text.strip()] if binding else []
+        try:
+            self.app_ids[str(n.id)] = info.app_user_model_id
+        except Exception:
+            pass
+        return {"id": n.id, "app": app, "title": texts[0] if texts else app,
+                "body": " ".join(texts[1:]), "time": n.creation_time.timestamp()}
 
     async def _poll_dbus(self):
         if self.monitor is None or not self.monitor.connected:
