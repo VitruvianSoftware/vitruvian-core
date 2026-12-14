@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.4...vitruvian-scribe-v0.1.5) (2026-12-14)
+
+
+### Features
+
+* **vitruvian-scribe:** name speakers during a call, and spot meetings from the calendar and browser tabs ([#6498](https://github.com/VitruvianSoftware/vitruvian-core/issues/6498)) ([c685392](https://github.com/VitruvianSoftware/vitruvian-core/commit/c685392326789719cae06e2d15694cd66cad0532))
+
 ## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.3...vitruvian-scribe-v0.1.4) (2026-12-12)
 
 
