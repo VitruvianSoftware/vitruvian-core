@@ -65,6 +65,9 @@ impl Paths {
     pub fn credentials_file(&self) -> PathBuf {
         self.home.join("credentials.json")
     }
+    pub fn credentials_lock(&self) -> PathBuf {
+        self.home.join("credentials.lock")
+    }
     pub fn cache_file(&self) -> PathBuf {
         self.home.join("cache.json")
     }

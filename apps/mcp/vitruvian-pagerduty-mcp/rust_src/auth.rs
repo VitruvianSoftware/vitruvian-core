@@ -28,6 +28,7 @@ use crate::remote_mcp::http_agent;
 use crate::util;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
@@ -40,41 +41,91 @@ pub struct ResolvedAuth {
     pub header: String,
 }
 
+struct CredentialsLock(File);
+
+impl Drop for CredentialsLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
+/// Exclusive cross-process lock around `credentials.json` reads/writes during
+/// OAuth token refresh so concurrent `pdctl` processes (e.g. multiple agent
+/// harnesses) do not double-spend a rotating refresh token.
+fn lock_credentials(paths: &Paths) -> Result<CredentialsLock, String> {
+    paths.ensure().map_err(|e| e.to_string())?;
+    let mut opts = OpenOptions::new();
+    opts.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let f = opts
+        .open(paths.credentials_lock())
+        .map_err(|e| format!("cannot open the credentials lock: {e}"))?;
+    f.lock()
+        .map_err(|e| format!("cannot lock credentials: {e}"))?;
+    Ok(CredentialsLock(f))
+}
+
+fn needs_refresh(oauth: &OAuthTokens, now: u64) -> bool {
+    oauth.expires_at != 0 && now + 60 >= oauth.expires_at
+}
+
 /// The `Authorization` header to use, refreshing an expiring OAuth token.
 pub fn resolve(paths: &Paths, cfg: &Config) -> Result<Option<ResolvedAuth>, String> {
-    let mut creds = Credentials::load(paths);
+    let creds = Credentials::load(paths);
     if let Some(t) = &creds.api_token {
         return Ok(Some(ResolvedAuth {
             mode: "token",
             header: format!("Token token={t}"),
         }));
     }
-    let Some(oauth) = creds.oauth.clone() else {
+    let Some(oauth) = creds.oauth else {
         return Ok(None);
     };
-    let now = util::now_secs();
-    if oauth.expires_at != 0 && now + 60 >= oauth.expires_at {
-        let Some(refresh) = oauth.refresh_token.clone() else {
-            return Err("the PagerDuty OAuth session expired: run `pdctl login`".to_string());
-        };
-        let fresh = refresh_tokens(cfg, &oauth, &refresh).map_err(|e| {
-            format!("refreshing the PagerDuty OAuth session failed ({e}): run `pdctl login`")
-        })?;
-        creds.oauth = Some(fresh.clone());
-        // Only the stored file is rewritten; an env token never reaches it.
-        let mut stored = Credentials::load_file(paths);
-        stored.oauth = Some(fresh.clone());
-        stored
-            .save(paths)
-            .map_err(|e| format!("saving refreshed credentials: {e}"))?;
+    if !needs_refresh(&oauth, util::now_secs()) {
         return Ok(Some(ResolvedAuth {
             mode: "oauth",
-            header: format!("Bearer {}", fresh.access_token),
+            header: format!("Bearer {}", oauth.access_token),
         }));
     }
+
+    // Hold the cross-process lock across reload -> refresh -> save so only one
+    // caller spends a rotating refresh token.
+    let _lock = lock_credentials(paths)?;
+    let creds = Credentials::load(paths);
+    if let Some(t) = &creds.api_token {
+        return Ok(Some(ResolvedAuth {
+            mode: "token",
+            header: format!("Token token={t}"),
+        }));
+    }
+    let Some(oauth) = creds.oauth else {
+        return Ok(None);
+    };
+    if !needs_refresh(&oauth, util::now_secs()) {
+        return Ok(Some(ResolvedAuth {
+            mode: "oauth",
+            header: format!("Bearer {}", oauth.access_token),
+        }));
+    }
+    let Some(refresh) = oauth.refresh_token.clone() else {
+        return Err("the PagerDuty OAuth session expired: run `pdctl login`".to_string());
+    };
+    let fresh = refresh_tokens(cfg, &oauth, &refresh).map_err(|e| {
+        format!("refreshing the PagerDuty OAuth session failed ({e}): run `pdctl login`")
+    })?;
+    // Only the stored file is rewritten; an env token never reaches it.
+    let mut stored = Credentials::load_file(paths);
+    stored.oauth = Some(fresh.clone());
+    stored
+        .save(paths)
+        .map_err(|e| format!("saving refreshed credentials: {e}"))?;
     Ok(Some(ResolvedAuth {
         mode: "oauth",
-        header: format!("Bearer {}", oauth.access_token),
+        header: format!("Bearer {}", fresh.access_token),
     }))
 }
 
@@ -183,6 +234,7 @@ pub fn save_token(paths: &Paths, token: &str, region: Option<&str>) -> Result<()
             .to_string();
     }
     cfg.save(paths).map_err(|e| e.to_string())?;
+    let _lock = lock_credentials(paths)?;
     let mut creds = Credentials::load_file(paths);
     creds.api_token = Some(token.to_string());
     creds.oauth = None;
@@ -191,6 +243,7 @@ pub fn save_token(paths: &Paths, token: &str, region: Option<&str>) -> Result<()
 
 /// Forget every stored credential.
 pub fn logout(paths: &Paths) -> Result<bool, String> {
+    let _lock = lock_credentials(paths)?;
     let had = Credentials::load_file(paths).is_configured();
     Credentials::default()
         .save(paths)
@@ -697,10 +750,13 @@ pub fn login(
     let v = token_request(&meta.token_endpoint, &form)?;
     let tokens = tokens_from(&v, &base);
     paths.ensure().map_err(|e| e.to_string())?;
-    let mut creds = Credentials::load_file(paths);
-    creds.oauth = Some(tokens.clone());
-    creds.api_token = None;
-    creds.save(paths).map_err(|e| e.to_string())?;
+    {
+        let _lock = lock_credentials(paths)?;
+        let mut creds = Credentials::load_file(paths);
+        creds.oauth = Some(tokens.clone());
+        creds.api_token = None;
+        creds.save(paths).map_err(|e| e.to_string())?;
+    }
     if opts.client_id.is_some()
         || opts.scopes.is_some()
         || (opts.port != 0 && opts.port != DEFAULT_OAUTH_PORT)
@@ -949,5 +1005,87 @@ mod tests {
             Config::load_file(&paths).oauth_client_id.as_deref(),
             Some("cid-123")
         );
+    }
+
+    #[test]
+    fn concurrent_refresh_spends_the_refresh_token_once() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Barrier;
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_srv = calls.clone();
+        let server = mock::start(Arc::new(move |req: &mock::Request| {
+            if req.path != "/as/token" {
+                return mock::Response {
+                    status: 404,
+                    headers: vec![],
+                    body: String::new(),
+                };
+            }
+            let n = calls_srv.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(50));
+            if n == 0 && req.body.contains("refresh_token=rt-1") {
+                mock::Response {
+                    status: 200,
+                    headers: vec![("Content-Type".into(), "application/json".into())],
+                    body: json!({
+                        "access_token": "at-2",
+                        "refresh_token": "rt-2",
+                        "expires_in": 3600
+                    })
+                    .to_string(),
+                }
+            } else {
+                mock::Response {
+                    status: 400,
+                    headers: vec![("Content-Type".into(), "application/json".into())],
+                    body: json!({"error": "invalid_grant"}).to_string(),
+                }
+            }
+        }));
+
+        let dir = temp_dir("auth-conc-refresh");
+        let paths = Arc::new(Paths::at(dir.join("home")));
+        let cfg = Arc::new(Config {
+            endpoint: Some(format!("{}/mcp", server.url)),
+            ..Config::default()
+        });
+        Credentials {
+            api_token: None,
+            oauth: Some(OAuthTokens {
+                access_token: "at-1".into(),
+                refresh_token: Some("rt-1".into()),
+                expires_at: 1,
+                token_endpoint: format!("{}/as/token", server.url),
+                client_id: "dyn-client".into(),
+                client_secret: None,
+                resource: Some(format!("{}/mcp", server.url)),
+            }),
+        }
+        .save(&paths)
+        .unwrap();
+
+        let barrier = Arc::new(Barrier::new(6));
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let p = paths.clone();
+                let c = cfg.clone();
+                let b = barrier.clone();
+                std::thread::spawn(move || {
+                    b.wait();
+                    resolve(&p, &c)
+                })
+            })
+            .collect();
+
+        for h in handles {
+            let resolved = h.join().unwrap().unwrap().unwrap();
+            assert_eq!(resolved.mode, "oauth");
+            assert_eq!(resolved.header, "Bearer at-2");
+        }
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let stored = Credentials::load_file(&paths).oauth.unwrap();
+        assert_eq!(stored.access_token, "at-2");
+        assert_eq!(stored.refresh_token.as_deref(), Some("rt-2"));
     }
 }
