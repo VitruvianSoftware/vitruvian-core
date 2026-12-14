@@ -1,8 +1,8 @@
 /* macOS Automation permission prompt. */
-"NSAppleEventsUsageDescription" = "O Vitruvian Atrium usa a Automação para mover arquivos, enviar itens ao Lixo, abrir comandos solicitados e controlar a reprodução nos seus apps de mídia. As ferramentas que você adiciona também a usam: o Vitruvian Speaker pausa seus navegadores e players de mídia enquanto fala, e o agente do Vitruvian Remote controla a reprodução e pressiona teclas pelo System Events.";
+"NSAppleEventsUsageDescription" = "O Vitruvian Atrium usa a Automação para mover arquivos, enviar itens ao Lixo, abrir comandos solicitados e controlar a reprodução nos seus apps de mídia. As ferramentas que você adiciona também a usam: o Vitruvian Speaker pausa seus navegadores e players de mídia enquanto fala, o Vitruvian Scribe lê os endereços das abas do navegador para perceber uma chamada no Google Meet, Microsoft Teams ou Zoom, e o agente do Vitruvian Remote controla a reprodução e pressiona teclas pelo System Events.";
 
 /* macOS Screen & System Audio Recording permission prompt. */
-"NSAudioCaptureUsageDescription" = "O Vitruvian Atrium usa o áudio de cada app para ajustar o volume no mixer, para mover as barras de música da Dynamic Island e para incluir o som do Mac nas gravações de tela que você iniciar. Nada sai do seu Mac.";
+"NSAudioCaptureUsageDescription" = "O Vitruvian Atrium usa o áudio de cada app para ajustar o volume no mixer, para mover as barras de música da Dynamic Island e para incluir o som do Mac nas gravações de tela que você iniciar. O Vitruvian Scribe, uma ferramenta que você adiciona ao Vitruvian Atrium, também grava o som das suas chamadas enquanto você grava uma reunião. O áudio fica no seu Mac, a menos que você escolha compartilhá-lo.";
 
 /* macOS Bluetooth permission prompt. */
 "NSBluetoothAlwaysUsageDescription" = "O Vitruvian Atrium usa o Bluetooth para ler a bateria dos periféricos conectados e para mostrar alertas da Dynamic Island quando um acessório pareado se conecta, se desconecta ou está com pouca bateria. Nada sai do seu Mac.";
@@ -11,7 +11,7 @@
 "NSLocalNetworkUsageDescription" = "As ferramentas que você adiciona ao Vitruvian Atrium usam sua rede local: o Vitruvian Speaker encontra seus alto-falantes Google Home e Nest para tocar avisos, o Vitruvian Hub mostra painéis nas suas telas Nest Hub, o Vitruvian TV controla sua TV e o Vitruvian Remote se conecta ao seu celular.";
 
 /* macOS Microphone permission prompt. */
-"NSMicrophoneUsageDescription" = "O Vitruvian Atrium grava seu microfone apenas quando você o ativa em uma gravação de tela. O áudio fica no seu Mac, a menos que você escolha criar um link temporário. O Vitruvian Scribe, uma ferramenta que você adiciona ao Vitruvian Atrium, também o usa enquanto você dita, e esse áudio fica no seu Mac.";
+"NSMicrophoneUsageDescription" = "O Vitruvian Atrium grava seu microfone apenas quando você o ativa em uma gravação de tela. O áudio fica no seu Mac, a menos que você escolha criar um link temporário. O Vitruvian Scribe, uma ferramenta que você adiciona ao Vitruvian Atrium, também o usa enquanto você dita ou grava uma reunião, e esse áudio fica no seu Mac, a menos que você escolha enviá-lo para outro lugar.";
 
 /* macOS Camera permission prompt. */
 "NSCameraUsageDescription" = "O Vitruvian Atrium mostra sua câmera apenas na janela de prévia que você abre, para conferir como você está antes de uma chamada. Nada é gravado nem sai do seu Mac.";
@@ -24,4 +24,4 @@
 "NSDocumentsFolderUsageDescription" = "O Vitruvian Atrium organiza downloads confirmados do WhatsApp em uma pasta de destino escolhida explicitamente por você. A Limpeza também procura capturas de tela esquecidas quando você as salva aqui.";
 "NSNetworkVolumesUsageDescription" = "O Vitruvian Atrium organiza downloads confirmados do WhatsApp em uma pasta de destino escolhida explicitamente por você. A Limpeza também procura capturas de tela esquecidas quando você as salva aqui.";
 "NSRemovableVolumesUsageDescription" = "O Vitruvian Atrium organiza downloads confirmados do WhatsApp em uma pasta de destino escolhida explicitamente por você. A Limpeza também procura capturas de tela esquecidas quando você as salva aqui.";
-"NSCalendarsFullAccessUsageDescription" = "Mostra seus próximos compromissos na parte superior da tela. Os eventos do calendário ficam neste Mac.";
+"NSCalendarsFullAccessUsageDescription" = "Mostra seus próximos compromissos na parte superior da tela. O Vitruvian Scribe, uma ferramenta que você adiciona ao Vitruvian Atrium, também lê o evento em andamento para dar nome à reunião que você grava e perceber a chamada mais cedo. Os eventos do calendário ficam neste Mac.";
