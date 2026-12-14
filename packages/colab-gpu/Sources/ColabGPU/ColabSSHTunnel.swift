@@ -19,6 +19,9 @@
 // SOFTWARE.
 
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Persisted metadata for an active opt-in Colab SSH port-forwarded work session.
 /// Stored on disk with owner-only `0600` POSIX permissions.

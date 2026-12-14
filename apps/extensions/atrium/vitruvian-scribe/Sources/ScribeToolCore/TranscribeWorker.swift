@@ -18,7 +18,11 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// Isolated `--transcribe-worker` event loop.
@@ -36,16 +40,16 @@ public final class TranscribeWorker {
         var frameOutFD = outputFD
         var duplicatedFD: Int32 = -1
         if outputFD == STDOUT_FILENO {
-            let duped = Darwin.dup(STDOUT_FILENO)
+            let duped = LibC.dup(STDOUT_FILENO)
             if duped >= 0 {
                 frameOutFD = duped
                 duplicatedFD = duped
-                _ = Darwin.dup2(STDERR_FILENO, STDOUT_FILENO)
+                LibC.dup2(STDERR_FILENO, STDOUT_FILENO)
             }
         }
         defer {
             if duplicatedFD >= 0 {
-                Darwin.close(duplicatedFD)
+                LibC.close(duplicatedFD)
             }
         }
 

@@ -18,8 +18,14 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(CoreAudio)
 import CoreAudio
+#endif
+#if canImport(Darwin)
 import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
 import Foundation
 
 /// One process the audio system says is capturing or playing.
@@ -42,6 +48,7 @@ public protocol AudioActivityProbing: Sendable {
     func activity() -> [AudioProcessActivity]
 }
 
+#if canImport(CoreAudio)
 /// Core Audio's process objects (macOS 14.4 and later here): the same list a process tap uses.
 public struct CoreAudioActivityProbe: AudioActivityProbing {
     public init() {}
@@ -87,6 +94,7 @@ public struct CoreAudioActivityProbe: AudioActivityProbing {
         }
     }
 }
+#endif
 
 /// Call apps Scribe recognises, from Hex's list.
 public enum CallAppCatalog {

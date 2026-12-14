@@ -385,3 +385,15 @@ public final class SQLiteMeetingStore: MeetingStoring, @unchecked Sendable {
         return try? decoder.decode(MeetingRecord.self, from: Data(json.utf8))
     }
 }
+
+extension FileManager {
+    /// Moves `url` to the Trash, where the person can still get it back. Only macOS has a
+    /// Trash; elsewhere this throws instead of deleting.
+    func trash(_ url: URL) throws {
+        #if os(macOS)
+        try trashItem(at: url, resultingItemURL: nil)
+        #else
+        throw CocoaError(.featureUnsupported)
+        #endif
+    }
+}

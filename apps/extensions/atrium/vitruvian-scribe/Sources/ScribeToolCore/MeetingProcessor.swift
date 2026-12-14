@@ -302,7 +302,7 @@ public struct MeetingProcessor: Sendable {
                 let segments = (try? store.segments(meetingID: meeting.id)) ?? []
                 try MeetingFormat.markdown(meeting: meeting, segments: segments)
                     .write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
-                try fm.trashItem(at: folder, resultingItemURL: nil)
+                try fm.trash(folder)
                 try store.deleteMeeting(id: meeting.id)
                 removed += 1
             } catch {

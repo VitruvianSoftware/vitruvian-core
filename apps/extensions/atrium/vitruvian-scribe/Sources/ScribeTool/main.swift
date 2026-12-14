@@ -28,6 +28,15 @@
 
 import ColabGPU
 import Foundation
+#if canImport(Glibc)
+import Glibc
+
+// Linux compiles this file only to check it (//tools/swift-linux). Glibc declares stdout and
+// stderr as optional mutable globals, which Swift 6 will not read from concurrent code;
+// Darwin's are annotated. These stand in for them, opened on the same descriptors.
+nonisolated(unsafe) let stdout: UnsafeMutablePointer<FILE> = fdopen(1, "w")!
+nonisolated(unsafe) let stderr: UnsafeMutablePointer<FILE> = fdopen(2, "w")!
+#endif
 import ScribeToolCore
 import VitruvianToolKit
 import VitruvianToolProtocol
@@ -549,7 +558,12 @@ if dryRun {
     historyStore = InMemoryHistoryStore()
     colabTranscriber = DryRunColabTranscriber()
 } else {
+    #if canImport(AVFoundation)
     audioCapture = AVAudioEngineAudioCapture()
+    #else
+    // Linux compiles this file only to check it (//tools/swift-linux): it has no audio here.
+    audioCapture = DryRunAudioCapture()
+    #endif
     let provisioner = RuntimeProvisioner(dataFolder: initialDataFolder)
     engine = WorkerClient(provisioner: provisioner)
     downloader = ModelDownloader(resolver: resolver)
@@ -588,10 +602,16 @@ if dryRun {
     meetingPermission = { .unknown }
 } else {
     let meetingProvisioner = RuntimeProvisioner(dataFolder: initialDataFolder)
+    #if canImport(CoreAudio)
     makeMeetingMicrophone = { AVAudioEngineAudioCapture(retainSamples: false, followDeviceChanges: true) }
     makeMeetingSystemAudio = { ProcessTapAudioCapture() }
-    makeMeetingEngine = { WorkerClient(provisioner: meetingProvisioner) }
     meetingActivity = CoreAudioActivityProbe()
+    #else
+    makeMeetingMicrophone = { DryRunAudioCapture() }
+    makeMeetingSystemAudio = { DryRunSystemAudio() }
+    meetingActivity = DryRunActivity()
+    #endif
+    makeMeetingEngine = { WorkerClient(provisioner: meetingProvisioner) }
     meetingDownloader = ModelDownloader(resolver: resolver)
     meetingPermission = { SystemAudioPermission.current() }
 }

@@ -27,6 +27,7 @@ every server whatever crate hub (or JSON parser) it uses.
 load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy", "rust_library", "rust_test")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
+load("//tools/swift-linux:defs.bzl", "SWIFT_LINUX_ONLY", "swift_linux_module")
 
 # gazelle:ignore
 
@@ -72,5 +73,17 @@ swift_library(
     module_name = "MCPServerKit",
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    visibility = ["//visibility:public"],
+)
+
+# The same module compiled with Linux's Swift, which catches its compile errors
+# where the swift_library above is skipped (//tools/swift-linux).
+swift_linux_module(
+    name = "MCPServerKit_linux",
+    srcs = glob(["Sources/MCPServerKit/*.swift"]),
+    module_name = "MCPServerKit",
+    swift_version = "5",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
     visibility = ["//visibility:public"],
 )

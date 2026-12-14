@@ -52,6 +52,7 @@ load("@rules_go//go:def.bzl", "go_binary")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
 load("//tools/pytest:defs.bzl", pytest_test = "py_test")
+load("//tools/swift-linux:defs.bzl", "SWIFT_LINUX_ONLY", "swift_linux_module")
 load("//tools/swift-test-preferences:defs.bzl", "swift_test")
 
 # The protocol as it is written down: the schemas, the table of messages, and
@@ -121,6 +122,20 @@ swift_library(
     ],
 )
 
+# The same module compiled with Linux's Swift, which catches its compile errors
+# where the swift_library above is skipped (//tools/swift-linux).
+swift_linux_module(
+    name = "VitruvianToolProtocol_linux",
+    srcs = [":protocol_sources"],
+    module_name = "VitruvianToolProtocol",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    visibility = [
+        "//packages/vitruvian-sdk/consumers:app",
+        "//packages/vitruvian-sdk/consumers:tools",
+    ],
+)
+
 # What a tool is written with, in Swift: declare commands, handle them, call
 # the app. It works on one thread and starts none. Foundation and the
 # protocol only, and nothing of the app.
@@ -132,6 +147,18 @@ swift_library(
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     visibility = ["//packages/vitruvian-sdk/consumers:tools"],
     deps = [":VitruvianToolProtocol"],
+)
+
+# The same module compiled with Linux's Swift, which catches its compile errors
+# where the swift_library above is skipped (//tools/swift-linux).
+swift_linux_module(
+    name = "VitruvianToolKit_linux",
+    srcs = glob(["Sources/VitruvianToolKit/**/*.swift"]),
+    module_name = "VitruvianToolKit",
+    tags = ["manual"],
+    target_compatible_with = SWIFT_LINUX_ONLY,
+    visibility = ["//packages/vitruvian-sdk/consumers:tools"],
+    deps = [":VitruvianToolProtocol_linux"],
 )
 
 # Folders the command-line tool and the app must judge alike. The app's own

@@ -18,7 +18,9 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+#if canImport(AVFoundation)
 @preconcurrency import AVFoundation
+#endif
 import Foundation
 
 /// Writes one meeting track as a 16 kHz mono 16-bit WAV while it records. The header's sizes
@@ -143,6 +145,7 @@ public enum MeetingAudioFiles {
         return out
     }
 
+    #if canImport(AVFoundation)
     /// Kept in its own function so the output file is closed (released) before it is checked.
     private static func encodeAAC(from wav: URL, to out: URL) throws {
         let input = try AVAudioFile(forReading: wav)
@@ -202,4 +205,14 @@ public enum MeetingAudioFiles {
         try writer.finish()
         return (temp, true)
     }
+    #else
+    private static func encodeAAC(from wav: URL, to out: URL) throws {
+        throw CocoaError(.featureUnsupported)
+    }
+
+    public static func wavForAnalysis(_ url: URL) throws -> (url: URL, isTemporary: Bool) {
+        if url.pathExtension.lowercased() == "wav" { return (url, false) }
+        throw CocoaError(.featureUnsupported)
+    }
+    #endif
 }

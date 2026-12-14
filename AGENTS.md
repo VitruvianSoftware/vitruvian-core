@@ -125,6 +125,8 @@ your checkout. Previews are always fine; applies are not.
 - Lint / format: `aspect lint //...` and `format`.
 - Watch loop: `ibazel run //<target>`.
 - Regenerate `BUILD` files after adding/moving code: `bazel run //:gazelle`.
+- Swift from Linux (a cloud session has no Mac): `bazel test //apps/extensions/atrium/vitruvian-scribe:linux_typecheck`
+  compiles Scribe's Swift with Linux's Swift toolchain before you push; see `tools/swift-linux/README.md`.
 - macOS app (vitruvian-code): `bazel build --config=macos-app //apps/desktop/vitruvian-code/macos:VitruvianCode`.
 
 ## Reuse before writing

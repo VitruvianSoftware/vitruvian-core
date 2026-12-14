@@ -94,6 +94,7 @@ mindmap
 | `//tools/techdocs:check` | Verifies that all 15 TechDocs sites compile cleanly with `mkdocs-techdocs-core` |
 
 | `//tools/lint-naming` | Monorepo naming convention audit (`--check`, `--root <path>`). Validates file casing, test suffixes, and rule boundaries across all languages |
+| `bazel test //apps/extensions/atrium/vitruvian-scribe:linux_typecheck` | Compiles Scribe's Swift, and the packages it imports, with swift.org's Linux toolchain: a Swift compile error shows up without a Mac. Not a CI gate (the macOS lane is); see [`tools/swift-linux`](../../tools/swift-linux/README.md) |
 | `//tools/dupcheck` | Detects added code duplicating `packages/` (`--diff <base>...<head> [--strict] [--allow <glob>]`) and reproduces the duplicated helper-family table (`--families [--ref <commit>]`) |
 | `//tools/owners` | Validates and compiles per-subtree `OWNERS` files into `.github/CODEOWNERS` (`--check`, `--validate-only`, `--coverage-check`) |
 | `//tools/packages-index` | Generates (`--write`) and drift-checks (`--check`, also enforced by `//tools/conformance:check`) the `packages/README.md` package index from `packages/**/catalog-info.yaml` |
