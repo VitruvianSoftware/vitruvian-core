@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 620" width="100%" height="auto" role="img" aria-labelledby="t-tg1 d-tg1" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-tg1">Upstream TinkerGlass Tracking and Hermetic Bazel Build Pipeline</title>
+  <desc id="d-tg1">Architecture diagram showing how apps/embedded/tinkerglass tracks tinkerglass-org/tinkerglass verbatim under AGPL-3.0-or-later via local-changes.tsv, builds hermetically with Android NDK, Node, and stripped pnpm-lock staging in tg_bazel.sh, and emits the release zip, OCI web image, and one-way Copybara mirror.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-warn { stroke: #d9b264; stroke-width: 1.5; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+  </defs>
+  <rect width="1080" height="620" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Upstream Tracking + Hermetic Bazel Build: apps/embedded/tinkerglass</text>
+  <text x="44" y="69" class="subtitle">Zero-drift AGPL-3.0-or-later vendoring, NDK + isolated pnpm staging, and three automated delivery targets</text>
+
+  <!-- Left Column: Upstream Source & Zero-Drift Ledger -->
+  <rect x="24" y="104" width="320" height="316" rx="6" class="box-bg" />
+  <rect x="24" y="104" width="4" height="316" fill="#93b0ca" />
+  <text x="44" y="130" class="accent">1. UPSTREAM SOURCE (VERBATIM)</text>
+
+  <rect x="44" y="146" width="280" height="72" rx="4" class="box-hi" />
+  <text x="58" y="166" class="box-head">tinkerglass-org/tinkerglass</text>
+  <text x="58" y="184" class="code">Base commit: f5042f0e (AGPL-3.0)</text>
+  <text x="58" y="200" class="small">10 mods (incl. analog 0.3.2 MacieGx)</text>
+  <text x="58" y="212" class="small">LICENSE + source kept unmodified</text>
+
+  <rect x="44" y="232" width="280" height="84" rx="4" class="box-hi" />
+  <text x="58" y="252" class="box-head">Zero-Drift Ledger</text>
+  <text x="58" y="270" class="code">local-changes.tsv + UPSTREAM.md</text>
+  <text x="58" y="286" class="box-body">Tracks only added Bazel/CI glue:</text>
+  <text x="58" y="302" class="small">BUILD, version.bzl, host_tools/**</text>
+
+  <rect x="44" y="330" width="280" height="72" rx="4" class="box-hi" />
+  <text x="58" y="350" class="warn">Daily Watch Workflow</text>
+  <text x="58" y="368" class="code">tinkerglass-upstream-watch.yaml</text>
+  <text x="58" y="384" class="small">Runs :track_upstream daily</text>
+  <text x="58" y="396" class="small">Maintains 1 sync issue (no spam)</text>
+
+  <!-- Arrow Left -> Center -->
+  <path d="M 344 262 L 368 262" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <!-- Center Column: Hermetic Bazel Build -->
+  <rect x="372" y="104" width="336" height="316" rx="6" class="box-hi" />
+  <rect x="372" y="104" width="4" height="316" fill="#7fbf9a" />
+  <text x="392" y="130" class="ok">2. HERMETIC BAZEL TOOLCHAINS</text>
+
+  <rect x="392" y="146" width="296" height="66" rx="4" class="box-bg" />
+  <text x="406" y="166" class="box-head">@androidndk + @nodejs_toolchains</text>
+  <text x="406" y="184" class="code">ANDROID_NDK_HOME + $(NODE_PATH)</text>
+  <text x="406" y="200" class="small">Compiles device/ + mods/ C binaries</text>
+
+  <rect x="392" y="226" width="296" height="92" rx="4" class="box-bg" />
+  <text x="406" y="246" class="warn">tg_bazel.sh Lockfile Staging</text>
+  <text x="406" y="264" class="box-body">Isolated from root pnpm-lock.yaml.</text>
+  <text x="406" y="280" class="code">awk '/^---$/{c++} c&gt;=2{print}'</text>
+  <text x="406" y="296" class="small">Strips pnpm 12 doc 1 in temp staging</text>
+  <text x="406" y="310" class="small">so Bazel @pnpm (10.20) installs clean</text>
+
+  <rect x="392" y="332" width="296" height="70" rx="4" class="box-bg" />
+  <text x="406" y="352" class="ok">Boundary &amp; Target Isolation</text>
+  <text x="406" y="370" class="code">sh_binary(name = "cli") -&gt; ./tg</text>
+  <text x="406" y="386" class="small">Avoids shadowing upstream ./tg in :test</text>
+
+  <!-- Arrows Center -> Right -->
+  <path d="M 708 180 L 732 180" class="flow-ok" marker-end="url(#arr-ok)" />
+  <path d="M 708 268 L 732 268" class="flow-ok" marker-end="url(#arr-ok)" />
+  <path d="M 708 358 L 732 358" class="flow-warn" marker-end="url(#arr-warn)" />
+
+  <!-- Right Column: Outputs & Pipelines -->
+  <rect x="736" y="104" width="320" height="316" rx="6" class="box-bg" />
+  <rect x="736" y="104" width="4" height="316" fill="#7fbf9a" />
+  <text x="756" y="130" class="ok">3. BUILD &amp; DELIVERY OUTPUTS</text>
+
+  <rect x="756" y="146" width="280" height="76" rx="4" class="box-hi" />
+  <text x="770" y="166" class="box-head">:release_zip -&gt; Beta Release</text>
+  <text x="770" y="184" class="code">tinkerglass-0.3.1.zip + .sha256</text>
+  <text x="770" y="200" class="small">Device bundle + SvelteKit + serve.mjs</text>
+  <text x="770" y="214" class="small">Published by //...:publish (Rust)</text>
+
+  <rect x="756" y="234" width="280" height="76" rx="4" class="box-hi" />
+  <text x="770" y="254" class="box-head">:web -&gt; Multi-Arch Container</text>
+  <text x="770" y="272" class="code">tinkerglass-web.tar -&gt; GHCR</text>
+  <text x="770" y="288" class="small">tinkerglass-image.yaml (amd64/arm64)</text>
+  <text x="770" y="302" class="small">Hardened UID 101 smoke test in CI</text>
+
+  <rect x="756" y="322" width="280" height="80" rx="4" class="box-hi" />
+  <text x="770" y="342" class="warn">Copybara One-Way Mirror</text>
+  <text x="770" y="360" class="code">VitruvianSoftware/tinkerglass</text>
+  <text x="770" y="376" class="small">export_tinkerglass SQUASH export</text>
+  <text x="770" y="390" class="small">Excludes BUILD, version.bzl, host_tools</text>
+
+  <!-- Bottom Strip: Guardrails Learned in CI -->
+  <rect x="24" y="438" width="1032" height="158" rx="6" class="box-bg" />
+  <text x="44" y="464" class="box-head">MONOREPO GUARDRAILS ADDED DURING INTEGRATION (PR #6475)</text>
+
+  <rect x="44" y="480" width="318" height="98" rx="4" class="box-hi" />
+  <text x="58" y="502" class="err">1. Prettier vs. flake.lock</text>
+  <text x="58" y="520" class="box-body">Upstream Nix flake.lock exited 123</text>
+  <text x="58" y="536" class="box-body">in //:tidy. Fixed by marking upstream</text>
+  <text x="58" y="552" class="code">paths rules-lint-ignored=true in</text>
+  <text x="58" y="566" class="code">.gitattributes (host_tools still linted).</text>
+
+  <rect x="381" y="480" width="318" height="98" rx="4" class="box-hi" />
+  <text x="395" y="502" class="accent">2. Version Lockstep Test</text>
+  <text x="395" y="520" class="box-body">host_tools/src/version_test.rs checks</text>
+  <text x="395" y="536" class="box-body">four files stay aligned on releases:</text>
+  <text x="395" y="552" class="code">version.bzl, package.json, and</text>
+  <text x="395" y="566" class="code">release-please manifest + config.</text>
+
+  <rect x="718" y="480" width="318" height="98" rx="4" class="box-hi" />
+  <text x="732" y="502" class="ok">3. Target Shadowing Prevention</text>
+  <text x="732" y="520" class="box-body">sh_binary(name="tg") shadowed</text>
+  <text x="732" y="536" class="box-body">upstream ./tg in :test runfiles.</text>
+  <text x="732" y="552" class="code">Renamed target to :cli so network.test</text>
+  <text x="732" y="566" class="code">invokes real ./tg shell entrypoint.</text>
+</svg>

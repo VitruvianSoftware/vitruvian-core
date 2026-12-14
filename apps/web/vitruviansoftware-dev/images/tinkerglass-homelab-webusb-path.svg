@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" viewBox="0 0 1080 620" width="100%" height="auto" role="img" aria-labelledby="t-tg2 d-tg2" style="background:#0e1317; font-family:'JetBrains Mono', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, monospace; font-variant-ligatures: none; font-feature-settings: 'liga' 0, 'calt' 0; border-radius: 6px;">
+  <title id="t-tg2">Homelab WebUSB Traffic and GitOps Rollout Path for TinkerGlass</title>
+  <desc id="d-tg2">Architecture diagram showing browser WebUSB communication staying local between Chrome or Edge and DJI Goggles 3 over USB-C, while tinkerglass.ipv1337.dev serves static SvelteKit assets and embedded bundle from a hardened UID 101 read-only nginx-unprivileged pod behind Cloudflare Tunnel and Envoy Gateway, updated automatically via GHCR, argocd-image-updater, and ArgoCD.</desc>
+  <defs>
+    <style>
+      .title { fill: #e7e4dd; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
+      .subtitle { fill: #8fa5b5; font-size: 12px; }
+      .box-bg { fill: #151d26; stroke: #26384a; stroke-width: 1.5; }
+      .box-hi { fill: #182330; stroke: #3c5975; stroke-width: 1.5; }
+      .box-head { fill: #e7e4dd; font-size: 13px; font-weight: 600; }
+      .box-body { fill: #8fa5b5; font-size: 11px; }
+      .code { fill: #c9d4de; font-size: 11px; }
+      .small { fill: #687f91; font-size: 10px; }
+      .accent { fill: #93b0ca; font-size: 11px; font-weight: 500; }
+      .ok { fill: #7fbf9a; font-size: 11px; font-weight: 500; }
+      .warn { fill: #d9b264; font-size: 11px; font-weight: 500; }
+      .err { fill: #d2907b; font-size: 11px; font-weight: 500; }
+      .flow-ok { stroke: #7fbf9a; stroke-width: 1.5; fill: none; }
+      .flow-steel { stroke: #93b0ca; stroke-width: 1.5; fill: none; }
+      .flow-warn { stroke: #d9b264; stroke-width: 1.5; fill: none; }
+      .flow-dash { stroke: #93b0ca; stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+    </style>
+    <marker id="arr-ok" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#7fbf9a" />
+    </marker>
+    <marker id="arr-steel" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#93b0ca" />
+    </marker>
+    <marker id="arr-warn" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#d9b264" />
+    </marker>
+  </defs>
+  <rect width="1080" height="620" fill="#0e1317" rx="6" />
+
+  <!-- Header -->
+  <rect x="24" y="24" width="1032" height="60" fill="#131c26" stroke="#233547" rx="6" />
+  <text x="44" y="49" class="title">Self-Hosted WebUSB Path: tinkerglass.ipv1337.dev/app/</text>
+  <text x="44" y="69" class="subtitle">Local USB-C device transport paired with an immutable homelab static origin via Cloudflare Tunnel, Envoy Gateway, and ArgoCD</text>
+
+  <!-- Left: Workstation + Hardware (USB-C stays local) -->
+  <rect x="24" y="104" width="320" height="328" rx="6" class="box-hi" />
+  <rect x="24" y="104" width="4" height="328" fill="#7fbf9a" />
+  <text x="44" y="130" class="ok">LOCAL HARDWARE BOUNDARY</text>
+
+  <rect x="44" y="148" width="280" height="100" rx="4" class="box-bg" />
+  <text x="58" y="168" class="box-head">Desktop Browser (Chrome / Edge)</text>
+  <text x="58" y="186" class="code">https://tinkerglass.ipv1337.dev/app/</text>
+  <text x="58" y="204" class="box-body">Runs client-side SvelteKit UI +</text>
+  <text x="58" y="220" class="box-body">WebUSB / WebADB flasher.</text>
+  <text x="58" y="236" class="ok">HTTPS Secure Context -&gt; WebUSB OK</text>
+
+  <!-- Bidirectional USB-C link -->
+  <path d="M 184 252 L 184 294" class="flow-ok" marker-start="url(#arr-ok)" marker-end="url(#arr-ok)" />
+  <text x="196" y="278" class="ok">Local USB-C Cable</text>
+
+  <rect x="44" y="298" width="280" height="114" rx="4" class="box-bg" />
+  <text x="58" y="318" class="box-head">DJI Goggles 3 (Firmware 01.00.1600)</text>
+  <text x="58" y="336" class="code">USB traffic stays 100% local</text>
+  <text x="58" y="354" class="box-body">No USB-over-IP or cluster proxy.</text>
+  <text x="58" y="370" class="box-body">Final hardware verification runs</text>
+  <text x="58" y="386" class="warn">by the goggles owner over USB-C.</text>
+
+  <!-- Top-Right: Homelab HTTPS Serving Path -->
+  <rect x="368" y="104" width="688" height="196" rx="6" class="box-bg" />
+  <rect x="368" y="104" width="4" height="196" fill="#93b0ca" />
+  <text x="388" y="130" class="accent">HOMELAB SERVING PATH (CLOUDFLARE EDGE -&gt; K3S CLUSTER)</text>
+
+  <!-- Browser -> Edge -->
+  <path d="M 324 188 L 386 188" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="388" y="148" width="204" height="132" rx="4" class="box-hi" />
+  <text x="402" y="168" class="box-head">Cloudflare Edge</text>
+  <text x="402" y="186" class="code">tinkerglass.ipv1337.dev</text>
+  <text x="402" y="204" class="box-body">Universal SSL (*.ipv1337.dev)</text>
+  <text x="402" y="220" class="small">Single label under OSS zone</text>
+  <text x="402" y="236" class="small">via external-dns DNSEndpoint</text>
+  <text x="402" y="252" class="small">-&gt; cloudflared tunnel</text>
+
+  <path d="M 592 214 L 614 214" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="618" y="148" width="184" height="132" rx="4" class="box-hi" />
+  <text x="632" y="168" class="box-head">Envoy Gateway</text>
+  <text x="632" y="186" class="code">HTTPRoute / Service:80</text>
+  <text x="632" y="204" class="box-body">Gateway: platform</text>
+  <text x="632" y="220" class="small">(envoy-gateway-system)</text>
+  <text x="632" y="236" class="small">Preserves Host header;</text>
+  <text x="632" y="252" class="small">routes / to Service:80</text>
+
+  <path d="M 802 214 L 824 214" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="828" y="148" width="208" height="132" rx="4" class="box-hi" />
+  <text x="842" y="168" class="ok">k3s Pod (UID 101)</text>
+  <text x="842" y="186" class="code">nginx-unprivileged:8080</text>
+  <text x="842" y="204" class="small">readOnlyRootFilesystem: true</text>
+  <text x="842" y="220" class="small">emptyDir: /tmp, /var/cache/nginx</text>
+  <text x="842" y="236" class="small">ENTRYPOINT nginx -g daemon off</text>
+  <text x="842" y="252" class="small">Pinned to control-plane node</text>
+
+  <!-- Middle-Right: WebUSB Header & CORS Behavior -->
+  <rect x="368" y="316" width="688" height="116" rx="6" class="box-bg" />
+  <rect x="368" y="316" width="4" height="116" fill="#d9b264" />
+  <text x="388" y="342" class="warn">BROWSER COMPATIBILITY: WHY HEADER DEFAULTS MATTER</text>
+
+  <!-- Dashed browser -> api.tinkerglass.org path -->
+  <path d="M 324 218 L 350 218 L 350 374 L 386 374" class="flow-dash" marker-end="url(#arr-steel)" />
+
+  <rect x="388" y="354" width="310" height="62" rx="4" class="box-hi" />
+  <text x="402" y="374" class="accent">Cross-Origin API (api.tinkerglass.org)</text>
+  <text x="402" y="392" class="box-body">No COEP lets browser fetch CORS mods</text>
+  <text x="402" y="406" class="small">plus embedded /bundle/tinkerglass.zip</text>
+
+  <rect x="714" y="354" width="322" height="62" rx="4" class="box-hi" />
+  <text x="728" y="374" class="ok">WebUSB &amp; Bundle Cache Policy</text>
+  <text x="728" y="392" class="box-body">No Permissions-Policy: usb=(). Cache 1y</text>
+  <text x="728" y="406" class="small">/_app/; revalidate .html, .json, .zip</text>
+
+  <!-- Bottom Strip: Automated GitOps Promotion -->
+  <rect x="24" y="450" width="1032" height="146" rx="6" class="box-bg" />
+  <text x="44" y="476" class="box-head">AUTOMATED DIGEST PROMOTION PIPELINE</text>
+
+  <rect x="44" y="494" width="222" height="84" rx="4" class="box-hi" />
+  <text x="58" y="514" class="accent">1. tinkerglass-image.yaml</text>
+  <text x="58" y="532" class="code">bazel build //...:web</text>
+  <text x="58" y="548" class="small">amd64 + arm64 -&gt; GHCR</text>
+  <text x="58" y="564" class="small">hardened UID 101 smoke test</text>
+
+  <path d="M 266 536 L 296 536" class="flow-steel" marker-end="url(#arr-steel)" />
+
+  <rect x="300" y="494" width="222" height="84" rx="4" class="box-hi" />
+  <text x="314" y="514" class="warn">2. argocd-image-updater</text>
+  <text x="314" y="532" class="code">branch: image-updates/...</text>
+  <text x="314" y="548" class="small">Detects new :latest sha256;</text>
+  <text x="314" y="564" class="small">writes gitops/.../kustomization</text>
+
+  <path d="M 522 536 L 552 536" class="flow-warn" marker-end="url(#arr-warn)" />
+
+  <rect x="556" y="494" width="222" height="84" rx="4" class="box-hi" />
+  <text x="570" y="514" class="ok">3. Auto-Merged Digest PR</text>
+  <text x="570" y="532" class="code">PR #6493, #6500 -&gt; main</text>
+  <text x="570" y="548" class="small">Merge queue verifies manifest;</text>
+  <text x="570" y="564" class="small">audit trail in Git history</text>
+
+  <path d="M 778 536 L 808 536" class="flow-ok" marker-end="url(#arr-ok)" />
+
+  <rect x="812" y="494" width="224" height="84" rx="4" class="box-hi" />
+  <text x="826" y="514" class="ok">4. ArgoCD Kustomize Sync</text>
+  <text x="826" y="532" class="code">Reconciles Deployment</text>
+  <text x="826" y="548" class="small">Rolls pod to pinned digest;</text>
+  <text x="826" y="564" class="small">/healthz 200 readiness gate</text>
+</svg>
