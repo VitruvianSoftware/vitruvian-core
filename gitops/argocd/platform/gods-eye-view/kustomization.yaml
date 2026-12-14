@@ -39,4 +39,4 @@ images:
   - name: ghcr.io/vitruviansoftware/gods-eye-view
     newName: ghcr.io/vitruviansoftware/gods-eye-view
     newTag: latest
-    digest: sha256:b30db94d2877f3cae96562665906561db9641f37772c28798130f30078265b39
+    digest: sha256:e51b274d48b5ccdbb9beff05018c6ef0e03feae935637138ff480f478b38ae45
