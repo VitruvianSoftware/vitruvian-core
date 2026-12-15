@@ -77,8 +77,19 @@ public actor GoogleHomeClient {
 
     /// `maxCharacters` replaces the length's own cap: a rewrite for listening
     /// says the same facts in more words (`AnnouncementStylist`).
+    ///
+    /// Last of all, machine strings are said in a form a voice reads right
+    /// (`SayableStrings`): after the cap, so which sentences fit is judged on
+    /// what was written, and after any fact check, which compares the words
+    /// a model wrote. `sayable: false` leaves them as written, for counting
+    /// a reply's words.
     public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline,
-                                      maxCharacters: Int? = nil) -> String {
+                                      maxCharacters: Int? = nil, sayable: Bool = true) -> String {
+        let written = cleanWritten(text, length: length, maxCharacters: maxCharacters)
+        return sayable ? SayableStrings.rewrite(written) : written
+    }
+
+    private static func cleanWritten(_ text: String, length: SpeechLength, maxCharacters: Int?) -> String {
         var s = text
         // Remove code blocks and inline code
         s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: "", options: .regularExpression)

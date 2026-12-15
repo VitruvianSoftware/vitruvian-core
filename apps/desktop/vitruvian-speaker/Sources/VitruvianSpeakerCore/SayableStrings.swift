@@ -1,0 +1,264 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+
+/// The last step before any voice speaks: machine strings an agent's reply
+/// kept as written, said in a form a voice reads right. Found on 2026-12-14
+/// (flagged clips 1530 and 1582): the AI voice met a 64-character key
+/// fingerprint and read hex for 13 s until its length limit, every time;
+/// "REMOTE_SIGNING_KEYSTORE_PASSWORD" looped "Remote Remote Lee Lee" and
+/// stalled; "apps/embedded/tinkerglass" became "Leah God's" after a 6 s gap;
+/// "2026-12-14T20:39:20Z" came out "2026 12 1 1". "Written for listening"
+/// does not help: its instructions keep codes, IDs and versions exactly as
+/// written, and its fact check (`ListeningFidelity`) needs them, so this runs
+/// after that check, on the text as cleaned for speech, for every style.
+///
+/// Each form was picked by replaying the alternatives on the AI voice
+/// (Qwen3-TTS, a scratch server) and transcribing what it said:
+///
+/// - **Hex codes.** 13 characters or more (a full commit, a fingerprint, a
+///   digest): "a 64-character code starting D 5 F C and ending 6 6 7 4",
+///   said right in 6 of 6 replays; as written, 0 of 3 finished. A short
+///   commit hash (7 to 12): every character, in capitals ("B 4 6 1 E 9 A 6"),
+///   6 of 6; as written "ccec4240" was "CCC 4240" in 3 of 3, and a lowercase
+///   "a" alone was dropped or heard as "0". A code must have two digits and
+///   a letter, in one case: "facade", "face2face" and "11301992" stay.
+/// - **UUIDs**, joined or already split by `SpeakableNames`: "an ID
+///   starting … and ending …".
+/// - **ISO timestamps**: "December 14, 2026 at 20:39 UTC", the seconds left
+///   out. A bare date ("2026-12-14") stays.
+/// - **Constant names** (SCREAMING_SNAKE_CASE) as words, lowercase but for
+///   acronyms: "remote signing keystore password", "AWS access key ID".
+/// - **Release tags**: "tinkerglass-v0.3.3" is "tinkerglass version 0.3.3".
+/// - **Paths in a repository** by their last part ("tinkerglass",
+///   "upstream-sync.md", a Bazel target's "vitruvian-speaker publish"), only
+///   when unmistakably a path: a known top folder, a "//" label, a dot folder
+///   beside a plain one, or a file with a code or document extension under
+///   lowercase folders. A git ref keeps its remote ("origin main"). Lists
+///   ("dev/test", "red/green/blue", "bun/deno/node.js") stay.
+///
+/// camelCase is left alone: the voice read "cleanForSpeech" and
+/// "MacTestSupport" as well as their words in every replay. Anything else,
+/// which is almost all writing, is left exactly as it is; a missed hash is
+/// better than a changed word.
+public enum SayableStrings {
+    public static func rewrite(_ text: String) -> String {
+        guard !text.isEmpty else { return text }
+        let s = sayUUIDs(text)
+        guard let regex = try? NSRegularExpression(pattern: "\\S+") else { return s }
+        let ns = s as NSString
+        var out = ""
+        var last = 0
+        var previous = ""
+        for match in regex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            let word = ns.substring(with: match.range)
+            let (lead, core, trail) = peel(word)
+            if !core.isEmpty, let said = say(core, after: previous) {
+                out += lead + said + trail
+            } else {
+                out += word
+            }
+            previous = core.lowercased()
+            last = match.range.location + match.range.length
+        }
+        return out + ns.substring(from: last)
+    }
+
+    /// One word, without its brackets and punctuation; nil to leave it.
+    static func say(_ word: String, after previous: String) -> String? {
+        // No name is this long: a long run of symbols is left before any
+        // pattern is tried on it.
+        guard word.utf8.count <= 512 else { return nil }
+        return timestamp(word) ?? hexCode(word, after: previous) ?? releaseTag(word) ?? constantName(word)
+            ?? pathLastPart(word)
+    }
+
+    // MARK: Hex codes
+
+    /// The words before a code that already say what it is: no "a … code".
+    static let codeNouns: Set<String> = [
+        "commit", "commits", "sha", "sha1", "sha256", "sha512", "md5", "hash", "digest", "fingerprint", "checksum",
+        "id", "key", "token", "revision", "rev", "signature", "nonce", "tag",
+    ]
+
+    static func hexCode(_ word: String, after previous: String) -> String? {
+        let count = word.count
+        guard count >= 7 else { return nil }
+        let lower = word.allSatisfy { ("0"..."9").contains($0) || ("a"..."f").contains($0) }
+        let upper = word.allSatisfy { ("0"..."9").contains($0) || ("A"..."F").contains($0) }
+        guard lower || upper, word.filter(\.isNumber).count >= 2, word.contains(where: \.isLetter) else { return nil }
+        if count <= 12 { return spelled(Substring(word)) }
+        let ends = "starting \(spelled(word.prefix(4))) and ending \(spelled(word.suffix(4)))"
+        if codeNouns.contains(previous) { return ends }
+        if ["a", "an", "the"].contains(previous) { return "\(count)-character code \(ends)" }
+        return "a \(count)-character code \(ends)"
+    }
+
+    /// "b461" as "B 4 6 1".
+    static func spelled(_ s: Substring) -> String {
+        s.uppercased().map(String.init).joined(separator: " ")
+    }
+
+    /// A UUID, with dashes or with the spaces `SpeakableNames` leaves
+    /// between its parts. Not one inside a path or a file name ("…/<uuid>/…",
+    /// "<uuid>.json"): that is the path's to say.
+    static func sayUUIDs(_ text: String) -> String {
+        let hex = "[0-9a-f]"
+        let pattern = "(?<![0-9A-Za-z_./-])(\(hex){8})([- ])\(hex){4}\\2\(hex){4}\\2\(hex){4}\\2\(hex){8}(\(hex){4})"
+            + "(?![0-9A-Za-z_/-]|\\.\\w)"
+        guard text.count >= 36, let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return text }
+        let ns = text as NSString
+        var result = text
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            guard let range = Range(match.range, in: result) else { continue }
+            let first = ns.substring(with: match.range(at: 1)).prefix(4)
+            let end = ns.substring(with: match.range(at: 3))
+            result.replaceSubrange(range, with: "an ID starting \(spelled(first)) and ending \(spelled(Substring(end)))")
+        }
+        return result
+    }
+
+    // MARK: Timestamps
+
+    private static let months = ["January", "February", "March", "April", "May", "June", "July", "August",
+                                 "September", "October", "November", "December"]
+
+    /// "2026-12-14T20:39:20Z" as "December 14, 2026 at 20:39 UTC".
+    static func timestamp(_ word: String) -> String? {
+        guard word.count >= 16, word.contains("T"),
+              let p = captures(word, "^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}):(\\d{2})(?::\\d{2}(?:\\.\\d+)?)?(Z|[+-]\\d{2}(?::?\\d{2})?)?$"),
+              let month = Int(p[1]), (1...12).contains(month), let day = Int(p[2]), (1...31).contains(day),
+              let hour = Int(p[3]), (0...23).contains(hour), let minute = Int(p[4]), (0...59).contains(minute) else { return nil }
+        return "\(months[month - 1]) \(day), \(p[0]) at \(hour):\(p[4])" + zone(p[5])
+    }
+
+    /// "Z" and "+00:00" as " UTC", "+05:30" as " UTC plus 5:30", "-08:00"
+    /// as " UTC minus 8"; nothing for none.
+    private static func zone(_ z: String) -> String {
+        guard !z.isEmpty else { return "" }
+        guard z != "Z" else { return " UTC" }
+        let digits = z.dropFirst().filter(\.isNumber)
+        let hours = Int(digits.prefix(2)) ?? 0
+        let minutes = digits.count >= 4 ? String(digits.suffix(2)) : "00"
+        guard hours != 0 || minutes != "00" else { return " UTC" }
+        let sign = z.first == "-" ? "minus" : "plus"
+        return " UTC \(sign) \(hours)" + (minutes == "00" ? "" : ":\(minutes)")
+    }
+
+    // MARK: Names
+
+    /// "tinkerglass-v0.3.3" as "tinkerglass version 0.3.3".
+    static func releaseTag(_ word: String) -> String? {
+        guard word.contains("-v"),
+              let p = captures(word, "^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)-v(\\d+(?:\\.\\d+)+)$") else { return nil }
+        return p[0].replacingOccurrences(of: "-", with: " ") + " version " + p[1]
+    }
+
+    /// Parts of a constant name kept in capitals: the voice spells them.
+    static let acronyms: Set<String> = [
+        "AI", "API", "AWS", "CD", "CI", "CLI", "CPU", "DB", "DNS", "GCP", "GPU", "HTTP", "HTTPS", "ID", "IP", "JWT",
+        "LLM", "MCP", "OS", "PR", "SDK", "SQL", "SSH", "SSL", "TLS", "TTS", "UI", "URL", "UTC",
+    ]
+
+    /// "REMOTE_SIGNING_KEYSTORE_PASSWORD" as "remote signing keystore
+    /// password". A name of capitals and underscores with a part of three
+    /// letters or more; "A_B", "USB" and "HF_HOME=1" stay.
+    static func constantName(_ word: String) -> String? {
+        guard word.contains("_"), matches(word, "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$") else { return nil }
+        let parts = word.split(separator: "_").map(String.init)
+        guard parts.contains(where: { $0.filter(\.isLetter).count >= 3 }) else { return nil }
+        return parts.map { part in
+            part.count <= 2 || part.contains(where: \.isNumber) || acronyms.contains(part) ? part : part.lowercased()
+        }.joined(separator: " ")
+    }
+
+    // MARK: Paths
+
+    /// Top folders of a repository: a path starting at one is a path.
+    static let roots: Set<String> = [
+        "apps", "packages", "tools", "docs", "src", "Sources", "Tests", "infrastructure", "gitops", "scripts",
+        "testdata", "cmd", "internal", "pkg", ".github", ".claude", ".gemini", ".agents",
+    ]
+
+    /// Extensions that make a last part a file: code, documents, config.
+    /// Not "js": "bun/deno/node.js" is a list.
+    static let fileExtensions: Set<String> = [
+        "md", "json", "yaml", "yml", "swift", "go", "ts", "tsx", "py", "rs", "kt", "kts", "java", "sh", "toml", "bzl",
+        "bazel", "txt", "html", "css", "plist", "lock", "log", "xml", "gradle", "proto", "sql", "c", "cc", "cpp", "h",
+        "hpp", "rb", "csv",
+    ]
+
+    /// A repository path or Bazel label by its last part ("tinkerglass",
+    /// "vitruvian-speaker publish"), a git ref by its remote and branch
+    /// ("origin main"); nil for anything else with a slash.
+    static func pathLastPart(_ word: String) -> String? {
+        guard word.contains("/"), !word.contains("://") else { return nil }
+        var w = Substring(word)
+        let label = w.hasPrefix("//")
+        if label { w = w.dropFirst(2) } else if w.hasPrefix("./") { w = w.dropFirst(2) }
+        if w.hasSuffix("/") { w = w.dropLast() }
+        guard !w.hasPrefix("/") else { return nil }
+        let parts = w.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 2, let last = parts.last,
+              parts.dropLast().allSatisfy({ matches($0, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*$") }),
+              matches(last, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9._-]+)?$") else { return nil }
+        if !label, ["origin", "upstream"].contains(parts[0]), !last.contains(":") {
+            return parts[0] + " " + last
+        }
+        let folders = parts.dropLast()
+        let dotFolder = parts.contains { $0.hasPrefix(".") } && parts.contains { !$0.hasPrefix(".") }
+        let file = folders.allSatisfy { $0 == $0.lowercased() }
+            && captures(last, "^[A-Za-z0-9_-][A-Za-z0-9._-]*\\.([a-z]+)$").map { fileExtensions.contains($0[0]) } == true
+        guard label || roots.contains(parts[0]) || (dotFolder && folders.contains { $0.hasPrefix(".") }) || file else {
+            return nil
+        }
+        guard let colon = last.firstIndex(of: ":") else { return last }
+        let package = String(last[..<colon]), target = String(last[last.index(after: colon)...])
+        return package == target ? package : package + " " + target
+    }
+
+    // MARK: Helpers
+
+    /// Splits off the brackets, quotes and punctuation around a word.
+    static func peel(_ word: String) -> (String, String, String) {
+        let opening: Set<Character> = ["(", "[", "{", "\"", "'", "“", "‘"]
+        let closing: Set<Character> = [")", "]", "}", "\"", "'", "”", "’", ",", ".", ";", ":", "!", "?"]
+        var core = Substring(word)
+        var lead = ""
+        while let c = core.first, opening.contains(c) { lead.append(c); core = core.dropFirst() }
+        var trailing: [Character] = []
+        while let c = core.last, closing.contains(c) { trailing.append(c); core = core.dropLast() }
+        return (lead, String(core), String(trailing.reversed()))
+    }
+
+    private static func matches(_ s: String, _ pattern: String) -> Bool {
+        s.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    private static func captures(_ s: String, _ pattern: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) else { return nil }
+        return (1..<match.numberOfRanges).map { i in
+            Range(match.range(at: i), in: s).map { String(s[$0]) } ?? ""
+        }
+    }
+}

@@ -555,7 +555,8 @@ import Testing
     }
 
     @Test func inlineCodeIsSaidInWordsToo() {
+        // A Bazel label is said by its package and target (`SayableStrings`).
         #expect(GoogleHomeClient.cleanForSpeech("Run `bazel run //tools/git:push` first.", length: .full)
-                == "Run bazel run //tools/git:push first.")
+                == "Run bazel run git push first.")
     }
 }

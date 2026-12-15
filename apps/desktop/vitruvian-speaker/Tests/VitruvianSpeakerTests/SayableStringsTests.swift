@@ -1,0 +1,285 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import Foundation
+import Testing
+@testable import VitruvianSpeakerCore
+
+// Found on 2026-12-14 (flagged clips 1530 and 1582): the AI voice met machine
+// strings an agent's reply kept as written, and garbled them or babbled. A
+// 64-character fingerprint took 13 s and ran into the part's length limit
+// every time; REMOTE_SIGNING_KEYSTORE_PASSWORD looped "Remote Remote Lee Lee";
+// "apps/embedded/tinkerglass" turned into "Leah God's" after a 6 s gap; the
+// timestamp came out "2026 12 1 1". `SayableStrings` says each in a form the
+// voice reads right, as the last step before any voice speaks.
+
+@Suite struct SayableStringsTests {
+    private func say(_ text: String) -> String { SayableStrings.rewrite(text) }
+
+    /// The text the AI voice was given for flagged clip 1530 (clip.json `text`).
+    static let clip1530 = """
+        Claude: The release key is created and backed up. I checked both backups, and the release job now has the key. \
+        The key is RSA 4096, issued to Vitruvian Software, LLC, valid until 2056. Its fingerprint is \
+        d5fca4b136dddfb660a38e2c725d65f7c1770c2930c171dc89c28c2794776674. Bitwarden is saved in deploy env secrets. \
+        I proved the backup by pulling a fresh copy and comparing; it matches exactly. USB drive is on the Samsung2TB, \
+        in vitruvian remote release key. I opened it with the password, and it shows the same fingerprint. CI has both \
+        secrets in the vitruvian remote release environment. Fingerprint PR 6577 is open, its checks are running, and I \
+        am watching it. Version 0.1.83 in PR 6574 is on hold so it cannot go out before the fingerprint lands. I will \
+        release the hold once PR 6577 merges, and 0.1.83 becomes the first release signed with the new key. Your \
+        remaining step is to write the keystore password on paper and keep it with the Samsung drive. It is in \
+        Bitwarden under deploy env secrets, vitruvian remote release, REMOTE_SIGNING_KEYSTORE_PASSWORD. If Bitwarden \
+        were ever lost, the USB copy is useless without it. After 0.1.83 is out, your phone will ask for the one-time \
+        reinstall: uninstall, reinstall from vitruviansoftware.dev, then pair your Mac again. Once Google approves your \
+        documents, I will build the ownership-proof APK to register the package.
+        """
+
+    /// The text the AI voice was given for flagged clip 1582.
+    static let clip1582 = """
+        Antigravity, DJI Goggles 3: Good news: origin/main already synced past version 0.4.0, commit b461e9a6, to \
+        upstream commit 57ef715e via PR 6521 and PR 6540, cut tinkerglass-v0.3.3, PR 6543, and deployed it live to PR \
+        6547. Our conversation's forked workspace was still sitting on an older Dec 14 snapshot, 0.3.1, so once track \
+        upstream caught that syncing to version 0.4.0 would actually downgrade origin/main, I aborted without opening a \
+        PR and updated your weekly sync automation instead. Here is what is already live on your homelab. Verified \
+        directly against version 0.3.3, built 2026-12-14T20:39:20Z: all version 0.4.0 Analog FPV upgrades, including \
+        headband antennas, Native 2x scaler, Band x Channel matrix UI, false field-sync fix, and Mod Marketplace, are \
+        already live. The only commit upstream is ahead, ccec4240, tracked by issue 6581, is a 0.5.0 dev version bump \
+        with zero code changes. Regarding the weekly sync automation, I found and fixed a gap. Yes, you have both the \
+        daily tinkerglass upstream watch GitHub workflow and a local Monday 7:30 AM PT Weekly Upstream Projects Sync \
+        automation in sidecar.json. However, the Monday job still only covered Atrium, God's Eye View, Hub, and Scribe, \
+        so I updated it to read upstream-sync.md and automatically sync apps/embedded/tinkerglass going forward. For \
+        worktree hygiene, I discarded and removed the temporary feat/tinkerglass sync 20261215 worktree and branch, \
+        stopped and pruned its Bazel cache, ran a tools/worktree dry check, and ran tools/bazel-cache:gc.
+        """
+
+    // MARK: The two flagged replies, whole
+
+    @Test func clip1530SaysTheFingerprintAndTheSecretNameAndNothingElseChanges() {
+        let expected = Self.clip1530
+            .replacingOccurrences(of: "d5fca4b136dddfb660a38e2c725d65f7c1770c2930c171dc89c28c2794776674",
+                                  with: "a 64-character code starting D 5 F C and ending 6 6 7 4")
+            .replacingOccurrences(of: "REMOTE_SIGNING_KEYSTORE_PASSWORD", with: "remote signing keystore password")
+        #expect(say(Self.clip1530) == expected)
+    }
+
+    @Test func clip1582SaysHashesRefsPathsTheTagAndTheTimestamp() {
+        let expected = Self.clip1582
+            .replacingOccurrences(of: "origin/main", with: "origin main")
+            .replacingOccurrences(of: "commit b461e9a6", with: "commit B 4 6 1 E 9 A 6")
+            .replacingOccurrences(of: "commit 57ef715e", with: "commit 5 7 E F 7 1 5 E")
+            .replacingOccurrences(of: "tinkerglass-v0.3.3", with: "tinkerglass version 0.3.3")
+            .replacingOccurrences(of: "2026-12-14T20:39:20Z", with: "December 14, 2026 at 20:39 UTC")
+            .replacingOccurrences(of: "ahead, ccec4240,", with: "ahead, C C E C 4 2 4 0,")
+            .replacingOccurrences(of: "sync apps/embedded/tinkerglass going", with: "sync tinkerglass going")
+            .replacingOccurrences(of: "ran a tools/worktree dry", with: "ran a worktree dry")
+            .replacingOccurrences(of: "ran tools/bazel-cache:gc.", with: "ran bazel-cache gc.")
+        #expect(say(Self.clip1582) == expected)
+        // Left as written: versions, PR and issue numbers, the date, the
+        // time, a file name, a branch and a run of digits.
+        for kept in ["version 0.4.0", "PR 6521", "issue 6581", "Dec 14", "0.3.1", "7:30 AM PT", "sidecar.json",
+                     "upstream-sync.md", "feat/tinkerglass", "20261215", "0.5.0"] {
+            #expect(say(Self.clip1582).contains(kept), "lost \(kept)")
+        }
+    }
+
+    @Test func theFlaggedRepliesAreSaidTheSameWayThroughTheCleaner() {
+        // Every voice gets the cleaner's output; the step is its last.
+        for clip in [Self.clip1530, Self.clip1582] {
+            let spoken = GoogleHomeClient.cleanForSpeech(clip, length: .full)
+            #expect(!spoken.contains("REMOTE_SIGNING"))
+            #expect(!spoken.contains("d5fca4b1"))
+            #expect(!spoken.contains("2026-12-14T"))
+            #expect(!spoken.contains("apps/embedded"))
+            #expect(!spoken.contains("b461e9a6"))
+        }
+    }
+
+    // MARK: Hex codes
+
+    @Test func aLongHexCodeIsSaidByItsFirstAndLastFourCharacters() {
+        #expect(say("Its fingerprint is d5fca4b136dddfb660a38e2c725d65f7c1770c2930c171dc89c28c2794776674.")
+                == "Its fingerprint is a 64-character code starting D 5 F C and ending 6 6 7 4.")
+        // After a word that already says what it is, no "a … code".
+        #expect(say("Merged as commit 3f9a2c4e1b7d8e6f0a1b2c3d4e5f60718293a4b5 today.")
+                == "Merged as commit starting 3 F 9 A and ending A 4 B 5 today.")
+        #expect(say("sha256 0123456789abcdef0123456789abcdef matches")
+                == "sha256 starting 0 1 2 3 and ending C D E F matches")
+        // After an article, the article stays and is not doubled.
+        #expect(say("It printed the 0123456789abcdef0123 value") == "It printed the 20-character code starting 0 1 2 3 and ending 0 1 2 3 value")
+        #expect(say("Uppercase D5FCA4B136DDDFB660A38E2C725D65F7 too.")
+                == "Uppercase a 32-character code starting D 5 F C and ending 6 5 F 7 too.")
+    }
+
+    @Test func aShortCommitHashIsSpelledOutInCapitals() {
+        // Lowercase "a" alone was heard as "0" or dropped; capitals were
+        // said right in 6 of 6 replays (scratch voice server, 2026-12-15).
+        #expect(say("commit b461e9a6, then") == "commit B 4 6 1 E 9 A 6, then")
+        #expect(say("(ccec4240)") == "(C C E C 4 2 4 0)")
+        #expect(say("at 1a2b3c4") == "at 1 A 2 B 3 C 4")
+    }
+
+    @Test func wordsAndNumbersThatOnlyLookHexStayAsWritten() {
+        for text in [
+            "11301992", "20261215", "6577", "RSA 4096",  // digits only
+            "deadbeef", "facade", "accede", "defaced",   // letters only
+            "face2face",                                 // one digit: a word, not a hash
+            "Face2Face", "D5fca4b136", "e9a6", "1e10", "bf16", "a55",  // mixed case, or too short
+            "0x1F", "#333", "PR #6577", "949-724-7128",
+        ] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
+    @Test func aUUIDIsSaidByItsEnds() {
+        #expect(say("session f09ced1e-cf22-419a-80cf-6e4c66bab984 ended")
+                == "session an ID starting F 0 9 C and ending B 9 8 4 ended")
+        // As the names step leaves one: its parts split by spaces.
+        #expect(say("session f09ced1e cf22 419a 80cf 6e4c66bab984 ended")
+                == "session an ID starting F 0 9 C and ending B 9 8 4 ended")
+        #expect(say("Ended f09ced1e-cf22-419a-80cf-6e4c66bab984.") == "Ended an ID starting F 0 9 C and ending B 9 8 4.")
+        // A folder in a path is the path's business (clip 207): rewritten in
+        // place, it ate the character after it.
+        let path = "/private/tmp/claude-501/x/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/claude_desktop_config.json"
+        #expect(say(path) == path)
+        #expect(say("v.f09ced1e-cf22-419a-80cf-6e4c66bab984.json") == "v.f09ced1e-cf22-419a-80cf-6e4c66bab984.json")
+    }
+
+    // MARK: Timestamps
+
+    @Test func anISOTimestampIsSaidAsADateAndTime() {
+        #expect(say("built 2026-12-14T20:39:20Z: all") == "built December 14, 2026 at 20:39 UTC: all")
+        #expect(say("at 2026-01-05T09:05:00+05:30.") == "at January 5, 2026 at 9:05 UTC plus 5:30.")
+        #expect(say("(2026-03-01T00:00:00-08:00)") == "(March 1, 2026 at 0:00 UTC minus 8)")
+        #expect(say("2026-07-04T18:30:00.123Z") == "July 4, 2026 at 18:30 UTC")
+        #expect(say("2026-07-04T18:30") == "July 4, 2026 at 18:30")
+        #expect(say("2026-07-04T18:30:00+00:00") == "July 4, 2026 at 18:30 UTC")
+    }
+
+    @Test func datesTimesAndImpossibleTimestampsStay() {
+        for text in ["2026-12-14", "Dec 14", "7:30 AM", "UTC-08:00", "2026-13-45T99:99Z", "2026-12-14T25:00Z",
+                     "12/04/2026", "20:39:20"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
+    // MARK: Constant names
+
+    @Test func aScreamingSnakeNameIsSaidAsWords() {
+        #expect(say("REMOTE_SIGNING_KEYSTORE_PASSWORD.") == "remote signing keystore password.")
+        #expect(say("set AWS_ACCESS_KEY_ID") == "set AWS access key ID")
+        #expect(say("GITHUB_TOKEN") == "github token")
+        #expect(say("O_APPEND") == "O append")
+        #expect(say("HF_HUB_OFFLINE=1") == "HF_HUB_OFFLINE=1")  // an assignment is a command; left alone
+        #expect(say("S3_BUCKET_NAME") == "S3 bucket name")
+    }
+
+    @Test func capitalsWithoutAnUnderscoreOrWithoutAWordStay() {
+        for text in ["USB", "API", "README", "RSA", "LLC", "A_B", "__init__", "X_Y_Z", "Samsung2TB", "x86_64"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
+    // MARK: Release tags
+
+    @Test func aReleaseTagIsANameAndAVersion() {
+        #expect(say("cut tinkerglass-v0.3.3,") == "cut tinkerglass version 0.3.3,")
+        #expect(say("(vitruvian-scribe-v0.1.1)") == "(vitruvian scribe version 0.1.1)")
+        for text in ["v0.3.3", "COVID-19", "0.4.0", "x-v1", "well-known"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
+    // MARK: Paths and refs
+
+    @Test func aRepositoryPathIsSaidByItsLastPart() {
+        #expect(say("sync apps/embedded/tinkerglass going") == "sync tinkerglass going")
+        #expect(say("read docs/guides/upstream-sync.md,") == "read upstream-sync.md,")
+        #expect(say("ran a tools/worktree dry check") == "ran a worktree dry check")
+        #expect(say("ran tools/bazel-cache:gc.") == "ran bazel-cache gc.")
+        #expect(say("in Sources/VitruvianSpeakerCore/SpokenTables.swift") == "in SpokenTables.swift")
+        #expect(say(".github/workflows/ci.yaml") == "ci.yaml")
+        #expect(say("//apps/desktop/vitruvian-speaker:publish") == "vitruvian-speaker publish")
+        #expect(say("//tools/worktree:worktree") == "worktree")
+        #expect(say("catalog/tools.json") == "tools.json")
+    }
+
+    @Test func aGitRefKeepsItsRemote() {
+        #expect(say("origin/main, then") == "origin main, then")
+        #expect(say("upstream/main") == "upstream main")
+        #expect(say("origin/feat/sayable-strings") == "origin sayable-strings")
+    }
+
+    @Test func listsRoutesAndOtherSlashesStay() {
+        for text in ["and/or", "dev/test", "sleep/wake", "TCP/IP", "red/green/blue", "bun/deno/node.js",
+                     "react-router/remix/next.js", ".tar.gz/.mcpb", "/dev/mem", "/v1/speaker",
+                     "tinkerglass-org/tinkerglass", "Bazel/GitOps", "PAL/NTSC", "19/19", "1/2", "km/h", "w/o",
+                     "feat/tinkerglass", "in/ft/sq.ft.", "vmlal_s8/vmlsl_s8", "~/Downloads", "a//b", "apps/"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
+    // MARK: Everything else
+
+    @Test func ordinaryProseIsLeftExactlyAsWritten() {
+        let prose = """
+            Version 0.4.0 shipped in PR 6577, fixing issue 412 for $1,250.00. It took about 51 seconds, 19 of 19 \
+            checks passed, and the decade-old cafe facade got a well-known, state-of-the-art GitHub, iPhone and macOS \
+            build. AnnouncementStylist, cleanForSpeech and MacTestSupport read fine as written. Call me at 7:30 AM PT.
+            """
+        #expect(say(prose) == prose)
+    }
+
+    @Test func sayingTwiceChangesNothingMore() {
+        // The Stop hook cleans a reply twice, and the speaker cleans again.
+        for text in [Self.clip1530, Self.clip1582, "f09ced1e-cf22-419a-80cf-6e4c66bab984", "2026-12-14T20:39:20Z"] {
+            let once = say(text)
+            #expect(say(once) == once)
+            let cleaned = GoogleHomeClient.cleanForSpeech(text, length: .full)
+            #expect(GoogleHomeClient.cleanForSpeech(cleaned, length: .full) == cleaned)
+        }
+    }
+
+    @Test func aLongRunOfSymbolsIsLeftAloneQuickly() {
+        let noise = String(repeating: "ab12", count: 50_000)
+        let clock = ContinuousClock()
+        let took = clock.measure { _ = say(noise) }
+        #expect(say(noise) == noise)
+        #expect(took < .seconds(2))
+    }
+
+    // MARK: Where it runs
+
+    @Test func theFactCheckStillSeesTheRewriteAsTheModelWroteIt() {
+        // A rewrite that kept the hash passes the check; the hash is then
+        // said in its sayable form. One that dropped it still fails.
+        let reply = "Merged as commit b461e9a6. Released tinkerglass-v0.3.3 in PR 6543."
+        let kept = "I merged it as commit b461e9a6, and released tinkerglass-v0.3.3 in PR 6543."
+        let dropped = "I merged it and released tinkerglass in PR 6543."
+        #expect(ListeningFidelity.check(original: reply, rewrite: kept).passes)
+        #expect(!ListeningFidelity.check(original: reply, rewrite: dropped).passes)
+        let spoken = GoogleHomeClient.cleanForSpeech(kept, length: .full)
+        #expect(spoken == "I merged it as commit B 4 6 1 E 9 A 6, and released tinkerglass version 0.3.3 in PR 6543.")
+    }
+
+    @Test func whetherAReplyIsShortIsJudgedOnItsWrittenWords() {
+        // A hash said as eight letters must not make a short reply long.
+        #expect(AnnouncementStylist.isAlreadyShort("Merged as b461e9a6, 57ef715e and ccec4240, all green, and released it today for you."))
+        #expect(GoogleHomeClient.cleanForSpeech("Merged b461e9a6.", length: .full, sayable: false) == "Merged b461e9a6.")
+    }
+}
