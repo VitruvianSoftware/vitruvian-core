@@ -82,6 +82,11 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
     /// When the model in memory finished loading: the idle clock starts
     /// there, so installing and downloading never count as idle time.
     public private(set) var readySince: Date?
+    /// The last tick that saw a live claim: an announcement holds one until
+    /// it has finished speaking, however it ended, so the idle time counts
+    /// from there and not from the last "used" mark, which an announcement
+    /// that failed or was cut off never wrote at its end.
+    public private(set) var lastClaimSeen: Date?
     public private(set) var stopped: Action?
 
     public init(policy: AIVoiceIdlePolicy, door: VitruvianSpeakerProfile.Door, started: Date) {
@@ -93,6 +98,7 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
     /// What to do now.
     public mutating func tick(_ inputs: Inputs) -> [Action] {
         guard stopped == nil else { return [] }
+        if !inputs.waiters.isEmpty { lastClaimSeen = inputs.now }
         if let reason = inputs.stopRequested { return [stop(reason, failed: false)] }
         if !inputs.pythonRunning { return [stop("the speech server stopped unexpectedly", failed: true)] }
         if inputs.ownerAlive == false { return [stop("the app that started it quit", failed: false)] }
@@ -102,10 +108,11 @@ public struct AIVoiceSupervisorCore: Equatable, Sendable {
         // Someone waiting (a first download can take longer than the idle
         // time) or speaking is use, and so is a model still loading
         // ("Prepare now" holds no process open while it downloads). The
-        // idle time counts from the later of the last use and the moment
-        // the model became ready.
+        // idle time counts from the latest of the last use, the last claim
+        // seen, and the moment the model became ready.
+        let used = [inputs.lastUsed, lastClaimSeen].compactMap { $0 }.max()
         if inputs.waiters.isEmpty, warming == nil,
-           policy.shouldStop(lastActivity: policy.lastActivity(used: inputs.lastUsed, started: readySince ?? started),
+           policy.shouldStop(lastActivity: policy.lastActivity(used: used, started: readySince ?? started),
                              now: inputs.now) {
             return [stop("not used for \(Int(policy.idle / 60)) minutes", failed: false)]
         }
@@ -223,6 +230,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     public static let startTimeout: TimeInterval = 180
     /// How long the first load of a model may take, its download included.
     public static let warmTimeout: TimeInterval = 45 * 60
+    /// How long loading the listen-back check may hold up a cold start.
+    public static let checkerLoadBound: TimeInterval = 10
     /// How often the loop looks again.
     public static let tick: TimeInterval = 1
 
@@ -245,6 +254,8 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     /// The environment the server and the download run in, and that says
     /// where Hugging Face's cache is.
     let environment: [String: String]
+    /// How long loading the check may hold up the voice on a cold start.
+    let checkerLoadBoundSeconds: TimeInterval
 
     /// The app that started it (`--owner`), as it was when this
     /// supervisor started: a later process given the same id is not it.
@@ -257,6 +268,10 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     /// Downloading (the first time) and loading the listen-back check; set
     /// once per server, after the first voice model is ready.
     private var checkerTask: Task<Void, Never>?
+    /// Whether loading the check before the first voice model was tried
+    /// (`loadCheckBeforeVoice`), and whether it loaded then.
+    private var checkerTriedEarly = false
+    private var checkerLoadedEarly = false
     /// Set as the server stops: no check is started after it.
     private var checkerClosed = false
     /// Where `server.log` ended when this server started: a failure is
@@ -273,6 +288,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                 clock: AIVoiceClock = .system, links: AIVoiceSocketLinks = .standard, watchesSignals: Bool = true,
                 listenBack: Bool = AIVoiceListenBack.fits(), runner: AIVoiceProcessRunning = SystemProcessRunner(),
                 environment: [String: String] = ProcessInfo.processInfo.environment,
+                checkerLoadBound: TimeInterval = AIVoiceSupervisor.checkerLoadBound,
                 log: @escaping @Sendable (String) -> Void = { AIVoiceRuntime.logger.notice("\($0, privacy: .public)") }) {
         self.options = options
         self.layout = AIVoiceLayout(root: options.folder)
@@ -288,6 +304,7 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         self.listenBack = listenBack
         self.runner = runner
         self.environment = environment
+        self.checkerLoadBoundSeconds = checkerLoadBound
         self.log = log
         self.core = AIVoiceSupervisorCore(policy: AIVoiceIdlePolicy(idle: options.idle), door: options.door, started: clock.now())
         self.owner = options.owner.flatMap { pid in
@@ -454,6 +471,11 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         let logStart = self.logStart
         let clock = self.clock
         let task = Task { [weak self] in
+            if let self, self.claimEarlyCheck(before: model) {
+                await self.loadCheckBeforeVoice()
+                // Stopped meanwhile: load nothing more.
+                if Task.isCancelled { return }
+            }
             let began = clock.now()
             do {
                 for other in unload {
@@ -486,14 +508,61 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         lock.withLock { warmTask = task }
     }
 
-    /// Once per server, after the first voice model is ready: downloads the
-    /// listen-back check the first time (in a process of its own, so the
+    /// Whether to load the listen-back check now, before the first voice
+    /// model: once per server, on a Mac with the memory for it, when it and
+    /// that voice model are both already on the disk (a voice still to
+    /// download can take minutes, with the check held in memory all that
+    /// time, so then the check loads after the voice as before). A client starts on the voice the moment the
+    /// server lists it (`AIVoiceRuntime.readyServer`), so a check loaded
+    /// after the voice misses the announcement that woke the server: it
+    /// played whole, unchecked (2026-12-14, twice in one day). A first
+    /// download still happens after the voice is ready (`startChecker`):
+    /// it can take minutes, and no announcement waits on it.
+    private func claimEarlyCheck(before model: AIVoiceModel) -> Bool {
+        guard listenBack, runtime.listenBackDownloaded(), runtime.modelDownloaded(model) else { return false }
+        return lock.withLock {
+            guard !checkerTriedEarly, checkerTask == nil, !checkerClosed, stopReason == nil else { return false }
+            checkerTriedEarly = true
+            return true
+        }
+    }
+
+    /// Loads the check, waiting at most `checkerLoadBoundSeconds` for it
+    /// (about a second on the dev Mac). One that fails or takes longer is
+    /// logged and left: the voice loads, the first announcement plays
+    /// unchecked as it did before, and `startChecker` tries again once the
+    /// voice is free.
+    private func loadCheckBeforeVoice() async {
+        let began = clock.now()
+        var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: checkerLoadBoundSeconds)
+        request.httpMethod = "POST"
+        do {
+            let (data, code) = try await http.send(request)
+            guard code == 200 else {
+                throw AIVoiceError.server(Self.loadFailure(code: code, body: data, serverLog: layout.serverLog, from: logStart))
+            }
+            lock.withLock { checkerLoadedEarly = true }
+            log(String(format: "AI voice: the listen-back check is ready after %.1f s, before the voice model.",
+                       clock.now().timeIntervalSince(began)))
+        } catch {
+            guard !Task.isCancelled else { return }
+            let reason: String
+            if case AIVoiceError.server(let why) = error { reason = why } else { reason = error.localizedDescription }
+            let waited = String(format: "%.1f", clock.now().timeIntervalSince(began))
+            log("AI voice: the listen-back check did not load before the voice model after \(waited) s (\(reason)); "
+                + "the first announcement plays unchecked, and the check is tried again once the voice is free.")
+        }
+    }
+
+    /// Once per server, after the first voice model is ready, unless the
+    /// check already loaded before it (`loadCheckBeforeVoice`): downloads
+    /// the listen-back check the first time (in a process of its own, so the
     /// server goes on speaking meanwhile: loading a model that is not on the
     /// disk would hold up every request until the download ended), then
     /// loads it beside the voice model. Its failure is logged and changes
     /// nothing else: announcements play unchecked, as before.
     private func startChecker() {
-        guard listenBack else { return }
+        guard listenBack, !lock.withLock({ checkerLoadedEarly }) else { return }
         let http = self.http
         let layout = self.layout
         let runner = self.runner
@@ -525,6 +594,12 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                         try await clock.sleep(Self.tick)
                     }
                     try Task.checkCancellation()
+                    // An earlier load that ran past its bound may have
+                    // finished on the server after all: it is not loaded twice.
+                    if await Self.isListed(AIVoiceListenBack.modelID, http: http) {
+                        self?.log("AI voice: the listen-back check is ready (it finished loading after its bound).")
+                        return
+                    }
                     var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: 5 * 60)
                     request.httpMethod = "POST"
                     let (data, code) = try await http.send(request)
@@ -615,6 +690,15 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     private static func clipped(_ text: String) -> String {
         let one = text.replacingOccurrences(of: "\n", with: " ")
         return one.count > 300 ? String(one.prefix(300)) + "…" : one
+    }
+
+    /// Whether the server lists `id` as loaded (`GET /v1/models`).
+    static func isListed(_ id: String, http: AIVoiceHTTP) async -> Bool {
+        var request = URLRequest(url: AIVoiceServerRecord.baseURL.appendingPathComponent("v1/models"), timeoutInterval: 5)
+        request.httpMethod = "GET"
+        guard let (data, code) = try? await http.send(request), code == 200,
+              let loaded = AIVoiceRuntime.loadedModels(data) else { return false }
+        return loaded.contains(id)
     }
 
     private func markUnloaded(_ model: AIVoiceModel) {

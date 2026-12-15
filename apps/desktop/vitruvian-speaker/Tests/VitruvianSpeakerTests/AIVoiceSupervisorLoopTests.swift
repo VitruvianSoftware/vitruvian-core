@@ -50,17 +50,26 @@ private struct NoServerHere: AIVoiceHTTP {
 /// mlx-audio's server as the supervisor uses it: `GET /` answers, POST
 /// and DELETE on `/v1/models?model_name=` load and unload, `GET /v1/models`
 /// lists what is loaded. Loading a model in `failing` answers as the real
-/// server does on an exception: a bare 500 "Internal Server Error".
+/// server does on an exception: a bare 500 "Internal Server Error". The
+/// first load of a model in `slowOnce` takes longer than the request
+/// allows: it answers nothing, and the request times out. One in
+/// `slowButLoadsOnce` times out too, but the server goes on and loads it,
+/// as mlx-audio does when the client hangs up mid-load.
 private final class StandInModelServer: AIVoiceHTTP, @unchecked Sendable {
     private let lock = NSLock()
     private var loaded: [String] = []
     private var _calls: [String] = []
+    private var slow: Set<String>
+    private var slowButLoads: Set<String>
     let failing: Set<AIVoiceModel>
     let failingIDs: Set<String>
 
-    init(failing: Set<AIVoiceModel> = [], failingIDs: Set<String> = [], loaded: [AIVoiceModel] = []) {
+    init(failing: Set<AIVoiceModel> = [], failingIDs: Set<String> = [], slowOnce: Set<String> = [],
+         slowButLoadsOnce: Set<String> = [], loaded: [AIVoiceModel] = []) {
+        self.slowButLoads = slowButLoadsOnce
         self.failing = failing
         self.failingIDs = failingIDs
+        self.slow = slowOnce
         self.loaded = loaded.map(\.id)
     }
 
@@ -81,6 +90,15 @@ private final class StandInModelServer: AIVoiceHTTP, @unchecked Sendable {
             return (try JSONSerialization.data(withJSONObject: ["object": "list", "data": list]), 200)
         case ("POST", "/v1/models", let model?):
             lock.withLock { _calls.append("POST \(model)") }
+            if lock.withLock({ slow.remove(model) != nil }) {
+                try await Task.sleep(for: .seconds(request.timeoutInterval))
+                throw URLError(.timedOut)
+            }
+            if lock.withLock({ slowButLoads.remove(model) != nil }) {
+                try await Task.sleep(for: .seconds(request.timeoutInterval))
+                lock.withLock { loaded.append(model) }
+                throw URLError(.timedOut)
+            }
             if failing.contains(where: { $0.id == model }) || failingIDs.contains(model) {
                 return (Data("Internal Server Error".utf8), 500)
             }
@@ -178,6 +196,19 @@ private func installedLayout(_ root: URL) throws -> (AIVoiceLayout, AIVoiceInsta
     return (layout, installer)
 }
 
+/// A Hugging Face cache under `root` holding the listen-back check and
+/// `voices` at their pinned revisions, as finished downloads leave them.
+private func downloadedCheck(_ root: URL, voices: [AIVoiceModel] = AIVoiceModel.allCases) throws -> URL {
+    let cache = root.appendingPathComponent("hub")
+    let pinned = [(AIVoiceListenBack.cacheFolderName, AIVoiceListenBack.revision)] + voices.map { ($0.cacheFolderName, $0.revision) }
+    for (folder, revision) in pinned {
+        let snapshot = cache.appendingPathComponent(folder).appendingPathComponent("snapshots").appendingPathComponent(revision)
+        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
+        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+    }
+    return cache
+}
+
 /// A loop that sleeps a few milliseconds where it would sleep a second.
 private let fastClock = AIVoiceClock(now: { Date() }, sleep: { _ in try await Task.sleep(for: .milliseconds(5)) })
 
@@ -238,7 +269,8 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
     }
 
     /// A first download can take longer than the idle time: while someone
-    /// waits, the server is in use and is not stopped as idle.
+    /// waits, the server is in use and is not stopped as idle. The idle
+    /// time then counts from when the claim ended, not from when it began.
     @Test func aWaiterKeepsTheServerFromStoppingAsIdle() {
         var c = core()
         let later = t0.addingTimeInterval(30 * 60)
@@ -246,7 +278,10 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         _ = c.tick(.init(now: t0, wanted: .design, waiters: [design]))
         c.warmed(.design, at: t0)
         #expect(c.tick(.init(now: later, wanted: .design, waiters: [design])).isEmpty)
-        #expect(c.tick(.init(now: later, wanted: .design, waiters: [])) == [.stop(reason: "not used for 5 minutes", failed: false)])
+        #expect(c.tick(.init(now: later.addingTimeInterval(1), wanted: .design, waiters: [])).isEmpty,
+                "not stopped the moment the claim ends")
+        #expect(c.tick(.init(now: later.addingTimeInterval(5 * 60), wanted: .design, waiters: []))
+                == [.stop(reason: "not used for 5 minutes", failed: false)])
     }
 
     @Test func aWaitHoldsItsClaimOnlyWhileItWaits() async throws {
@@ -804,30 +839,170 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         speaking.release()
     }
 
-    @Test func theCheckIsNotLoadedWhileTheVoiceIsInUse() async throws {
+    /// The announcement that wakes the server is checked too: with the
+    /// check already downloaded, it is loaded first, as part of warming,
+    /// so by the time the voice model answers (which is when a waiting
+    /// announcement starts) the check answers as well. A later swap of the
+    /// voice model does not load it again or unload it.
+    @Test func aDownloadedCheckIsLoadedBeforeTheVoiceSoTheWakingAnnouncementIsChecked() async throws {
         let root = try scratch()
         let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
         let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
-        let cache = root.appendingPathComponent("hub")
-        let snapshot = cache.appendingPathComponent(AIVoiceListenBack.cacheFolderName)
-            .appendingPathComponent("snapshots").appendingPathComponent(AIVoiceListenBack.revision)
-        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
-        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        let cache = try downloadedCheck(root)
         let server = StandInModelServer()
-        let speaking = AIVoiceRuntime(layout: layout, supported: true, http: server, home: root, environment: [:], lock: "x")
-            .hold(.stock)
+        let download = StandInDownload { _ in }
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: server, launcher: CountingLauncher(),
+                                     home: root, environment: [:], lock: "x", clock: fastClock)
+        // The waking announcement: it holds its claim from before the
+        // server starts until it has spoken.
+        let speaking = runtime.hold(.stock)
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: download, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
+        let running = Task { await sup.run() }
+        defer { sup.requestStop("test over") }
+        let base = try await runtime.waitUntilReady(model: .stock, timeout: waitLeftSeconds(), poll: 0.01,
+                                                    holding: speaking)
+        #expect(await ServerListening(http: server).isReady(base: base),
+                "the check answers as soon as the voice does, while the announcement still holds its claim")
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id], "the check first, then the voice")
+        #expect(download.runs.isEmpty, "already downloaded")
+
+        // A design swaps the voice model; the check stays, and is loaded once.
+        speaking.release()
+        let design = runtime.hold(.design)
+        try runtime.start(model: .design)
+        await until { server.loads.count >= 3 }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id, AIVoiceModel.design.id])
+        #expect(server.unloads == [AIVoiceModel.stock.id], "the check is not unloaded with the voice model")
+        design.release()
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// A check that takes longer than the short bound to load is given up
+    /// on: the voice loads and the announcement plays unchecked, as it did
+    /// before. It is tried again only once nobody is waiting on the voice
+    /// or speaking in it (loading holds the server up), as before.
+    @Test func aCheckSlowerThanTheBoundIsLeftUntilTheVoiceIsFree() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = try downloadedCheck(root)
+        let server = StandInModelServer(slowOnce: [AIVoiceListenBack.modelID])
+        let runtime = AIVoiceRuntime(layout: layout, supported: true, http: server, home: root, environment: [:], lock: "x")
+        let speaking = runtime.hold(.stock)
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path],
+            checkerLoadBound: 0.05, log: { _ in })
+        let running = Task { await sup.run() }
+        defer { sup.requestStop("test over") }
+        await until { readStatus(layout)?.phase == .ready }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id],
+                "the check was given up on and the voice loaded; not tried again while an announcement holds the voice")
+        #expect(await runtime.readyServer(for: .stock) != nil, "the voice answers")
+        speaking.release()
+        await until { server.loads.count >= 3 }
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id, AIVoiceListenBack.modelID])
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// The check is loaded first only when the voice model is on the disk
+    /// too: a voice still to download can take minutes, and the check
+    /// would sit in memory all that time. Then it loads after the voice,
+    /// as before.
+    @Test func aVoiceStillToDownloadIsLoadedBeforeTheCheck() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = try downloadedCheck(root, voices: [])
+        let server = StandInModelServer()
         let sup = AIVoiceSupervisor(
             options: .init(folder: layout.root, model: .stock), http: server,
             doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
             servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
             listenBack: true, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
         let running = Task { await sup.run() }
-        await until { readStatus(layout)?.phase == .ready }
-        try await Task.sleep(for: .milliseconds(200))
-        #expect(server.loads == [AIVoiceModel.stock.id], "not while an announcement holds the voice")
-        speaking.release()
+        defer { sup.requestStop("test over") }
         await until { server.loads.count >= 2 }
         #expect(server.loads == [AIVoiceModel.stock.id, AIVoiceListenBack.modelID])
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// A load that ran past the bound may still finish on the server (it
+    /// goes on after the client hangs up). Then the check is there, and it
+    /// is not asked for a second time.
+    @Test func aCheckThatLoadedAfterTheBoundIsNotLoadedAgain() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = try downloadedCheck(root)
+        let server = StandInModelServer(slowButLoadsOnce: [AIVoiceListenBack.modelID])
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path],
+            checkerLoadBound: 0.05, log: { _ in })
+        let running = Task { await sup.run() }
+        defer { sup.requestStop("test over") }
+        await until { readStatus(layout)?.phase == .ready }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id], "no second load of the check")
+        sup.requestStop("test over")
+        #expect(await running.value == 0)
+    }
+
+    /// A stop while the check is loading ends the warm there: the voice is
+    /// not loaded after it, and the status says why it stopped.
+    @Test func aStopWhileTheCheckLoadsLoadsNothingMore() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = try downloadedCheck(root)
+        let server = StandInModelServer(slowOnce: [AIVoiceListenBack.modelID])
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: true, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path],
+            checkerLoadBound: 600, log: { _ in })
+        let running = Task { await sup.run() }
+        await until { server.loads == [AIVoiceListenBack.modelID] }
+        sup.requestStop("asked to stop")
+        #expect(await running.value == 0)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(server.loads == [AIVoiceListenBack.modelID], "the voice was not loaded after the stop")
+        #expect(readStatus(layout)?.phase == .idle)
+        #expect(readStatus(layout)?.detail == "asked to stop")
+    }
+
+    /// On a Mac without the memory for the check, nothing changes: only
+    /// the voice is loaded, though the check is on the disk.
+    @Test func withoutTheMemoryForItTheCheckIsNeverLoaded() async throws {
+        let root = try scratch()
+        let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
+        let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
+        let cache = try downloadedCheck(root)
+        let server = StandInModelServer()
+        let sup = AIVoiceSupervisor(
+            options: .init(folder: layout.root, model: .stock), http: server,
+            doorFile: DoorFile(url: root.appendingPathComponent("no-door.json")), installer: installer,
+            servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
+            listenBack: false, runner: StandInDownload { _ in }, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
+        let running = Task { await sup.run() }
+        await until { readStatus(layout)?.phase == .ready }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(server.loads == [AIVoiceModel.stock.id])
         sup.requestStop("test over")
         #expect(await running.value == 0)
     }
@@ -838,11 +1013,7 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
         let root = try scratch()
         let (layout, installer) = try installedLayout(root.appendingPathComponent("rt"))
         let links = AIVoiceSocketLinks(temporary: root.appendingPathComponent("tmp"), shared: root.appendingPathComponent("shared"))
-        let cache = root.appendingPathComponent("hub")
-        let snapshot = cache.appendingPathComponent(AIVoiceListenBack.cacheFolderName)
-            .appendingPathComponent("snapshots").appendingPathComponent(AIVoiceListenBack.revision)
-        try FileManager.default.createDirectory(at: snapshot, withIntermediateDirectories: true)
-        try Data().write(to: snapshot.appendingPathComponent("model.safetensors"))
+        let cache = try downloadedCheck(root)
         let server = StandInModelServer(failingIDs: [AIVoiceListenBack.modelID])
         let download = StandInDownload { _ in }
         let sup = AIVoiceSupervisor(
@@ -851,8 +1022,10 @@ private func supervisor(_ root: URL, model: AIVoiceModel, server: StandInModelSe
             servers: StandInServerLauncher(), clock: fastClock, links: links, watchesSignals: false,
             listenBack: true, runner: download, environment: ["HF_HUB_CACHE": cache.path], log: { _ in })
         let running = Task { await sup.run() }
-        await until { server.loads.count >= 2 }
+        await until { server.loads.count >= 3 }
         try await Task.sleep(for: .milliseconds(100))
+        #expect(server.loads == [AIVoiceListenBack.modelID, AIVoiceModel.stock.id, AIVoiceListenBack.modelID],
+                "tried before the voice, then once more when the voice was free, as before")
         #expect(download.runs.isEmpty, "already downloaded")
         #expect(readStatus(layout)?.phase == .ready)
         #expect(await AIVoiceRuntime(layout: layout, supported: true, http: server, home: root, environment: [:], lock: "x")
