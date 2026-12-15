@@ -516,12 +516,6 @@ checksum = "18f12cc9948ed9604230cdddc7c86e270f9401ccbe3c2e98a4378c5e7632212f"
 
 [[package]]
 name = "convert_case"
-version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
-
-[[package]]
-name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "633458d4ef8c78b72454de2d54fd6ab2e60f9e02be22f3c6104cdc8a4e0fceb9"
@@ -841,19 +835,6 @@ dependencies = [
 
 [[package]]
 name = "derive_more"
-version = "0.99.20"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6edb4b64a43d977b8e99788fe3a04d483834fba1215a7e02caa415b626497f7f"
-dependencies = [
- "convert_case 0.4.0",
- "proc-macro2",
- "quote",
- "rustc_version",
- "syn",
-]
-
-[[package]]
-name = "derive_more"
 version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d751e9e49156b02b44f9c1815bcb94b984cdcc4396ecc32521c739452808b134"
@@ -867,7 +848,7 @@ version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "799a97264921d8623a957f6c3b9011f3b5492f557bbb7a5a19b7fa6d06ba8dcb"
 dependencies = [
- "convert_case 0.10.0",
+ "convert_case",
  "proc-macro2",
  "quote",
  "rustc_version",
@@ -931,9 +912,9 @@ dependencies = [
 
 [[package]]
 name = "downcast-rs"
-version = "1.2.1"
+version = "2.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
 
 [[package]]
 name = "dyn-clonable"
@@ -1783,7 +1764,7 @@ dependencies = [
  "aes",
  "argon2",
  "cbc",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "hkdf",
  "hmac",
@@ -1874,7 +1855,7 @@ dependencies = [
  "bytes",
  "const-str",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "device-transfer",
  "displaydoc",
  "futures-util",
@@ -1920,7 +1901,7 @@ version = "0.1.0"
 source = "git+https://github.com/signalapp/libsignal?rev=8fc2113bda042fc972a166a24b974b0d34155c6c#8fc2113bda042fc972a166a24b974b0d34155c6c"
 dependencies = [
  "curve25519-dalek",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "libsignal-debug",
  "log",
@@ -2001,7 +1982,7 @@ dependencies = [
  "async-trait",
  "cbc",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "futures",
  "hex",
@@ -2067,7 +2048,7 @@ dependencies = [
  "bytes",
  "const-str",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "either",
  "futures",
@@ -2127,7 +2108,7 @@ dependencies = [
  "bytes",
  "const-str",
  "data-encoding-macro",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "either",
  "futures-util",
@@ -2196,7 +2177,7 @@ dependencies = [
  "bytes",
  "const-str",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "either",
  "futures-util",
@@ -2247,7 +2228,7 @@ dependencies = [
  "ctr",
  "data-encoding-macro",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "hex",
  "hkdf",
@@ -2326,14 +2307,14 @@ checksum = "670fdfda89751bc4a84ac13eaa63e205cf0fd22b4c9a5fbfa085b63c1f1d3a30"
 
 [[package]]
 name = "mediasan-common"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f73b5d28d38190d36e335021afe3ecac3f2149571a7ec004feb0802e3630b60"
+checksum = "e2913a8af018373c8062afe2823a7dcbffa67c9a2b81e40d8cf9df2fa259e695"
 dependencies = [
  "bytes",
- "derive_more 0.99.20",
+ "derive_more",
  "futures-util",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -2371,14 +2352,14 @@ dependencies = [
 
 [[package]]
 name = "mp4san"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0637bb2e621e8b14977db309b16c388a22a319742467e807c13658e81cd52d1"
+checksum = "7f065a39e3fc6a64ae2d86fc97f3a5c6aab21cec8120d8875ac634ac55832056"
 dependencies = [
  "bytes",
  "derive-where",
  "derive_builder",
- "derive_more 0.99.20",
+ "derive_more",
  "downcast-rs",
  "dyn-clonable",
  "futures-util",
@@ -2386,14 +2367,14 @@ dependencies = [
  "mediasan-common",
  "mp4san-derive",
  "paste",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
 name = "mp4san-derive"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bc567cf0f0ed75c95e2ae9a54935273442e245c3123fbe3a66bf4e5c06c0c09c"
+checksum = "9a3f26528f9bf620fa3c17bc9fb20b559ca2610d8a00ebea85a1049412335f12"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3348,7 +3329,7 @@ dependencies = [
  "aes",
  "cbc",
  "ctr",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "ghash",
  "hkdf",
@@ -4053,21 +4034,21 @@ dependencies = [
 
 [[package]]
 name = "webpsan"
-version = "0.5.3"
+version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "525981331586adcb12aca289a3ce9b2f11c25abebff980033169e0f08b725836"
+checksum = "81c6118de8ed6b46cd8a5f824d1a727b71bdb159deb41f6e833e207e47baca4c"
 dependencies = [
  "assert_matches",
  "bitflags",
  "bitstream-io",
  "bytes",
  "derive_builder",
- "derive_more 0.99.20",
+ "derive_more",
  "log",
  "mediasan-common",
  "num-integer",
  "num-traits",
- "thiserror 1.0.69",
+ "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -4424,7 +4405,7 @@ dependencies = [
  "const-str",
  "curve25519-dalek",
  "derive-where",
- "derive_more 2.1.1",
+ "derive_more",
  "displaydoc",
  "hex",
  "hkdf",
