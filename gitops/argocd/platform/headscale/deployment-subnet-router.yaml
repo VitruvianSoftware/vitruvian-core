@@ -55,7 +55,7 @@ spec:
         fsGroup: 1000
       containers:
         - name: subnet-router
-          image: tailscale/tailscale:v1.104.7
+          image: tailscale/tailscale:v1.106.6
           env:
             - name: KUBERNETES_SERVICE_HOST
               value: ""
