@@ -1301,7 +1301,7 @@ public object PhoneTools {
                           },
                       status =
                           BridgePolicy.statusWithInFlight(
-                              mapFeatureStatus(synthesizer.checkStatus(voice)),
+                              mapFeatureStatus(synthesizer.checkStatus(voice).status),
                               voice.name,
                               mlKitDownloadsInFlight),
                   )
@@ -1477,7 +1477,7 @@ public object PhoneTools {
                   BridgePolicy.MlKitVoiceCandidate(
                       name = voice.name,
                       languageTag = voice.locale.toLanguageTag(),
-                      status = mapFeatureStatus(synthesizer.checkStatus(voice)),
+                      status = mapFeatureStatus(synthesizer.checkStatus(voice).status),
                   )
                 }
             val selection = BridgePolicy.selectMlKitVoice(candidates, preferredVoice(context))
@@ -1638,8 +1638,8 @@ public object PhoneTools {
                   synthesizer
                       .synthesize(request)
                       .takeWhile { response ->
-                        if (response !is SpeechSynthesizerResponse.AudioAvailable ||
-                            !started.get()) {
+                        if ((response !is SpeechSynthesizerResponse.AudioAvailable &&
+                            response !is SpeechSynthesizerResponse.RangeStart) || !started.get()) {
                           // Kinds only, never the announcement text.
                           Log.d(
                               TTS_LOG_TAG,
@@ -1672,6 +1672,7 @@ public object PhoneTools {
                             startSignal.complete(Unit)
                             !unplugged.get()
                           }
+                          is SpeechSynthesizerResponse.RangeStart -> !unplugged.get()
                         }
                       }
                       .collect {}
