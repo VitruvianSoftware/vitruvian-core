@@ -471,7 +471,11 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
         let logStart = self.logStart
         let clock = self.clock
         let task = Task { [weak self] in
-            if let self, self.claimEarlyCheck() { await self.loadCheckBeforeVoice() }
+            if let self, self.claimEarlyCheck(before: model) {
+                await self.loadCheckBeforeVoice()
+                // Stopped meanwhile: load nothing more.
+                if Task.isCancelled { return }
+            }
             let began = clock.now()
             do {
                 for other in unload {
@@ -505,15 +509,17 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     }
 
     /// Whether to load the listen-back check now, before the first voice
-    /// model: once per server, on a Mac with the memory for it, when it is
-    /// already on the disk. A client starts on the voice the moment the
+    /// model: once per server, on a Mac with the memory for it, when it and
+    /// that voice model are both already on the disk (a voice still to
+    /// download can take minutes, with the check held in memory all that
+    /// time, so then the check loads after the voice as before). A client starts on the voice the moment the
     /// server lists it (`AIVoiceRuntime.readyServer`), so a check loaded
     /// after the voice misses the announcement that woke the server: it
     /// played whole, unchecked (2026-12-14, twice in one day). A first
     /// download still happens after the voice is ready (`startChecker`):
     /// it can take minutes, and no announcement waits on it.
-    private func claimEarlyCheck() -> Bool {
-        guard listenBack, runtime.listenBackDownloaded() else { return false }
+    private func claimEarlyCheck(before model: AIVoiceModel) -> Bool {
+        guard listenBack, runtime.listenBackDownloaded(), runtime.modelDownloaded(model) else { return false }
         return lock.withLock {
             guard !checkerTriedEarly, checkerTask == nil, !checkerClosed, stopReason == nil else { return false }
             checkerTriedEarly = true
@@ -588,6 +594,12 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
                         try await clock.sleep(Self.tick)
                     }
                     try Task.checkCancellation()
+                    // An earlier load that ran past its bound may have
+                    // finished on the server after all: it is not loaded twice.
+                    if await Self.isListed(AIVoiceListenBack.modelID, http: http) {
+                        self?.log("AI voice: the listen-back check is ready (it finished loading after its bound).")
+                        return
+                    }
                     var request = URLRequest(url: Self.modelURL(id: AIVoiceListenBack.modelID), timeoutInterval: 5 * 60)
                     request.httpMethod = "POST"
                     let (data, code) = try await http.send(request)
@@ -678,6 +690,15 @@ public final class AIVoiceSupervisor: @unchecked Sendable {
     private static func clipped(_ text: String) -> String {
         let one = text.replacingOccurrences(of: "\n", with: " ")
         return one.count > 300 ? String(one.prefix(300)) + "…" : one
+    }
+
+    /// Whether the server lists `id` as loaded (`GET /v1/models`).
+    static func isListed(_ id: String, http: AIVoiceHTTP) async -> Bool {
+        var request = URLRequest(url: AIVoiceServerRecord.baseURL.appendingPathComponent("v1/models"), timeoutInterval: 5)
+        request.httpMethod = "GET"
+        guard let (data, code) = try? await http.send(request), code == 200,
+              let loaded = AIVoiceRuntime.loadedModels(data) else { return false }
+        return loaded.contains(id)
     }
 
     private func markUnloaded(_ model: AIVoiceModel) {
