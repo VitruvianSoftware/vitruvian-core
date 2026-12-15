@@ -1,0 +1,4 @@
+# SHA-256 of Vitruvian Remote's release signing certificate. Every release must be
+# signed by exactly this certificate (tools/src/signing.rs). Never change it: a new
+# key means no installed copy can update.
+d5fca4b136dddfb660a38e2c725d65f7c1770c2930c171dc89c28c2794776674
