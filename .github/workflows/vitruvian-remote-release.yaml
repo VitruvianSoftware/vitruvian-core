@@ -22,7 +22,11 @@
 # 1. Authors release PRs from conventional commits under apps/mobile/vitruvian-remote/.
 # 2. When the release PR merges, cuts the GitHub Release (tag: vitruvian-remote-vX.Y.Z).
 # 3. Compiles the multi-ABI release APK on Linux, computes SHA-256 sidecars,
-#    and attaches them to the release.
+#    and attaches them to the release. Once the release key is pinned
+#    (apps/mobile/vitruvian-remote/release-signing-cert.sha256), the APK is
+#    built -c opt (not debuggable), signed with that key from the
+#    vitruvian-remote-release environment, and refused unless that key is its
+#    only signer (docs/release-signing.md).
 # 4. Builds the Mac extension for the Vitruvian app (macmenu's RemoteTool and
 #    the agent it runs) on macOS as one program for Apple silicon and Intel,
 #    zips it as VitruvianRemote-X.Y.Z-tool.zip with a SHA-256 sidecar, and
@@ -121,9 +125,16 @@ jobs:
 
   publish-package:
     needs: release-please
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    # Only from main: a hand-started run on another branch would run that
+    # branch's code with the release signing key. A re-run for an old release
+    # dispatches from main with `tag` and checks the tag out below.
+    if: ${{ github.ref == 'refs/heads/main' && always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    # The release signing key lives in this environment's secrets
+    # (infrastructure/pulumi/platform/repo-config/vitruvian_remote_release.go), so only
+    # this job, on main or a vitruvian-remote-v* tag, can read it.
+    environment: vitruvian-remote-release
     concurrency:
       group: vitruvian-remote-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
       cancel-in-progress: false
@@ -146,6 +157,10 @@ jobs:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Used only once apps/mobile/vitruvian-remote/release-signing-cert.sha256 is
+          # committed; from then on publish refuses an APK not signed by that certificate.
+          REMOTE_SIGNING_KEYSTORE_B64: ${{ secrets.REMOTE_SIGNING_KEYSTORE_B64 }}
+          REMOTE_SIGNING_KEYSTORE_PASSWORD: ${{ secrets.REMOTE_SIGNING_KEYSTORE_PASSWORD }}
         run: |
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp vitruvian_remote_tools_lib apps/mobile/vitruvian-remote/tools/src/lib.rs apps/mobile/vitruvian-remote/tools/src/publish_main.rs -O
           /tmp/vitruvian_remote_tools_lib

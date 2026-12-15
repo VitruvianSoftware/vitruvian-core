@@ -32,7 +32,10 @@ rust_library(
     name = "vitruvian_remote_tools_lib",
     srcs = [
         "src/lib.rs",
+        "src/ownership_proof.rs",
         "src/publish.rs",
+        "src/release_keygen.rs",
+        "src/signing.rs",
     ],
     crate_name = "vitruvian_remote_tools_lib",
     edition = "2021",
@@ -41,6 +44,22 @@ rust_library(
 rust_binary(
     name = "publish",
     srcs = ["src/publish_main.rs"],
+    edition = "2021",
+    deps = [":vitruvian_remote_tools_lib"],
+)
+
+# Creates the release signing key, once: //apps/mobile/vitruvian-remote/docs/release-signing.md.
+rust_binary(
+    name = "release-keygen",
+    srcs = ["src/release_keygen_main.rs"],
+    edition = "2021",
+    deps = [":vitruvian_remote_tools_lib"],
+)
+
+# The Android Developer Console's proof-of-key APK for registering the package.
+rust_binary(
+    name = "ownership-proof",
+    srcs = ["src/ownership_proof_main.rs"],
     edition = "2021",
     deps = [":vitruvian_remote_tools_lib"],
 )

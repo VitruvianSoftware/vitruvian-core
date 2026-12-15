@@ -32,6 +32,7 @@ nav:
   - Phone Bridge: phone-bridge.md
   - Agent Questions (design): agent-questions.md
   - Mac Agent API: macagent-api.md
+  - Release signing: release-signing.md
 
 markdown_extensions:
   - pymdownx.superfences:

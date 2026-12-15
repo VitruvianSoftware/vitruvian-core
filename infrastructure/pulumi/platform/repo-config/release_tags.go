@@ -62,6 +62,7 @@ const (
 	vitruvianTabsWebReleaseTagPattern   = "vitruvian-tabs-web-v*"
 	oauthUserInspectorReleaseTagPattern = "oauth-user-inspector-v*"
 	vitruvianCourierReleaseTagPattern   = "vitruvian-courier-v*"
+	vitruvianRemoteReleaseTagPattern    = "vitruvian-remote-v*"
 )
 
 var environmentTagPatterns = []string{
@@ -69,6 +70,7 @@ var environmentTagPatterns = []string{
 	vitruvianTabsWebReleaseTagPattern,
 	oauthUserInspectorReleaseTagPattern,
 	vitruvianCourierReleaseTagPattern,
+	vitruvianRemoteReleaseTagPattern,
 }
 
 // rollingTags are moved to main's HEAD by the beta/dev publishers, with the

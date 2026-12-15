@@ -18,4 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+pub mod ownership_proof;
 pub mod publish;
+pub mod release_keygen;
+pub mod signing;
