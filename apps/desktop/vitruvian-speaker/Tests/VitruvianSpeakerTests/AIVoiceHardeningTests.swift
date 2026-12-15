@@ -205,6 +205,27 @@ private func announcerConfig() -> SpeakerConfig {
                 == [.stop(reason: "not used for 5 minutes", failed: false)])
     }
 
+    /// An announcement is use for as long as it holds its claim, and the
+    /// idle time counts from when the claim ended, not from when it began.
+    /// On 2026-12-14 an announcement that started at 17:45:10 held its claim
+    /// until it timed out at 17:49:50; it wrote no "used" mark at the end (a
+    /// failed one never did), and the server stopped as idle at 17:50:11,
+    /// 21 s later, counting from the start.
+    @Test func theIdleClockCountsFromWhenTheLastClaimEnded() {
+        var c = core()
+        _ = c.tick(.init(now: start, wanted: .stock))
+        c.warmed(.stock, at: start)
+        let speaking = AIVoiceWaiter(model: .stock, pid: 4242, since: start)
+        let ended = start.addingTimeInterval(280)
+        #expect(c.tick(.init(now: ended, lastUsed: start, wanted: .stock, waiters: [speaking])).isEmpty,
+                "in use while the claim is held")
+        #expect(c.tick(.init(now: start.addingTimeInterval(301), lastUsed: start, wanted: .stock)).isEmpty,
+                "21 s after the announcement ended is not five idle minutes")
+        #expect(c.tick(.init(now: ended.addingTimeInterval(299), lastUsed: start, wanted: .stock)).isEmpty)
+        #expect(c.tick(.init(now: ended.addingTimeInterval(300), lastUsed: start, wanted: .stock))
+                == [.stop(reason: "not used for 5 minutes", failed: false)])
+    }
+
     @Test func itStopsWhenTheOtherSideIsChosen() {
         var app = core(door: .app)
         #expect(app.tick(.init(now: start, chosen: .extension, wanted: .stock))

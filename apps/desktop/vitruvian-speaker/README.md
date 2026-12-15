@@ -321,7 +321,8 @@ mlx-audio. Nothing you hear is sent anywhere.
 - **It frees its memory when idle.** The voice runs as a small local server
   that keeps one 4-bit model in memory at a time, about 2.4 GB (and caps MLX's
   Metal buffer cache). It stops after 5 minutes without an announcement (counted from
-  when it became ready, so a long first download never cuts it off), when the app
+  when the last announcement finished, or from when it became ready, so a long
+  first download never cuts it off), when the app
   quits, and when you switch between the app and the extension. The next
   announcement starts it again within seconds.
 - **Runs on the Apple silicon GPU (Metal), not the Neural Engine.** MLX executes
@@ -354,11 +355,14 @@ mlx-audio. Nothing you hear is sent anywhere.
   kept short: usually about 2 seconds before the first word, never more than
   4. A part that is not ready in time (a long first sentence, or another
   program busy on the GPU) plays unchecked as it arrives, as before, so the
-  check never adds a gap. The check's model is
-  downloaded after the voice model the first time (Settings shows *Ready;
-  downloading the listen-back check*), takes about 1.5 GB of memory next to
-  the voice, and is skipped on Macs with less than 16 GB. Until it is ready,
-  or if it cannot run, announcements play unchecked, as before.
+  check never adds a gap. Once downloaded, the check is loaded each time the
+  server starts, just before the voice, so the announcement that wakes the
+  server is checked too; that adds under a second to its wait. The check's
+  model is downloaded after the voice model the first time (Settings shows
+  *Ready; downloading the listen-back check*), takes about 1.5 GB of memory
+  next to the voice, and is skipped on Macs with less than 16 GB. Until it is
+  ready, or if it cannot run (or takes more than 10 seconds to load),
+  announcements play unchecked, as before.
 
 **Voices.** Three stock voices come with it: Aiden, Ryan and Serena. You can
 also make your own, from the command line for now (making them from Settings
