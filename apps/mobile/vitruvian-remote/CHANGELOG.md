@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.86](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.85...vitruvian-remote-v0.1.86) (2026-12-15)
+
+
+### Features
+
+* **vitruvian-remote:** pair by scanning one QR code, then a setup checklist ([#6594](https://github.com/VitruvianSoftware/vitruvian-core/issues/6594)) ([a40793f](https://github.com/VitruvianSoftware/vitruvian-core/commit/a40793f8859199b792f70e8d4043a9fb78d9bbb0))
+
 ## [0.1.85](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.84...vitruvian-remote-v0.1.85) (2026-12-15)
 
 
