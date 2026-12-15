@@ -650,10 +650,10 @@ fn test_catalog_await_release_starts_bump_even_on_partial_timeout() {
         .map(|v| v.py_str())
         .unwrap_or_default();
     assert!(
-        await_run.contains("bazel run //catalog:bump -- await")
+        await_run.contains("\"$RUNNER_TEMP/catalog\" await")
             && !await_run.contains("|| true")
             && !await_run.contains("|| :"),
-        "await step run must invoke `bazel run //catalog:bump -- await` directly so timeout exits nonzero; got {:?}",
+        "await step run must invoke `\"$RUNNER_TEMP/catalog\" await` directly so timeout exits nonzero; got {:?}",
         await_run
     );
 

@@ -82,15 +82,16 @@ jobs:
           ref: main
           persist-credentials: false
 
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
+      # The runner's own rustc builds the catalog tool; no Bazel to set up.
+      - name: Build the catalog tool
+        run: bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" catalog catalog/src/lib.rs catalog/src/bin/bump.rs
 
       - name: Wait for mirror release assets
         id: await
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bazel run //catalog:bump -- await
+        run: '"$RUNNER_TEMP/catalog" await'
 
   dispatch:
     needs: await
