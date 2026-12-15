@@ -927,39 +927,6 @@ fn has_full_repo_hash_key(key: &str) -> bool {
         && key.contains("hashFiles('MODULE.bazel', 'MODULE.bazel.lock', '.bazelversion')")
 }
 
-fn restore_keys_lines(content: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    let mut in_rk = false;
-    let mut rk_indent = 0usize;
-    for raw in content.lines() {
-        let line = raw.trim_end_matches('\r');
-        let s = strip(line);
-        if s.is_empty() || s.starts_with('#') {
-            continue;
-        }
-        let ind = indent(line);
-        if let Some(rest) = s.strip_prefix("restore-keys:") {
-            let inline = rest.trim();
-            if inline != "|" && inline != ">" && !inline.is_empty() {
-                out.push(inline.to_string());
-                in_rk = false;
-            } else {
-                in_rk = true;
-                rk_indent = ind;
-            }
-            continue;
-        }
-        if in_rk {
-            if ind > rk_indent {
-                out.push(s.to_string());
-            } else {
-                in_rk = false;
-            }
-        }
-    }
-    out
-}
-
 fn is_bazel_repo_cache_path(path_val: &str) -> bool {
     let lower = path_val.to_ascii_lowercase();
     lower.contains("bazel-repo")

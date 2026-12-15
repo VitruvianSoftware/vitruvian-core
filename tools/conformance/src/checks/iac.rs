@@ -1546,7 +1546,7 @@ pub fn check_copybara_export_awaits_key_rotation(ctx: &Context) {
     let wf_dir = format!("{}/.github/workflows", ctx.root);
     let why = "a key mapped before the apply finishes is the old one once the apply replaces it: the export is refused at the push step (Permission denied (publickey)), as on 2026-11-13 after #4661";
     let mut failed = false;
-    let mut fail = |file: &str, found: &str, canon: &str, note: &str, fix: &str| {
+    let fail = |file: &str, found: &str, canon: &str, note: &str, fix: &str| {
         ctx.emit_fail("copybara", file, found, canon, note, fix);
     };
 
