@@ -13,6 +13,7 @@ Runbooks and incident records for operating the apps and the platform. Orientati
 | [Foundation teardown & redeploy](foundation-teardown-redeploy-runbook.md) | Ordered teardown + fresh provision of the GCP foundation |
 | [MinIO drive migration](minio-drive-migration-runbook.md) | Move an erasure drive between nodes (local-path PV re-pin + heal) |
 | [Fedora node recovery](fedora-node-recovery-runbook.md) | Out-of-band power cycle, Wake-on-LAN, rpm-ostree iSCSI fix, and k8s recovery for node `fedora` |
+| [Fedora freeze PagerDuty runbook](../runbooks/fedora-node-freeze-recovery.md) | Structured PagerDuty runbook for automated fedora freeze recovery (`pdctl`) |
 
 ## Incidents
 
