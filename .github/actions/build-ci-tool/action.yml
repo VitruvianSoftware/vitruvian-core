@@ -42,7 +42,9 @@
 # `source-root`, output `path`.
 # Optional input `deps`: extra std-only crates the tool's lib needs, built
 # first and passed with --extern. Only the names in the step's `case` are
-# accepted, each at its one known path.
+# accepted, each at its one known path. They build in the order given, and
+# each sees shell_compat and the deps before it, so a dep that uses another
+# (go_test_with_retry uses transient_lib) is listed after it.
 #
 # The homelab queue runner's image carries no Rust toolchain; GitHub's ubuntu
 # images do. On a self-hosted runner (RUNNER_ENVIRONMENT=self-hosted) with no
@@ -66,8 +68,9 @@ inputs:
     required: true
   deps:
     description: >-
-      Space-separated extra crates the tool's lib uses, built first:
-      transient_lib (tools/ci/src/transient_lib) or appset_render
+      Space-separated extra crates the tool's lib uses, built first and in
+      order: transient_lib (tools/ci/src/transient_lib), go_test_with_retry
+      (tools/ci/src/go_test_with_retry, after transient_lib) or appset_render
       (tools/gitops/appset-render). Empty for a tool that needs only
       shell-compat.
     required: false
@@ -117,9 +120,10 @@ runs:
         for dep in ${dep_list[@]+"${dep_list[@]}"}; do
           case "$dep" in
             transient_lib) dep_srcs+=("$src/ci/src/transient_lib/lib.rs") ;;
+            go_test_with_retry) dep_srcs+=("$src/ci/src/go_test_with_retry/lib.rs") ;;
             appset_render) dep_srcs+=("$src/gitops/appset-render/src/lib.rs") ;;
             *)
-              echo "::error::build-ci-tool: unknown dep '$dep' (known: transient_lib appset_render)"
+              echo "::error::build-ci-tool: unknown dep '$dep' (known: transient_lib go_test_with_retry appset_render)"
               exit 1
               ;;
           esac
@@ -146,9 +150,9 @@ runs:
         externs=()
         for i in "${!dep_names[@]}"; do
           if [ -n "$(find -L "$(dirname "${dep_srcs[$i]}")" -name '*.rs' -exec grep -l vitruvian_pycompat {} + 2>/dev/null || true)" ]; then
-            bash "$root/packages/pycompat/vitruvian-pycompat/rustc-build.sh" --lib "$out" "${dep_names[$i]}" "${dep_srcs[$i]}" -O
+            bash "$root/packages/pycompat/vitruvian-pycompat/rustc-build.sh" --lib "$out" "${dep_names[$i]}" "${dep_srcs[$i]}" -O -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"}
           else
-            rustc --edition 2021 -O --crate-type lib --crate-name "${dep_names[$i]}" "${dep_srcs[$i]}" -o "$out/lib${dep_names[$i]}.rlib"
+            rustc --edition 2021 -O --crate-type lib --crate-name "${dep_names[$i]}" "${dep_srcs[$i]}" -L "$out" --extern shell_compat="$out/libshell_compat.rlib" ${externs[@]+"${externs[@]}"} -o "$out/lib${dep_names[$i]}.rlib"
           fi
           externs+=(--extern "${dep_names[$i]}=$out/lib${dep_names[$i]}.rlib")
         done

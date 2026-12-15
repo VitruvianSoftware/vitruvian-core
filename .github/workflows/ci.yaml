@@ -813,7 +813,11 @@ jobs:
           # History for the path gates only; see build-test's checkout.
           filter: blob:none
 
+      # Only the naming linter's tests need Bazel. The lanes check below is
+      # built with the runner's rustc, so a PR that only trips go-test-lanes
+      # skips the Bazel setup (and its cache restores) entirely.
       - name: Set up Bazel
+        if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
         uses: ./.github/actions/setup-bazel
 
       - name: Bazel test naming linter harness
@@ -830,15 +834,25 @@ jobs:
       # #4205 found 22 such modules under packages/pulumi/examples. A `bazel
       # run`, not a test: it re-walks the tree, and a cached test result would
       # not. Its verdict depends only on the files the `go-test-lanes` filter
-      # in `changes` lists, so a PR that changes none of them skips it.
+      # in `changes` lists, so a PR that changes none of them skips it. Built
+      # with the runner's rustc (no Bazel), the same tool
+      # //tools/ci:go_test_lanes builds; //tools/ci:build_ci_tool_test proves
+      # the two agree.
+      - name: Build //tools/ci:go_test_lanes (no Bazel)
+        id: go-test-lanes-bin
+        if: needs.changes.result != 'success' || needs.changes.outputs.go-test-lanes != 'false'
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: go_test_lanes
+          deps: transient_lib go_test_with_retry
+
       - name: Every Go test is run by a CI lane
         if: needs.changes.result != 'success' || needs.changes.outputs.go-test-lanes != 'false'
+        env:
+          GO_TEST_LANES: ${{ steps.go-test-lanes-bin.outputs.path }}
         run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel run "${cache[@]}" //tools/ci:go_test_lanes
+          set -euo pipefail
+          "$GO_TEST_LANES" "$GITHUB_WORKSPACE"
 
   dupcheck:
     # Flags code added in a PR or merge-queue commit that duplicates 12+
@@ -1253,6 +1267,8 @@ jobs:
               - 'tools/ci/src/transient_lib/**'
               # go_test_lanes links //tools/shell-compat:shell_compat.
               - 'tools/shell-compat/**'
+              # lint-naming builds it with build-ci-tool's rustc lines.
+              - '.github/actions/build-ci-tool/**'
               - '.github/workflows/ci.yaml'
             # What each required lint check reads. Every one builds its tool
             # with build-ci-tool (tools/ci/src + tools/shell-compat), and the

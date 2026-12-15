@@ -61,6 +61,7 @@ _BUILD_CI_TOOLS = [
     "foundation_leaf_guard",
     "gitops_validate",
     "gitops_values_render",
+    "go_test_lanes",
     "go_test_with_retry",
     "image_bump_changelog",
     "image_sbom_scan",
@@ -95,6 +96,8 @@ rust_test(
         "//tools/shell-compat:src/lib.rs",
         # What the action's `deps` input may name (plus shared pycompat).
         "src/transient_lib/lib.rs",
+        # go_test_lanes compiles it in with include_str!.
+        "src/go_test_lanes/allowlist.txt",
         "//packages/pycompat/vitruvian-pycompat:srcs",
         "//tools/gitops/appset-render:srcs",
         "@rules_rust//rust/toolchain:current_rust_stdlib_files",
