@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.55.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.0...vitruvian-speaker-v1.55.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** check the announcement that wakes the AI voice ([#6598](https://github.com/VitruvianSoftware/vitruvian-core/issues/6598)) ([6c091f8](https://github.com/VitruvianSoftware/vitruvian-core/commit/6c091f87aa384d426a3834f4ed748e312110eac6))
+* **vitruvian-speaker:** say hashes, constant names, paths and timestamps in a form the voice reads right ([#6601](https://github.com/VitruvianSoftware/vitruvian-core/issues/6601)) ([19f8b4a](https://github.com/VitruvianSoftware/vitruvian-core/commit/19f8b4aaa450bc295b4ab3eeba58f25bf2b44f00))
+
 ## [1.55.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.54.0...vitruvian-speaker-v1.55.0) (2026-12-12)
 
 
