@@ -23,7 +23,7 @@
 #
 # Who merges it: this workflow arms auto-merge on the pull request, at the
 # commit it pushed, so the merge queue merges it once its checks pass
-# (//tools/ci:site_pr_automerge). Not when a person holds it with
+# (tools/ci/src/site_pr_automerge). Not when a person holds it with
 # do-not-automerge or needs-human, or leaves it a draft.
 name: site-sync-downloads
 
@@ -43,7 +43,6 @@ concurrency:
 jobs:
   sync-downloads:
     runs-on: ubuntu-26.04
-    # Bazel builds the auto-merge helper below; a cold cache needs the room.
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,9 +50,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # For //tools/ci:site_pr_automerge, which arms auto-merge on the PR.
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
+      # The auto-merge helper (tools/ci/src/site_pr_automerge), built with the
+      # runner's own rustc; no Bazel to set up.
+      - name: Build site_pr_automerge
+        id: site-pr-automerge-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: site_pr_automerge
 
       - name: Mint App token for PR operations
         id: app-token
@@ -78,6 +81,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
+          SITE_PR_AUTOMERGE: ${{ steps.site-pr-automerge-bin.outputs.path }}
         run: |
           set -euo pipefail
 
@@ -96,7 +100,7 @@ jobs:
 
           # Off before the push: an arming made for an earlier commit must not
           # carry this one. It is armed again below, at this commit only.
-          bazel run //tools/ci:site_pr_automerge -- disarm --branch "$branch"
+          "$SITE_PR_AUTOMERGE" disarm --branch "$branch"
 
           git checkout -B "$branch"
           git add apps/web/vitruviansoftware-dev/_data/downloads.yml
@@ -125,4 +129,4 @@ jobs:
               --head "$branch"
           fi
 
-          bazel run //tools/ci:site_pr_automerge -- arm --branch "$branch" --sha "$sha"
+          "$SITE_PR_AUTOMERGE" arm --branch "$branch" --sha "$sha"

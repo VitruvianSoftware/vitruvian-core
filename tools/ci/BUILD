@@ -84,6 +84,7 @@ _BUILD_CI_TOOLS = [
     "resolve_deploy_base",
     "resolve_unit_bases",
     "secret_scan",
+    "site_pr_automerge",
 ]
 
 rust_test(
