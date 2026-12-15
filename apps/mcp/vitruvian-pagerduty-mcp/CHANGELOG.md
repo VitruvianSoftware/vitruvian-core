@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.8...vitruvian-pagerduty-mcp-v0.1.9) (2026-12-15)
+
+
+### Bug Fixes
+
+* **pagerduty-mcp:** reload config.json on each MCP tool call ([#6618](https://github.com/VitruvianSoftware/vitruvian-core/issues/6618)) ([51b538a](https://github.com/VitruvianSoftware/vitruvian-core/commit/51b538a3b19e21c3a1b577ea5aa29ac8f1f01671))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pagerduty-mcp-v0.1.7...vitruvian-pagerduty-mcp-v0.1.8) (2026-12-14)
 
 
