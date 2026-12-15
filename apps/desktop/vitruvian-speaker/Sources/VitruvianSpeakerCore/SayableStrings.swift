@@ -65,22 +65,43 @@ public enum SayableStrings {
         let s = sayUUIDs(text)
         guard let regex = try? NSRegularExpression(pattern: "\\S+") else { return s }
         let ns = s as NSString
-        var out = ""
+        // Gaps and words, in order, so a word can fix the article before it.
+        var pieces: [String] = []
         var last = 0
-        var previous = ""
+        var previous: (index: Int, lead: String, core: String, trail: String)?
         for match in regex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
-            out += ns.substring(with: NSRange(location: last, length: match.range.location - last))
+            pieces.append(ns.substring(with: NSRange(location: last, length: match.range.location - last)))
             let word = ns.substring(with: match.range)
             let (lead, core, trail) = peel(word)
-            if !core.isEmpty, let said = say(core, after: previous) {
-                out += lead + said + trail
-            } else {
-                out += word
+            var said = core.isEmpty ? nil : say(core, after: previous?.trail.isEmpty == true ? previous!.core.lowercased() : "")
+            // "a" or "an" before "an 18-character code": one article, the
+            // one that fits the number.
+            if let phrase = said, let before = previous, before.trail.isEmpty, lead.isEmpty,
+               ["a", "an"].contains(before.core.lowercased()),
+               let space = phrase.firstIndex(of: " "), ["a", "an"].contains(String(phrase[..<space])) {
+                var article = String(phrase[..<space])
+                if before.core.first?.isUppercase == true { article = article.prefix(1).uppercased() + article.dropFirst() }
+                pieces[before.index] = before.lead + article + before.trail
+                said = String(phrase[phrase.index(after: space)...])
             }
-            previous = core.lowercased()
+            pieces.append(said.map { lead + $0 + trail } ?? word)
+            previous = (pieces.count - 1, lead, core, trail)
             last = match.range.location + match.range.length
         }
-        return out + ns.substring(from: last)
+        pieces.append(ns.substring(from: last))
+        return pieces.joined()
+    }
+
+    /// How long `text` was as written, for the speech length cap: a short
+    /// hash said letter by letter ("B 4 6 1 E 9 A 6") counts as the
+    /// characters it was, on top of `SpeakableNames.writtenLength`.
+    public static func writtenLength(_ text: String) -> Int {
+        var length = SpeakableNames.writtenLength(text)
+        guard let regex = try? NSRegularExpression(pattern: "(?<![\\w])(?:[0-9A-F] ){6,11}[0-9A-F](?![\\w])") else { return length }
+        for match in regex.matches(in: text, range: NSRange(location: 0, length: (text as NSString).length)) {
+            length -= match.range.length / 2
+        }
+        return length
     }
 
     /// One word, without its brackets and punctuation; nil to leave it.
@@ -109,8 +130,14 @@ public enum SayableStrings {
         if count <= 12 { return spelled(Substring(word)) }
         let ends = "starting \(spelled(word.prefix(4))) and ending \(spelled(word.suffix(4)))"
         if codeNouns.contains(previous) { return ends }
-        if ["a", "an", "the"].contains(previous) { return "\(count)-character code \(ends)" }
-        return "a \(count)-character code \(ends)"
+        if previous == "the" { return "\(count)-character code \(ends)" }
+        return "\(article(for: count)) \(count)-character code \(ends)"
+    }
+
+    /// "an 18", "an 80", "a 64".
+    static func article(for number: Int) -> String {
+        let digits = String(number)
+        return digits.hasPrefix("8") || number == 11 || number == 18 ? "an" : "a"
     }
 
     /// "b461" as "B 4 6 1".
@@ -119,20 +146,32 @@ public enum SayableStrings {
     }
 
     /// A UUID, with dashes or with the spaces `SpeakableNames` leaves
-    /// between its parts. Not one inside a path or a file name ("…/<uuid>/…",
-    /// "<uuid>.json"): that is the path's to say.
+    /// between its parts: "an ID starting … and ending …", or after "the
+    /// UUID" just "starting … and ending …". Not one inside a path or a file
+    /// name ("…/<uuid>/…", "<uuid>.json"): that is the path's to say.
     static func sayUUIDs(_ text: String) -> String {
         let hex = "[0-9a-f]"
-        let pattern = "(?<![0-9A-Za-z_./-])(\(hex){8})([- ])\(hex){4}\\2\(hex){4}\\2\(hex){4}\\2\(hex){8}(\(hex){4})"
+        let pattern = "(?:\\b(uuid|guid|id|a|an|the)( +))?"
+            + "(?<![0-9A-Za-z_./-])(\(hex){8})([- ])\(hex){4}\\4\(hex){4}\\4\(hex){4}\\4\(hex){8}(\(hex){4})"
             + "(?![0-9A-Za-z_/-]|\\.\\w)"
         guard text.count >= 36, let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return text }
         let ns = text as NSString
         var result = text
         for match in regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
             guard let range = Range(match.range, in: result) else { continue }
-            let first = ns.substring(with: match.range(at: 1)).prefix(4)
-            let end = ns.substring(with: match.range(at: 3))
-            result.replaceSubrange(range, with: "an ID starting \(spelled(first)) and ending \(spelled(Substring(end)))")
+            let ends = "starting \(spelled(ns.substring(with: match.range(at: 3)).prefix(4))) "
+                + "and ending \(spelled(Substring(ns.substring(with: match.range(at: 5)))))"
+            var said = "an ID " + ends
+            if match.range(at: 1).location != NSNotFound {
+                let word = ns.substring(with: match.range(at: 1))
+                let gap = ns.substring(with: match.range(at: 2))
+                switch word.lowercased() {
+                case "the": said = word + gap + "ID " + ends
+                case "a", "an": said = (word.first!.isUppercase ? "An" : "an") + gap + "ID " + ends
+                default: said = word + gap + ends
+                }
+            }
+            result.replaceSubrange(range, with: said)
         }
         return result
     }
@@ -175,19 +214,30 @@ public enum SayableStrings {
 
     /// Parts of a constant name kept in capitals: the voice spells them.
     static let acronyms: Set<String> = [
-        "AI", "API", "AWS", "CD", "CI", "CLI", "CPU", "DB", "DNS", "GCP", "GPU", "HTTP", "HTTPS", "ID", "IP", "JWT",
-        "LLM", "MCP", "OS", "PR", "SDK", "SQL", "SSH", "SSL", "TLS", "TTS", "UI", "URL", "UTC",
+        "API", "AWS", "CLI", "CPU", "CSV", "DNS", "GCP", "GPU", "HDMI", "HTML", "HTTP", "HTTPS", "IAM", "JSON", "JWT",
+        "KMS", "LAN", "LLM", "MCP", "NFC", "NTP", "PDF", "RAM", "SDK", "SMS", "SQL", "SSD", "SSH", "SSL", "TCP", "TLS",
+        "TTS", "UDP", "URL", "USB", "UTC", "VPC", "VPN", "XML", "YAML",
+    ]
+
+    /// Two-letter English words, said as words; other two-letter parts
+    /// ("HF", "ID", "CI") are taken for acronyms.
+    static let shortWords: Set<String> = [
+        "AN", "AS", "AT", "BE", "BY", "DO", "GO", "IF", "IN", "IS", "IT", "ME", "MY", "NO", "OF", "ON", "OR", "SO",
+        "TO", "UP", "US", "WE",
     ]
 
     /// "REMOTE_SIGNING_KEYSTORE_PASSWORD" as "remote signing keystore
-    /// password". A name of capitals and underscores with a part of three
-    /// letters or more; "A_B", "USB" and "HF_HOME=1" stay.
+    /// password", "USB C", "do not track". A name of capitals and
+    /// underscores with a part of three letters or more; "A_B", "USB" and
+    /// "HF_HOME=1" stay.
     static func constantName(_ word: String) -> String? {
         guard word.contains("_"), matches(word, "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$") else { return nil }
         let parts = word.split(separator: "_").map(String.init)
         guard parts.contains(where: { $0.filter(\.isLetter).count >= 3 }) else { return nil }
         return parts.map { part in
-            part.count <= 2 || part.contains(where: \.isNumber) || acronyms.contains(part) ? part : part.lowercased()
+            let keep = part.count == 1 || part.contains(where: \.isNumber) || acronyms.contains(part)
+                || (part.count == 2 && !shortWords.contains(part))
+            return keep ? part : part.lowercased()
         }.joined(separator: " ")
     }
 
@@ -198,6 +248,9 @@ public enum SayableStrings {
         "apps", "packages", "tools", "docs", "src", "Sources", "Tests", "infrastructure", "gitops", "scripts",
         "testdata", "cmd", "internal", "pkg", ".github", ".claude", ".gemini", ".agents",
     ]
+
+    /// Branches a ref names without a dash or a digit.
+    static let branchNames: Set<String> = ["main", "master", "develop", "trunk", "HEAD"]
 
     /// Extensions that make a last part a file: code, documents, config.
     /// Not "js": "bun/deno/node.js" is a list.
@@ -221,7 +274,10 @@ public enum SayableStrings {
         guard parts.count >= 2, let last = parts.last,
               parts.dropLast().allSatisfy({ matches($0, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*$") }),
               matches(last, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9._-]+)?$") else { return nil }
-        if !label, ["origin", "upstream"].contains(parts[0]), !last.contains(":") {
+        // A git ref, when its branch looks like one: "upstream/downstream"
+        // and "origin/destination" are pairs of words.
+        if !label, ["origin", "upstream"].contains(parts[0]), !last.contains(":"),
+           parts.count >= 3 || branchNames.contains(last) || last.contains(where: { "-_.0123456789".contains($0) }) {
             return parts[0] + " " + last
         }
         let folders = parts.dropLast()

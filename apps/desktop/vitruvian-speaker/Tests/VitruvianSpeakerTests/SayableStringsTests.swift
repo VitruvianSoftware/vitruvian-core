@@ -120,8 +120,12 @@ import Testing
                 == "Merged as commit starting 3 F 9 A and ending A 4 B 5 today.")
         #expect(say("sha256 0123456789abcdef0123456789abcdef matches")
                 == "sha256 starting 0 1 2 3 and ending C D E F matches")
-        // After an article, the article stays and is not doubled.
+        // After an article, the article is not doubled, and fits the number.
         #expect(say("It printed the 0123456789abcdef0123 value") == "It printed the 20-character code starting 0 1 2 3 and ending 0 1 2 3 value")
+        #expect(say("Paste an 0f3a9c2b8d7e6f5a4b3c2d1e here.") == "Paste a 24-character code starting 0 F 3 A and ending 2 D 1 E here.")
+        #expect(say("An 0f3a9c2b8d7e6f5a4b3c2d1e it is.") == "A 24-character code starting 0 F 3 A and ending 2 D 1 E it is.")
+        #expect(say("Use 0f3a9c2b8d7e6f5a4b now") == "Use an 18-character code starting 0 F 3 A and ending 5 A 4 B now")
+        #expect(say("Use a 0f3a9c2b8d7e6f5a4b now") == "Use an 18-character code starting 0 F 3 A and ending 5 A 4 B now")
         #expect(say("Uppercase D5FCA4B136DDDFB660A38E2C725D65F7 too.")
                 == "Uppercase a 32-character code starting D 5 F C and ending 6 5 F 7 too.")
     }
@@ -153,6 +157,10 @@ import Testing
         #expect(say("session f09ced1e cf22 419a 80cf 6e4c66bab984 ended")
                 == "session an ID starting F 0 9 C and ending B 9 8 4 ended")
         #expect(say("Ended f09ced1e-cf22-419a-80cf-6e4c66bab984.") == "Ended an ID starting F 0 9 C and ending B 9 8 4.")
+        // After a word that already says what it is, no "an ID".
+        #expect(say("Use the UUID f09ced1e-cf22-419a-80cf-6e4c66bab984 here.")
+                == "Use the UUID starting F 0 9 C and ending B 9 8 4 here.")
+        #expect(say("session id f09ced1e-cf22-419a-80cf-6e4c66bab984") == "session id starting F 0 9 C and ending B 9 8 4")
         // A folder in a path is the path's business (clip 207): rewritten in
         // place, it ate the character after it.
         let path = "/private/tmp/claude-501/x/f09ced1e-cf22-419a-80cf-6e4c66bab984/scratchpad/claude_desktop_config.json"
@@ -187,6 +195,11 @@ import Testing
         #expect(say("O_APPEND") == "O append")
         #expect(say("HF_HUB_OFFLINE=1") == "HF_HUB_OFFLINE=1")  // an assignment is a command; left alone
         #expect(say("S3_BUCKET_NAME") == "S3 bucket name")
+        // Short English words are words; known acronyms stay in capitals
+        // (found in review: "USB_C" was "usb C", "DO_NOT" "DO not").
+        #expect(say("USB_C") == "USB C")
+        #expect(say("DO_NOT_TRACK") == "do not track")
+        #expect(say("HF_HOME") == "HF home")
     }
 
     @Test func capitalsWithoutAnUnderscoreOrWithoutAWordStay() {
@@ -223,6 +236,11 @@ import Testing
         #expect(say("origin/main, then") == "origin main, then")
         #expect(say("upstream/main") == "upstream main")
         #expect(say("origin/feat/sayable-strings") == "origin sayable-strings")
+        #expect(say("origin/release-1.2") == "origin release-1.2")
+        // A pair of words is prose, not a ref (found in review).
+        for text in ["upstream/downstream", "origin/destination", "upstream/feature"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
     }
 
     @Test func listsRoutesAndOtherSlashesStay() {
@@ -253,6 +271,21 @@ import Testing
             let cleaned = GoogleHomeClient.cleanForSpeech(text, length: .full)
             #expect(GoogleHomeClient.cleanForSpeech(cleaned, length: .full) == cleaned)
         }
+    }
+
+    @Test func theCapStillChoosesSentencesByWhatWasWritten() {
+        // Found in review: run after the cap, a spelled hash pushed the text
+        // past it, and a second clean (the Stop hook cleans twice) dropped
+        // sentences. The cap counts a spelled hash as the characters it was.
+        let reply = Array(repeating: "Commit b461e9a6 landed.", count: 60).joined(separator: " ")
+        for length in [SpeechLength.full, .summary, .headline] {
+            let once = GoogleHomeClient.cleanForSpeech(reply, length: length)
+            let written = GoogleHomeClient.cleanForSpeech(reply, length: length, sayable: false)
+            #expect(GoogleHomeClient.cleanForSpeech(once, length: length) == once, "\(length)")
+            #expect(once.components(separatedBy: "landed.").count == written.components(separatedBy: "landed.").count,
+                    "\(length) said a different number of sentences")
+        }
+        #expect(SayableStrings.writtenLength("Commit B 4 6 1 E 9 A 6 landed.") == "Commit b461e9a6 landed.".count)
     }
 
     @Test func aLongRunOfSymbolsIsLeftAloneQuickly() {
