@@ -36,7 +36,9 @@ ANDROID_HOME=<your Android SDK> bazel run //apps/mobile/vitruvian-remote/tools:v
 It reads the live update feed the app reads, downloads the APK it names, and passes only if the
 file's size and SHA-256 match the feed, it is `dev.vitruvian.remote` at the feed's version, and the
 same signing checks as above hold. `--feed <https url>` checks another copy of the feed instead.
-Nothing is installed; the download is deleted afterwards.
+Nothing is installed; the download is deleted afterwards, unless you pass `--save <apk>`: then,
+only if every check passes, the checked file is kept there, so a phone can be given exactly that
+file (for example the one-time reinstall below, over `adb install`).
 
 ## Creating the key (once)
 
