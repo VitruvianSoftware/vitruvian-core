@@ -36,6 +36,7 @@ rust_library(
         "src/publish.rs",
         "src/release_keygen.rs",
         "src/signing.rs",
+        "src/verify_release.rs",
     ],
     crate_name = "vitruvian_remote_tools_lib",
     edition = "2021",
@@ -60,6 +61,14 @@ rust_binary(
 rust_binary(
     name = "ownership-proof",
     srcs = ["src/ownership_proof_main.rs"],
+    edition = "2021",
+    deps = [":vitruvian_remote_tools_lib"],
+)
+
+# Checks the release phones are offered: the live feed, its APK, and the signer.
+rust_binary(
+    name = "verify-release",
+    srcs = ["src/verify_release_main.rs"],
     edition = "2021",
     deps = [":vitruvian_remote_tools_lib"],
 )
