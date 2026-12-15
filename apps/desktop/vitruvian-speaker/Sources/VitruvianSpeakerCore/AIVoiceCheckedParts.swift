@@ -659,8 +659,10 @@ extension AIVoiceSpeaker {
         // voice says the part. It is made about twice as fast as it is
         // spoken, so it plays as it is made, as soon as it has audio; the
         // player keeps it queued behind any audio still playing.
+        // Asked when it is asked for, not when its stream is set up.
+        let asked = clock.now()
         let mac = PartFeed(audio: setup.renderer.stream(text, voiceID: setup.macVoice), limit: .max, progress: progress,
-                           began: clock.now(), endOnLateError: true)
+                           began: asked, endOnLateError: true)
         guard current.set(mac) else { throw CancellationError() }
         let macError: Error
         do {
