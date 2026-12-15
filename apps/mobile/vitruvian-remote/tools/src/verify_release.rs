@@ -30,7 +30,9 @@
 //!
 //! The signing checks are the ones the release job runs before uploading
 //! ([`signing::check_release`]); this runs them again on the published file.
-//! Nothing is installed or changed; the download is removed afterwards.
+//! Nothing is installed or changed. The download is removed afterwards unless
+//! `--save <apk>` is given: then, and only when every check passes, the checked
+//! file is copied there, so what you install is exactly what was checked.
 
 use std::env;
 use std::fs;
@@ -192,11 +194,18 @@ fn verify(args: &[String]) -> Result<(), String> {
     let repo = env::var("BUILD_WORKSPACE_DIRECTORY")
         .map(PathBuf::from)
         .map_err(|_| "run me with `bazel run`".to_string())?;
-    let feed_url = args
-        .windows(2)
-        .find(|w| w[0] == "--feed")
-        .map(|w| w[1].as_str())
-        .unwrap_or(LIVE_FEED);
+    let feed_url = arg_value(args, "--feed").unwrap_or(LIVE_FEED);
+    let save = arg_value(args, "--save").map(|p| {
+        let p = Path::new(p);
+        if p.is_absolute() {
+            p.to_path_buf()
+        } else {
+            env::var("BUILD_WORKING_DIRECTORY")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| repo.clone())
+                .join(p)
+        }
+    });
     let pinned = signing::pinned_fingerprint(&repo.join("apps/mobile/vitruvian-remote"))?
         .ok_or("there is no pinned release certificate to check against")?;
     let android_home = env::var("ANDROID_HOME")
@@ -238,7 +247,18 @@ fn verify(args: &[String]) -> Result<(), String> {
         "PASS: {} is the release phones are offered, signed with the release key.",
         feed.version
     );
+    if let Some(to) = save {
+        fs::copy(&apk, &to).map_err(|e| format!("cannot save to {}: {e}", to.display()))?;
+        println!("Saved    {}", to.display());
+    }
     Ok(())
+}
+
+/// The value after `flag`, if given.
+pub fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
 }
 
 #[cfg(test)]
@@ -255,6 +275,18 @@ mod tests {
     }
 
     const BADGING: &str = "package: name='dev.vitruvian.remote' versionCode='183' versionName='0.1.83' platformBuildVersionName='16'\nsdkVersion:'26'\n";
+
+    #[test]
+    fn flags_take_the_value_after_them() {
+        let args: Vec<String> = ["bin", "--feed", "https://a.test/f.json", "--save", "x.apk"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        assert_eq!(arg_value(&args, "--feed"), Some("https://a.test/f.json"));
+        assert_eq!(arg_value(&args, "--save"), Some("x.apk"));
+        assert_eq!(arg_value(&args, "--other"), None);
+        assert_eq!(arg_value(&args[..4], "--save"), None);
+    }
 
     #[test]
     fn the_feed_the_publish_step_writes_parses() {
