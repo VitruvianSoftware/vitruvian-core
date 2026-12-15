@@ -56,6 +56,9 @@ private const val KEY_CONFIRM_DESTRUCTIVE = "confirmDestructive"
 private const val KEY_REFRESH_INTERVAL = "refreshInterval"
 private const val KEY_SEND_CRASH_REPORTS = "sendCrashReports"
 private const val KEY_ASKED_BLUETOOTH = "askedForBluetooth"
+private const val KEY_PAIR_CODE = "pairCode"
+private const val KEY_PAIR_CODE_EXPIRES_AT = "pairCodeExpiresAt"
+private const val KEY_SETUP_CHECKLIST_DISMISSED = "setupChecklistDismissed"
 private const val KEY_CLIPBOARD_SYNC = "clipboardSyncEnabled"
 private const val KEY_DEVICE_ID = "deviceId"
 private const val KEY_DEVICE_NAME = "deviceName"
@@ -433,6 +436,26 @@ public class Persistence public constructor(private val prefs: PrefsStore) {
   public var askedForBluetooth: Boolean
     get() = prefs.getBoolean(KEY_ASKED_BLUETOOTH, false)
     set(value) = prefs.edit().putBoolean(KEY_ASKED_BLUETOOTH, value).apply()
+
+  /**
+   * The pairing code on screen, and when it runs out by the wall clock.
+   *
+   * Kept so that leaving the app and coming back shows the same code: someone may already have
+   * typed it on the Mac, and a new one would never match. Not a secret worth guarding -- it is on
+   * screen, works once, and only for a few minutes.
+   */
+  public var pairCode: String
+    get() = prefs.getString(KEY_PAIR_CODE, "").orEmpty()
+    set(value) = prefs.edit().putString(KEY_PAIR_CODE, value).apply()
+
+  public var pairCodeExpiresAt: Long
+    get() = prefs.getLong(KEY_PAIR_CODE_EXPIRES_AT, 0L)
+    set(value) = prefs.edit().putLong(KEY_PAIR_CODE_EXPIRES_AT, value).apply()
+
+  /** Whether the person closed the after-pairing setup checklist. */
+  public var setupChecklistDismissed: Boolean
+    get() = prefs.getBoolean(KEY_SETUP_CHECKLIST_DISMISSED, false)
+    set(value) = prefs.edit().putBoolean(KEY_SETUP_CHECKLIST_DISMISSED, value).apply()
 
   /** Opt-in automatic clipboard sync when foregrounded or pushed from Mac. Default off. */
   public var clipboardSyncEnabled: Boolean

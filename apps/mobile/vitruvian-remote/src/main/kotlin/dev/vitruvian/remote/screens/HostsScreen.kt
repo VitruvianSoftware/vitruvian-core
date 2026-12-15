@@ -34,10 +34,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -67,6 +64,7 @@ import dev.vitruvian.design.VText
 import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianIcons
 import dev.vitruvian.design.VitruvianType
+import dev.vitruvian.remote.pairing.rememberPairScan
 import dev.vitruvian.remote.state.AgentClient
 import dev.vitruvian.remote.state.AppInfo
 import dev.vitruvian.remote.state.Derive
@@ -144,6 +142,10 @@ public fun ColumnScope.HostsScreen(state: RemoteState) {
         onImeAction = state::addTypedHost,
     )
     VButton("Add", state::addTypedHost, enabled = state.newHostDraft.isNotBlank())
+  }
+
+  if (state.setupChecklistVisible) {
+    Box(modifier = Modifier.sectionPadding()) { SetupChecklist(state) }
   }
 
   Box(modifier = Modifier.sectionPadding()) {
@@ -478,7 +480,7 @@ private fun AgentPlate(state: RemoteState) {
           value = state.agentLanUrlDraft,
           onValueChange = state::updateAgentLanUrlDraft,
           modifier = Modifier.fillMaxWidth(),
-          placeholder = "LAN fallback IP (optional, e.g. 192.168.1.42:8765)",
+          placeholder = "LAN fallback IP (optional, e.g. 192.168.1.42:7411)",
       )
       // The Mac calls itself James-MacBook-Pro, which is what the top bar,
       // the rail and three screen headers would otherwise shout. A short
@@ -571,8 +573,7 @@ private fun PairPlate(state: RemoteState) {
       }
       // Paired: the code is noise until someone wants to pair again, so the
       // card says what it is paired with and offers to start over.
-      var repair by remember { mutableStateOf(false) }
-      if (state.paired && !repair) {
+      if (state.paired && !state.repairing) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -584,7 +585,7 @@ private fun PairPlate(state: RemoteState) {
               style = VitruvianType.body.copy(fontSize = VitruvianType.mono.fontSize),
               color = colors.textDim,
           )
-          VButton("Re-pair", { repair = true })
+          VButton("Re-pair", state::startRepair)
         }
         return@Column
       }
@@ -592,11 +593,50 @@ private fun PairPlate(state: RemoteState) {
       state.pairingBanner?.let { (_, body) ->
         VText(text = body, style = VitruvianType.listSub, color = colors.warn)
       }
+      // Scanning is the whole job: the Mac's QR code carries its address and a
+      // one-time code, so nothing has to be typed on either side.
       VText(
           text =
-              "On your Mac, click Vitruvian Remote in the menu bar and choose Pair with QR Code, " +
-                  "then scan it. Or enter this code there:",
+              "On your Mac, click Vitruvian Remote in the menu bar and choose Pair with QR Code. " +
+                  "Then scan the code it shows.",
           style = VitruvianType.body.copy(fontSize = VitruvianType.mono.fontSize),
+          color = colors.textDim,
+      )
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(Space.s3),
+      ) {
+        VButton(
+            label = "Scan QR code",
+            onClick = rememberPairScan(state),
+            variant = ButtonVariant.Primary,
+        )
+        if (state.repairing) VButton("Cancel", state::cancelRepair)
+      }
+      state.pairScanNote?.let {
+        VText(text = it, style = VitruvianType.listSub, color = colors.textDim)
+      }
+      state.pairScanError?.let {
+        VText(text = it, style = VitruvianType.listSub, color = colors.warn)
+      }
+      Rule(modifier = Modifier.fillMaxWidth().height(1.dp))
+      // The code is the fallback for a Mac with no screen handy or no
+      // Tailscale. It only works once this phone knows where the Mac is, so
+      // say that instead of showing a code nothing will ever offer.
+      if (state.pairNeedsAddress) {
+        VText(
+            text =
+                "No camera? Add your Mac's address above first (it looks like 100.64.0.12), " +
+                    "and a code to type on the Mac appears here.",
+            style = VitruvianType.listSub,
+            color = colors.textDim,
+        )
+        return@Column
+      }
+      VText(
+          text = "No camera? On your Mac choose Pair with a Code instead, and type:",
+          style = VitruvianType.listSub,
           color = colors.textDim,
       )
       VText(
@@ -623,5 +663,78 @@ private fun PairPlate(state: RemoteState) {
         VButton("New code", state::regeneratePairCode)
       }
     }
+  }
+}
+
+/**
+ * What is left after pairing: the permissions the useful parts of the app need, in one place.
+ *
+ * A fresh install starts with every one of them off, and before this each lived on a different
+ * screen and surfaced only when something quietly failed. Each row turns into a tick once granted;
+ * Phone Bridge is optional, so "Done" closes the list whatever is left.
+ */
+@Composable
+private fun SetupChecklist(state: RemoteState) {
+  Plate(modifier = Modifier.fillMaxWidth(), marks = true) {
+    Column(
+        modifier = Modifier.padding(Space.s4),
+        verticalArrangement = Arrangement.spacedBy(Space.s2),
+    ) {
+      Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Label(text = "Finish setting up", modifier = Modifier.weight(1f))
+        VButton("Done", state::dismissSetupChecklist)
+      }
+      ChecklistRow(
+          title = "Notifications",
+          subtitle = "Alerts when your Mac goes offline or a command finishes",
+          done = state.notificationsGranted,
+      ) {
+        if (state.notificationsAsked && !state.notificationsShouldShowRationale) {
+          VButton("Open settings", state::openNotificationSettings)
+        } else {
+          VButton("Allow", { state.requestNotificationsPermission() })
+        }
+      }
+      if (state.bluetoothHidSupported && state.bluetoothHasAdapter) {
+        ChecklistRow(
+            title = "Bluetooth",
+            subtitle = "Use this phone as your Mac's keyboard and trackpad",
+            done = state.bluetoothGranted,
+        ) {
+          if (state.bluetoothAsked && !state.bluetoothShouldShowRationale) {
+            VButton("Open settings", state::openBluetoothAppSettings)
+          } else {
+            VButton("Allow", state::requestBluetoothPermission)
+          }
+        }
+      }
+      ChecklistRow(
+          title = "Phone Bridge",
+          subtitle = "Optional: texts, calls and notifications on your Mac",
+          done = state.bridgeEnabled,
+      ) {
+        VButton("Set up", state::openPhoneBridge)
+      }
+    }
+  }
+}
+
+@Composable
+private fun ChecklistRow(
+    title: String,
+    subtitle: String,
+    done: Boolean,
+    action: @Composable () -> Unit,
+) {
+  ListItem(
+      title = title,
+      subtitle = subtitle,
+      status = if (done) StatusTone.Ok else StatusTone.Neutral,
+      contentPadding = PaddingValues(vertical = Space.s2),
+  ) {
+    if (done) Tag(text = "on", tone = TagTone.Ok) else action()
   }
 }

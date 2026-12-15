@@ -37,7 +37,8 @@ public enum QRPairing {
         address: String,
         code: String,
         lanAddress: String? = nil,
-        allowLan: Bool = false
+        allowLan: Bool = false,
+        name: String? = nil
     ) -> URL? {
         guard PairCode.normalize(code) == code else { return nil }
         let addressOK = isTailscaleIPv4(address) || (allowLan && isPrivateLANIPv4(address))
@@ -50,7 +51,27 @@ public enum QRPairing {
                 urlString += "&lan=\(encoded)"
             }
         }
+        // The app's own scanner reads the name to say which Mac it is pairing
+        // with; the /pair page ignores it and names the Mac itself.
+        if let name = name.map(pairName), !name.isEmpty {
+            urlString += "&name=\(name)"
+        }
         return URL(string: urlString)
+    }
+
+    /// The Mac's short hostname, made safe for a link and a label: letters,
+    /// digits and dashes, at most 32. Mirrors pair_name() in the agent.
+    public static func pairName(_ hostname: String) -> String {
+        let short = hostname.split(separator: ".").first.map(String.init) ?? ""
+        let kept = short.unicodeScalars.filter {
+            ($0.isASCII && CharacterSet.alphanumerics.contains($0)) || $0 == "-"
+        }
+        return String(String.UnicodeScalarView(kept).prefix(32))
+    }
+
+    /// This Mac's name for a pairing QR code.
+    public static func thisMacName() -> String {
+        pairName(ProcessInfo.processInfo.hostName)
     }
 
     /// A fresh six-digit code from the system's secure generator.

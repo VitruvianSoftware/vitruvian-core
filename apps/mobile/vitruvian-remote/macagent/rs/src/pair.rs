@@ -30,8 +30,14 @@ use std::time::Duration;
 
 use vitruvian_remote_macagent_metrics::{JsonMap, JsonValue, Timestamp};
 
-pub const PAIRING_TTL: Duration = Duration::from_secs(10 * 60);
+/// How long a pairing code stays open. Five minutes, which is what the phone,
+/// the menu bar app and the QR window all count down from; this was ten, so a
+/// code the phone had already shown as expired could still be claimed.
+pub const PAIRING_TTL: Duration = Duration::from_secs(5 * 60);
 pub const PAIR_TTL: Duration = PAIRING_TTL;
+
+/// How many different wrong codes close an open pairing.
+pub const MAX_WRONG_CODES: usize = 5;
 
 pub fn default_config_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
@@ -240,6 +246,7 @@ impl Store {
         if code_trimmed.is_empty()
             || !constant_time_eq(code_trimmed.as_bytes(), stored_code.as_bytes())
         {
+            self.count_wrong_code(&path, &p, code_trimmed);
             return Err(PairError::BadCode);
         }
         if let Err(e) = fs::remove_file(&path) {
@@ -248,6 +255,45 @@ impl Store {
         let tok = self.ensure_token().map_err(PairError::Io)?;
         self.mark_paired();
         Ok(tok)
+    }
+
+    /// Records a wrong code against the open pairing, and closes the pairing
+    /// once [`MAX_WRONG_CODES`] different ones have been tried.
+    ///
+    /// Six digits is a million codes, few enough to walk through in five
+    /// minutes if nothing stops it. Only *different* codes count: a phone
+    /// polling with a stale code repeats it every few seconds, and that is not
+    /// guessing.
+    fn count_wrong_code(&self, path: &Path, pairing: &JsonValue, code: &str) {
+        let mut wrong: Vec<String> = pairing
+            .get("wrong")
+            .and_then(|w| w.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if wrong.iter().any(|w| w == code) {
+            return;
+        }
+        wrong.push(code.chars().take(16).collect());
+        if wrong.len() >= MAX_WRONG_CODES {
+            let _ = fs::remove_file(path);
+            return;
+        }
+        let mut m = JsonMap::new();
+        m.insert("code", JsonValue::from_str_val(pairing.get_str("code")));
+        m.insert(
+            "expires_at",
+            JsonValue::from_str_val(pairing.get_str("expires_at")),
+        );
+        m.insert(
+            "wrong",
+            JsonValue::Array(wrong.into_iter().map(JsonValue::from_str_val).collect()),
+        );
+        let data = format!("{}\n", JsonValue::Object(m).to_json_string());
+        let _ = write_file_0600(path, data.as_bytes());
     }
 
     pub fn authorized(&self, presented: impl AsRef<str>) -> bool {
@@ -502,6 +548,37 @@ mod tests {
 
         // Second claim with the same code is rejected.
         assert_eq!(s.claim_pairing("482917"), Err(PairError::BadCode));
+    }
+
+    #[test]
+    fn test_five_different_wrong_codes_close_the_pairing() {
+        let s = Store::new(temp_dir());
+        let want = s.ensure_token().expect("ensure_token");
+        s.write_pairing("482917").expect("write_pairing");
+        for wrong in ["000001", "000002", "000003", "000004"] {
+            assert_eq!(s.claim_pairing(wrong), Err(PairError::BadCode));
+        }
+        // Four guesses in, the real code still works...
+        assert_eq!(s.claim_pairing("482917").expect("claim_pairing"), want);
+        s.write_pairing("482917").expect("write_pairing");
+        for wrong in ["000001", "000002", "000003", "000004", "000005"] {
+            assert_eq!(s.claim_pairing(wrong), Err(PairError::BadCode));
+        }
+        // ...but the fifth different one closes it, right code or not.
+        assert!(!s.dir().join("pairing.json").exists());
+        assert_eq!(s.claim_pairing("482917"), Err(PairError::BadCode));
+    }
+
+    #[test]
+    fn test_repeating_one_wrong_code_is_not_guessing() {
+        let s = Store::new(temp_dir());
+        let want = s.ensure_token().expect("ensure_token");
+        s.write_pairing("482917").expect("write_pairing");
+        // A phone polling with a stale code, tick after tick.
+        for _ in 0..50 {
+            assert_eq!(s.claim_pairing("111111"), Err(PairError::BadCode));
+        }
+        assert_eq!(s.claim_pairing("482917").expect("claim_pairing"), want);
     }
 
     #[test]

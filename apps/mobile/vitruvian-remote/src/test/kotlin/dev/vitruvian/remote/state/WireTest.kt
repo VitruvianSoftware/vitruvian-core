@@ -332,6 +332,51 @@ public class WireTest {
         .forEach { assertNull(it, DeepLink.pairing(it)) }
   }
 
+  @Test
+  public fun aScannedMacQrCodeParses() {
+    // What QRPairing.pageURL on the Mac encodes, with and without the optional parts.
+    assertEquals(
+        PairLink(url = "http://100.64.0.12:7411", code = "482917", name = ""),
+        DeepLink.pairingScan("http://100.64.0.12:7411/pair?code=482917"),
+    )
+    assertEquals(
+        PairLink(
+            url = "http://100.64.0.12:7411",
+            code = "482917",
+            name = "atlas",
+            lanBaseUrl = "http://192.168.1.20:7411",
+        ),
+        DeepLink.pairingScan(
+            " http://100.64.0.12:7411/pair?code=482917&lan=http%3A%2F%2F192.168.1.20%3A7411" +
+                "&name=atlas\n"),
+    )
+    // The app's own link, as the agent's /pair page builds it, scans too.
+    assertEquals(DeepLink.pairing(pairFixture), DeepLink.pairingScan(pairFixture))
+  }
+
+  @Test
+  public fun aScannedQrCodeThatIsNotTheMacsIsRefused() {
+    listOf(
+            null,
+            "",
+            "hello",
+            "http://100.64.0.12:7411/pair",
+            "http://100.64.0.12:7411/pair?code=48291",
+            "http://100.64.0.12:7411/pairing?code=482917",
+            "http://100.64.0.12:7411/evil/pair?code=482917",
+            "http://user@100.64.0.12:7411/pair?code=482917",
+            "ftp://100.64.0.12:7411/pair?code=482917",
+            "http://100.64.0.12:7411/pair?code=482917&lan=ftp%3A%2F%2Fx",
+            // The address is the QR's own host; a url= in the query cannot replace it.
+            "http://100.64.0.12:7411/pair?code=482917%26url%3Dhttp%3A%2F%2Fevil",
+        )
+        .forEach { assertNull(it, DeepLink.pairingScan(it)) }
+    assertEquals(
+        "http://100.64.0.12:7411",
+        DeepLink.pairingScan("http://100.64.0.12:7411/pair?code=482917&url=http://evil:1")?.url,
+    )
+  }
+
   // --- Vitruvian Speaker sources and recent broadcasts (agent v1.10) -------------
 
   /** What a v1.10 agent sends: every switch, and the history newest first. */

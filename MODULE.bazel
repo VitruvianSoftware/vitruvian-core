@@ -1163,6 +1163,19 @@ maven.install(
     # otherwise choose between.
     version_conflict_policy = "pinned",
 )
+
+# Vitruvian Remote scans the Mac's pairing QR code in the app. Google's code
+# scanner runs in Play services and hands back only the text, so the app needs
+# no camera permission and ships no camera code. Its POM names
+# androidx.activity:activity as a jar, which does not exist (activity is an
+# aar, already in the graph above at a newer version), so that edge is cut.
+maven.artifact(
+    name = "maven",
+    artifact = "play-services-code-scanner",
+    exclusions = ["androidx.activity:activity"],
+    group = "com.google.android.gms",
+    version = "16.1.0",
+)
 use_repo(
     maven,
     "maven",

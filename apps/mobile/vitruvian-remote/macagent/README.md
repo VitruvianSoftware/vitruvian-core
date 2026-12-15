@@ -29,9 +29,11 @@ What bounds it:
 
 - The token is 64 hex characters, lives in `~/.config/vitruvian-remote-agent/token`
   at mode `0600`, and is compared in constant time.
-- The **only** way to get one is pairing, and pairing needs someone typing a
-  code into a terminal on this Mac. A five-minute window, and five different
-  wrong codes delete it. Repeating a code is not guessing, so it is not counted.
+- The **only** way to get one is pairing, and pairing needs someone on this
+  Mac to open a pairing window (the menu bar app's **Pair with QR Code…** or
+  **Pair with a Code…**, or the `pair` subcommand). A five-minute window, and
+  five different wrong codes close it. Repeating a code is not guessing, so it
+  is not counted.
 - Every act call is logged with its kind and the first 80 characters of the
   command, so the Mac keeps a record of what the phone did.
 - `vitruvian-remote-agent token --rotate` un-pairs every phone, immediately.
@@ -62,16 +64,16 @@ There are two ways to install and run the agent:
 
 You can pair your phone using a QR code or a six-digit code:
 
-- **Pair with QR code:** In the Vitruvian Remote menu bar app, choose **Pair with QR Code…**. A window opens showing a QR code for `http://<Tailscale IP>:7411/pair?code=NNNNNN`. Scan the code with your phone's camera, tap the link to open Vitruvian Remote, and confirm pairing.
+- **Pair with QR code:** In the Vitruvian Remote menu bar app, choose **Pair with QR Code…**. A window opens showing a QR code for `http://<Tailscale IP>:7411/pair?code=NNNNNN&name=<Mac>`. In the phone app, tap **Scan QR code** and confirm. (The phone's camera app works too: it opens the agent's `/pair` page, whose button hands the same details to the app.)
 - **Pair with six-digit code:**
-  1. Open the Vitruvian Remote app on your phone. When unpaired, the app displays a six-digit code with a five-minute life.
+  1. Open the Vitruvian Remote app on your phone and add this Mac's address in **Settings → Your Macs**. The pairing card then shows a six-digit code with a five-minute life. (Without an address the phone has nowhere to offer the code, so it shows none.)
   2. On your Mac, enter the code in the Vitruvian Remote menu bar app, or run:
 
      ```sh
      bazel run //apps/mobile/vitruvian-remote/macagent:pair -- 482917
      ```
 
-     That writes `~/.config/vitruvian-remote-agent/pair.json`. A running agent picks it up on its next request — nothing to restart.
+     That writes `~/.config/vitruvian-remote-agent/pairing.json`. A running agent picks it up on its next request — nothing to restart.
   3. The phone polls `POST /v1/pair` until it gets a token, then keeps it.
 
 The window is one-shot: the first phone through it closes it, so a second device that overheard the code gets nothing.

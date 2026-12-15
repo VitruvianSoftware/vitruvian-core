@@ -35,6 +35,7 @@ import dev.vitruvian.design.ButtonVariant
 import dev.vitruvian.design.EmptyState
 import dev.vitruvian.design.Space
 import dev.vitruvian.design.VButton
+import dev.vitruvian.remote.pairing.rememberPairScan
 import dev.vitruvian.remote.state.Derive
 import dev.vitruvian.remote.state.Format
 import dev.vitruvian.remote.state.RemoteState
@@ -84,14 +85,17 @@ public fun ColumnScope.UnpairedState(state: RemoteState) {
         label = "No Mac paired",
         title = "This remote has nothing to point at yet.",
         body =
-            "Install the Mac helper on your Mac, then enter the pairing code shown here. " +
-                "Dashboards and modules appear once your first Mac connects.",
+            "On your Mac, click Vitruvian Remote in the menu bar and choose Pair with QR Code, " +
+                "then scan it here. No helper on your Mac yet? Start with the install guide.",
     ) {
+      // Straight to the scanner: the QR code is the whole pairing, so there
+      // is no settings page to read first.
       VButton(
-          label = "Pair a Mac",
-          onClick = { state.go(Screen.Hosts) },
+          label = "Scan QR code",
+          onClick = rememberPairScan(state),
           variant = ButtonVariant.Primary,
       )
+      VButton("Other ways to pair", { state.openPairing() })
       VButton("Install guide", state::openInstallGuide)
       VButton(
           label = "See a demo",

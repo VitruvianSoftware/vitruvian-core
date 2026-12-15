@@ -5230,10 +5230,16 @@ public class DeriveTest {
     val hosts =
         readRunfile(
             "apps/mobile/vitruvian-remote/src/main/kotlin/dev/vitruvian/remote/screens/HostsScreen.kt")
+    // Scan first: the QR code carries the address and the code, so the card
+    // leads with the scanner and keeps the typed code as the fallback.
     assertTrue(
         hosts.contains(
-            "On your Mac, click Vitruvian Remote in the menu bar and choose Pair with QR Code,"))
-    assertTrue(hosts.contains("then scan it. Or enter this code there:"))
+            "On your Mac, click Vitruvian Remote in the menu bar and choose Pair with QR Code. "))
+    assertTrue(hosts.contains("Then scan the code it shows."))
+    assertTrue(hosts.contains("label = \"Scan QR code\""))
+    assertTrue(hosts.contains("No camera? On your Mac choose Pair with a Code instead, and type:"))
+    // A code with nowhere to go is not shown: the card asks for the address first.
+    assertTrue(hosts.contains("if (state.pairNeedsAddress)"))
     assertTrue(hosts.contains("onClick = state::requestForgetAgent"))
     assertTrue(hosts.contains("variant = ButtonVariant.Danger"))
 

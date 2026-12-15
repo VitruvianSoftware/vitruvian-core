@@ -389,6 +389,21 @@ final class RemoteMenuCoreTests: XCTestCase {
         XCTAssertEqual(lanOnly?.absoluteString, "http://192.168.1.42:7411/pair?code=482917")
     }
 
+    func testQRPairingCarriesTheMacsNameForTheAppsScanner() {
+        // The phone's DeepLink.pairingScan reads exactly this shape.
+        XCTAssertEqual(
+            QRPairing.pageURL(address: "100.64.0.12", code: "482917", name: "James-MacBook-Pro.local")?.absoluteString,
+            "http://100.64.0.12:7411/pair?code=482917&name=James-MacBook-Pro"
+        )
+        XCTAssertEqual(QRPairing.pairName("Jamés’s <Mac>.local"), "JamssMac")
+        XCTAssertEqual(QRPairing.pairName(String(repeating: "a", count: 40)).count, 32)
+        // An empty name adds nothing rather than a dangling parameter.
+        XCTAssertEqual(
+            QRPairing.pageURL(address: "100.64.0.12", code: "482917", name: "...")?.absoluteString,
+            "http://100.64.0.12:7411/pair?code=482917"
+        )
+    }
+
     func testNotifyKindsDefaultSaveAndIgnoreJunk() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("notify-kinds-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: tmp) }
