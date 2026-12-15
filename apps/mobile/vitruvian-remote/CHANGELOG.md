@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.84](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.83...vitruvian-remote-v0.1.84) (2026-12-15)
+
+
+### Features
+
+* **vitruvian-remote:** verify-release checks the release phones are offered ([#6584](https://github.com/VitruvianSoftware/vitruvian-core/issues/6584)) ([73c9ef4](https://github.com/VitruvianSoftware/vitruvian-core/commit/73c9ef446b35658a321fab0d194123ba053fc644))
+
 ## [0.1.83](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.82...vitruvian-remote-v0.1.83) (2026-12-15)
 
 
