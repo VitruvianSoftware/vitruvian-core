@@ -22,3 +22,4 @@ pub mod ownership_proof;
 pub mod publish;
 pub mod release_keygen;
 pub mod signing;
+pub mod verify_release;

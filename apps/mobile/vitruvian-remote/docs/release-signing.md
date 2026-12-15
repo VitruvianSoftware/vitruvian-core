@@ -25,6 +25,19 @@ While `release-signing-cert.sha256` is absent and the key's secrets are not set,
 the old debug-key path; that is only so this could land before the key existed. Once the secrets
 are set, a release without the pin is refused rather than quietly falling back to the debug key.
 
+## Checking a published release
+
+To check what phones are actually offered, after a release:
+
+```bash
+ANDROID_HOME=<your Android SDK> bazel run //apps/mobile/vitruvian-remote/tools:verify-release
+```
+
+It reads the live update feed the app reads, downloads the APK it names, and passes only if the
+file's size and SHA-256 match the feed, it is `dev.vitruvian.remote` at the feed's version, and the
+same signing checks as above hold. `--feed <https url>` checks another copy of the feed instead.
+Nothing is installed; the download is deleted afterwards.
+
 ## Creating the key (once)
 
 **Wait until 0.1.82 is released.** That version tells phones how to move to the new key, and the
