@@ -56,6 +56,7 @@ _BUILD_CI_TOOLS = [
     "backstage_boot_smoke",
     "changelog_summary",
     "chart_render",
+    "delivery_drift",
     "deploy_affected",
     "foundation_app_digest_guard",
     "foundation_leaf_guard",
@@ -792,6 +793,9 @@ rust_library(
     crate_name = "delivery_drift",
     crate_root = "src/delivery_drift/lib.rs",
     edition = "2021",
+    # Turns on the runfiles lookup in default_engine(). The build-ci-tool
+    # build (delivery-drift.yaml) has no runfiles crate and leaves it off.
+    rustc_flags = ["--cfg=bazel_runfiles"],
     deps = [
         "//tools/shell-compat:shell_compat",
         "@rules_rust//rust/runfiles",
