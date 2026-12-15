@@ -135,7 +135,7 @@ public enum SayableStrings {
         // pattern is tried on it.
         guard word.utf8.count <= 512 else { return nil }
         return timestamp(word) ?? hexCode(word, after: previous) ?? releaseTag(word) ?? constantName(word)
-            ?? versionOrLater(word) ?? apiRoute(word) ?? pathLastPart(word)
+            ?? versionOrLater(word, after: previous) ?? apiRoute(word) ?? pathLastPart(word)
     }
 
     // MARK: Hex codes
@@ -212,21 +212,28 @@ public enum SayableStrings {
     /// A value a comparison is made with: a number or a version, or
     /// "version" and one.
     private static let value = "(?:version[ \\t]+|v)?[0-9]"
-    /// A version: two numbers or more with dots, or "v" and a number.
+    /// A number that may be a version: two numbers or more with dots, or
+    /// "v" and a number.
     private static let version = "(?:v?[0-9]+(?:\\.[0-9]+)+|v[0-9]+)"
-    /// The same, or "version" and one, as `SpeakableNames` leaves a "v"
-    /// version with dots.
-    private static let namedVersion = "(?:version[ \\t]+)?\(version)"
+    /// One that must be: "v" and a number, or three numbers with dots
+    /// ("9.5" may be a rating).
+    private static let plainVersion = "(?:v[0-9]+(?:\\.[0-9]+)*|[0-9]+(?:\\.[0-9]+){2,})"
 
     /// Comparisons, and a spaced slash between versions, in words:
     /// ">= version 0.28 / >= 0.7" as "at least version 0.28 or at least 0.7".
     static func sayComparisons(_ text: String) -> String {
         guard text.contains(where: { "<>=≥≤/".contains($0) }) else { return text }
         var s = text
-        // A spaced slash after a version, before a version or a comparison.
-        s = replace(s, "(?<![^\\s(])(\(version))[ \\t]+/[ \\t]+(?=(?:>=|<=|≥|≤|>|<)[ \\t]*\(value)|\(namedVersion)(?![0-9A-Za-z]))") {
+        // A spaced slash before a comparison: "0.28 / >= 0.7".
+        s = replace(s, "(?<![^\\s(])(\(version)|[0-9]+)[ \\t]+/[ \\t]+(?=(?:>=|<=|≥|≤|>|<)[ \\t]*\(value))") {
             $0[1] + " or "
         }
+        // Between two versions, when they are plainly versions: "v1.2 /
+        // v1.3", "1.2.3 / 1.2.4", or after "version" ("versions 0.28 /
+        // 0.7"). "9.5 / 10.0" may be a rating, and stays.
+        let next = "(?=(?:version[ \\t]+)?\(version)(?![0-9A-Za-z]))"
+        s = replace(s, "(?<![^\\s(])(\(plainVersion))[ \\t]+/[ \\t]+\(next)") { $0[1] + " or " }
+        s = replace(s, "(?i)(?<=\\bversions?[ \\t])(\(version))[ \\t]+/[ \\t]+\(next)") { $0[1] + " or " }
         // Between two values, spaced: "size <= 64", "status != 0".
         s = replace(s, "(?<=\\S)[ \\t]+(>=|<=|≥|≤|>|<)[ \\t]+(?=\(value))") { " " + comparisons[$0[1]]! + " " }
         s = replace(s, "(?<=\\S)[ \\t]+(!==|!=|===|==)[ \\t]+(?=[^\\s=!<>])") { " " + comparisons[$0[1]]! + " " }
@@ -239,9 +246,11 @@ public enum SayableStrings {
 
     /// "1.2.3+'s" as "1.2.3 or later's", "v18+" as "v18 or later", and
     /// "v0.28+" as "version 0.28 or later", as `SpeakableNames` says a
-    /// "v" version with dots, so that a second clean changes nothing.
-    static func versionOrLater(_ word: String) -> String? {
-        guard word.contains("+"), let p = captures(word, "^(\(version))\\+(['’]s)?$") else { return nil }
+    /// "v" version with dots, so that a second clean changes nothing. Only a
+    /// plain version, or one after "version": "2.5+ hours" stays.
+    static func versionOrLater(_ word: String, after previous: String) -> String? {
+        let pattern = ["version", "versions"].contains(previous) ? version : plainVersion
+        guard word.contains("+"), let p = captures(word, "^(\(pattern))\\+(['’]s)?$") else { return nil }
         let said = p[0].hasPrefix("v") && p[0].contains(".") ? "version " + p[0].dropFirst() : p[0]
         return said + " or later" + p[1]
     }

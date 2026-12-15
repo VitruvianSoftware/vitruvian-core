@@ -258,17 +258,23 @@ final class RenderJob: @unchecked Sendable {
     }
 
     /// `AVSpeechSynthesizer.write`, kept alive for as long as the job, with
-    /// its delegate saying when it has finished.
+    /// its delegate saying when it has finished. The job's callbacks hold
+    /// the job weakly, so the synthesizer holding them does not keep it.
+    /// Stopping goes to the main thread, where its buffers come.
     static func system() -> RenderJob {
         let box = SynthesizerBox()
         return RenderJob(synthesize: { text, voiceID, onBuffer, onFinish in
             let utterance = AVSpeechUtterance(string: text)
             if let voiceID, let voice = AVSpeechSynthesisVoice(identifier: voiceID) { utterance.voice = voice }
-            box.finished = onFinish
+            box.setFinished(onFinish)
             box.synthesizer.delegate = box
             box.synthesizer.write(utterance) { onBuffer($0) }
-        }, stop: { box.synthesizer.stopSpeaking(at: .immediate) })
+        }, stop: { DispatchQueue.main.async { box.synthesizer.stopSpeaking(at: .immediate) } })
     }
+
+    /// How long after "finished" buffers are still taken: nothing promises
+    /// the last ones come before it (on the dev Mac none came after).
+    static let finishGrace: TimeInterval = 0.15
 
     /// Starts it. `onSamples` gets each buffer's samples and their rate;
     /// `onEnd` comes once, last: nil when it finished, an error when it
@@ -307,14 +313,16 @@ final class RenderJob: @unchecked Sendable {
             return done
         }
         if ended { watch.cancel() }
-        synthesize(text, voiceID, { [self] buffer in
-            guard let pcm = buffer as? AVAudioPCMBuffer else { return }
+        synthesize(text, voiceID, { [weak self] buffer in
+            guard let self, let pcm = buffer as? AVAudioPCMBuffer else { return }
             if pcm.frameLength == 0 {
                 finish(nil)
                 return
             }
             append(pcm)
-        }, { [self] in finish(nil) })
+        }, { [weak self] in
+            DispatchQueue.global().asyncAfter(deadline: .now() + RenderJob.finishGrace) { self?.finish(nil) }
+        })
     }
 
     /// Stops it: `onEnd` gets `CancellationError` unless it already ended.
@@ -394,10 +402,18 @@ private final class Collected: @unchecked Sendable {
 /// delegate, which says when it has finished.
 private final class SynthesizerBox: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     let synthesizer = AVSpeechSynthesizer()
-    var finished: (@Sendable () -> Void)?
+    private let lock = NSLock()
+    private var finished: (@Sendable () -> Void)?
 
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { finished?() }
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finished?() }
+    func setFinished(_ finished: @escaping @Sendable () -> Void) { lock.withLock { self.finished = finished } }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        lock.withLock { finished }?()
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        lock.withLock { finished }?()
+    }
 }
 
 // MARK: - The checked stream
@@ -465,9 +481,16 @@ extension AIVoiceSpeaker {
                 guard reading.next < parts.count else { return nil }
                 guard !current.isCancelled else { throw CancellationError() }
                 // Nothing handed on yet (the first part, or only empty parts
-                // so far): the first part's wait, from the start.
-                let deadline = reading.playsUntil.map { $0.addingTimeInterval(-setup.margin) }
+                // so far): the first part's wait, from the start. After a
+                // part left out, which plays nothing, the audio before it may
+                // already have run out: the next has the first part's wait
+                // again, so it is still checked.
+                var deadline = reading.playsUntil.map { $0.addingTimeInterval(-setup.margin) }
                     ?? began.addingTimeInterval(setup.firstPartWait)
+                if let restart = reading.leftOutAt {
+                    deadline = max(deadline, restart.addingTimeInterval(setup.firstPartWait))
+                    reading.leftOutAt = nil
+                }
                 let settled = try await settle(reading.next, parts: parts, texts: texts, setup: setup, streamer: streamer,
                                                deadline: deadline, current: current, progress: progress, clock: clock,
                                                log: log)
@@ -476,6 +499,7 @@ extension AIVoiceSpeaker {
                 switch settled.play {
                 case .whole(let pcm, let ranOnBytes):
                     if let cut = ranOnBytes { recorder?.ranOn(cutAt: AIVoiceAudio.seconds(ofPCMBytes: reading.total + cut)) }
+                    if pcm.isEmpty { reading.leftOutAt = clock.now() }
                     reading.queue(pcm, pieceBytes: checkedPieceBytes)
                 case .asItArrives(let feed):
                     reading.streaming = (feed, 0)
@@ -503,14 +527,15 @@ extension AIVoiceSpeaker {
 
     /// Makes part `index`, checks it, and makes it again once if it failed;
     /// a second failure is said in the Mac voice. By `deadline` the part
-    /// must be settled: an attempt not made by then plays as it arrives, and
-    /// one made but not checked by then plays as made, both unchecked. A
-    /// second attempt is still asked for when the deadline has passed: it
-    /// then plays as it arrives, as every part did before the check, which
-    /// is better than the first, known to be wrong. When the check cannot run
-    /// (an error from it, not a failing score), the part plays as made. The
-    /// Mac voice plays as it is made once it has started; when it has not
-    /// started by the deadline (or `macVoiceStartWait`, when that is later),
+    /// must be settled: a first attempt not made by then plays as it
+    /// arrives, and one made but not checked by then plays as made, both
+    /// unchecked, as every part did before the check. When the check cannot
+    /// run on it (an error from it, not a failing score), it plays as made.
+    /// A second attempt is the exception: the first was judged wrong, so one
+    /// that cannot be checked (not made or checked in time, or the check
+    /// failing to run) never plays unchecked; the Mac voice says the part.
+    /// The Mac voice plays as soon as it has audio, as it is made; when it
+    /// has none by the deadline (or `macVoiceStartWait`, when that is later),
     /// or fails, `lastResort` decides.
     static func settle(_ index: Int, parts: [AIVoiceSpeechPart], texts: [String], setup: AIVoiceListenBackSetup,
                        streamer: AIVoiceStreaming, deadline: Date, current: CheckedCurrent, progress: AudioProgress,
@@ -524,16 +549,27 @@ extension AIVoiceSpeaker {
             SettledPart(play: play, record: .init(part: index + 1, text: text, attempts: records, outcome: outcome))
         }
         let expected = AIVoiceSpeed.estimatedSeconds(for: text, wordsPerSecond: setup.wordsPerSecond)
-        for attempt in 1...2 {
+        // Why the second take could not be checked, when it could not.
+        func uncheckedRetake(_ why: String, _ record: SpokenClipRecord.ListenBackPart.Attempt) {
+            log("AI voice: \(label) was made again but \(why); not playing it unchecked, the Mac voice says it.")
+            records.append(record)
+        }
+        takes: for attempt in 1...2 {
             let audio = streamer.stream(part.request)
             let limit = Int((part.allowance * Double(AIVoiceAudio.sampleRate)).rounded()) * AIVoiceAudio.bytesPerSample
             let feed = PartFeed(audio: audio, limit: limit, progress: progress, began: clock.now())
             guard current.set(feed) else { throw CancellationError() }
             guard try await feed.waitWhole(until: deadline, expectedSeconds: expected, clock: clock) else {
+                let record = SpokenClipRecord.ListenBackPart.Attempt(
+                    seconds: AIVoiceAudio.seconds(ofPCMBytes: feed.pcm.count), ranOn: false, errorRate: nil,
+                    longestMiss: nil, unexplainedSeconds: nil, heard: nil, failure: nil, checkSeconds: nil,
+                    error: "not made in time to check")
+                if attempt > 1 {
+                    uncheckedRetake("not in time to check it", record)
+                    break takes
+                }
                 log("AI voice: \(label) was not made in time to check; playing it as it arrives.")
-                records.append(.init(seconds: AIVoiceAudio.seconds(ofPCMBytes: feed.pcm.count), ranOn: false, errorRate: nil,
-                                     longestMiss: nil, unexplainedSeconds: nil, heard: nil, failure: nil,
-                                     checkSeconds: nil, error: "not made in time to check"))
+                records.append(record)
                 return settled(.asItArrives(feed), .notInTime)
             }
             let made = MadePart(pcm: feed.pcm, ranOnBytes: feed.ranOnBytes)
@@ -555,15 +591,26 @@ extension AIVoiceSpeaker {
             } catch is CancellationError {
                 throw CancellationError()
             } catch is NotInTime {
+                let record = SpokenClipRecord.ListenBackPart.Attempt(
+                    made: made, score: nil, checkSeconds: clock.now().timeIntervalSince(began), error: "not checked in time")
+                if attempt > 1 {
+                    uncheckedRetake("it could not be checked in time", record)
+                    break takes
+                }
                 log("AI voice: \(label) could not be checked in time; playing it unchecked.")
-                records.append(.init(made: made, score: nil, checkSeconds: clock.now().timeIntervalSince(began),
-                                     error: "not checked in time"))
+                records.append(record)
                 return settled(.whole(made.pcm, ranOnBytes: made.ranOnBytes), .notInTime)
             } catch {
                 if Task.isCancelled { throw CancellationError() }
+                let record = SpokenClipRecord.ListenBackPart.Attempt(
+                    made: made, score: nil, checkSeconds: clock.now().timeIntervalSince(began),
+                    error: error.localizedDescription)
+                if attempt > 1 {
+                    uncheckedRetake("the check could not run on it (\(error.localizedDescription))", record)
+                    break takes
+                }
                 log("AI voice: the listen-back check could not run on \(label) (\(error.localizedDescription)); playing it unchecked.")
-                records.append(.init(made: made, score: nil, checkSeconds: clock.now().timeIntervalSince(began),
-                                     error: error.localizedDescription))
+                records.append(record)
                 return settled(.whole(made.pcm, ranOnBytes: made.ranOnBytes), .unchecked)
             }
             records.append(.init(made: made, score: score, checkSeconds: clock.now().timeIntervalSince(began)))
@@ -575,17 +622,15 @@ extension AIVoiceSpeaker {
             log("AI voice: \(label) failed the listen-back check (\(score.failure ?? "")); "
                 + (attempt == 1 ? "making it again." : "the Mac voice says it."))
         }
-        // Both takes failed: the Mac voice says the part. It is made about
-        // twice as fast as it is spoken, so it plays as it is made: it is
-        // waited for whole only until the part's deadline (free: the audio
-        // before it still plays), and past that it needs only to have
-        // started.
+        // Both takes failed (or the second could not be checked): the Mac
+        // voice says the part. It is made about twice as fast as it is
+        // spoken, so it plays as it is made, as soon as it has audio; the
+        // player keeps it queued behind any audio still playing.
         let mac = PartFeed(audio: setup.renderer.stream(text, voiceID: setup.macVoice), limit: .max, progress: progress,
                            began: clock.now())
         guard current.set(mac) else { throw CancellationError() }
         let macError: Error
         do {
-            _ = try await mac.waitWhole(until: deadline, expectedSeconds: 0, clock: clock)
             let startBy = max(deadline, mac.began.addingTimeInterval(setup.macVoiceStartWait))
             guard try await mac.waitForAudio(until: startBy, clock: clock) else {
                 throw MacVoiceError.noAudioInTime((startBy.timeIntervalSince(mac.began) * 10).rounded() / 10)
@@ -613,7 +658,8 @@ extension AIVoiceSpeaker {
     static let leastCleanShare = 0.5
     /// How far past the last word heard right a cut take still plays, so
     /// that word's end is not clipped: Parakeet's word ends come a little
-    /// early. Not more: the babble can start right after it.
+    /// early. Never past the start of the next word heard, which is not
+    /// one of the part's.
     static let cutPad: TimeInterval = 0.15
     /// The fade at a cut, so it does not click.
     static let cutFade: TimeInterval = 0.03
@@ -640,7 +686,7 @@ extension AIVoiceSpeaker {
                 + "its words stopped matching; leaving it out.")
             return settled(.whole(Data(), ranOnBytes: nil), .skipped, nil)
         }
-        let seconds = min(score.seconds, score.cleanSeconds + cutPad)
+        let seconds = min(score.seconds, score.cleanSeconds + cutPad, score.nextHeardStart ?? .infinity)
         let pcm = cut(made.pcm, at: seconds)
         let rounded = (AIVoiceAudio.seconds(ofPCMBytes: pcm.count) * 100).rounded() / 100
         log("AI voice: the Mac voice could not say \(label) (\(why)); playing take \(number) up to where its words "
@@ -800,6 +846,8 @@ private final class CheckedReading: @unchecked Sendable {
     var streaming: (PartFeed, Int)?
     var total = 0
     var playsUntil: Date?
+    /// When a part was left out, for the next part's deadline.
+    var leftOutAt: Date?
 
     func queue(_ pcm: Data, pieceBytes: Int) {
         var at = 0

@@ -298,6 +298,7 @@ import Testing
         #expect(say("The floors are versions 0.28 / 0.7 for the two tools.")
             == "The floors are versions 0.28 or 0.7 for the two tools.")
         #expect(say("Tested on v1.2 / v1.3.") == "Tested on v1.2 or v1.3.")
+        #expect(say("Pinned 1.2.3 / 1.2.4.") == "Pinned 1.2.3 or 1.2.4.")
         // As `SpeakableNames` leaves them first, in the cleaner.
         #expect(say("Tested on version 1.2 / version 1.3.") == "Tested on version 1.2 or version 1.3.")
         #expect(GoogleHomeClient.cleanForSpeech("Tested on v1.2 / v1.3 and >= v0.28.", length: .full)
@@ -320,7 +321,9 @@ import Testing
                      "a < b", "x<y", "2>&1", "<b>bold</b>", "Use < or > to sort.", "I <3 tests", "rated 8 / 10",
                      "8 GB / 16 GB", "19/19", "0.28/0.7", "Node 18+", "C++", "1+1", "A+ grade", "+1", "+0.5%", "18+ only",
                      "i++", "3 + 4", "x = 5", "a == ", "== b", "--count=5", ">=", "<=, a, between", "/v1/speaker",
-                     "/api", "/api/v1/users/{id}", "/Users/james/api/v1", "api/v1/preauthkey"] {
+                     "/api", "/api/v1/users/{id}", "/Users/james/api/v1", "api/v1/preauthkey",
+                     // Found in review: decimals that are not versions.
+                     "rated 9.5 / 10.0", "scored 4.5 / 5.0 overall", "2.5+ hours", "a 4.5+ rating", "Python 3.11+"] {
             #expect(say(text) == text, "changed \(text)")
         }
     }

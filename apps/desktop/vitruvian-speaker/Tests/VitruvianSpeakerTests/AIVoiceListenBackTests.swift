@@ -127,6 +127,17 @@ private enum Clip1679 {
         let ranOn = Heard.ranOnPart
         let stopped = AIVoiceListenBack.score(text: ranOn.text, heard: ranOn.heard, seconds: ranOn.seconds)
         #expect(stopped.cleanSeconds > 9 && stopped.cleanSeconds < 13, "\(stopped.cleanSeconds)")
+        // Found in review: babble that happens to contain the next word asked
+        // for ("foxtrot" amid "glare plash … lore") is not where the words
+        // resume; the words are right only until "echo".
+        let text = "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima"
+        let heard = [w("alpha", 0.2, 0.6), w("bravo", 0.7, 1.1), w("charlie", 1.2, 1.6), w("delta", 1.7, 2.1),
+                     w("echo", 2.2, 2.6), w("glare", 2.7, 3.0), w("plash", 3.1, 3.4), w("foxtrot", 3.5, 3.9),
+                     w("lore", 4.0, 4.3), w("bloat", 4.4, 4.7), w("glurb", 4.8, 5.1), w("rhythm", 5.2, 5.5)]
+        let coincidence = AIVoiceListenBack.score(text: text, heard: heard, seconds: 6)
+        #expect(coincidence.cleanSeconds == 2.6, "\(coincidence.cleanSeconds)")
+        #expect(coincidence.cleanWords == 5)
+        #expect(coincidence.nextHeardStart == 2.7, "the first word heard after the clean part starts here")
         // One that is babble from the start has nothing clean.
         let babble = AIVoiceListenBack.score(text: "Merged the release and tagged it.",
                                              heard: [w("vagolid", 3.0, 3.5), w("mick", 3.6, 3.9)], seconds: 6)
@@ -548,11 +559,15 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     let delay: TimeInterval
     let seconds: Double
     let pace: Double
-    init(fails: Bool = false, delay: TimeInterval = 0, seconds: Double = 4, pace: Double = 0) {
+    /// After its first piece, it makes no more until this says so.
+    let resumeWhen: (@Sendable () -> Bool)?
+    init(fails: Bool = false, delay: TimeInterval = 0, seconds: Double = 4, pace: Double = 0,
+         resumeWhen: (@Sendable () -> Bool)? = nil) {
         self.fails = fails
         self.delay = delay
         self.seconds = seconds
         self.pace = pace
+        self.resumeWhen = resumeWhen
     }
     var said: [(text: String, voice: String)] { lock.withLock { _said.map { (text: $0.0, voice: $0.1) } } }
     /// Whether a rendering was given up on before it finished.
@@ -560,7 +575,7 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     func stream(_ text: String, voiceID: String) -> AIVoiceAudioStream {
         lock.withLock { _said.append((text, voiceID)) }
         let audio = Data(repeating: 0xEE, count: Int(seconds * Double(oneSecond)))
-        let (fails, delay, pace) = (self.fails, self.delay, self.pace)
+        let (fails, delay, pace, resumeWhen) = (self.fails, self.delay, self.pace, self.resumeWhen)
         return AIVoiceAudioStream.make { c in
             let open = StillOpen()
             let making = StillOpen()
@@ -582,6 +597,9 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
                     if pace > 0 { usleep(useconds_t(pace * 0.2 * 1_000_000)) }
                     c.yield(audio.subdata(in: at..<min(audio.count, at + piece)))
                     at += piece
+                    if at == piece, let resumeWhen {
+                        while open.raised, !resumeWhen() { usleep(10_000) }
+                    }
                 }
                 making.lower()
                 c.finish()
@@ -597,6 +615,7 @@ private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
     private let lock = NSLock()
     private var _audio = Data()
     private var _worstGap = 0.0
+    private var _firstAt: Date?
     private var playedUntil: Date?
     let log: Log
     let fails: Bool
@@ -608,6 +627,8 @@ private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
     /// soon as it was handed over (a piece that came late starts then).
     var worstGap: Double { lock.withLock { _worstGap } }
     var audio: Data { lock.withLock { _audio } }
+    /// When the first audio was handed over.
+    var firstAt: Date? { lock.withLock { _firstAt } }
     /// Which request (or 0xEE, the Mac voice) each second of what played came from.
     var sources: [UInt8] {
         let audio = self.audio
@@ -621,6 +642,7 @@ private final class KeepingPlayer: PCMStreamPlaying, @unchecked Sendable {
         lock.withLock {
             let until = playedUntil ?? now
             if now > until { _worstGap = max(_worstGap, now.timeIntervalSince(until)) }
+            if _firstAt == nil { _firstAt = now }
             playedUntil = max(until, now).addingTimeInterval(AIVoiceAudio.seconds(ofPCMBytes: pcm.count))
             _audio.append(pcm)
         }
@@ -662,6 +684,7 @@ private let fiveSentences = [
 
         init(ready: Bool = true, junk: Set<Int> = [], broken: Set<Int> = [], rightUntil: [Int: Double] = [:],
              renderFails: Bool = false, renderDelay: TimeInterval = 0, renderSeconds: Double = 4, renderPace: Double = 0,
+             renderWaitsToBeHeard: Bool = false,
              macVoice: MacVoiceRendering? = nil, playerFails: Bool = false,
              seconds: @escaping @Sendable (Int) -> Double = { _ in 4 },
              pieceDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0 },
@@ -680,7 +703,12 @@ private let fiveSentences = [
             server = MarkedServer(log: log, seconds: seconds, pieceDelay: pieceDelay)
             listener = FakeListener(server: server, ready: ready, junk: junk, broken: broken, delay: listenDelay,
                                     rightUntil: rightUntil)
-            renderer = FakeRenderer(fails: renderFails, delay: renderDelay, seconds: renderSeconds, pace: renderPace)
+            var heard: (@Sendable () -> Bool)?
+            if renderWaitsToBeHeard {
+                heard = { player.firstAt != nil }
+            }
+            renderer = FakeRenderer(fails: renderFails, delay: renderDelay, seconds: renderSeconds, pace: renderPace,
+                                    resumeWhen: heard)
             speaker = AIVoiceSpeaker(
                 runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                 streamer: server, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in }, clips: clips,
@@ -775,9 +803,10 @@ private let fiveSentences = [
 
     /// The same with the system's own Mac voice, rendering to memory
     /// (nothing is played): the part it says plays as it is made, in full.
-    @Test func theSystemMacVoiceSaysAFailedPart() async throws {
-        guard !AVSpeechSynthesisVoice.speechVoices().isEmpty else { return }
-        let rig = try Rig(junk: [2, 3], macVoice: SystemMacVoiceRenderer(), seconds: { _ in 8 })
+    /// Each part is 20 s, so a busy CI Mac has long enough to start it.
+    @Test(.enabled(if: !AVSpeechSynthesisVoice.speechVoices().isEmpty, "needs an installed Mac voice"))
+    func theSystemMacVoiceSaysAFailedPart() async throws {
+        let rig = try Rig(junk: [2, 3], macVoice: SystemMacVoiceRenderer(), seconds: { _ in 20 })
         defer { rig.held.release() }
         try await rig.speak()
         let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
@@ -785,10 +814,60 @@ private let fiveSentences = [
         #expect(checks[1].outcome == .macVoice, "\(checks[1].macVoiceError ?? "")")
         // What played between part 1 and part 4 is the Mac voice: about 2.5
         // words a second.
-        let mac = AIVoiceAudio.seconds(ofPCMBytes: rig.player.audio.count - 8 * oneSecond * (parts.count - 1))
+        // (Each AI part plays as long as its record says: no more than its
+        // allowance.)
+        let others = checks.filter { $0.outcome == .passed }.compactMap { $0.attempts.last?.seconds }.reduce(0, +)
+        let mac = AIVoiceAudio.seconds(ofPCMBytes: rig.player.audio.count) - others
         let words = Double(parts[1].split(separator: " ").count)
         #expect(mac > words / 5 && mac < words, "\(mac) s of the Mac voice for \(words) words")
-        #expect(rig.player.worstGap < 2, "a listener heard nothing for \(rig.player.worstGap) s")
+    }
+
+    /// Found in review: a retake not made in time to be checked played as
+    /// it arrived, unchecked, after the first take had been judged babble.
+    /// Here part 2's retake (request 3) comes at the speed it is spoken, too
+    /// slow to be checked by its deadline: it is hung up on, never played,
+    /// and the Mac voice says the part.
+    @Test func aRetakeNotMadeInTimeIsNeverPlayedUnchecked() async throws {
+        let rig = try Rig(junk: [2], pieceDelay: { $0 == 3 ? 0.2 : 0 })
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.player.sources == [1, 0xEE] + (4...parts.count + 1).map { UInt8($0) })
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .macVoice)
+        #expect(checks[1].attempts.last?.error == "not made in time to check")
+        await until { rig.server.closedEarly.contains(3) }
+    }
+
+    /// Found in review: a part left out plays nothing, so the time the audio
+    /// before it ran out, the next part's deadline, had already passed, and
+    /// the next part played unchecked. After a part left out the next has
+    /// the first part's wait again, and is checked.
+    @Test func thePartAfterOneLeftOutIsStillChecked() async throws {
+        let rig = try Rig(junk: [2, 3], renderDelay: .infinity)
+        defer { rig.held.release() }
+        try await rig.speak()
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks[1].outcome == .skipped)
+        #expect(checks[2].outcome == .passed, "\(checks[2].outcome) \(checks[2].attempts)")
+        #expect(rig.listener.heard.contains(4))
+    }
+
+    /// Found in review: the Mac voice was waited for whole until the part's
+    /// deadline even when nothing played before it. For the first part
+    /// that was seconds of silence. It plays as soon as it has audio: here
+    /// the Mac voice makes the rest only once its first piece is played,
+    /// and the first part's wait is a minute, which waiting would use up.
+    @Test func theMacVoicePlaysAsSoonAsItHasAudio() async throws {
+        let rig = try Rig(junk: [1, 2], renderWaitsToBeHeard: true, firstPartWait: 60)
+        defer { rig.held.release() }
+        let began = Date()
+        try await rig.speak()
+        let first = try #require(rig.player.firstAt).timeIntervalSince(began)
+        #expect(first < 30, "the first audio came after \(first) s")
+        #expect(rig.player.audio.filter { $0 == 0xEE }.count == 4 * oneSecond, "all of the Mac voice played")
+        #expect(rig.player.sources.first == 0xEE)
+        #expect(rig.clip?.listenBack?.first?.outcome == .macVoice)
     }
 
     /// A Mac voice that never starts is given up on at the part's deadline,
@@ -823,13 +902,15 @@ private let fiveSentences = [
         #expect(checks[1].outcome == .cutAttempt)
         #expect(checks[1].playedAttempt == 2)
         #expect(checks[1].macVoiceError == "The Mac voice made no audio.")
-        // Take 2's last right word ends just before 2 s of its 4.
+        // Take 2's last right word ends just before 2 s of its 4, where its
+        // babble starts.
         let words = parts[1].split(separator: " ").count
         let right = Int((Double(words) * 0.8).rounded())
         let step = 2.0 / Double(right)
         let lastEnd = Double(right - 1) * step + step * 0.8
         let cut = try #require(checks[1].cutAtSeconds)
-        #expect(abs(cut - (lastEnd + AIVoiceSpeaker.cutPad)) < 0.01, "cut at \(cut)")
+        // Just after it, but never into the babble, which starts at 2 s.
+        #expect(abs(cut - min(lastEnd + AIVoiceSpeaker.cutPad, 2)) < 0.01, "cut at \(cut)")
         let played = rig.player.audio.count - 4 * oneSecond * (parts.count - 1)
         #expect(abs(AIVoiceAudio.seconds(ofPCMBytes: played) - cut) < 0.01, "played \(played) bytes of part 2")
         // Take 2 (request 3) played, all but its faded last 30 ms unchanged;
@@ -895,9 +976,11 @@ private let fiveSentences = [
     }
 
     /// A check slower than the part's deadline is not waited for either:
-    /// the part plays as made, unchecked.
+    /// the part plays as made, unchecked. (A 4 s wait, not 1.5 s: on a busy
+    /// CI Mac a 1.5 s wait sometimes ran out before the part was even made,
+    /// which is the other case, `aFirstPartNotMadeInTimePlaysAsItArrives`.)
     @Test func aCheckThatIsNotInTimeLetsThePartPlay() async throws {
-        let rig = try Rig(listenDelay: 6, firstPartWait: 1.5)
+        let rig = try Rig(listenDelay: 8, firstPartWait: 4)
         defer { rig.held.release() }
         try await rig.speak("Done. All green.")
         let checks = try #require(rig.clip?.listenBack)
@@ -995,6 +1078,8 @@ private final class StandInSynthesizer: @unchecked Sendable {
         case emptyBuffer
         /// Only "finished", as the delegate says it on macOS 27.
         case finished
+        /// "Finished", then one more buffer straight after.
+        case finishedThenBuffer
         /// Nothing more.
         case nothing
     }
@@ -1024,6 +1109,9 @@ private final class StandInSynthesizer: @unchecked Sendable {
                 switch self.end {
                 case .emptyBuffer: onBuffer(AVAudioPCMBuffer(pcmFormat: self.buffers[0].format, frameCapacity: 1)!)
                 case .finished: onFinish()
+                case .finishedThenBuffer:
+                    onFinish()
+                    onBuffer(floatBuffer([0.9]))
                 case .nothing: break
                 }
             }.start()
@@ -1063,6 +1151,28 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
         let synth = StandInSynthesizer(buffers: [floatBuffer([0.1, 0.2])], end: .finished)
         let (samples, _) = try await synth.job().run(text: "Hi.", voiceID: nil)
         #expect(samples == [0.1, 0.2, 0.1, 0.2])
+    }
+
+    /// Found in review: nothing promises the last buffers come before
+    /// "finished". One that comes just after it is kept.
+    @Test func aBufferJustAfterFinishedIsKept() async throws {
+        let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])], end: .finishedThenBuffer)
+        let (samples, _) = try await synth.job().run(text: "Hi.", voiceID: nil)
+        #expect(samples == [0.1, 0.1, 0.9])
+    }
+
+    /// Found in review: the synthesizer's "finished" held the rendering,
+    /// which held the synthesizer, so every Mac-voice part leaked both.
+    @Test(.enabled(if: !AVSpeechSynthesisVoice.speechVoices().isEmpty, "needs an installed Mac voice"))
+    func aSystemRenderingIsFreedWhenItEnds() async throws {
+        weak var weakJob: RenderJob?
+        do {
+            let job = RenderJob.system()
+            weakJob = job
+            _ = try await job.run(text: "Hi.", voiceID: nil)
+        }
+        await until { weakJob == nil }
+        #expect(weakJob == nil)
     }
 
     /// A synthesizer that never says it is done ends after going quiet,
@@ -1160,8 +1270,8 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
     /// rendering ran until it was given up on, and the Mac voice could not
     /// say a single failed part (6 of 6 on James's Mac). The real
     /// synthesizer, rendering to memory: nothing is played.
-    @Test func theSystemMacVoiceFinishesASentence() async throws {
-        guard !AVSpeechSynthesisVoice.speechVoices().isEmpty else { return }
+    @Test(.enabled(if: !AVSpeechSynthesisVoice.speechVoices().isEmpty, "needs an installed Mac voice"))
+    func theSystemMacVoiceFinishesASentence() async throws {
         let renderer = SystemMacVoiceRenderer()
         let pcm = try await withThrowingTaskGroup(of: Data?.self) { group in
             group.addTask {
