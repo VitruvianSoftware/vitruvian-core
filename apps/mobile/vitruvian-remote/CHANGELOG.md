@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.83](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.82...vitruvian-remote-v0.1.83) (2026-12-15)
+
+
+### Features
+
+* **vitruvian-remote:** sign releases with Vitruvian's own release key ([#6567](https://github.com/VitruvianSoftware/vitruvian-core/issues/6567)) ([d15cb4d](https://github.com/VitruvianSoftware/vitruvian-core/commit/d15cb4d773e548b442b756822ecb5982d575f968))
+
 ## [0.1.82](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.81...vitruvian-remote-v0.1.82) (2026-12-14)
 
 
