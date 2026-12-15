@@ -21,10 +21,15 @@ Environment (`main` and `vitruvian-remote-v*` tags only). It never enters Bazel:
 build graph would land in the build cache, which is shared with BuildBuddy. The code is
 `tools/src/signing.rs`; publishing is `tools/src/publish.rs`.
 
-While `release-signing-cert.sha256` is absent, releases keep the old debug-key path. That is
-only so this could land before the key existed.
+While `release-signing-cert.sha256` is absent and the key's secrets are not set, releases keep
+the old debug-key path; that is only so this could land before the key existed. Once the secrets
+are set, a release without the pin is refused rather than quietly falling back to the debug key.
 
 ## Creating the key (once)
+
+**Wait until 0.1.82 is released.** That version tells phones how to move to the new key, and the
+release job refuses to run with the key's secrets set but no pin, so `apply` and the pin pull
+request go together, after 0.1.82.
 
 ```bash
 bazel run //tools/sync-env-secrets:unlock
@@ -53,8 +58,11 @@ bazel run //tools/sync-env-secrets:apply -- vitruvian-remote-release
 ```
 
 Write the password (in Bitwarden, `vitruvian-remote-release/REMOTE_SIGNING_KEYSTORE_PASSWORD`) on
-paper and keep it with the USB drive. Commit `release-signing-cert.sha256` in a pull request; the
-next release is the first one signed with the key.
+paper and keep it with the USB drive. Commit `release-signing-cert.sha256` in a pull request right
+away; until it merges, a release would stop at the missing pin. The next release is the first one
+signed with the key.
+
+If keygen fails partway it removes everything it wrote, so fix the problem and run it again.
 
 ## Phones with an older copy
 

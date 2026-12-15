@@ -88,6 +88,13 @@ fn private_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// Remove what a failed run wrote, newest first.
+fn rollback(written: &[PathBuf]) {
+    for path in written.iter().rev() {
+        let _ = fs::remove_file(path);
+    }
+}
+
 fn random_password() -> Result<String, String> {
     let mut bytes = [0u8; 32];
     fs::File::open("/dev/urandom")
@@ -202,30 +209,50 @@ fn generate(args: &[String]) -> Result<(), String> {
         .ok_or("could not read the new certificate's SHA-256 from keytool")?;
 
     let bytes = fs::read(&keystore).map_err(|e| format!("cannot read the keystore: {e}"))?;
-    private_write(&backup_keystore, &bytes)?;
-    private_write(
-        &backup_dir.join("README.txt"),
-        format!(
-            "Vitruvian Remote release signing key (Vitruvian Software, LLC)\n\n\
-             vitruvian-remote-release.p12  PKCS #12 keystore, key alias \"{KEY_ALIAS}\"\n\
-             Certificate SHA-256: {fingerprint}\n\n\
-             The keystore password is in Bitwarden (item vitruvian-core/deploy-env-secrets,\n\
-             {ENVIRONMENT}/{PASSWORD_ENV}). Write it on paper and keep it with this drive.\n\
-             Losing this key means no installed copy of the app can ever be updated.\n"
-        )
-        .as_bytes(),
-    )?;
-    private_write(&keystore_secret, signing::base64_encode(&bytes).as_bytes())?;
-    private_write(&password_secret, password.as_bytes())?;
-    fs::write(
-        &pin,
-        format!(
-            "# SHA-256 of Vitruvian Remote's release signing certificate. Every release must be\n\
-             # signed by exactly this certificate (tools/src/signing.rs). Never change it: a new\n\
-             # key means no installed copy can update.\n{fingerprint}\n"
+    let readme = format!(
+        "Vitruvian Remote release signing key (Vitruvian Software, LLC)\n\n\
+         vitruvian-remote-release.p12  PKCS #12 keystore, key alias \"{KEY_ALIAS}\"\n\
+         Certificate SHA-256: {fingerprint}\n\n\
+         The keystore password is in Bitwarden (item vitruvian-core/deploy-env-secrets,\n\
+         {ENVIRONMENT}/{PASSWORD_ENV}). Write it on paper and keep it with this drive.\n\
+         Losing this key means no installed copy of the app can ever be updated.\n"
+    );
+    let pin_text = format!(
+        "# SHA-256 of Vitruvian Remote's release signing certificate. Every release must be\n\
+         # signed by exactly this certificate (tools/src/signing.rs). Never change it: a new\n\
+         # key means no installed copy can update.\n{fingerprint}\n"
+    );
+    // The password first, beside the keystore it opens: the store is the
+    // copy bw-push backs up, so it must never hold a key without its password.
+    // Any failure removes everything this run wrote, so a retry starts clean
+    // instead of meeting a half-made key it refuses to replace.
+    let readme_path = backup_dir.join("README.txt");
+    let writes: Vec<(&Path, Vec<u8>, bool)> = vec![
+        (&password_secret, password.into_bytes(), true),
+        (
+            &keystore_secret,
+            signing::base64_encode(&bytes).into_bytes(),
+            true,
         ),
-    )
-    .map_err(|e| format!("cannot write {}: {e}", pin.display()))?;
+        (&backup_keystore, bytes, true),
+        (&readme_path, readme.into_bytes(), true),
+        (&pin, pin_text.into_bytes(), false),
+    ];
+    let mut written: Vec<PathBuf> = Vec::new();
+    for (path, content, private) in &writes {
+        let result = if *private {
+            private_write(path, content)
+        } else {
+            fs::write(path, content).map_err(|e| format!("cannot write {}: {e}", path.display()))
+        };
+        if let Err(e) = result {
+            rollback(&written);
+            return Err(format!(
+                "{e}\nNothing was kept; fix the problem and run me again."
+            ));
+        }
+        written.push(path.to_path_buf());
+    }
 
     println!("Created Vitruvian Remote's release key.");
     println!("  Certificate SHA-256: {fingerprint}");
@@ -240,7 +267,7 @@ fn generate(args: &[String]) -> Result<(), String> {
     println!("  2. bazel run //tools/sync-env-secrets:apply -- {ENVIRONMENT}   # give it to the release job");
     println!("  3. Note the password on paper with the USB copy, then eject the drive.");
     println!(
-        "  4. Commit {} in a PR; from then on every release is signed with this key.",
+        "  4. Commit {} in a PR now: until it merges, a release stops at the missing pin.",
         PINNED_CERT_FILE
     );
     Ok(())

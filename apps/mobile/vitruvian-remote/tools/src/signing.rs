@@ -54,6 +54,35 @@ pub const KEY_ALIAS: &str = "release";
 /// The build-tools the repo pins (MODULE.bazel `build_tools_version`).
 pub const BUILD_TOOLS_VERSION: &str = "37.0.0";
 
+/// Removes the key's variables from a child that has no use for them.
+pub fn without_key(mut cmd: Command) -> Command {
+    cmd.env_remove(KEYSTORE_ENV).env_remove(PASSWORD_ENV);
+    cmd
+}
+
+/// Whether the release key's secrets are in the environment.
+pub fn key_in_env() -> bool {
+    !env::var(KEYSTORE_ENV).unwrap_or_default().trim().is_empty()
+}
+
+/// Once the release key exists its secrets are set, and then the pin must be
+/// too: a pin that went missing (deleted, renamed, the wrong directory) must
+/// not quietly drop a release back onto the public debug key, which no
+/// installed copy could update to.
+pub fn require_pin_when_key_present(pinned: bool) -> Result<(), String> {
+    pin_required(pinned, key_in_env())
+}
+
+pub fn pin_required(pinned: bool, key_present: bool) -> Result<(), String> {
+    if key_present && !pinned {
+        return Err(format!(
+            "the release key's secrets are set but {PINNED_CERT_FILE} is missing; refusing to \
+             fall back to the debug key. Commit the fingerprint release-keygen wrote."
+        ));
+    }
+    Ok(())
+}
+
 /// `aa:BB:cc…` or `aabbcc…` -> lower-case hex without separators, or None if it
 /// is not a SHA-256.
 pub fn normalize_fingerprint(text: &str) -> Option<String> {
@@ -266,7 +295,7 @@ impl PrivateDir {
     pub fn new(label: &str) -> Result<Self, String> {
         let dir = env::temp_dir().join(format!("{}-{}", label, std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        fs::create_dir(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -305,8 +334,23 @@ pub fn keystore_from_env(dir: &Path) -> Result<PathBuf, String> {
 }
 
 /// Align `unsigned` and sign it into `out` with the release key, then check it
-/// against `pinned`. `min_sdk` is the app's.
+/// against `pinned`. `min_sdk` is the app's. On any failure `out` is removed,
+/// so a wrongly signed APK is never left behind.
 pub fn sign_release(
+    tools: &Path,
+    unsigned: &Path,
+    out: &Path,
+    min_sdk: &str,
+    pinned: &str,
+) -> Result<(), String> {
+    let result = sign_and_check(tools, unsigned, out, min_sdk, pinned);
+    if result.is_err() {
+        let _ = fs::remove_file(out);
+    }
+    result
+}
+
+fn sign_and_check(
     tools: &Path,
     unsigned: &Path,
     out: &Path,
@@ -470,6 +514,28 @@ mod tests {
         fs::write(dir.join(PINNED_CERT_FILE), "not a fingerprint\n").unwrap();
         assert!(pinned_fingerprint(&dir).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_present_key_without_a_pin_is_refused() {
+        assert!(pin_required(true, true).is_ok());
+        assert!(pin_required(true, false).is_ok());
+        assert!(pin_required(false, false).is_ok()); // before the key exists
+        assert!(pin_required(false, true)
+            .unwrap_err()
+            .contains("refusing to fall back"));
+    }
+
+    #[test]
+    fn children_that_do_not_sign_never_see_the_key() {
+        let cmd = without_key(Command::new("true"));
+        let removed: Vec<_> = cmd
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        assert!(removed.contains(&KEYSTORE_ENV.to_string()));
+        assert!(removed.contains(&PASSWORD_ENV.to_string()));
     }
 
     #[test]

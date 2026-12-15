@@ -74,7 +74,7 @@ pub fn absolute_artifact_path(workspace: &Path, rel: &Path) -> PathBuf {
 }
 
 fn locate_apk(flags: &[&str], label: &str, suffix: &str) -> Result<PathBuf, String> {
-    let ws_output = Command::new("bazel")
+    let ws_output = signing::without_key(Command::new("bazel"))
         .args(["info", "workspace"])
         .output()
         .map_err(|e| format!("failed to run bazel info workspace: {}", e))?;
@@ -91,7 +91,7 @@ fn locate_apk(flags: &[&str], label: &str, suffix: &str) -> Result<PathBuf, Stri
     }
     let workspace = PathBuf::from(ws_trimmed);
 
-    let output = Command::new("bazel")
+    let output = signing::without_key(Command::new("bazel"))
         .arg("cquery")
         .args(flags)
         .args(["--output=files", label])
@@ -458,6 +458,10 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
+    if let Err(e) = signing::require_pin_when_key_present(pinned.is_some()) {
+        eprintln!("Error: {}", e);
+        return 1;
+    }
     match &pinned {
         Some(fp) => println!("==> Signing with the release key (pinned certificate {})", fp),
         None => println!(
@@ -469,7 +473,8 @@ pub fn run(args: &[String]) -> i32 {
     let flags = release_build_flags(pinned.is_some());
 
     println!("==> Building Android release APK with Bazel");
-    let build_status = Command::new("bazel")
+    // Bazel and gh never see the key: the Bazel server outlives this run.
+    let build_status = signing::without_key(Command::new("bazel"))
         .arg("build")
         .args(&flags)
         .arg("//apps/mobile/vitruvian-remote:app")
@@ -524,7 +529,6 @@ pub fn run(args: &[String]) -> i32 {
         };
         println!("==> Aligning and signing the APK with the release key");
         if let Err(e) = signing::sign_release(&tools, &bin_apk, &dest_apk, &min_sdk, fp) {
-            let _ = fs::remove_file(&dest_apk);
             eprintln!("Error: refusing to publish: {}", e);
             return 1;
         }
@@ -609,7 +613,7 @@ pub fn run(args: &[String]) -> i32 {
     );
 
     let sha_path = dist_dir.join(format!("{}.sha256", apk_name));
-    let upload_status = Command::new("gh")
+    let upload_status = signing::without_key(Command::new("gh"))
         .args([
             "release",
             "upload",
