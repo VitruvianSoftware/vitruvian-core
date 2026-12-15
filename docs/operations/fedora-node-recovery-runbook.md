@@ -356,4 +356,15 @@ On October 11, remediations were attempted but contained two critical flaws:
   - `disable-deep-cstates.service` (`C8`/`C10` disabled) and `/dev/watchdog1` (`wdat_wdt`) were active, but the October 12 kernel arguments (`intel_idle.max_cstate=2` and `module_blacklist=intel_oc_wdt`) were missing from `/proc/cmdline` on `44.20261002.0`. Re-staged via `sudo rpm-ostree kargs --append-if-missing=intel_idle.max_cstate=2 --append-if-missing=module_blacklist=intel_oc_wdt`.
   - The node's Tailscale IP is `100.64.0.7`, its active NIC is `enp110s0` (`atlantic`, Aquantia 10GbE), and Longhorn is no longer installed in the cluster.
 
+---
+
+## 9. December 15, 2026 Freeze & Clean Reboot Finalization
+
+- **Symptoms:** `fedora` (`NUC12I9`) suffered a hard freeze, triggering PagerDuty incident `#291` (`KubeNodeUnreachable` / `KubeNodeNotReady`) and 25+ cascading alerts (all 8 `CNPGClusterUnderReplicated`, `PrometheusTargetDown`, and `NodeContainersStuckWaiting` on `sentry-snuba-*`). Recovered via `power-cycle-fedora`, follow-up Wake-on-LAN, and deleting 8 stuck `CrashLoopBackOff` `sentry-snuba-*` pods.
+- **Root-Cause Findings & Finalization:**
+  - `rpm-ostree kargs` creates a `(staged)` OSTree deployment that is only finalized on a clean `systemctl reboot` (`ostree-finalize-staged.service`), not across a hard AC power cut, explaining why earlier staged `intel_idle.max_cstate=2` and `module_blacklist=intel_oc_wdt` arguments were lost on subsequent freezes.
+  - After cleanly rebooting `fedora`, `/proc/cmdline` actively loads `intel_idle.max_cstate=2` and `module_blacklist=intel_oc_wdt`, `cpuidle` only exposes `POLL`/`C1E` (making `disable-deep-cstates.service` redundant), and blacklisting `intel_oc_wdt` shifted the ACPI WDAT hardware watchdog (`wdat_wdt`) from `/dev/watchdog1` to `/dev/watchdog0`.
+  - Updated `/etc/systemd/system.conf.d/10-watchdog.conf` on `fedora` from `WatchdogDevice=/dev/watchdog1` to `WatchdogDevice=/dev/watchdog0` and ran `sudo systemctl daemon-reexec`; verified `watchdog0: wdat_wdt state=active`.
+  - Added the structured PagerDuty runbook at [`docs/runbooks/fedora-node-freeze-recovery.md`](../runbooks/fedora-node-freeze-recovery.md).
+
 
