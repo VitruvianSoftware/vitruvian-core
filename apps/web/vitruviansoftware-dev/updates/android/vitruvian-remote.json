@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.84",
-  "versionCode": 184,
+  "version": "0.1.86",
+  "versionCode": 186,
   "minSdk": 26,
   "published": "2026-12-15",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.84/VitruvianRemote-0.1.84.apk",
-    "size": 17012314,
-    "sha256": "e7d61483d395f95454d17ca3ef2a8cc0b95400543ed0a301d12f9700fe6c4a0e"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.86/VitruvianRemote-0.1.86.apk",
+    "size": 17172353,
+    "sha256": "6f5d4baa25d8121646bba41214515fded1900a7eb3f01d155e5b38df5f5a1e98"
   },
-  "notes": ["verify-release checks the release phones are offered"]
+  "notes": ["pair by scanning one QR code, then a setup checklist"]
 }
