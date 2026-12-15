@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.81",
-  "versionCode": 181,
+  "version": "0.1.82",
+  "versionCode": 182,
   "minSdk": 26,
-  "published": "2026-12-12",
+  "published": "2026-12-14",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.81/VitruvianRemote-0.1.81.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.82/VitruvianRemote-0.1.82.apk",
     "size": 17099219,
-    "sha256": "aa47ca7cbccf76facf0b18da22e37645b4429b6c0a76a3f5bb87c439238a30ec"
+    "sha256": "1ad5ac18795cc853f0159771d5bb92078dbbbc462555f827ffb44a9ab848c61e"
   },
-  "notes": ["the Mac agent becomes an app and shows its permissions up front"]
+  "notes": ["tell people a new signing key needs a one-time reinstall"]
 }
