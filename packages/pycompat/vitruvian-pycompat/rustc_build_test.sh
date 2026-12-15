@@ -6,8 +6,9 @@
 # rustc still build that way and run: sync-downloads (site-sync-downloads,
 # package-desktop --sync-downloads) and agent-app's permission-drift
 # (agent-app-permissions), release-scope with its tests (the required
-# release-scope check), and dupcheck with its tests (the required dupcheck
-# check). Their only CI is a schedule or a push to main, so
+# release-scope check), dupcheck with its tests (the required dupcheck
+# check), and license_verify with its tests (the required license-check
+# check, which builds both with plain rustc and sets up no Bazel). Their only CI is a schedule or a push to main, so
 # without this a missing link surfaces the next morning, not on the PR.
 #
 # The tools build concurrently, one job per output directory (a tool's binary
@@ -131,8 +132,32 @@ dupcheck() {
 	echo "PASS dupcheck and its tests build with plain rustc and run"
 }
 
+license_verify() {
+	bash "$build" "$out/license" license_verify \
+		tools/license/src/lib.rs tools/license/src/main.rs
+	test -x "$out/license/license_verify"
+	bash "$build" --test "$out/license" license_verify tools/license/src/lib.rs
+	"$out/license/license_verify-test" >/dev/null
+	# Run the real binary the way CI does, outside Bazel: no
+	# BUILD_WORKSPACE_DIRECTORY, so it asks git for the repo root. In a
+	# directory that is no git repo it stays put and checks it, and an empty
+	# tree has none of the first-party LICENSE files, so the gate must fail
+	# loudly, never pass by finding nothing to check.
+	local empty="$out/license/empty-tree" rc=0
+	mkdir -p "$empty"
+	(cd "$empty" && env -u BUILD_WORKSPACE_DIRECTORY GIT_CEILING_DIRECTORIES="$out/license" \
+		"$out/license/license_verify") >"$out/license/run.out" 2>&1 || rc=$?
+	if [ "$rc" -ne 1 ] || ! grep -q '^license-verify: FAIL' "$out/license/run.out"; then
+		echo "license_verify on an empty tree: want exit 1 with FAIL lines, got $rc:" >&2
+		cat "$out/license/run.out" >&2
+		return 1
+	fi
+	echo "PASS license_verify and its tests build with plain rustc and run"
+}
+
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
-	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust dupcheck)
+	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust dupcheck
+	license_verify)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"

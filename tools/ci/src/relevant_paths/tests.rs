@@ -530,6 +530,13 @@ fn license_pr_set_skips_only_files_neither_tool_reads() {
         &re,
         &["tools/license/src/lib.rs"],
     );
+    // The ignore list changes what addlicense checks, so it must run the job.
+    case(
+        "license ignore list RUNS",
+        true,
+        &re,
+        &["tools/license/ignore-globs.txt"],
+    );
     case(
         "JSON beside source RUNS",
         true,

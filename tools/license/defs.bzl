@@ -25,6 +25,16 @@ target wrapping addlicense so that it operates on the workspace root
 regardless of where Bazel's runfiles directory lives.
 """
 
+def _rlocation_key(ctx, f):
+    """The runfiles-root-relative path rlocation() takes for file `f`.
+
+    short_path is "../<repo>/<path>" for a file in an external repo and
+    "<path>" for one in the main repo, which sits under its workspace name.
+    """
+    if f.short_path.startswith("../"):
+        return f.short_path[3:]
+    return ctx.workspace_name + "/" + f.short_path
+
 def _addlicense_launcher_impl(ctx):
     """Create a launcher shell script that cd's to the workspace before running addlicense."""
     addlicense = ctx.executable.addlicense
@@ -33,8 +43,8 @@ def _addlicense_launcher_impl(ctx):
     # Compute the rlocation-style runfiles key for the addlicense binary.
     # ctx.executable.addlicense.short_path for an external dep is "../<repo>/<path>".
     # rlocation() accepts the runfiles-root-relative path, i.e. without the leading "../".
-    short_path = addlicense.short_path
-    rlocation_key = short_path[3:] if short_path.startswith("../") else short_path
+    rlocation_key = _rlocation_key(ctx, addlicense)
+    ignore_key = _rlocation_key(ctx, ctx.file.ignore_file)
 
     # Build the addlicense args as individual bash-array elements so that values
     # containing spaces or special characters (e.g. an apostrophe in the copyright
@@ -67,21 +77,39 @@ source "${RUNFILES_DIR:-/dev/null}/$f" 2>/dev/null || \\
 # --- end runfiles.bash initialization v3 ---
 
 ADDLICENSE="$(rlocation %s)"
+IGNORE_FILE="$(rlocation %s)"
+if [ -z "$ADDLICENSE" ] || [ ! -x "$ADDLICENSE" ]; then
+  echo >&2 "ERROR: addlicense not found in runfiles"; exit 1
+fi
+if [ -z "$IGNORE_FILE" ] || [ ! -f "$IGNORE_FILE" ]; then
+  echo >&2 "ERROR: ignore-globs file not found in runfiles"; exit 1
+fi
 
 # Build args as an array so values with spaces/apostrophes are safe.
 ADDLICENSE_ARGS=(
 %s
 )
 
+# One -ignore per glob: surrounding whitespace trimmed, blank lines and
+# `#` comments skipped. CI's license-check job reads the file the same way.
+while IFS= read -r glob || [ -n "$glob" ]; do
+  glob="${glob#"${glob%%%%[![:space:]]*}"}"
+  glob="${glob%%"${glob##*[![:space:]]}"}"
+  case "$glob" in
+    "" | "#"*) continue ;;
+  esac
+  ADDLICENSE_ARGS+=(-ignore "$glob")
+done <"$IGNORE_FILE"
+
 # cd to the workspace root (bazel run sets BUILD_WORKSPACE_DIRECTORY).
 cd "$BUILD_WORKSPACE_DIRECTORY"
 
 exec "$ADDLICENSE" "${ADDLICENSE_ARGS[@]}" .
-""" % (rlocation_key, array_lines),
+""" % (rlocation_key, ignore_key, array_lines),
     )
 
     # Merge in the runfiles for addlicense AND the standard bash runfiles library.
-    runfiles = ctx.runfiles(files = [addlicense])
+    runfiles = ctx.runfiles(files = [addlicense, ctx.file.ignore_file])
     runfiles = runfiles.merge(ctx.attr.addlicense[DefaultInfo].default_runfiles)
     runfiles = runfiles.merge(ctx.attr._runfiles_lib[DefaultInfo].default_runfiles)
 
@@ -101,7 +129,12 @@ _addlicense_launcher = rule(
         ),
         "addlicense_args": attr.string_list(
             mandatory = True,
-            doc = "Flags to pass to addlicense as individual array elements (copyright, license, check, ignores).",
+            doc = "Flags to pass to addlicense as individual array elements (copyright, license, check).",
+        ),
+        "ignore_file": attr.label(
+            allow_single_file = True,
+            mandatory = True,
+            doc = "Text file of globs, one per line (`#` comments), each passed as -ignore <glob>.",
         ),
         "_runfiles_lib": attr.label(
             default = Label("@bazel_tools//tools/bash/runfiles"),
@@ -112,7 +145,7 @@ _addlicense_launcher = rule(
     doc = "Generates a workspace-scanning addlicense launcher for `bazel run`.",
 )
 
-def addlicense_run_target(name, copyright, license_flag, ignore_globs, check_mode, visibility = None):
+def addlicense_run_target(name, copyright, license_flag, ignore_file, check_mode, visibility = None):
     """Generate a `bazel run` target that invokes addlicense over the workspace.
 
     The generated target cd's to $BUILD_WORKSPACE_DIRECTORY (set by `bazel run`)
@@ -124,8 +157,9 @@ def addlicense_run_target(name, copyright, license_flag, ignore_globs, check_mod
         copyright: copyright holder string (passed as addlicense -c flag).
             May contain spaces and apostrophes — handled safely via a bash array.
         license_flag: addlicense -l value (apache / mit / bsd / mpl).
-        ignore_globs: list of glob pattern strings to ignore (each becomes a
-            separate -ignore <pattern> pair of array elements).
+        ignore_file: label of a text file with one glob per line (blank lines
+            and `#` comments skipped). The launcher reads it from runfiles at
+            run time and passes each glob as a separate -ignore <glob> pair.
         check_mode: if True, pass -check (verify only; don't modify files).
         visibility: standard Bazel visibility list.
     """
@@ -134,13 +168,11 @@ def addlicense_run_target(name, copyright, license_flag, ignore_globs, check_mod
     args = ["-c", copyright, "-l", license_flag]
     if check_mode:
         args.append("-check")
-    for glob in ignore_globs:
-        args.append("-ignore")
-        args.append(glob)
 
     _addlicense_launcher(
         name = name,
         addlicense = "@multitool//tools/addlicense",
         addlicense_args = args,
+        ignore_file = ignore_file,
         visibility = visibility,
     )

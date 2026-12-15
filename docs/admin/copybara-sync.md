@@ -474,7 +474,7 @@ works, and avoids the extra run.
    - A `.github/CODEOWNERS` line for the subtree.
    - The subtree's own `catalog-info.yaml`, with `metadata.name` equal to the **folder** name, and a
      target for it in the root `catalog-info.yaml`.
-   - An entry in `tools/license/BUILD` `_IGNORE_GLOBS` if the files cannot carry a licence header
+   - A line in `tools/license/ignore-globs.txt` if the files cannot carry a licence header
      (a Jekyll page must start with its front matter).
 8. **The steps CI tells you about**, each with the exact fix in its message: a Dependabot
    `directories:` entry for a nested `.github/workflows`; a `BUILD` file declaring the app boundary;
