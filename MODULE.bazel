@@ -1116,12 +1116,12 @@ maven.install(
         "androidx.window:window-core:1.5.1",
         "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
         # Sentry SDK for mobile and desktop Kotlin apps
-        "io.sentry:sentry:8.67.0",
-        "io.sentry:sentry-android-core:8.67.0",
+        "io.sentry:sentry:8.68.0",
+        "io.sentry:sentry-android-core:8.68.0",
         # ML Kit GenAI on-device text-to-speech (backed by com.google.android.tts).
-        "com.google.mlkit:common:18.11.0",
-        "com.google.mlkit:genai-common:1.0.0-beta5",
-        "com.google.mlkit:genai-text-to-speech:1.0.0-alpha1",
+        "com.google.mlkit:common:18.11.1",
+        "com.google.mlkit:genai-common:1.0.0",
+        "com.google.mlkit:genai-text-to-speech:1.0.0-alpha2",
         # A2UI: draws the Claude questions the Mac helper sends as screen
         # descriptions (apps/mobile/vitruvian-remote/docs/agent-questions.md).
         # The latest release is an alpha that reads A2UI v0.9 only, so the
