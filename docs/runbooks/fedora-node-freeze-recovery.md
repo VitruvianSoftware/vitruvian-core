@@ -4,7 +4,7 @@ title: "Fedora control-plane node freeze recovery (NUC12I9)"
 services: ["Homelab cluster"]
 alert_patterns:
   - "(KubeNodeUnreachable|KubeNodeNotReady|EtcdServerNodeDown).*fedora"
-autonomy: confirm
+autonomy: auto
 tags: ["homelab", "k3s", "fedora", "nuc12i9"]
 ---
 # Fedora control-plane node freeze recovery (NUC12I9)
