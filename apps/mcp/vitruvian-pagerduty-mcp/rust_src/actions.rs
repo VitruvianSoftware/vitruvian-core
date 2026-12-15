@@ -55,6 +55,28 @@ impl Ctx {
         }
     }
 
+    /// Reload `config.json` from disk when present so long-running servers
+    /// (`pdctl mcp`, `pdctl dashboard`) pick up `pdctl settings` changes
+    /// without a restart. Preserves in-memory `endpoint` / `api_base`
+    /// overrides when `config.json` does not set them (used by tests).
+    pub fn reloaded(&self) -> Self {
+        if !self.paths.config_file().is_file() {
+            return self.clone();
+        }
+        let mut cfg = Config::load(&self.paths);
+        if cfg.endpoint.is_none() {
+            cfg.endpoint = self.cfg.endpoint.clone();
+        }
+        if cfg.api_base.is_none() {
+            cfg.api_base = self.cfg.api_base.clone();
+        }
+        Self {
+            paths: self.paths.clone(),
+            cfg,
+            cwd: self.cwd.clone(),
+        }
+    }
+
     pub fn runbooks(&self) -> Vec<Runbook> {
         runbooks::load(&self.cfg, &self.paths, &self.cwd)
     }
