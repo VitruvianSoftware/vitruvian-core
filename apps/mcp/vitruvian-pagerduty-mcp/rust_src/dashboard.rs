@@ -190,7 +190,7 @@ pub fn handle(ctx: &Ctx, port: u16, req: &Request) -> Response {
                 return err(400, "invalid JSON body");
             };
             match update_settings(ctx, &body) {
-                Ok(cfg) => json_resp(200, &settings_json(ctx, &cfg)),
+                Ok(cfg) => json_resp(200, &settings_json(&ctx.reloaded(), &cfg)),
                 Err(e) => err(400, &e),
             }
         }
@@ -348,12 +348,10 @@ pub fn serve(ctx: Ctx, listener: TcpListener) {
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
-        let mut ctx = ctx.clone();
+        let ctx = ctx.clone();
         std::thread::spawn(move || {
             // Settings can change (POST /api/settings, pdctl settings).
-            if ctx.paths.config_file().exists() {
-                ctx.cfg = Config::load(&ctx.paths);
-            }
+            let ctx = ctx.reloaded();
             let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
             let resp = match read_request(&stream) {
                 Ok(req) => handle(&ctx, port, &req),
@@ -486,6 +484,18 @@ mod tests {
             .map(|s| serde_json::from_str::<Value>(&s).unwrap())
             .unwrap();
         assert_eq!(r["poll_seconds"], 60);
+        assert!(r["runbook_search_dirs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d.as_str().is_some_and(|s| s.ends_with("/rb"))));
+        let get_res: Value = ureq::get(&format!("{base}/api/settings"))
+            .call()
+            .unwrap()
+            .into_string()
+            .map(|s| serde_json::from_str::<Value>(&s).unwrap())
+            .unwrap();
+        assert_eq!(get_res["poll_seconds"], 60);
         assert_eq!(Config::load_file(&ctx.paths).poll_seconds, 60);
         assert!(matches!(
             ureq::post(&format!("{base}/api/settings"))

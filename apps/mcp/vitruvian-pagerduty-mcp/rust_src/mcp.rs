@@ -165,7 +165,7 @@ fn error_result(msg: &str) -> Value {
 impl Server {
     pub fn new(ctx: Ctx) -> Self {
         let c = ctx.clone();
-        Self::with_factory(ctx, Box::new(move || c.connect()))
+        Self::with_factory(ctx, Box::new(move || c.reloaded().connect()))
     }
 
     pub fn with_factory(ctx: Ctx, factory: BackendFactory) -> Self {
@@ -216,7 +216,7 @@ impl Server {
     }
 
     fn call_local(&self, name: &str, args: &Map<String, Value>) -> Value {
-        let ctx = &self.ctx;
+        let ctx = &self.ctx.reloaded();
         match name {
             "get_setup_status" => {
                 let mut d = actions::doctor(ctx, true);
@@ -308,7 +308,7 @@ impl Server {
     }
 
     fn match_runbook(&self, args: &Map<String, Value>) -> Value {
-        let ctx = &self.ctx;
+        let ctx = &self.ctx.reloaded();
         let s = |k: &str| {
             args.get(k)
                 .and_then(Value::as_str)
@@ -728,5 +728,61 @@ mod tests {
                 .count(),
             4
         );
+    }
+
+    #[test]
+    fn reloads_runbook_dirs_from_config_without_restart() {
+        let s = unconfigured_server("mcp-reload-cfg");
+        assert_eq!(
+            call(&s, "list_runbooks", json!({}))["structuredContent"]["runbooks"]
+                .as_array()
+                .unwrap()
+                .len(),
+            0
+        );
+
+        let extra_dir = s.ctx.paths.home.join("repo-runbooks");
+        std::fs::create_dir_all(&extra_dir).unwrap();
+        std::fs::write(
+            extra_dir.join("node-freeze.md"),
+            "---\nid: node-freeze\ntitle: Node freeze\nservices: [\"Homelab\"]\nalert_patterns: [\"KubeNodeUnreachable\"]\nautonomy: auto\n---\n\n## Symptoms\nFreeze\n",
+        )
+        .unwrap();
+
+        Config {
+            runbook_dirs: vec![extra_dir.display().to_string()],
+            ..Config::default()
+        }
+        .save(&s.ctx.paths)
+        .unwrap();
+
+        let listed = call(&s, "list_runbooks", json!({}));
+        let rbs = listed["structuredContent"]["runbooks"].as_array().unwrap();
+        assert_eq!(rbs.len(), 1);
+        assert_eq!(rbs[0]["id"], "node-freeze");
+        assert_eq!(rbs[0]["source"], "configured");
+
+        let fetched = call(&s, "get_runbook", json!({"id": "node-freeze"}));
+        assert_eq!(fetched["isError"], false, "{fetched}");
+        assert_eq!(fetched["structuredContent"]["id"], "node-freeze");
+
+        let matched = call(
+            &s,
+            "match_runbook",
+            json!({"title": "KubeNodeUnreachable on fedora", "service": "Homelab"}),
+        );
+        assert_eq!(
+            matched["structuredContent"]["matched_runbook"]["id"],
+            "node-freeze"
+        );
+        assert_eq!(matched["structuredContent"]["autonomy_mode"], "autonomous");
+
+        let setup = call(&s, "get_setup_status", json!({}));
+        assert_eq!(setup["structuredContent"]["runbooks_count"], 1);
+        assert!(setup["structuredContent"]["runbook_dirs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d.as_str() == Some(&extra_dir.display().to_string())));
     }
 }
