@@ -20,11 +20,14 @@
 
 //! delivery-drift — report delivery units whose last successful delivery is
 //! BEHIND main, i.e. work that should have shipped and did not (#1842).
-//! `bazel run //tools/ci:delivery_drift`.
+//! `bazel run //tools/ci:delivery_drift`, or a build-ci-tool binary with
+//! DEPLOY_AFFECTED_BIN set (delivery-drift.yaml).
 //!
 //! Affectedness is not reimplemented here: each unit is judged by the SAME
 //! decision engine the delivery orchestrator runs (//tools/ci:deploy_affected,
-//! found in this binary's runfiles; DEPLOY_AFFECTED_BIN overrides it), with
+//! found in this binary's runfiles under Bazel; DEPLOY_AFFECTED_BIN overrides
+//! it, and is required when built with plain rustc, as delivery-drift.yaml
+//! does), with
 //! the same per-unit metadata. The base is the unit's last-delivered commit,
 //! read from its app's delivery-<app>.yaml run history, and it is judged at the
 //! head of that workflow's newest FINISHED push run (see find_judged_commit).
@@ -574,6 +577,12 @@ fn read_meta(path: &[u8]) -> Option<Meta> {
 /// //tools/ci:deploy_affected binary in this program's runfiles. Call it
 /// before anything changes the working directory (argv[0] may be relative).
 /// Returns an absolute path.
+///
+/// Only a Bazel build has runfiles (and the runfiles crate): BUILD passes
+/// `--cfg=bazel_runfiles`. Built with plain rustc (.github/actions/build-ci-tool,
+/// as delivery-drift.yaml does) there is nothing to find, so this is None and
+/// the caller must set DEPLOY_AFFECTED_BIN.
+#[cfg(bazel_runfiles)]
 pub fn default_engine() -> Option<Vec<u8>> {
     use std::os::unix::ffi::OsStrExt;
     let set = |n: &str| env(n).map_or(false, |v| !v.is_empty());
@@ -596,6 +605,12 @@ pub fn default_engine() -> Option<Vec<u8>> {
     let p = runfiles::rlocation!(rf, "_main/tools/ci/deploy_affected")?;
     let p = std::fs::canonicalize(p).ok()?;
     Some(p.as_os_str().as_bytes().to_vec())
+}
+
+/// Outside Bazel there are no runfiles: DEPLOY_AFFECTED_BIN names the engine.
+#[cfg(not(bazel_runfiles))]
+pub fn default_engine() -> Option<Vec<u8>> {
+    None
 }
 
 #[derive(Clone)]

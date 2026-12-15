@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MIT
 #
 # The tools that scheduled workflows and package-desktop build with plain
-# rustc still build that way and run: sync-downloads (site-sync-downloads,
+# rustc still build that way and run: the catalog signer (catalog-publish),
+# sync-downloads (site-sync-downloads,
 # package-desktop --sync-downloads) and agent-app's permission-drift
 # (agent-app-permissions), release-scope with its tests (the required
 # release-scope check), and dupcheck with its tests (the required dupcheck
@@ -114,6 +115,27 @@ catalog_check_downloads() {
 	echo "PASS catalog check_downloads builds with plain rustc (linking vitruvian_pycompat) and runs"
 }
 
+catalog_sign() {
+	# As catalog-publish builds it: crate catalog, binary renamed catalog_sign.
+	bash "$build" "$out/catalog-sign" catalog catalog/src/lib.rs catalog/src/bin/sign.rs -O
+	test -f "$out/catalog-sign/libvitruvian_pycompat.rlib"
+	mv "$out/catalog-sign/catalog" "$out/catalog-sign/catalog_sign"
+	"$out/catalog-sign/catalog_sign" --help >/dev/null
+	# With no key it must refuse by name and sign nothing (catalog-publish
+	# relies on that exit, not on a half-written site copy).
+	rc=0
+	CATALOG_SIGNING_KEY= "$out/catalog-sign/catalog_sign" \
+		--catalog "$PWD/catalog/tools.json" --out "$out/catalog-sign/site" \
+		2>"$out/catalog-sign/err" || rc=$?
+	if [ "$rc" -ne 2 ] || ! grep -q "nothing was signed" "$out/catalog-sign/err"; then
+		echo "catalog_sign with no key: exit $rc, want 2 and 'nothing was signed':" >&2
+		cat "$out/catalog-sign/err" >&2
+		return 1
+	fi
+	test ! -e "$out/catalog-sign/site"
+	echo "PASS catalog sign builds with plain rustc (linking vitruvian_pycompat) and runs"
+}
+
 registry_trust() {
 	bash "$build" "$out/registry-trust" registry_trust \
 		tools/registry-trust/src/lib.rs tools/registry-trust/src/main.rs
@@ -132,7 +154,7 @@ dupcheck() {
 }
 
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
-	pipeline_status osv_scan catalog_bump catalog_check_downloads registry_trust dupcheck)
+	pipeline_status osv_scan catalog_bump catalog_check_downloads catalog_sign registry_trust dupcheck)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"
