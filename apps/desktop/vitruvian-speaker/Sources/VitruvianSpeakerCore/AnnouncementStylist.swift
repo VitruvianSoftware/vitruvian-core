@@ -335,7 +335,8 @@ public struct AnnouncementStylist: AnnouncementStyling {
     /// results." Judged on the whole reply, never on what the speech length
     /// would keep, so a long reply cut to a headline is still summarised.
     public static func isAlreadyShort(_ text: String) -> Bool {
-        let spoken = GoogleHomeClient.cleanForSpeech(text, length: .full)
+        // As written: a hash said letter by letter is still one word.
+        let spoken = GoogleHomeClient.cleanForSpeech(text, length: .full, sayable: false)
         guard !spoken.isEmpty else { return false }
         // cleanForSpeech leaves one line; split its sentences the way it does.
         let sentences = spoken

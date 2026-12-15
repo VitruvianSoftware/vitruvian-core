@@ -77,8 +77,13 @@ public actor GoogleHomeClient {
 
     /// `maxCharacters` replaces the length's own cap: a rewrite for listening
     /// says the same facts in more words (`AnnouncementStylist`).
+    ///
+    /// After the names, machine strings are said in a form a voice reads
+    /// right (`SayableStrings`); a fact check on a model's rewrite has
+    /// already run on the words it wrote. `sayable: false` leaves them as
+    /// written, for counting a reply's words.
     public static func cleanForSpeech(_ text: String, length: SpeechLength = .headline,
-                                      maxCharacters: Int? = nil) -> String {
+                                      maxCharacters: Int? = nil, sayable: Bool = true) -> String {
         var s = text
         // Remove code blocks and inline code
         s = s.replacingOccurrences(of: "```[\\s\\S]*?```", with: "", options: .regularExpression)
@@ -115,6 +120,11 @@ public actor GoogleHomeClient {
         // the collapse, so a name split across lines is seen whole and a
         // second clean changes nothing.
         s = SpeakableNames.rewrite(s)
+        // Hashes, constant names, repository paths and timestamps. Before the
+        // cap, so a second clean sees the same text and keeps the same
+        // sentences; the cap counts a spelled hash as it was written, so,
+        // like a spelled PR number, what is said may run past it.
+        if sayable { s = SayableStrings.rewrite(s) }
 
         // Split sentences
         let pattern = "(?<=[.!?])\\s+"
@@ -140,11 +150,11 @@ public actor GoogleHomeClient {
                 // its digits, so spelling it out never pushes a sentence out.
                 let cap = maxCharacters ?? length.maxCharacters
                 var spoken = sentences[0]
-                var size = SpeakableNames.writtenLength(spoken)
+                var size = SayableStrings.writtenLength(spoken)
                 var used = 1
                 for next in sentences.dropFirst() {
                     if let limit = length.maxSentences, used >= limit { break }
-                    let nextSize = SpeakableNames.writtenLength(next)
+                    let nextSize = SayableStrings.writtenLength(next)
                     guard size + 1 + nextSize <= cap else { break }
                     spoken += " " + next
                     size += 1 + nextSize
