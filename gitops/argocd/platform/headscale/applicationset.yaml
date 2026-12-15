@@ -46,7 +46,7 @@ spec:
           version: v3
           values: |
             image:
-              tag: v0.26.1
+              tag: v0.28.0
             automountServiceAccountToken: false
             podSecurityContext:
               fsGroup: 65533
@@ -66,6 +66,11 @@ spec:
                   - -c
                   - |
                     mkdir -p "$CONFIG_DIR"
+                    if [ -f "$CONFIG_DIR/db.sqlite" ] && [ ! -f "$CONFIG_DIR/db.sqlite.pre-0.28.bak" ]; then
+                      cp "$CONFIG_DIR/db.sqlite" "$CONFIG_DIR/db.sqlite.pre-0.28.bak"
+                      [ -f "$CONFIG_DIR/db.sqlite-wal" ] && cp "$CONFIG_DIR/db.sqlite-wal" "$CONFIG_DIR/db.sqlite-wal.pre-0.28.bak" || true
+                      [ -f "$CONFIG_DIR/db.sqlite-shm" ] && cp "$CONFIG_DIR/db.sqlite-shm" "$CONFIG_DIR/db.sqlite-shm.pre-0.28.bak" || true
+                    fi
                     cat << 'EOF' > "$CONFIG_DIR/config.yaml"
                     noise:
                       private_key_path: /etc/headscale/noise_private.key
@@ -113,7 +118,7 @@ spec:
                     key: oidc-client-secret
             sidecars:
               policy-sync:
-                image: ghcr.io/juanfont/headscale:v0.26.1-debug@sha256:a78358e9b766aaeabd545e63769687a65685572cd063029198d7ffb420036436
+                image: ghcr.io/juanfont/headscale:v0.28.0-debug@sha256:73a50636025afc9cc7b8be4978f120d80dabe25b94d1f8f505ffc2334b9873b2
                 imagePullPolicy: IfNotPresent
                 env:
                   HEADSCALE_CONFIG: /tmp/headscale-cli.yaml

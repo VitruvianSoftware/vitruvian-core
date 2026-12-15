@@ -81,6 +81,54 @@
       datasourceTemplate: "maven",
       registryUrlTemplate: "https://maven.google.com",
     },
+    // Headscale mesh stack images (James, 2026-12-15): server, policy-sync
+    // sidecar, Headplane, and the Tailscale agents live inside ApplicationSet
+    // helm values or raw manifests where the argocd manager cannot see them.
+    {
+      customType: "regex",
+      managerFilePatterns: [
+        "/^gitops/argocd/platform/headscale/applicationset\\.yaml$/",
+      ],
+      matchStrings: [
+        "image:\\s*\\n\\s*tag:\\s*(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)",
+      ],
+      depNameTemplate: "ghcr.io/juanfont/headscale",
+      datasourceTemplate: "docker",
+      versioningTemplate: "semver",
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: [
+        "/^gitops/argocd/platform/headscale/applicationset\\.yaml$/",
+      ],
+      matchStrings: [
+        "image:\\s*(?<depName>ghcr\\.io/juanfont/headscale):(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+-debug)@(?<currentDigest>sha256:[a-f0-9]{64})",
+      ],
+      datasourceTemplate: "docker",
+      versioningTemplate: "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-debug$",
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: [
+        "/^gitops/argocd/platform/headscale/deployment-headplane\\.yaml$/",
+      ],
+      matchStrings: [
+        "image:\\s*(?<depName>ghcr\\.io/tale/headplane):(?<currentValue>[0-9]+\\.[0-9]+\\.[0-9]+)",
+      ],
+      datasourceTemplate: "docker",
+      versioningTemplate: "semver",
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: [
+        "/^gitops/argocd/platform/headscale/(daemonset-node-agent|deployment-subnet-router)\\.yaml$/",
+      ],
+      matchStrings: [
+        "image:\\s*(?<depName>tailscale/tailscale):(?<currentValue>v[0-9]+\\.[0-9]+\\.[0-9]+)",
+      ],
+      datasourceTemplate: "docker",
+      versioningTemplate: "semver",
+    },
   ],
   argocd: {
     // Matches this repo's actual layout (verified against gitops/argocd/
@@ -180,6 +228,41 @@
       matchManagers: ["argocd"],
       matchUpdateTypes: ["major"],
       dependencyDashboardApproval: true,
+    },
+    // Headscale mesh stack: group server + policy-sync sidecar together, hold
+    // minor/major bumps of Headscale and Headplane on the Dashboard because
+    // Headscale requires sequential SQLite migrations and schema parity.
+    {
+      matchManagers: ["custom.regex"],
+      matchPackageNames: ["ghcr.io/juanfont/headscale"],
+      groupName: "Headscale",
+      commitMessagePrefix: "chore(gitops)",
+      labels: ["dependencies", "gitops", "headscale"],
+      automerge: false,
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchPackageNames: [
+        "ghcr.io/juanfont/headscale",
+        "ghcr.io/tale/headplane",
+      ],
+      matchUpdateTypes: ["major", "minor"],
+      dependencyDashboardApproval: true,
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchPackageNames: ["ghcr.io/tale/headplane"],
+      commitMessagePrefix: "chore(gitops)",
+      labels: ["dependencies", "gitops", "headscale"],
+      automerge: false,
+    },
+    {
+      matchManagers: ["custom.regex"],
+      matchPackageNames: ["tailscale/tailscale"],
+      groupName: "Headscale Tailscale agents",
+      commitMessagePrefix: "chore(gitops)",
+      labels: ["dependencies", "gitops", "headscale"],
+      automerge: false,
     },
     // ---- Maven (JVM) pins in MODULE.bazel ----
     // bazel-module finds Bazel modules, OCI images and crates too. Off, all
