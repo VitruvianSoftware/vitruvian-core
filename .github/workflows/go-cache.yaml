@@ -83,7 +83,9 @@ jobs:
     name: warm-go-test-infra
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # A cold compile of the examples took 8 min on a local arm64 Mac; a
+    # hosted runner is slower, so leave room beyond the old 30.
+    timeout-minutes: 45
     outputs:
       cache-key: ${{ steps.setup-go.outputs.cache-key }}
     concurrency:
@@ -121,6 +123,40 @@ jobs:
           done < <(find infrastructure/pulumi apps/*/*/infra packages/pulumi/examples -name go.sum -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
           mkdir -p "$(go env GOCACHE)"
 
+      # Pre-compile the pulumi example modules' tests into GOCACHE, so the
+      # go-test-infra examples step reuses the compiled Pulumi SDK and
+      # provider packages instead of rebuilding them on every run.
+      #
+      # `-run='^$'` compiles, vets and links each test binary but matches no
+      # test, and no module here defines TestMain, so no test body runs and
+      # no test result is cached that the real `go test ./...` could reuse
+      # (the flags differ, so the result key differs). Only modules with a
+      # _test.go are compiled, the same set //tools/ci:go_test_with_retry
+      # runs.
+      #
+      # Examples only, by measurement (Go 1.26.10, local, --jobs 2):
+      #   examples (22 modules with tests): 489s cold, 60s warm, GOCACHE
+      #     5.8 GB raw, 0.71 GB gzipped.
+      #   IaC (37 modules with tests): 606s cold, 42s warm, GOCACHE 13 GB
+      #     raw, 1.52 GB gzipped. Four pulumi-gcp versions (v7.38.0, v9.30.0,
+      #     v9.31.0, v9.37.7) each compile separately, so the IaC slice alone
+      #     would more than double this entry in the shared Actions cache
+      #     budget. The examples all pin one pulumi-gcp (v9.37.7) and one
+      #     pulumi SDK (v3.280.0), so they share almost every compiled package.
+      - name: Warm Go build cache (pulumi example tests)
+        if: steps.setup-go.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          while IFS= read -r mod; do
+            dir="$(dirname "$mod")"
+            if [ -n "$(find "$dir" -name '*_test.go' -print -quit)" ]; then
+              echo "::group::go test -run='^\$' $dir"
+              (cd "$dir" && go test -run='^$' ./... >/dev/null)
+              echo "::endgroup::"
+            fi
+          done < <(find packages/pulumi/examples -name go.mod -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
+          du -sh "$(go env GOCACHE)"
+
       # Proof, on a hit as well as after a warm: with the proxy off, every
       # module resolves every package its tests compile from this cache
       # alone. PR and merge-queue jobs (presubmit.yaml pulumi-repo-config,
@@ -156,7 +192,9 @@ jobs:
     name: warm-example-build
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # A cold compile of the examples took 8 min on a local arm64 Mac; a
+    # hosted runner is slower, so leave room beyond the old 30.
+    timeout-minutes: 45
     outputs:
       cache-key: ${{ steps.setup-go.outputs.cache-key }}
     concurrency:
@@ -175,15 +213,25 @@ jobs:
         with:
           mode: save
           go-version-file: go.mod
-      - name: Warm Go module cache
+      # The same `go build ./...` loop example-build runs (ci.yaml), with the
+      # same GOWORK=off, so the saved GOCACHE holds exactly the packages that
+      # job compiles. The examples `replace` the pulumi-library packages with
+      # local paths (../../../library/go/...), so those few small packages are
+      # recompiled whenever the library changes without changing the cache
+      # key; the large Pulumi SDK and provider packages stay cached. Measured
+      # for the example tests (a near superset of this build): 489s cold vs
+      # 60s warm, GOCACHE 5.8 GB raw, 0.71 GB gzipped.
+      - name: Warm Go module and build cache
         if: steps.setup-go.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           while IFS= read -r mod; do
             dir="$(dirname "$mod")"
-            (cd "$dir" && go mod download)
+            echo "::group::go build $dir"
+            (cd "$dir" && go mod download && go build ./...)
+            echo "::endgroup::"
           done < <(find packages/pulumi/examples -name go.mod -not -path '*/vendor/*' -not -path '*/node_modules/*' | sort)
-          mkdir -p "$(go env GOCACHE)"
+          du -sh "$(go env GOCACHE)"
 
   warm-pagerduty:
     name: warm-pagerduty
