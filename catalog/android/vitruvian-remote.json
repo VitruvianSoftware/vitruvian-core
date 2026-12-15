@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.84",
-  "versionCode": 184,
+  "version": "0.1.85",
+  "versionCode": 185,
   "minSdk": 26,
   "published": "2026-12-15",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.84/VitruvianRemote-0.1.84.apk",
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.85/VitruvianRemote-0.1.85.apk",
     "size": 17012314,
-    "sha256": "e7d61483d395f95454d17ca3ef2a8cc0b95400543ed0a301d12f9700fe6c4a0e"
+    "sha256": "e874a079de1a03f755379957c7e48871ee79dc9ea7e22985f41c89c5dd9d5748"
   },
-  "notes": ["verify-release checks the release phones are offered"]
+  "notes": ["verify-release --save keeps the checked APK"]
 }
