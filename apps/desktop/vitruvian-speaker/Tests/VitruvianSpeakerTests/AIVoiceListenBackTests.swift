@@ -1112,8 +1112,9 @@ private final class StandInSynthesizer: @unchecked Sendable {
         case finished
         /// "Finished", then one more buffer straight after.
         case finishedThenBuffer
-        /// "Finished", then buffers every 0.05 s for 0.3 s: longer than the
-        /// grace after "finished", never near it between two.
+        /// "Finished", then buffers every 0.5 s for 3 s: longer than the
+        /// grace after "finished" (2 s in its test), never near it between
+        /// two, with room for a busy CI Mac.
         case finishedThenTrickle
         /// Nothing more.
         case nothing
@@ -1133,7 +1134,7 @@ private final class StandInSynthesizer: @unchecked Sendable {
     var started: Bool { lock.withLock { _started } }
     var stopped: Bool { lock.withLock { _stopped } }
 
-    func job(quietLimit: TimeInterval = RenderJob.quietLimit) -> RenderJob {
+    func job(quietLimit: TimeInterval = RenderJob.quietLimit, finishGrace: TimeInterval = RenderJob.finishGrace) -> RenderJob {
         RenderJob(synthesize: { [self] _, _, onBuffer, onFinish in
             lock.withLock { _started = true }
             Thread {
@@ -1150,13 +1151,14 @@ private final class StandInSynthesizer: @unchecked Sendable {
                 case .finishedThenTrickle:
                     onFinish()
                     for _ in 0..<6 {
-                        usleep(50_000)
+                        usleep(500_000)
                         onBuffer(floatBuffer([0.9]))
                     }
                 case .nothing: break
                 }
             }.start()
-        }, stop: { [self] in lock.withLock { _stopped = true } }, quietLimit: quietLimit)
+        }, stop: { [self] in lock.withLock { _stopped = true } }, quietLimit: quietLimit, finishGrace: finishGrace,
+           finishCap: 30)
     }
 }
 
@@ -1203,7 +1205,7 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
         // Found in re-review: a fixed grace after "finished" still dropped
         // the buffers that came later. It waits until they stop.
         let trickle = StandInSynthesizer(buffers: [floatBuffer([0.1])], end: .finishedThenTrickle)
-        let (all, _) = try await trickle.job().run(text: "Hi.", voiceID: nil)
+        let (all, _) = try await trickle.job(finishGrace: 2).run(text: "Hi.", voiceID: nil)
         #expect(all == [0.1, 0.1, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9])
     }
 

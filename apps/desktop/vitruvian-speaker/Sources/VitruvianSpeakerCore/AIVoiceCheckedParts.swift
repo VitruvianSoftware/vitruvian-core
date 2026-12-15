@@ -242,6 +242,8 @@ final class RenderJob: @unchecked Sendable {
     private let stop: @Sendable () -> Void
     private let quietLimit: TimeInterval
     private let firstAudioLimit: TimeInterval
+    private let finishGrace: TimeInterval
+    private let finishCap: TimeInterval
     private var onSamples: OnSamples?
     private var onEnd: OnEnd?
     private var made = 0
@@ -250,7 +252,10 @@ final class RenderJob: @unchecked Sendable {
     private var watch: Task<Void, Never>?
 
     init(synthesize: @escaping Synthesize, stop: @escaping @Sendable () -> Void,
-         quietLimit: TimeInterval = RenderJob.quietLimit, firstAudioLimit: TimeInterval = RenderJob.firstAudioLimit) {
+         quietLimit: TimeInterval = RenderJob.quietLimit, firstAudioLimit: TimeInterval = RenderJob.firstAudioLimit,
+         finishGrace: TimeInterval = RenderJob.finishGrace, finishCap: TimeInterval = RenderJob.finishCap) {
+        self.finishGrace = finishGrace
+        self.finishCap = finishCap
         self.synthesize = synthesize
         self.stop = stop
         self.quietLimit = quietLimit
@@ -374,10 +379,10 @@ final class RenderJob: @unchecked Sendable {
     /// long as they keep coming, but no later than `finishCap` after
     /// "finished" (`since`).
     private func finishWhenQuiet(since: Date) {
-        DispatchQueue.global().asyncAfter(deadline: .now() + Self.finishGrace) { [weak self] in
+        DispatchQueue.global().asyncAfter(deadline: .now() + finishGrace) { [weak self] in
             guard let self else { return }
-            let quiet: Bool = self.lock.withLock { Date().timeIntervalSince(self.lastHeard) >= Self.finishGrace }
-            if quiet || Date().timeIntervalSince(since) >= Self.finishCap {
+            let quiet: Bool = self.lock.withLock { Date().timeIntervalSince(self.lastHeard) >= self.finishGrace }
+            if quiet || Date().timeIntervalSince(since) >= self.finishCap {
                 self.finish(nil)
                 self.stop()
             } else {
