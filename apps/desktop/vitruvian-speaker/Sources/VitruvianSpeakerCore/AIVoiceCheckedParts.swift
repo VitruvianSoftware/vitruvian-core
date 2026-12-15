@@ -272,8 +272,9 @@ final class RenderJob: @unchecked Sendable {
         }, stop: { DispatchQueue.main.async { box.synthesizer.stopSpeaking(at: .immediate) } })
     }
 
-    /// How long after "finished" buffers are still taken: nothing promises
-    /// the last ones come before it (on the dev Mac none came after).
+    /// After "finished", the rendering ends once no buffer has come for
+    /// this long: nothing promises the last ones come before it (on the dev
+    /// Mac none came after), and any that keep coming are taken.
     static let finishGrace: TimeInterval = 0.15
 
     /// Starts it. `onSamples` gets each buffer's samples and their rate;
@@ -321,7 +322,7 @@ final class RenderJob: @unchecked Sendable {
             }
             append(pcm)
         }, { [weak self] in
-            DispatchQueue.global().asyncAfter(deadline: .now() + RenderJob.finishGrace) { self?.finish(nil) }
+            self?.finishWhenQuiet()
         })
     }
 
@@ -364,6 +365,16 @@ final class RenderJob: @unchecked Sendable {
                 return onSamples
             }
             deliver?(chunk, pcm.format.sampleRate)
+        }
+    }
+
+    /// Ends once no buffer has come for `finishGrace`, looking again as
+    /// long as they keep coming.
+    private func finishWhenQuiet() {
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.finishGrace) { [weak self] in
+            guard let self else { return }
+            let quiet: Bool = self.lock.withLock { Date().timeIntervalSince(self.lastHeard) >= Self.finishGrace }
+            if quiet { self.finish(nil) } else { self.finishWhenQuiet() }
         }
     }
 
@@ -627,7 +638,7 @@ extension AIVoiceSpeaker {
         // spoken, so it plays as it is made, as soon as it has audio; the
         // player keeps it queued behind any audio still playing.
         let mac = PartFeed(audio: setup.renderer.stream(text, voiceID: setup.macVoice), limit: .max, progress: progress,
-                           began: clock.now())
+                           began: clock.now(), endOnLateError: true)
         guard current.set(mac) else { throw CancellationError() }
         let macError: Error
         do {
@@ -736,9 +747,16 @@ final class PartFeed: @unchecked Sendable {
     private let audio: AIVoiceAudioStream
     let began: Date
 
-    init(audio: AIVoiceAudioStream, limit: Int, progress: AudioProgress, began: Date) {
+    /// Whether an error after some audio only ends it, as if it had
+    /// finished, rather than failing whatever reads it: for the Mac voice,
+    /// the last resort, whose failing part way through must not end the
+    /// whole announcement.
+    private let endOnLateError: Bool
+
+    init(audio: AIVoiceAudioStream, limit: Int, progress: AudioProgress, began: Date, endOnLateError: Bool = false) {
         self.audio = audio
         self.began = began
+        self.endOnLateError = endOnLateError
         task = Task { [self] in
             do {
                 for try await chunk in audio {
@@ -823,7 +841,10 @@ final class PartFeed: @unchecked Sendable {
                 return (whole > offset ? data.subdata(in: offset..<whole) : Data(), finished, failure)
             }
             if !chunk.isEmpty { return chunk }
-            if let error { throw error }
+            if let error {
+                if endOnLateError, offset > 0, !(error is CancellationError) { return nil }
+                throw error
+            }
             if done { return nil }
             try await clock.sleep(Self.poll)
         }

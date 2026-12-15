@@ -225,7 +225,9 @@ public enum AIVoiceListenBack {
         // heard right, or the first long run of words wrong, missing or
         // extra. After a word wrong, a word right counts only when the next
         // is right too: babble can contain the next word asked for ("the")
-        // by chance, but not two in a row.
+        // by chance, but not two in a row. So a take wrong every other word
+        // has nothing clean, and is left out rather than cut: the check
+        // already failed it, and half-mangled speech is not worth playing.
         var cleanSeconds = 0.0
         var cleanWords = 0
         var lastClean: Int?

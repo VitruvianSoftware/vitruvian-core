@@ -138,6 +138,12 @@ private enum Clip1679 {
         #expect(coincidence.cleanSeconds == 2.6, "\(coincidence.cleanSeconds)")
         #expect(coincidence.cleanWords == 5)
         #expect(coincidence.nextHeardStart == 2.7, "the first word heard after the clean part starts here")
+        // One wrong every other word has nothing clean: no two right in a row.
+        let alternating = AIVoiceListenBack.score(
+            text: "alpha bravo charlie delta echo foxtrot",
+            heard: [w("alpha", 0.2, 0.6), w("glare", 0.7, 1.1), w("charlie", 1.2, 1.6), w("plash", 1.7, 2.1),
+                    w("echo", 2.2, 2.6), w("lore", 2.7, 3.1)], seconds: 3.5)
+        #expect(alternating.cleanWords <= 1, "\(alternating.cleanWords)")
         // One that is babble from the start has nothing clean.
         let babble = AIVoiceListenBack.score(text: "Merged the release and tagged it.",
                                              heard: [w("vagolid", 3.0, 3.5), w("mick", 3.6, 3.9)], seconds: 6)
@@ -561,8 +567,11 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     let pace: Double
     /// After its first piece, it makes no more until this says so.
     let resumeWhen: (@Sendable () -> Bool)?
+    /// Fails after this many pieces.
+    let failsAfter: Int?
     init(fails: Bool = false, delay: TimeInterval = 0, seconds: Double = 4, pace: Double = 0,
-         resumeWhen: (@Sendable () -> Bool)? = nil) {
+         resumeWhen: (@Sendable () -> Bool)? = nil, failsAfter: Int? = nil) {
+        self.failsAfter = failsAfter
         self.fails = fails
         self.delay = delay
         self.seconds = seconds
@@ -575,7 +584,7 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
     func stream(_ text: String, voiceID: String) -> AIVoiceAudioStream {
         lock.withLock { _said.append((text, voiceID)) }
         let audio = Data(repeating: 0xEE, count: Int(seconds * Double(oneSecond)))
-        let (fails, delay, pace, resumeWhen) = (self.fails, self.delay, self.pace, self.resumeWhen)
+        let (fails, delay, pace, resumeWhen, failsAfter) = (self.fails, self.delay, self.pace, self.resumeWhen, self.failsAfter)
         return AIVoiceAudioStream.make { c in
             let open = StillOpen()
             let making = StillOpen()
@@ -599,6 +608,11 @@ private final class FakeRenderer: MacVoiceRendering, @unchecked Sendable {
                     at += piece
                     if at == piece, let resumeWhen {
                         while open.raised, !resumeWhen() { usleep(10_000) }
+                    }
+                    if let failsAfter, at >= failsAfter * piece {
+                        making.lower()
+                        c.finish(throwing: MacVoiceError.noAudio)
+                        return
                     }
                 }
                 making.lower()
@@ -684,7 +698,7 @@ private let fiveSentences = [
 
         init(ready: Bool = true, junk: Set<Int> = [], broken: Set<Int> = [], rightUntil: [Int: Double] = [:],
              renderFails: Bool = false, renderDelay: TimeInterval = 0, renderSeconds: Double = 4, renderPace: Double = 0,
-             renderWaitsToBeHeard: Bool = false,
+             renderWaitsToBeHeard: Bool = false, renderFailsAfter: Int? = nil,
              macVoice: MacVoiceRendering? = nil, playerFails: Bool = false,
              seconds: @escaping @Sendable (Int) -> Double = { _ in 4 },
              pieceDelay: @escaping @Sendable (Int) -> TimeInterval = { _ in 0 },
@@ -708,7 +722,7 @@ private let fiveSentences = [
                 heard = { player.firstAt != nil }
             }
             renderer = FakeRenderer(fails: renderFails, delay: renderDelay, seconds: renderSeconds, pace: renderPace,
-                                    resumeWhen: heard)
+                                    resumeWhen: heard, failsAfter: renderFailsAfter)
             speaker = AIVoiceSpeaker(
                 runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
                 streamer: server, makePlayer: { player }, pacing: .fixedPrebuffer, log: { _ in }, clips: clips,
@@ -868,6 +882,19 @@ private let fiveSentences = [
         #expect(rig.player.audio.filter { $0 == 0xEE }.count == 4 * oneSecond, "all of the Mac voice played")
         #expect(rig.player.sources.first == 0xEE)
         #expect(rig.clip?.listenBack?.first?.outcome == .macVoice)
+    }
+
+    /// Found in review: once the Mac voice plays as it arrives, a failure
+    /// part way through it threw out of the whole announcement. It ends
+    /// that part, with what it said, and the rest goes on.
+    @Test func aMacVoiceThatFailsPartWayEndsOnlyItsPart() async throws {
+        let rig = try Rig(junk: [2, 3], renderFailsAfter: 3)
+        defer { rig.held.release() }
+        try await rig.speak()
+        let parts = AIVoiceTextParts.checkedParts(of: fiveSentences)
+        #expect(rig.player.sources == [1, 0xEE] + (4...parts.count + 1).map { UInt8($0) })
+        #expect(rig.player.audio.filter { $0 == 0xEE }.count == 3 * oneSecond / 5)
+        #expect(rig.clip?.outcome == .finished)
     }
 
     /// A Mac voice that never starts is given up on at the part's deadline,
@@ -1080,6 +1107,9 @@ private final class StandInSynthesizer: @unchecked Sendable {
         case finished
         /// "Finished", then one more buffer straight after.
         case finishedThenBuffer
+        /// "Finished", then buffers every 0.1 s for 0.4 s: longer than the
+        /// grace after "finished", never longer than it between two.
+        case finishedThenTrickle
         /// Nothing more.
         case nothing
     }
@@ -1112,6 +1142,12 @@ private final class StandInSynthesizer: @unchecked Sendable {
                 case .finishedThenBuffer:
                     onFinish()
                     onBuffer(floatBuffer([0.9]))
+                case .finishedThenTrickle:
+                    onFinish()
+                    for _ in 0..<4 {
+                        usleep(100_000)
+                        onBuffer(floatBuffer([0.9]))
+                    }
                 case .nothing: break
                 }
             }.start()
@@ -1159,6 +1195,11 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
         let synth = StandInSynthesizer(buffers: [floatBuffer([0.1])], end: .finishedThenBuffer)
         let (samples, _) = try await synth.job().run(text: "Hi.", voiceID: nil)
         #expect(samples == [0.1, 0.1, 0.9])
+        // Found in re-review: a fixed grace after "finished" still dropped
+        // the buffers that came later. It waits until they stop.
+        let trickle = StandInSynthesizer(buffers: [floatBuffer([0.1])], end: .finishedThenTrickle)
+        let (all, _) = try await trickle.job().run(text: "Hi.", voiceID: nil)
+        #expect(all == [0.1, 0.1, 0.9, 0.9, 0.9, 0.9])
     }
 
     /// Found in review: the synthesizer's "finished" held the rendering,
