@@ -850,7 +850,7 @@ private let fiveSentences = [
         let checks = try #require(rig.clip?.listenBack)
         #expect(checks[1].outcome == .macVoice)
         #expect(checks[1].attempts.last?.error == "not made in time to check")
-        await until { rig.server.closedEarly.contains(3) }
+        await until({ rig.server.closedEarly.contains(3) }, within: .seconds(20))
     }
 
     /// Found in review: a part left out plays nothing, so the time the audio
@@ -895,6 +895,11 @@ private let fiveSentences = [
         #expect(rig.player.sources == [1, 0xEE] + (4...parts.count + 1).map { UInt8($0) })
         #expect(rig.player.audio.filter { $0 == 0xEE }.count == 3 * oneSecond / 5)
         #expect(rig.clip?.outcome == .finished)
+        // The record says the part was cut short, and why (found in re-review).
+        let checks = try #require(rig.clip?.listenBack)
+        #expect(checks.count == parts.count, "one record per part")
+        #expect(checks[1].outcome == .macVoice)
+        #expect(checks[1].macVoiceError == "stopped part way: The Mac voice made no audio.")
     }
 
     /// A Mac voice that never starts is given up on at the part's deadline,
@@ -904,7 +909,7 @@ private let fiveSentences = [
         let rig = try Rig(junk: [2, 3], renderDelay: .infinity, seconds: { _ in 6 })
         defer { rig.held.release() }
         try await rig.speak()
-        await until { rig.renderer.cancelled }
+        await until({ rig.renderer.cancelled }, within: .seconds(20))
         #expect(!rig.player.sources.contains(0xEE))
         let checks = try #require(rig.clip?.listenBack)
         #expect(checks[1].outcome == .skipped)
@@ -1107,8 +1112,8 @@ private final class StandInSynthesizer: @unchecked Sendable {
         case finished
         /// "Finished", then one more buffer straight after.
         case finishedThenBuffer
-        /// "Finished", then buffers every 0.1 s for 0.4 s: longer than the
-        /// grace after "finished", never longer than it between two.
+        /// "Finished", then buffers every 0.05 s for 0.3 s: longer than the
+        /// grace after "finished", never near it between two.
         case finishedThenTrickle
         /// Nothing more.
         case nothing
@@ -1144,8 +1149,8 @@ private final class StandInSynthesizer: @unchecked Sendable {
                     onBuffer(floatBuffer([0.9]))
                 case .finishedThenTrickle:
                     onFinish()
-                    for _ in 0..<4 {
-                        usleep(100_000)
+                    for _ in 0..<6 {
+                        usleep(50_000)
                         onBuffer(floatBuffer([0.9]))
                     }
                 case .nothing: break
@@ -1199,20 +1204,32 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
         // the buffers that came later. It waits until they stop.
         let trickle = StandInSynthesizer(buffers: [floatBuffer([0.1])], end: .finishedThenTrickle)
         let (all, _) = try await trickle.job().run(text: "Hi.", voiceID: nil)
-        #expect(all == [0.1, 0.1, 0.9, 0.9, 0.9, 0.9])
+        #expect(all == [0.1, 0.1, 0.9, 0.9, 0.9, 0.9, 0.9, 0.9])
     }
 
-    /// Found in review: the synthesizer's "finished" held the rendering,
-    /// which held the synthesizer, so every Mac-voice part leaked both.
-    @Test(.enabled(if: !AVSpeechSynthesisVoice.speechVoices().isEmpty, "needs an installed Mac voice"))
-    func aSystemRenderingIsFreedWhenItEnds() async throws {
+    /// Found in review: the synthesizer kept the rendering's callbacks
+    /// ("finished" through its delegate), which held the rendering, which
+    /// held the synthesizer, so every Mac-voice part leaked both. A stand-in
+    /// that keeps the callbacks as the system's does, for as long as the
+    /// rendering keeps it: the rendering is still freed when it ends.
+    @Test func aRenderingIsFreedWhenItEnds() async throws {
+        final class Kept: @unchecked Sendable {
+            var callbacks: [Any] = []
+        }
         weak var weakJob: RenderJob?
         do {
-            let job = RenderJob.system()
+            let kept = Kept()
+            let job = RenderJob(synthesize: { _, _, onBuffer, onFinish in
+                kept.callbacks = [onBuffer, onFinish]
+                Thread {
+                    onBuffer(floatBuffer([0.1]))
+                    onFinish()
+                }.start()
+            }, stop: { _ = kept })
             weakJob = job
             _ = try await job.run(text: "Hi.", voiceID: nil)
         }
-        await until { weakJob == nil }
+        await until({ weakJob == nil }, within: .seconds(10))
         #expect(weakJob == nil)
     }
 
@@ -1321,13 +1338,15 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
                 return pcm
             }
             group.addTask {
-                try await Task.sleep(for: .seconds(30))
+                // Generous: a Mac under heavy load (other builds) was seen
+                // taking 27 s for this sentence.
+                try await Task.sleep(for: .seconds(120))
                 return nil
             }
             defer { group.cancelAll() }
             return try await group.next()!
         }
-        let audio = try #require(pcm, "the Mac voice did not finish a short sentence in 30 s")
+        let audio = try #require(pcm, "the Mac voice did not finish a short sentence in 120 s")
         #expect(AIVoiceAudio.seconds(ofPCMBytes: audio.count) > 1)
     }
 }

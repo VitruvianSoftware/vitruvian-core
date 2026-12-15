@@ -791,8 +791,14 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
 
     /// One part's listen-back check, in the order the parts play.
+    /// What the check found for a part; a second record for the same part
+    /// replaces the first.
     public func listenedBack(_ part: SpokenClipRecord.ListenBackPart) {
-        lock.withLock { record.listenBack = (record.listenBack ?? []) + [part] }
+        lock.withLock {
+            var parts = record.listenBack ?? []
+            if let at = parts.firstIndex(where: { $0.part == part.part }) { parts[at] = part } else { parts.append(part) }
+            record.listenBack = parts
+        }
     }
 
     /// More audio came than the length limit; it was cut `seconds` in.

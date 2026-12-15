@@ -274,8 +274,10 @@ final class RenderJob: @unchecked Sendable {
 
     /// After "finished", the rendering ends once no buffer has come for
     /// this long: nothing promises the last ones come before it (on the dev
-    /// Mac none came after), and any that keep coming are taken.
+    /// Mac none came after), and any that keep coming are taken, for at most
+    /// `finishCap`.
     static let finishGrace: TimeInterval = 0.15
+    static let finishCap: TimeInterval = 2
 
     /// Starts it. `onSamples` gets each buffer's samples and their rate;
     /// `onEnd` comes once, last: nil when it finished, an error when it
@@ -322,7 +324,7 @@ final class RenderJob: @unchecked Sendable {
             }
             append(pcm)
         }, { [weak self] in
-            self?.finishWhenQuiet()
+            self?.finishWhenQuiet(since: Date())
         })
     }
 
@@ -369,12 +371,18 @@ final class RenderJob: @unchecked Sendable {
     }
 
     /// Ends once no buffer has come for `finishGrace`, looking again as
-    /// long as they keep coming.
-    private func finishWhenQuiet() {
+    /// long as they keep coming, but no later than `finishCap` after
+    /// "finished" (`since`).
+    private func finishWhenQuiet(since: Date) {
         DispatchQueue.global().asyncAfter(deadline: .now() + Self.finishGrace) { [weak self] in
             guard let self else { return }
             let quiet: Bool = self.lock.withLock { Date().timeIntervalSince(self.lastHeard) >= Self.finishGrace }
-            if quiet { self.finish(nil) } else { self.finishWhenQuiet() }
+            if quiet || Date().timeIntervalSince(since) >= Self.finishCap {
+                self.finish(nil)
+                self.stop()
+            } else {
+                self.finishWhenQuiet(since: since)
+            }
         }
     }
 
@@ -486,6 +494,14 @@ extension AIVoiceSpeaker {
                         return reading.hand(piece, at: clock.now())
                     }
                     if feed.ranOnBytes != nil { recorder?.ranOn(cutAt: AIVoiceAudio.seconds(ofPCMBytes: reading.total)) }
+                    if let error = feed.lateError, var record = reading.lastRecord {
+                        // The Mac voice stopped part way: what it said played,
+                        // and the record says the rest was lost.
+                        let why = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                        log("AI voice: the Mac voice stopped part way through part \(record.part) (\(why)); going on.")
+                        record.macVoiceError = "stopped part way: " + why
+                        recorder?.listenedBack(record)
+                    }
                     reading.streaming = nil
                     continue
                 }
@@ -506,6 +522,7 @@ extension AIVoiceSpeaker {
                                                deadline: deadline, current: current, progress: progress, clock: clock,
                                                log: log)
                 recorder?.listenedBack(settled.record)
+                reading.lastRecord = settled.record
                 reading.next += 1
                 switch settled.play {
                 case .whole(let pcm, let ranOnBytes):
@@ -796,6 +813,12 @@ final class PartFeed: @unchecked Sendable {
         lock.withLock { Data(data.prefix(data.count - data.count % AIVoiceAudio.bytesPerSample)) }
     }
 
+    /// The error that ended it after some audio, when `endOnLateError`
+    /// turned it into an end.
+    var lateError: Error? {
+        lock.withLock { endOnLateError && !data.isEmpty && !(failure is CancellationError) ? failure : nil }
+    }
+
     /// Where it was cut at its allowance; nil when it was not.
     var ranOnBytes: Int? { lock.withLock { cut } }
 
@@ -869,6 +892,8 @@ private final class CheckedReading: @unchecked Sendable {
     var playsUntil: Date?
     /// When a part was left out, for the next part's deadline.
     var leftOutAt: Date?
+    /// The record of the part settled last.
+    var lastRecord: SpokenClipRecord.ListenBackPart?
 
     func queue(_ pcm: Data, pieceBytes: Int) {
         var at = 0
