@@ -962,6 +962,52 @@ mod tests {
     }
 
     #[test]
+    fn test_tailscale_agents_meet_headscale_min_version() {
+        let agent_docs = load_docs("daemonset-node-agent.yaml");
+        let agent = single_doc_of_kind(&agent_docs, "DaemonSet");
+        let router_docs = load_docs("deployment-subnet-router.yaml");
+        let router = single_doc_of_kind(&router_docs, "Deployment");
+
+        let extract_version = |doc: &Value, name: &str| -> (String, u32, u32) {
+            let image = doc
+                .pointer("/spec/template/spec/containers/0/image")
+                .and_then(Value::as_str)
+                .unwrap_or_else(|| panic!("{name} missing container image"));
+            let tag = image
+                .strip_prefix("tailscale/tailscale:v")
+                .unwrap_or_else(|| {
+                    panic!("{name} image '{image}' must be pinned to tailscale/tailscale:v*")
+                });
+            let mut parts = tag.split('.');
+            let major: u32 = parts
+                .next()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or_else(|| panic!("{name} invalid major version in '{image}'"));
+            let minor: u32 = parts
+                .next()
+                .and_then(|p| p.parse().ok())
+                .unwrap_or_else(|| panic!("{name} invalid minor version in '{image}'"));
+            (tag.to_string(), major, minor)
+        };
+
+        let (agent_tag, agent_maj, agent_min) = extract_version(&agent, "headscale-node-agent");
+        let (router_tag, router_maj, router_min) =
+            extract_version(&router, "headscale-subnet-router");
+        assert!(
+            (agent_maj, agent_min) >= (1, 80),
+            "headscale-node-agent tailscale v{agent_tag} is below Headscale v0.29 minimum v1.80.0 (and pre-1.80 DERP/mesh fixes)"
+        );
+        assert!(
+            (router_maj, router_min) >= (1, 80),
+            "headscale-subnet-router tailscale v{router_tag} is below Headscale v0.29 minimum v1.80.0"
+        );
+        assert_eq!(
+            agent_tag, router_tag,
+            "headscale-node-agent and headscale-subnet-router must stay pinned to the same tailscale version"
+        );
+    }
+
+    #[test]
     fn test_policy_has_no_wildcard_source() {
         let policy = load_policy();
         for rule in policy["acls"].as_array().expect("acls") {
