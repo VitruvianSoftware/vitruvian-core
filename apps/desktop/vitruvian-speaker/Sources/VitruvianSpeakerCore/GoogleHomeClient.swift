@@ -122,7 +122,8 @@ public actor GoogleHomeClient {
         s = SpeakableNames.rewrite(s)
         // Hashes, constant names, repository paths and timestamps. Before the
         // cap, so a second clean sees the same text and keeps the same
-        // sentences; the cap counts a spelled hash as it was written.
+        // sentences; the cap counts a spelled hash as it was written, so,
+        // like a spelled PR number, what is said may run past it.
         if sayable { s = SayableStrings.rewrite(s) }
 
         // Split sentences

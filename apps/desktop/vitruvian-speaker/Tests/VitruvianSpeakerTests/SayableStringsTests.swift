@@ -200,6 +200,7 @@ import Testing
         #expect(say("USB_C") == "USB C")
         #expect(say("DO_NOT_TRACK") == "do not track")
         #expect(say("HF_HOME") == "HF home")
+        #expect(say("UTF_8") == "UTF 8")
     }
 
     @Test func capitalsWithoutAnUnderscoreOrWithoutAWordStay() {
@@ -238,7 +239,8 @@ import Testing
         #expect(say("origin/feat/sayable-strings") == "origin sayable-strings")
         #expect(say("origin/release-1.2") == "origin release-1.2")
         // A pair of words is prose, not a ref (found in review).
-        for text in ["upstream/downstream", "origin/destination", "upstream/feature"] {
+        for text in ["upstream/downstream", "origin/destination", "upstream/feature", "upstream/downstream/owners",
+                     "origin/source/destination", "origin/feat/tinkerglass"] {
             #expect(say(text) == text, "changed \(text)")
         }
     }
@@ -286,6 +288,9 @@ import Testing
                     "\(length) said a different number of sentences")
         }
         #expect(SayableStrings.writtenLength("Commit B 4 6 1 E 9 A 6 landed.") == "Commit b461e9a6 landed.".count)
+        // So what is said may run past the cap, as spelled PR numbers
+        // already do: the cap keeps the sentences the reply wrote.
+        #expect(GoogleHomeClient.cleanForSpeech(reply, length: .full).count > SpeechLength.full.maxCharacters)
     }
 
     @Test func aLongRunOfSymbolsIsLeftAloneQuickly() {

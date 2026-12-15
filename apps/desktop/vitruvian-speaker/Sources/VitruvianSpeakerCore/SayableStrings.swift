@@ -216,7 +216,7 @@ public enum SayableStrings {
     static let acronyms: Set<String> = [
         "API", "AWS", "CLI", "CPU", "CSV", "DNS", "GCP", "GPU", "HDMI", "HTML", "HTTP", "HTTPS", "IAM", "JSON", "JWT",
         "KMS", "LAN", "LLM", "MCP", "NFC", "NTP", "PDF", "RAM", "SDK", "SMS", "SQL", "SSD", "SSH", "SSL", "TCP", "TLS",
-        "TTS", "UDP", "URL", "USB", "UTC", "VPC", "VPN", "XML", "YAML",
+        "TTS", "UDP", "URL", "USB", "UTC", "UTF", "VPC", "VPN", "XML", "YAML",
     ]
 
     /// Two-letter English words, said as words; other two-letter parts
@@ -274,10 +274,10 @@ public enum SayableStrings {
         guard parts.count >= 2, let last = parts.last,
               parts.dropLast().allSatisfy({ matches($0, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*$") }),
               matches(last, "^\\.?[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9._-]+)?$") else { return nil }
-        // A git ref, when its branch looks like one: "upstream/downstream"
-        // and "origin/destination" are pairs of words.
+        // A git ref, when its branch looks like one: "upstream/downstream",
+        // "origin/destination" and "origin/source/destination" are words.
         if !label, ["origin", "upstream"].contains(parts[0]), !last.contains(":"),
-           parts.count >= 3 || branchNames.contains(last) || last.contains(where: { "-_.0123456789".contains($0) }) {
+           branchNames.contains(last) || last.contains(where: { "-_.0123456789".contains($0) }) {
             return parts[0] + " " + last
         }
         let folders = parts.dropLast()
