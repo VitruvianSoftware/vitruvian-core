@@ -350,7 +350,10 @@ mlx-audio. Nothing you hear is sent anywhere.
   model (Parakeet, run by the same local server) writes down what the audio
   says and compares it with the words. A part that does not match well enough
   is made again once; if it still does not, that part is said in your Apple
-  voice and the rest goes on in the AI voice. The next part is made and
+  voice, playing as it is made, and the rest goes on in the AI voice. Audio
+  the check judged wrong never plays: if the Apple voice cannot say the part
+  either, the better take plays only up to where its words stopped matching,
+  or, when that is less than half the part, the part is left out. The next part is made and
   checked while the one before plays, so you only wait for the first, which is
   kept short: usually about 2 seconds before the first word, never more than
   4. A part that is not ready in time (a long first sentence, or another
@@ -384,7 +387,9 @@ this Mac from the moment it starts: `clip.json` with the exact words sent to
 the voice, the voice and model, which agent or app it was for, how fast the
 audio arrived, how long playback took, how it ended, and a timeline of how
 far playback had got, what the listen-back check heard in each part (its
-score, whether the part was made again or said in the Apple voice), plus
+score, whether the part was made again, said in the Apple voice, cut where
+its words stopped matching or left out, and why the Apple voice could not
+say it), plus
 `received.wav`, the audio as it played (at most ten minutes of it;
 `clip.json` says how much was kept). One the Mac voice said instead, because the AI voice was not ready or
 failed before you heard it, is kept too, as "fell back to the Mac voice",

@@ -254,6 +254,77 @@ import Testing
         }
     }
 
+    // MARK: Comparisons, versions and API routes (flagged clips 1679 and 1697)
+
+    /// Part 3 of flagged clip 1679 (2026-12-15), as the AI voice was given
+    /// it: it babbled from ">= version 0.28 / >= 0.7" on, in both takes and
+    /// in 2 of 3 replays. Said this way, 5 of 5 replays were right.
+    static let clip1679Part3 = """
+        Key exporter and version-floor tests: Updated configmap-key-exporter.yaml, deployment-key-exporter.yaml, \
+        and key exporter test.py for v0.28+'s global /api/v1/preauthkey endpoint, covering user-less tagged keys, \
+        and changed lib.rs plus BUILD from hardcoded "version 0.26.1" to >= version 0.28 / >= 0.7 floors so \
+        Renovate PRs pass CI cleanly.
+        """
+
+    @Test func clip1679Part3SaysTheFloorsTheVersionAndTheRoute() {
+        #expect(say(Self.clip1679Part3) == """
+            Key exporter and version-floor tests: Updated configmap-key-exporter.yaml, deployment-key-exporter.yaml, \
+            and key exporter test.py for version 0.28 or later's global preauthkey endpoint, covering user-less tagged \
+            keys, and changed lib.rs plus BUILD from hardcoded "version 0.26.1" to at least version 0.28 or at least \
+            0.7 floors so Renovate PRs pass CI cleanly.
+            """)
+        // Part 7 of flagged clip 1697, the same floors again.
+        #expect(say("The babble began exactly at >= version 0.28 / >= 0.7.")
+            == "The babble began exactly at at least version 0.28 or at least 0.7.")
+    }
+
+    @Test func aComparisonWithANumberIsSaidInWords() {
+        #expect(say("Keep the batch size <= 64 and the timeout < 30 seconds.")
+            == "Keep the batch size at most 64 and the timeout less than 30 seconds.")
+        #expect(say("Alert when latency > 250 ms.") == "Alert when latency greater than 250 ms.")
+        #expect(say("It needs Node >= 18 and Python ≥ 3.11, with ≤ 2 retries.")
+            == "It needs Node at least 18 and Python at least 3.11, with at most 2 retries.")
+        #expect(say("Pinned to >=0.28 and <1.0.") == "Pinned to at least 0.28 and less than 1.0.")
+        #expect(say("Raised the floor to >= v0.28.") == "Raised the floor to at least v0.28.")
+    }
+
+    @Test func equalityBetweenTwoValuesIsSaidInWords() {
+        #expect(say("The check fails when status != 0 and passes when ready == true.")
+            == "The check fails when status is not 0 and passes when ready equals true.")
+        #expect(say("Use a === b, not a !== c.") == "Use a equals b, not a is not c.")
+    }
+
+    @Test func aSlashBetweenVersionsIsOr() {
+        #expect(say("The floors are versions 0.28 / 0.7 for the two tools.")
+            == "The floors are versions 0.28 or 0.7 for the two tools.")
+        #expect(say("Tested on v1.2 / v1.3.") == "Tested on v1.2 or v1.3.")
+        // As `SpeakableNames` leaves them first, in the cleaner.
+        #expect(say("Tested on version 1.2 / version 1.3.") == "Tested on version 1.2 or version 1.3.")
+        #expect(GoogleHomeClient.cleanForSpeech("Tested on v1.2 / v1.3 and >= v0.28.", length: .full)
+            == "Tested on version 1.2 or version 1.3 and at least version 0.28.")
+    }
+
+    @Test func aVersionWithAPlusIsThatVersionOrLater() {
+        // A "v" version with dots as `SpeakableNames` says one: "version 0.28".
+        #expect(say("This needs v0.28+'s global endpoint.") == "This needs version 0.28 or later's global endpoint.")
+        #expect(say("Works with 1.2.3+, v18+ and v0.28+.") == "Works with 1.2.3 or later, v18 or later and version 0.28 or later.")
+    }
+
+    @Test func anAPIRouteIsSaidByItsLastPart() {
+        #expect(say("It calls the global /api/v1/preauthkey endpoint.") == "It calls the global preauthkey endpoint.")
+        #expect(say("(/api/v2/node-keys)") == "(node-keys)")
+    }
+
+    @Test func symbolsThatAreNotComparisonsOfValuesStay() {
+        for text in ["File > Export as PDF", "Settings > General > About", "a -> b", "x => y", "go <- back", "a >= b",
+                     "a < b", "x<y", "2>&1", "<b>bold</b>", "Use < or > to sort.", "I <3 tests", "rated 8 / 10",
+                     "8 GB / 16 GB", "19/19", "0.28/0.7", "Node 18+", "C++", "1+1", "A+ grade", "+1", "+0.5%", "18+ only",
+                     "i++", "3 + 4", "x = 5", "a == ", "== b", "--count=5", ">=", "<=, a, between", "/v1/speaker",
+                     "/api", "/api/v1/users/{id}", "/Users/james/api/v1", "api/v1/preauthkey"] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+    }
+
     // MARK: Everything else
 
     @Test func ordinaryProseIsLeftExactlyAsWritten() {
@@ -267,7 +338,8 @@ import Testing
 
     @Test func sayingTwiceChangesNothingMore() {
         // The Stop hook cleans a reply twice, and the speaker cleans again.
-        for text in [Self.clip1530, Self.clip1582, "f09ced1e-cf22-419a-80cf-6e4c66bab984", "2026-12-14T20:39:20Z"] {
+        for text in [Self.clip1530, Self.clip1582, "f09ced1e-cf22-419a-80cf-6e4c66bab984", "2026-12-14T20:39:20Z",
+                     Self.clip1679Part3, "status != 0, ready == true, v18+, v0.28+'s, 0.28 / 0.7, < 30, >= v1.2 / v1.3"] {
             let once = say(text)
             #expect(say(once) == once)
             let cleaned = GoogleHomeClient.cleanForSpeech(text, length: .full)
@@ -319,5 +391,27 @@ import Testing
         // A hash said as eight letters must not make a short reply long.
         #expect(AnnouncementStylist.isAlreadyShort("Merged as b461e9a6, 57ef715e and ccec4240, all green, and released it today for you."))
         #expect(GoogleHomeClient.cleanForSpeech("Merged b461e9a6.", length: .full, sayable: false) == "Merged b461e9a6.")
+    }
+
+    // MARK: Measuring
+
+    /// Runs the step over saved texts, to see what it changes: the JSON
+    /// array of `{"label", "text"}` at `SAYABLE_CORPUS` (saved clips and
+    /// history), one JSON line `{"label", "before", "after"}` per text it
+    /// changes to `SAYABLE_OUT`. Skipped unless both are set; run it with
+    /// `--strategy=TestRunner=local`.
+    @Test func measureOnSavedTexts() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let corpus = env["SAYABLE_CORPUS"], let out = env["SAYABLE_OUT"] else { return }
+        let items = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: corpus))) as? [[String: String]])
+        var lines: [String] = []
+        for item in items {
+            let before = item["text"] ?? ""
+            let after = say(before)
+            guard after != before else { continue }
+            let line = ["label": item["label"] ?? "", "before": before, "after": after]
+            lines.append(String(decoding: try JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]), as: UTF8.self))
+        }
+        try lines.joined(separator: "\n").write(toFile: out, atomically: true, encoding: .utf8)
     }
 }

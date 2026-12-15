@@ -145,6 +145,15 @@ public enum AIVoiceListenBack {
         public var heard: String
         /// The words of the longest miss.
         public var missed: String
+        /// How far into the audio it is still the words: the end of the last
+        /// word heard right before the first stretch that is not (a gap the
+        /// words do not explain, of more than `badGap` past the ordinary
+        /// pause, or more than `maximumMiss` words in a row wrong, missing or
+        /// extra). The whole audio's last such word when there is none. 0
+        /// when it never was. What a failed take can still play up to.
+        public var cleanSeconds: Double = 0
+        /// The words asked for that were heard right up to `cleanSeconds`.
+        public var cleanWords: Int = 0
 
         /// Whether the part may play: see `maximumErrorRate`,
         /// `maximumMiss` and `maximumUnexplainedSeconds`.
@@ -188,6 +197,11 @@ public enum AIVoiceListenBack {
     /// unexplained, and the lead-in allowed before the first.
     static let ordinaryPause = 1.5
     static let leadIn = 1.0
+    /// A single gap between words heard right, past the ordinary pause (or
+    /// the lead-in), longer than this is where the words stopped matching
+    /// (`Score.cleanSeconds`): babble, or a long silence or hum. The good
+    /// parts the limits were set from had at most 3.3 s of such gaps in all.
+    static let badGap = 2.0
 
     /// Scores `heard` (what the audio says, `seconds` long) against `text`.
     public static func score(text: String, heard: [HeardWord], seconds: Double) -> Score {
@@ -202,19 +216,38 @@ public enum AIVoiceListenBack {
             if run.count > longest.count { longest = run }
             run = []
         }
+        // Where the words stop matching: the first long gap between words
+        // heard right, or the first long run of words wrong, missing or extra.
+        var cleanSeconds = 0.0
+        var cleanWords = 0
+        var stopped = false
+        var wrongInARow = 0
         for op in ops {
             switch op.kind {
             case .match:
+                if !stopped, let first = op.heard.first, let last = op.heard.last {
+                    let pause = matchedTimes.isEmpty ? leadIn : ordinaryPause
+                    if got[first].start - (matchedTimes.isEmpty ? 0 : cleanSeconds) - pause > badGap {
+                        stopped = true
+                    } else {
+                        cleanSeconds = max(cleanSeconds, got[last].end)
+                        cleanWords += op.expected.count
+                    }
+                }
                 for j in op.heard { matchedTimes.append((got[j].start, got[j].end)) }
+                wrongInARow = 0
                 closeRun()
             case .substitute, .delete:
                 errors += op.expected.count
                 run += op.expected.map { expected[$0].word }
+                wrongInARow += op.expected.count
             case .insert:
                 errors += 1
+                wrongInARow += 1
             case .filler:
                 break
             }
+            if wrongInARow > maximumMiss { stopped = true }
         }
         closeRun()
         var unexplained = 0.0
@@ -232,7 +265,8 @@ public enum AIVoiceListenBack {
         return Score(
             errorRate: Double(errors) / Double(max(1, expected.count)), words: expected.count,
             longestMiss: longest.count, unexplainedSeconds: (unexplained * 100).rounded() / 100, seconds: seconds,
-            heard: got.map(\.word).joined(separator: " "), missed: longest.joined(separator: " "))
+            heard: got.map(\.word).joined(separator: " "), missed: longest.joined(separator: " "),
+            cleanSeconds: cleanSeconds, cleanWords: cleanWords)
     }
 
     // MARK: One spelling for both sides

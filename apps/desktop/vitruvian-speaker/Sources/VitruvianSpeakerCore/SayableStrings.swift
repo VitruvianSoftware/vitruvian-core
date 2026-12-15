@@ -55,6 +55,31 @@ import Foundation
 ///   lowercase folders. A git ref keeps its remote ("origin main"). Lists
 ///   ("dev/test", "red/green/blue", "bun/deno/node.js") stay.
 ///
+/// - **Comparisons with a value** (found 2026-12-15, flagged clips 1679 and
+///   1697): ">= version 0.28 / >= 0.7" set off babble that ran to the part's
+///   length limit in both takes, and in 2 of 3 replays of the part and 3 of
+///   3 of the phrase alone. "at least version 0.28 or at least 0.7": 5 of 5
+///   replays of the part and 6 of 6 of the phrase right. `>=` and `≥` are
+///   "at least", `<=` and `≤` "at most", `>` "greater than" and `<` "less
+///   than", only before a number ("File > Export" stays); the voice said
+///   `<` and `>` right, but the listen-back check, which drops symbols,
+///   failed every replay of them. `!=` is "is not" and `==` "equals",
+///   between two words: as written they came out "dictru" and
+///   "statistic true equaled" (3 of 3 right in words).
+/// - **A spaced slash between versions** is "or": "0.28 / 0.7" was "0.28
+///   divided by 0.7" in 3 of 3 replays. Only after a version and before one
+///   or a comparison; "8 / 10", "19/19" and "8 GB / 16 GB" stay.
+/// - **A version with a plus**: "v0.28+'s" is "v0.28 or later's" (3 of 3;
+///   as written, "v 0.28 plus s"). Only a dotted or "v" version: "Node 18+",
+///   "C++" and "A+" stay.
+/// - **An API route** ("/api/v1/preauthkey") by its last part, as a path
+///   (3 of 3; as written it passed, with a stray "slash" or "dash").
+///
+/// File names were measured and left: "configmap-key-exporter.yaml" was read
+/// well; "lib.rs" came out "liber" and "db.sqlite.pre-0.28.bak" garbled, but
+/// saying the dots ("lib dot rs") fixed only the short one, and a rule for
+/// every file name would change far more than it fixed.
+///
 /// camelCase is left alone: the voice read "cleanForSpeech" and
 /// "MacTestSupport" as well as their words in every replay. Anything else,
 /// which is almost all writing, is left exactly as it is; a missed hash is
@@ -62,7 +87,7 @@ import Foundation
 public enum SayableStrings {
     public static func rewrite(_ text: String) -> String {
         guard !text.isEmpty else { return text }
-        let s = sayUUIDs(text)
+        let s = sayComparisons(sayUUIDs(text))
         guard let regex = try? NSRegularExpression(pattern: "\\S+") else { return s }
         let ns = s as NSString
         // Gaps and words, in order, so a word can fix the article before it.
@@ -110,7 +135,7 @@ public enum SayableStrings {
         // pattern is tried on it.
         guard word.utf8.count <= 512 else { return nil }
         return timestamp(word) ?? hexCode(word, after: previous) ?? releaseTag(word) ?? constantName(word)
-            ?? pathLastPart(word)
+            ?? versionOrLater(word) ?? apiRoute(word) ?? pathLastPart(word)
     }
 
     // MARK: Hex codes
@@ -174,6 +199,58 @@ public enum SayableStrings {
             result.replaceSubrange(range, with: said)
         }
         return result
+    }
+
+    // MARK: Comparisons
+
+    /// What each comparison is said as.
+    static let comparisons: [String: String] = [
+        ">=": "at least", "≥": "at least", "<=": "at most", "≤": "at most", ">": "greater than", "<": "less than",
+        "!=": "is not", "!==": "is not", "==": "equals", "===": "equals",
+    ]
+
+    /// A value a comparison is made with: a number or a version, or
+    /// "version" and one.
+    private static let value = "(?:version[ \\t]+|v)?[0-9]"
+    /// A version: two numbers or more with dots, or "v" and a number.
+    private static let version = "(?:v?[0-9]+(?:\\.[0-9]+)+|v[0-9]+)"
+    /// The same, or "version" and one, as `SpeakableNames` leaves a "v"
+    /// version with dots.
+    private static let namedVersion = "(?:version[ \\t]+)?\(version)"
+
+    /// Comparisons, and a spaced slash between versions, in words:
+    /// ">= version 0.28 / >= 0.7" as "at least version 0.28 or at least 0.7".
+    static func sayComparisons(_ text: String) -> String {
+        guard text.contains(where: { "<>=≥≤/".contains($0) }) else { return text }
+        var s = text
+        // A spaced slash after a version, before a version or a comparison.
+        s = replace(s, "(?<![^\\s(])(\(version))[ \\t]+/[ \\t]+(?=(?:>=|<=|≥|≤|>|<)[ \\t]*\(value)|\(namedVersion)(?![0-9A-Za-z]))") {
+            $0[1] + " or "
+        }
+        // Between two values, spaced: "size <= 64", "status != 0".
+        s = replace(s, "(?<=\\S)[ \\t]+(>=|<=|≥|≤|>|<)[ \\t]+(?=\(value))") { " " + comparisons[$0[1]]! + " " }
+        s = replace(s, "(?<=\\S)[ \\t]+(!==|!=|===|==)[ \\t]+(?=[^\\s=!<>])") { " " + comparisons[$0[1]]! + " " }
+        // On a value: ">=0.28", "<1.0". A bare "<" or ">" only on a version:
+        // "<3" is a heart.
+        s = replace(s, "(?<![^\\s(])(>=|<=|≥|≤)(?=\(value))") { comparisons[$0[1]]! + " " }
+        s = replace(s, "(?<![^\\s(])(>|<)(?=\(version)(?![0-9A-Za-z]))") { comparisons[$0[1]]! + " " }
+        return s
+    }
+
+    /// "1.2.3+'s" as "1.2.3 or later's", "v18+" as "v18 or later", and
+    /// "v0.28+" as "version 0.28 or later", as `SpeakableNames` says a
+    /// "v" version with dots, so that a second clean changes nothing.
+    static func versionOrLater(_ word: String) -> String? {
+        guard word.contains("+"), let p = captures(word, "^(\(version))\\+(['’]s)?$") else { return nil }
+        let said = p[0].hasPrefix("v") && p[0].contains(".") ? "version " + p[0].dropFirst() : p[0]
+        return said + " or later" + p[1]
+    }
+
+    /// An API route by its last part: "/api/v1/preauthkey" as "preauthkey".
+    static func apiRoute(_ word: String) -> String? {
+        guard word.hasPrefix("/api/"),
+              let p = captures(word, "^/api(?:/[A-Za-z0-9._-]+)*/([A-Za-z0-9._-]+)/?$") else { return nil }
+        return p[0]
     }
 
     // MARK: Timestamps
@@ -308,6 +385,24 @@ public enum SayableStrings {
 
     private static func matches(_ s: String, _ pattern: String) -> Bool {
         s.range(of: pattern, options: .regularExpression) != nil
+    }
+
+    /// `s` with each match of `pattern` replaced by `with` its captures (0
+    /// the whole match).
+    private static func replace(_ s: String, _ pattern: String, with: ([String]) -> String) -> String {
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return s }
+        let ns = s as NSString
+        var result = ""
+        var at = 0
+        for match in regex.matches(in: s, range: NSRange(location: 0, length: ns.length)) {
+            result += ns.substring(with: NSRange(location: at, length: match.range.location - at))
+            let groups = (0..<match.numberOfRanges).map { i in
+                match.range(at: i).location == NSNotFound ? "" : ns.substring(with: match.range(at: i))
+            }
+            result += with(groups)
+            at = match.range.location + match.range.length
+        }
+        return result + ns.substring(from: at)
     }
 
     private static func captures(_ s: String, _ pattern: String) -> [String]? {
