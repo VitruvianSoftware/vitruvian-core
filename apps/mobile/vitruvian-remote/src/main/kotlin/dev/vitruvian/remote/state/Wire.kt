@@ -1254,6 +1254,10 @@ public object DeepLink {
   private val PAIR_CODE = Regex("^[0-9]{6}$")
   private val PAIR_NAME = Regex("[^A-Za-z0-9-]")
 
+  /** The Mac's QR code: its `/pair` page, as `(base address, query)`. */
+  private val PAIR_PAGE =
+      Regex("^(https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?)/pair/?\\?([^#]*)(?:#.*)?$")
+
   /**
    * A pairing request from a QR code, or null.
    *
@@ -1299,6 +1303,37 @@ public object DeepLink {
         name = name,
         lanBaseUrl = lanBaseUrl,
     )
+  }
+
+  /**
+   * A pairing request from a QR code scanned inside the app, or null.
+   *
+   * Takes what the Mac's QR code holds -- `http://100.64.0.12:7411/pair?code=482917` with optional
+   * `name` and `lan` -- and the app's own [pairing] link, so either code the Mac shows works. The
+   * web form is held to the same rules as the app link: a plain host and port, exactly `/pair`,
+   * nothing else in the address, so a QR from anywhere else cannot smuggle in a path or a login.
+   */
+  public fun pairingScan(text: String?): PairLink? {
+    val raw = text?.trim().orEmpty()
+    pairing(raw)?.let {
+      return it
+    }
+    val match = PAIR_PAGE.matchEntire(raw) ?: return null
+    val base = match.groupValues[1]
+    val query = match.groupValues[2]
+    // Re-uses the app link's checks rather than a second copy of them.
+    val params =
+        query
+            .split('&')
+            .filter { it.isNotEmpty() }
+            .associate { it.substringBefore('=') to it.substringAfter('=', "") }
+    val link = buildString {
+      append("$SCHEME://pair?code=").append(params["code"].orEmpty())
+      append("&url=").append(java.net.URLEncoder.encode(base, "UTF-8"))
+      params["name"]?.let { append("&name=").append(it) }
+      params["lan"]?.let { append("&lan=").append(it) }
+    }
+    return pairing(link)
   }
 }
 

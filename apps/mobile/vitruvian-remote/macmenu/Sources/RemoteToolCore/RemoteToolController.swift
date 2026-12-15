@@ -1768,7 +1768,8 @@ public final class RemoteToolController: @unchecked Sendable {
             address: address,
             code: code,
             lanAddress: extraLan,
-            allowLan: settings.allowLan
+            allowLan: settings.allowLan,
+            name: QRPairing.thisMacName()
         ),
               let pngDataURL = QRPairing.pngDataURL(for: url.absoluteString)
         else {

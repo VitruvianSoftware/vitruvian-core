@@ -154,6 +154,28 @@ public object AppInfo {
               mavenTargets = setOf("@maven//:io_sentry_sentry_android_core"),
           ),
           OpenSourceLicense(
+              name = "Google code scanner",
+              detail =
+                  "com.google.android.gms:play-services-code-scanner, " +
+                      "com.google.mlkit:barcode-scanning-common",
+              license = "ML Kit Terms of Service",
+              mavenTargets =
+                  setOf(
+                      "@maven//:com_google_android_gms_play_services_code_scanner",
+                      "@maven//:com_google_mlkit_barcode_scanning_common",
+                  ),
+          ),
+          OpenSourceLicense(
+              name = "Google Play services",
+              detail = "com.google.android.gms:play-services-base, play-services-tasks",
+              license = "Android Software Development Kit License",
+              mavenTargets =
+                  setOf(
+                      "@maven//:com_google_android_gms_play_services_base",
+                      "@maven//:com_google_android_gms_play_services_tasks",
+                  ),
+          ),
+          OpenSourceLicense(
               name = "Google ML Kit GenAI Text-to-Speech",
               detail = "com.google.mlkit:genai-text-to-speech, genai-common, common",
               license = "ML Kit Terms of Service",

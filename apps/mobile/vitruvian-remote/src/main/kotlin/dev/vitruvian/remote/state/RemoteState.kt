@@ -255,6 +255,15 @@ public class RemoteState(
   public val selectedHost: AgentHostEntry?
     get() = hosts.firstOrNull { it.id == selectedHostId } ?: hosts.firstOrNull()
 
+  /** The code still on screen from before the app was closed, and its time left; null if none. */
+  private val restoredPairCode: Pair<String, Long>? =
+      persistence.pairCode
+          .takeIf { SPACED_PAIR_CODE.matches(it) }
+          ?.let { code ->
+            val left = persistence.pairCodeExpiresAt - System.currentTimeMillis()
+            if (left > 0) code to left.coerceAtMost(PAIR_TTL_MS) else null
+          }
+
   /**
    * A real six-digit code, generated here and offered to the Mac.
    *
@@ -262,7 +271,8 @@ public class RemoteState(
    * there is nothing to fetch and nothing to agree on beforehand. Spaced for reading aloud; the
    * digits alone go on the wire.
    */
-  public var pairCode: String by mutableStateOf(formatPairCode(random.nextInt(PAIR_CODE_BOUND)))
+  public var pairCode: String by
+      mutableStateOf(restoredPairCode?.first ?: formatPairCode(random.nextInt(PAIR_CODE_BOUND)))
     private set
 
   /**
@@ -276,7 +286,31 @@ public class RemoteState(
    * Observable even though it is private: [pairTtl] is derived from it, and a plain field would
    * leave the countdown on screen frozen at 5:00 while the value underneath it ran out.
    */
-  private var pairMillisLeft: Long by mutableStateOf(PAIR_TTL_MS)
+  private var pairMillisLeft: Long by mutableStateOf(restoredPairCode?.second ?: PAIR_TTL_MS)
+
+  init {
+    if (restoredPairCode == null) savePairCode()
+  }
+
+  /**
+   * Re-pair was pressed on a Mac this phone is already paired with. Like a QR scan, the pairing
+   * tick then offers the code even though a token is held, and swaps the token only when a new one
+   * arrives -- before, the button showed a code that nothing ever offered.
+   */
+  public var repairing: Boolean by mutableStateOf(false)
+    private set
+
+  /** Why the last scan did not pair, shown on the pairing card until the next try. */
+  public var pairScanError: String? by mutableStateOf(null)
+    private set
+
+  /** Progress the scanner reports, such as fetching it on first use; not an error. */
+  public var pairScanNote: String? by mutableStateOf(null)
+    private set
+
+  /** The code path needs somewhere to offer the code; without an address the tick never runs. */
+  public val pairNeedsAddress: Boolean
+    get() = agentUrl.isBlank()
 
   public val pairTtl: String
     get() {
@@ -7608,9 +7642,16 @@ public class RemoteState(
     if (pairMillisLeft <= 0) qrPairPending = false
     // Already paired only stops the tick when no QR pairing is in flight: a
     // scan replaces the token, but only once the new one is in hand.
-    if (!ask || agentUrl.isBlank() || (paired && !qrPairPending) || pairMillisLeft <= 0) return
+    if (!ask ||
+        agentUrl.isBlank() ||
+        (paired && !qrPairPending && !repairing) ||
+        pairMillisLeft <= 0)
+        return
     val token = runCatching { hostClient("").pair(pairCode) }.getOrNull() ?: return
-    qrPairPending = false
+    repairing = false
+    pairScanError = null
+    // That code is spent; the next Re-pair starts from a fresh one.
+    regeneratePairCode()
     updateSelected { it.copy(token = token) }
     pairRejected = false
     log("ok", "pairing · paired with ${agentHost?.hostname ?: agentHostLabel()}")
@@ -8084,6 +8125,7 @@ public class RemoteState(
     persistence.selectedHostId = id
     // A QR code belongs to the Mac it was scanned for, not whichever is next.
     qrPairPending = false
+    repairing = false
     agentUrlDraft =
         entry.url.let { if (it.isBlank()) it else AgentClient.normalize(it).substringAfter("://") }
     agentLanUrlDraft =
@@ -8286,6 +8328,8 @@ public class RemoteState(
     if (lan != null) agentLanUrlDraft = AgentClient.normalize(lan).substringAfter("://")
     pairCode = formatPairCode(link.code.toInt())
     pairMillisLeft = PAIR_TTL_MS
+    savePairCode()
+    pairScanError = null
     go(Screen.Hosts)
     log("info", "pairing · from QR · ${name.ifBlank { target }}")
   }
@@ -8295,6 +8339,106 @@ public class RemoteState(
     qrPairPending = false
     pairCode = formatPairCode(random.nextInt(PAIR_CODE_BOUND))
     pairMillisLeft = PAIR_TTL_MS
+    savePairCode()
+  }
+
+  private fun savePairCode() {
+    persistence.pairCode = pairCode
+    persistence.pairCodeExpiresAt = System.currentTimeMillis() + pairMillisLeft
+  }
+
+  /** "Re-pair" on a paired Mac: show the ways to pair, and offer the code while it shows. */
+  public fun startRepair() {
+    repairing = true
+    pairScanError = null
+    if (pairMillisLeft <= 0) regeneratePairCode()
+  }
+
+  /** Backs out of re-pairing; the token held all along still works. */
+  public fun cancelRepair() {
+    repairing = false
+    pairScanError = null
+  }
+
+  /**
+   * What the in-app scanner read. A pairing QR asks before it pairs, exactly as one opened from the
+   * camera app does; anything else says so on the pairing card rather than vanishing.
+   */
+  public fun onPairScanText(text: String) {
+    pairScanNote = null
+    val link = DeepLink.pairingScan(text)
+    if (link == null) {
+      pairScanError =
+          "That QR code isn't a Vitruvian Remote pairing code. On your Mac, click Vitruvian " +
+              "Remote in the menu bar, choose Pair with QR Code, and scan the code it shows."
+      log("warn", "pairing · scanned a QR code that is not a pairing code")
+      // A scan can start from the no-Mac screen; the reason lives on the pairing card.
+      openPairing()
+      return
+    }
+    pairScanError = null
+    openDialog(DialogKind.PairFromQr(link))
+  }
+
+  /** A scan was asked for: clears the last attempt's message. */
+  public fun onPairScanStarted() {
+    pairScanError = null
+    pairScanNote = null
+  }
+
+  /** The scanner is being downloaded; it opens by itself when ready. */
+  public fun onPairScanPreparing() {
+    pairScanNote = "Getting the QR scanner ready. It opens by itself in a moment."
+    log("info", "pairing · downloading the QR scanner")
+  }
+
+  public fun onPairScanCancelled() {
+    pairScanNote = null
+  }
+
+  /** This phone cannot get Google's scanner at all -- no Play Store, usually. */
+  public fun onPairScanUnavailable() {
+    pairScanNote = null
+    pairScanError =
+        "This phone can't download Google's QR scanner. Scan the Mac's code with your camera " +
+            "app instead, or pair with a code below."
+    log("warn", "pairing · the QR scanner is not available on this phone")
+    openPairing()
+  }
+
+  /** The scanner could not run at all -- Play services missing or broken, usually. */
+  public fun onPairScanFailed(reason: String) {
+    pairScanNote = null
+    pairScanError = "The QR scanner didn't open ($reason). You can pair with a code instead."
+    log("warn", "pairing · scanner failed · $reason")
+    openPairing()
+  }
+
+  /**
+   * The setup left after pairing: the permissions the useful parts need. Shown on Settings until
+   * each is granted or the person closes it, because a fresh install (or the one-time reinstall
+   * onto a new signing key) starts with every one of them off and nothing else says so.
+   */
+  public var setupChecklistDismissed: Boolean by mutableStateOf(persistence.setupChecklistDismissed)
+    private set
+
+  public val setupChecklistVisible: Boolean
+    get() =
+        paired &&
+            !setupChecklistDismissed &&
+            (!notificationsGranted ||
+                (bluetoothHidSupported && bluetoothHasAdapter && !bluetoothGranted) ||
+                !bridgeEnabled)
+
+  public fun dismissSetupChecklist() {
+    setupChecklistDismissed = true
+    persistence.setupChecklistDismissed = true
+  }
+
+  /** Asks for `BLUETOOTH_CONNECT`, which the keyboard and trackpad need. */
+  public fun requestBluetoothPermission() {
+    bluetoothCoordinator.requestPermission()
+    syncBluetoothState()
   }
 
   public fun toggleModule(id: String) {
@@ -11156,6 +11300,9 @@ public class RemoteState(
     const val POINTER_HINT = "drag · tap · 2-finger scroll · hold to drag · 3-finger swipe"
 
     const val PAIR_TTL_MS = 5 * 60 * 1000L
+
+    /** [formatPairCode]'s shape: what a saved code must look like to be shown again. */
+    val SPACED_PAIR_CODE = Regex("^[0-9]{3} [0-9]{3}$")
 
     /** How long a successful update check stands before opening About checks again. */
     const val UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000L

@@ -45,7 +45,7 @@ The Home screen carries a status tag: `LIVE` (your Mac helper is answering),
 
 ## First run
 
-A fresh install opens unpaired. The first screen says **No Mac paired** and offers three choices: **Pair a Mac**, **Install guide**, and **See a demo**.
+A fresh install opens unpaired. The first screen says **No Mac paired** and offers **Scan QR code**, **Other ways to pair**, **Install guide**, and **See a demo**.
 
 - **See a demo** runs simulated dashboards for the current session only. Demo state is not saved, and **Exit demo** returns to the unpaired screen.
 - A real install starts with no default macros and no homelab or other extra modules enabled. Built-in sample macros appear only in demo mode.
@@ -54,11 +54,16 @@ A fresh install opens unpaired. The first screen says **No Mac paired** and offe
 
 ## Pairing
 
-1. On your phone, open Vitruvian Remote and tap **Pair a Mac**. A six-digit code appears.
-2. On your Mac, install the Mac helper by following the [setup guide](https://github.com/VitruvianSoftware/vitruvian-remote#readme).
-3. Click the Vitruvian Remote icon in your Mac's menu bar. Before the Mac helper is installed and running, the menu shows **Copy Install Command** instead of pairing options. Once the Mac helper is running, the menu shows **Pair with QR Code…** and **Pair with a Code…**:
-   - **Pair with QR Code…** shows a QR code on your Mac. Scan it with your phone's camera, open the link, tap **Open in Vitruvian Remote**, and confirm on your phone. QR pairing requires Tailscale on your Mac; if Tailscale is not connected, the Mac helper tells you to use the six-digit code instead.
-   - **Pair with a Code…** asks for the six-digit code shown on your phone.
+1. On your Mac, install the Mac helper by following the [setup guide](https://github.com/VitruvianSoftware/vitruvian-remote#readme). Until it is running, the Vitruvian Remote menu bar icon only offers **Copy Install Command**.
+2. On your Mac, click the Vitruvian Remote icon in the menu bar and choose **Pair with QR Code…**. A QR code appears. It holds the Mac's address and a one-time code that works for five minutes.
+3. On your phone, open Vitruvian Remote and tap **Scan QR code**, then point the phone at the Mac's screen. Confirm with **Pair**. Nothing has to be typed on either side.
+4. Once paired, **Settings** shows **Finish setting up**: notifications, Bluetooth (for the keyboard and trackpad) and, optionally, Phone Bridge. A fresh install starts with all of them off.
+
+QR pairing needs Tailscale on the Mac (or LAN mode turned on in the Mac helper). The phone's camera app also works: scan the QR code, open the link and tap **Open in Vitruvian Remote**.
+
+**Without a camera:** on the phone, open **Settings**, add the Mac's address (its Tailscale address, such as `100.64.0.12`) under **Your Macs**, and a six-digit code appears on the pairing card. On the Mac, choose **Pair with a Code…** and type it. The code stays the same if you leave the app and come back, until it expires.
+
+To pair again later, tap **Re-pair** on the pairing card. The old pairing keeps working until the new one succeeds.
 
 ## Privacy
 

@@ -345,7 +345,7 @@ final class RemoteModel: ObservableObject {
             return
         }
         let code = QRPairing.newCode()
-        guard let url = QRPairing.pageURL(address: address, code: code) else { return }
+        guard let url = QRPairing.pageURL(address: address, code: code, name: QRPairing.thisMacName()) else { return }
         Task {
             // A QR the phone can't open is worse than none: check first.
             guard await client.answers(on: address) else {

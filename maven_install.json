@@ -66,6 +66,7 @@
     "androidx.viewpager:viewpager": 1050793740,
     "androidx.window:window": 817373553,
     "androidx.window:window-core": 356827451,
+    "com.google.android.gms:play-services-code-scanner": -539022365,
     "com.google.android:annotations": 1910180409,
     "com.google.api.grpc:proto-google-common-protos": -2106826238,
     "com.google.auth:google-auth-library-credentials": 1149797254,
@@ -178,6 +179,7 @@
     "androidx.drawerlayout:drawerlayout:aar": -369359830,
     "androidx.emoji2:emoji2-views-helper:aar": 753350504,
     "androidx.emoji2:emoji2:aar": 591877402,
+    "androidx.exifinterface:exifinterface:aar": 559442631,
     "androidx.fragment:fragment:aar": 132349803,
     "androidx.graphics:graphics-path:aar": -493980796,
     "androidx.graphics:graphics-shapes-android:aar": 1045201895,
@@ -229,7 +231,9 @@
     "com.google.android.datatransport:transport-runtime:aar": 490864323,
     "com.google.android.gms:play-services-base:aar": -2131723522,
     "com.google.android.gms:play-services-basement:aar": -502979744,
+    "com.google.android.gms:play-services-code-scanner:aar": -1432546847,
     "com.google.android.gms:play-services-tasks:aar": 1869491166,
+    "com.google.android.odml:image:aar": 319708500,
     "com.google.android:annotations": 2096496032,
     "com.google.api.grpc:proto-google-common-protos": -1200954238,
     "com.google.api:api-common": 1117879528,
@@ -250,9 +254,11 @@
     "com.google.http-client:google-http-client": 1680190664,
     "com.google.http-client:google-http-client-gson": 148472718,
     "com.google.j2objc:j2objc-annotations": 248818742,
+    "com.google.mlkit:barcode-scanning-common:aar": -2042305015,
     "com.google.mlkit:common:aar": -2019452737,
     "com.google.mlkit:genai-common:aar": -772921520,
     "com.google.mlkit:genai-text-to-speech:aar": -1245736200,
+    "com.google.mlkit:vision-common:aar": 1449986178,
     "com.google.protobuf:protobuf-java": -1052340688,
     "com.google.re2j:re2j": -1688126233,
     "com.google.s2a.proto.v2:s2a-proto": 986805595,
@@ -691,6 +697,12 @@
       },
       "version": "1.7.0"
     },
+    "androidx.exifinterface:exifinterface:aar": {
+      "shasums": {
+        "jar": "ee48be10aab8f54efff4c14b77d11e10b9eeee4379d5ef6bf297a2923c55cc11"
+      },
+      "version": "1.0.0"
+    },
     "androidx.fragment:fragment:aar": {
       "shasums": {
         "jar": "72f70815c0a4d502f15c57e5e6bc861e64c5338ea06de75aed83969b17a2a727"
@@ -997,11 +1009,23 @@
       },
       "version": "18.9.0"
     },
+    "com.google.android.gms:play-services-code-scanner:aar": {
+      "shasums": {
+        "jar": "92e374e9af54c18d4ca6ea98bd7dc5a19070865861769c434aebaadb1aa53753"
+      },
+      "version": "16.1.0"
+    },
     "com.google.android.gms:play-services-tasks:aar": {
       "shasums": {
         "jar": "7f2aaa8f502068eaf54356ca92aec04271d6e7c416c52c45c0d23440fcbd1654"
       },
       "version": "18.2.0"
+    },
+    "com.google.android.odml:image:aar": {
+      "shasums": {
+        "jar": "2e71aa31f83a9415277f119de67195726f07d1760e9542c111778c320e3aa1f2"
+      },
+      "version": "1.0.0-beta1"
     },
     "com.google.android:annotations": {
       "shasums": {
@@ -1123,6 +1147,12 @@
       },
       "version": "2.8"
     },
+    "com.google.mlkit:barcode-scanning-common:aar": {
+      "shasums": {
+        "jar": "cd0e9e71b834078d4a8a7f09e72d7d7c3a22e258e9602da7ac86146677043f14"
+      },
+      "version": "17.0.0"
+    },
     "com.google.mlkit:common:aar": {
       "shasums": {
         "jar": "185ba6d1140b3220f3ac1c6dcff31b299d2ced679ac774a7980fe215a6e353c3"
@@ -1140,6 +1170,12 @@
         "jar": "5f649058f6bd0f947903df4a37d0671c26596630bab3a7806a60aae468a2cf17"
       },
       "version": "1.0.0-alpha2"
+    },
+    "com.google.mlkit:vision-common:aar": {
+      "shasums": {
+        "jar": "0f173b3ce33c67b9097c2ce7dbf0db922bcabca5b4e4eab93fa19ca70b036c88"
+      },
+      "version": "17.0.0"
     },
     "com.google.protobuf:protobuf-java": {
       "shasums": {
@@ -1961,6 +1997,9 @@
       "org.jetbrains.kotlin:kotlin-stdlib",
       "org.jspecify:jspecify"
     ],
+    "androidx.exifinterface:exifinterface:aar": [
+      "androidx.annotation:annotation"
+    ],
     "androidx.fragment:fragment:aar": [
       "androidx.activity:activity-ktx:aar",
       "androidx.annotation:annotation",
@@ -2306,6 +2345,19 @@
       "androidx.core:core:aar",
       "androidx.fragment:fragment:aar"
     ],
+    "com.google.android.gms:play-services-code-scanner:aar": [
+      "com.google.android.datatransport:transport-api:aar",
+      "com.google.android.datatransport:transport-backend-cct:aar",
+      "com.google.android.datatransport:transport-runtime:aar",
+      "com.google.android.gms:play-services-base:aar",
+      "com.google.android.gms:play-services-basement:aar",
+      "com.google.android.gms:play-services-tasks:aar",
+      "com.google.firebase:firebase-components:aar",
+      "com.google.firebase:firebase-encoders",
+      "com.google.firebase:firebase-encoders-json:aar",
+      "com.google.mlkit:barcode-scanning-common:aar",
+      "com.google.mlkit:common:aar"
+    ],
     "com.google.android.gms:play-services-tasks:aar": [
       "com.google.android.gms:play-services-basement:aar"
     ],
@@ -2366,6 +2418,10 @@
       "com.google.code.gson:gson",
       "com.google.http-client:google-http-client"
     ],
+    "com.google.mlkit:barcode-scanning-common:aar": [
+      "com.google.android.gms:play-services-basement:aar",
+      "com.google.mlkit:vision-common:aar"
+    ],
     "com.google.mlkit:common:aar": [
       "androidx.appcompat:appcompat:aar",
       "androidx.core:core:aar",
@@ -2400,6 +2456,20 @@
       "org.jetbrains.kotlin:kotlin-stdlib",
       "org.jetbrains.kotlinx:kotlinx-coroutines-core",
       "org.jetbrains.kotlinx:kotlinx-coroutines-guava"
+    ],
+    "com.google.mlkit:vision-common:aar": [
+      "androidx.exifinterface:exifinterface:aar",
+      "com.google.android.datatransport:transport-api:aar",
+      "com.google.android.datatransport:transport-backend-cct:aar",
+      "com.google.android.datatransport:transport-runtime:aar",
+      "com.google.android.gms:play-services-base:aar",
+      "com.google.android.gms:play-services-basement:aar",
+      "com.google.android.gms:play-services-tasks:aar",
+      "com.google.android.odml:image:aar",
+      "com.google.firebase:firebase-components:aar",
+      "com.google.firebase:firebase-encoders",
+      "com.google.firebase:firebase-encoders-json:aar",
+      "com.google.mlkit:common:aar"
     ],
     "com.google.s2a.proto.v2:s2a-proto": [
       "io.grpc:grpc-protobuf",
@@ -2949,6 +3019,9 @@
       "androidx.emoji2.text",
       "androidx.emoji2.text.flatbuffer"
     ],
+    "androidx.exifinterface:exifinterface:aar": [
+      "androidx.exifinterface.media"
+    ],
     "androidx.fragment:fragment:aar": [
       "androidx.fragment.app",
       "androidx.fragment.app.strictmode"
@@ -3127,9 +3200,17 @@
       "com.google.android.gms.security",
       "com.google.firebase"
     ],
+    "com.google.android.gms:play-services-code-scanner:aar": [
+      "com.google.android.gms.internal.mlkit_code_scanner",
+      "com.google.mlkit.vision.codescanner",
+      "com.google.mlkit.vision.codescanner.internal"
+    ],
     "com.google.android.gms:play-services-tasks:aar": [
       "com.google.android.gms.internal.tasks",
       "com.google.android.gms.tasks"
+    ],
+    "com.google.android.odml:image:aar": [
+      "com.google.android.odml.image"
     ],
     "com.google.android:annotations": [
       "android.annotation"
@@ -3284,6 +3365,10 @@
     "com.google.j2objc:j2objc-annotations": [
       "com.google.j2objc.annotations"
     ],
+    "com.google.mlkit:barcode-scanning-common:aar": [
+      "com.google.mlkit.vision.barcode.common",
+      "com.google.mlkit.vision.barcode.common.internal"
+    ],
     "com.google.mlkit:common:aar": [
       "com.google.android.gms.internal.mlkit_common",
       "com.google.mlkit.common",
@@ -3302,6 +3387,11 @@
     "com.google.mlkit:genai-text-to-speech:aar": [
       "com.google.android.gms.internal.mlkit_genai_text_to_speech",
       "com.google.mlkit.genai.texttospeech"
+    ],
+    "com.google.mlkit:vision-common:aar": [
+      "com.google.android.gms.internal.mlkit_vision_common",
+      "com.google.mlkit.vision.common",
+      "com.google.mlkit.vision.common.internal"
     ],
     "com.google.protobuf:protobuf-java": [
       "com.google.protobuf",
@@ -3831,6 +3921,7 @@
       "androidx.drawerlayout:drawerlayout:aar",
       "androidx.emoji2:emoji2-views-helper:aar",
       "androidx.emoji2:emoji2:aar",
+      "androidx.exifinterface:exifinterface:aar",
       "androidx.fragment:fragment:aar",
       "androidx.graphics:graphics-path:aar",
       "androidx.graphics:graphics-shapes-android:aar",
@@ -3882,7 +3973,9 @@
       "com.google.android.datatransport:transport-runtime:aar",
       "com.google.android.gms:play-services-base:aar",
       "com.google.android.gms:play-services-basement:aar",
+      "com.google.android.gms:play-services-code-scanner:aar",
       "com.google.android.gms:play-services-tasks:aar",
+      "com.google.android.odml:image:aar",
       "com.google.android:annotations",
       "com.google.api.grpc:proto-google-common-protos",
       "com.google.api:api-common",
@@ -3903,9 +3996,11 @@
       "com.google.http-client:google-http-client",
       "com.google.http-client:google-http-client-gson",
       "com.google.j2objc:j2objc-annotations",
+      "com.google.mlkit:barcode-scanning-common:aar",
       "com.google.mlkit:common:aar",
       "com.google.mlkit:genai-common:aar",
       "com.google.mlkit:genai-text-to-speech:aar",
+      "com.google.mlkit:vision-common:aar",
       "com.google.protobuf:protobuf-java",
       "com.google.re2j:re2j",
       "com.google.s2a.proto.v2:s2a-proto",
@@ -4032,6 +4127,7 @@
       "androidx.drawerlayout:drawerlayout:aar",
       "androidx.emoji2:emoji2-views-helper:aar",
       "androidx.emoji2:emoji2:aar",
+      "androidx.exifinterface:exifinterface:aar",
       "androidx.fragment:fragment:aar",
       "androidx.graphics:graphics-path:aar",
       "androidx.graphics:graphics-shapes-android:aar",
@@ -4083,7 +4179,9 @@
       "com.google.android.datatransport:transport-runtime:aar",
       "com.google.android.gms:play-services-base:aar",
       "com.google.android.gms:play-services-basement:aar",
+      "com.google.android.gms:play-services-code-scanner:aar",
       "com.google.android.gms:play-services-tasks:aar",
+      "com.google.android.odml:image:aar",
       "com.google.android:annotations",
       "com.google.api.grpc:proto-google-common-protos",
       "com.google.api:api-common",
@@ -4104,9 +4202,11 @@
       "com.google.http-client:google-http-client",
       "com.google.http-client:google-http-client-gson",
       "com.google.j2objc:j2objc-annotations",
+      "com.google.mlkit:barcode-scanning-common:aar",
       "com.google.mlkit:common:aar",
       "com.google.mlkit:genai-common:aar",
       "com.google.mlkit:genai-text-to-speech:aar",
+      "com.google.mlkit:vision-common:aar",
       "com.google.protobuf:protobuf-java",
       "com.google.re2j:re2j",
       "com.google.s2a.proto.v2:s2a-proto",
