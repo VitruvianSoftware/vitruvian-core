@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.85](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.84...vitruvian-remote-v0.1.85) (2026-12-15)
+
+
+### Features
+
+* **vitruvian-remote:** verify-release --save keeps the checked APK ([#6586](https://github.com/VitruvianSoftware/vitruvian-core/issues/6586)) ([9430206](https://github.com/VitruvianSoftware/vitruvian-core/commit/9430206a79216899d87e0afc2c7258a4d760fba6))
+
 ## [0.1.84](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.83...vitruvian-remote-v0.1.84) (2026-12-15)
 
 
