@@ -940,11 +940,52 @@ mod tests {
     #[test]
     fn test_headscale_image_matches_headplane_schema_version() {
         let hs_vals = load_headscale_values();
-        assert_eq!(
-            hs_vals.pointer("/image/tag").and_then(Value::as_str),
-            Some("v0.26.1"),
-            "Headplane 0.6.x requires Headscale v0.26.1 so /api/v1/node includes route arrays."
+        let hs_tag = hs_vals
+            .pointer("/image/tag")
+            .and_then(Value::as_str)
+            .expect("headscale image.tag must be set");
+        let hs_ver = hs_tag.strip_prefix('v').unwrap_or_else(|| {
+            panic!("headscale image.tag '{hs_tag}' must start with 'v'");
+        });
+        let mut hs_parts = hs_ver.split('.');
+        let hs_maj: u32 = hs_parts
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| panic!("invalid headscale major version in '{hs_tag}'"));
+        let hs_min: u32 = hs_parts
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| panic!("invalid headscale minor version in '{hs_tag}'"));
+        assert!(
+            (hs_maj, hs_min) >= (0, 28),
+            "headscale {hs_tag} must be >= v0.28 for Headplane 0.7+ / sequential SQLite migration path to v0.29"
         );
+
+        let hp_docs = load_docs("deployment-headplane.yaml");
+        let hp = single_doc_of_kind(&hp_docs, "Deployment");
+        let hp_img = hp
+            .pointer("/spec/template/spec/containers/0/image")
+            .and_then(Value::as_str)
+            .expect("headplane deployment missing container image");
+        let hp_ver = hp_img
+            .strip_prefix("ghcr.io/tale/headplane:")
+            .unwrap_or_else(|| {
+                panic!("headplane image '{hp_img}' must use ghcr.io/tale/headplane:<version>");
+            });
+        let mut hp_parts = hp_ver.split('.');
+        let hp_maj: u32 = hp_parts
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| panic!("invalid headplane major version in '{hp_img}'"));
+        let hp_min: u32 = hp_parts
+            .next()
+            .and_then(|p| p.parse().ok())
+            .unwrap_or_else(|| panic!("invalid headplane minor version in '{hp_img}'"));
+        assert!(
+            (hp_maj, hp_min) >= (0, 7),
+            "headplane {hp_ver} must be >= 0.7 to support Headscale >= v0.28"
+        );
+
         let init_cmd = hs_vals
             .pointer("/initContainers/config/command")
             .and_then(Value::as_array)

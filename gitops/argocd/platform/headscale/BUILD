@@ -62,6 +62,7 @@ DATA_FILES = [
     "configmap-policy.yaml",
     "daemonset-node-agent.yaml",
     "deployment-edge-tunnel.yaml",
+    "deployment-headplane.yaml",
     "deployment-subnet-router.yaml",
     "dnsendpoint.yaml",
     "httproute.yaml",

@@ -47,12 +47,21 @@ def _user(uid, name, email=""):
 
 
 API = {
-    "/api/v1/user": {
-        "users": [_user("1", "james"), _user("2", "", "someone@example.com")]
-    },
-    "/api/v1/preauthkey?user=1": {
+    "/api/v1/preauthkey": {
         "preAuthKeys": [
-            # The CI key: reusable, ephemeral, tagged.
+            # The CI key (tagged, user-less in v0.28+ once converted to tagged-only).
+            {
+                "user": None,
+                "id": "8",
+                "key": "secret",
+                "reusable": True,
+                "ephemeral": True,
+                "used": False,
+                "expiration": "2027-11-14T19:28:04.779658781Z",
+                "createdAt": "2026-11-14T19:28:04Z",
+                "aclTags": ["tag:ci"],
+            },
+            # Legacy user-owned reusable tagged key.
             {
                 "user": _user("1", "james"),
                 "id": "5",
@@ -102,7 +111,6 @@ API = {
             },
         ]
     },
-    "/api/v1/preauthkey?user=2": {"preAuthKeys": []},
     "/api/v1/apikey": {
         "apiKeys": [
             {
@@ -241,12 +249,18 @@ class Collect(unittest.TestCase):
         self.assertIn(("preauthkey", "5"), got)
         self.assertNotIn(("apikey", "9"), got)
 
-    def test_preauth_keys_asked_for_by_user_id(self):
-        # Headscale v0.26 takes the numeric id; ?user=<name> is a 400.
+    def test_preauth_keys_fetched_globally(self):
+        # Headscale v0.28+ returns all preauth keys (including tagged keys with no user) from /api/v1/preauthkey.
         seen = []
         self.m.collect(lambda p: (seen.append(p), API[p])[1], NOW)
-        self.assertIn("/api/v1/preauthkey?user=1", seen)
-        self.assertIn("/api/v1/preauthkey?user=2", seen)
+        self.assertIn("/api/v1/preauthkey", seen)
+        self.assertFalse(any("?user=" in p for p in seen))
+
+    def test_tagged_preauth_key_without_user_reports_empty_user(self):
+        labels, exp = self.creds[("preauthkey", "8")]
+        self.assertEqual(labels["name"], "tag:ci")
+        self.assertEqual(labels["user"], "")
+        self.assertAlmostEqual(exp, self.m.parse_time("2027-11-14T19:28:04.779658781Z"))
 
 
 class Render(unittest.TestCase):
@@ -303,7 +317,7 @@ class Refresh(unittest.TestCase):
         def fake_get(path, api_key):
             self.assertEqual(api_key, "k")
             calls["n"] += 1
-            if calls["n"] > 6:
+            if calls["n"] > 3:
                 raise urllib.error.HTTPError(path, 401, "Unauthorized", {}, None)
             return API[path]
 
