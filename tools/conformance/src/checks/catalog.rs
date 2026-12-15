@@ -310,82 +310,72 @@ pub fn catalog_orphan_sweep(ctx: &Context) {
 // ADVISORY: shared deps not in the catalog (check.sh lines 947-978)
 // ---------------------------------------------------------------------------
 
+/// Dependency blocks the drift advisory reads (the shell awk's `indeps` set).
+const DEP_SECTIONS: [&str; 4] = [
+    "dependencies",
+    "devDependencies",
+    "optionalDependencies",
+    "peerDependencies",
+];
+
 /// Find deps that appear in 2+ package.json files with 2+ distinct version
 /// ranges but are NOT in the catalog.  These are drift candidates — advisory
 /// only, never a failure.
 ///
 /// Only considers declarations inside `dependencies`, `devDependencies`,
-/// `optionalDependencies`, or `peerDependencies` blocks (matching the shell
-/// awk's `indeps` gating), and skips `workspace:` / `catalog:` values.
+/// `optionalDependencies`, or `peerDependencies` (parsed as JSON, so one-line
+/// blocks such as `"dependencies": {}` are read correctly), and skips
+/// `workspace:` / `catalog:` values.  Catalog-exempt workspaces are skipped
+/// entirely, as in `check_catalog`: they install from their own lockfiles and
+/// keep their upstream's ranges, so a difference there is not drift the
+/// catalog could fix.
 pub fn advisory_catalog(ctx: &Context) {
     let catalog_set: HashSet<&str> = ctx.catalog_names.iter().map(|s| s.as_str()).collect();
     let pkgs = ctx.files.discover(&ctx.root, "package.json");
 
-    // For each dep name: track the set of distinct ranges and the set of
+    // For each dep name: the distinct ranges (first-seen order) and the
     // distinct files it appears in.
+    #[derive(Default)]
     struct DepInfo {
         ranges: Vec<String>,
-        seen_pairs: HashSet<String>,
-        file_count: usize,
-        seen_files: HashSet<String>,
+        files: HashSet<String>,
     }
     let mut deps: HashMap<String, DepInfo> = HashMap::new();
 
     for pkg in &pkgs {
+        let rel = ctx.rel(pkg);
+        if exempt_workspace(&rel, &ctx.catalog_exempt).is_some() {
+            continue;
+        }
         let text = match fs::read_to_string(pkg) {
             Ok(t) => t,
             Err(_) => continue,
         };
+        let json: serde_json::Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
 
-        // Track whether we're inside a dependency block.
-        let mut in_deps = false;
-        for line in text.lines() {
-            let trimmed = line.trim();
-            // Enter a dependency block.
-            if !in_deps {
-                if (trimmed.contains("\"dependencies\"")
-                    || trimmed.contains("\"devDependencies\"")
-                    || trimmed.contains("\"optionalDependencies\"")
-                    || trimmed.contains("\"peerDependencies\""))
-                    && trimmed.contains('{')
+        for section in DEP_SECTIONS {
+            let Some(block) = json.get(section).and_then(|b| b.as_object()) else {
+                continue;
+            };
+            for (name, val) in block {
+                let Some(val) = val.as_str() else {
+                    continue;
+                };
+                // Skip catalog entries and workspace:/catalog: protocols.
+                if catalog_set.contains(name.as_str())
+                    || val.starts_with("workspace:")
+                    || val.starts_with("catalog:")
                 {
-                    in_deps = true;
                     continue;
                 }
-            }
-            if in_deps {
-                // Exit when we hit a closing brace.
-                if trimmed.starts_with('}') {
-                    in_deps = false;
-                    continue;
+                let info = deps.entry(name.clone()).or_default();
+                if !info.ranges.iter().any(|r| r == val) {
+                    info.ranges.push(val.to_string());
                 }
-                if let Some((name, val)) = parse_kv_line(line) {
-                    // Skip catalog entries and workspace:/catalog: protocols.
-                    if catalog_set.contains(name.as_str()) {
-                        continue;
-                    }
-                    if val.starts_with("workspace:") || val.starts_with("catalog:") {
-                        continue;
-                    }
-
-                    let info = deps.entry(name.clone()).or_insert_with(|| DepInfo {
-                        ranges: Vec::new(),
-                        seen_pairs: HashSet::new(),
-                        file_count: 0,
-                        seen_files: HashSet::new(),
-                    });
-
-                    // Track distinct (name, val) pairs.
-                    let pair_key = format!("{}\x1C{}", name, val);
-                    if info.seen_pairs.insert(pair_key) {
-                        info.ranges.push(val.clone());
-                    }
-
-                    // Track distinct files.
-                    if info.seen_files.insert(pkg.clone()) {
-                        info.file_count += 1;
-                    }
-                }
+                info.files.insert(pkg.clone());
             }
         }
     }
@@ -393,7 +383,7 @@ pub fn advisory_catalog(ctx: &Context) {
     // Collect candidates: 2+ distinct ranges AND 2+ distinct files.
     let mut candidates: Vec<(&str, &[String])> = deps
         .iter()
-        .filter(|(_, info)| info.ranges.len() >= 2 && info.file_count >= 2)
+        .filter(|(_, info)| info.ranges.len() >= 2 && info.files.len() >= 2)
         .map(|(name, info)| (name.as_str(), info.ranges.as_slice()))
         .collect();
 
@@ -642,6 +632,85 @@ mod tests {
         let out = (ctx.fail_count.get(), ctx.rows.get("CATALOG"));
         let _ = fs::remove_dir_all(&dir);
         out
+    }
+
+    fn pkg(deps: &str) -> String {
+        // Multi-line, the common package.json layout.
+        format!("{{\n  \"name\": \"t\",\n  \"dependencies\": {{\n    {deps}\n  }}\n}}\n")
+    }
+
+    fn run_advisory(files: &[(&str, &str)], exempt: &[&str]) -> (u32, String) {
+        let dir = repo(files);
+        let mut ctx = Context::for_root(dir.to_str().unwrap());
+        ctx.catalog_exempt = exempt.iter().map(|s| s.to_string()).collect();
+        advisory_catalog(&ctx);
+        let out = (ctx.warn_count.get(), ctx.rows.get("CAT_ADVISORY"));
+        let _ = fs::remove_dir_all(&dir);
+        out
+    }
+
+    const EXEMPT: &[&str] = &["vendor/up-a", "vendor/up-b"];
+
+    #[test]
+    fn advisory_ignores_two_exempt_workspaces_with_differing_ranges() {
+        let (warn, rows) = run_advisory(
+            &[
+                ("vendor/up-a/package.json", &pkg("\"webpack\": \"5.107.2\"")),
+                ("vendor/up-b/package.json", &pkg("\"webpack\": \"5.113.0\"")),
+            ],
+            EXEMPT,
+        );
+        assert_eq!(warn, 0, "{rows}");
+    }
+
+    #[test]
+    fn advisory_ignores_exempt_vs_non_exempt_differing_ranges() {
+        let (warn, rows) = run_advisory(
+            &[
+                ("vendor/up-a/package.json", &pkg("\"fflate\": \"^0.8.4\"")),
+                ("apps/app/package.json", &pkg("\"fflate\": \"^0.8.3\"")),
+            ],
+            EXEMPT,
+        );
+        assert_eq!(warn, 0, "{rows}");
+    }
+
+    #[test]
+    fn advisory_flags_drift_between_two_non_exempt_workspaces() {
+        let (warn, rows) = run_advisory(
+            &[
+                ("vendor/up-a/package.json", &pkg("\"vue\": \"^3.5.40\"")),
+                ("apps/one/package.json", &pkg("\"vue\": \"^3.5.43\"")),
+                ("apps/two/package.json", &pkg("\"vue\": \"^3.5.47\"")),
+            ],
+            EXEMPT,
+        );
+        assert_eq!(warn, 1, "{rows}");
+        assert!(rows.contains("vue"), "{rows}");
+        assert!(!rows.contains("3.5.40"), "exempt range leaked: {rows}");
+    }
+
+    #[test]
+    fn advisory_reads_one_line_and_nested_blocks_as_json() {
+        // A one-line empty block followed by a nested non-dep object used to
+        // leave the line scanner inside a dep block, counting config keys as
+        // dependencies; a one-line non-empty block was skipped entirely.
+        let a =
+            "{\n  \"dependencies\": {},\n  \"config\": {\n    \"left-pad\": \"1.0.0\"\n  }\n}\n";
+        let b = "{\n  \"devDependencies\": { \"left-pad\": \"^1.3.0\" }\n}\n";
+        let d = "{\n  \"dependencies\": {\n    \"left-pad\": \"^1.3.0\"\n  }\n}\n";
+        let (warn, rows) = run_advisory(
+            &[("apps/one/package.json", a), ("apps/four/package.json", d)],
+            &[],
+        );
+        assert_eq!(warn, 0, "config key counted as a dependency: {rows}");
+
+        let c = "{\n  \"peerDependencies\": { \"left-pad\": \"^1.0.0\" }\n}\n";
+        let (warn, rows) = run_advisory(
+            &[("apps/two/package.json", b), ("apps/three/package.json", c)],
+            &[],
+        );
+        assert_eq!(warn, 1, "one-line blocks missed: {rows}");
     }
 
     const WS_YAML: &str =
