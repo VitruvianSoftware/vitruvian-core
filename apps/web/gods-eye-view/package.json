@@ -100,7 +100,7 @@
     "opencc-js": "1.4.2",
     "prettier": "catalog:",
     "puppeteer": "^25.18.1",
-    "sharp": "^0.35.5",
+    "sharp": "^0.35.6",
     "typescript": "catalog:",
     "vite": "^8.4.0",
     "vite-plugin-cesium": "^1.2.23"
