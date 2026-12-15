@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/gravastar-mouse-v0.1.2...gravastar-mouse-v0.1.3) (2026-12-15)
+
+
+### Miscellaneous Chores
+
+* **gravastar-mouse:** release 0.1.3, serving MCP through MCPServerKit ([#6563](https://github.com/VitruvianSoftware/vitruvian-core/issues/6563)) ([cf065aa](https://github.com/VitruvianSoftware/vitruvian-core/commit/cf065aa7aea1051f39aae1f4ccd3016d19fc060e))
+
 ## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/gravastar-mouse-v0.1.1...gravastar-mouse-v0.1.2) (2026-10-09)
 
 
