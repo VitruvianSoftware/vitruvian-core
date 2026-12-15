@@ -22,7 +22,11 @@
 # 1. Authors release PRs from conventional commits under apps/mobile/vitruvian-remote/.
 # 2. When the release PR merges, cuts the GitHub Release (tag: vitruvian-remote-vX.Y.Z).
 # 3. Compiles the multi-ABI release APK on Linux, computes SHA-256 sidecars,
-#    and attaches them to the release.
+#    and attaches them to the release. Once the release key is pinned
+#    (apps/mobile/vitruvian-remote/release-signing-cert.sha256), the APK is
+#    built -c opt (not debuggable), signed with that key from the
+#    vitruvian-remote-release environment, and refused unless that key is its
+#    only signer (docs/release-signing.md).
 # 4. Builds the Mac extension for the Vitruvian app (macmenu's RemoteTool and
 #    the agent it runs) on macOS as one program for Apple silicon and Intel,
 #    zips it as VitruvianRemote-X.Y.Z-tool.zip with a SHA-256 sidecar, and
@@ -121,19 +125,38 @@ jobs:
 
   publish-package:
     needs: release-please
-    if: ${{ always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
+    # Only from main: a hand-started run on another branch would run that
+    # branch's code with the release signing key. A re-run for an old release
+    # dispatches from main with `tag`; the first step refuses anything but a
+    # vitruvian-remote-vX.Y.Z tag and the checkout takes refs/tags/<tag>, so a
+    # branch name or SHA cannot smuggle other code in. Those tags only
+    # release-please (and an admin) can create (repo-config release_tags.go).
+    if: ${{ github.ref == 'refs/heads/main' && always() && !cancelled() && (needs.release-please.outputs.release_created == 'true' || (github.event_name == 'workflow_dispatch' && inputs.tag != '')) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 30
+    # The release signing key lives in this environment's secrets
+    # (infrastructure/pulumi/platform/repo-config/vitruvian_remote_release.go), so only
+    # this job, on main or a vitruvian-remote-v* tag, can read it.
+    environment: vitruvian-remote-release
     concurrency:
       group: vitruvian-remote-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
       cancel-in-progress: false
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
+      - name: Refuse anything but a Vitruvian Remote release tag
+        env:
+          TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+        run: |
+          if [[ ! "${TAG}" =~ ^vitruvian-remote-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::'${TAG}' is not a vitruvian-remote-vX.Y.Z tag; refusing to run with the release signing key"
+            exit 1
+          fi
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          ref: refs/tags/${{ inputs.tag || needs.release-please.outputs.tag_name }}
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -146,6 +169,11 @@ jobs:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Once these are set, publish refuses to run without
+          # apps/mobile/vitruvian-remote/release-signing-cert.sha256, and refuses
+          # an APK not signed only by that certificate.
+          REMOTE_SIGNING_KEYSTORE_B64: ${{ secrets.REMOTE_SIGNING_KEYSTORE_B64 }}
+          REMOTE_SIGNING_KEYSTORE_PASSWORD: ${{ secrets.REMOTE_SIGNING_KEYSTORE_PASSWORD }}
         run: |
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh /tmp vitruvian_remote_tools_lib apps/mobile/vitruvian-remote/tools/src/lib.rs apps/mobile/vitruvian-remote/tools/src/publish_main.rs -O
           /tmp/vitruvian_remote_tools_lib

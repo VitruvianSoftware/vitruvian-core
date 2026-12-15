@@ -156,6 +156,24 @@ The local install reads the same files (the two Telegram ones, and `COURIER_KLIP
 `set -- vitruvian-courier-release COURIER_TELEGRAM_API_ID` (and `..._HASH`), then
 `apply -- vitruvian-courier-release`.
 
+## `vitruvian-remote-release`
+
+Secrets of the GitHub Environment that
+[`vitruvian-remote-release.yaml`](../../.github/workflows/vitruvian-remote-release.yaml)'s
+`publish-package` job binds to sign Vitruvian Remote's release APK. The environment is declared in
+[`repo-config`](../../infrastructure/pulumi/platform/repo-config/vitruvian_remote_release.go):
+only `main` and `vitruvian-remote-v*` tags may deploy to it.
+
+| Secret | What it is |
+|---|---|
+| `REMOTE_SIGNING_KEYSTORE_B64` | Base64 of the PKCS #12 keystore holding the release key (alias `release`). |
+| `REMOTE_SIGNING_KEYSTORE_PASSWORD` | Its password. |
+
+Both are written by `bazel run //apps/mobile/vitruvian-remote/tools:release-keygen -- --backup-dir <usb>`,
+once, after `unlock` and `bw-pull`; then `bw-push` and `apply -- vitruvian-remote-release`. The key
+cannot be replaced without every installed copy having to reinstall, so it also has an offline copy:
+[release signing](../../apps/mobile/vitruvian-remote/docs/release-signing.md).
+
 ## `vitruvian-code-release`
 
 Secrets of the GitHub Environment on the public mirror

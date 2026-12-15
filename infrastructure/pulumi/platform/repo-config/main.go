@@ -487,6 +487,12 @@ func program(ctx *pulumi.Context) error {
 		return err
 	}
 
+	// Vitruvian Remote's release job and its Android signing key
+	// (vitruvian_remote_release.go).
+	if err := vitruvianRemoteReleaseEnvironment(ctx, repo); err != nil {
+		return err
+	}
+
 	// The Stripe stacks' delivery jobs and their keys: sandbox, then
 	// production behind a required reviewer (stripe_environments.go).
 	stripeReviewers, err := productionReviewerIds(ctx, cfg)

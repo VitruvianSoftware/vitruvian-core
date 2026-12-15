@@ -24,10 +24,26 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::signing;
+
 const REMOTE_ANDROID_PLATFORMS: &str =
     "--android_platforms=@rules_android//:arm64-v8a,@rules_android//:x86_64";
 const REMOTE_APK_LABEL: &str = "//apps/mobile/vitruvian-remote:app.apk";
 const REMOTE_APK_SUFFIX: &str = "/apps/mobile/vitruvian-remote/app.apk";
+const REMOTE_UNSIGNED_APK_LABEL: &str = "//apps/mobile/vitruvian-remote:app_unsigned.apk";
+const REMOTE_UNSIGNED_APK_SUFFIX: &str = "/apps/mobile/vitruvian-remote/app_unsigned.apk";
+
+/// Bazel flags for the build the release ships. With a pinned release key the
+/// APK is built `-c opt`, which rules_android does not mark debuggable; the
+/// debug-key path keeps the old fastbuild so nothing changes until the key exists.
+pub fn release_build_flags(signed_release: bool) -> Vec<&'static str> {
+    let mut flags = Vec::new();
+    if signed_release {
+        flags.extend(["-c", "opt"]);
+    }
+    flags.push(REMOTE_ANDROID_PLATFORMS);
+    flags
+}
 
 pub fn select_single_artifact_path(stdout: &str, suffix: &str) -> Result<PathBuf, String> {
     let matches: Vec<&str> = stdout
@@ -57,8 +73,8 @@ pub fn absolute_artifact_path(workspace: &Path, rel: &Path) -> PathBuf {
     }
 }
 
-fn locate_apk() -> Result<PathBuf, String> {
-    let ws_output = Command::new("bazel")
+fn locate_apk(flags: &[&str], label: &str, suffix: &str) -> Result<PathBuf, String> {
+    let ws_output = signing::without_key(Command::new("bazel"))
         .args(["info", "workspace"])
         .output()
         .map_err(|e| format!("failed to run bazel info workspace: {}", e))?;
@@ -75,24 +91,21 @@ fn locate_apk() -> Result<PathBuf, String> {
     }
     let workspace = PathBuf::from(ws_trimmed);
 
-    let output = Command::new("bazel")
-        .args([
-            "cquery",
-            REMOTE_ANDROID_PLATFORMS,
-            "--output=files",
-            REMOTE_APK_LABEL,
-        ])
+    let output = signing::without_key(Command::new("bazel"))
+        .arg("cquery")
+        .args(flags)
+        .args(["--output=files", label])
         .output()
         .map_err(|e| format!("failed to run bazel cquery: {}", e))?;
     if !output.status.success() {
         return Err(format!(
             "bazel cquery {} failed:\n{}",
-            REMOTE_APK_LABEL,
+            label,
             String::from_utf8_lossy(&output.stderr)
         ));
     }
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let rel = select_single_artifact_path(&stdout, REMOTE_APK_SUFFIX)?;
+    let rel = select_single_artifact_path(&stdout, suffix)?;
     let path = absolute_artifact_path(&workspace, &rel);
     if !path.is_file() {
         return Err(format!(
@@ -437,15 +450,34 @@ pub fn run(args: &[String]) -> i32 {
             }
         }
     };
-    let _ = android_home;
+
+    let pinned = match signing::pinned_fingerprint(&app_dir) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("Error: {}", e);
+            return 1;
+        }
+    };
+    if let Err(e) = signing::require_pin_when_key_present(pinned.is_some()) {
+        eprintln!("Error: {}", e);
+        return 1;
+    }
+    match &pinned {
+        Some(fp) => println!("==> Signing with the release key (pinned certificate {})", fp),
+        None => println!(
+            "==> WARNING: no {} yet, so this release is signed with the public Android debug \
+             key. Run //apps/mobile/vitruvian-remote/tools:release-keygen to create the release key.",
+            signing::PINNED_CERT_FILE
+        ),
+    }
+    let flags = release_build_flags(pinned.is_some());
 
     println!("==> Building Android release APK with Bazel");
-    let build_status = Command::new("bazel")
-        .args([
-            "build",
-            REMOTE_ANDROID_PLATFORMS,
-            "//apps/mobile/vitruvian-remote:app",
-        ])
+    // Bazel and gh never see the key: the Bazel server outlives this run.
+    let build_status = signing::without_key(Command::new("bazel"))
+        .arg("build")
+        .args(&flags)
+        .arg("//apps/mobile/vitruvian-remote:app")
         .status();
 
     match build_status {
@@ -463,7 +495,12 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let bin_apk = match locate_apk() {
+    let (label, suffix) = if pinned.is_some() {
+        (REMOTE_UNSIGNED_APK_LABEL, REMOTE_UNSIGNED_APK_SUFFIX)
+    } else {
+        (REMOTE_APK_LABEL, REMOTE_APK_SUFFIX)
+    };
+    let bin_apk = match locate_apk(&flags, label, suffix) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("Error: {}", e);
@@ -480,7 +517,23 @@ pub fn run(args: &[String]) -> i32 {
 
     let apk_name = format!("VitruvianRemote-{}.apk", version);
     let dest_apk = dist_dir.join(&apk_name);
-    if let Err(e) = fs::copy(&bin_apk, &dest_apk) {
+    let min_sdk =
+        min_sdk_from_build_file(&app_dir.join("BUILD")).unwrap_or_else(|| "26".to_string());
+    if let Some(fp) = &pinned {
+        let tools = match signing::build_tools_dir(Path::new(&android_home)) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("Error: {}", e);
+                return 1;
+            }
+        };
+        println!("==> Aligning and signing the APK with the release key");
+        if let Err(e) = signing::sign_release(&tools, &bin_apk, &dest_apk, &min_sdk, fp) {
+            eprintln!("Error: refusing to publish: {}", e);
+            return 1;
+        }
+        println!("==> Verified: signed only by the release key, v2 + v3, not debuggable");
+    } else if let Err(e) = fs::copy(&bin_apk, &dest_apk) {
         eprintln!("Error: failed to copy APK: {}", e);
         return 1;
     }
@@ -505,8 +558,6 @@ pub fn run(args: &[String]) -> i32 {
             return 1;
         }
     };
-    let min_sdk =
-        min_sdk_from_build_file(&app_dir.join("BUILD")).unwrap_or_else(|| "26".to_string());
     let changelog = fs::read_to_string(app_dir.join("CHANGELOG.md")).unwrap_or_default();
     let (date, notes) = release_notes(&changelog, &version);
     let url = format!(
@@ -562,7 +613,7 @@ pub fn run(args: &[String]) -> i32 {
     );
 
     let sha_path = dist_dir.join(format!("{}.sha256", apk_name));
-    let upload_status = Command::new("gh")
+    let upload_status = signing::without_key(Command::new("gh"))
         .args([
             "release",
             "upload",
@@ -599,6 +650,15 @@ pub fn run(args: &[String]) -> i32 {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn a_signed_release_builds_opt_and_the_debug_path_does_not() {
+        assert_eq!(
+            release_build_flags(true),
+            vec!["-c", "opt", REMOTE_ANDROID_PLATFORMS]
+        );
+        assert_eq!(release_build_flags(false), vec![REMOTE_ANDROID_PLATFORMS]);
+    }
 
     #[test]
     fn strip_vitruvian_remote_v_prefix() {
