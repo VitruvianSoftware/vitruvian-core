@@ -95,7 +95,9 @@ package struct OpenCodeReader: AgentHarnessReader {
                 sessionState.model = AgentLogParser.native(userModel)
             }
             let userProvider = (json["model"] as? [String: Any])?["providerID"] as? String
+                ?? (json["model"] as? [String: Any])?["provider_id"] as? String
                 ?? json["providerID"] as? String
+                ?? json["provider_id"] as? String
             if let userProvider, !userProvider.isEmpty {
                 sessionState.upstreamProvider = AgentLogParser.native(userProvider)
             }
@@ -119,7 +121,9 @@ package struct OpenCodeReader: AgentHarnessReader {
                 sessionState.model = AgentLogParser.native(rawModel)
             }
             let rawProvider = (json["model"] as? [String: Any])?["providerID"] as? String
+                ?? (json["model"] as? [String: Any])?["provider_id"] as? String
                 ?? json["providerID"] as? String
+                ?? json["provider_id"] as? String
             if let rawProvider, !rawProvider.isEmpty {
                 sessionState.upstreamProvider = AgentLogParser.native(rawProvider)
             }
@@ -137,15 +141,22 @@ package struct OpenCodeReader: AgentHarnessReader {
             let tokens = AgentTokens(input: input, cacheWrite: cacheWrite, cacheRead: cacheRead,
                                      output: output + reasoning, reasoning: reasoning)
             let billable = AgentBillable(tokens: tokens)
-            let priced = AgentPricing.cost(billable, model: sessionState.model)
+            let isLocal = AgentPricing.isLocalProvider(sessionState.upstreamProvider, model: sessionState.model)
+            let priced = AgentPricing.cost(billable, model: sessionState.model,
+                                           upstreamProvider: sessionState.upstreamProvider)
             let recordedCost = (json["cost"] as? NSNumber)?.doubleValue
-            let reportedCostVal = recordedCost ?? 0
-            // A model the list does not know costs what OpenCode recorded.
+            let reportedCostVal = isLocal ? 0 : (recordedCost ?? 0)
+            // Local inference runtimes (oMLX, Ollama, LM Studio) always bill $0
+            // even when a model slug matches a cloud catalog entry. Otherwise,
+            // a model the list does not know costs what OpenCode recorded.
             // Local and free models record zero, which stays an estimate so
             // a price the list learns later still applies.
             let cost: Double?
             let isReported: Bool
-            if let calculated = priced.cost {
+            if isLocal {
+                cost = 0
+                isReported = false
+            } else if let calculated = priced.cost {
                 cost = calculated
                 isReported = false
             } else if let recordedCost {
