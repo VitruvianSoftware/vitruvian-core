@@ -1778,12 +1778,6 @@ spec:
                         severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
                         client: Alertmanager (dev-local)
                         send_resolved: true
-                inhibit_rules:
-                  # A down Headscale subnet route explains public-endpoint probes failing
-                  # with it: page once for the route, not per endpoint. Warning-level
-                  # InternalEndpointDownViaTailnet is not inhibited (low urgency).
-                  - source_matchers: ['alertname="HeadscaleSubnetRouteDown"', 'severity="page"']
-                    target_matchers: ['alertname="InternalEndpointDown"', 'severity="page"']
             # ── node-exporter: run as root so the RAPL collector can read ────
             # CPU package energy. node-exporter exports node_rapl_*_joules_total
             # from /host/sys/class/powercap/intel-rapl:*/energy_uj, but since
