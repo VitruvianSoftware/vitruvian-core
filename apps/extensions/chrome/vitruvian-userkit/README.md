@@ -110,15 +110,22 @@ anyone can contribute and VitruvianSoftware reviews. They are served from
 `https://vitruviansoftware.dev/userkit/catalog/`.
 
 - In the popup, items made for the page you are on come first, then ones that work on every
-  site. The page's address is matched in the extension and is never sent anywhere.
-- Search, kind (styles or scripts) and tag filters. Each item shows what it asks for: every
-  site, the network, the page's own scripts, the clipboard.
+  site. The page's address is matched in the extension and is never sent anywhere. On a fresh
+  install with no styles or scripts yet, the popup opens on **Catalog** first; if Chrome's
+  **Allow User Scripts** switch is off, a setup banner links straight to the extension's settings.
+- Search, kind (All, Styles, Scripts, Installed), updates filter, and tag filters (single
+  scrollable row in the popup, with a one-click **Clear filters** reset). Topic tags and permission
+  notices are shown separately with plain-English tooltips.
 - **Install** opens `install.html`, which loads the index, checks its Ed25519 signature with the
-  key in `tenants.json`, downloads the item and checks its SHA-256 against the index. Then it
-  hands the tab to Violentmonkey's or Stylus's own install screen, where you read the code and
-  confirm. Updates come from the same address through the tenants' own updaters.
-- Installed items show **Installed** or **Update to x.y.z**. Their versions come from the
-  tenants (Violentmonkey's `GetScriptVer`, Stylus's `styles.find`).
+  key in `tenants.json`, downloads the item and checks its SHA-256 against the index (with **Try
+  again** / **Back to Catalog** recovery if anything fails). Then it hands the tab to
+  Violentmonkey's or Stylus's own install screen, where you read the code and confirm. Updates come
+  from the same address through the tenants' own updaters.
+- Installed items show **Installed** (or **Update to x.y.z**) alongside a **Manage** button that
+  switches directly to that item's **Styles** or **Scripts** tab. The popup header also includes an
+  **Open Dashboard** button and per-tab item counts; opening either tenant's dashboard routes into
+  Userkit's unified dashboard. Their versions come from the tenants (Violentmonkey's `GetScriptVer`,
+  Stylus's `styles.find`).
 - The last checked index is cached for six hours and used offline. A copy edited in storage no
   longer verifies, so it is not used.
 

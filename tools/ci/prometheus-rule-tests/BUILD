@@ -36,6 +36,8 @@ exports_files([
     "headscale-expiry-page.test.yml",
     "headscale-expiry-warn.test.yml",
     "headscale-exporter-and-policy-sync.test.yml",
+    "headscale-tailnet.test.yml",
+    "internal-urls.test.yml",
     "mini-party.test.yml",
     "public-urls.test.yml",
     "vitruvian-relay.test.yml",

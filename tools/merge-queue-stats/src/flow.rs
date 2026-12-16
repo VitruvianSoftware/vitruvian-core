@@ -82,18 +82,18 @@ pub fn secs(text: &str) -> Option<i64> {
     Some((p.wall - p.offset.unwrap_or(0)) / 1_000_000)
 }
 
-fn text<'a>(v: &'a Value, key: &str) -> &'a str {
+pub(crate) fn text<'a>(v: &'a Value, key: &str) -> &'a str {
     v.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-fn text2<'a>(v: &'a Value, outer: &str, key: &str) -> &'a str {
+pub(crate) fn text2<'a>(v: &'a Value, outer: &str, key: &str) -> &'a str {
     v.get(outer)
         .and_then(|x| x.get(key))
         .and_then(Value::as_str)
         .unwrap_or("")
 }
 
-fn num(v: &Value, key: &str) -> Option<u64> {
+pub(crate) fn num(v: &Value, key: &str) -> Option<u64> {
     match v.get(key)? {
         Value::Int(s) => s.parse().ok(),
         _ => None,

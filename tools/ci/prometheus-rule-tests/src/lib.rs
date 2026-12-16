@@ -61,18 +61,55 @@ pd_services = {r["name"][len("pagerduty-"):] for r in am.get("receivers", [])
 if not pd_services:
     raise SystemExit("no pagerduty-<service> receivers in alertmanager.config -- "
                      "extraction is broken, or PagerDuty routing was removed")
+#
+# PENDING_PD_SERVICES are services the alerts already name but whose
+# PagerDuty service and pagerduty-<name> receiver are not wired yet. Until
+# they are, Alertmanager's catch-all route sends them to pagerduty-cluster.
+# Naming one here is a promise to wire it: once its receiver exists it must
+# come off this list (checked below), so the list only ever shrinks.
+PENDING_PD_SERVICES = set()
+stale = sorted(PENDING_PD_SERVICES & pd_services)
+if stale:
+    raise SystemExit("PENDING_PD_SERVICES lists services that now have a pagerduty-<name> "
+                     f"receiver; take them off the list: {stale}")
+allowed = pd_services | PENDING_PD_SERVICES
+
+# A probe rule (PublicUrlDown, InternalEndpointDown, ...) may leave
+# pagerduty_service off and pass on each scrape target's own label instead.
+# Then every target of the job its expr selects must set one.
+scrape = parsed.get("extraScrapeConfigs") or ""
+jobs = {j["job_name"]: j for j in (yaml.safe_load(scrape) or []) if "job_name" in j}
+
+def passthrough_problems(expr):
+    names = set(re.findall(r'job="([^"]+)"', expr or ""))
+    if not names:
+        return ["selects no job=\"...\" to take pagerduty_service from"]
+    out = []
+    for name in sorted(names):
+        job = jobs.get(name)
+        if job is None or not job.get("static_configs"):
+            out.append(f"job {name!r} has no static_configs to take pagerduty_service from")
+            continue
+        for sc in job["static_configs"]:
+            svc = (sc.get("labels") or {}).get("pagerduty_service")
+            if svc not in allowed:
+                out.append(f"job {name!r} targets {sc.get('targets')}: pagerduty_service={svc!r}")
+    return out
+
 bad = []
 for g in rules["groups"]:
     for r in g.get("rules", []):
         labels = r.get("labels") or {}
         if "alert" not in r or labels.get("severity") not in ("page", "warning"):
             continue
-        svc = labels.get("pagerduty_service")
-        if svc not in pd_services:
-            bad.append(f"  {g['name']}/{r['alert']}: pagerduty_service={svc!r}")
+        where = f"  {g['name']}/{r['alert']}"
+        if "pagerduty_service" not in labels:
+            bad += [f"{where}: {p}" for p in passthrough_problems(r.get("expr"))]
+        elif labels["pagerduty_service"] not in allowed:
+            bad.append(f"{where}: pagerduty_service={labels['pagerduty_service']!r}")
 if bad:
     raise SystemExit("actionable alert rules without a routable pagerduty_service label "
-                     f"(want one of {sorted(pd_services)}):\n" + "\n".join(bad))
+                     f"(want one of {sorted(allowed)}):\n" + "\n".join(bad))
 
 yaml.safe_dump(rules, open(out, "w"), default_flow_style=False)
 print(f"prometheus-rule-tests: extracted {len(rules['groups'])} rule group(s)")

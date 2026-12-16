@@ -28,6 +28,11 @@
 #                        node agents' key, ...); spent single-use keys skipped
 #     kind="apikey"      API keys (Headplane's, and this exporter's own)
 #     kind="node"        devices with a login expiry (OIDC logins)
+#   headscale_subnet_route_serving{cidr}            1 if an online node both
+#                        advertises and has approved that CIDR, else 0
+#                        (10.44.86.0/24 and 192.168.86.0/24 always present)
+#   headscale_node_online{name, ip}                 1 online / 0 offline, per
+#                        non-ephemeral node (tag:ci runners left out)
 #   headscale_key_exporter_up                       1 if the last read worked
 #   headscale_key_exporter_last_success_timestamp_seconds
 #   headscale_key_exporter_unreadable_records       records skipped last read
@@ -197,11 +202,62 @@ data:
         return out
 
 
+    ALWAYS_ROUTES = ("10.44.86.0/24", "192.168.86.0/24")
+
+
+    def is_ephemeral(n):
+        tags = (n.get("tags") or []) + (n.get("forcedTags") or []) + (n.get("validTags") or [])
+        return bool(n.get("ephemeral")) or "tag:ci" in tags
+
+
+    def node_ipv4(n):
+        for ip in n.get("ipAddresses") or []:
+            if "." in ip and ip.startswith("100.64."):
+                return ip
+        for ip in n.get("ipAddresses") or []:
+            if "." in ip:
+                return ip
+        return ""
+
+
+    def node_metrics(nodes):
+        """Prometheus lines for route serving and node liveness, from the
+        /api/v1/node list already read (no extra API calls)."""
+        serving = dict.fromkeys(ALWAYS_ROUTES, 0)
+        for n in nodes:
+            avail = set(n.get("availableRoutes") or [])
+            approved = set(n.get("approvedRoutes") or [])
+            for cidr in avail | approved:
+                serving.setdefault(cidr, 0)
+            if n.get("online") is True:
+                for cidr in avail & approved:
+                    serving[cidr] = 1
+        lines = [
+            "# HELP headscale_subnet_route_serving 1 if an online node advertises and has approved the CIDR.",
+            "# TYPE headscale_subnet_route_serving gauge",
+        ]
+        for cidr in sorted(serving):
+            lines.append('headscale_subnet_route_serving{cidr="' + escape(cidr) + '"} ' + str(serving[cidr]))
+        lines += [
+            "# HELP headscale_node_online 1 if the (non-ephemeral) node is online.",
+            "# TYPE headscale_node_online gauge",
+        ]
+        for n in nodes:
+            if is_ephemeral(n):
+                continue
+            name = n.get("givenName") or n.get("name") or ""
+            lines.append(
+                'headscale_node_online{name="' + escape(name) + '",ip="' + escape(node_ipv4(n)) + '"} '
+                + ("1" if n.get("online") is True else "0")
+            )
+        return "\n".join(lines) + "\n"
+
+
     def escape(v):
         return str(v).replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
 
 
-    def render(credentials, up, last_success, unreadable=0):
+    def render(credentials, up, last_success, unreadable=0, extra=""):
         lines = [
             "# HELP " + METRIC + " When a Headscale credential expires (unix seconds).",
             "# TYPE " + METRIC + " gauge",
@@ -220,7 +276,7 @@ data:
             "# TYPE headscale_key_exporter_unreadable_records gauge",
             "headscale_key_exporter_unreadable_records " + str(int(unreadable)),
         ]
-        return "\n".join(lines) + "\n"
+        return "\n".join(lines) + "\n" + extra
 
 
     class State:
@@ -233,6 +289,7 @@ data:
             self.up = False
             self.last_success = 0.0
             self.unreadable = 0
+            self.extra = ""
 
         def fail(self, msg):
             log(msg)
@@ -250,8 +307,12 @@ data:
             def fetch(path):
                 if clock() > deadline:
                     raise TimeoutError("read took over " + str(REFRESH_BUDGET_SECONDS) + "s")
-                return get(path, api_key)
+                data = get(path, api_key)
+                if path == "/api/v1/node":
+                    seen_nodes.append(data.get("nodes") or [])
+                return data
 
+            seen_nodes = []
             skipped = [0]
             try:
                 creds = collect(fetch, now, skipped)
@@ -268,10 +329,11 @@ data:
                 self.up = True
                 self.last_success = now
                 self.unreadable = skipped[0]
+                self.extra = node_metrics(seen_nodes[-1]) if seen_nodes else ""
 
         def metrics(self):
             with self.lock:
-                return render(self.credentials, self.up, self.last_success, self.unreadable)
+                return render(self.credentials, self.up, self.last_success, self.unreadable, self.extra)
 
 
     STATE = State()

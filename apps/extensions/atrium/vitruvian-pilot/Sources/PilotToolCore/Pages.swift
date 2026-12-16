@@ -1,0 +1,69 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import VitruvianToolKit
+import VitruvianToolProtocol
+
+/// System Settings panes for the two permissions.
+public enum PrivacyPane {
+    public static let screenRecording = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+    public static let accessibility = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+}
+
+public extension PilotTool {
+    /// The island page.
+    func islandPage() -> UITree {
+        let r = readiness
+        let c = checks
+        return UITree {
+            heading("Vitruvian Pilot")
+            text("Preview. Pilot checks that it can see your screen and draw over it. It does not act on anything yet.",
+                 style: .secondary)
+            row(nil, "Screen Recording", subtitle: .plain(Self.permissionWords(r.screenRecording)),
+                icon: r.screenRecording ? "checkmark.circle" : "exclamationmark.triangle")
+            row(nil, "Accessibility", subtitle: .plain(Self.permissionWords(r.accessibility)),
+                icon: r.accessibility ? "checkmark.circle" : "exclamationmark.triangle")
+            if !r.screenRecording { link("Open Screen Recording settings", url: PrivacyPane.screenRecording) }
+            if !r.accessibility { link("Open Accessibility settings", url: PrivacyPane.accessibility) }
+            divider()
+            row(nil, "Screen capture", subtitle: .plain(c.screen.summary), icon: c.screen.icon)
+            row(nil, "Overlay", subtitle: .plain(c.overlay.summary), icon: c.overlay.icon)
+            button("checkScreen", "Check screen capture", enabled: c.screen != .running)
+            button("showOverlay", "Show the overlay", enabled: c.overlay != .running)
+        }
+    }
+
+    /// The mark on the closed island and what it says to VoiceOver.
+    func islandStatus() -> (state: StatusState, text: String) {
+        if checks.screen == .running || checks.overlay == .running {
+            return (.busy, "Pilot is running a check")
+        }
+        if !readiness.ready {
+            return (.attention, "Pilot needs \(readiness.missing.joined(separator: " and ")) for Vitruvian Atrium")
+        }
+        if case .failed = checks.screen { return (.failure, "Pilot could not capture the screen") }
+        if case .failed = checks.overlay { return (.failure, "Pilot could not draw its overlay") }
+        return (.ok, "Pilot is ready")
+    }
+
+    static func permissionWords(_ granted: Bool) -> String {
+        granted ? "Allowed for Vitruvian Atrium" : "Not allowed: turn it on for Vitruvian Atrium"
+    }
+}

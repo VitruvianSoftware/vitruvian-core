@@ -100,6 +100,9 @@ until the day it passes. `headscale-key-exporter` (in this folder:
 `configmap-key-exporter.yaml`, `deployment-key-exporter.yaml`,
 `service-key-exporter.yaml`) reads Headscale's own API every 5 minutes and
 gives Prometheus one expiry time per pre-auth key, API key and device login.
+From the same node read it also serves `headscale_subnet_route_serving{cidr}`
+(1 when an online node both advertises and has approved the CIDR) and
+`headscale_node_online{name,ip}` (non-ephemeral nodes only).
 Alerts (group `headscale` in
 [`prometheus/applicationset.yaml`](../prometheus/applicationset.yaml)) go
 through Alertmanager to ntfy and PagerDuty:

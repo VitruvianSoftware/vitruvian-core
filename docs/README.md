@@ -60,7 +60,7 @@ Read these once; they explain *why* the repo works the way it does.
 | [Guiding Principles](engineering/application-development-principles.md) | **The authoritative standard** — cross-cutting principles + a per-category playbook for every app type |
 | [Core vs. application infrastructure](engineering/core-vs-application-infrastructure.md) | Where a resource's IaC lives — the core/archetype/application split |
 | [Deployment strategy](engineering/deployment-strategy.md) | One promotion model: merge → development; release cut → nonproduction → production |
-| [CI/CD approach](engineering/ci-cd-approach.md) | Smart CI (affected targets) and the safety invariants behind it |
+| [CI/CD approach](engineering/ci-cd-approach.md) | Smart CI (affected targets), the safety invariants behind it, and the targets the merge queue is held to |
 | [CI/CD vocabulary](../.github/CI_DEFINITIONS.md) | Presubmit, postsubmit, safety floor, deploy gate, blue-green, WIF… |
 
 ## How-to guides
@@ -78,7 +78,7 @@ Task-oriented recipes for day-to-day work.
   sync runbooks, and release/catalog lifecycle for extensions wrapping upstream OSS projects.
 - [Repo-wide upstream sync registry & runbook](guides/upstream-sync.md) — central
   registry and weekly sync steps for all upstream-tracked components (`vitruvian-hub`,
-  `vitruvian-scribe`, `gods-eye-view`, `vitruvian-atrium`, `tinkerglass`).
+  `vitruvian-pilot`, `vitruvian-scribe`, `gods-eye-view`, `vitruvian-atrium`, `tinkerglass`).
 - [Speed up builds with caching](guides/build-cache.md) — local disk cache, shared
   cache, BuildBuddy.
 - [Read-only MCP servers for the homelab](guides/homelab-mcp-servers.md) — what each AI-assistant MCP server can see, why it can't write, and why Argo CD is read through the Kubernetes MCP.
