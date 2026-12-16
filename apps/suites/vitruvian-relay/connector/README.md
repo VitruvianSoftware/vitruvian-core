@@ -551,6 +551,33 @@ sequenceDiagram
   V-->>R: refused: not available through the relay
 ```
 
+## vrelay's own diagnostics
+
+Beside desktop-commander's and Courier's tools, vrelay offers three tools of
+its own, so an agent can check this Mac's relay without you pasting anything:
+
+| Relay tool | What it returns |
+|---|---|
+| `vrelay_status` | What `vrelay status` prints: sign-in, device, link, rules, permissions |
+| `vrelay_version` | This vrelay's version and platform |
+| `vrelay_log_tail` | The last lines of `~/Library/Logs/vrelay/vrelay.log` (`lines`, default 200, at most 2000; at most 256 KiB read) |
+
+They only read. There is no tool to install, update, reload, restart, pause,
+sign in or out, edit `rules.toml` or connect Courier, and they take no path,
+so they read nothing but those files. Any other `vrelay_` name is neither
+listed nor callable, whatever `rules.toml` says; the list is in the code
+(`src/diagnostics.rs`, `TOOLS`). Everything they return is redacted first
+(`src/redact.rs`): every secret vrelay has saved (the sign-in tokens, the
+Courier token, the device key) wherever it appears, and anything shaped like
+a secret (`Bearer …`, JWTs, `ghp_…`-style tokens, the value of any `token`,
+`secret`, `password`, `Authorization` or `Cookie` key). Your rules apply to
+them like any other tool (`hidden`, `no_prompt`, the Allow / Deny dialog).
+
+`vrelay_log_tail` reads a file under `~/Library/Logs/vrelay`, a folder remote
+file tools may not touch (ruling R17). That ruling keeps callers away from
+vrelay's secrets and from `calls.log`; this tool reads only `vrelay.log`, only
+its end, and only after redaction.
+
 ## Files
 
 | Where | What |
