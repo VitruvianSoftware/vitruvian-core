@@ -222,7 +222,11 @@ public enum SayableStrings {
     /// Comparisons, and a spaced slash between versions, in words:
     /// ">= version 0.28 / >= 0.7" as "at least version 0.28 or at least 0.7".
     static func sayComparisons(_ text: String) -> String {
-        guard text.contains(where: { "<>=≥≤/".contains($0) }) else { return text }
+        // A quick look first, over the bytes: most text has none of these.
+        // ("≥" and "≤" are E2 89 A5 and E2 89 A4.)
+        guard text.utf8.contains(where: { $0 == 0x3C || $0 == 0x3E || $0 == 0x3D || $0 == 0x2F || $0 == 0xE2 }) else {
+            return text
+        }
         var s = text
         // A spaced slash before a comparison: "0.28 / >= 0.7".
         s = replace(s, "(?<![^\\s(])(\(version)|[0-9]+)[ \\t]+/[ \\t]+(?=(?:>=|<=|≥|≤|>|<)[ \\t]*\(value))") {
