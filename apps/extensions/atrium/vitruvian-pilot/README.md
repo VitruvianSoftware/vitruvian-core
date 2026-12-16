@@ -1,0 +1,101 @@
+# Vitruvian Pilot Extension (`dev.vitruvian.pilot`)
+
+## Overview
+
+Vitruvian Pilot will be a voice and screen agent for the Mac: you say what you
+want, it sees the screen and clicks for you. It is built on the open-source
+[Freefall](https://github.com/walidboulanouar/freefall) project (MIT), tracked
+as an upstream like our other upstream-backed extensions
+([SOP](../../../../docs/guides/upstream-backed-atrium-extensions.md)).
+
+Freefall is a Python **brain** that plans and a native **client** per OS that
+captures the screen, reads accessibility, draws a companion overlay and posts
+input. They talk over a local WebSocket whose contract is
+`upstream/protocol/freefall-protocol.v1.json`. Pilot keeps Freefall's macOS
+client (Swift, compiled unmodified from `upstream/app/Sources/`) and replaces
+the brain with Rust behind the same contract. Atrium replaces Freefall's
+menu-bar shell. See [`UPSTREAM.md`](./UPSTREAM.md) for exactly what is kept.
+
+**This first version is a feasibility preview.** It answers whether an Atrium
+extension can do what Pilot needs, using Freefall's own code:
+
+- **See the screen.** `Check screen capture` captures one frame with Freefall's
+  `ScreenCapturer` (ScreenCaptureKit) through Atrium's Screen Recording grant.
+- **Draw over every app.** `Show the overlay` puts Freefall's companion overlay
+  (`OverlayController`, a click-through panel at screen-saver level) on screen
+  for three seconds, then confirms the window server listed its windows.
+
+It does not plan, click or type anything yet.
+
+## Interface
+
+- **Island panel `pilot`:** both permissions (Screen Recording, Accessibility)
+  with links to their System Settings panes, the last result of each check,
+  and a button for each.
+- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `showOverlay`
+  ("Pilot: Show the Overlay"), in the command bar.
+- **Closed-island status:** busy while a check runs, attention when Atrium
+  lacks a permission, failure when a check failed, otherwise ok.
+- **Activation:** `onLaunch`. The tool stays running so its status is current,
+  and later so push-to-talk and the brain can live in it.
+
+## Invariants
+
+- **Permissions are Atrium's.** A tool has exactly Vitruvian Atrium's macOS
+  permissions and never prompts as itself (`writing-a-tool.md`, "Not a
+  permission"). Pilot only reads them and links to Settings.
+- **No capture without Screen Recording.** The screen check fails at once,
+  without starting ScreenCaptureKit, when Atrium lacks the permission.
+- **AppKit on the main thread.** `bin/tool` answers Atrium on a thread of its
+  own (`Tool.serve()`), so the main thread runs `NSApplication` for the
+  overlay. Results come back to the toolkit's thread through `tool.waker`.
+- **Upstream unmodified.** `upstream/` equals Freefall at the pinned commit
+  plus the rows in `local-changes.tsv` (`:upstream_test`, `track_upstream check`).
+- **No Freefall branding.** No upstream logos, icons or artwork are vendored,
+  and Pilot avoids every upstream UI string that names Freefall (see
+  `UPSTREAM.md`, Branding).
+
+## Side Effects
+
+- `Check screen capture` captures one frame of the main display in memory and
+  discards it. Nothing is written or sent anywhere.
+- `Show the overlay` shows a transparent, click-through overlay for three
+  seconds. It takes no input and posts none.
+- With `VITRUVIAN_PILOT_DRY_RUN=1` (the SDK conformance suite in CI) neither
+  check touches the screen and AppKit is not started.
+
+## Verification
+
+```sh
+# Upstream tracking: upstream/ is Freefall at the pinned commit plus local-changes.tsv
+bazel run //apps/extensions/atrium/vitruvian-pilot:track_upstream -- check
+
+# Linux-safe checks
+bazel test //apps/extensions/atrium/vitruvian-pilot:version_test \
+  //apps/extensions/atrium/vitruvian-pilot:publish_tool_lib_test \
+  //apps/extensions/atrium/vitruvian-pilot:upstream_test
+
+# macOS: upstream's Swift client, Pilot's unit tests, folder limits + SDK
+# conformance, and the oldest-macOS check
+bazel test --config=macos-app //apps/extensions/atrium/vitruvian-pilot:PilotToolCoreTests \
+  //apps/extensions/atrium/vitruvian-pilot:vitruvian_pilot_test \
+  //apps/extensions/atrium/vitruvian-pilot:minos_test
+
+# Validate the built folder
+bazel build --config=macos-app //apps/extensions/atrium/vitruvian-pilot:tool-folder
+bazel run --config=macos-app //packages/vitruvian-sdk:vitruvian-tool -- \
+  validate bazel-bin/apps/extensions/atrium/vitruvian-pilot/built/vitruvian-pilot
+```
+
+Upstream sync: [`SYNC.md`](./SYNC.md).
+
+## Roadmap
+
+1. **This preview:** prove capture and overlay work inside Atrium.
+2. **Rust brain, part 1:** the protocol and planning loop in Rust, checked
+   against Freefall's scripted fake model and its brain tests.
+3. **Rust brain, part 2:** model adapters and the safety gate.
+4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
+   inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
+   speech-to-text from Vitruvian Scribe's engine.
+5. **Live mode** (realtime voice and screen), which is a preview upstream.

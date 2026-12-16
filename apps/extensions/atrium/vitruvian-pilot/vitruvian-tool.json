@@ -1,0 +1,62 @@
+{
+  "id": "dev.vitruvian.pilot",
+  "name": {
+    "en": "Vitruvian Pilot"
+  },
+  "description": {
+    "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
+  },
+  "version": "0.1.0",
+  "protocol": "2",
+  "publisher": "VitruvianSoftware",
+  "license": "MIT",
+  "icon": "scope",
+  "uses": [
+    "notify",
+    "open"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "id": "checkScreen",
+        "title": {
+          "en": "Pilot: Check Screen Capture"
+        },
+        "icon": "rectangle.dashed.badge.record",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "showOverlay",
+        "title": {
+          "en": "Pilot: Show the Overlay"
+        },
+        "icon": "cursorarrow.rays",
+        "surfaces": [
+          "commandBar"
+        ]
+      }
+    ],
+    "panels": [
+      {
+        "id": "pilot",
+        "title": {
+          "en": "Pilot"
+        },
+        "placement": "island",
+        "icon": "scope"
+      }
+    ],
+    "status": {
+      "placement": "island"
+    }
+  },
+  "activation": [
+    "onLaunch"
+  ],
+  "runtime": {
+    "kind": "external",
+    "exec": "bin/tool"
+  }
+}

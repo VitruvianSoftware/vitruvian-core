@@ -440,6 +440,7 @@ exports_files(
 # gazelle:exclude apps/desktop/vitruvian-code
 # gazelle:exclude apps/extensions/atrium/vitruvian-github
 # gazelle:exclude apps/extensions/atrium/vitruvian-hub
+# gazelle:exclude apps/extensions/atrium/vitruvian-pilot
 # gazelle:exclude apps/extensions/atrium/vitruvian-scribe
 # gazelle:exclude apps/extensions/atrium/vitruvian-tv
 # gazelle:exclude apps/embedded
