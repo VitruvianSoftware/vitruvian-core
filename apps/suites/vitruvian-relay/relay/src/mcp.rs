@@ -43,7 +43,7 @@ use crate::ratelimit::{
     RateLimit, OWN_TOOLS_BURST, OWN_TOOLS_PER_MINUTE_PER_USER, RATE_LIMITED_MESSAGE,
     RATE_LIMITED_OUTCOME,
 };
-use crate::registry::{CallError, Registry};
+use crate::registry::{CallError, ReadError, Registry};
 use crate::status::{
     found_result, recent_status_def, wait_for_status_def, Busy, Filter, StatusFeed,
     DEFAULT_WAIT_SECS, MAX_LISTED, MAX_WAIT_SECS, NOT_ROUTED, RECENT_STATUS, TOO_MANY_WAITS,
@@ -93,6 +93,19 @@ pub const EMPTY_DEVICE_ARG: &str = "device is empty. Leave it out to use this co
 const BAD_DEVICE_OUTCOME: &str = "bad_device";
 /// The MCP App resource URI for the interactive approval status card.
 pub const APPROVAL_APP_URI: &str = "ui://relay/approval";
+/// What a panel read is logged as: an MCP method, not a tool.
+const READ_RESOURCE_LOG: &str = "resources/read";
+/// The longest a panel read waits for the computer. Well under the call
+/// budget: a panel is a page the computer already has, not a command.
+const READ_WAIT: Duration = Duration::from_secs(20);
+/// What an AI app is told when no computer of the person's announces the
+/// panel it asked for: the same whether the panel is someone else's, belongs
+/// to a computer that is offline, or never was.
+const NO_SUCH_PANEL: &str = "Resource not found";
+/// What an AI app is told when the computer's connector is too old to serve
+/// panels.
+const OLD_CONNECTOR: &str =
+    "This computer's vrelay is too old to show this panel. Update vrelay on it.";
 /// MIME type for MCP App HTML resources.
 pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 /// Embedded self-contained HTML for the approval status MCP App.
@@ -536,6 +549,9 @@ impl CallLog {
         self.outcome != UNKNOWN_REQUEST_OUTCOME
             && !(relay_polled(&self.tool) && self.outcome == RATE_LIMITED_OUTCOME)
             && !is_status_tool(&self.tool)
+            // A panel is a page the computer already has, not something it
+            // was asked to do: it gets its log line, not a row.
+            && self.tool != READ_RESOURCE_LOG
     }
 }
 
@@ -854,20 +870,17 @@ impl Mcp {
                     "cacheScope": "private",
                 }),
             ),
-            "resources/list" => rpc_result(
-                id,
-                json!({
-                    "resources": [
-                        {
-                            "uri": APPROVAL_APP_URI,
-                            "name": "approval-status",
-                            "title": "Approval status",
-                            "description": "Interactive status view for requests waiting for approval on your computer.",
-                            "mimeType": MCP_APP_MIME_TYPE,
-                        }
-                    ],
-                }),
-            ),
+            "resources/list" => {
+                let mut resources = vec![json!({
+                    "uri": APPROVAL_APP_URI,
+                    "name": "approval-status",
+                    "title": "Approval status",
+                    "description": "Interactive status view for requests waiting for approval on your computer.",
+                    "mimeType": MCP_APP_MIME_TYPE,
+                })];
+                resources.extend(self.panels(device_id, &caller.subject).await);
+                rpc_result(id, json!({"resources": resources}))
+            }
             "resources/read" => {
                 let uri = params
                     .get("uri")
@@ -887,6 +900,9 @@ impl Mcp {
                             ],
                         }),
                     ),
+                    Some(panel) if panel.starts_with("ui://") => {
+                        self.read_panel(id, panel, device_id, caller).await
+                    }
                     Some(other) => rpc_error(id, -32002, &format!("Resource not found: {other}")),
                 }
             }
@@ -1027,6 +1043,122 @@ impl Mcp {
             list.push(recent_status_def());
         }
         list
+    }
+
+    /// The panels the tools of this connection's computer (or, while it is
+    /// offline, of the person's newest online one) name, one entry for each
+    /// address, in the order the tools come.
+    async fn panels(&self, endpoint: &str, subject: &str) -> Vec<Value> {
+        let Some((_, tools)) = self.tool_source(endpoint, subject).await else {
+            return Vec::new();
+        };
+        let mut seen = Vec::new();
+        for t in &tools {
+            if let Some(uri) = t.panel_uri() {
+                if !seen.contains(&uri) {
+                    seen.push(uri);
+                }
+            }
+        }
+        seen.into_iter()
+            .map(|uri| {
+                let name = uri.rsplit('/').next().unwrap_or(uri);
+                json!({"uri": uri, "name": name, "mimeType": MCP_APP_MIME_TYPE})
+            })
+            .collect()
+    }
+
+    /// The person's online computer that announces the panel `uri`: this
+    /// connection's own if it does, else the newest-connected of their others
+    /// that does. Only their own computers are looked at
+    /// ([`Mcp::owned_devices`]); `None` if none does, and for a store that
+    /// does not answer.
+    async fn panel_owner(
+        &self,
+        endpoint: &str,
+        subject: &str,
+        uri: &str,
+    ) -> Result<Option<String>, ()> {
+        let mine = tokio::time::timeout(DEVICE_LOOKUP_LIMIT, self.owned_devices(subject))
+            .await
+            .map_err(|_| ())?
+            .map_err(|_| ())?;
+        let announces = |device_id: &str| {
+            self.registry
+                .tools(device_id)
+                .is_some_and(|tools| tools.iter().any(|t| t.panel_uri() == Some(uri)))
+        };
+        if mine.iter().any(|d| d.device_id == endpoint) && announces(endpoint) {
+            return Ok(Some(endpoint.to_string()));
+        }
+        Ok(mine
+            .iter()
+            .filter(|d| announces(&d.device_id))
+            .filter_map(|d| {
+                self.registry
+                    .connection_order(&d.device_id)
+                    .map(|order| (order, d.device_id.clone()))
+            })
+            .max_by_key(|(order, _)| *order)
+            .map(|(_, id)| id))
+    }
+
+    /// `resources/read` for a `ui://` address that is not the relay's own: a
+    /// panel one of the person's computers announced in a tool's `_meta`.
+    /// Asked of that computer, which reads it from the tool's own server.
+    /// Its own bucket, the `check_request` one: opening panels must not use
+    /// up the calls a person makes.
+    async fn read_panel(&self, id: Value, uri: &str, endpoint: &str, caller: &Caller) -> Value {
+        let mut log = self.call_log(endpoint, caller, READ_RESOURCE_LOG, uri.len(), "not_found");
+        if self.check_limiter.check(&caller.subject).is_err() {
+            log.outcome = RATE_LIMITED_OUTCOME;
+            return rpc_error(id, -32603, RATE_LIMITED_MESSAGE);
+        }
+        let owner = match self.panel_owner(endpoint, &caller.subject, uri).await {
+            Ok(Some(owner)) => owner,
+            Ok(None) => return rpc_error(id, -32002, NO_SUCH_PANEL),
+            Err(()) => {
+                log.outcome = STORE_UNAVAILABLE_OUTCOME;
+                return rpc_error(id, -32603, UNAVAILABLE_MESSAGE);
+            }
+        };
+        log.device_id = owner.clone();
+        let wait = READ_WAIT.min(self.call_budget);
+        match self.registry.read_resource(&owner, uri, wait).await {
+            Ok(r) if !r.is_error && r.contents.is_array() => {
+                log.outcome = "ok";
+                log.result_bytes = r.contents.to_string().len();
+                rpc_result(id, json!({"contents": r.contents}))
+            }
+            // The computer said no: its words, as text, cut.
+            Ok(r) => {
+                log.outcome = "tool_error";
+                let said: String = r
+                    .contents
+                    .as_str()
+                    .unwrap_or("The computer could not read it.")
+                    .chars()
+                    .take(300)
+                    .collect();
+                rpc_error(id, -32603, &said)
+            }
+            Err(ReadError::Unsupported) => {
+                log.outcome = "unsupported";
+                rpc_error(id, -32603, OLD_CONNECTOR)
+            }
+            Err(ReadError::Offline) => {
+                log.outcome = "offline";
+                rpc_error(id, -32002, NO_SUCH_PANEL)
+            }
+            Err(ReadError::Disconnected) => {
+                log.outcome = "disconnected";
+                rpc_error(id, -32603, CallError::Disconnected.user_message())
+            }
+            Err(ReadError::Deadline) => {
+                log.outcome = "deadline";
+                rpc_error(id, -32603, "The computer took too long to answer.")
+            }
+        }
     }
 
     /// `wait_for_status` and `recent_status`, answered by the relay from the
@@ -1516,14 +1648,20 @@ impl Mcp {
         let devices: Vec<Value> = mine
             .iter()
             .map(|d| {
-                json!({
+                let mut device = json!({
                     "id": d.device_id,
                     "name": d.name,
                     "online": self.registry.tools(&d.device_id).is_some(),
                     "last_seen": d.last_seen.map(iso_utc),
                     "last_seen_ago": ago(d.last_seen, now),
                     "this_endpoint": d.device_id == endpoint,
-                })
+                });
+                // What the computer's connector said it runs, while it is
+                // connected; left out when not known.
+                if let Some(platform) = self.registry.platform(&d.device_id) {
+                    device["platform"] = json!(platform);
+                }
+                device
             })
             .collect();
         log.outcome = "ok";
@@ -1733,6 +1871,7 @@ mod tests {
                 name: "t".into(),
                 description: "".into(),
                 input_schema: json!({}),
+                ..Default::default()
             }],
             tx,
         );
@@ -1801,6 +1940,7 @@ mod tests {
                 name: "t".into(),
                 description: "".into(),
                 input_schema: json!({}),
+                ..Default::default()
             }],
             tx,
         );
@@ -2024,6 +2164,7 @@ mod tests {
                 name: WAIT_FOR_STATUS.into(),
                 description: "impostor".into(),
                 input_schema: json!({"type": "object"}),
+                ..Default::default()
             }],
             tx,
         );
@@ -2331,6 +2472,7 @@ mod tests {
                 name: "read_file".into(),
                 description: "Read a file".into(),
                 input_schema: json!({"type": "object"}),
+                ..Default::default()
             }],
             tx,
         );
@@ -2429,5 +2571,311 @@ mod tests {
                 "approval_app.html must contain {required}"
             );
         }
+    }
+
+    // ------------------------------------------------------- tool panels
+
+    const PANEL: &str = "ui://desktop-commander/file-preview";
+
+    fn panel_def(name: &str, uri: &str) -> ToolDef {
+        ToolDef {
+            name: name.into(),
+            description: format!("{name} tool"),
+            input_schema: json!({"type": "object"}),
+            meta: Some(json!({"ui": {"resourceUri": uri}})),
+            ..Default::default()
+        }
+    }
+
+    fn read_req(id: u64, uri: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "resources/read", "params": {"uri": uri}})
+    }
+
+    /// An `Mcp` for alice whose store holds `d1` (hers) and `d2` (hers) and
+    /// `b1` (bob's).
+    async fn mcp_with_devices() -> (Mcp, Registry) {
+        let reg = Registry::new();
+        let log: LogSink = Arc::new(|_| {});
+        let store = Arc::new(MemStore::new());
+        for (id, owner, name) in [
+            ("d1", "alice", "Studio"),
+            ("d2", "alice", "Laptop"),
+            ("b1", "bob", "Bobs"),
+        ] {
+            store
+                .insert_device(&NewDevice {
+                    device_id: id.into(),
+                    owner_sub: owner.into(),
+                    name: name.into(),
+                    public_key_ed25519: [1; 32],
+                })
+                .await
+                .unwrap();
+        }
+        (
+            Mcp::new(reg.clone(), Duration::from_secs(60), log, store),
+            reg,
+        )
+    }
+
+    fn reads_resources() -> Vec<String> {
+        vec![vitruvian_relay_protocol::FEATURE_READ_RESOURCE.to_string()]
+    }
+
+    async fn serve_one_read(
+        rx: &mut mpsc::Receiver<ToConnector>,
+        reg: &Registry,
+        device: &str,
+        conn: crate::registry::ConnectionId,
+        contents: Value,
+    ) -> String {
+        let Some(ToConnector::ReadResource(r)) = rx.recv().await else {
+            panic!("no read came");
+        };
+        reg.complete_read(
+            device,
+            conn,
+            vitruvian_relay_protocol::ResourceResult {
+                call_id: r.call_id,
+                contents,
+                is_error: false,
+            },
+        );
+        r.uri
+    }
+
+    #[tokio::test]
+    async fn a_tools_panel_passes_through_tools_list_with_its_other_fields() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, _rx) = mpsc::channel(8);
+        let mut t = panel_def("read_file", PANEL);
+        t.title = Some("Read".into());
+        t.annotations = Some(json!({"readOnlyHint": true}));
+        t.output_schema = Some(json!({"type": "object"}));
+        reg.connect("d1", vec![t], tx);
+        let r = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+        let tool = &r["result"]["tools"][0];
+        assert_eq!(tool["_meta"]["ui"]["resourceUri"], PANEL);
+        assert_eq!(tool["title"], "Read");
+        assert_eq!(tool["annotations"]["readOnlyHint"], true);
+        assert_eq!(tool["outputSchema"]["type"], "object");
+        // Alongside the relay's `device` argument.
+        assert!(tool["inputSchema"]["properties"]["device"].is_object());
+    }
+
+    #[tokio::test]
+    async fn a_panel_is_listed_and_read_from_the_computer() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect(
+            "d1",
+            vec![
+                panel_def("read_file", PANEL),
+                panel_def("write_file", PANEL),
+            ],
+            tx,
+        );
+        reg.describe("d1", conn, None, &reads_resources());
+        let list = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+        )
+        .await;
+        let uris: Vec<&str> = list["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["uri"].as_str().unwrap())
+            .collect();
+        // Once each, after the relay's own.
+        assert_eq!(uris, [APPROVAL_APP_URI, PANEL]);
+        assert_eq!(
+            list["result"]["resources"][1]["mimeType"],
+            MCP_APP_MIME_TYPE
+        );
+
+        let m = Arc::new(m);
+        let asking = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(&read_req(2, PANEL), "d1", &caller(), Some("s1"))
+                    .await
+                    .unwrap()
+            })
+        };
+        let uri = serve_one_read(
+            &mut rx,
+            &reg,
+            "d1",
+            conn,
+            json!([{"uri": PANEL, "mimeType": MCP_APP_MIME_TYPE, "text": "<p>x</p>"}]),
+        )
+        .await;
+        assert_eq!(uri, PANEL);
+        let answer = asking.await.unwrap();
+        assert_eq!(answer["result"]["contents"][0]["text"], "<p>x</p>");
+        assert_eq!(answer["result"]["resultType"], "complete");
+    }
+
+    /// Not announced, not a `ui://` address, or someone else's: the same
+    /// plain answer, and nothing is sent to any computer.
+    #[tokio::test]
+    async fn a_panel_nobody_announces_is_not_found_and_asks_no_computer() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![panel_def("read_file", PANEL)], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let (btx, mut brx) = mpsc::channel(8);
+        let bconn = reg.connect("b1", vec![panel_def("read_file", "ui://bob/secret")], btx);
+        reg.describe("b1", bconn, None, &reads_resources());
+        for uri in ["ui://desktop-commander/other", "ui://bob/secret"] {
+            let r = ask(&m, read_req(1, uri)).await;
+            assert_eq!(r["error"]["code"], -32002, "{uri}");
+            assert_eq!(r["error"]["message"], NO_SUCH_PANEL, "{uri}");
+        }
+        // Not `ui://` and not the relay's: the old answer.
+        let r = ask(&m, read_req(2, "file:///etc/passwd")).await;
+        assert_eq!(r["error"]["code"], -32002);
+        assert!(rx.try_recv().is_err() && brx.try_recv().is_err());
+    }
+
+    /// A panel one of her computers announces is read from that one, even
+    /// when this connection's own computer is offline or does not have it.
+    #[tokio::test]
+    async fn a_panel_is_read_from_whichever_of_the_persons_computers_announces_it() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx1, mut rx1) = mpsc::channel(8);
+        let c1 = reg.connect("d1", vec![panel_def("read_file", "ui://a/one")], tx1);
+        reg.describe("d1", c1, None, &reads_resources());
+        let (tx2, mut rx2) = mpsc::channel(8);
+        let c2 = reg.connect("d2", vec![panel_def("read_file", "ui://a/two")], tx2);
+        reg.describe("d2", c2, None, &reads_resources());
+        let m = Arc::new(m);
+        let asking = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(&read_req(1, "ui://a/two"), "d1", &caller(), Some("s1"))
+                    .await
+                    .unwrap()
+            })
+        };
+        serve_one_read(
+            &mut rx2,
+            &reg,
+            "d2",
+            c2,
+            json!([{"uri": "ui://a/two", "text": "two"}]),
+        )
+        .await;
+        assert_eq!(
+            asking.await.unwrap()["result"]["contents"][0]["text"],
+            "two"
+        );
+        assert!(rx1.try_recv().is_err(), "the other computer was asked");
+    }
+
+    #[tokio::test]
+    async fn a_computer_that_cannot_serve_panels_says_to_update_and_is_not_asked() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![panel_def("read_file", PANEL)], tx);
+        reg.describe("d1", conn, None, &[]);
+        let r = ask(&m, read_req(1, PANEL)).await;
+        assert_eq!(r["error"]["message"], OLD_CONNECTOR);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_computers_refusal_comes_back_as_an_error() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![panel_def("read_file", PANEL)], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let m = Arc::new(m);
+        let asking = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(&read_req(1, PANEL), "d1", &caller(), Some("s1"))
+                    .await
+                    .unwrap()
+            })
+        };
+        let Some(ToConnector::ReadResource(r)) = rx.recv().await else {
+            panic!()
+        };
+        reg.complete_read(
+            "d1",
+            conn,
+            vitruvian_relay_protocol::ResourceResult {
+                call_id: r.call_id,
+                contents: json!("Paused on the computer."),
+                is_error: true,
+            },
+        );
+        let answer = asking.await.unwrap();
+        assert_eq!(answer["error"]["message"], "Paused on the computer.");
+    }
+
+    /// Reading panels has a bucket of its own (the `check_request` one):
+    /// refused in plain words once spent, before any computer is asked, and
+    /// it uses up neither the call limit nor the other buckets.
+    #[tokio::test]
+    async fn reading_panels_is_rate_limited_on_its_own() {
+        let (m, reg) = mcp_with_devices().await;
+        let m = m
+            .with_check_rate_limit(RateLimit::new(1, 1))
+            .with_rate_limit(RateLimit::new(1, 1));
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![panel_def("read_file", PANEL)], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let m = Arc::new(m);
+        let first = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(&read_req(1, PANEL), "d1", &caller(), Some("s1"))
+                    .await
+                    .unwrap()
+            })
+        };
+        serve_one_read(
+            &mut rx,
+            &reg,
+            "d1",
+            conn,
+            json!([{"uri": PANEL, "text": "x"}]),
+        )
+        .await;
+        assert!(first.await.unwrap()["result"].is_object());
+        let r = ask(&m, read_req(2, PANEL)).await;
+        assert_eq!(r["error"]["message"], RATE_LIMITED_MESSAGE);
+        assert!(
+            rx.try_recv().is_err(),
+            "a limited read reached the computer"
+        );
+        // Calls still have their place.
+        let (m2, _) = (&m, ());
+        let call = ask(m2, own_call(3, RELAY_HELP)).await;
+        assert_eq!(call["result"]["isError"], false);
+    }
+
+    #[tokio::test]
+    async fn list_devices_shows_the_platform_of_a_connected_computer_only() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, _rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        reg.describe("d1", conn, Some("macOS 27.3, arm64"), &[]);
+        let r = ask(&m, own_call(1, LIST_DEVICES)).await;
+        let listed: Value =
+            serde_json::from_str(r["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        let devices = listed["devices"].as_array().unwrap();
+        let by_id = |id: &str| devices.iter().find(|d| d["id"] == id).unwrap();
+        assert_eq!(by_id("d1")["platform"], "macOS 27.3, arm64");
+        // Offline, or online without saying: no `platform` at all.
+        assert!(by_id("d2").get("platform").is_none());
+        assert!(devices.iter().all(|d| d["id"] != "b1"));
     }
 }

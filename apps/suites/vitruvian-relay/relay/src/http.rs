@@ -1792,6 +1792,8 @@ async fn run_connection<S>(
     }
 
     let device_id = hello.device_id.clone();
+    let hello_platform = hello.platform.clone();
+    let hello_features = hello.features.clone();
     let send_timeout = t.send_timeout;
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
@@ -1819,6 +1821,8 @@ async fn run_connection<S>(
         return;
     };
     let conn: ConnectionId = conn;
+    app.registry
+        .describe(&device_id, conn, hello_platform.as_deref(), &hello_features);
     // Welcomed only once registered: a connector told "welcome" is never
     // then rejected (it would write "connected" and send `tools_changed`
     // to a link about to close). A call queued meanwhile waits in `rx`
@@ -1975,6 +1979,7 @@ async fn run_connection<S>(
                             }
                         }
                     }
+                    Ok(ToRelay::ResourceResult(r)) => app.registry.complete_read(&device_id, conn, r),
                     Ok(ToRelay::ToolsChanged { tools }) => app.registry.update_tools(&device_id, conn, tools),
                     Ok(ToRelay::Ping { n }) => {
                         if let Err(e) = send_frame(&mut sink, &ToConnector::Pong { n }, send_timeout).await {

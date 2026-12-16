@@ -24,7 +24,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Protocol version spoken on `/connect`. Both ends must match.
+///
+/// It changes only for a break an old peer cannot live with. A frame or field
+/// an old peer can ignore is added without bumping it, and a peer that
+/// understands it says so in its `hello` `features` ([`FEATURE_READ_RESOURCE`]):
+/// the relay refuses a connector whose number differs, so a bump would lock
+/// out every connector (or relay) not yet updated.
 pub const PROTOCOL: u32 = 2;
+/// A `hello` feature: the connector answers `read_resource` with
+/// `resource_result`. The relay sends that frame only to a connector that
+/// lists it (an older one would log "bad frame" and never answer).
+pub const FEATURE_READ_RESOURCE: &str = "read_resource";
+/// Longest `platform` text the relay keeps from a `hello`, in characters.
+pub const PLATFORM_MAX_CHARS: usize = 64;
 /// Largest frame either side will send or accept. Both ends also set
 /// tokio-tungstenite's `max_message_size` and `max_frame_size` to this.
 pub const MAX_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -87,12 +99,44 @@ impl From<serde_json::Error> for FrameError {
 }
 
 /// A tool as MCP names it, so a `desktop-commander` tool passes through unchanged.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+///
+/// The fields after `input_schema` are carried as the server sent them and
+/// are left out of the frame when it sent none. `_meta` is what names a
+/// tool's panel (`_meta.ui.resourceUri`, an MCP App). A peer built before
+/// they existed ignores them in a frame it reads.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolDef {
     pub name: String,
     pub description: String,
     #[serde(rename = "inputSchema")]
     pub input_schema: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub annotations: Option<Value>,
+    #[serde(default, rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Value>,
+    #[serde(
+        default,
+        rename = "outputSchema",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub output_schema: Option<Value>,
+}
+
+impl ToolDef {
+    /// The panel this tool opens, if it names one: the `ui://` address in
+    /// `_meta.ui.resourceUri` (the older `_meta["ui/resourceUri"]` is read
+    /// too). `None` for a tool with no panel or an address that is not
+    /// `ui://`.
+    pub fn panel_uri(&self) -> Option<&str> {
+        let meta = self.meta.as_ref()?;
+        meta.get("ui")
+            .and_then(|u| u.get("resourceUri"))
+            .or_else(|| meta.get("ui/resourceUri"))
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("ui://") && u.len() > "ui://".len())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -103,6 +147,14 @@ pub struct Hello {
     pub ts: u64,
     pub sig: String,
     pub tools: Vec<ToolDef>,
+    /// The computer's system, for the relay's `list_devices` ("macOS 27.3,
+    /// arm64"). Informational only: never used to decide anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
+    /// What this connector can do beyond the base protocol
+    /// ([`FEATURE_READ_RESOURCE`]). Empty from a connector that predates it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub features: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,6 +167,26 @@ pub struct Call {
     /// frame: what is left of its own wait, less an allowance for the frame
     /// to arrive, so the device stops waiting before the relay does.
     pub deadline_ms: u64,
+}
+
+/// The relay asks the computer for one resource (a tool's panel).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReadResource {
+    /// Tells this read from the calls and from other reads.
+    pub call_id: String,
+    pub uri: String,
+    /// A duration from when the frame is sent, as in [`Call`].
+    pub deadline_ms: u64,
+}
+
+/// The computer's answer to a [`ReadResource`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResourceResult {
+    pub call_id: String,
+    /// The MCP `contents` array, as the server returned it. When `is_error`,
+    /// a JSON string saying why.
+    pub contents: Value,
+    pub is_error: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -139,6 +211,8 @@ pub enum ToRelay {
         call_id: String,
     },
     Result(CallResult),
+    /// The answer to `read_resource`.
+    ResourceResult(ResourceResult),
     ToolsChanged {
         tools: Vec<ToolDef>,
     },
@@ -168,6 +242,9 @@ pub enum ToConnector {
     Cancel {
         call_id: String,
     },
+    /// Read one resource (a panel) and answer with `resource_result`. Sent
+    /// only to a connector whose `hello` lists [`FEATURE_READ_RESOURCE`].
+    ReadResource(ReadResource),
     /// The relay has accepted the call's result; the connector may drop it.
     ResultAck {
         call_id: String,
@@ -236,6 +313,19 @@ mod tests {
             name: "read_file".into(),
             description: "Read a file".into(),
             input_schema: json!({"type": "object", "properties": {"path": {"type": "string"}}}),
+            ..Default::default()
+        }
+    }
+
+    fn panel_tool() -> ToolDef {
+        ToolDef {
+            name: "review_device_call".into(),
+            description: "Open the review".into(),
+            input_schema: json!({"type": "object"}),
+            title: Some("Review".into()),
+            annotations: Some(json!({"readOnlyHint": true})),
+            meta: Some(json!({"ui": {"resourceUri": "ui://desktop-commander/review"}})),
+            output_schema: Some(json!({"type": "object"})),
         }
     }
 
@@ -249,6 +339,13 @@ mod tests {
                 ts: 1_700_000_000,
                 sig: "abcd".into(),
                 tools: vec![tool()],
+                platform: Some("macOS 27.3, arm64".into()),
+                features: vec![FEATURE_READ_RESOURCE.into()],
+            }),
+            ToRelay::ResourceResult(ResourceResult {
+                call_id: "r1".into(),
+                contents: json!([{"uri": "ui://x/y", "mimeType": "text/html;profile=mcp-app", "text": "<p>hi</p>"}]),
+                is_error: false,
             }),
             ToRelay::Result(CallResult {
                 call_id: "c1".into(),
@@ -288,6 +385,11 @@ mod tests {
             ToConnector::Cancel {
                 call_id: "c1".into(),
             },
+            ToConnector::ReadResource(ReadResource {
+                call_id: "r1".into(),
+                uri: "ui://x/y".into(),
+                deadline_ms: 30_000,
+            }),
             ToConnector::Start {
                 call_id: "c1".into(),
             },
@@ -398,6 +500,117 @@ mod tests {
         assert!(
             out.contains("inputSchema") && !out.contains("input_schema"),
             "{out}"
+        );
+    }
+
+    #[test]
+    fn a_tool_without_the_extra_fields_says_none_of_them() {
+        let wire = serde_json::to_string(&tool()).unwrap();
+        assert_eq!(
+            wire,
+            r#"{"name":"read_file","description":"Read a file","inputSchema":{"properties":{"path":{"type":"string"}},"type":"object"}}"#
+        );
+        for key in ["title", "annotations", "_meta", "outputSchema"] {
+            assert!(!wire.contains(key), "{key} in {wire}");
+        }
+    }
+
+    #[test]
+    fn a_tools_extra_fields_keep_their_mcp_names_and_round_trip() {
+        let t = panel_tool();
+        let wire = serde_json::to_value(&t).unwrap();
+        assert_eq!(wire["title"], "Review");
+        assert_eq!(wire["annotations"]["readOnlyHint"], true);
+        assert_eq!(
+            wire["_meta"]["ui"]["resourceUri"],
+            "ui://desktop-commander/review"
+        );
+        assert_eq!(wire["outputSchema"]["type"], "object");
+        assert!(wire.get("meta").is_none() && wire.get("output_schema").is_none());
+        assert_eq!(serde_json::from_value::<ToolDef>(wire).unwrap(), t);
+    }
+
+    #[test]
+    fn a_tool_from_an_old_peer_parses_and_a_null_extra_is_none() {
+        let t: ToolDef = serde_json::from_str(
+            r#"{"name":"n","description":"d","inputSchema":{},"_meta":null,"title":null,"future":1}"#,
+        )
+        .unwrap();
+        assert_eq!(t.meta, None);
+        assert_eq!(t.title, None);
+    }
+
+    #[test]
+    fn panel_uri_reads_the_modern_and_the_older_key_and_only_ui_addresses() {
+        assert_eq!(
+            panel_tool().panel_uri(),
+            Some("ui://desktop-commander/review")
+        );
+        let older = ToolDef {
+            meta: Some(json!({"ui/resourceUri": "ui://a/b"})),
+            ..Default::default()
+        };
+        assert_eq!(older.panel_uri(), Some("ui://a/b"));
+        for meta in [
+            json!({"ui": {"visibility": ["app"]}}),
+            json!({"ui": {"resourceUri": "https://evil.example/x"}}),
+            json!({"ui": {"resourceUri": "ui://"}}),
+            json!({"ui": {"resourceUri": 7}}),
+            json!("ui://a/b"),
+        ] {
+            let t = ToolDef {
+                meta: Some(meta.clone()),
+                ..Default::default()
+            };
+            assert_eq!(t.panel_uri(), None, "{meta}");
+        }
+        assert_eq!(tool().panel_uri(), None);
+    }
+
+    #[test]
+    fn a_hello_from_before_platform_and_features_still_parses() {
+        let old = r#"{"type":"hello","device_id":"d","connector_version":"1","protocol":2,"ts":1,"sig":"s","tools":[]}"#;
+        let ToRelay::Hello(h) = decode_to_relay(old).unwrap() else {
+            panic!("not a hello")
+        };
+        assert_eq!(h.platform, None);
+        assert!(h.features.is_empty());
+        // And it says nothing new when there is nothing to say, so an old
+        // relay reads the same bytes it always did.
+        let wire = encode(&ToRelay::Hello(h)).unwrap();
+        assert!(
+            !wire.contains("platform") && !wire.contains("features"),
+            "{wire}"
+        );
+    }
+
+    #[test]
+    fn the_protocol_number_stays_so_an_old_relay_still_takes_a_new_connector() {
+        // The relay refuses any other number (`check_hello`). Panels are
+        // negotiated by `features`, not by a bump.
+        assert_eq!(PROTOCOL, 2);
+        assert_eq!(FEATURE_READ_RESOURCE, "read_resource");
+    }
+
+    #[test]
+    fn the_panel_frames_have_stable_wire_forms() {
+        let read = ToConnector::ReadResource(ReadResource {
+            call_id: "r1".into(),
+            uri: "ui://a/b".into(),
+            deadline_ms: 5,
+        });
+        assert_eq!(
+            encode(&read).unwrap(),
+            r#"{"type":"read_resource","call_id":"r1","uri":"ui://a/b","deadline_ms":5}"#
+        );
+        let result = ToRelay::ResourceResult(ResourceResult {
+            call_id: "r1".into(),
+            contents: json!("nope"),
+            is_error: true,
+        });
+        assert_eq!(
+            encode(&result).unwrap(),
+            r#"{"type":"resource_result","call_id":"r1","contents":"nope","is_error":true}"#
         );
     }
 

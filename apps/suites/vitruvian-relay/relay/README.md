@@ -44,7 +44,7 @@ reach a computer, so they work with every computer offline.
 | Tool | What it does | Bucket |
 |---|---|---|
 | `check_request` | The result of a request that was waiting for approval (any computer of the caller's) | its own (600/min) |
-| `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, and `this_endpoint` (the one the address is for). No platform: the relay is not told one | 60/min, shared with `relay_help` |
+| `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, `this_endpoint` (the one the address is for), and `platform` ("macOS 27.3, arm64") for a computer that is connected and said one; left out otherwise (the relay does not keep it) | 60/min, shared with `relay_help` |
 | `relay_help` | A short guide: what the relay is, tool groups, approvals and `check_request`, several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
 
@@ -52,6 +52,30 @@ A computer's own tool with one of these names is dropped from the list (and
 logged, `tool_dropped`): the relay answers the name itself. A computer's tool that
 declares a `device` input property of its own is passed through untouched (no
 relay `device` argument is added to it; see below).
+
+### Tool panels (MCP Apps)
+
+A tool can name a page (an MCP App) that the AI app shows with its result:
+`_meta.ui.resourceUri`, a `ui://` address. The relay passes each tool's
+`title`, `annotations`, `_meta` and `outputSchema` through `tools/list` as the
+computer listed them (next to the added `device` argument), and then serves the
+page:
+
+| Method | What it does |
+|---|---|
+| `resources/list` | The relay's own approval view, then each page the computer's tools name, once each (a computer that is offline lists the person's newest online one's, as `tools/list` does) |
+| `resources/read` | The relay's own `ui://relay/approval`; for any other `ui://` address, the page read from the person's computer that announces it |
+
+For a computer's page the relay looks only at the person's own computers
+(`Mcp::owned_devices` again): this connection's own computer if it announces the
+address, else their most recently connected online one that does, and asks it
+with a `read_resource` frame (up to 20 s, under the call budget). It is told
+"Resource not found" when none does, whoever's the page is and whether or not
+that computer is connected; a connector too old to read pages (its `hello` does
+not list the `read_resource` feature) is never sent the frame and the AI app is
+told to update vrelay; a refusal from the computer comes back as the error. Reading pages has the
+`check_request` bucket, and is in the log (tool `resources/read`) but not in the
+activity list: it is a page, not something done on the computer.
 
 ### Several computers from one conversation
 
@@ -263,8 +287,10 @@ the failures are the break being noticed, not the database being down).
   `alice_cannot_sign_in_an_app_to_bobs_computer`,
   `device_argument_with_bobs_device_id`,
   `device_argument_with_bobs_device_name`,
-  `device_argument_with_a_shared_name_is_alices_own` and
-  `list_devices_never_shows_bobs_devices`.
+  `device_argument_with_a_shared_name_is_alices_own`,
+  `list_devices_never_shows_bobs_devices`,
+  `reading_a_panel_never_reaches_bobs_computer` and
+  `listing_resources_never_shows_bobs_panels`.
 - The request canary (`Mcp::owned_request`) must fail
   `check_request_with_bobs_request_id`.
 

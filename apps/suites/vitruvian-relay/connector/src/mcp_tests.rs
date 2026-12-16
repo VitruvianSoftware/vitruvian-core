@@ -784,6 +784,7 @@ fn tool(name: &str) -> ToolDef {
         name: name.into(),
         description: String::new(),
         input_schema: json!({}),
+        ..Default::default()
     }
 }
 

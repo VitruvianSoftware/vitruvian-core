@@ -92,11 +92,13 @@ pub fn tool_defs() -> Vec<ToolDef> {
                           Secrets are redacted."
                 .into(),
             input_schema: none.clone(),
+            ..Default::default()
         },
         ToolDef {
             name: VERSION.into(),
             description: "vrelay on this Mac (read only): the installed vrelay's version.".into(),
             input_schema: none,
+            ..Default::default()
         },
         ToolDef {
             name: LOG_TAIL.into(),
@@ -117,6 +119,7 @@ pub fn tool_defs() -> Vec<ToolDef> {
                 },
                 "additionalProperties": false
             }),
+            ..Default::default()
         },
     ]
 }
@@ -311,6 +314,14 @@ impl<T: Tools> Tools for WithDiagnostics<T> {
             let ran = tokio::task::spawn_blocking(move || diag.run(&tool, &args)).await;
             Some(ran.unwrap_or_else(|e| BridgeOutput::error(format!("vrelay's tool failed: {e}"))))
         }
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        self.inner.read_resource(uri, deadline)
     }
 }
 

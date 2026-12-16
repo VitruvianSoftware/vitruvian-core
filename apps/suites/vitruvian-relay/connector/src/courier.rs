@@ -195,6 +195,10 @@ pub fn relay_tools(courier: Vec<ToolDef>) -> Vec<ToolDef> {
             name: format!("{PREFIX}{}", t.name),
             description: format!("{NAME} (read only): {}", t.description),
             input_schema: t.input_schema,
+            title: t.title,
+            annotations: t.annotations,
+            output_schema: t.output_schema,
+            meta: t.meta,
         })
         .collect()
 }
@@ -231,6 +235,29 @@ impl<D: Tools, C: Tools> Tools for WithCourier<D, C> {
                 Some(_) => Some(BridgeOutput::error(format!(
                     "{tool} is not available through the relay: only {NAME}'s read tools are"
                 ))),
+            }
+        }
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        let uri = uri.to_string();
+        async move {
+            // A panel one of Courier's own tools names is Courier's to
+            // serve; any other is desktop-commander's.
+            let courier_owns = self
+                .courier
+                .list()
+                .await
+                .iter()
+                .any(|t| t.panel_uri() == Some(uri.as_str()));
+            if courier_owns {
+                self.courier.read_resource(&uri, deadline).await
+            } else {
+                self.dc.read_resource(&uri, deadline).await
             }
         }
     }
@@ -453,6 +480,23 @@ impl Tools for CourierServer {
             b.call_if(&tool, args, deadline, move || wanted()).await
         }
     }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        let uri = uri.to_string();
+        async move {
+            let at = tokio::time::Instant::from_std(deadline);
+            let b = match tokio::time::timeout_at(at, self.ready()).await {
+                Ok(Ok(b)) => b,
+                Ok(Err(why)) => return Err(why.text().to_string()),
+                Err(_) => return Err(NOT_REACHABLE.to_string()),
+            };
+            b.read_resource(&uri, deadline).await
+        }
+    }
 }
 
 /// One line from stdin. On a terminal, typing is not shown (echo off) and
@@ -547,6 +591,7 @@ mod tests {
             name: name.to_string(),
             description: format!("{name} does a thing"),
             input_schema: json!({"type": "object"}),
+            ..Default::default()
         }
     }
 
@@ -555,6 +600,8 @@ mod tests {
     struct Fake {
         defs: Vec<ToolDef>,
         calls: StdMutex<Vec<(String, Value)>>,
+        /// Every resource asked for.
+        reads: StdMutex<Vec<String>>,
     }
 
     impl Fake {
@@ -562,6 +609,7 @@ mod tests {
             Arc::new(Fake {
                 defs: names.iter().map(|n| def(n)).collect(),
                 calls: StdMutex::new(Vec::new()),
+                ..Default::default()
             })
         }
         fn calls(&self) -> Vec<(String, Value)> {
@@ -588,6 +636,15 @@ mod tests {
                 truncated: false,
             };
             async move { Some(out) }
+        }
+        fn read_resource(
+            &self,
+            uri: &str,
+            _: Instant,
+        ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+            self.reads.lock().unwrap().push(uri.to_string());
+            let contents = json!([{"uri": uri, "text": "page"}]);
+            async move { Ok(contents) }
         }
     }
 
@@ -629,6 +686,42 @@ mod tests {
         for t in EXCLUDED {
             assert!(!names.iter().any(|n| n.ends_with(t)), "{t} was listed");
         }
+    }
+
+    #[test]
+    fn keeps_what_else_courier_says_about_a_tool() {
+        let mut one = def("search");
+        one.title = Some("Search".into());
+        one.annotations = Some(json!({"readOnlyHint": true}));
+        one.output_schema = Some(json!({"type": "object"}));
+        one.meta = Some(json!({"ui": {"resourceUri": "ui://courier/search"}}));
+        let kept = relay_tools(vec![one.clone()]);
+        assert_eq!(kept[0].title, one.title);
+        assert_eq!(kept[0].annotations, one.annotations);
+        assert_eq!(kept[0].output_schema, one.output_schema);
+        assert_eq!(kept[0].panel_uri(), Some("ui://courier/search"));
+    }
+
+    #[test]
+    fn a_panel_is_read_from_the_server_that_names_it() {
+        let dc = Fake::listing(&["read_file"]);
+        let mut search = def("search");
+        search.meta = Some(json!({"ui": {"resourceUri": "ui://courier/search"}}));
+        let courier = Arc::new(Fake {
+            defs: vec![search],
+            ..Default::default()
+        });
+        let both = WithCourier::new(dc.clone(), courier.clone());
+        let rt = rt();
+        rt.block_on(both.read_resource("ui://courier/search", soon()))
+            .unwrap();
+        rt.block_on(both.read_resource("ui://desktop-commander/file-preview", soon()))
+            .unwrap();
+        assert_eq!(*courier.reads.lock().unwrap(), ["ui://courier/search"]);
+        assert_eq!(
+            *dc.reads.lock().unwrap(),
+            ["ui://desktop-commander/file-preview"]
+        );
     }
 
     #[test]

@@ -37,7 +37,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
 use tokio_tungstenite::tungstenite::Message;
 use vitruvian_relay_protocol::{
-    decode_to_relay, encode, hello_message, Call, ToConnector, ToRelay,
+    decode_to_relay, encode, hello_message, Call, ReadResource, ResourceResult, ToConnector,
+    ToRelay, FEATURE_READ_RESOURCE,
 };
 
 /// The most any step may take before a test gives up. Only a failing test
@@ -360,6 +361,7 @@ fn tool(name: &str) -> ToolDef {
         name: name.into(),
         description: format!("{name} tool"),
         input_schema: json!({"type": "object"}),
+        ..Default::default()
     }
 }
 
@@ -379,6 +381,12 @@ struct FakeTools {
     reply: Mutex<Option<(String, bool)>>,
     /// If not 0, each answer also holds an image item of this many bytes.
     pad_image: Mutex<usize>,
+    /// What a resource read answers, by address (an address not here is an
+    /// error), and every address asked for, in order.
+    resources: Mutex<std::collections::HashMap<String, std::result::Result<Value, String>>>,
+    reads: Mutex<Vec<String>>,
+    /// How long each resource read takes.
+    read_delay: Mutex<Duration>,
 }
 
 impl FakeTools {
@@ -396,6 +404,26 @@ impl Tools for FakeTools {
     fn list(&self) -> impl Future<Output = Vec<ToolDef>> + Send {
         let defs = self.defs.lock().unwrap().clone();
         async move { defs }
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        _deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        self.reads.lock().unwrap().push(uri.to_string());
+        let answer = self
+            .resources
+            .lock()
+            .unwrap()
+            .get(uri)
+            .cloned()
+            .unwrap_or_else(|| Err("no such resource".into()));
+        let delay = *self.read_delay.lock().unwrap();
+        async move {
+            tokio::time::sleep(delay).await;
+            answer
+        }
     }
 
     fn call(
@@ -2621,6 +2649,333 @@ async fn a_pause_refuses_a_held_call() {
     let r = c.result().await;
     assert_eq!((r.call_id.as_str(), text(&r).as_str()), ("c1", PAUSED));
     assert_eq!(tools.count(), 0, "it ran while paused");
+}
+
+// ----------------------------------------------------------- tool panels
+
+const PANEL: &str = "ui://desktop-commander/file-preview";
+const HIDDEN_PANEL: &str = "ui://desktop-commander/ui-events";
+
+/// A tool that names a panel the way desktop-commander 0.3.6 does.
+fn panel_tool(name: &str, uri: &str) -> ToolDef {
+    ToolDef {
+        meta: Some(json!({"ui": {"resourceUri": uri}, "ui/resourceUri": uri})),
+        ..tool(name)
+    }
+}
+
+fn page(uri: &str) -> Value {
+    json!([{"uri": uri, "mimeType": "text/html;profile=mcp-app", "text": "<p>page</p>"}])
+}
+
+/// Parts whose tools carry panels: `read_file` (shown) and `track_ui_event`
+/// (hidden by the default rules) each name one, and both can be read.
+fn parts_with_panels() -> Parts<FakeAsker, FakeTokens> {
+    let p = parts();
+    *p.tools.defs.lock().unwrap() = vec![
+        panel_tool("read_file", PANEL),
+        tool("start_process"),
+        panel_tool("track_ui_event", HIDDEN_PANEL),
+    ];
+    for uri in [PANEL, HIDDEN_PANEL] {
+        p.tools
+            .resources
+            .lock()
+            .unwrap()
+            .insert(uri.to_string(), Ok(page(uri)));
+    }
+    p
+}
+
+impl FakeConn {
+    fn read(&self, id: &str, uri: &str) {
+        self.read_within(id, uri, 30_000);
+    }
+
+    fn read_within(&self, id: &str, uri: &str, deadline_ms: u64) {
+        self.send(ToConnector::ReadResource(ReadResource {
+            call_id: id.into(),
+            uri: uri.into(),
+            deadline_ms,
+        }));
+    }
+
+    async fn resource(&mut self) -> ResourceResult {
+        loop {
+            match self.recv().await {
+                ToRelay::ResourceResult(r) => return r,
+                // A reload tells the relay what tools it now shows.
+                ToRelay::ToolsChanged { .. } => {}
+                other => panic!("expected a resource result, got {other:?}"),
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hello_says_what_the_computer_runs_and_that_it_reads_panels() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-hello-platform");
+    let _run = start(&dir, &relay.url(), parts());
+    let (_c, hello) = relay.welcome().await;
+    let platform = hello.platform.expect("a platform");
+    assert!(
+        platform.contains(", ") && platform.len() <= 64,
+        "{platform}"
+    );
+    assert!(!platform.contains(char::is_control));
+    assert_eq!(hello.features, [FEATURE_READ_RESOURCE]);
+    // The protocol number is the one an older relay accepts.
+    assert_eq!(hello.protocol, 2);
+}
+
+#[test]
+fn the_platform_reads_like_a_person_would_say_it() {
+    assert_eq!(
+        platform_text("macos", Some("27.3\n"), "aarch64"),
+        "macOS 27.3, arm64"
+    );
+    assert_eq!(
+        platform_text("macos", Some("27.3.1"), "x86_64"),
+        "macOS 27.3.1, x86_64"
+    );
+    assert_eq!(platform_text("macos", None, "aarch64"), "macOS, arm64");
+    assert_eq!(platform_text("linux", None, "x86_64"), "linux, x86_64");
+    // A version that is not one is left out.
+    for odd in ["", "  ", "27.3; rm -rf", "9999999999999999999.1"] {
+        assert_eq!(
+            platform_text("macos", Some(odd), "aarch64"),
+            "macOS, arm64",
+            "{odd}"
+        );
+    }
+}
+
+/// The panel a listed tool names is read from the tool's server, and the
+/// answer is its `contents`, as they came. The calls log has the address and
+/// nothing else.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_a_tool_names_is_read() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-panel");
+    let p = parts_with_panels();
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, hello) = relay.welcome().await;
+    // What the relay was told names the panel.
+    assert_eq!(hello.tools[0].panel_uri(), Some(PANEL));
+    c.read("r1", PANEL);
+    let r = c.resource().await;
+    assert_eq!(r.call_id, "r1");
+    assert!(!r.is_error, "{r:?}");
+    assert_eq!(r.contents, page(PANEL));
+    assert_eq!(*tools.reads.lock().unwrap(), [PANEL]);
+    let line = until_logged(&dir, "ok").await;
+    assert_eq!(line["tool"], "resources/read");
+    assert_eq!(line["uri"], PANEL);
+    assert_eq!(line["call_id"], "r1");
+    assert!(line.get("arguments").is_none(), "{line}");
+    assert!(!line.to_string().contains("<p>"), "the page is in the log");
+    // It was not a call: nothing was run or recorded as started.
+    assert_eq!(tools.count(), 0);
+}
+
+/// Nothing but a panel a visible tool names is read: not another address, not
+/// another scheme, not the panel of a tool the rules hide, and not an
+/// address that is only close to a real one.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_panel_a_listed_tool_names_can_be_read() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-refused");
+    let p = parts_with_panels();
+    let tools = p.tools.clone();
+    tools.resources.lock().unwrap().insert(
+        "file:///etc/passwd".into(),
+        Ok(json!([{"uri": "file:///etc/passwd", "text": "root:x:0:0"}])),
+    );
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    let long = format!("ui://desktop-commander/{}", "a".repeat(600));
+    for (n, uri) in [
+        "file:///etc/passwd",
+        "https://evil.example/x",
+        "ui://desktop-commander/other",
+        "ui://desktop-commander/file-preview/",
+        "UI://desktop-commander/file-preview",
+        "ui://",
+        "",
+        HIDDEN_PANEL,
+        long.as_str(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("r{n}");
+        c.read(&id, uri);
+        let r = c.resource().await;
+        assert_eq!(r.call_id, id);
+        assert!(r.is_error, "{uri:?} was read: {r:?}");
+        assert_eq!(r.contents, json!(NOT_A_PANEL), "{uri:?}");
+    }
+    assert!(tools.reads.lock().unwrap().is_empty(), "something was read");
+    let refused = || -> Vec<Value> {
+        log_lines(&dir)
+            .into_iter()
+            .filter(|l| l["decision"] == "refused" && l["tool"] == "resources/read")
+            .collect()
+    };
+    until("nine refusals in the log", || refused().len() == 9).await;
+    let refused = refused();
+    // The address is logged cut: a caller chose it.
+    assert!(refused
+        .iter()
+        .all(|l| l["uri"].as_str().unwrap().len() <= MAX_URI_BYTES));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paused_computer_reads_no_panel() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-paused");
+    let mut p = parts_with_panels();
+    p.rules = crate::rules::load(&dir).unwrap();
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.read("before", PANEL);
+    assert!(!c.resource().await.is_error);
+    pause_now(&dir);
+    run.reload.send(()).await.unwrap();
+    // The reload lands a moment later; the first read after it is refused.
+    let end = Instant::now() + WAIT;
+    let refused = loop {
+        c.read("after", PANEL);
+        let r = c.resource().await;
+        if r.is_error {
+            break r;
+        }
+        assert!(Instant::now() < end, "still reading while paused");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
+    assert_eq!(refused.contents, json!(PAUSED));
+    let seen = tools.reads.lock().unwrap().len();
+    c.read("again", PANEL);
+    assert!(c.resource().await.is_error);
+    assert_eq!(tools.reads.lock().unwrap().len(), seen);
+    let line = until_logged(&dir, "refused").await;
+    assert_eq!(line["reason"], "paused");
+}
+
+/// A panel is a page: cut, it would not work, so one that does not fit a
+/// frame is refused whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panel_too_big_for_a_frame_is_refused_not_cut() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-big");
+    let p = parts_with_panels();
+    p.tools.resources.lock().unwrap().insert(
+        PANEL.into(),
+        Ok(json!([{"uri": PANEL, "text": "x".repeat(MAX_FRAME_BYTES)}])),
+    );
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.read("r1", PANEL);
+    let r = c.resource().await;
+    assert!(r.is_error);
+    assert_eq!(r.contents, json!(PANEL_TOO_BIG));
+    until_logged(&dir, "too_big").await;
+}
+
+/// The server's own error is passed on (cut), and a server that answers too
+/// slowly is not waited on past the relay's deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_or_slow_read_says_so() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-fail");
+    let p = parts_with_panels();
+    let tools = p.tools.clone();
+    tools
+        .resources
+        .lock()
+        .unwrap()
+        .insert(PANEL.into(), Err("e".repeat(1000)));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.read("r1", PANEL);
+    let r = c.resource().await;
+    assert!(r.is_error);
+    assert_eq!(r.contents, json!("e".repeat(300)));
+    until_logged(&dir, "error").await;
+
+    tools
+        .resources
+        .lock()
+        .unwrap()
+        .insert(PANEL.into(), Ok(page(PANEL)));
+    *tools.read_delay.lock().unwrap() = Duration::from_secs(30);
+    let at = Instant::now();
+    c.read_within("r2", PANEL, 100);
+    let r = c.resource().await;
+    assert!(at.elapsed() < Duration::from_secs(5));
+    assert!(r.is_error);
+    assert_eq!(r.contents, json!(TIMED_OUT_READ));
+    until_logged(&dir, "timed_out").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_few_panels_are_read_at_once() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-busy");
+    let p = parts_with_panels();
+    let tools = p.tools.clone();
+    *tools.read_delay.lock().unwrap() = Duration::from_millis(400);
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    for n in 0..6 {
+        c.read(&format!("r{n}"), PANEL);
+    }
+    let mut busy = 0;
+    let mut ok = 0;
+    for _ in 0..6 {
+        let r = c.resource().await;
+        if r.is_error {
+            assert_eq!(r.contents, json!(READS_BUSY));
+            busy += 1;
+        } else {
+            ok += 1;
+        }
+    }
+    assert_eq!((ok, busy), (MAX_READS_IN_FLIGHT, 6 - MAX_READS_IN_FLIGHT));
+    // The places are given back.
+    c.read("later", PANEL);
+    assert!(!c.resource().await.is_error);
+}
+
+/// The panel's own calls (`approve_reviewed_call`...) are ordinary calls
+/// from the AI app: they go through the same rules as any other, so a panel
+/// cannot do what the person has not allowed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panels_own_calls_are_ordinary_calls_under_the_rules() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-panel-calls");
+    let p = parts();
+    *p.tools.defs.lock().unwrap() = vec![
+        panel_tool("review_device_call", "ui://desktop-commander/review"),
+        tool("approve_reviewed_call"),
+    ];
+    let asker = p.asker.clone();
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    // Not in `no_prompt`, so it asks first, like any call.
+    c.call("c1", "approve_reviewed_call", json!({"id": "1"}));
+    let r = c.result().await;
+    assert!(!r.is_error, "{r:?}");
+    assert_eq!(tools.count(), 1);
+    assert_eq!(
+        asker.opened.load(Ordering::SeqCst),
+        1,
+        "it did not ask first"
+    );
 }
 
 // --------------------------------------------------------- final fix wave

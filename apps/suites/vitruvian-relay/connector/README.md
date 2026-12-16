@@ -673,10 +673,41 @@ blocklist stopped, once, after you have looked at it: `review_device_call`,
 `prepare_reviewed_call` and `approve_reviewed_call`. vrelay switches them on
 (it sets `DC_LOCAL_COMMAND_REVIEW=1` and tells desktop-commander at start-up
 that it can show panels, which desktop-commander requires), so they are
-listed like the rest. The panel they open is desktop-commander's own, and the
-relay does not carry it, so on the web the review is not yet something you
-can click through; see "Limits worth knowing" in
-[ARCHITECTURE.md](../ARCHITECTURE.md).
+listed like the rest. The panel they open is desktop-commander's own, and
+vrelay carries it: see [Tool panels](#tool-panels) below, so on the web you can
+click through the review like anywhere else.
+
+### Tool panels
+
+Some tools come with a small page that shows their result: a file preview for
+`read_file` and `list_directory`, the settings page for `get_config`, and the
+review page above. desktop-commander names each tool's page in the tool's
+`_meta.ui.resourceUri` (a `ui://` address), and vrelay passes that, and the
+tool's title and notes, to the relay as they are. When the AI app wants to show
+the page, the relay asks your Mac for it and vrelay reads it from
+desktop-commander (or Courier, for a tool of its own that names one).
+
+- **Only a page a listed tool names can be read.** Any other address, any
+  other kind of address, and the page of a tool your rules hide are refused,
+  and nothing is read. Nothing is read while you are paused. At most four
+  pages are read at once, and a page that does not fit in one 4 MiB frame is
+  refused rather than cut (a cut page would not work).
+- **Reading a page runs nothing and asks nothing.** It is the page the tool's
+  server already has. What the page then does, it does by calling tools
+  (`approve_reviewed_call` and the like) through the AI app, and those are
+  ordinary calls: they go through the same rules and Allow dialogs as any
+  other call.
+- **The log.** Each read is a line in `calls.log` with the tool name
+  `resources/read`, what happened (`ok`, `refused`, `error`, `timed_out`,
+  `too_big`) and the address. It holds no page content and no arguments.
+- **Older relays and older vrelay.** A relay from before panels never asks. A
+  vrelay from before panels is never asked either: it says what it can do in
+  its `hello` (`features`), and the relay asks only one that says it can read
+  pages.
+
+vrelay also says what Mac it runs on (for example "macOS 27.3, arm64") so the
+relay's `list_devices` can show it. That is the system name, version and chip
+only.
 
 Older `rules.toml` files may still have `config_allow`. It is still read, and
 does nothing now: tools with "config" in the name are no longer hidden.

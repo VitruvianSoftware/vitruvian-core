@@ -213,9 +213,11 @@ the first time a call needs it.
   `set_config_value` can change what desktop-commander blocks or allows. That
   does not reach vrelay's own rules or folders, which are checked first on your
   Mac, but read each settings change before you allow it.
-- **desktop-commander's command review has no panel on the web yet.** Its three
-  review tools (`review_device_call` and two more) are listed, but the panel
-  they open is served by desktop-commander and the relay does not carry it.
+- **A panel can only do what the AI app's calls can.** Tools such as
+  desktop-commander's command review come with a page (an MCP App) that the AI
+  app shows. The relay fetches the page from your Mac, but the page's buttons
+  are ordinary tool calls from the AI app, so your rules and Allow dialogs
+  decide each one. Only a page a listed tool names is ever read.
 - **Text the AI reads can steer it.** A web page or file can tell the AI to run
   a command. The rules and the Allow dialog are the defence, so read what you
   approve.

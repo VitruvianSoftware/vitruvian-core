@@ -1151,6 +1151,12 @@ fn parse_tools(list: &Value) -> Vec<ToolDef> {
                             .get("inputSchema")
                             .cloned()
                             .unwrap_or_else(|| json!({"type": "object"})),
+                        // What else the server says about the tool is kept
+                        // as it came: `_meta` names the tool's panel.
+                        title: t.get("title").and_then(Value::as_str).map(str::to_string),
+                        annotations: t.get("annotations").filter(|v| !v.is_null()).cloned(),
+                        meta: t.get("_meta").filter(|v| !v.is_null()).cloned(),
+                        output_schema: t.get("outputSchema").filter(|v| !v.is_null()).cloned(),
                     })
                 })
                 .collect()
@@ -1572,6 +1578,26 @@ impl Bridge {
         })
     }
 
+    /// Reads one resource (a tool's panel) from the server, all of it (a
+    /// restart included) by `deadline`: the `contents` array of its
+    /// `resources/read` answer. The caller has already decided the address
+    /// may be read ([`crate::link`]); this only asks the server.
+    pub async fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> std::result::Result<Value, String> {
+        let p = self.running(deadline).await.map_err(|e| e.to_string())?;
+        let result = p
+            .request_async("resources/read", json!({"uri": uri}), deadline)
+            .await
+            .map_err(|e| e.to_string())?;
+        match result.get("contents") {
+            Some(c) if c.is_array() => Ok(c.clone()),
+            _ => Err(format!("{} sent no contents for that resource", p.name)),
+        }
+    }
+
     /// Marks the bridge stopped and kills any restart under way at once,
     /// without waiting for it. Never blocks.
     pub(crate) fn abandon_starts(&self) {
@@ -1735,11 +1761,42 @@ mod tests {
             tools[0].description,
             "env 1 http://127.0.0.1:9/ args 2 --no-onboarding review 1 ui 1"
         );
+        // What else the server says about a tool is kept: its panel's
+        // address most of all.
+        assert_eq!(tools[0].title.as_deref(), Some("Echo"));
+        assert_eq!(tools[0].annotations, Some(json!({"readOnlyHint": true})));
+        assert_eq!(tools[0].panel_uri(), Some("ui://fake/panel"));
+        assert_eq!(tools[1].meta, None);
+        assert_eq!(tools[1].title, None);
         let raw = b.tools_raw().await.unwrap();
         assert_eq!(raw["tools"].as_array().unwrap().len(), 3);
         let out = b.call("echo", json!({}), soon()).await;
         assert!(!out.is_error && !out.truncated);
         assert_eq!(text_of(&out), "ok");
+        b.stop();
+    }
+
+    #[tokio::test]
+    async fn reads_a_resource_the_server_serves() {
+        let (cmd, _dir) = fake("b-resource");
+        let b = Bridge::start(&cmd).unwrap();
+        let contents = b.read_resource("ui://fake/panel", soon()).await.unwrap();
+        assert_eq!(contents[0]["uri"], "ui://fake/panel");
+        assert_eq!(contents[0]["mimeType"], "text/html;profile=mcp-app");
+        assert_eq!(contents[0]["text"], "<p>fake panel</p>");
+        // The server's own refusal, and an answer with no contents, are
+        // errors, and the bridge carries on.
+        let missing = b
+            .read_resource("ui://fake/other", soon())
+            .await
+            .unwrap_err();
+        assert!(missing.contains("Resource not found"), "{missing}");
+        let empty = b
+            .read_resource("ui://fake/empty", soon())
+            .await
+            .unwrap_err();
+        assert!(empty.contains("no contents"), "{empty}");
+        assert_eq!(text_of(&b.call("echo", json!({}), soon()).await), "ok");
         b.stop();
     }
 

@@ -53,8 +53,8 @@ mod isolation {
 
     use crate::pg_support::{fresh_database, Database};
     use crate::relay_support::{
-        b64, b64url, call_body, ed25519, hello, initialize_body, post, send, start_relay_with,
-        tool, FakeDevice, Relay, Reply, ALICE, BOB, ISSUER, PUBLIC_URL, WAIT,
+        b64, b64url, call_body, ed25519, hello, initialize_body, panel_tool, post, read_body, send,
+        start_relay_with, tool, FakeDevice, Relay, Reply, ALICE, BOB, ISSUER, PUBLIC_URL, WAIT,
     };
 
     /// What a connector is told about a computer that is not its person's.
@@ -1748,6 +1748,149 @@ mod isolation {
             "Bob's computer's name is in her list"
         );
         assert_bobs_laptop_untouched(&w).await;
+    }
+
+    // ----------------------------------------------------------- tool panels
+
+    const BOBS_PANEL: &str = "ui://desktop-commander/bobs-review";
+
+    /// Alice asks for a panel only Bob's computer announces. She is told what
+    /// she is told for a panel nobody announces, and his computer is never
+    /// asked; and with her own other computer announcing the same panel, the
+    /// read goes to hers. The check that decides it is `Mcp::owned_devices`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reading_a_panel_never_reaches_bobs_computer() {
+        let w = world().await;
+        let _alices = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.laptop.id,
+                &w.alice.laptop.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let mut bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let ask = |uri: String| {
+            let relay = w.relay.clone();
+            let (id, session) = (w.alice.laptop.id.clone(), session.clone());
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async move {
+                    relay
+                        .rpc(ALICE, &id, Some(&session), read_body(7, &uri))
+                        .await
+                })
+                .await
+                .expect("Alice's read was not answered: it went to Bob's computer")
+            }
+        };
+        let theirs = ask(BOBS_PANEL.into()).await;
+        let nothing = ask("ui://desktop-commander/nobody-has-this".into()).await;
+        assert_eq!(
+            shape(&theirs, &[]),
+            shape(&nothing, &[]),
+            "Alice's answer about Bob's panel differs from her answer about one nobody has"
+        );
+        assert!(theirs.json()["error"].is_object(), "{}", theirs.body);
+        assert!(
+            !theirs.body.contains("<p>") && !theirs.body.contains(&w.bob.laptop.id),
+            "{}",
+            theirs.body
+        );
+        assert!(
+            bobs.gets_no_read(Duration::from_millis(300)).await,
+            "a read from Alice reached Bob's computer"
+        );
+
+        // Her own other computer announces it: the read goes there.
+        let mut hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let relay = w.relay.clone();
+        let (id, session2) = (w.alice.laptop.id.clone(), session.clone());
+        let reading = tokio::spawn(async move {
+            relay
+                .rpc(ALICE, &id, Some(&session2), read_body(8, BOBS_PANEL))
+                .await
+                .json()
+        });
+        let read = hers.next_read().await;
+        assert_eq!(read.uri, BOBS_PANEL);
+        hers.reply_resource(
+            &read.call_id,
+            json!([{"uri": BOBS_PANEL, "text": "<p>hers</p>"}]),
+        );
+        let answer = reading.await.unwrap();
+        assert_eq!(answer["result"]["contents"][0]["text"], "<p>hers</p>");
+        assert!(bobs.gets_no_read(Duration::from_millis(300)).await);
+        assert_bobs_laptop_untouched(&w).await;
+    }
+
+    /// The panels Alice is offered are her computers', never Bob's, even
+    /// with all of hers offline (the list the relay falls back on).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn listing_resources_never_shows_bobs_panels() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!r.body.contains(BOBS_PANEL), "{}", r.body);
+        // Her own are listed.
+        let _hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![panel_tool(
+                    "review_device_call",
+                    "ui://desktop-commander/hers",
+                )],
+            )
+            .await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}),
+            )
+            .await;
+        assert!(r.body.contains("ui://desktop-commander/hers"), "{}", r.body);
+        assert!(!r.body.contains(BOBS_PANEL), "{}", r.body);
     }
 
     /// Alice's computers are all offline and Bob's are online with a tool of
