@@ -48,6 +48,7 @@
       "default_value": "apple",
       "choices": [
         { "value": "apple", "label": "Apple (on this Mac)" },
+        { "value": "omlx", "label": "oMLX (local)" },
         { "value": "gemini", "label": "Gemini" }
       ]
     },

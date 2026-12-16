@@ -36,6 +36,11 @@ import Testing
         "Status update — on this Mac",
         "Conversational — on this Mac",
         "Custom — on this Mac…",
+        "Written for listening — oMLX",
+        "Plain summary — oMLX",
+        "Status update — oMLX",
+        "Conversational — oMLX",
+        "Custom — oMLX…",
         "Written for listening — Gemini",
         "Plain summary — Gemini",
         "Status update — Gemini",
@@ -48,6 +53,7 @@ import Testing
         #expect(StyleChoice.all.map(\.value) == [
             "verbatim",
             "listening.apple", "plain.apple", "briefing.apple", "casual.apple", "custom.apple",
+            "listening.omlx", "plain.omlx", "briefing.omlx", "casual.omlx", "custom.omlx",
             "listening.gemini", "plain.gemini", "briefing.gemini", "casual.gemini", "custom.gemini",
         ])
         #expect(SettingsCatalog.styleChoices().map(\.label) == Self.expectedLabels)
@@ -58,6 +64,7 @@ import Testing
         #expect(StyleChoice.groups.map { $0.map(\.value) } == [
             ["verbatim"],
             ["listening.apple", "plain.apple", "briefing.apple", "casual.apple", "custom.apple"],
+            ["listening.omlx", "plain.omlx", "briefing.omlx", "casual.omlx", "custom.omlx"],
             ["listening.gemini", "plain.gemini", "briefing.gemini", "casual.gemini", "custom.gemini"],
         ])
         #expect(StyleChoice.groups.flatMap { $0 } == StyleChoice.all)
@@ -111,6 +118,7 @@ import Testing
         #expect(try shown(#","announcement_style":"listening""#) == "Written for listening — on this Mac",
                 "no model saved: Apple's, as before")
         #expect(try shown(#","announcement_style":"listening","style_model":"gemini""#) == "Written for listening — Gemini")
+        #expect(try shown(#","announcement_style":"listening","style_model":"omlx""#) == "Written for listening — oMLX")
         #expect(try shown(#","announcement_style":"briefing","style_model":"apple""#) == "Status update — on this Mac")
         #expect(try shown(#","announcement_style":"custom","style_model":"gemini""#) == "Custom — Gemini…")
         #expect(try shown(#","announcement_style":"verbatim","style_model":"gemini""#) == "As written",
@@ -157,12 +165,12 @@ import Testing
     @Test func withoutAKeyTheGeminiRowsAreLeftOutButTheCurrentOneStays() {
         let apple = StyleChoice(style: .listening, model: .apple)
         let noKey = StyleChoice.offered(hasGeminiKey: false, current: apple)
-        #expect(noKey.map(\.label) == Array(Self.expectedLabels.prefix(6)))
+        #expect(noKey.map(\.label) == Array(Self.expectedLabels.prefix(11)))
         #expect(StyleChoice.offered(hasGeminiKey: true, current: apple) == StyleChoice.all)
 
         let gemini = StyleChoice(style: .plain, model: .gemini)
         let kept = StyleChoice.offered(hasGeminiKey: false, current: gemini)
-        #expect(kept.map(\.label) == Array(Self.expectedLabels.prefix(6)) + ["Plain summary — Gemini"],
+        #expect(kept.map(\.label) == Array(Self.expectedLabels.prefix(11)) + ["Plain summary — Gemini"],
                 "a Gemini row saved with no key stays, so the picker shows what is set")
 
         #expect(SettingsCatalog.styleChoices(hasGeminiKey: false, config: {
@@ -191,6 +199,7 @@ import Testing
 
     @Test func onlyGeminiNeedsTheKey() {
         #expect(!StyleModel.apple.needsGeminiKey, "Apple's model runs on this Mac with no key")
+        #expect(!StyleModel.omlx.needsGeminiKey, "oMLX runs locally with no Gemini key")
         #expect(StyleModel.gemini.needsGeminiKey)
         #expect(StyleChoice.all.filter(\.needsGeminiKey).map(\.value)
                 == ["listening.gemini", "plain.gemini", "briefing.gemini", "casual.gemini", "custom.gemini"])
@@ -201,9 +210,9 @@ import Testing
     /// is one text for the app and the extension.
     @Test func theCaptionNamesTheRowsAsThePickerDoes() {
         #expect(SettingsCatalog.styleModelHelp.contains("On this Mac rows use Apple's model"))
+        #expect(SettingsCatalog.styleModelHelp.contains("oMLX rows use a local OpenAI-compatible oMLX server"))
         #expect(SettingsCatalog.styleModelHelp.contains("Gemini rows send the reply to Google"))
-        #expect(SettingsCatalog.styleModelHelp.contains("Gemini, then Apple, then the reply as written"),
-                "the fallback is unchanged")
+        #expect(SettingsCatalog.styleModelHelp.contains("Apple's model is tried next, then the reply as written"))
     }
 
     /// The app's pickers save through the config manager: one pick, both

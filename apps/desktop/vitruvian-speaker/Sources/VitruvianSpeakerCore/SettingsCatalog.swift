@@ -82,6 +82,8 @@ public struct SettingsCatalog: Sendable, Equatable {
         case announcementStyle = "announcement_style"
         case customStylePrompt = "custom_style_prompt"
         case styleModel = "style_model"
+        case omlxURL = "omlx_url"
+        case omlxModel = "omlx_model"
         case speakerVolume = "speaker_volume"
         case announceVolumeEnabled = "announce_volume_enabled"
         case announceVolume = "announce_volume"
@@ -198,8 +200,9 @@ public struct SettingsCatalog: Sendable, Equatable {
     /// Under the Style picker while a rewording row is picked, in the app
     /// and the extension alike.
     public static let styleModelHelp = "On this Mac rows use Apple's model (macOS 26 and Apple Intelligence). "
+        + "oMLX rows use a local OpenAI-compatible oMLX server on this Mac. "
         + "Gemini rows send the reply to Google with your Gemini API key. "
-        + "If one fails, the next is used: Gemini, then Apple, then the reply as written."
+        + "If the chosen model fails, Apple's model is tried next, then the reply as written."
 
     /// The one Style picker the Mac draws (Settings, the menu bar, the
     /// extension): As written, then each rewording style once per model
@@ -448,6 +451,20 @@ public struct SettingsCatalog: Sendable, Equatable {
                 kind: .choice,
                 choices: Self.styleModelChoices,
                 shown: config.showsAnnouncementStyle && config.effectiveAnnouncementStyle != .verbatim
+            ),
+            Entry(
+                id: .omlxURL,
+                label: "oMLX server URL",
+                kind: .text,
+                shown: config.showsOMLXStyle,
+                help: "OpenAI-compatible server base URL (default \(SpeakerConfig.defaultOMLXURL))."
+            ),
+            Entry(
+                id: .omlxModel,
+                label: "oMLX model",
+                kind: .text,
+                shown: config.showsOMLXStyle,
+                help: "Leave blank to auto-discover the first chat model from GET /v1/models."
             ),
             Entry(
                 id: .speakerVolume,

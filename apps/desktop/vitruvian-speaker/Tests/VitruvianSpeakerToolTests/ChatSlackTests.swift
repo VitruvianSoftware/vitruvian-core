@@ -1030,6 +1030,8 @@ final class ChatSlackTests: XCTestCase {
             "As written",
             "Written for listening — on this Mac", "Plain summary — on this Mac", "Status update — on this Mac",
             "Conversational — on this Mac", "Custom — on this Mac…",
+            "Written for listening — oMLX", "Plain summary — oMLX", "Status update — oMLX",
+            "Conversational — oMLX", "Custom — oMLX…",
             "Written for listening — Gemini", "Plain summary — Gemini", "Status update — Gemini",
             "Conversational — Gemini", "Custom — Gemini…",
         ])

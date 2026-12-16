@@ -30,9 +30,10 @@ import FoundationModels
 // model say the whole reply again for the ear, and is spoken only when it
 // kept every fact (`ListeningFidelity`); the other styles have a model say
 // it again in a sentence or two. The model is the user's choice
-// (`style_model`): Gemini with the saved key, else Apple's on-device model,
-// else the reply as written. Whatever comes back is cleaned for speech
-// again, because models still say file paths and markdown when told not to.
+// (`style_model`): Gemini with the saved key, or a local oMLX server, else
+// Apple's on-device model, else the reply as written. Whatever comes back
+// is cleaned for speech again, because models still say file paths and
+// markdown when told not to.
 
 /// Words an announcement in the configured style. Never throws and never
 /// returns nothing for text that cleans to something.
@@ -82,15 +83,18 @@ public struct AnnouncementStylist: AnnouncementStyling {
     /// How long each model gets to say a whole reply again ("Written for
     /// listening"), from the style lab on 31 of James's replies
     /// (2026-12-09): Gemini answered 124 rewrites in a median 1.8 s, the
-    /// slowest 4.5 s, so it gets twice that; Apple's on-device model took a
-    /// median 8 to 13 s over 62, the slowest 25.8 s, so it gets a little more.
-    public static let listeningTimeouts = ListeningTimeouts(gemini: 10, apple: 30)
+    /// slowest 4.5 s, so it gets twice that; oMLX runs locally on Apple
+    /// silicon so it gets 15 s; Apple's on-device model took a median 8 to
+    /// 13 s over 62, the slowest 25.8 s, so it gets a little more.
+    public static let listeningTimeouts = ListeningTimeouts(gemini: 10, omlx: 15, apple: 30)
 
     public struct ListeningTimeouts: Sendable, Equatable {
         public var gemini: Double
+        public var omlx: Double
         public var apple: Double
-        public init(gemini: Double, apple: Double) {
+        public init(gemini: Double, omlx: Double = 15, apple: Double) {
             self.gemini = gemini
+            self.omlx = omlx
             self.apple = apple
         }
     }
@@ -99,7 +103,11 @@ public struct AnnouncementStylist: AnnouncementStyling {
     /// try timing out.
     public static func worstCaseSeconds(for config: SpeakerConfig) -> Double {
         guard config.effectiveAnnouncementStyle == .listening else { return worstCaseSeconds }
-        return listeningTimeouts.apple + (config.effectiveStyleModel == .gemini ? listeningTimeouts.gemini : 0)
+        switch config.effectiveStyleModel {
+        case .apple: return listeningTimeouts.apple
+        case .omlx: return listeningTimeouts.omlx + listeningTimeouts.apple
+        case .gemini: return listeningTimeouts.gemini + listeningTimeouts.apple
+        }
     }
 
     /// Room for a whole reply said again: a reply of `inputLimit` characters
@@ -111,6 +119,7 @@ public struct AnnouncementStylist: AnnouncementStyling {
     static let inputLimit = 3000
 
     let gemini: StyleRewriting
+    let omlxFactory: @Sendable (SpeakerConfig) -> any StyleRewriting
     let apple: StyleRewriting
     let geminiKey: @Sendable () -> String?
     let timeout: Double
@@ -119,6 +128,8 @@ public struct AnnouncementStylist: AnnouncementStyling {
 
     public init(
         gemini: StyleRewriting = GeminiStyleRewriter(),
+        omlx: StyleRewriting? = nil,
+        omlxFactory: (@Sendable (SpeakerConfig) -> any StyleRewriting)? = nil,
         apple: StyleRewriting = AppleStyleRewriter(),
         geminiKey: @escaping @Sendable () -> String? = { SecretStore.shared.load().geminiApiKey },
         timeout: Double = AnnouncementStylist.modelTimeout,
@@ -126,6 +137,15 @@ public struct AnnouncementStylist: AnnouncementStyling {
         log: @escaping @Sendable (String) -> Void = { AnnouncementStylist.logger.notice("\($0, privacy: .public)") }
     ) {
         self.gemini = gemini
+        if let omlxFactory {
+            self.omlxFactory = omlxFactory
+        } else if let omlx {
+            self.omlxFactory = { _ in omlx }
+        } else {
+            self.omlxFactory = { config in
+                OMLXStyleRewriter(baseURL: config.omlxURL, model: config.omlxModel)
+            }
+        }
         self.apple = apple
         self.geminiKey = geminiKey
         self.timeout = timeout
@@ -157,13 +177,20 @@ public struct AnnouncementStylist: AnnouncementStyling {
         let input = Self.modelInput(text)
         guard !input.isEmpty else { return GoogleHomeClient.cleanForSpeech(text, length: length) }
 
-        if config.effectiveStyleModel == .gemini {
+        switch config.effectiveStyleModel {
+        case .gemini:
             let key = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if key.isEmpty {
                 log("Style with Gemini: no Gemini API key saved; using Apple's on-device model.")
             } else if let out = await attempt(gemini, input, instructions, key: key, name: "Gemini", length: length) {
                 return out
             }
+        case .omlx:
+            if let out = await attempt(omlxFactory(config), input, instructions, key: nil, name: "oMLX", length: length) {
+                return out
+            }
+        case .apple:
+            break
         }
         if let out = await attempt(apple, input, instructions, key: nil, name: "Apple's on-device model", length: length) {
             return out
@@ -193,10 +220,11 @@ public struct AnnouncementStylist: AnnouncementStyling {
         }
     }
 
-    /// "Written for listening": Gemini (when chosen, with a key), then
-    /// Apple's model, each under its `listeningTimeouts`; the first rewrite that
-    /// keeps every fact and adds none is spoken, cleaned like any other.
-    /// Otherwise the reply as written, as "As written" would say it.
+    /// "Written for listening": Gemini (when chosen, with a key) or oMLX
+    /// (when chosen), then Apple's model, each under its `listeningTimeouts`;
+    /// the first rewrite that keeps every fact and adds none is spoken,
+    /// cleaned like any other. Otherwise the reply as written, as "As written"
+    /// would say it.
     private func forListening(_ text: String, instructions: String, config: SpeakerConfig) async -> String {
         let length = config.effectiveSpeechLength
         let asWritten = GoogleHomeClient.cleanForSpeech(text, length: length)
@@ -205,7 +233,8 @@ public struct AnnouncementStylist: AnnouncementStyling {
         if Self.isAlreadyShort(text) { return asWritten }
         let input = Self.listeningInput(text, length: length)
         guard !input.isEmpty else { return asWritten }
-        if config.effectiveStyleModel == .gemini {
+        switch config.effectiveStyleModel {
+        case .gemini:
             let key = geminiKey()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if key.isEmpty {
                 log("Written for listening with Gemini: no Gemini API key saved; using Apple's on-device model.")
@@ -213,6 +242,13 @@ public struct AnnouncementStylist: AnnouncementStyling {
                                              limit: listeningTimeouts.gemini, length: length) {
                 return out
             }
+        case .omlx:
+            if let out = await listen(omlxFactory(config), input, instructions, key: nil, name: "oMLX",
+                                      limit: listeningTimeouts.omlx, length: length) {
+                return out
+            }
+        case .apple:
+            break
         }
         if let out = await listen(apple, input, instructions, key: nil, name: "Apple's on-device model",
                                   limit: listeningTimeouts.apple, length: length) {
@@ -546,5 +582,262 @@ public struct AppleStyleRewriter: StyleRewriting {
         }
         #endif
         throw StyleRewriteError.unavailable("Apple's on-device model needs macOS 26 or later.")
+    }
+}
+
+// MARK: - oMLX (local OpenAI-compatible server)
+
+/// Local oMLX text model over OpenAI-compatible HTTP (`POST /v1/chat/completions`),
+/// with optional model auto-discovery via `GET /v1/models` and API key lookup via
+/// `OMLX_API_KEY` or `~/.omlx/settings.json` (`auth.api_key`).
+public struct OMLXStyleRewriter: StyleRewriting {
+    public typealias Send = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+    public typealias EnvLookup = @Sendable (String) -> String?
+    public typealias FileReader = @Sendable (URL) -> Data?
+
+    /// Non-chat model types skipped when auto-discovering a chat model from `/v1/models`.
+    static let nonChatModelTypes: Set<String> = ["audio_tts", "audio_stt", "embedding", "reranker"]
+
+    let baseURLString: String?
+    let configuredModel: String?
+    let send: Send
+    let env: EnvLookup
+    let homeDirectory: URL
+    let readFile: FileReader
+
+    public init(
+        baseURL: String? = nil,
+        model: String? = nil,
+        send: @escaping Send = { try await URLSession.shared.data(for: $0) },
+        env: @escaping EnvLookup = { ProcessInfo.processInfo.environment[$0] },
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        readFile: @escaping FileReader = { try? Data(contentsOf: $0) }
+    ) {
+        self.baseURLString = baseURL
+        self.configuredModel = model
+        self.send = send
+        self.env = env
+        self.homeDirectory = homeDirectory
+        self.readFile = readFile
+    }
+
+    public func rewrite(_ text: String, instructions: String, apiKey: String?) async throws -> String {
+        try await rewrite(text, instructions: instructions, apiKey: apiKey, maxOutputTokens: nil)
+    }
+
+    public func rewrite(_ text: String, instructions: String, apiKey: String?, maxOutputTokens: Int?) async throws -> String {
+        let baseURL = try Self.normalizedBaseURL(baseURLString)
+        let resolvedKey = resolveAPIKey(explicit: apiKey, baseURL: baseURL)
+        let modelID = try await resolveModel(baseURL: baseURL, apiKey: resolvedKey)
+        let request = try Self.chatCompletionsRequest(
+            baseURL: baseURL,
+            model: modelID,
+            text: text,
+            instructions: instructions,
+            apiKey: resolvedKey,
+            maxOutputTokens: maxOutputTokens
+        )
+        let (data, response) = try await send(request)
+        try Self.checkHTTP(response, data)
+        return try Self.parseChatCompletion(data)
+    }
+
+    /// Normalizes a configured base URL by trimming whitespace and trailing
+    /// slashes and appending `/v1` when not already present. Blank or nil
+    /// defaults to `SpeakerConfig.defaultOMLXURL`.
+    public static func normalizedBaseURL(_ raw: String?) throws -> URL {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let candidate = trimmed.isEmpty ? SpeakerConfig.defaultOMLXURL : trimmed
+        var stripped = candidate
+        while stripped.hasSuffix("/") { stripped.removeLast() }
+        guard let url = URL(string: stripped),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host, !host.isEmpty else {
+            throw StyleRewriteError.unavailable("Invalid oMLX server URL: \(candidate)")
+        }
+        let path = url.path
+        if path == "/v1" || path.hasSuffix("/v1") {
+            return url
+        }
+        return url.appendingPathComponent("v1")
+    }
+
+    /// Validation message for an `omlx_url` setting; nil when empty (uses default)
+    /// or valid `http://` / `https://` URL with a host.
+    public static func urlProblem(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        do {
+            _ = try normalizedBaseURL(trimmed)
+            return nil
+        } catch {
+            return "The oMLX server URL must start with http:// or https:// (like \(SpeakerConfig.defaultOMLXURL)), not \(trimmed)"
+        }
+    }
+
+    /// Whether `url` targets this Mac's loopback interface.
+    public static func isLoopbackURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
+    /// Resolves the oMLX API key in priority order:
+    /// 1. Explicit `apiKey` parameter (if non-empty)
+    /// 2. `OMLX_API_KEY` environment variable
+    /// 3. `~/.omlx/settings.json` (`auth.api_key`) — loopback URLs only
+    /// 4. `nil` (omit `Authorization` header)
+    func resolveAPIKey(explicit: String?, baseURL: URL? = nil) -> String? {
+        if let explicit = explicit?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
+            return explicit
+        }
+        if let fromEnv = env("OMLX_API_KEY")?.trimmingCharacters(in: .whitespacesAndNewlines), !fromEnv.isEmpty {
+            return fromEnv
+        }
+        if let baseURL, !Self.isLoopbackURL(baseURL) {
+            return nil
+        }
+        let settingsURL = homeDirectory
+            .appendingPathComponent(".omlx", isDirectory: true)
+            .appendingPathComponent("settings.json")
+        if let data = readFile(settingsURL),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let auth = json["auth"] as? [String: Any],
+           let fileKey = (auth["api_key"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !fileKey.isEmpty {
+            return fileKey
+        }
+        return nil
+    }
+
+    /// Uses configured `omlx_model` when non-empty, otherwise fetches
+    /// `GET <baseURL>/models` and selects the first chat-capable model.
+    private func resolveModel(baseURL: URL, apiKey: String?) async throws -> String {
+        let explicit = configuredModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !explicit.isEmpty {
+            return explicit
+        }
+        let request = Self.modelsRequest(baseURL: baseURL, apiKey: apiKey)
+        let (data, response) = try await send(request)
+        try Self.checkHTTP(response, data)
+        return try Self.parseFirstChatModel(data)
+    }
+
+    static func modelsRequest(baseURL: URL, apiKey: String?) -> URLRequest {
+        var request = URLRequest(url: baseURL.appendingPathComponent("models"))
+        request.httpMethod = "GET"
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        return request
+    }
+
+    static func parseFirstChatModel(_ data: Data) throws -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let models = json["data"] as? [[String: Any]] else {
+            throw StyleRewriteError.badResponse("oMLX /models response had no model list.")
+        }
+        for entry in models {
+            guard let rawID = entry["id"] as? String else { continue }
+            let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            if let rawType = entry["model_type"] as? String {
+                let normalizedType = rawType.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if nonChatModelTypes.contains(normalizedType) {
+                    continue
+                }
+            }
+            return id
+        }
+        throw StyleRewriteError.unavailable("No chat model available on oMLX server.")
+    }
+
+    static func chatCompletionsRequest(
+        baseURL: URL,
+        model: String,
+        text: String,
+        instructions: String,
+        apiKey: String?,
+        maxOutputTokens: Int? = nil
+    ) throws -> URLRequest {
+        let endpoint = baseURL
+            .appendingPathComponent("chat")
+            .appendingPathComponent("completions")
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [
+                ["role": "system", "content": instructions],
+                ["role": "user", "content": text],
+            ],
+            "temperature": maxOutputTokens == nil ? 0.4 : 0.2,
+            "max_tokens": maxOutputTokens ?? 200,
+        ]
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        return request
+    }
+
+    /// Extracts `choices[0].message.content`, strips `<think>...</think>`
+    /// reasoning blocks (and any unclosed `<think>` tail), and trims whitespace.
+    static func parseChatCompletion(_ data: Data) throws -> String {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let choices = json["choices"] as? [[String: Any]],
+              let message = choices.first?["message"] as? [String: Any],
+              let content = message["content"] as? String else {
+            throw StyleRewriteError.badResponse("oMLX's answer had no text.")
+        }
+        let cleaned = stripThinkBlocks(content)
+        guard !cleaned.isEmpty else {
+            throw StyleRewriteError.badResponse("oMLX's answer had no text.")
+        }
+        return cleaned
+    }
+
+    /// Removes `<think>...</think>` blocks (case-insensitive, across newlines)
+    /// and any unclosed trailing `<think>...` block so reasoning text is never spoken.
+    public static func stripThinkBlocks(_ text: String) -> String {
+        var out = text.replacingOccurrences(
+            of: "(?is)<think>.*?</think>",
+            with: "",
+            options: .regularExpression
+        )
+        out = out.replacingOccurrences(
+            of: "(?is)<think>.*$",
+            with: "",
+            options: .regularExpression
+        )
+        return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func checkHTTP(_ response: URLResponse, _ data: Data) throws {
+        guard let http = response as? HTTPURLResponse else { return }
+        guard (200..<300).contains(http.statusCode) else {
+            throw OMLXAPIError(status: http.statusCode, message: errorMessage(in: data))
+        }
+    }
+
+    private static func errorMessage(in data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        if let error = object["error"] as? [String: Any], let msg = error["message"] as? String {
+            return msg
+        }
+        if let detail = object["detail"] as? String {
+            return detail
+        }
+        return nil
+    }
+}
+
+public struct OMLXAPIError: LocalizedError, Equatable, Sendable {
+    public let status: Int
+    public let message: String?
+
+    public var errorDescription: String? {
+        "oMLX answered \(status)" + (message.map { ": \($0)" } ?? "")
     }
 }

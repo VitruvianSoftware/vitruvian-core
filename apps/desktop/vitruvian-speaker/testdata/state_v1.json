@@ -266,6 +266,10 @@
           "value": "apple"
         },
         {
+          "label": "oMLX (local)",
+          "value": "omlx"
+        },
+        {
           "label": "Gemini",
           "value": "gemini"
         }
@@ -275,6 +279,22 @@
       "label": "Style with",
       "shown": true,
       "value": "gemini"
+    },
+    {
+      "help": "OpenAI-compatible server base URL (default http://127.0.0.1:8000/v1).",
+      "key": "omlx_url",
+      "kind": "text",
+      "label": "oMLX server URL",
+      "shown": false,
+      "value": ""
+    },
+    {
+      "help": "Leave blank to auto-discover the first chat model from GET /v1/models.",
+      "key": "omlx_model",
+      "kind": "text",
+      "label": "oMLX model",
+      "shown": false,
+      "value": ""
     },
     {
       "choices": [

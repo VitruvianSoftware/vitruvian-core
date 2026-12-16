@@ -165,6 +165,10 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
         "Written for listening — on this Mac", "Plain summary — on this Mac", "Status update — on this Mac",
         "Conversational — on this Mac", "Custom — on this Mac…",
     ]
+    private static let omlxRows = [
+        "Written for listening — oMLX", "Plain summary — oMLX", "Status update — oMLX",
+        "Conversational — oMLX", "Custom — oMLX…",
+    ]
     private static let geminiRows = [
         "Written for listening — Gemini", "Plain summary — Gemini", "Status update — Gemini",
         "Conversational — Gemini", "Custom — Gemini…",
@@ -177,14 +181,14 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
     /// places, not from the list it is built from.
     func testTheMenuBarOffersGeminiRowsOnlyWithASavedKey() throws {
         let noKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
-        XCTAssertEqual(labels(menuBar(noKey).stylePicker), [["As written"], Self.macRows])
+        XCTAssertEqual(labels(menuBar(noKey).stylePicker), [["As written"], Self.macRows, Self.omlxRows])
         XCTAssertTrue(menuBar(noKey).stylePicker.hidesLabel, "the menu bar's caption names it")
 
         let withKey = try makeFixture(style: .listening, model: nil, hasGeminiKey: true)
-        XCTAssertEqual(labels(menuBar(withKey).stylePicker), [["As written"], Self.macRows, Self.geminiRows])
+        XCTAssertEqual(labels(menuBar(withKey).stylePicker), [["As written"], Self.macRows, Self.omlxRows, Self.geminiRows])
 
         let geminiNoKey = try makeFixture(style: .plain, model: .gemini, hasGeminiKey: false)
-        XCTAssertEqual(labels(menuBar(geminiNoKey).stylePicker), [["As written"], Self.macRows, ["Plain summary — Gemini"]],
+        XCTAssertEqual(labels(menuBar(geminiNoKey).stylePicker), [["As written"], Self.macRows, Self.omlxRows, ["Plain summary — Gemini"]],
                        "the saved Gemini row stays, so the picker shows what is set")
     }
 
@@ -192,7 +196,7 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
     func testSettingsOffersEveryRowWithOrWithoutAKey() throws {
         for hasKey in [false, true] {
             let fx = try makeFixture(style: .listening, model: nil, hasGeminiKey: hasKey)
-            XCTAssertEqual(labels(settings(fx).stylePicker), [["As written"], Self.macRows, Self.geminiRows], "key: \(hasKey)")
+            XCTAssertEqual(labels(settings(fx).stylePicker), [["As written"], Self.macRows, Self.omlxRows, Self.geminiRows], "key: \(hasKey)")
             XCTAssertFalse(settings(fx).stylePicker.hidesLabel, "Settings shows the picker's own label")
         }
     }
@@ -202,12 +206,12 @@ final class StyleChoiceViewSnapshotTests: XCTestCase {
     /// view reads the secrets file as it draws.
     func testAKeySavedInSettingsBringsTheGeminiRowsToTheMenuBar() throws {
         let fx = try makeFixture(style: .listening, model: nil, hasGeminiKey: false)
-        XCTAssertEqual(labels(menuBar(fx).stylePicker).count, 2)
+        XCTAssertEqual(labels(menuBar(fx).stylePicker).count, 3)
         try fx.configManager.saveGeminiKey("  test-gemini-key  ") // gitleaks:allow
         XCTAssertTrue(fx.configManager.hasGeminiKey)
-        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows, Self.geminiRows])
+        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows, Self.omlxRows, Self.geminiRows])
         try fx.configManager.saveGeminiKey("")
-        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows], "cleared: the Gemini rows go")
+        XCTAssertEqual(labels(menuBar(fx).stylePicker), [["As written"], Self.macRows, Self.omlxRows], "cleared: the Gemini rows go")
     }
 
     /// Settings and the menu bar render with the combined picker, as a person
