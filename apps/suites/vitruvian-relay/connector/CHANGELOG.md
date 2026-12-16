@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.7...vitruvian-relay-connector-v0.1.8) (2026-12-16)
+
+
+### Features
+
+* **relay:** pass on Vitruvian Courier's read tools through vrelay ([#6638](https://github.com/VitruvianSoftware/vitruvian-core/issues/6638)) ([d1e772f](https://github.com/VitruvianSoftware/vitruvian-core/commit/d1e772fb0def88900599fb91436f9f03654ea892))
+
 ## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.6...vitruvian-relay-connector-v0.1.7) (2026-12-11)
 
 
