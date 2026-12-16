@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.9...vitruvian-relay-connector-v0.1.10) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-relay-connector:** background terminal jobs with job ids ([#6656](https://github.com/VitruvianSoftware/vitruvian-core/issues/6656)) ([0254b93](https://github.com/VitruvianSoftware/vitruvian-core/commit/0254b93e822317ec077bf8a4a45c39be9ada7593))
+* **vitruvian-relay-connector:** opt-in strict_commands for pre-approved terminal commands ([#6657](https://github.com/VitruvianSoftware/vitruvian-core/issues/6657)) ([1876642](https://github.com/VitruvianSoftware/vitruvian-core/commit/1876642c9f6591469fa33efdd76bd9f5de5bcebf))
+
 ## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.8...vitruvian-relay-connector-v0.1.9) (2026-12-16)
 
 
