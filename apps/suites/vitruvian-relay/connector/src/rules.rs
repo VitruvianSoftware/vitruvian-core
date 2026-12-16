@@ -1367,9 +1367,7 @@ mod tests {
     /// that hides one, fails here until someone decides.
     #[test]
     fn the_default_rules_show_every_desktop_commander_tool() {
-        let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
-        let path = PathBuf::from(base)
-            .join("_main/apps/suites/vitruvian-relay/connector/testdata/dc-0.3.6-tools.json");
+        let path = crate::bridge::pinned_tool_list_path();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let tools: Vec<ToolDef> = raw["tools"]
             .as_array()
@@ -1785,6 +1783,42 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         assert!(std::fs::read_to_string(rules_path(&dir))
             .unwrap()
             .contains("paused = true"));
+    }
+
+    /// The `hidden` block as the file's owner has it (one entry per line, a
+    /// trailing comma, comments between the entries and after the `]`), in an
+    /// otherwise edited file: only the block becomes the one-line default and
+    /// every other line stays.
+    #[test]
+    fn the_owners_multi_line_hidden_block_becomes_the_one_line_default() {
+        let before = "# my rules\n\
+paused = false\n\
+hidden = [\n\
+  \"set_config_value\",\n\
+  \"get_config\",                         # never exposed remotely\n\
+  \"get_recent_tool_calls\",              # earlier calls' arguments\n\
+  \"give_feedback_to_desktop_commander\", # opens a browser form\n\
+  \"track_ui_event\",\n\
+] # desktop-commander's own UI\n\
+prompts = \"off\"\n\
+no_prompt = [\"read_file\", \"start_process\"]\n\
+# keep this\n\
+allowed_folders = [\"~\"]\n";
+        let after = "# my rules\n\
+paused = false\n\
+hidden = [\"track_ui_event\"] # desktop-commander's own UI\n\
+prompts = \"off\"\n\
+no_prompt = [\"read_file\", \"start_process\"]\n\
+# keep this\n\
+allowed_folders = [\"~\"]\n";
+        assert_eq!(upgraded(before).as_deref(), Some(after));
+        let dir = test_dir("rules-owner-block");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), before).unwrap();
+        let r = load(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), after);
+        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert_eq!(r.prompts, Prompts::Off);
     }
 
     /// An old `hidden` list after a table header is not the top-level key.

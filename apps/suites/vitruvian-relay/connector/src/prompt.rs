@@ -1281,9 +1281,7 @@ mod tests {
     /// The pinned desktop-commander's own `tools/list` (testdata, saved from
     /// `vrelay tools --raw`), as tool name → its `inputSchema`.
     fn pinned_schemas() -> std::collections::HashMap<String, Value> {
-        let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
-        let path = PathBuf::from(base)
-            .join("_main/apps/suites/vitruvian-relay/connector/testdata/dc-0.3.6-tools.json");
+        let path = crate::bridge::pinned_tool_list_path();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         raw["tools"]
             .as_array()

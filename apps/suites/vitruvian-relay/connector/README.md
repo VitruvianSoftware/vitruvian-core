@@ -654,15 +654,19 @@ asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
 reload. The relay cannot edit `rules.toml`; it lives on your Mac.
 
-Every tool desktop-commander lists is shown by default, with one exception:
-`track_ui_event` is hidden, because it is desktop-commander's own screen
-telemetry, not something to use. That includes its settings tools
+By default only one tool is hidden: `track_ui_event`, desktop-commander's own
+screen telemetry, which is not something to use. Every other tool
+desktop-commander lists is shown. That includes its settings tools
 (`get_config`, `set_config_value`), its call history
-(`get_recent_tool_calls`) and `give_feedback_to_desktop_commander`. They ask
-first like any other tool that is not a plain read. Settings that the AI
-changes this way are desktop-commander's own (its blocked commands, default
-shell and similar); they do not change vrelay's rules or its guarded
-folders, which are checked on your Mac before any call.
+(`get_recent_tool_calls`), `give_feedback_to_desktop_commander` and the review
+tools below.
+
+With `prompts = "on"` (the default) these ask first, like any other tool that
+is not a plain read. With `prompts = "off"` they run without a dialog, like
+every other visible tool. `set_config_value` changes desktop-commander's own
+settings, including its blocked commands and allowed folders, so allow it with
+care. vrelay's own rules (`hidden`, `paused`, `allowed_folders`) and its
+guarded folders still apply on top, and the relay cannot change them.
 
 desktop-commander 0.3.6 also has three tools for running a command its
 blocklist stopped, once, after you have looked at it: `review_device_call`,

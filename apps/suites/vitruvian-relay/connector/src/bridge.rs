@@ -1254,6 +1254,35 @@ fn kill_now(p: &Proc) {
     p.signal_group(libc::SIGKILL);
 }
 
+/// The saved `vrelay tools --raw` list for the desktop-commander version
+/// `dc/package.json` pins: `testdata/dc-<version>-tools.json`. Every test
+/// that reads the saved list goes through this, so a bump of the pin without
+/// a new saved list fails them all, and a list for another version is never
+/// read by mistake.
+#[cfg(test)]
+pub(crate) fn pinned_tool_list_path() -> PathBuf {
+    let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
+    let root = PathBuf::from(base).join("_main/apps/suites/vitruvian-relay/connector");
+    let pkg: Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("dc/package.json")).expect("read dc/package.json"),
+    )
+    .expect("dc/package.json is JSON");
+    let version = pkg["dependencies"]["@wonderwhy-er/desktop-commander"]
+        .as_str()
+        .expect("dc/package.json pins desktop-commander");
+    assert!(
+        !version.is_empty() && version.chars().all(|c| c.is_ascii_digit() || c == '.'),
+        "the pin must be an exact version, got {version:?}"
+    );
+    let path = root.join(format!("testdata/dc-{version}-tools.json"));
+    assert!(
+        path.is_file(),
+        "dc/package.json pins desktop-commander {version} but testdata/dc-{version}-tools.json \
+         does not exist: save `vrelay tools --raw` for it"
+    );
+    path
+}
+
 /// One restart: spawn, `initialize`, then publish the result to every
 /// waiting call. It runs to its own time limit even if its callers leave,
 /// so a later call finds it running, but nothing queues behind it.
@@ -2064,9 +2093,13 @@ mod tests {
         let deps = pkg["dependencies"].as_object().unwrap();
         assert_eq!(deps.len(), 1, "{deps:?}");
         assert_eq!(deps["@wonderwhy-er/desktop-commander"], "0.3.6");
-        assert!(
-            runfile("apps/suites/vitruvian-relay/connector/testdata/dc-0.3.6-tools.json").is_file()
-        );
+        // The saved list is the one for the pinned version, and it is the file
+        // the prompt and rules tests read.
+        let path = pinned_tool_list_path();
+        assert!(path.ends_with("testdata/dc-0.3.6-tools.json"), "{path:?}");
+        // And it is a real saved list: the names the parity test pins.
+        let saved: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert_eq!(saved["tools"].as_array().unwrap().len(), 28);
     }
 
     #[test]
