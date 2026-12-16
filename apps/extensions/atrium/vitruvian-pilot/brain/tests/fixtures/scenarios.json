@@ -1,0 +1,74 @@
+[
+  {
+    "name": "demo",
+    "provider": "fake:demo",
+    "replies": [],
+    "text": "show me a dry run"
+  },
+  {
+    "name": "two_turns",
+    "provider": "fake:script",
+    "text": "find the search box",
+    "replies": ["move 10 10\nclick 10 10", "type \"jev\"\ndone \"typed jev\""]
+  },
+  {
+    "name": "rejected_line",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": [
+      "frobnicate 1 2\nclick 900 900\nclick 20 20",
+      "done \"clicked it\""
+    ]
+  },
+  {
+    "name": "asked",
+    "provider": "fake:script",
+    "text": "delete the file",
+    "replies": ["say \"Which file do you mean?\""]
+  },
+  {
+    "name": "repeats_until_stuck",
+    "provider": "fake:script",
+    "text": "click until it works",
+    "replies": ["click 30 30"]
+  },
+  {
+    "name": "max_turns",
+    "provider": "fake:script",
+    "text": "look around",
+    "replies": [
+      "move 1 1",
+      "move 2 2",
+      "move 3 3",
+      "move 4 4",
+      "move 5 5",
+      "move 6 6",
+      "move 7 7"
+    ]
+  },
+  {
+    "name": "denied",
+    "provider": "fake:script",
+    "text": "clean up",
+    "replies": ["type \"rm -rf /\"", "done \"cleaned\""]
+  },
+  {
+    "name": "prose_only",
+    "provider": "fake:script",
+    "text": "hello",
+    "replies": ["I would click the button.", "done \"hi\""]
+  },
+  {
+    "name": "escape",
+    "provider": "fake:script",
+    "text": "click two things",
+    "replies": ["click 10 10\nclick 20 20\ndone \"clicked both\""],
+    "escape_at": 2
+  },
+  {
+    "name": "feedback_once",
+    "provider": "fake:script",
+    "text": "move around",
+    "replies": ["click 900 900\nmove 1 1", "move 2 2", "done \"moved\""]
+  }
+]

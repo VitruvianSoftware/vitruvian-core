@@ -20,28 +20,39 @@
 
 //! One client's session: what Python's `freefall/server/session.py`,
 //! `server/dispatch.py` and `brain/loop.py` do for a dry-run task, event for
-//! event. `tests/dry_run_parity.rs` replays a session recorded from the
-//! Python brain and requires the same events.
+//! event and prompt for prompt. `tests/turn_parity.rs` replays sessions
+//! recorded from the Python brain and requires the same events and the same
+//! model calls.
 //!
-//! Ported so far: the handshake, frames, client state, one planner turn of a
-//! typed task (parse, gate, dispatch, wait for each result, clock report),
-//! the done check, the task list and the label. Dry-run only: a client that
-//! asks for another mode is refused with `dry_run_only` (see safety.rs).
+//! Ported: the handshake, frames, client state, a typed task planned over up
+//! to six turns (the prompt, parsing, rejected lines fed back, the safety
+//! verdict, the repeat guard, dispatch, each command's result, the clock
+//! report), the done and asked checks, how a task ends (done, asked, max
+//! turns, stuck, stopped, timeout, error) and Esc. Dry-run only: a client
+//! that asks for another mode is refused with `dry_run_only` (see safety.rs).
+//! A line this brain cannot run yet (note, task, inspect, wait, open, copy,
+//! point, focus, element and drawing lines) ends the task with an error,
+//! rather than running it differently from Python.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use freefall_gate::{Platform, Rules};
+use freefall_gate::{Platform as GatePlatform, Rules};
 use freefall_lines::commands::is_coord_verb;
 use freefall_lines::{Command, LineParser, Parsed};
-use freefall_protocol::brain::{ClientEvent, CommandResult, Incoming, SessionCreate, encode_brain};
+use freefall_protocol::brain::{
+    ClientEvent, CommandResult, Incoming, Platform as WirePlatform, SessionCreate, encode_brain,
+};
+use freefall_pycompat::text::repr;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
-use crate::planner::Planner;
-use crate::safety::{Assessment, assess};
+use crate::planner::{Message, ModelCall, Planner};
+use crate::prompt::{Context, Platform, SystemPrompt};
+use crate::pyjson::{Ordered, dumps, envelope_data};
+use crate::safety::{Assessment, assess, gate_command};
 
 /// What `session.created` calls this brain.
 pub const BRAIN: &str = "vitruvian-pilot/rust";
@@ -50,16 +61,25 @@ const MUTATING: &[&str] = &[
     "click", "double", "drag", "type", "press", "hold", "scroll", "open", "copy", "el_press",
     "el_type", "el_focus",
 ];
+/// The verbs this brain runs. Others end the task (see the module doc).
+const SUPPORTED: &[&str] = &[
+    "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "say", "done",
+];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
 /// How long a command may wait for its result (dispatch.py 312).
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
-/// How long a task waits for the first frame.
-const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a task waits for the first frame (`ring.wait_first(timeout=5.0)`).
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// `DEFAULT_MAX_TURNS` outside Drive (config.py).
+pub const MAX_TURNS: u32 = 6;
+/// `max_seconds`: a task's time limit.
+const MAX_SECONDS: Duration = Duration::from_secs(120);
 /// The fake decider's answer to "is the task done?"; Python finishes unless
-/// the answer is strictly below `done_threshold` (0.5).
+/// the answer is strictly below `done_threshold`.
 const FAKE_DONE_ANSWER: f64 = 0.5;
 const DONE_THRESHOLD: f64 = 0.5;
+const NO_FRAMES: &str = "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)";
 
 /// A task in the session's list, as `task.updated` describes it.
 #[derive(Debug, Clone)]
@@ -76,8 +96,15 @@ struct Inner {
     created: bool,
     label: String,
     display: u32,
+    platform: Platform,
+    capabilities: Vec<String>,
     frames: Vec<Frame>,
+    /// Frames received, ever: the planner counts a turn as moving the screen
+    /// when one arrived during it (Python's `ring.changes`).
+    frames_received: u64,
     held: Vec<String>,
+    /// The client's state as it sent it, keys in their order (`self.state`).
+    state: Ordered,
     tasks: Vec<Task>,
     serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
@@ -113,6 +140,76 @@ impl std::fmt::Display for Rejected {
     }
 }
 
+/// How a task's run ended: Python's `RunResult`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunResult {
+    /// done | asked | max_turns | stuck | stopped | timeout | error
+    pub status: &'static str,
+    pub summary: String,
+    pub error: String,
+    pub turns: u32,
+}
+
+impl RunResult {
+    fn new(status: &'static str) -> RunResult {
+        RunResult {
+            status,
+            summary: String::new(),
+            error: String::new(),
+            turns: 0,
+        }
+    }
+}
+
+/// `failure_message`: what the user sees when a task ends without done.
+pub fn failure_message(r: &RunResult) -> String {
+    let reason = r.error.split_whitespace().collect::<Vec<_>>().join(" ");
+    let with = |text: &str| {
+        if reason.is_empty() {
+            text.to_string()
+        } else {
+            format!("{text}: {reason}")
+        }
+    };
+    let text = match r.status {
+        "error" => with("Task failed"),
+        "max_turns" => format!(
+            "Stopped after {} {} without finishing",
+            r.turns,
+            if r.turns == 1 { "turn" } else { "turns" }
+        ),
+        "timeout" => "Task exceeded its time limit".into(),
+        "stuck" => "Stopped: the same actions kept repeating without progress".into(),
+        "stopped" if !r.summary.is_empty() && r.summary != "stopped" => {
+            format!("Task stopped: {}", r.summary)
+        }
+        "stopped" => "Task stopped".into(),
+        _ => with("Task ended without verification"),
+    };
+    text.chars().take(300).collect()
+}
+
+/// What carries from one turn to the next.
+struct RunState {
+    confirmed: Vec<String>,
+    feedback: Vec<String>,
+    said: Vec<String>,
+    prev_actions: Vec<String>,
+    repeat_streak: u32,
+    rules: Rules,
+}
+
+/// What one turn did.
+#[derive(Default)]
+struct TurnOutcome {
+    actions: Vec<String>,
+    blocked: Vec<String>,
+    verbs: BTreeSet<String>,
+    done: Option<String>,
+    /// The run ends now (a denied line, an error).
+    end: Option<RunResult>,
+}
+
 pub struct Session {
     inner: Mutex<Inner>,
     out: mpsc::UnboundedSender<String>,
@@ -133,6 +230,14 @@ fn ms(seconds: f64) -> f64 {
     (seconds * 10_000.0).round() / 10.0
 }
 
+fn text_arg(cmd: &Command) -> String {
+    cmd.args
+        .get("text")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
+}
+
 impl Session {
     /// A session whose brain events go to `out` as JSON text frames.
     pub fn new(planner: Arc<dyn Planner>, out: mpsc::UnboundedSender<String>) -> Arc<Session> {
@@ -142,8 +247,12 @@ impl Session {
                 created: false,
                 label: "Listening".into(),
                 display: 0,
+                platform: Platform::Macos,
+                capabilities: vec![],
                 frames: vec![],
+                frames_received: 0,
                 held: vec![],
+                state: Ordered::Object(vec![]),
                 tasks: vec![],
                 serial: 0,
                 pending: HashMap::new(),
@@ -186,7 +295,7 @@ impl Session {
                 false
             } else {
                 s.label = label.into();
-                if label == "Listening" {
+                if label == "Listening" || label == "Paused" {
                     s.held.clear();
                 }
                 true
@@ -214,7 +323,13 @@ impl Session {
                 Ok(())
             }
             ClientEvent::ClientState(state) => {
-                self.inner.lock().unwrap().held = state.held;
+                // Python keeps the report as sent, keys in order; a report
+                // without ax_focus or frontmost_bundle clears the older one.
+                let data = envelope_data(text).unwrap_or(Ordered::Object(vec![]));
+                let mut s = self.inner.lock().unwrap();
+                s.held = state.held;
+                s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
+                s.state.update(&data);
                 Ok(())
             }
             ClientEvent::InputTextAppend(input) => {
@@ -229,12 +344,9 @@ impl Session {
                 }
                 Ok(())
             }
-            ClientEvent::InputNack(nack) => {
-                // Esc twice: stop the task. Nothing is posted in dry-run, but a
-                // stop must stop planning too.
-                if serde_json::to_value(nack.scope).ok() == Some(json!("escape")) {
-                    self.stop_job();
-                }
+            ClientEvent::InputNack(_) => {
+                // Any nack stops the task (Esc twice is the one a user presses).
+                self.stop();
                 Ok(())
             }
             other => Err(Rejected::skipped(format!(
@@ -271,6 +383,7 @@ impl Session {
                 jpeg: payload.to_vec(),
             };
             s.frames.push(frame);
+            s.frames_received += 1;
             if s.frames.len() > RING {
                 s.frames.remove(0);
             }
@@ -303,6 +416,13 @@ impl Session {
                 .as_ref()
                 .and_then(|d| d.first())
                 .map_or(0, |d| d.id);
+            // Absent: the brain's own OS, which for Pilot is macOS.
+            s.platform = match data.platform {
+                Some(WirePlatform::Windows) => Platform::Windows,
+                Some(WirePlatform::Linux) => Platform::Linux,
+                Some(WirePlatform::Macos) | None => Platform::Macos,
+            };
+            s.capabilities = data.capabilities.clone().unwrap_or_default();
             s.id.clone()
         };
         self.emit(
@@ -342,22 +462,32 @@ impl Session {
         Ok(())
     }
 
-    fn stop_job(&self) {
-        let (job, active) = {
+    /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
+    fn stop(&self) {
+        let (job, stopped) = {
             let mut s = self.inner.lock().unwrap();
-            let active = s
-                .tasks
-                .iter()
-                .rev()
-                .find(|t| t.state == "active")
-                .map(|t| t.id);
-            (s.job.take(), active)
+            let job = s.job.take();
+            let running = job.as_ref().is_some_and(|j| !j.is_finished());
+            let stopped = if running {
+                s.tasks
+                    .iter_mut()
+                    .rev()
+                    .find(|t| t.state == "active")
+                    .map(|t| {
+                        t.state = "stopped";
+                        t.id
+                    })
+            } else {
+                None
+            };
+            (job, stopped)
         };
         if let Some(j) = job {
             j.abort();
         }
-        if let Some(id) = active {
-            self.finish_task(id, "stopped", "stopped");
+        self.label("Paused");
+        if let Some(id) = stopped {
+            self.emit("task.updated", self.describe(id));
         }
     }
 
@@ -374,19 +504,35 @@ impl Session {
         })
     }
 
-    fn finish_task(&self, id: i64, state: &'static str, note: &str) {
+    /// The end of `Session.plan`: the note, the error, the task, the label.
+    fn finish(&self, task: i64, result: &RunResult) {
+        let (state, note) = if result.status == "done" || result.status == "asked" {
+            let note = if result.summary.is_empty() {
+                result.status.to_string()
+            } else {
+                result.summary.clone()
+            };
+            ("done", note)
+        } else {
+            let message = failure_message(result);
+            self.emit(
+                "error",
+                json!({ "code": result.status, "message": message }),
+            );
+            ("stopped", message)
+        };
         {
             let mut s = self.inner.lock().unwrap();
-            if let Some(t) = s.tasks.iter_mut().find(|t| t.id == id) {
-                t.notes.push(note.into());
+            if let Some(t) = s.tasks.iter_mut().find(|t| t.id == task) {
+                t.notes.push(note);
                 t.state = state;
             }
         }
-        self.emit("task.updated", self.describe(id));
+        self.emit("task.updated", self.describe(task));
         self.label("Listening");
     }
 
-    async fn newest_frame(&self) -> Option<Frame> {
+    async fn first_frame(&self) -> Option<Frame> {
         let deadline = tokio::time::Instant::now() + FIRST_FRAME_TIMEOUT;
         loop {
             let waiting = self.frame_arrived.notified();
@@ -399,59 +545,254 @@ impl Session {
         }
     }
 
-    /// One task: Python's `Session.plan` and one turn of `Brain._run`.
+    /// One task: Python's `Session.plan` around `Brain._run`.
     async fn plan(self: Arc<Self>, task: i64, title: String) {
         self.emit("task.updated", self.describe(task));
         self.label("Thinking");
-        let Some(frame) = self.newest_frame().await else {
-            return self.finish_task(task, "stopped", "no screen frame arrived");
+        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title)).await {
+            Ok(r) => r,
+            Err(_) => RunResult::new("timeout"),
+        };
+        self.finish(task, &result);
+    }
+
+    /// `Brain._run`: up to MAX_TURNS planner turns.
+    async fn run(&self, title: &str) -> RunResult {
+        if self.first_frame().await.is_none() {
+            let mut r = RunResult::new("error");
+            r.error = NO_FRAMES.into();
+            return r;
+        }
+        // Built once, when the task starts, as Python's brain hints are.
+        let hints = {
+            let s = self.inner.lock().unwrap();
+            let state = s.state.without(&["ax_focus", "drive_consent"]);
+            match &state {
+                Ordered::Object(items) if !items.is_empty() => {
+                    vec![format!(
+                        "Client state (untrusted): {}",
+                        dumps(&state).chars().take(1024).collect::<String>()
+                    )]
+                }
+                _ => vec![],
+            }
+        };
+        let platform = self.inner.lock().unwrap().platform;
+        let mut st = RunState {
+            confirmed: vec![],
+            feedback: vec![],
+            said: vec![],
+            prev_actions: vec![],
+            repeat_streak: 0,
+            rules: Rules::new(match platform {
+                Platform::Macos => GatePlatform::Macos,
+                Platform::Windows => GatePlatform::Windows,
+                Platform::Linux => GatePlatform::Linux,
+            }),
+        };
+        let start = self.now();
+        let mut result = RunResult::new("max_turns");
+        let mut turn = 0;
+        while turn < MAX_TURNS {
+            if self.now() - start > MAX_SECONDS.as_secs_f64() {
+                result.status = "timeout";
+                break;
+            }
+            turn += 1;
+            let frames_before = self.inner.lock().unwrap().frames_received;
+            let out = self.turn(turn, title, &hints, &mut st).await;
+            if let Some(end) = out.end {
+                result = end;
+                break;
+            }
+            let asked = out.done.is_none()
+                && out.verbs.contains("say")
+                && out
+                    .verbs
+                    .iter()
+                    .all(|v| ["say", "note", "task"].contains(&v.as_str()));
+            if asked {
+                result.status = "asked";
+                result.summary = st.said.last().cloned().unwrap_or_default();
+                break;
+            }
+            if let Some(summary) = out.done.clone() {
+                // In dry-run nothing settles; the fake decider's verdict decides.
+                if FAKE_DONE_ANSWER >= DONE_THRESHOLD {
+                    result.status = "done";
+                    result.summary = summary;
+                    break;
+                }
+            }
+            let moved = self.inner.lock().unwrap().frames_received > frames_before;
+            if let Some(stuck) = after_repeat(&mut st, &out, moved) {
+                result = stuck;
+                break;
+            }
+        }
+        result.turns = turn;
+        result
+    }
+
+    /// `Brain._turn`: the prompt, the planner's reply, each line in order.
+    async fn turn(
+        &self,
+        turn: u32,
+        title: &str,
+        hints: &[String],
+        st: &mut RunState,
+    ) -> TurnOutcome {
+        let (frame, platform, draw, draw_visible, held, tasks_summary) = {
+            let s = self.inner.lock().unwrap();
+            let tasks: Vec<String> = s
+                .tasks
+                .iter()
+                .filter(|t| t.state == "active")
+                .map(|t| format!("#{} [{}] {}", t.id, t.state, t.title))
+                .collect();
+            (
+                s.frames
+                    .last()
+                    .cloned()
+                    .expect("a frame before the first turn"),
+                s.platform,
+                s.capabilities.iter().any(|c| c == "draw"),
+                s.capabilities.iter().any(|c| c == "draw.visible"),
+                if s.held.is_empty() {
+                    "none".to_string()
+                } else {
+                    s.held.join(", ")
+                },
+                tasks.join("\n"),
+            )
+        };
+        let system = SystemPrompt {
+            platform,
+            norm1000: false,
+            app_client: true,
+            draw,
+            draw_visible,
+        }
+        .text();
+        let user = Context {
+            task: title,
+            tasks_summary: &tasks_summary,
+            frame_width: frame.width,
+            frame_height: frame.height,
+            frame_t: frame.t,
+            norm1000: false,
+            held: &held,
+            confirmed: &st.confirmed,
+            feedback: &st.feedback,
+            hints,
+            dry_run: true,
+            turn,
+            max_turns: MAX_TURNS,
+        }
+        .text();
+        // Feedback is said once: what this turn adds is for the next one.
+        st.feedback.clear();
+        let call = ModelCall {
+            messages: vec![
+                Message {
+                    role: "system",
+                    content: system,
+                },
+                Message {
+                    role: "user",
+                    content: user,
+                },
+            ],
+            images: vec![frame.clone()],
         };
         let request_t = self.now();
-        let reply = self.planner.plan(&title, &frame);
+        let reply = self.planner.plan(&call);
         let headers_t = self.now();
+
+        let windows_keys = platform == Platform::Windows;
         let mut parser = LineParser::new(
             Some(frame.width.into()),
             Some(frame.height.into()),
             "pixels",
             None,
-            false,
+            windows_keys,
         )
         .expect("pixels needs no frame size");
         let mut lines: Vec<Command> = vec![];
         for parsed in parser.feed(&reply).into_iter().chain(parser.flush()) {
-            // Rejected lines and prose go back to the model on its next turn,
-            // which this brain does not take yet.
-            if let Parsed::Command(c) = parsed {
-                let done = c.verb == "done";
-                lines.push(c);
-                if done {
-                    break;
+            if lines.last().is_some_and(|c| c.verb == "done") {
+                break; // lines after done are ignored
+            }
+            match parsed {
+                Parsed::Rejected(r) => {
+                    st.feedback
+                        .push(format!("rejected {}: {}", repr(&r.raw), r.reason))
                 }
+                Parsed::Command(c) => lines.push(c),
             }
         }
-        // The fake model's reply arrives in one go, so every line starts and
-        // ends at the moment its text came.
+        let mut out = TurnOutcome::default();
+        if lines.is_empty() {
+            st.feedback.push(
+                "Your last reply had no valid command lines. Reply with commands only.".into(),
+            );
+        }
+        // The fake model's reply arrives in one go: every line starts and ends then.
         let (line_start_t, line_done_t) = (headers_t, headers_t);
-        let mut rules = Rules::new(Platform::Macos);
-        let mut summary = None;
         for cmd in &lines {
-            let held = self.inner.lock().unwrap().held.clone();
-            let verdict = assess(&rules, cmd, &held);
-            let Some(posted_t) = self.dispatch(cmd, &frame, &verdict).await else {
-                if verdict.denies() {
-                    continue;
-                }
-                return self.finish_task(
-                    task,
-                    "stopped",
-                    "the client did not acknowledge a command",
+            out.verbs.insert(cmd.verb.clone());
+            if !SUPPORTED.contains(&cmd.verb.as_str()) {
+                let mut r = RunResult::new("error");
+                r.error = format!(
+                    "Vitruvian Pilot's Rust brain cannot run {} lines yet",
+                    cmd.verb
                 );
+                out.end = Some(r);
+                return out;
+            }
+            let cmd_id = {
+                let mut s = self.inner.lock().unwrap();
+                s.serial += 1;
+                format!("c_{:012}", s.serial)
             };
-            rules.note_ran(&crate::safety::gate_command(cmd));
+            let target = target(cmd, &frame);
+            let preview =
+                MUTATING.contains(&cmd.verb.as_str()) && cmd.verb != "copy" && target.is_some();
+            let mut started = Map::new();
+            started.insert("cmd_id".into(), json!(cmd_id));
+            if preview {
+                started.insert("target".into(), target.clone().unwrap_or(Value::Null));
+                started.insert("frame_seq".into(), json!(frame.seq));
+            }
+            self.emit("computer.safety.started", Value::Object(started));
+            let written = cmd.as_written().to_string();
+
+            // The repeat guard: a third attempt at the same actions is skipped.
+            let mut blocked = false;
+            if MUTATING.contains(&cmd.verb.as_str()) {
+                out.actions.push(written.clone());
+                let n = out.actions.len();
+                blocked = st.repeat_streak >= 1
+                    && st.prev_actions.len() >= n
+                    && st.prev_actions[..n] == out.actions[..];
+            }
+            let held: Vec<String> = self.inner.lock().unwrap().held.clone();
+            let verdict = if blocked {
+                Assessment {
+                    outcome: "block",
+                    risk: None,
+                    reason: "repeated action".into(),
+                }
+            } else {
+                assess(&st.rules, cmd, &held)
+            };
             self.emit(
-                "clock.report",
+                "computer.safety.finished",
+                json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
+            );
+            let clock = |posted_t: f64| {
                 json!({
-                    "cmd_id": self.inner.lock().unwrap().serial_id(),
+                    "cmd_id": cmd_id,
                     "obs": ms(request_t - frame.t),
                     "net": ms(headers_t - request_t),
                     "inf": ms(line_start_t - headers_t),
@@ -459,79 +800,88 @@ impl Session {
                     "disp": ms(posted_t - line_done_t),
                     "app": null,
                     "fb": null,
-                }),
-            );
+                })
+            };
+            if verdict.denies() {
+                if preview {
+                    self.emit(
+                        "computer.safety.finished",
+                        json!({ "cmd_id": cmd_id, "withdrawn": true }),
+                    );
+                }
+                self.emit("clock.report", clock(self.now()));
+                if blocked {
+                    st.confirmed.push(format!(
+                        "{written} (skipped: the same action already ran in the last two turns)"
+                    ));
+                    out.blocked.push(written);
+                    continue;
+                }
+                // A denied line stops the task; the lines after it never run.
+                st.confirmed
+                    .push(format!("{written} (denied: {})", verdict.reason));
+                let mut r = RunResult::new("stopped");
+                r.summary = "command failed or denied".into();
+                out.end = Some(r);
+                return out;
+            }
+            if cmd.verb == "say" {
+                let text = text_arg(cmd);
+                self.emit("say", json!({ "text": text }));
+                st.said.push(text);
+            }
+            self.label("Working");
+            let mut item = json!({
+                "cmd_id": cmd_id,
+                "line": cmd.raw,
+                "seq": frame.seq,
+                "frame_seq": frame.seq,
+                "mode": "dry-run",
+            });
+            if let Some(t) = target {
+                item["target"] = t;
+            }
+            let (tx, rx) = oneshot::channel();
+            self.inner
+                .lock()
+                .unwrap()
+                .pending
+                .insert(cmd_id.clone(), tx);
+            self.emit("computer.commands", json!({ "cmds": [item] }));
+            let result = tokio::time::timeout(ACK_TIMEOUT, rx).await;
+            let posted_t = self.now();
+            match result {
+                Ok(Ok(r)) if r.ok => {
+                    self.emit("clock.report", clock(posted_t));
+                    let status = if verdict.outcome == "confirm" {
+                        "ok, would ask user"
+                    } else {
+                        "ok"
+                    };
+                    st.confirmed.push(format!("{written} ({status})"));
+                    st.rules.note_ran(&gate_command(cmd));
+                }
+                Ok(Ok(r)) => {
+                    // The client ran it and it failed: the model hears why.
+                    let error = r.error.unwrap_or_else(|| "failed".into());
+                    self.emit("clock.report", clock(posted_t));
+                    st.confirmed.push(format!("{written} (error: {error})"));
+                    st.feedback.push(format!("{written} failed: {error}"));
+                }
+                _ => {
+                    self.inner.lock().unwrap().pending.remove(&cmd_id);
+                    let mut r = RunResult::new("error");
+                    r.error = format!("no acknowledgement for {written}");
+                    out.end = Some(r);
+                    return out;
+                }
+            }
             if cmd.verb == "done" {
-                let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
-                summary = Some(if text.is_empty() {
-                    "done".to_string()
-                } else {
-                    text.to_string()
-                });
+                let text = text_arg(cmd);
+                out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
-        match summary {
-            Some(s) if FAKE_DONE_ANSWER >= DONE_THRESHOLD => self.finish_task(task, "done", &s),
-            _ => self.finish_task(task, "stopped", "the planner did not finish in one turn"),
-        }
-    }
-
-    /// `SessionBrain._dispatch`: safety events, then the command, then its
-    /// result. Returns when the client acknowledged it (the session clock
-    /// then), or None when the line was denied or not acknowledged.
-    async fn dispatch(&self, cmd: &Command, frame: &Frame, verdict: &Assessment) -> Option<f64> {
-        let cmd_id = {
-            let mut s = self.inner.lock().unwrap();
-            s.serial += 1;
-            s.serial_id()
-        };
-        let target = target(cmd, frame);
-        let mut started = Map::new();
-        started.insert("cmd_id".into(), json!(cmd_id));
-        if MUTATING.contains(&cmd.verb.as_str())
-            && cmd.verb != "copy"
-            && let Some(t) = &target
-        {
-            started.insert("target".into(), t.clone());
-            started.insert("frame_seq".into(), json!(frame.seq));
-        }
-        self.emit("computer.safety.started", Value::Object(started));
-        self.emit(
-            "computer.safety.finished",
-            json!({ "cmd_id": cmd_id, "outcome": verdict.outcome, "risk": verdict.risk, "reason": verdict.reason }),
-        );
-        if verdict.denies() {
-            return None;
-        }
-        if cmd.verb == "say" {
-            let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
-            self.emit("say", json!({ "text": text }));
-        }
-        self.label("Working");
-        let mut item = json!({
-            "cmd_id": cmd_id,
-            "line": cmd.raw,
-            "seq": frame.seq,
-            "frame_seq": frame.seq,
-            "mode": "dry-run",
-        });
-        if let Some(t) = target {
-            item["target"] = t;
-        }
-        let (tx, rx) = oneshot::channel();
-        self.inner
-            .lock()
-            .unwrap()
-            .pending
-            .insert(cmd_id.clone(), tx);
-        self.emit("computer.commands", json!({ "cmds": [item] }));
-        match tokio::time::timeout(ACK_TIMEOUT, rx).await {
-            Ok(Ok(result)) if result.ok => Some(self.now()),
-            _ => {
-                self.inner.lock().unwrap().pending.remove(&cmd_id);
-                None
-            }
-        }
+        out
     }
 
     /// The client went away: stop planning.
@@ -542,11 +892,38 @@ impl Session {
     }
 }
 
-impl Inner {
-    /// `c_000000000001`: the current command's id.
-    fn serial_id(&self) -> String {
-        format!("c_{:012}", self.serial)
+/// `_after_repeat`: after a turn without done, update the repeat streak.
+/// Returns the run's end when every action of the turn was skipped.
+fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<RunResult> {
+    let acts = &out.actions;
+    if acts.is_empty() {
+        return None; // a turn without actions neither repeats nor resets
     }
+    if *acts == st.prev_actions && !moved {
+        st.repeat_streak += 1;
+    } else {
+        st.repeat_streak = 0;
+    }
+    st.prev_actions = acts.clone();
+    if out.blocked.len() == acts.len() {
+        let mut r = RunResult::new("stuck");
+        r.error = format!(
+            "skipped a third attempt at the same actions: {}",
+            out.blocked.join("; ")
+        )
+        .chars()
+        .take(300)
+        .collect();
+        return Some(r);
+    }
+    if st.repeat_streak == 1 {
+        st.feedback.push(format!(
+            "You wrote exactly the same actions as last turn: {}. They did not finish the task. Do something \
+             different, or say what is blocking you. The same actions again will be skipped.",
+            acts.join("; ")
+        ));
+    }
+    None
 }
 
 /// dispatch.py `target`: where a coordinate line points, on which display.
@@ -566,4 +943,43 @@ fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     Some(json!({ "x": x, "y": y, "display": frame.display }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn result(status: &'static str, turns: u32) -> RunResult {
+        RunResult {
+            status,
+            summary: String::new(),
+            error: String::new(),
+            turns,
+        }
+    }
+
+    #[test]
+    fn failure_messages_are_pythons() {
+        assert_eq!(
+            failure_message(&result("max_turns", 6)),
+            "Stopped after 6 turns without finishing"
+        );
+        assert_eq!(
+            failure_message(&result("max_turns", 1)),
+            "Stopped after 1 turn without finishing"
+        );
+        let mut stopped = result("stopped", 1);
+        stopped.summary = "command failed or denied".into();
+        assert_eq!(
+            failure_message(&stopped),
+            "Task stopped: command failed or denied"
+        );
+        let mut error = result("error", 1);
+        error.error = "the  model\nbroke".into();
+        assert_eq!(failure_message(&error), "Task failed: the model broke");
+        assert_eq!(
+            failure_message(&result("timeout", 3)),
+            "Task exceeded its time limit"
+        );
+    }
 }

@@ -20,30 +20,94 @@
 
 //! The planner: the model that writes one command per line.
 //!
-//! Only Freefall's scripted demo model (`fake:demo`) is ported so far. Real
-//! model adapters come next; until then this brain plans nothing else.
+//! Only Freefall's scripted models are ported so far: `fake:demo` (the first
+//! run's dry run) and `fake:script` (one scripted reply per turn). Real model
+//! adapters come next; until then this brain plans nothing else.
+
+use std::sync::Mutex;
 
 use crate::frame::Frame;
 
-/// Writes the command lines for a task, given the screen it sees.
+/// One chat message. Images travel beside the messages, as in Python.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Message {
+    pub role: &'static str,
+    pub content: String,
+}
+
+/// What the planner is sent for one turn.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelCall {
+    pub messages: Vec<Message>,
+    pub images: Vec<Frame>,
+}
+
+/// Writes the command lines for a turn.
 pub trait Planner: Send + Sync {
     /// The provider string the session reports in `session.created`.
     fn provider(&self) -> &str;
     /// The planner's whole reply for one turn.
-    fn plan(&self, task: &str, frame: &Frame) -> String;
+    fn plan(&self, call: &ModelCall) -> String;
 }
 
-/// Freefall's `fake:demo` provider (`freefall/providers/fake.py`): a dry run
-/// that says what it is, points, clicks, types and finishes.
-pub struct FakeDemo;
+/// Freefall's scripted provider (`freefall/providers/fake.py`): turn N gets
+/// reply N, and the last reply repeats. Every call is kept, so a test can
+/// compare what the model was sent with what the Python brain sent.
+pub struct Scripted {
+    provider: String,
+    replies: Vec<String>,
+    calls: Mutex<Vec<ModelCall>>,
+}
 
-impl Planner for FakeDemo {
-    fn provider(&self) -> &str {
-        "fake:demo"
+impl Scripted {
+    /// `fake:script` with these replies, each as Python reads them from a
+    /// script file: surrounding newlines trimmed, one newline added.
+    pub fn new(replies: &[&str]) -> Scripted {
+        let replies = replies
+            .iter()
+            .map(|r| format!("{}\n", r.trim_matches('\n')))
+            .collect();
+        Scripted {
+            provider: "fake:script".into(),
+            replies,
+            calls: Mutex::new(vec![]),
+        }
     }
 
-    fn plan(&self, _task: &str, frame: &Frame) -> String {
-        demo_script(Some(frame))
+    /// `fake:demo`: the first-run dry run.
+    pub fn demo() -> Scripted {
+        Scripted {
+            provider: "fake:demo".into(),
+            replies: vec![demo_script(None)],
+            calls: Mutex::new(vec![]),
+        }
+    }
+
+    pub fn calls(&self) -> Vec<ModelCall> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl Planner for Scripted {
+    fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    fn plan(&self, call: &ModelCall) -> String {
+        let n = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(call.clone());
+            calls.len()
+        };
+        let reply = &self.replies[(n - 1).min(self.replies.len() - 1)];
+        // The demo aims at the last image sent when its own point does not fit.
+        if self.provider == "fake:demo"
+            && *reply == demo_script(None)
+            && let Some(f) = call.images.last()
+        {
+            return demo_script(Some(f));
+        }
+        reply.clone()
     }
 }
 
@@ -81,15 +145,42 @@ mod tests {
         }
     }
 
-    #[test]
-    fn keeps_the_original_point_when_it_fits() {
-        assert!(demo_script(Some(&frame(1280, 800))).contains("click 640 360\n"));
+    fn call(f: Frame) -> ModelCall {
+        ModelCall {
+            messages: vec![],
+            images: vec![f],
+        }
     }
 
     #[test]
-    fn uses_the_centre_of_a_small_frame() {
+    fn the_demo_keeps_its_point_when_it_fits() {
+        assert!(
+            Scripted::demo()
+                .plan(&call(frame(1280, 800)))
+                .contains("click 640 360\n")
+        );
+    }
+
+    #[test]
+    fn the_demo_uses_the_centre_of_a_small_frame() {
         // Either side too small moves both coordinates to the centre, as in Python.
-        assert!(demo_script(Some(&frame(128, 96))).contains("move 64 48\nclick 64 48\n"));
-        assert!(demo_script(Some(&frame(2000, 300))).contains("click 1000 150\n"));
+        assert!(
+            Scripted::demo()
+                .plan(&call(frame(128, 96)))
+                .contains("move 64 48\nclick 64 48\n")
+        );
+        assert!(
+            Scripted::demo()
+                .plan(&call(frame(2000, 300)))
+                .contains("click 1000 150\n")
+        );
+    }
+
+    #[test]
+    fn a_script_plays_one_reply_per_turn_then_repeats_the_last() {
+        let s = Scripted::new(&["move 1 1", "move 2 2\n"]);
+        let replies: Vec<String> = (0..3).map(|_| s.plan(&call(frame(10, 10)))).collect();
+        assert_eq!(replies, ["move 1 1\n", "move 2 2\n", "move 2 2\n"]);
+        assert_eq!(s.calls().len(), 3);
     }
 }

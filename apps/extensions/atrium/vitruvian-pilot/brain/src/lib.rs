@@ -28,6 +28,8 @@
 
 pub mod frame;
 pub mod planner;
+pub mod prompt;
+pub mod pyjson;
 pub mod safety;
 pub mod server;
 pub mod session;

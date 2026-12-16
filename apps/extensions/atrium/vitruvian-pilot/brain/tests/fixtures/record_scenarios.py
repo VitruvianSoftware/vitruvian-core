@@ -18,27 +18,57 @@
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE.
 
-"""Records what the pinned Python Freefall brain emits for one fake dry-run session.
+"""Records what the pinned Python Freefall brain does in scripted dry-run sessions.
 
-The Rust brain's parity test (brain/tests/dry_run_parity.rs) replays the client
-side of this recording and must emit the same events. Run it with the upstream
-brain at the commit in UPSTREAM.md installed in a scratch virtualenv:
+For each scenario: the client events sent, the brain events received, and
+every call the brain made to the model (messages and the images' sizes).
+The Rust brain's parity tests replay the client side and must produce the
+same events and the same model calls.
 
     uv venv /tmp/ff && uv pip install --python /tmp/ff/bin/python <freefall checkout> pillow
-    /tmp/ff/bin/python -I record_dry_run_session.py <checkout>/protocol/freefall-protocol.v1.json dry_run_session.json
+    /tmp/ff/bin/python -I record_scenarios.py <checkout>/protocol/freefall-protocol.v1.json scenarios.json out_dir/
 
-It is the one Python file here: the reference is the Python brain itself.
+scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
+                  "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead)}]
 """
 
-import asyncio, base64, json, sys
+import asyncio
+import base64
+import json
+import os
+import sys
+import tempfile
 from io import BytesIO
 from pathlib import Path
+
 from PIL import Image
+
 from freefall.config import Config
+from freefall.providers import fake
 from freefall.server.session import HEADER, Session
 
 SPEC = json.loads(Path(sys.argv[1]).read_text())
-OUT = Path(sys.argv[2])
+SCENARIOS = json.loads(Path(sys.argv[2]).read_text())
+OUT = Path(sys.argv[3])
+
+CALLS: list = []
+_stream = fake.FakeProvider.stream
+
+
+def recording_stream(self, messages, *, images=(), **kw):
+    CALLS.append(
+        {
+            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "images": [
+                {"seq": f.seq, "width": f.width, "height": f.height, "label": f.label}
+                for f in images
+            ],
+        }
+    )
+    return _stream(self, messages, images=images, **kw)
+
+
+fake.FakeProvider.stream = recording_stream
 
 
 class FakeWS:
@@ -59,10 +89,18 @@ def jpeg(w=128, h=96):
     return b.getvalue()
 
 
-async def main():
+async def record(sc):
+    CALLS.clear()
+    if sc["provider"] == "fake:script":
+        f = tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False)
+        f.write("\n---\n".join(sc["replies"]))
+        f.close()
+        os.environ["FREEFALL_FAKE_SCRIPT_FILE"] = f.name
+    else:
+        os.environ.pop("FREEFALL_FAKE_SCRIPT_FILE", None)
     ws = FakeWS()
     sent = []
-    s = Session(Config(provider="fake:demo", decider="fake", stt="fake:search"), ws)
+    s = Session(Config(provider=sc["provider"], decider="fake", stt="fake:search"), ws)
 
     async def say(kind, **data):
         env = {
@@ -100,12 +138,19 @@ async def main():
         changed_rect=[],
     )
     await say("client.state", held=[], frontmost_app=None, pointer={"x": 10, "y": 10})
-    await say("input.text.append", text="show me a dry run")
-    async with asyncio.timeout(20):
+    await say("input.text.append", text=sc["text"])
+    commands_seen = 0
+    async with asyncio.timeout(60):
         while True:
             ev = await ws.queue.get()
             d = ev["data"]
             if ev["type"] == "computer.commands":
+                commands_seen += 1
+                if sc.get("escape_at") == commands_seen:
+                    await say(
+                        "computer.input.nack", scope="escape", cmd_ids=[], released=[]
+                    )
+                    continue
                 await say(
                     "computer.command.results",
                     results=[
@@ -122,13 +167,27 @@ async def main():
                 await say("confirm.reply", confirm_id=d["confirm_id"], approved=False)
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
-            if ev["type"] == "task.updated" and d["state"] in ("done", "stopped"):
+            if ev["type"] == "task.updated" and d["state"] not in ("active",):
                 break
+    # Anything the brain sends right after the task ends (the label).
+    await asyncio.sleep(0.3)
+    while not ws.queue.empty():
+        ws.queue.get_nowait()
     await s.close()
-    OUT.write_text(
-        json.dumps({"client": sent, "brain": ws.text}, indent=1, ensure_ascii=False)
+    out = {"scenario": sc, "client": sent, "brain": ws.text, "model_calls": list(CALLS)}
+    (OUT / f"{sc['name']}.json").write_text(
+        json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     )
-    print(len(sent), "client events,", len(ws.text), "brain events")
+    states = [e["data"]["state"] for e in ws.text if e["type"] == "task.updated"]
+    print(
+        f"{sc['name']}: {len(sent)} client, {len(ws.text)} brain events, {len(CALLS)} model calls, states {states}"
+    )
+
+
+async def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    for sc in SCENARIOS:
+        await record(sc)
 
 
 asyncio.run(main())

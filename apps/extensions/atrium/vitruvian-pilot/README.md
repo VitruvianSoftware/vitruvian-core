@@ -97,16 +97,24 @@ built from upstream's own Rust crates (the protocol types, the command line
 grammar and the safety gate's rules, `upstream/clients/`) plus Pilot's session
 code (`brain/src/`).
 
-**What it does today:** a dry-run session with Freefall's scripted demo model
-(`fake:demo`): the handshake, screen frames, a typed task, one planner turn
-(parse, safety verdict, command, wait for the client's result, timing report),
-the done check, the task list and the label. Esc twice stops the task.
+**What it does today:** dry-run sessions with Freefall's scripted models
+(`fake:demo` and `fake:script`, one reply per turn): the handshake, screen
+frames, client state, and a typed task planned over up to six turns. Each
+turn builds Freefall's prompt (the system prompt and the turn's context:
+task, screenshot, confirmed commands, feedback, client state), parses the
+reply, feeds rejected lines back, checks each line (the safety verdict and
+the repeat guard), sends it and waits for its result. A task ends done,
+asked (the model asked the user something), after six turns, stuck
+(repeating itself), stopped (a denied line, or Esc twice), on its time limit
+or on an error, with Python's messages.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays a session
-recorded from the Python brain (`brain/tests/fixtures/dry_run_session.json`)
-and requires the same 28 events, in order, field for field. Only what differs
-between two Python runs may differ (ids, timestamps, measured times) and the
-brain's name. Upstream's crates carry their own parity tests against the
+**How it is held to Python:** `:pilot_brain_parity_test` replays ten
+sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
+and requires the same events, in order and field for field, and the same
+messages to the model, turn for turn. Only what differs between two Python
+runs may differ (ids, timestamps, measured times, when the frame arrived),
+plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
+not Freefall). Upstream's crates carry their own parity tests against the
 Python brain's answers.
 
 **Not yet ported, so refused or not done:**
@@ -117,9 +125,11 @@ Python brain's answers.
   so nothing this brain plans may reach an app yet.
 - Real models (OpenAI, Anthropic, Gemini, local) and real deciders: only
   `fake:demo` and the fake decider.
-- More than one planner turn, inspect and zoom, accessibility elements,
-  instant commands ("scroll down" without a model), voice, Live mode,
-  routines, drawing.
+- Lines that need more than the client: note, task, inspect (zoom), wait,
+  open, copy, point, focus, element and drawing lines end the task with an
+  error rather than run differently from Python. Also not yet: accessibility
+  elements, instant commands ("scroll down" without a model), voice, Live
+  mode, routines, a real done check (a decider looking at the screen).
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765
@@ -132,10 +142,11 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
 ## Roadmap
 
 1. **This preview:** prove capture and overlay work inside Atrium.
-2. **Rust brain, part 1 (started):** upstream's Rust crates vendored and
-   tested; a dry-run session with the scripted demo model, matching the
-   Python brain event for event. Next: more planner turns and the rest of
-   the session's events.
+2. **Rust brain, part 1 (in progress):** upstream's Rust crates vendored and
+   tested; dry-run sessions over up to six turns with Freefall's prompt,
+   matching the Python brain event for event and prompt for prompt. Next:
+   the line verbs still refused (note, task, inspect, wait, open), then the
+   model adapters.
 3. **Rust brain, part 2:** model adapters and the safety gate.
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
