@@ -213,6 +213,9 @@ public enum AIVoiceListenBack {
         let expected = normalize(text: text)
         let got = normalize(heard: heard)
         let ops = align(expected.map(\.word), got.map(\.word))
+        // A comparison sign is not a word asked for: said or not, it is
+        // never counted, as right or as wrong (`comparisons`).
+        let asked = expected.filter { comparisons[$0.word] == nil }.count
         var errors = 0
         var matchedTimes: [(Double, Double)] = []
         var run: [String] = []
@@ -273,6 +276,18 @@ public enum AIVoiceListenBack {
                 tentative = nil
             case .filler:
                 break
+            case .sign:
+                // The words said for a comparison sign are the text's, so
+                // their time is accounted for; they are not words asked
+                // for, so they neither count nor end a run of misses. One
+                // of them misheard is a word extra.
+                for j in op.heard { matchedTimes.append((got[j].start, got[j].end)) }
+                if op.wrong > 0 {
+                    errors += op.wrong
+                    wrongInARow += op.wrong
+                    wrongSinceClean = true
+                    tentative = nil
+                }
             }
             if wrongInARow > maximumMiss { stopped = true }
         }
@@ -291,9 +306,10 @@ public enum AIVoiceListenBack {
             unexplained += max(0, seconds - previous - ordinaryPause)
         }
         return Score(
-            errorRate: Double(errors) / Double(max(1, expected.count)), words: expected.count,
+            errorRate: Double(errors) / Double(max(1, asked)), words: asked,
             longestMiss: longest.count, unexplainedSeconds: (unexplained * 100).rounded() / 100, seconds: seconds,
-            heard: got.map(\.word).joined(separator: " "), missed: longest.joined(separator: " "),
+            heard: got.map { comparisons[$0.word]?.sign ?? $0.word }.joined(separator: " "),
+            missed: longest.joined(separator: " "),
             cleanSeconds: cleanSeconds, cleanWords: cleanWords, nextHeardStart: nextHeardStart)
     }
 
@@ -333,12 +349,49 @@ public enum AIVoiceListenBack {
         "kilobyte": "kb", "terabyte": "tb", "versu": "vs",
     ]
 
+    /// A comparison sign before a number ("<5%", "size<=64", ">2x"), as the
+    /// one word `words` makes of it, and what the voice may say for it.
+    /// The text's cleaning says most comparisons in words already
+    /// (`SayableStrings`), but leaves a bare "<" or ">" on a plain number
+    /// ("<3" may be a heart) and a sign with no space before it
+    /// ("count<10"). The voice reads those aloud most of the time ("the
+    /// error rate is less than 5% today", "use x less than or equal to 5",
+    /// measured 2026-12-16), and sometimes skips them ("latency is now 50
+    /// milliseconds"). Dropped as a mark, the sign left those words extra,
+    /// so a short part said right failed the check. So the sign is a word
+    /// that may be said, in one of these ways (words as `words` spells
+    /// them: "les" is "less"), or not at all, and costs nothing either way
+    /// (`align`); a word of the way said misheard costs that word. Any other
+    /// word heard there still counts as extra. Each sign's word is four
+    /// letters, so `same` can only ever take it for itself.
+    static let comparisons: [String: (sign: String, said: [[String]])] = [
+        "cmlt": ("<", [["les", "than"], ["fewer", "than"], ["under"], ["below"]]),
+        "cmle": ("<=", [["les", "than", "or", "equal", "to"], ["les", "than", "or", "equal"], ["at", "most"],
+                        ["no", "more", "than"], ["up", "to"]]),
+        "cmgt": (">", [["greater", "than"], ["more", "than"], ["over"], ["above"]]),
+        "cmge": (">=", [["greater", "than", "or", "equal", "to"], ["greater", "than", "or", "equal"], ["at", "least"],
+                        ["no", "les", "than"]]),
+        "cmne": ("!=", [["is", "not", "equal", "to"], ["not", "equal", "to"], ["not", "equal"], ["is", "not"],
+                        ["doe", "not", "equal"]]),
+        "cmeq": ("==", [["is", "equal", "to"], ["equal", "to"], ["equal"], ["is"]]),
+    ]
+    /// Each sign as written, longest first, and its word.
+    static let comparisonSigns: [(String, String)] = [
+        ("!==", "cmne"), ("===", "cmeq"), ("<=", "cmle"), (">=", "cmge"), ("!=", "cmne"), ("==", "cmeq"),
+        ("≤", "cmle"), ("≥", "cmge"), ("<", "cmlt"), (">", "cmgt"),
+    ]
+    /// A comparison sign right before a number, or a version: not part of
+    /// an arrow ("->", "=>", "<-") or a longer run of signs.
+    static let comparisonSign = try! NSRegularExpression(
+        pattern: "(?<![-=<>!])(!==|===|<=|>=|!=|==|≤|≥|<|>)(?=[ \\t]*(?:version[ \\t]+|v)?[0-9])")
+
     static func normalize(text: String) -> [Token] { normalize([(text, 0, 0)]) }
 
     static func normalize(heard: [HeardWord]) -> [Token] { normalize(heard.map { ($0.text, $0.start, $0.end) }) }
 
-    /// Lower case; "&", "%", "+", "@" said in words; a possessive "'s" and
-    /// then apostrophes dropped;
+    /// Lower case; "&", "%", "+", "@" said in words; a comparison sign
+    /// before a number a word of its own (`comparisons`); a possessive "'s"
+    /// and then apostrophes dropped;
     /// numbers written with dots, commas, slashes or dashes inside ("0.1.77",
     /// "1,313", "19/19") as one run of digits; letters and digits apart
     /// ("v3" as "v 3"); every other mark a break; a plural "s" dropped from a
@@ -360,6 +413,21 @@ public enum AIVoiceListenBack {
         var t = text.lowercased().replacingOccurrences(of: "\u{2019}", with: "'").replacingOccurrences(of: "\u{2018}", with: "'")
         for (symbol, said) in [("&", " and "), ("%", " percent "), ("+", " plus "), ("@", " at ")] {
             t = t.replacingOccurrences(of: symbol, with: said)
+        }
+        // A comparison sign before a number is a word of its own
+        // (`comparisons`). A look over the bytes first: most text has none.
+        // ("≤" and "≥" are E2 89 A4 and E2 89 A5.)
+        if t.utf8.contains(where: { $0 == 0x3C || $0 == 0x3E || $0 == 0x3D || $0 == 0xE2 }) {
+            let ns = t as NSString
+            var rebuilt = ""
+            var at = 0
+            for match in comparisonSign.matches(in: t, range: NSRange(location: 0, length: ns.length)) {
+                let sign = ns.substring(with: match.range)
+                rebuilt += ns.substring(with: NSRange(location: at, length: match.range.location - at))
+                rebuilt += " " + (comparisonSigns.first { $0.0 == sign }?.1 ?? "") + " "
+                at = match.range.location + match.range.length
+            }
+            t = rebuilt + ns.substring(from: at)
         }
         // A possessive is the word ("Louis's" is "Louis"), then other
         // apostrophes go ("it's" is "its").
@@ -488,11 +556,16 @@ public enum AIVoiceListenBack {
     // MARK: Lining them up
 
     struct Step: Equatable {
-        enum Kind: Equatable { case match, substitute, delete, insert, filler }
+        /// `sign`: a comparison sign in the text, said in one of its ways
+        /// or not at all, or one written in what was heard (`comparisons`).
+        enum Kind: Equatable { case match, substitute, delete, insert, filler, sign }
         var kind: Kind
         /// Indexes into the words asked for, and into the words heard.
         var expected: [Int]
         var heard: [Int]
+        /// For a `sign`: the words heard for it that were not its words
+        /// ("s than or equal to" for "less than or equal to": 1).
+        var wrong = 0
     }
 
     /// Whether two words are the same word: equal, or (five letters or more,
@@ -522,14 +595,22 @@ public enum AIVoiceListenBack {
     /// The cheapest way to turn `expected` into `heard`: a word for a word
     /// (free when `same`), a word missing, a word extra (free for a filler),
     /// and, free, one word for two run together or apart ("worktrees" for
-    /// "work trees").
+    /// "work trees"). A comparison sign in the text is free, said in one of
+    /// its ways or not said; one in what was heard is free too, and stands
+    /// for its words in the text when they are there.
     static func align(_ expected: [String], _ heard: [String]) -> [Step] {
         let n = expected.count
         let m = heard.count
         let infinity = Int.max / 2
         var cost = Array(repeating: Array(repeating: infinity, count: m + 1), count: n + 1)
-        var back = Array(repeating: Array(repeating: (i: 0, j: 0, kind: Step.Kind.match), count: m + 1), count: n + 1)
+        var back = Array(repeating: Array(repeating: (i: 0, j: 0, kind: Step.Kind.match, wrong: 0), count: m + 1),
+                         count: n + 1)
         cost[0][0] = 0
+        // Looked up once, not at every cell.
+        let expectedSigns = expected.map { comparisons[$0]?.said }
+        let heardSigns = heard.map { comparisons[$0]?.said }
+        let expectedIsSign = expectedSigns.map { $0 != nil }
+        let heardIsSign = heardSigns.map { $0 != nil }
         for i in 0...n {
             for j in 0...m {
                 let c = cost[i][j]
@@ -537,16 +618,40 @@ public enum AIVoiceListenBack {
                 func relax(_ ii: Int, _ jj: Int, _ add: Int, _ kind: Step.Kind) {
                     guard ii <= n, jj <= m, c + add < cost[ii][jj] else { return }
                     cost[ii][jj] = c + add
-                    back[ii][jj] = (i, j, kind)
+                    back[ii][jj] = (i, j, kind, kind == .sign ? add : 0)
                 }
-                if i < n, j < m {
-                    let isSame = same(expected[i], heard[j])
-                    relax(i + 1, j + 1, isSame ? 0 : 1, isSame ? .match : .substitute)
+                let expectedSign = i < n && expectedIsSign[i]
+                let heardSign = j < m && heardIsSign[j]
+                if expectedSign {
+                    // Not said, or said one of its ways. A way said with a
+                    // word misheard costs that word, as in the rest of the
+                    // text, and never more than the words were extra.
+                    relax(i + 1, j, 0, .sign)
+                    for said in expectedSigns[i]! where j + said.count <= m {
+                        var wrong = 0
+                        for k in said.indices where !same(said[k], heard[j + k]) { wrong += 1 }
+                        if wrong < said.count { relax(i + 1, j + said.count, wrong, .sign) }
+                    }
+                    if j < m, heard[j] == expected[i] { relax(i + 1, j + 1, 0, .sign) }
                 }
-                if i < n, j + 1 < m, expected[i] == heard[j] + heard[j + 1] { relax(i + 1, j + 2, 0, .match) }
-                if i + 1 < n, j < m, expected[i] + expected[i + 1] == heard[j] { relax(i + 2, j + 1, 0, .match) }
-                if i < n { relax(i + 1, j, 1, .delete) }
-                if j < m {
+                if heardSign {
+                    // Written as a sign for what the text says in words.
+                    for said in heardSigns[j]! where i + said.count <= n
+                        && zip(said, expected[i..<(i + said.count)]).allSatisfy({ same($0, $1) }) {
+                        relax(i + said.count, j + 1, 0, .match)
+                    }
+                    relax(i, j + 1, 0, .sign)
+                }
+                if !expectedSign, !heardSign {
+                    if i < n, j < m {
+                        let isSame = same(expected[i], heard[j])
+                        relax(i + 1, j + 1, isSame ? 0 : 1, isSame ? .match : .substitute)
+                    }
+                    if i < n, j + 1 < m, expected[i] == heard[j] + heard[j + 1] { relax(i + 1, j + 2, 0, .match) }
+                    if i + 1 < n, j < m, expected[i] + expected[i + 1] == heard[j] { relax(i + 2, j + 1, 0, .match) }
+                }
+                if i < n, !expectedSign { relax(i + 1, j, 1, .delete) }
+                if j < m, !heardSign {
                     let free = fillers.contains(heard[j])
                     relax(i, j + 1, free ? 0 : 1, free ? .filler : .insert)
                 }
@@ -557,7 +662,7 @@ public enum AIVoiceListenBack {
         var j = m
         while i > 0 || j > 0 {
             let from = back[i][j]
-            steps.append(Step(kind: from.kind, expected: Array(from.i..<i), heard: Array(from.j..<j)))
+            steps.append(Step(kind: from.kind, expected: Array(from.i..<i), heard: Array(from.j..<j), wrong: from.wrong))
             i = from.i
             j = from.j
         }
