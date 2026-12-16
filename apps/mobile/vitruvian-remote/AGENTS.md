@@ -26,7 +26,7 @@ no design value of its own.
   `adb install -r bazel-bin/apps/mobile/vitruvian-remote/app.apk`. For wireless debugging's
   ephemeral ports use `bazel run //tools/adb-connect`.
 - **Tests.** `bazel test //apps/mobile/vitruvian-remote/...` runs the `kt_jvm_test` targets
-  (`hid_codes_test`, `format_test`, `derive_test`, `wire_test`, `wake_on_lan_test`,
+  (`hid_codes_test`, `format_test`, `derive_test`, `wire_test`, `wake_on_lan_test`, `mirror_apps_test`,
   `bridge_policy_test`, `tuning_test`, `claude_questions_test`) and the `macagent` Rust tests (`:macagent_test`,
   `:macagent_scripts_lib_test`, `//apps/mobile/vitruvian-remote/macagent/metrics:metrics_test`).
   `:launch_test` installs the APK on an attached device or emulator and launches

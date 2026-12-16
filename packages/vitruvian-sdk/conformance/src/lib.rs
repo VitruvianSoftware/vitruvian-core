@@ -27,7 +27,10 @@ pub mod protocol;
 pub mod pystr;
 pub mod session;
 
-pub use cli::{check, check_to, main_with_args, parse_args, resolve_folder, Options, ParseOutcome};
+pub use cli::{
+    check, check_to, check_to_with_env, check_with_env, main_with_args, parse_args, resolve_folder,
+    Options, ParseOutcome,
+};
 pub use protocol::{
     check_params, is_actions, is_block, is_chips, is_choice, is_count, is_equivalent, is_flag,
     is_id, is_image_preview, is_message, is_number, is_saved, is_since, is_state, is_text, is_tree,
@@ -38,7 +41,7 @@ pub use protocol::{
     NOT_IN_USES, STATES, TIME_SCALE_ENV, UNAVAILABLE, VERSIONS,
 };
 pub use protocol::{time_scale, time_scale_from};
-pub use session::{an_older_app, Link, Run, TempDir, Transport};
+pub use session::{an_older_app, an_older_app_with_env, Link, Run, TempDir, Transport};
 
 #[cfg(test)]
 mod tests {

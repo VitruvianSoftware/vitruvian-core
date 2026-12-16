@@ -901,6 +901,36 @@ spec:
                     annotations:
                       summary: "Headscale ACL policy-sync has been paused for over 12h"
                       description: "The policy-sync sidecar on deploy/headscale has seen ConfigMap/headscale-policy-sync-pause for >12h, so HeadscalePolicySyncStale is suppressed and gitops/argocd/platform/headscale/policy.hujson is not being reconciled. Land the break-glass policy change in git and resume reconciliation with: bazel run //tools/gitops:headscale-policy-sync-resume."
+                  # Tailnet reachability, from the same exporter's node read
+                  # (headscale_subnet_route_serving{cidr}, headscale_node_online{name, ip}).
+                  # The subnet routes are how every tailnet device reaches the homelab LANs;
+                  # fedora, nuc9i5 and nuc9i9 are the control planes, which k8s-api.lab
+                  # resolves to directly. Both page the tailnet PagerDuty service.
+                  - alert: HeadscaleSubnetRouteDown
+                    expr: headscale_subnet_route_serving{cidr=~"10.44.86.0/24|192.168.86.0/24"} == 0
+                    for: 2m
+                    labels:
+                      severity: page
+                      pagerduty_service: tailnet
+                    annotations:
+                      summary: "Tailnet route {{ $labels.cidr }} is not being served"
+                      description: "No online Headscale node both advertises and has approved {{ $labels.cidr }} for 2m, so tailnet devices cannot reach anything on that LAN (every *.lab.ipv1337.dev name is on 10.44.86.0/24). The usual server is the homelab-subnet-router: bazel run //tools/gitops:logs -- -n headscale deploy/headscale-subnet-router. InternalEndpointDown is held back while this fires, so the internal probes only warn."
+                  # A pinned node offline, or gone from Headscale altogether while the
+                  # exporter is reading fine (absent alone would also fire when the
+                  # exporter is down, which HeadscaleKeyExporterDown already reports).
+                  - alert: HeadscalePinnedNodeOffline
+                    expr: |
+                      max by (name) (headscale_node_online{name=~"fedora|nuc9i5|nuc9i9"}) == 0
+                        or (absent(headscale_node_online{name="fedora"}) and on() (max(headscale_key_exporter_up) == 1))
+                        or (absent(headscale_node_online{name="nuc9i5"}) and on() (max(headscale_key_exporter_up) == 1))
+                        or (absent(headscale_node_online{name="nuc9i9"}) and on() (max(headscale_key_exporter_up) == 1))
+                    for: 5m
+                    labels:
+                      severity: page
+                      pagerduty_service: tailnet
+                    annotations:
+                      summary: "Control-plane node {{ $labels.name }} is off the tailnet"
+                      description: "Headscale has reported {{ $labels.name }} offline (or not listed at all) for 5m. k8s-api.lab.ipv1337.dev resolves to the control planes' tailnet addresses, so tailnet clients that pick this one cannot reach the Kubernetes API, and its node agent's ports are unreachable from CI. Check the node's tailscale node agent: bazel run //tools/gitops:logs -- -n headscale ds/headscale-node-agent, on the pod for that node."
 
                 # ── 10. Monitoring self ──────────────────────────────────────
                 - name: monitoring-self
@@ -1307,18 +1337,56 @@ spec:
                       description: "The connector link for device {{ $labels.device_id }} ended with replaced or a read error about {{ $value | humanize }} times in the last 15m. Calls are resent, so it can look fine while it flaps. See which: bazel run //tools/gitops:logs -- -n relay deploy/vitruvian-relay (the disconnect lines). If cloudflared and Envoy log nothing, the Cloudflare edge connections are the usual cause: roll the cloudflared pods (as on 2026-11-23, #5459)."
                 # Public URLs (blackbox-http job): PublicUrlDown PAGES when a
                 # watched URL has failed every probe for 5m. The instance label
-                # is the URL; namespace comes from the target's labels.
+                # is the URL; namespace, module and pagerduty_service come from
+                # the target's labels.
                 - name: public-urls
                   rules:
                   - alert: PublicUrlDown
                     expr: probe_success{job="blackbox-http"} == 0
                     for: 5m
+                    # No pagerduty_service here: each target sets its own in
+                    # the blackbox-http job, and a rule label would override it.
                     labels:
                       severity: page
-                      pagerduty_service: apps
                     annotations:
                       summary: "{{ $labels.instance }} is not answering"
-                      description: "Every probe of {{ $labels.instance }} from the cluster has failed for 5m (non-2xx, timeout, TLS or DNS failure). Open it in a browser first; for a GitHub Pages site check the repo's Pages settings still have the custom domain."
+                      description: "Every probe of {{ $labels.instance }} from the cluster has failed for 5m (an unexpected status for its {{ $labels.module }} module, a timeout, or a TLS or DNS failure). Open it in a browser first; for a GitHub Pages site check the repo's Pages settings still have the custom domain."
+                # Internal URLs over the tailnet (blackbox-tailnet job): probes of the
+                # *.lab.ipv1337.dev services and the Kubernetes API, sent through a
+                # Tailscale node in the cluster, so they fail when the tailnet path
+                # fails even though everything answers from inside the cluster.
+                # pagerduty_service and namespace come from the scrape target's labels.
+                #
+                # When the subnet route a probe travels (its subnet_cidr label) is not
+                # being served, HeadscaleSubnetRouteDown already pages for it, so the
+                # probe failures only warn (InternalEndpointDownViaTailnet) instead of
+                # paging once per app. If the route metric is missing altogether, the
+                # page is not held back. The k8s-api probe has no subnet_cidr and always
+                # pages.
+                - name: internal-urls
+                  rules:
+                  - alert: InternalEndpointDown
+                    expr: |
+                      probe_success{job="blackbox-tailnet"} == 0
+                        unless on(subnet_cidr)
+                      label_replace(headscale_subnet_route_serving == 0, "subnet_cidr", "$1", "cidr", "(.*)")
+                    for: 3m
+                    labels:
+                      severity: page
+                    annotations:
+                      summary: "{{ $labels.instance }} is not answering over the tailnet"
+                      description: "Every probe of {{ $labels.instance }} sent through the tailnet (blackbox-exporter-tailnet, namespace headscale) has failed for 3m, while the subnet route it uses is being served. Open it from a tailnet device first. If every internal URL is down at once, suspect the prober's own Tailscale sidecar: bazel run //tools/gitops:logs -- -n headscale deploy/blackbox-exporter-tailnet -c tailscale."
+                  - alert: InternalEndpointDownViaTailnet
+                    expr: |
+                      probe_success{job="blackbox-tailnet"} == 0
+                        and on(subnet_cidr)
+                      label_replace(headscale_subnet_route_serving == 0, "subnet_cidr", "$1", "cidr", "(.*)")
+                    for: 3m
+                    labels:
+                      severity: warning
+                    annotations:
+                      summary: "{{ $labels.instance }} unreachable over the tailnet: route {{ $labels.subnet_cidr }} is down"
+                      description: "{{ $labels.instance }} has failed every tailnet probe for 3m, and the subnet route it travels ({{ $labels.subnet_cidr }}) is not being served, so HeadscaleSubnetRouteDown is the page for this. It should clear when the route comes back; if it does not, the app is down too."
                 # -- 12. GitOps delivery (ArgoCD) -----------------------------
                 # The gap these close: on 2026-08-18 a bad key in a chart values
                 # file made ArgoCD unable to render the backstage Application at
@@ -1383,24 +1451,235 @@ spec:
                 # Public URLs probed by the blackbox exporter
                 # (gitops/argocd/platform/blackbox-exporter). Prometheus asks the
                 # exporter to fetch each target and records probe_success; the
-                # PublicUrlDown rule pages on it. Add a URL here to watch it;
-                # its labels name the app so Backstage lists the alert.
+                # PublicUrlDown rule pages on it. Every public HTTPRoute hostname under
+                # gitops/ must be here, or in blackbox-tailnet below if it is a
+                # *.lab name: prometheus_values_test fails otherwise. Each group's
+                # labels pick the blackbox module (__param_module), name the app's
+                # namespace so Backstage lists the alert, and name the PagerDuty
+                # service it pages (pagerduty_service, which PublicUrlDown passes on).
                 metrics_path: /probe
-                params:
-                  module: [http_2xx]
                 static_configs:
                   - targets:
                       - https://mini-games.vitruviansoftware.dev/
                       - https://mini-games-rooms.vitruviansoftware.dev/healthz
                     labels:
+                      __param_module: http_2xx
                       namespace: mini-party
+                      pagerduty_service: apps
+                  # POST-only routes: a GET is a 404 at the Gateway. An empty POST is
+                  # refused by the app itself (400 from the receiver, 401 from Sentry),
+                  # which proves the route and the backend are both there.
+                  - targets:
+                      - https://github-otel.ipv1337.dev/events
+                    labels:
+                      __param_module: http_post_4xx_2xx
+                      namespace: cicd-telemetry
+                      pagerduty_service: apps
+                  - targets:
+                      - https://sentry-ingest.ipv1337.dev/api/1/envelope/
+                    labels:
+                      __param_module: http_post_4xx_2xx
+                      namespace: sentry
+                      pagerduty_service: sentry
+                  - targets:
+                      - https://sentry-api.ipv1337.dev/api/0/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: sentry
+                      pagerduty_service: sentry
+                  # The tailnet's control server and its admin UI: down means no device
+                  # can join or log in, so they page the tailnet service. Headplane
+                  # answers / with a redirect to /admin over plain http, so take that
+                  # first answer rather than following it.
+                  - targets:
+                      - https://headscale.ipv1337.dev/health
+                    labels:
+                      __param_module: http_2xx
+                      namespace: headscale
+                      pagerduty_service: tailnet
+                  - targets:
+                      - https://headplane.ipv1337.dev/
+                    labels:
+                      __param_module: http_3xx_2xx
+                      namespace: headscale
+                      pagerduty_service: tailnet
+                  - targets:
+                      - https://grafana-api.ipv1337.dev/api/health
+                    labels:
+                      __param_module: http_2xx
+                      namespace: grafana
+                      pagerduty_service: grafana
+                  - targets:
+                      - https://stats.vitruviansoftware.dev/script.js
+                    labels:
+                      __param_module: http_2xx
+                      namespace: umami
+                      pagerduty_service: umami
+                  - targets:
+                      - https://auth.ipv1337.dev/debug/healthz
+                    labels:
+                      __param_module: http_2xx
+                      namespace: zitadel
+                      pagerduty_service: zitadel
+                  - targets:
+                      - https://backstage.vitruviansoftware.dev/healthcheck
+                    labels:
+                      __param_module: http_2xx
+                      namespace: backstage
+                      pagerduty_service: backstage
+                  # The relay keeps /healthz off its public route; / is its public page.
+                  - targets:
+                      - https://relay.vitruviansoftware.dev/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: relay
+                      pagerduty_service: relay
+                  - targets:
+                      - https://godseye.ipv1337.dev/healthz
+                    labels:
+                      __param_module: http_2xx
+                      namespace: gods-eye-view
+                      pagerduty_service: apps
+                  - targets:
+                      - https://ntfy.ipv1337.dev/v1/health
+                    labels:
+                      __param_module: http_2xx
+                      namespace: ntfy
+                      pagerduty_service: apps
+                  - targets:
+                      - https://storybook.vitruviansoftware.dev/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: storybook
+                      pagerduty_service: apps
+                  - targets:
+                      - https://tinkerglass.ipv1337.dev/healthz
+                    labels:
+                      __param_module: http_2xx
+                      namespace: tinkerglass
+                      pagerduty_service: apps
+                  - targets:
+                      - https://status.ipv1337.dev/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: uptime-kuma
+                      pagerduty_service: apps
+                  - targets:
+                      - https://buzz.ipv1337.dev/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: buzz
+                      pagerduty_service: apps
+                  # The Slack MCP server keeps /health off its public route.
+                  - targets:
+                      - https://vitruvian-slack-mcp.ipv1337.dev/.well-known/oauth-protected-resource
+                    labels:
+                      __param_module: http_2xx
+                      namespace: mcp-slack
+                      pagerduty_service: apps
+                  # Behind Cloudflare Access: the first answer is Access's redirect to
+                  # its login page, so this proves the hostname and Access answer, not
+                  # whoami itself.
+                  - targets:
+                      - https://whoami.ipv1337.dev/
+                    labels:
+                      __param_module: http_3xx_2xx
+                      namespace: whoami
+                      pagerduty_service: apps
                 relabel_configs:
                 - source_labels: [__address__]
                   target_label: __param_target
                 - source_labels: [__param_target]
                   target_label: instance
+                - source_labels: [__param_module]
+                  target_label: module
                 - target_label: __address__
                   replacement: blackbox-exporter.monitoring.svc:9115
+              - job_name: 'blackbox-tailnet'
+                # Internal URLs probed the way a device on the tailnet reaches them:
+                # through blackbox-exporter-tailnet (namespace headscale), whose
+                # Tailscale sidecar carries every request. InternalEndpointDown pages
+                # on it. The labels work as in blackbox-http, plus subnet_cidr.
+                #
+                # *.lab.ipv1337.dev resolves to the Gateway at 10.44.86.211, reached
+                # through the subnet route 10.44.86.0/24; subnet_cidr names that route.
+                # When the route itself is down, HeadscaleSubnetRouteDown pages and
+                # these probes only warn (InternalEndpointDownViaTailnet), so one
+                # outage is one page.
+                metrics_path: /probe
+                static_configs:
+                  - targets:
+                      - https://argocd.lab.ipv1337.dev/healthz
+                    labels:
+                      __param_module: http_2xx
+                      namespace: argocd
+                      pagerduty_service: argocd
+                      subnet_cidr: 10.44.86.0/24
+                  - targets:
+                      - https://grafana.lab.ipv1337.dev/api/health
+                    labels:
+                      __param_module: http_2xx
+                      namespace: grafana
+                      pagerduty_service: grafana
+                      subnet_cidr: 10.44.86.0/24
+                  - targets:
+                      - https://sentry.lab.ipv1337.dev/_health/
+                    labels:
+                      __param_module: http_2xx
+                      namespace: sentry
+                      pagerduty_service: sentry
+                      subnet_cidr: 10.44.86.0/24
+                  - targets:
+                      - https://umami.lab.ipv1337.dev/api/heartbeat
+                    labels:
+                      __param_module: http_2xx
+                      namespace: umami
+                      pagerduty_service: umami
+                      subnet_cidr: 10.44.86.0/24
+                  # An MCP endpoint: a GET opens an event stream that never
+                  # ends, so probe it with an empty POST (the server's 400).
+                  - targets:
+                      - https://minio-mcp.lab.ipv1337.dev/mcp
+                    labels:
+                      __param_module: http_post_4xx_2xx
+                      namespace: minio-mcp
+                      pagerduty_service: apps
+                      subnet_cidr: 10.44.86.0/24
+                  - targets:
+                      - https://pushgateway.lab.ipv1337.dev/-/healthy
+                    labels:
+                      __param_module: http_2xx
+                      namespace: monitoring
+                      pagerduty_service: apps
+                      subnet_cidr: 10.44.86.0/24
+                  # OTLP/HTTP only takes POST: the collector's 405 to a GET proves it
+                  # answered (a missing route or backend is Envoy's 404 or 503).
+                  - targets:
+                      - https://otel.lab.ipv1337.dev/v1/traces
+                    labels:
+                      __param_module: http_4xx_ok
+                      namespace: opentelemetry
+                      pagerduty_service: apps
+                      subnet_cidr: 10.44.86.0/24
+                  # k8s-api.lab.ipv1337.dev resolves to the three control planes' own
+                  # tailnet addresses, so this goes straight to them rather than through
+                  # a subnet route: no subnet_cidr, so the route alert never holds it
+                  # back. HeadscalePinnedNodeOffline covers those nodes dropping off.
+                  - targets:
+                      - https://k8s-api.lab.ipv1337.dev:6443/livez
+                    labels:
+                      __param_module: k8s_api_livez
+                      namespace: default
+                      pagerduty_service: k8s-api
+                relabel_configs:
+                - source_labels: [__address__]
+                  target_label: __param_target
+                - source_labels: [__param_target]
+                  target_label: instance
+                - source_labels: [__param_module]
+                  target_label: module
+                - target_label: __address__
+                  replacement: blackbox-exporter-tailnet.headscale.svc.cluster.local:9115
               - job_name: 'node-exporter'
                 kubernetes_sd_configs:
                   - role: endpoints
