@@ -45,8 +45,20 @@ reach a computer, so they work with every computer offline.
 |---|---|---|
 | `check_request` | The result of a request that was waiting for approval (any computer of the caller's) | its own (600/min) |
 | `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, `this_endpoint` (the one the address is for), and `platform` ("macOS 27.3, arm64") for a computer that is connected and said one; left out otherwise (the relay does not keep it) | 60/min, shared with `relay_help` |
-| `relay_help` | A short guide: what the relay is, tool groups, approvals and `check_request`, several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
+| `relay_help` | A short guide: what the relay is, tool groups, approvals and long calls (`get_tool_result`), several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
+| `get_tool_result` | The status or result of a call that answered "still running" or "waiting for you to allow this", by its `call_id` (any computer of the caller's). Running: how long, and to ask again rather than resend; waiting: the approval text; finished: exactly what the call answered. Same lookup and rules as `check_request`, which keeps working as it was | the `check_request` one |
+| `list_remote_tool_calls` | The caller's calls the relay is holding past their request's wait: `call_id`, computer, tool, state (`running`, `waiting_for_approval`, `finished`, `finished_with_error`), seconds since it started, and `kept`. Newest first, at most 50. Never arguments or results. Optional `device` (id or exact name) for one computer | the `check_request` one |
+| `keep_tool_result` | Panels only (`_meta.ui.visibility: ["app"]`): keeps a held call's result for 30 minutes after it finished instead of 5, even once handed over, so `get_tool_result` can read it again. At most 10 kept results and 8 MiB per person and 32 MiB across the relay (a call still running counts as 4 MiB, the largest result); past a cap it is refused in plain words, never by dropping someone else's | the `check_request` one |
+| `who_am_i` | The caller's account id (the relay is given no name or email), their computers and whether each is online, their calls in the last 30 days (the activity list is kept 30 days, so it cannot count further), and the per-minute limits. There is no monthly quota, so no usage percentage | as `list_devices` |
+
+A computer's call that has not finished after 12 seconds (under the ~15 s
+after which Claude gives up and sends it again) answers "still running" with
+its `call_id`, as text and in `_meta["io.vitruvian/call_id"]`, and is not an
+error. The call goes on, parked: `get_tool_result` reads it, an identical
+retry joins it, and a cancel on a request that joined it still stops it. A
+dialog that opens before then keeps its own earlier reply (at 10 s), which now
+names `get_tool_result` too. The relay's own tools are never answered this way.
 
 A computer's own tool with one of these names is dropped from the list (and
 logged, `tool_dropped`): the relay answers the name itself. A computer's tool that
@@ -143,9 +155,9 @@ approval" text use it, and approval stays with that computer's connector. A
 computer is looked up (so made-up names cannot hammer the database), and gives
 the place back if it joins a call that is already open. A call with an
 unknown `device` therefore still counts against the per-person call allowance.
-A `request_id` belongs
-to the person, so `check_request` finds it whichever computer it ran on, and
-never for anyone else.
+A `request_id` (the same id as a `call_id`) belongs
+to the person, so `check_request` and `get_tool_result` find it whichever
+computer it ran on, and never for anyone else.
 
 Settings come from the environment (`src/config.rs`): `PUBLIC_URL`,
 `ISSUER`, `PROJECT_ID`, `MCP_CLIENT_IDS`, `CONNECTOR_CLIENT_ID`,
@@ -291,8 +303,11 @@ One person must never reach another's computer or request.
 request is byte for byte what she is told about one that does not exist, and
 that Bob's side is untouched. There are two checks, and each is the only place
 its question is decided: `App::owned_device` for every route that names a
-computer, and `Mcp::owned_request` for every request id. Naming a computer in the `device`
-argument or listing computers goes through a third, `Mcp::owned_devices`.
+computer, and `Mcp::owned_request` for every request id (`check_request`,
+`get_tool_result`, `keep_tool_result`); `list_remote_tool_calls` lists through
+`Mcp::held_calls`, the same question for a list. Naming a computer in the `device`
+argument or listing computers (`list_devices`, `who_am_i`) goes through a third,
+`Mcp::owned_devices`.
 
 ```
 bazel test //apps/suites/vitruvian-relay/relay:vitruvian_relay_isolation_test
@@ -304,7 +319,7 @@ A check that cannot fail would prove nothing, so each check has a canary: the
 same tests built against a relay with that one check broken on purpose (the
 `relay_broken_ownership` cfg breaks `App::owned_device` and
 `Mcp::owned_devices`, and `relay_broken_request_ownership` breaks
-`Mcp::owned_request`), run by `tests/expect_failure.sh`. A canary passes only if
+`Mcp::owned_request` and `Mcp::held_calls`), run by `tests/expect_failure.sh`. A canary passes only if
 the tests named for its break all fail, and some other test still passes (so
 the failures are the break being noticed, not the database being down).
 
@@ -318,10 +333,13 @@ the failures are the break being noticed, not the database being down).
   `device_argument_with_bobs_device_name`,
   `device_argument_with_a_shared_name_is_alices_own`,
   `list_devices_never_shows_bobs_devices`,
-  `reading_a_panel_never_reaches_bobs_computer` and
-  `listing_resources_never_shows_bobs_panels`.
-- The request canary (`Mcp::owned_request`) must fail
-  `check_request_with_bobs_request_id`.
+  `reading_a_panel_never_reaches_bobs_computer`,
+  `listing_resources_never_shows_bobs_panels` and
+  `who_am_i_never_shows_bobs_computers_or_calls`.
+- The request canary (`Mcp::owned_request` and `Mcp::held_calls`) must fail
+  `check_request_with_bobs_request_id`, `get_tool_result_with_bobs_call_id`,
+  `keep_tool_result_with_bobs_call_id` and
+  `list_remote_tool_calls_never_shows_bobs_calls`.
 
 Other isolation tests are not protected by a canary, because something else
 holds even when those two checks are broken, and they pass in both canaries:

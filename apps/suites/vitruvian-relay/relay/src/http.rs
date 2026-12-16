@@ -217,6 +217,10 @@ pub struct Timing {
     /// "waiting" with a request id (and how long each `check_request`
     /// waits). Under the ~15 s after which Claude gives up on a call.
     pub approval_reply: Duration,
+    /// How long a request waits for a computer's call before it answers
+    /// "still running" with its `call_id` (`get_tool_result` reads it later).
+    /// Under the ~15 s after which Claude gives up, above `approval_reply`.
+    pub background_reply: Duration,
     /// How long an identical request can still join a call.
     pub rejoin_window: Duration,
     /// How long the result of a call nobody took is kept.
@@ -283,6 +287,7 @@ impl Default for Timing {
             ack_timeout: ACK_TIMEOUT,
             reconnect_grace: RECONNECT_GRACE,
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
+            background_reply: Duration::from_secs(crate::parked::BACKGROUND_REPLY_SECS),
             rejoin_window: Duration::from_secs(REJOIN_WINDOW_SECS),
             parked_result: Duration::from_secs(PARKED_RESULT_SECS),
             max_clock_skew_secs: 60,
@@ -442,7 +447,8 @@ impl App {
             timing.approval_reply,
             timing.rejoin_window,
             timing.parked_result,
-        );
+        )
+        .with_background_reply(timing.background_reply);
         if let Some(feed) = &status {
             mcp_server = mcp_server.with_status(feed.clone());
         }

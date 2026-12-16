@@ -325,6 +325,31 @@ pub async fn store_contract(store: &dyn Store) {
     store.record_activity(&unknown).await.unwrap();
     assert_eq!(store.activity_of(&alice, None, 1).await, Ok(vec![unknown]));
 
+    // --- count since: from the time given (inclusive), only the person's
+    let since = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+    assert_eq!(
+        store.activity_count_since(&alice, since(0)).await,
+        Ok(4),
+        "t1, t2, t3, t4"
+    );
+    assert_eq!(
+        store.activity_count_since(&alice, since(2000)).await,
+        Ok(3),
+        "t3 (at exactly 2000), t2, t4"
+    );
+    assert_eq!(store.activity_count_since(&alice, since(4001)).await, Ok(0));
+    assert_eq!(
+        store.activity_count_since(&bob, since(0)).await,
+        Ok(1),
+        "nobody counts another person's calls"
+    );
+    assert_eq!(
+        store
+            .activity_count_since(&format!("nobody-{}", random_id()), since(0))
+            .await,
+        Ok(0)
+    );
+
     // --- purge: takes what is older than the time given, says how many
     let purged = store
         .purge_activity_before(UNIX_EPOCH + Duration::from_secs(2500))

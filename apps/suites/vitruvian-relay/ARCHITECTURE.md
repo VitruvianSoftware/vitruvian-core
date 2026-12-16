@@ -168,9 +168,17 @@ connection has dropped. Your rules decide `job_start` exactly as they decide a
 terminal command ([Background jobs](./connector/README.md#background-jobs)).
 
 If you take a while to answer the dialog, Claude can come back for the result
-later with the relay's own tool, `check_request`. AI apps that can show MCP
-App cards also get a live approval card while it waits; others just see the
-text answer.
+later with the relay's own tool, `get_tool_result` (or the older
+`check_request`). AI apps that can show MCP App cards also get a live approval
+card while it waits; others just see the text answer.
+
+A call that is simply slow works the same way. If it has not finished after
+12 seconds (Claude gives up on a call at about 15 and sends it again), the
+relay answers "still running" with the call's id, the call carries on, and
+Claude reads it later with `get_tool_result`; `list_remote_tool_calls` lists
+the ones still held. The relay keeps a finished result in memory for 5
+minutes, or 30 when a tool panel asks it to (`keep_tool_result`), then drops
+it.
 
 ## Who decides what
 

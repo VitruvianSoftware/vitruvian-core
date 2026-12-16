@@ -37,7 +37,7 @@ use crate::dashboard::pages::iso_utc;
 use crate::devices::DeviceRecord;
 use crate::help::{help_text, RELAY_HELP};
 use crate::parked::{
-    CallHandle, Delivery, Fetch, Outcome, Owned, ParkedCalls, RejoinKey, RequestId, UNKNOWN_REQUEST,
+    CallHandle, Delivery, Outcome, Owned, ParkedCalls, RejoinKey, RequestId, BACKGROUND_REPLY_SECS,
 };
 use crate::ratelimit::{
     RateLimit, OWN_TOOLS_BURST, OWN_TOOLS_PER_MINUTE_PER_USER, RATE_LIMITED_MESSAGE,
@@ -53,6 +53,12 @@ use crate::store::{
     ActivityRow, Store, StoreError, STORE_UNAVAILABLE_OUTCOME, UNAVAILABLE_MESSAGE,
 };
 use crate::{log_event, random_id, LogSink};
+
+mod background;
+use background::{background_text, with_call_id, Asked};
+pub use background::{
+    CALL_ID_META, GET_TOOL_RESULT, KEEP_TOOL_RESULT, LIST_REMOTE_TOOL_CALLS, WHO_AM_I,
+};
 
 /// The revisions `initialize` agrees to, newest first: the handshake-and-
 /// session ones. The stateless revision is never agreed here; a client that
@@ -227,11 +233,11 @@ fn place(device: Option<&DeviceRecord>) -> String {
 /// The reply that says a request is waiting for approval; `place` is where
 /// the computer is named ([`place`]).
 fn waiting_text(place: &str, id: &RequestId) -> String {
+    let id = id.as_str();
     format!(
-        "Waiting for you to allow this on {place}. Call {CHECK_REQUEST} with \
-         request_id \"{}\" to get the result. The request is cancelled if nobody \
-         answers within 60 seconds.",
-        id.as_str()
+        "Waiting for you to allow this on {place}. Call {GET_TOOL_RESULT} with \
+         call_id \"{id}\" to get the result ({CHECK_REQUEST} with request_id \"{id}\" \
+         works too). The request is cancelled if nobody answers within 60 seconds."
     )
 }
 
@@ -370,7 +376,10 @@ enum Resolved {
 /// loop may call fast: a refusal for going too fast is not put in the
 /// person's activity list.
 fn relay_polled(tool: &str) -> bool {
-    tool == CHECK_REQUEST || tool == LIST_DEVICES || tool == RELAY_HELP
+    tool == CHECK_REQUEST
+        || tool == LIST_DEVICES
+        || tool == RELAY_HELP
+        || background::TOOLS.contains(&tool)
 }
 
 fn text_result(text: &str, is_error: bool) -> Value {
@@ -464,6 +473,9 @@ pub struct Mcp {
     /// How long a request waits for an approval dialog before it answers
     /// "waiting" (and how long each `check_request` waits).
     approval_reply: Duration,
+    /// How long a request waits for a computer's call before it answers
+    /// "still running" with its `call_id` ([`BACKGROUND_REPLY_SECS`]).
+    background_reply: Duration,
     /// Status pushes, when they are on: the relay's own `wait_for_status`
     /// and `recent_status` tools read this. None: the tools are not listed.
     status: Option<Arc<StatusFeed>>,
@@ -723,6 +735,7 @@ impl Mcp {
                 Duration::from_secs(PARKED_RESULT_SECS),
             ),
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
+            background_reply: Duration::from_secs(BACKGROUND_REPLY_SECS),
             status: None,
             panel_routes: Mutex::new(HashMap::new()),
             panel_seq: std::sync::atomic::AtomicU64::new(0),
@@ -748,6 +761,21 @@ impl Mcp {
     ) -> Self {
         self.approval_reply = approval_reply;
         self.parked = ParkedCalls::new(rejoin_window, result_ttl);
+        self
+    }
+
+    /// How long a request waits for a computer's call before it answers
+    /// "still running" (tests; [`BACKGROUND_REPLY_SECS`] in production).
+    pub fn with_background_reply(mut self, wait: Duration) -> Self {
+        self.background_reply = wait;
+        self
+    }
+
+    /// How long a result `keep_tool_result` kept stays (tests;
+    /// [`crate::parked::KEPT_RESULT_SECS`] in production). After
+    /// [`Mcp::with_parking`], which starts the table afresh.
+    pub fn with_kept_result(mut self, ttl: Duration) -> Self {
+        self.parked = self.parked.clone().with_kept_ttl(ttl);
         self
     }
 
@@ -1083,6 +1111,7 @@ impl Mcp {
         };
         let device_id = device_id.as_str();
         let mut own = vec![CHECK_REQUEST, LIST_DEVICES, RELAY_HELP];
+        own.extend(background::TOOLS);
         if self.status.is_some() {
             own.extend([WAIT_FOR_STATUS, RECENT_STATUS]);
         }
@@ -1106,6 +1135,7 @@ impl Mcp {
         list.push(check_request_def());
         list.push(list_devices_def());
         list.push(relay_help_def());
+        list.extend(background::defs());
         if self.status.is_some() {
             list.push(wait_for_status_def());
             list.push(recent_status_def());
@@ -1493,9 +1523,13 @@ impl Mcp {
             arguments.to_string().len(),
             "parked",
         );
+        // When the request came in, on the clock tokio's timers read: the
+        // approval and background replies count from here.
+        let started = tokio::time::Instant::now();
         let relays_own = tool == CHECK_REQUEST
             || tool == LIST_DEVICES
             || tool == RELAY_HELP
+            || background::TOOLS.contains(&tool)
             || (self.status.is_some() && is_status_tool(tool));
         // A computer's tool may carry a `device` argument: whether it is the
         // relay's or the tool's own is decided below, after the limit is spent.
@@ -1550,6 +1584,11 @@ impl Mcp {
             };
             log.result_bytes = result["content"].to_string().len();
             return rpc_result(id, result);
+        }
+        if background::TOOLS.contains(&tool) {
+            return self
+                .background_tool(id, tool, &arguments, endpoint, caller, &mut log, delivery)
+                .await;
         }
         // `device` is the relay's argument, not the computer's: it comes out
         // before the call is made, so the retry key and the byte count are
@@ -1621,7 +1660,6 @@ impl Mcp {
         }
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let key = session.map(|s| (s.to_string(), id.to_string()));
-        let started = log.started;
         let call_id = random_id();
         if let Some(key) = &key {
             let mut map = self.in_flight.lock().unwrap();
@@ -1684,13 +1722,19 @@ impl Mcp {
         };
         // The call has its own task: if this request is dropped (the AI app
         // gave up), the call goes on, parked. Only a cancel stops it.
-        let reply_at = tokio::time::Instant::from_std(started + self.approval_reply);
+        let reply_at = started + self.approval_reply;
+        let background_at = started + self.background_reply;
         enum Ended {
             Cancelled,
             Finished(Outcome),
             // A dialog is open and the AI app's patience is running out.
             Approval,
+            // No dialog, and the call is still going as the AI app's patience
+            // runs out: it goes on in the background.
+            Background,
         }
+        // In this order when more than one is ready: a cancel wins, then the
+        // answer, then an open dialog's reply, then "still running".
         let ended = tokio::select! {
             biased;
             Ok(()) = &mut cancel_rx => Ended::Cancelled,
@@ -1699,6 +1743,7 @@ impl Mcp {
                 tokio::time::sleep_until(reply_at).await;
                 joined.handle.approval_open().await;
             } => Ended::Approval,
+            () = tokio::time::sleep_until(background_at) => Ended::Background,
         };
         match ended {
             Ended::Cancelled => {
@@ -1721,7 +1766,30 @@ impl Mcp {
                 let place = self.place_of(device_id).await;
                 rpc_result(
                     id,
-                    text_result(&waiting_text(&place, &joined.request_id), false),
+                    with_call_id(
+                        text_result(&waiting_text(&place, &joined.request_id), false),
+                        &joined.request_id,
+                    ),
+                )
+            }
+            Ended::Background => {
+                // Exactly as the approval reply: the id is out, the call
+                // stays parked (a cancel on a request that joins it still
+                // stops it; an identical request still joins it), and what
+                // the panel memory holds stays as it is.
+                log.outcome = if joined.rejoined {
+                    "rejoined"
+                } else {
+                    "running_in_background"
+                };
+                waiting.park();
+                let place = self.place_of(device_id).await;
+                rpc_result(
+                    id,
+                    with_call_id(
+                        text_result(&background_text(&place, &joined.request_id), false),
+                        &joined.request_id,
+                    ),
                 )
             }
             Ended::Finished(outcome_) => {
@@ -1769,7 +1837,9 @@ impl Mcp {
     }
 
     /// The relay's own `check_request` tool: the result of a request that
-    /// was waiting for approval. Waits up to `approval_reply` for it.
+    /// was waiting for approval. Waits up to `approval_reply` for it. The
+    /// same lookup and rules as `get_tool_result` ([`Mcp::fetch_result`]),
+    /// with its older words for a call still running.
     async fn check_request(
         &self,
         id: Value,
@@ -1786,49 +1856,8 @@ impl Mcp {
             );
         };
         let request_id = RequestId::parse(request_id);
-        // An id that is not this person's gets the answer for an id that
-        // never was.
-        let Some(owned) = self.owned_request(&caller.subject, &request_id) else {
-            log.outcome = UNKNOWN_REQUEST_OUTCOME;
-            return rpc_result(id, text_result(UNKNOWN_REQUEST, true));
-        };
-        // Waits on the request `owned_request` returned, and does not ask
-        // whose it is again: that was decided once, above.
-        match ParkedCalls::wait_for(&owned, self.approval_reply).await {
-            Fetch::Done(done) => {
-                *delivery = Some(self.parked.delivery(&request_id));
-                match done {
-                    Ok(r) => {
-                        log.result_bytes = r.content.to_string().len();
-                        log.outcome = if r.is_error { "tool_error" } else { "ok" };
-                        rpc_result(id, json!({"content": r.content, "isError": r.is_error}))
-                    }
-                    Err(e) => {
-                        log.outcome = outcome(e);
-                        let said = self.failure_text(e, &owned.device_id).await;
-                        rpc_result(id, text_result(&said, true))
-                    }
-                }
-            }
-            Fetch::Waiting => {
-                // Only a call whose device reported a dialog is "waiting for
-                // you": one that never did is still being worked on.
-                let place = self.place_of(&owned.device_id).await;
-                let text = if owned.handle().approval_reported() {
-                    log.outcome = "waiting_approval";
-                    waiting_text(&place, &request_id)
-                } else {
-                    log.outcome = "still_working";
-                    still_working_text(&place, &request_id)
-                };
-                rpc_result(id, text_result(&text, false))
-            }
-            // Expired while it was waited for.
-            Fetch::Unknown => {
-                log.outcome = UNKNOWN_REQUEST_OUTCOME;
-                rpc_result(id, text_result(UNKNOWN_REQUEST, true))
-            }
-        }
+        self.fetch_result(id, &request_id, Asked::CheckRequest, caller, log, delivery)
+            .await
     }
 
     /// The person's own computers, oldest first: the single check behind
@@ -1976,6 +2005,7 @@ impl Drop for Waiting<'_> {
 mod tests {
     use super::*;
     use crate::devices::NewDevice;
+    use crate::parked::UNKNOWN_REQUEST;
     use crate::store::MemStore;
     use tokio::sync::mpsc;
     use vitruvian_relay_protocol::{CallResult, ToConnector, ToolDef};
@@ -2386,7 +2416,15 @@ mod tests {
         let (off, _) = mcp();
         assert_eq!(
             names(&ask(&off, list.clone()).await),
-            vec![CHECK_REQUEST, LIST_DEVICES, RELAY_HELP]
+            vec![
+                CHECK_REQUEST,
+                LIST_DEVICES,
+                RELAY_HELP,
+                GET_TOOL_RESULT,
+                LIST_REMOTE_TOOL_CALLS,
+                KEEP_TOOL_RESULT,
+                WHO_AM_I
+            ]
         );
 
         let (on, reg) = mcp();
@@ -2410,6 +2448,10 @@ mod tests {
                 CHECK_REQUEST,
                 LIST_DEVICES,
                 RELAY_HELP,
+                GET_TOOL_RESULT,
+                LIST_REMOTE_TOOL_CALLS,
+                KEEP_TOOL_RESULT,
+                WHO_AM_I,
                 WAIT_FOR_STATUS,
                 RECENT_STATUS
             ]
@@ -2667,9 +2709,10 @@ mod tests {
         let id = RequestId::parse("r_0000000000000001");
         assert_eq!(
             waiting_text(&place(None), &id),
-            "Waiting for you to allow this on your computer. Call check_request with \
-             request_id \"r_0000000000000001\" to get the result. The request is \
-             cancelled if nobody answers within 60 seconds."
+            "Waiting for you to allow this on your computer. Call get_tool_result with \
+             call_id \"r_0000000000000001\" to get the result (check_request with \
+             request_id \"r_0000000000000001\" works too). The request is cancelled if \
+             nobody answers within 60 seconds."
         );
         assert_eq!(
             still_working_text(&place(None), &id),
@@ -2718,7 +2761,7 @@ mod tests {
         )
         .await;
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 8);
         assert_eq!(tools[0]["name"], "read_file");
         assert!(tools[0].get("_meta").is_none());
 

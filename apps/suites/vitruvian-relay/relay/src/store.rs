@@ -226,6 +226,13 @@ pub trait Store: Send + Sync {
         device: Option<&str>,
         limit: u32,
     ) -> Result<Vec<ActivityRow>, StoreError>;
+    /// How many calls a person has recorded at or after `since` (`who_am_i`'s
+    /// count). Only theirs.
+    async fn activity_count_since(
+        &self,
+        owner_sub: &str,
+        since: SystemTime,
+    ) -> Result<u64, StoreError>;
     /// Deletes calls recorded before `t`; how many.
     async fn purge_activity_before(&self, t: SystemTime) -> Result<u64, StoreError>;
     /// Puts a person on the waitlist if they are not on it, and returns their
@@ -531,6 +538,19 @@ impl Store for MemStore {
             .take(limit as usize)
             .map(|(_, r)| r.clone())
             .collect())
+    }
+
+    async fn activity_count_since(
+        &self,
+        owner_sub: &str,
+        since: SystemTime,
+    ) -> Result<u64, StoreError> {
+        self.check()?;
+        let m = self.inner.lock().unwrap();
+        Ok(m.activity
+            .iter()
+            .filter(|r| r.owner_sub == owner_sub && r.at >= since)
+            .count() as u64)
     }
 
     async fn purge_activity_before(&self, t: SystemTime) -> Result<u64, StoreError> {
@@ -1180,6 +1200,27 @@ impl Store for PgStore {
                 outcome: r.get("outcome"),
             })
             .collect())
+    }
+
+    async fn activity_count_since(
+        &self,
+        owner_sub: &str,
+        since: SystemTime,
+    ) -> Result<u64, StoreError> {
+        let c = self.client("activity_count_since").await?;
+        // activity_owner_at_idx (owner_sub, at DESC) answers this.
+        let row = self
+            .timed(
+                "activity_count_since",
+                c.deadline,
+                c.query_one(
+                    "SELECT count(*) AS n FROM activity WHERE owner_sub = $1 AND at >= $2",
+                    &[&owner_sub, &since],
+                ),
+            )
+            .await?;
+        let n: i64 = row.get("n");
+        Ok(u64::try_from(n).unwrap_or(0))
     }
 
     async fn purge_activity_before(&self, t: SystemTime) -> Result<u64, StoreError> {

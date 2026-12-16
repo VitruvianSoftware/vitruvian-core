@@ -25,24 +25,28 @@
 //! - an identical request (same person, device, tool and arguments) while
 //!   the call is open, or finished but not yet handed to anyone, joins it
 //!   instead of starting a second one;
-//! - a request id given out with the "waiting" reply lets the person fetch
-//!   the result with the relay's `check_request` tool.
+//! - a request id given out with the "waiting" or "still running" reply
+//!   (the `call_id`) lets the person fetch the result with the relay's
+//!   `get_tool_result` tool (or the older `check_request`).
 //!
 //! Every call is entered here as it starts (so a retry can find it), and
 //! leaves again when its answer is handed over, unless it was parked: its
 //! request went away, or its id was given out. Parked results are kept for
-//! `result_ttl` after they finish, then dropped.
+//! `result_ttl` after they finish, then dropped; a result a panel asked the
+//! relay to keep (`keep_tool_result`) for `kept_ttl`, within the caps below.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Once, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ring::digest;
 use serde_json::Value;
 use tokio::sync::watch;
 use tokio::task::AbortHandle;
-use vitruvian_relay_protocol::{Call, CallResult};
+// The clock tokio's timers read: the call path's `sleep_until` takes it.
+use tokio::time::Instant;
+use vitruvian_relay_protocol::{Call, CallResult, MAX_FRAME_BYTES};
 
 use crate::random_id;
 use crate::registry::{CallError, Registry};
@@ -54,6 +58,65 @@ pub type Outcome = Result<CallResult, CallError>;
 /// One text for all three, so an id says nothing about whose it is.
 pub const UNKNOWN_REQUEST: &str =
     "That request has finished or expired. Send the original request again.";
+
+/// How long a request waits for a computer's call before it answers "still
+/// running" with the call's id (`get_tool_result` fetches the result). Under
+/// the ~15 s after which Claude gives up on a call and sends it again, and
+/// above the approval reply (10 s), so a dialog that opens in time keeps its
+/// own reply.
+pub const BACKGROUND_REPLY_SECS: u64 = 12;
+// Checked as the relay is built: above the approval reply, under Claude's ~15 s.
+const _: () = assert!(
+    BACKGROUND_REPLY_SECS > vitruvian_relay_protocol::APPROVAL_REPLY_SECS
+        && BACKGROUND_REPLY_SECS < 15
+);
+
+/// How long a result a panel asked the relay to keep (`keep_tool_result`)
+/// stays after the call finished, instead of `PARKED_RESULT_SECS`.
+pub const KEPT_RESULT_SECS: u64 = 1800;
+
+/// Most results one person can have kept for the longer time at once. A
+/// panel keeps the result of something the person ran from it by hand; ten
+/// within half an hour is plenty, and the cap stops a loop from piling them
+/// up.
+pub const MAX_KEPT_PER_PERSON: usize = 10;
+
+/// Most bytes of kept results one person can hold: two results of the
+/// largest size a computer can send ([`MAX_FRAME_BYTES`], 4 MiB). A call
+/// still running counts as that size until it finishes, since nothing it
+/// sends can be bigger.
+pub const MAX_KEPT_BYTES_PER_PERSON: usize = 2 * MAX_FRAME_BYTES;
+
+/// Most bytes of kept results across everyone: a quarter of the relay pod's
+/// 128 MiB memory limit (deploy/chart/values.yaml), so kept results can
+/// never starve the calls themselves. Past it a keep is refused; nobody
+/// else's result is ever dropped to make room.
+pub const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
+
+/// What a keep is refused with. Plain words, and what to do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeepRefused {
+    /// The id is unknown, expired or someone else's (the caller says
+    /// [`UNKNOWN_REQUEST`]).
+    Unknown,
+    /// The person already has [`MAX_KEPT_PER_PERSON`] kept.
+    TooMany,
+    /// It would take the person past [`MAX_KEPT_BYTES_PER_PERSON`].
+    TooBigForYou,
+    /// It would take the relay past [`MAX_KEPT_BYTES`].
+    RelayFull,
+}
+
+impl KeepRefused {
+    pub fn message(self) -> &'static str {
+        match self {
+            KeepRefused::Unknown => UNKNOWN_REQUEST,
+            KeepRefused::TooMany => "You already have 10 results kept, the most the relay keeps for one person. One frees up when it reaches 30 minutes after it finished.",
+            KeepRefused::TooBigForYou => "Your kept results already take up as much room as the relay keeps for one person (8 MiB). One frees up when it reaches 30 minutes after it finished.",
+            KeepRefused::RelayFull => "The relay is keeping as many results as it has room for right now. Try again in a few minutes; until then the result is kept for the usual 5 minutes.",
+        }
+    }
+}
 
 /// Identifies "the same call again": a hash of the person, the device, the
 /// tool and the arguments (keys sorted, so key order does not matter).
@@ -135,10 +198,26 @@ impl RequestId {
 pub struct Finished {
     pub result: Outcome,
     pub at: Instant,
+    /// The result's size as JSON text (0 for a failure): what a kept result
+    /// counts against the caps. Measured once, as the call ends.
+    pub bytes: usize,
+}
+
+impl Finished {
+    fn new(result: Outcome) -> Self {
+        let bytes = result.as_ref().map_or(0, |r| r.content.to_string().len());
+        Finished {
+            result,
+            at: Instant::now(),
+            bytes,
+        }
+    }
 }
 
 struct Inner {
     request_id: OnceLock<RequestId>,
+    /// The tool called (as the call was sent), for the list of held calls.
+    tool: String,
     approval: watch::Receiver<bool>,
     done: watch::Receiver<Option<Arc<Finished>>>,
     /// Requests waiting on the call right now.
@@ -161,18 +240,17 @@ impl CallHandle {
         let (approval_tx, approval) = watch::channel(false);
         let (done_tx, done) = watch::channel(None);
         let (registry, device_id) = (registry.clone(), device_id.to_string());
+        let tool = call.tool.clone();
         let task = tokio::spawn(async move {
             let result = registry
                 .call_watching(&device_id, call, Some(approval_tx))
                 .await;
-            let _ = done_tx.send(Some(Arc::new(Finished {
-                result,
-                at: Instant::now(),
-            })));
+            let _ = done_tx.send(Some(Arc::new(Finished::new(result))));
         });
         CallHandle {
             inner: Arc::new(Inner {
                 request_id: OnceLock::new(),
+                tool,
                 approval,
                 done,
                 attached: AtomicUsize::new(1),
@@ -196,10 +274,7 @@ impl CallHandle {
             .and_then(|v| v.clone());
         seen.unwrap_or_else(|| {
             // The task ended without an answer: it was stopped.
-            Arc::new(Finished {
-                result: Err(CallError::Disconnected),
-                at: Instant::now(),
-            })
+            Arc::new(Finished::new(Err(CallError::Disconnected)))
         })
     }
 
@@ -253,7 +328,52 @@ struct Entry {
     /// Its request went away, or its id was given out: it stays until its
     /// result expires, even once delivered.
     kept: bool,
+    /// A panel asked for it to be kept (`keep_tool_result`): it stays for
+    /// `kept_ttl` after it finished rather than `result_ttl`, and counts
+    /// against the caps on kept results.
+    kept_long: bool,
     delivered: bool,
+}
+
+impl Entry {
+    /// What the entry counts against the caps on kept results: its result's
+    /// size once it has one, the largest a result can be until then.
+    fn reserved_bytes(&self) -> usize {
+        self.handle.peek().map_or(MAX_FRAME_BYTES, |f| f.bytes)
+    }
+}
+
+/// Where a held call is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldState {
+    Running,
+    WaitingForApproval,
+    Finished,
+    FinishedWithError,
+}
+
+impl HeldState {
+    pub fn label(self) -> &'static str {
+        match self {
+            HeldState::Running => "running",
+            HeldState::WaitingForApproval => "waiting_for_approval",
+            HeldState::Finished => "finished",
+            HeldState::FinishedWithError => "finished_with_error",
+        }
+    }
+}
+
+/// One call the relay is holding for a person, as `list_remote_tool_calls`
+/// shows it: never its arguments or its result.
+#[derive(Debug, Clone)]
+pub struct Held {
+    pub id: RequestId,
+    pub device_id: String,
+    pub tool: String,
+    pub state: HeldState,
+    pub started_at: Instant,
+    /// A panel asked for it to be kept for the longer time.
+    pub kept_long: bool,
 }
 
 #[derive(Default)]
@@ -272,12 +392,14 @@ impl Table {
         }
     }
 
-    /// Drops results that have been kept past `ttl`.
-    fn sweep(&mut self, now: Instant, ttl: Duration) {
+    /// Drops results that have been kept past `ttl` (`kept_ttl` for the ones
+    /// a panel asked to keep).
+    fn sweep(&mut self, now: Instant, ttl: Duration, kept_ttl: Duration) {
         let expired: Vec<RequestId> = self
             .by_id
             .iter()
             .filter(|(_, e)| {
+                let ttl = if e.kept_long { kept_ttl } else { ttl };
                 e.handle
                     .peek()
                     .is_some_and(|f| now.saturating_duration_since(f.at) >= ttl)
@@ -308,6 +430,7 @@ impl Table {
                 handle,
                 started_at: Instant::now(),
                 kept: false,
+                kept_long: false,
                 delivered: false,
             },
         );
@@ -336,6 +459,8 @@ pub struct Owned {
     pub id: RequestId,
     /// The device the request was made on.
     pub device_id: String,
+    /// When the call was made.
+    pub started_at: Instant,
     handle: CallHandle,
 }
 
@@ -384,6 +509,8 @@ pub struct ParkedCalls {
     table: Arc<Mutex<Table>>,
     rejoin_window: Duration,
     result_ttl: Duration,
+    /// How long a result a panel asked to keep stays ([`KEPT_RESULT_SECS`]).
+    kept_ttl: Duration,
     sweeper: Arc<Once>,
 }
 
@@ -393,8 +520,21 @@ impl ParkedCalls {
             table: Arc::new(Mutex::new(Table::default())),
             rejoin_window,
             result_ttl,
+            kept_ttl: Duration::from_secs(KEPT_RESULT_SECS),
             sweeper: Arc::new(Once::new()),
         }
+    }
+
+    /// Replaces how long a kept result stays (tests). Before the first
+    /// entry: the sweeper reads it when it starts.
+    pub fn with_kept_ttl(mut self, kept_ttl: Duration) -> Self {
+        self.kept_ttl = kept_ttl;
+        self
+    }
+
+    /// Drops what has expired. Under the table's lock, as every caller holds.
+    fn sweep(&self, t: &mut Table) {
+        t.sweep(Instant::now(), self.result_ttl, self.kept_ttl);
     }
 
     /// Starts the task that drops results when they expire even if nobody
@@ -405,13 +545,14 @@ impl ParkedCalls {
             let Ok(rt) = tokio::runtime::Handle::try_current() else {
                 return;
             };
-            let (weak, ttl) = (Arc::downgrade(&self.table), self.result_ttl);
+            let (weak, ttl, kept_ttl) =
+                (Arc::downgrade(&self.table), self.result_ttl, self.kept_ttl);
             let every = ttl.clamp(Duration::from_millis(10), Duration::from_secs(30));
             rt.spawn(async move {
                 loop {
                     tokio::time::sleep(every).await;
                     let Some(table) = weak.upgrade() else { break };
-                    table.lock().unwrap().sweep(Instant::now(), ttl);
+                    table.lock().unwrap().sweep(Instant::now(), ttl, kept_ttl);
                 }
             });
         });
@@ -427,7 +568,7 @@ impl ParkedCalls {
     ) -> RequestId {
         self.ensure_sweeper();
         let mut t = self.table.lock().unwrap();
-        t.sweep(Instant::now(), self.result_ttl);
+        self.sweep(&mut t);
         t.insert(key, subject, device_id, call)
     }
 
@@ -437,7 +578,7 @@ impl ParkedCalls {
     pub fn rejoin(&self, key: &RejoinKey) -> Option<CallHandle> {
         let mut t = self.table.lock().unwrap();
         let now = Instant::now();
-        t.sweep(now, self.result_ttl);
+        self.sweep(&mut t);
         let handle = t.rejoinable(key, now, self.rejoin_window)?.handle.clone();
         handle.attach();
         Some(handle)
@@ -449,7 +590,7 @@ impl ParkedCalls {
     pub fn would_rejoin(&self, key: &RejoinKey) -> bool {
         let mut t = self.table.lock().unwrap();
         let now = Instant::now();
-        t.sweep(now, self.result_ttl);
+        self.sweep(&mut t);
         t.rejoinable(key, now, self.rejoin_window).is_some()
     }
 
@@ -465,7 +606,7 @@ impl ParkedCalls {
         self.ensure_sweeper();
         let mut t = self.table.lock().unwrap();
         let now = Instant::now();
-        t.sweep(now, self.result_ttl);
+        self.sweep(&mut t);
         if let Some(e) = t.rejoinable(&key, now, self.rejoin_window) {
             let handle = e.handle.clone();
             handle.attach();
@@ -504,15 +645,109 @@ impl ParkedCalls {
 
     fn find(&self, id: &RequestId, wanted: impl Fn(&Entry) -> bool) -> Option<Owned> {
         let mut t = self.table.lock().unwrap();
-        t.sweep(Instant::now(), self.result_ttl);
+        self.sweep(&mut t);
         match t.by_id.get(id) {
             Some(e) if wanted(e) => Some(Owned {
                 id: id.clone(),
                 device_id: e.device_id.clone(),
+                started_at: e.started_at,
                 handle: e.handle.clone(),
             }),
             _ => None,
         }
+    }
+
+    /// `subject`'s calls the relay is holding past their request's wait
+    /// (parked: answered "waiting" or "still running", or their request went
+    /// away), newest first, at most `limit`. The one lookup behind
+    /// `list_remote_tool_calls`; nobody else's is ever looked at.
+    pub fn held(&self, subject: &str, limit: usize) -> Vec<Held> {
+        self.list(|e| e.subject == subject, limit)
+    }
+
+    /// The canary's break of [`ParkedCalls::held`] (see `Mcp::held_calls`):
+    /// everyone's. Exists only in that build.
+    #[cfg(relay_broken_request_ownership)]
+    pub fn held_by_anyone(&self, limit: usize) -> Vec<Held> {
+        self.list(|_| true, limit)
+    }
+
+    fn list(&self, wanted: impl Fn(&Entry) -> bool, limit: usize) -> Vec<Held> {
+        let mut t = self.table.lock().unwrap();
+        self.sweep(&mut t);
+        let mut held: Vec<Held> = t
+            .by_id
+            .iter()
+            .filter(|(_, e)| e.kept && wanted(e))
+            .map(|(id, e)| {
+                let state = match e.handle.peek() {
+                    Some(f) if matches!(&f.result, Ok(r) if !r.is_error) => HeldState::Finished,
+                    Some(_) => HeldState::FinishedWithError,
+                    None if e.handle.approval_reported() => HeldState::WaitingForApproval,
+                    None => HeldState::Running,
+                };
+                Held {
+                    id: id.clone(),
+                    device_id: e.device_id.clone(),
+                    tool: e.handle.inner.tool.clone(),
+                    state,
+                    started_at: e.started_at,
+                    kept_long: e.kept_long,
+                }
+            })
+            .collect();
+        // Newest first; of two made at the same instant, by id, so the order
+        // is the same every time.
+        held.sort_by(|a, b| {
+            b.started_at
+                .cmp(&a.started_at)
+                .then_with(|| a.id.as_str().cmp(b.id.as_str()))
+        });
+        held.truncate(limit);
+        held
+    }
+
+    /// Keeps the result of a call already checked to be the caller's (by
+    /// `Mcp::owned_request`, the one check) for `kept_ttl` after it finishes,
+    /// and past its being handed over, so `get_tool_result` can read it
+    /// again. Checked against the caps and set as one step, under the
+    /// table's lock, so two keeps at once cannot both take the last room.
+    /// Past a cap it is refused; nothing already kept is dropped for it.
+    /// Keeping one already kept is fine and changes nothing.
+    pub fn keep_long(&self, owned: &Owned) -> Result<(), KeepRefused> {
+        let mut t = self.table.lock().unwrap();
+        self.sweep(&mut t);
+        let Some(e) = t.by_id.get(&owned.id) else {
+            // Expired, or cancelled, since it was looked up.
+            return Err(KeepRefused::Unknown);
+        };
+        if e.kept_long {
+            return Ok(());
+        }
+        let this = e.reserved_bytes();
+        let (mut theirs, mut their_bytes, mut all_bytes) = (0, 0, 0);
+        for other in t.by_id.values().filter(|o| o.kept_long) {
+            let bytes = other.reserved_bytes();
+            all_bytes += bytes;
+            if other.subject == e.subject {
+                theirs += 1;
+                their_bytes += bytes;
+            }
+        }
+        if theirs >= MAX_KEPT_PER_PERSON {
+            return Err(KeepRefused::TooMany);
+        }
+        if their_bytes + this > MAX_KEPT_BYTES_PER_PERSON {
+            return Err(KeepRefused::TooBigForYou);
+        }
+        if all_bytes + this > MAX_KEPT_BYTES {
+            return Err(KeepRefused::RelayFull);
+        }
+        let e = t.by_id.get_mut(&owned.id).expect("looked up above");
+        e.kept_long = true;
+        // Not dropped when handed over, either.
+        e.kept = true;
+        Ok(())
     }
 
     /// The result of request `id`, for `subject`, waiting up to `wait` for it.
@@ -928,5 +1163,263 @@ mod tests {
             Some(ToConnector::Cancel { call_id: c.call_id })
         );
         assert_eq!(parked.len(), 0);
+    }
+
+    // ------------------------------------------------- kept results (panels)
+
+    /// A call that ended at once: finished, with a failure and no bytes.
+    async fn finished_call(parked: &ParkedCalls, reg: &Registry, who: &str, n: u32) -> Owned {
+        let h = CallHandle::start(reg, "nowhere", call(&format!("{who}-{n}")));
+        let key = RejoinKey::new(who, "nowhere", "t", &json!({"n": n}));
+        let id = parked.park(key, who, "nowhere", h.clone());
+        parked.keep(&id);
+        h.finished().await;
+        parked.owned(who, &id).expect("just parked")
+    }
+
+    /// A call that runs until the test ends.
+    fn running_call(parked: &ParkedCalls, reg: &Registry, who: &str, n: u32) -> Owned {
+        let h = CallHandle::start(reg, "d1", call(&format!("{who}-run-{n}")));
+        let key = RejoinKey::new(who, "d1", "t", &json!({"run": n}));
+        let id = parked.park(key, who, "d1", h);
+        parked.keep(&id);
+        parked.owned(who, &id).expect("just parked")
+    }
+
+    /// The production times, read at chosen instants: a kept result is still
+    /// there past the 300 s a parked one gets, and gone at 30 minutes.
+    #[tokio::test]
+    async fn a_kept_result_outlives_the_parked_time_and_then_goes() {
+        let (reg, _conn, _rx) = registry();
+        let parked = ParkedCalls::new(
+            Duration::from_secs(vitruvian_relay_protocol::REJOIN_WINDOW_SECS),
+            Duration::from_secs(vitruvian_relay_protocol::PARKED_RESULT_SECS),
+        );
+        let kept = finished_call(&parked, &reg, "alice", 1).await;
+        let plain = finished_call(&parked, &reg, "alice", 2).await;
+        parked.keep_long(&kept).unwrap();
+        let ended = kept
+            .handle()
+            .peek()
+            .unwrap()
+            .at
+            .max(plain.handle().peek().unwrap().at);
+        let (ttl, kept_ttl) = (
+            Duration::from_secs(vitruvian_relay_protocol::PARKED_RESULT_SECS),
+            Duration::from_secs(KEPT_RESULT_SECS),
+        );
+        let mut t = parked.table.lock().unwrap();
+        t.sweep(ended + ttl + Duration::from_secs(1), ttl, kept_ttl);
+        assert!(t.by_id.contains_key(&kept.id), "kept: still there at 301 s");
+        assert!(!t.by_id.contains_key(&plain.id), "not kept: gone at 301 s");
+        t.sweep(ended + kept_ttl - Duration::from_secs(1), ttl, kept_ttl);
+        assert!(t.by_id.contains_key(&kept.id), "kept: still there at 29:59");
+        t.sweep(ended + kept_ttl, ttl, kept_ttl);
+        assert!(!t.by_id.contains_key(&kept.id), "kept: gone at 30 minutes");
+    }
+
+    /// A kept result is still there after it was handed over once, so a
+    /// panel can read it again; and keeping a call nobody parked makes it
+    /// stay past its delivery too.
+    #[tokio::test]
+    async fn a_kept_result_stays_after_it_is_handed_over() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000);
+        let h = CallHandle::start(&reg, "d1", call("c1"));
+        // Not parked: its request is still waiting on it.
+        let id = parked.park(key(1), "alice", "d1", h.clone());
+        let owned = parked.owned("alice", &id).unwrap();
+        parked.keep_long(&owned).unwrap();
+        let ToConnector::Call(c) = rx.recv().await.unwrap() else {
+            panic!()
+        };
+        reg.complete("d1", conn, result(&c.call_id));
+        h.finished().await;
+        parked.delivery(&id).commit();
+        let wait = Duration::from_millis(10);
+        assert!(matches!(
+            parked.take("alice", &id, wait).await,
+            Fetch::Done(Ok(_))
+        ));
+        parked.delivery(&id).commit();
+        assert!(matches!(
+            parked.take("alice", &id, wait).await,
+            Fetch::Done(Ok(_))
+        ));
+        // Handed over: never joined again, kept or not.
+        assert!(parked.rejoin(&key(1)).is_none());
+    }
+
+    #[tokio::test]
+    async fn keeping_is_capped_per_person_and_never_drops_anyone_elses() {
+        let (reg, _conn, _rx) = registry();
+        let parked = parked(120_000, 300_000);
+        // Ten small results each, then the eleventh is refused.
+        let mut alices = Vec::new();
+        for n in 0..MAX_KEPT_PER_PERSON as u32 {
+            let o = finished_call(&parked, &reg, "alice", n).await;
+            assert_eq!(parked.keep_long(&o), Ok(()), "keep {n}");
+            alices.push(o);
+        }
+        let eleventh = finished_call(&parked, &reg, "alice", 99).await;
+        assert_eq!(parked.keep_long(&eleventh), Err(KeepRefused::TooMany));
+        // Keeping one already kept is fine, and counts once.
+        assert_eq!(parked.keep_long(&alices[0]), Ok(()));
+        // Bob's own count is his.
+        let bobs = finished_call(&parked, &reg, "bob", 1).await;
+        assert_eq!(parked.keep_long(&bobs), Ok(()));
+
+        // A running call counts as the largest result until it ends: two fit
+        // in one person's room, a third does not.
+        let carol: Vec<Owned> = (0..3)
+            .map(|n| running_call(&parked, &reg, "carol", n))
+            .collect();
+        assert_eq!(parked.keep_long(&carol[0]), Ok(()));
+        assert_eq!(parked.keep_long(&carol[1]), Ok(()));
+        assert_eq!(parked.keep_long(&carol[2]), Err(KeepRefused::TooBigForYou));
+
+        // The relay's room: 32 MiB is four people with two running each.
+        // Carol is one; three more fill it, and the next is refused.
+        for who in ["dan", "erin", "fay"] {
+            for n in 0..2 {
+                let o = running_call(&parked, &reg, who, n);
+                assert_eq!(parked.keep_long(&o), Ok(()), "{who} {n}");
+            }
+        }
+        let gus = running_call(&parked, &reg, "gus", 0);
+        assert_eq!(parked.keep_long(&gus), Err(KeepRefused::RelayFull));
+        // A small finished result still fits under the relay's room only if
+        // it fits; nothing already kept was dropped to make room.
+        let t = parked.table.lock().unwrap();
+        let kept = t.by_id.values().filter(|e| e.kept_long).count();
+        assert_eq!(kept, MAX_KEPT_PER_PERSON + 1 + 2 + 6);
+        assert!(!t.by_id[&gus.id].kept_long);
+    }
+
+    /// The caps' plain words say the numbers the caps are.
+    #[test]
+    fn the_refusals_name_the_caps() {
+        assert!(KeepRefused::TooMany
+            .message()
+            .contains(&MAX_KEPT_PER_PERSON.to_string()));
+        assert!(KeepRefused::TooBigForYou
+            .message()
+            .contains(&format!("{} MiB", MAX_KEPT_BYTES_PER_PERSON >> 20)));
+        assert!(KeepRefused::TooMany
+            .message()
+            .contains(&format!("{} minutes", KEPT_RESULT_SECS / 60)));
+        assert_eq!(KeepRefused::Unknown.message(), UNKNOWN_REQUEST);
+        assert_eq!(BACKGROUND_REPLY_SECS, 12);
+        assert_eq!(KEPT_RESULT_SECS, 1800);
+    }
+
+    /// Two keeps at once for the last place: exactly one gets it. (A stress
+    /// run, as for the cancel race above: the check and the set are one step
+    /// under the table's lock.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_keeps_at_once_never_both_take_the_last_place() {
+        let (reg, _conn, _rx) = registry();
+        for round in 0..50 {
+            let parked = parked(120_000, 300_000);
+            for n in 0..(MAX_KEPT_PER_PERSON as u32 - 1) {
+                let o = finished_call(&parked, &reg, "alice", n).await;
+                parked.keep_long(&o).unwrap();
+            }
+            let a = finished_call(&parked, &reg, "alice", 100).await;
+            let b = finished_call(&parked, &reg, "alice", 101).await;
+            let (p1, p2) = (parked.clone(), parked.clone());
+            let ta = tokio::spawn(async move { p1.keep_long(&a) });
+            let tb = tokio::spawn(async move { p2.keep_long(&b) });
+            let got = [ta.await.unwrap(), tb.await.unwrap()];
+            assert_eq!(
+                got.iter().filter(|r| r.is_ok()).count(),
+                1,
+                "round {round}: {got:?}"
+            );
+            assert!(got.contains(&Err(KeepRefused::TooMany)), "round {round}");
+        }
+    }
+
+    /// A keep and a cancel at once: whichever wins, no stopped call is left
+    /// behind kept (a cancelled call leaves the table, keep or no keep).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_keep_racing_a_cancel_never_leaves_a_stopped_call_kept() {
+        let (reg, _conn, _rx) = registry();
+        let parked = parked(120_000, 300_000);
+        for n in 0..200 {
+            let h = CallHandle::start(&reg, "d1", call(&format!("k{n}")));
+            let id = parked.park(key(5000 + n), "alice", "d1", h.clone());
+            let owned = parked.owned("alice", &id).unwrap();
+            let p1 = parked.clone();
+            let keeper = tokio::spawn(async move { p1.keep_long(&owned) });
+            let (p2, id2) = (parked.clone(), id.clone());
+            let canceller = tokio::spawn(async move { p2.cancel(&id2, &h) });
+            let kept = keeper.await.unwrap();
+            canceller.await.unwrap();
+            assert!(
+                kept == Ok(()) || kept == Err(KeepRefused::Unknown),
+                "{kept:?}"
+            );
+            assert!(parked.owned("alice", &id).is_none(), "round {n}");
+        }
+    }
+
+    #[tokio::test]
+    async fn held_lists_only_the_persons_parked_calls_newest_first() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000);
+        let start = |who: &str, n: u32, tool: &str| {
+            let mut c = call(&format!("{who}{n}"));
+            c.tool = tool.into();
+            let h = CallHandle::start(&reg, "d1", c);
+            let id = parked.park(
+                RejoinKey::new(who, "d1", tool, &json!({"n": n})),
+                who,
+                "d1",
+                h.clone(),
+            );
+            (id, h)
+        };
+        let (running, _) = start("alice", 1, "start_process");
+        parked.keep(&running);
+        tokio::time::sleep(Duration::from_millis(3)).await;
+        let (dialog, _) = start("alice", 2, "write_file");
+        parked.keep(&dialog);
+        tokio::time::sleep(Duration::from_millis(3)).await;
+        let (done, done_h) = start("alice", 3, "read_file");
+        parked.keep(&done);
+        // Still attached to its request, never parked: not held.
+        let (waiting, _) = start("alice", 4, "list_directory");
+        let (bobs, _) = start("bob", 1, "start_process");
+        parked.keep(&bobs);
+        // All five reached the computer.
+        for _ in 0..5 {
+            let ToConnector::Call(_) = rx.recv().await.unwrap() else {
+                panic!()
+            };
+        }
+        assert!(reg.pending(conn, "alice2"));
+        reg.complete("d1", conn, result("alice3"));
+        done_h.finished().await;
+
+        let held = parked.held("alice", 10);
+        let ids: Vec<&RequestId> = held.iter().map(|h| &h.id).collect();
+        assert_eq!(ids, [&done, &dialog, &running], "newest first, only hers");
+        assert!(!ids.contains(&&waiting) && !ids.contains(&&bobs));
+        let states: Vec<&str> = held.iter().map(|h| h.state.label()).collect();
+        assert_eq!(states, ["finished", "waiting_for_approval", "running"]);
+        let tools: Vec<&str> = held.iter().map(|h| h.tool.as_str()).collect();
+        assert_eq!(tools, ["read_file", "write_file", "start_process"]);
+        assert!(held.iter().all(|h| h.device_id == "d1" && !h.kept_long));
+        assert_eq!(parked.held("alice", 1).len(), 1, "capped");
+        assert_eq!(parked.held("bob", 10)[0].id, bobs);
+        assert!(parked.held("carol", 10).is_empty());
+        // A failed call reads as finished with an error.
+        let failed = finished_call(&parked, &reg, "dan", 1).await;
+        assert_eq!(
+            parked.held("dan", 10)[0].state,
+            HeldState::FinishedWithError
+        );
+        assert_eq!(parked.held("dan", 10)[0].id, failed.id);
     }
 }
