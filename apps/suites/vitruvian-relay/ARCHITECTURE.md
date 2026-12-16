@@ -191,7 +191,8 @@ the first time a call needs it.
 
 - **Asking is a default, not a guarantee.** `prompts = "off"`,
   `no_prompt_commands` and "Allow for session" all let calls run without a
-  dialog. Turn them on only for work you trust.
+  dialog. Turn them on only for work you trust. `strict_commands = true`
+  narrows `no_prompt_commands` to listed flags and unchanged programs.
 - **Folder limits don't contain a terminal command.** A command you allow can
   reach anything your user account can. That is why terminal commands ask first
   by default.

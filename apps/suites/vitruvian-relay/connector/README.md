@@ -657,7 +657,7 @@ reload. Nothing from the relay can change the rules.
 ### Fewer Allow dialogs
 
 By default every tool outside `no_prompt` (terminal commands, writes, moves)
-shows the Allow / Deny dialog. Three settings in `rules.toml` cut that down,
+shows the Allow / Deny dialog. These settings in `rules.toml` cut that down,
 all off by default; run `vrelay reload` after changing them.
 
 | Setting | What it does |
@@ -665,6 +665,7 @@ all off by default; run `vrelay reload` after changing them.
 | `prompts = "on"` (default) | The dialog decides for every tool outside `no_prompt`. |
 | `prompts = "off"` | No dialogs: every visible tool runs without asking. |
 | `no_prompt_commands = [...]` | Only the terminal commands you list run without asking. |
+| `strict_commands = true` | Listed commands also need their flags listed and their program unchanged. |
 | `session_allow_minutes = N` | The dialog gets an **Allow for session** button. |
 
 `hidden`, `paused`, vrelay's own folders and `allowed_folders` apply in every
@@ -708,6 +709,44 @@ An entry trusts every argument after it: `bazel run` would run any target,
 and `git log --output=<file>` writes a file. List reads, not tools that change
 things. `vrelay tools` shows the patterns next to `start_process`, and
 `vrelay status` warns about an entry that can never match.
+
+The list only matters with `prompts = "on"`: with prompts off, every command
+already runs without asking.
+
+**`strict_commands = true`** (off by default) tightens the list for when you
+want the reads to run on their own and everything else to ask:
+
+```toml
+prompts = "on"
+strict_commands = true
+no_prompt_commands = [
+  "git status",
+  { command = "gh run view", flags = ["--log", "--log-failed", "--json", "--jq", "--job"] },
+  { command = "git log", flags = ["--oneline", "-n"] },
+]
+```
+
+With it on, a command also asks first unless:
+
+- every word after the entry's words that starts with `-` is one of its
+  `flags`, exactly as written (`-sb` is its own flag; a listed `--json` also
+  allows `--json=<fields>`). Other words (`123`, `origin/main`) are fine. So
+  `gh run view 123 --log` runs, but `gh run view --web` and `git log
+  --output=x` ask;
+- its program is a plain name or an absolute path: not `./gh`, `~/gh`, a
+  `FOO=1` in front, or `node:local`;
+- its program does not run other programs or code (`sh`, `bash`, `env`,
+  `sudo`, `xargs`, `python3`, `node` and the like; `vrelay status` names
+  any such entry);
+- the program is still the file it was when vrelay loaded the list. vrelay
+  looks each program up on the `PATH` desktop-commander runs commands with and
+  writes where it found it to its log; a different file earlier on `PATH`,
+  a program written over, or one removed asks first until `vrelay reload`.
+  A `PATH` change in your `~/.zshenv` is not seen: use an absolute path
+  (`/opt/homebrew/bin/gh run view`) to pin one file whatever `PATH` says.
+
+Every command still goes in the call log with its full text and
+`approval: "no_prompt_commands"` when the list let it run.
 
 **Allow for session** (`session_allow_minutes = 60`, say) adds a third button
 to the dialog, which says what it would cover. Clicking it runs the call, and
