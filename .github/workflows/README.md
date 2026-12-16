@@ -268,4 +268,5 @@ See the central registry [`docs/guides/upstream-sync.md`](../../docs/guides/upst
 - `gods-eye-view-upstream-watch.yaml` (`//apps/web/gods-eye-view:track_upstream`)
 - `vitruvian-hub-upstream-watch.yaml` (`//apps/extensions/atrium/vitruvian-hub:track_upstream`)
 - `vitruvian-scribe-upstream-watch.yaml` (`//apps/extensions/atrium/vitruvian-scribe:track_upstream`)
+- `vitruvian-pilot-upstream-watch.yaml` (`//apps/extensions/atrium/vitruvian-pilot:track_upstream`)
 - `tinkerglass-upstream-watch.yaml` (`//apps/embedded/tinkerglass:track_upstream`)

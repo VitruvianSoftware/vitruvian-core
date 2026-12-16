@@ -1,0 +1,51 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+name: Vitruvian Pilot Upstream Watch
+
+# apps/extensions/atrium/vitruvian-pilot/upstream vendors Freefall's MIT macOS
+# Swift client and client-brain protocol from walidboulanouar/freefall at the
+# base commit recorded in apps/extensions/atrium/vitruvian-pilot/local-changes.tsv.
+# This keeps ONE tracking issue updated when upstream moves ahead or drift
+# appears; the watch hints in that package's BUILD also flag upstream brain,
+# test and protocol changes that the excluded paths still carry.
+# The shared steps live in _upstream-watch.yaml.
+
+on:
+  schedule:
+    - cron: '29 7 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: vitruvian-pilot-upstream-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    uses: ./.github/workflows/_upstream-watch.yaml
+    with:
+      title: "Upstream Freefall: changes to sync"
+      target: //apps/extensions/atrium/vitruvian-pilot:track_upstream
+    secrets:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
