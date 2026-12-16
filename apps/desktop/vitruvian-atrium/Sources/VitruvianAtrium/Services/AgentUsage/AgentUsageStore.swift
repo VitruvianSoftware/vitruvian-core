@@ -71,9 +71,11 @@ package final class AgentUsageStore {
             case .usageModel(let key, let model):
                 guard let position = index[key], records[position].model.isEmpty else { continue }
                 let old = records[position]
+                let isLocal = AgentPricing.isLocalProvider(old.upstreamProvider, model: model)
                 records[position] = AgentUsageRecord(provider: old.provider, date: old.date, model: model,
                     project: old.project, session: old.session, requests: old.requests,
-                    tokens: old.tokens, cost: old.cost, savings: old.savings, reportedCost: old.reportedCost,
+                    tokens: old.tokens, cost: isLocal ? 0 : old.cost, savings: isLocal ? 0 : old.savings,
+                    reportedCost: isLocal ? false : old.reportedCost,
                     upstreamProvider: old.upstreamProvider, agentMode: old.agentMode, toolCalls: old.toolCalls)
                 // Incremental token updates keep the same model; attribution
                 // changes instead rebuild model buckets from the records.
@@ -165,6 +167,12 @@ package final class AgentUsageStore {
     /// model and project alone.
     private func add(_ record: AgentUsageRecord, billable: AgentBillable, key: String, source: String,
                      turn file: String?, subagent: Bool) {
+        var record = record
+        if AgentPricing.isLocalProvider(record.upstreamProvider, model: record.model) {
+            record.cost = 0
+            record.savings = 0
+            record.reportedCost = false
+        }
         var delta = record.tokens
         var extra = record.cost ?? 0
         if let position = index[key] {
@@ -173,22 +181,32 @@ package final class AgentUsageStore {
             let merged = old.tokens.merged(with: record.tokens)
             if merged == old.tokens {
                 if record.provider == .opencode {
+                    let newUpstream = !record.upstreamProvider.isEmpty ? record.upstreamProvider : old.upstreamProvider
+                    let newMode = !record.agentMode.isEmpty ? record.agentMode : old.agentMode
+                    let isLocal = AgentPricing.isLocalProvider(newUpstream, model: old.model)
                     let newCost: Double?
                     let isReported: Bool
-                    if record.reportedCost {
+                    let newSavings: Double
+                    if isLocal {
+                        newCost = 0
+                        isReported = false
+                        newSavings = 0
+                    } else if record.reportedCost {
                         newCost = record.cost
                         isReported = true
+                        newSavings = old.savings
                     } else if old.reportedCost {
                         newCost = old.cost
                         isReported = true
+                        newSavings = old.savings
                     } else {
                         newCost = record.cost ?? old.cost
                         isReported = false
+                        newSavings = old.savings
                     }
-                    let newUpstream = !record.upstreamProvider.isEmpty ? record.upstreamProvider : old.upstreamProvider
-                    let newMode = !record.agentMode.isEmpty ? record.agentMode : old.agentMode
                     let newTools = max(old.toolCalls, record.toolCalls)
-                    if newCost != old.cost || isReported != old.reportedCost || newUpstream != old.upstreamProvider
+                    if newCost != old.cost || newSavings != old.savings || isReported != old.reportedCost
+                        || newUpstream != old.upstreamProvider
                         || newMode != old.agentMode || newTools != old.toolCalls {
                         let attributionChanged = newUpstream != old.upstreamProvider || newMode != old.agentMode
                         if attributionChanged {
@@ -198,6 +216,7 @@ package final class AgentUsageStore {
                         }
                         let extra = (newCost ?? 0) - (old.cost ?? 0)
                         records[position].cost = newCost
+                        records[position].savings = newSavings
                         records[position].reportedCost = isReported
                         records[position].upstreamProvider = newUpstream
                         records[position].agentMode = newMode
@@ -226,10 +245,14 @@ package final class AgentUsageStore {
             combined.fast = combined.fast || billable.fast
             combined.domestic = combined.domestic || billable.domestic
             combined.isAggregate = combined.isAggregate || billable.isAggregate
-            let priced = AgentPricing.cost(combined, model: old.model)
+            let isLocal = AgentPricing.isLocalProvider(newUpstream, model: old.model)
+            let priced = AgentPricing.cost(combined, model: old.model, upstreamProvider: newUpstream)
             let newCost: Double?
             let isReported: Bool
-            if record.provider == .opencode {
+            if isLocal {
+                newCost = 0
+                isReported = false
+            } else if record.provider == .opencode {
                 if record.reportedCost {
                     newCost = record.cost
                     isReported = true
@@ -283,15 +306,24 @@ package final class AgentUsageStore {
     }
 
     /// Prices every response again, after a newer list arrives. List-derived
-    /// rows recalculate against the new prices, while reported provider charges stay intact.
+    /// rows recalculate against the new prices, while reported provider charges
+    /// and local inference runtime turns stay intact.
     package func reprice() {
         summary.invalidate()
         for position in records.indices {
-            guard !records[position].reportedCost else { continue }
-            let priced = AgentPricing.cost(billables[position], model: records[position].model)
+            let record = records[position]
+            if AgentPricing.isLocalProvider(record.upstreamProvider, model: record.model) {
+                records[position].cost = 0
+                records[position].savings = 0
+                records[position].reportedCost = false
+                continue
+            }
+            guard !record.reportedCost else { continue }
+            let priced = AgentPricing.cost(billables[position], model: record.model,
+                                           upstreamProvider: record.upstreamProvider)
             // A zero OpenCode recorded for a model the list still does not
             // know stays that reply's cost.
-            let recordedZero = records[position].provider == .opencode && records[position].cost == 0
+            let recordedZero = record.provider == .opencode && record.cost == 0
             records[position].cost = priced.cost ?? (recordedZero ? 0 : nil)
             records[position].savings = priced.savings
         }

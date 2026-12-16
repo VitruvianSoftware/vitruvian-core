@@ -315,7 +315,29 @@ package enum AgentPricing {
         return number.isEmpty || number.count >= 4
     }
 
-    package static func cost(_ billable: AgentBillable, model: String) -> (cost: Double?, savings: Double) {
+    private static let localProviderIDs: Set<String> = [
+        "omlx", "o-mlx", "o_mlx", "ollama", "lmstudio", "lm-studio", "lm_studio",
+    ]
+
+    private static let qwenPackagingTags: Set<String> = [
+        "latest", "mlx", "omlx", "gguf", "awq", "gptq", "dwq", "mtp",
+        "bf16", "fp16", "fp8", "fp4", "int8", "int4", "mxfp4", "mxfp8", "nvfp4",
+    ]
+
+    /// Whether the upstream provider (or a provider prefix on `model` when
+    /// `providerID` is empty) is a local inference runtime with zero API cost.
+    package static func isLocalProvider(_ providerID: String, model: String = "") -> Bool {
+        let raw = providerID.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        if !raw.isEmpty {
+            return localProviderIDs.contains(raw)
+        }
+        let lowerModel = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let slash = lowerModel.firstIndex(of: "/") else { return false }
+        return localProviderIDs.contains(String(lowerModel[..<slash]))
+    }
+
+    package static func cost(_ billable: AgentBillable, model: String, upstreamProvider: String = "") -> (cost: Double?, savings: Double) {
+        if isLocalProvider(upstreamProvider, model: model) { return (0, 0) }
         // Activity-only records establish a date, not unpriced token usage.
         if billable.isAggregate && billable.tokens.total == 0 { return (0, 0) }
         let list = self.list
@@ -366,6 +388,9 @@ package enum AgentPricing {
             let name = [words.first?.capitalized ?? "", version] + words.dropFirst().map(\.capitalized)
             return name.filter { !$0.isEmpty }.joined(separator: " ")
         }
+        if isQwenModel(id) {
+            return formatQwenDisplayName(id)
+        }
         guard id.hasPrefix("gpt-") else { return id }
         var parts = id.dropFirst(4).split(separator: "-").map(String.init)
         // An alias names whatever it points to today.
@@ -381,6 +406,70 @@ package enum AgentPricing {
         return ([head] + parts.dropFirst().map(\.capitalized)).joined(separator: " ")
     }
 
+    private static func isQwenModel(_ id: String) -> Bool {
+        guard id.hasPrefix("qwen") else { return false }
+        guard let next = id.dropFirst(4).first else { return true }
+        return next.isNumber || next == "-" || next == ":" || next == "."
+    }
+
+    private static func isParameterSize(_ part: String) -> Bool {
+        guard part.hasSuffix("b") else { return false }
+        let digits = part.dropLast()
+        guard !digits.isEmpty, digits.first?.isNumber == true, digits.last?.isNumber == true else { return false }
+        return digits.allSatisfy { $0.isNumber || $0 == "." }
+    }
+
+    private static func isActiveParameterSize(_ part: String) -> Bool {
+        part.hasPrefix("a") && isParameterSize(String(part.dropFirst()))
+    }
+
+    private static func isQwenPackagingTag(_ part: String) -> Bool {
+        if qwenPackagingTags.contains(part) { return true }
+        if part.count >= 6 && part.allSatisfy(\.isNumber) { return true }
+        if part.hasSuffix("bit") {
+            let width = part.dropLast(3)
+            if !width.isEmpty && width.allSatisfy(\.isNumber) { return true }
+        }
+        if part.hasPrefix("oq") && part.dropFirst(2).first?.isNumber == true { return true }
+        if part.hasPrefix("iq") && part.dropFirst(2).first?.isNumber == true { return true }
+        if part.hasPrefix("dwq") && part.dropFirst(3).first?.isNumber == true { return true }
+        if part.hasPrefix("q") && part.dropFirst().first?.isNumber == true { return true }
+        return false
+    }
+
+    private static func formatQwenDisplayName(_ id: String) -> String {
+        var parts = id.split(whereSeparator: { $0 == "-" || $0 == ":" }).map(String.init)
+        guard let rawHead = parts.first else { return "Qwen" }
+        parts.removeFirst()
+        // A trailing YYYY-MM-DD snapshot date is the same model.
+        if parts.count >= 3, let year = Int(parts[parts.count - 3]), (2000...2100).contains(year),
+           parts.suffix(2).allSatisfy({ $0.count == 2 && $0.allSatisfy(\.isNumber) }) {
+            parts.removeLast(3)
+        }
+        parts.removeAll(where: isQwenPackagingTag)
+        let head = "Qwen" + rawHead.dropFirst(4)
+        var formatted: [String] = [head]
+        var previousWasSize = false
+        for part in parts {
+            if isParameterSize(part) {
+                formatted.append(part.uppercased())
+                previousWasSize = true
+            } else if isActiveParameterSize(part) {
+                let active = part.uppercased()
+                if previousWasSize, let last = formatted.popLast() {
+                    formatted.append("\(last)-\(active)")
+                } else {
+                    formatted.append(active)
+                }
+                previousWasSize = false
+            } else {
+                formatted.append(part == "vl" ? "VL" : part.capitalized)
+                previousWasSize = false
+            }
+        }
+        return formatted.joined(separator: " ")
+    }
+
     /// Readable upstream provider names for multi-backend routers like OpenCode.
     package static func upstreamDisplayName(providerID: String, model: String = "") -> String {
         let raw = providerID.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
@@ -389,21 +478,31 @@ package enum AgentPricing {
         case "google", "gemini", "google-vertex", "vertex": return "Google"
         case "opencode": return "OpenCode Zen"
         case "github-copilot", "copilot": return "GitHub Copilot"
-        case "lmstudio", "lm-studio": return "LM Studio"
+        case "lmstudio", "lm-studio", "lm_studio": return "LM Studio"
+        case "omlx", "o-mlx", "o_mlx": return "oMLX"
         case "openai": return "OpenAI"
         case "openrouter": return "OpenRouter"
         case "ollama": return "Ollama"
+        case "qwen": return "Qwen"
         case "bedrock", "amazon-bedrock": return "AWS Bedrock"
         case "deepseek": return "DeepSeek"
         case "xai": return "xAI"
         case "":
-            let lowerModel = model.lowercased()
+            let lowerModel = model.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+            if lowerModel.hasPrefix("omlx/") || lowerModel.hasPrefix("o-mlx/") || lowerModel.hasPrefix("o_mlx/") {
+                return "oMLX"
+            }
+            if lowerModel.hasPrefix("ollama/") { return "Ollama" }
+            if lowerModel.hasPrefix("lmstudio/") || lowerModel.hasPrefix("lm-studio/") || lowerModel.hasPrefix("lm_studio/") {
+                return "LM Studio"
+            }
             if lowerModel.contains("claude") { return "Anthropic" }
             if lowerModel.contains("gemini") { return "Google" }
             if lowerModel.contains("gpt-") || lowerModel.hasPrefix("o1") || lowerModel.hasPrefix("o3") || lowerModel.hasPrefix("o4") {
                 return "OpenAI"
             }
             if lowerModel.contains("deepseek") { return "DeepSeek" }
+            if lowerModel.contains("qwen") { return "Qwen" }
             return "OpenCode Zen"
         default:
             return raw.replacingOccurrences(of: "-", with: " ")

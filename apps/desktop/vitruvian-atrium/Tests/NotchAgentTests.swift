@@ -177,6 +177,47 @@ enum NotchAgentTests {
         suite.expect(AgentPricing.displayName("gpt-7") == "GPT-7" && AgentPricing.displayName("claude-opus-6") == "Opus 6"
                         && AgentPricing.displayName("gpt-7-codex") == "GPT-7 Codex",
                      "a model no list knows yet still reads well")
+        suite.expect(AgentPricing.displayName("qwen4-35b-a3b") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("Qwen4-35B-A3B-oQ6e-mtp") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("omlx/qwen4-35b-a3b") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("omlx/Qwen4-35B-A3B-oQ6e-mtp") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("mlx-community/Qwen4-35B-A3B-4bit") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("Qwen/Qwen4-35B-A3B-Instruct") == "Qwen4 35B-A3B Instruct"
+                        && AgentPricing.displayName("qwen4-coder-32b-mlx-8bit") == "Qwen4 Coder 32B"
+                        && AgentPricing.displayName("qwen4-35b-a3b:q4_k_m") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("qwen4:35b-a3b") == "Qwen4 35B-A3B"
+                        && AgentPricing.displayName("qwen4-vl-35b-a3b-20261201") == "Qwen4 VL 35B-A3B"
+                        && AgentPricing.displayName("qwen4") == "Qwen4",
+                     "Qwen4 model slugs format cleanly without quantization or runtime tags")
+        suite.expect(AgentPricing.upstreamDisplayName(providerID: "omlx") == "oMLX"
+                        && AgentPricing.upstreamDisplayName(providerID: "o-mlx") == "oMLX"
+                        && AgentPricing.upstreamDisplayName(providerID: "OMLX", model: "qwen4-35b-a3b") == "oMLX"
+                        && AgentPricing.upstreamDisplayName(providerID: "", model: "omlx/qwen4-35b-a3b") == "oMLX"
+                        && AgentPricing.upstreamDisplayName(providerID: "", model: "o-mlx/Qwen4-35B-A3B-oQ6e-mtp") == "oMLX"
+                        && AgentPricing.upstreamDisplayName(providerID: "", model: "qwen4-35b-a3b") == "Qwen"
+                        && AgentPricing.upstreamDisplayName(providerID: "qwen") == "Qwen"
+                        && AgentPricing.upstreamDisplayName(providerID: "", model: "ollama/qwen4-35b-a3b") == "Ollama"
+                        && AgentPricing.upstreamDisplayName(providerID: "", model: "lmstudio/qwen4-35b-a3b") == "LM Studio",
+                     "oMLX, Qwen and local provider routes format and infer cleanly")
+        let localBillable = AgentBillable(tokens: AgentTokens(input: 100_000, cacheRead: 50_000, output: 10_000))
+        suite.expect(AgentPricing.isLocalProvider("omlx")
+                        && AgentPricing.isLocalProvider("o-mlx")
+                        && AgentPricing.isLocalProvider("ollama")
+                        && AgentPricing.isLocalProvider("lmstudio")
+                        && AgentPricing.isLocalProvider("lm-studio")
+                        && AgentPricing.isLocalProvider("", model: "omlx/qwen4-35b-a3b")
+                        && !AgentPricing.isLocalProvider("openai", model: "gpt-6-astra")
+                        && !AgentPricing.isLocalProvider("", model: "gpt-6-astra"),
+                     "local inference providers are recognized explicitly and via model prefix")
+        let omlxCloudName = AgentPricing.cost(localBillable, model: "gpt-6-astra", upstreamProvider: "omlx")
+        let ollamaCloudName = AgentPricing.cost(localBillable, model: "claude-opus-5-5", upstreamProvider: "ollama")
+        let lmStudioCloudName = AgentPricing.cost(localBillable, model: "gpt-5", upstreamProvider: "lm-studio")
+        let omlxPrefixed = AgentPricing.cost(localBillable, model: "omlx/gpt-6-astra")
+        suite.expect(omlxCloudName.cost == 0 && omlxCloudName.savings == 0
+                        && ollamaCloudName.cost == 0 && ollamaCloudName.savings == 0
+                        && lmStudioCloudName.cost == 0 && lmStudioCloudName.savings == 0
+                        && omlxPrefixed.cost == 0 && omlxPrefixed.savings == 0,
+                     "local providers always price at $0 with zero savings even when the model name matches a cloud catalog entry")
         // Max 20x subscribers moved to Ultra: https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan
         suite.expect(AgentPlans.claude(organizationType: "claude_max", rateLimitTier: "default_claude_max_20x")
                         == AgentPlan(name: "Ultra", monthlyPrice: 200)
@@ -973,6 +1014,7 @@ enum NotchAgentTests {
         openCodeStoppedLoops(suite, now: now)
         openCodeQuietSessions(suite, now: now)
         openCodeV2(suite, now: now)
+        openCodeLocalProviders(suite, now: now)
     }
 
     private static func openCodeReasoningTokens(_ suite: TestSuite, now: Date) {
@@ -2028,6 +2070,89 @@ enum NotchAgentTests {
                         && transitioned.dropFirst().map { $0["id"] as? String } == ["m2"]
                         && transCursor.openCode.v2,
                      "switching from v1 message to v2 session_message resets cursor state and reads v2")
+    }
+
+    private static func openCodeLocalProviders(_ suite: TestSuite, now: Date) {
+        var state = AgentLogState()
+        let store = AgentUsageStore()
+        let t0: TimeInterval = 1_790_090_000
+        let summaryNow = Date(timeIntervalSince1970: t0 + 30)
+
+        // 1. oMLX Qwen4 turn with no cost field and rich token counts (input, output, reasoning, cache)
+        let omlxQwen = line("""
+        {"id":"m_omlx_1","session_id":"s_local","time_created":\(Int(t0)),"directory":"/Users/me/code/app","role":"assistant","providerID":"omlx","modelID":"Qwen4-35B-A3B-oQ6e-mtp","tokens":{"input":1200,"output":300,"reasoning":100,"cache":{"read":4000,"write":200}},"finish":"stop"}
+        """)
+        let omlxEntries = AgentLogParser.parseOpenCode(omlxQwen, state: &state, now: now)
+        _ = store.apply(omlxEntries, file: "db#s_local", provider: .opencode, tracksTurns: true, modified: now, now: summaryNow)
+
+        // 2. oMLX turn whose model name matches a cloud catalog entry and carries a bogus reported cost
+        let omlxCollision = line("""
+        {"id":"m_omlx_2","session_id":"s_local","time_created":\(Int(t0 + 5)),"directory":"/Users/me/code/app","role":"assistant","providerID":"omlx","modelID":"gpt-6-astra","cost":2.5,"tokens":{"input":2000,"output":500,"reasoning":0,"cache":{"read":1000,"write":0}}}
+        """)
+        let collisionEntries = AgentLogParser.parseOpenCode(omlxCollision, state: &state, now: now)
+        _ = store.apply(collisionEntries, file: "db#s_local", provider: .opencode, tracksTurns: true, modified: now, now: summaryNow)
+
+        // Streaming update with more tokens on the colliding local model must stay $0 while preserving merged tokens
+        let omlxCollisionStream = line("""
+        {"id":"m_omlx_2","session_id":"s_local","time_created":\(Int(t0 + 5)),"time_updated":\(Int(t0 + 8)),"directory":"/Users/me/code/app","role":"assistant","providerID":"omlx","modelID":"gpt-6-astra","cost":3.0,"tokens":{"input":2000,"output":800,"reasoning":0,"cache":{"read":1000,"write":0}},"finish":"stop"}
+        """)
+        _ = store.apply(AgentLogParser.parseOpenCode(omlxCollisionStream, state: &state, now: now),
+                        file: "db#s_local", provider: .opencode, tracksTurns: true, modified: now, now: summaryNow)
+
+        // 3. Ollama and LM Studio turns with cloud-listed models stay $0
+        let ollamaTurn = line("""
+        {"id":"m_oll_1","session_id":"s_oll","time_created":\(Int(t0 + 10)),"directory":"/Users/me/code/app","role":"assistant","providerID":"ollama","modelID":"claude-opus-5-5","cost":0,"tokens":{"input":500,"output":150,"reasoning":0,"cache":{"read":300,"write":0}},"finish":"stop"}
+        """)
+        let lmStudioTurn = line("""
+        {"id":"m_lms_1","session_id":"s_lms","time_created":\(Int(t0 + 15)),"directory":"/Users/me/code/app","role":"assistant","providerID":"lm-studio","modelID":"gpt-5","tokens":{"input":600,"output":100,"reasoning":0,"cache":{"read":0,"write":0}},"finish":"stop"}
+        """)
+        let omlxPrefixOnly = line("""
+        {"id":"m_omlx_3","session_id":"s_pref","time_created":\(Int(t0 + 20)),"directory":"/Users/me/code/app","role":"assistant","modelID":"omlx/qwen4-35b-a3b","tokens":{"input":400,"output":50,"reasoning":0,"cache":{"read":100,"write":0}},"finish":"stop"}
+        """)
+        for (sid, payload) in [("s_oll", ollamaTurn), ("s_lms", lmStudioTurn), ("s_pref", omlxPrefixOnly)] {
+            _ = store.apply(AgentLogParser.parseOpenCode(payload, state: &state, now: now),
+                            file: "db#\(sid)", provider: .opencode, tracksTurns: true, modified: now, now: summaryNow)
+        }
+
+        // Repricing must keep every local provider record at $0 with zero savings
+        store.reprice()
+
+        suite.expect(store.records.count == 5
+                        && store.records.allSatisfy { $0.cost == 0 && $0.savings == 0 && !$0.reportedCost },
+                     "local provider turns (oMLX, Ollama, LM Studio) price explicitly at $0 across streaming updates and repricing")
+
+        let qwenRec = store.records.first { $0.model == "Qwen4-35B-A3B-oQ6e-mtp" }
+        let collisionRec = store.records.first { $0.model == "gpt-6-astra" }
+        suite.expect(qwenRec?.tokens == AgentTokens(input: 1200, cacheWrite: 200, cacheRead: 4000, output: 400, reasoning: 100)
+                        && collisionRec?.tokens == AgentTokens(input: 2000, cacheWrite: 0, cacheRead: 1000, output: 800, reasoning: 0),
+                     "local provider turns preserve exact input, output, reasoning and cache token counts")
+
+        let snap = AgentUsageSummary.snapshot(records: store.records, limits: [:], live: [], plans: [:],
+                                              providers: [.opencode], now: summaryNow)
+        let today = snap.usage(.today)
+        let expectedTokens = (1200 + 200 + 4000 + 400) + (2000 + 1000 + 800) + (500 + 300 + 150) + (600 + 100) + (400 + 100 + 50)
+        suite.expect(today.total.cost == 0
+                        && today.total.unpriced == 0
+                        && today.fullyPriced
+                        && today.total.tokens.total == expectedTokens,
+                     "summary keeps local turns fully priced at $0 with accurate total tokens")
+        let omlxRoute = today.openCodeRoutes.first { $0.name == "oMLX" }
+        let qwenModel = today.models.first { $0.name == "Qwen4 35B-A3B" }
+        suite.expect(omlxRoute?.totals.requests == 3
+                        && omlxRoute?.totals.cost == 0
+                        && Set(today.openCodeRoutes.map(\.name)) == ["oMLX", "Ollama", "LM Studio"]
+                        && qwenModel?.totals.requests == 2
+                        && qwenModel?.totals.tokens.total == (1200 + 200 + 4000 + 400) + (400 + 100 + 50),
+                     "summary groups oMLX routes and formats Qwen4 model variants into one readable model row")
+
+        let telemetry = AgentUsageService.telemetrySnapshot(from: snap, claudeIdentity: nil, now: summaryNow)
+        let ocTelemetry = telemetry.providers.first { $0.id == "opencode" }
+        let omlxTelemetryRoute = ocTelemetry?.spend?.routes.first { $0.name == "oMLX" }
+        suite.expect(ocTelemetry?.spend?.totalUsd == 0
+                        && ocTelemetry?.spend?.tokens == expectedTokens
+                        && omlxTelemetryRoute?.requests == 3
+                        && omlxTelemetryRoute?.costUsd == 0,
+                     "exported telemetry reports $0 local spend, real token totals and the oMLX route")
     }
 
     private static func timestamps(_ suite: TestSuite) {
