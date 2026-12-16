@@ -288,6 +288,104 @@ import Testing
         #expect(say("Raised the floor to >= v0.28.") == "Raised the floor to at least v0.28.")
     }
 
+    // Found 2026-12-16 (#6666's measurements): a bare sign on a plain number
+    // and a sign with no space before it were left as written, and the
+    // voice skipped them in some takes, which said the opposite: "Latency
+    // is now 50 milliseconds" for "<50 ms".
+
+    @Test func aBareSignOnAPlainNumberIsSaidInWords() {
+        #expect(say("Errors are now <5% of requests.") == "Errors are now less than 5% of requests.")
+        #expect(say("Coverage is >90% on every target.") == "Coverage is greater than 90% on every target.")
+        #expect(say("Latency is now <50 ms.") == "Latency is now less than 50 ms.")
+        #expect(say("p99 stays <250ms (was >1,200ms).") == "p99 stays less than 250ms (was greater than 1,200ms).")
+        #expect(say("Timeouts are now <30 seconds.") == "Timeouts are now less than 30 seconds.")
+        #expect(say("Flaky tests dropped (<2%).") == "Flaky tests dropped (less than 2%).")
+        #expect(say("Targets: [<5%], \"<1s\".") == "Targets: [less than 5%], \"less than 1s\".")
+        #expect(say("It needs >0.5 GB free.") == "It needs greater than 0.5 GB free.")
+        // A 3 with a unit is a number, not a heart.
+        #expect(say("Each step takes <3 seconds, <3s or <3%.") == "Each step takes less than 3 seconds, less than 3s or less than 3%.")
+        #expect(say("Builds take <33 minutes.") == "Builds take less than 33 minutes.")
+        #expect(say("Scored <3.5 and <3,000 rows.") == "Scored less than 3.5 and less than 3,000 rows.")
+    }
+
+    @Test func aSignRightAfterANameIsSaidInWords() {
+        #expect(say("Retry while count<10.") == "Retry while count less than 10.")
+        #expect(say("Use x<=5 and y>=3.") == "Use x at most 5 and y at least 3.")
+        #expect(say("Only when x>=5.") == "Only when x at least 5.")
+        #expect(say("We need p<0.05.") == "We need p less than 0.05.")
+        #expect(say("Keep size<=64, and len(items)>3 or tags[0]>2.")
+            == "Keep size at most 64, and len(items) greater than 3 or tags[0] greater than 2.")
+        #expect(say("Warn when latency>250ms or x≤5 or y≥7.")
+            == "Warn when latency greater than 250ms or x at most 5 or y at least 7.")
+        #expect(say("Pin requests>=2.28 for now.") == "Pin requests at least 2.28 for now.")
+    }
+
+    @Test func aSignBeforeANegativeNumberIsSaidInWords() {
+        #expect(say("Alert when x > -5.") == "Alert when x greater than -5.")
+        #expect(say("Alert when x < -0.5 or y >= -10.") == "Alert when x less than -0.5 or y at least -10.")
+        #expect(say("Keep x<=-5 and y>=-3 and z >=-2.") == "Keep x at most -5 and y at least -3 and z at least -2.")
+        // The cleaner says "-5" as "minus 5" before this step.
+        #expect(GoogleHomeClient.cleanForSpeech("Alert when the margin is > -5 points.", length: .full)
+            == "Alert when the margin is greater than minus 5 points.")
+        #expect(GoogleHomeClient.cleanForSpeech("Keep x>=-5.", length: .full) == "Keep x at least minus 5.")
+    }
+
+    @Test func theSignsSaidThroughTheWholeCleaner() {
+        // What the speaker is given: names and units first, then this step.
+        #expect(GoogleHomeClient.cleanForSpeech("Latency is now <50 ms and errors <5%.", length: .full)
+            == "Latency is now less than 50 ms and errors less than 5%.")
+        #expect(GoogleHomeClient.cleanForSpeech("Retry while `count<10`, and keep p99 <250ms.", length: .full)
+            == "Retry while count less than 10, and keep p99 less than 250 milliseconds.")
+        #expect(GoogleHomeClient.cleanForSpeech("Each step takes <3s.", length: .full) == "Each step takes less than 3 seconds.")
+    }
+
+    @Test func signsThatAreCodeMarkupOrAHeartStay() {
+        for text in [
+            // A heart, and a sign with nothing to compare.
+            "I <3 tests", "<3", "We <3 it.", "Love it <3.", "Thanks <33!", "(<3)", "Thanks <33", "x<y", "a < b",
+            // Generics and templates, with a number inside.
+            "List<String>", "Array<3>", "bitset<8>", "Matrix<3, 4>", "std::get<0>(t)", "Vec<4,Float>",
+            // Tags.
+            "<div>", "<td>5</td>", "<span>3 items</span>", "<b>5</b> and <i>2</i>", "<h1>Title</h1>", "<br/>",
+            // Shell redirects and heredocs.
+            "cmd 2>&1", "cmd 2>/dev/null", "ls 2>1", "cat <1.txt", "echo hi >2.log", "sort <<EOF", "cat <<5",
+            "run >>3.log", "cmd >& 2",
+            // Shifts, arrows and other runs of signs.
+            "1<<10", "x<<2", "x>>3", "x<<=2", "y>>=1", "x>>>2", "a->5", "x=>5", "5->6", "v1 => v2", "x<-5",
+            "go <- 5", "y>-5", "<-5", ">-5", "a<=>5", "x~>5", "gem ~> 2.0", "a<->5", "x!<5",
+            // Angle-bracket addresses, dates and times.
+            "<a@b.com>", "<123abc@mail.example.com>", "<12@x>", "<2026-12-14>", "<12:30>", "<555-1234>",
+            // Version ranges with more than one sign.
+            "requests>=2.28,<3", "foo>=1.2,!=1.3", "pkg<2,>=1", "pin <2,>=1.5",
+            // A number on the left: a redirect or a breadcrumb as often as a comparison.
+            "10<20", "5>3", "1>2>3",
+            // File names, and a range.
+            "a<5.txt", "out>1.log", "<5-10%",
+            // A markdown quote, when this step is given one directly.
+            "> 90% of tests passed", ">90% of tests passed", "Note:\n>5 items left",
+        ] {
+            #expect(say(text) == text, "changed \(text)")
+        }
+        // A version range is left as before: its first sign was already said.
+        #expect(say(">=1.2,<2") == "at least 1.2,<2")
+        #expect(say("Pinned to >=0.28,<1.0 for now.") == "Pinned to at least 0.28,<1.0 for now.")
+    }
+
+    @Test func aLongRunOfSignsWithNoSpaceIsSaidQuickly() {
+        // Each sign looks at the rest of its word, never more than 64
+        // characters each way, so a long run with no space is not
+        // quadratic. Under 0.25 s here (`cpuTime`).
+        let run = String(repeating: "a)<5)", count: 40_000)
+        let took = cpuTime { _ = say(run) }
+        #expect(took < .seconds(2), "\(took)")
+        // Each said in words makes three words of one, for the rest of the
+        // step: about a quarter of a second here, as for text already worded.
+        let spaced = String(repeating: "x<5 ", count: 20_000)
+        let tookSpaced = cpuTime { _ = say(spaced) }
+        #expect(say(spaced).hasPrefix("x less than 5 x less than 5 "))
+        #expect(tookSpaced < .seconds(2), "\(tookSpaced)")
+    }
+
     @Test func equalityBetweenTwoValuesIsSaidInWords() {
         #expect(say("The check fails when status != 0 and passes when ready == true.")
             == "The check fails when status is not 0 and passes when ready equals true.")
@@ -342,7 +440,8 @@ import Testing
     @Test func sayingTwiceChangesNothingMore() {
         // The Stop hook cleans a reply twice, and the speaker cleans again.
         for text in [Self.clip1530, Self.clip1582, "f09ced1e-cf22-419a-80cf-6e4c66bab984", "2026-12-14T20:39:20Z",
-                     Self.clip1679Part3, "status != 0, ready == true, v18+, v0.28+'s, 0.28 / 0.7, < 30, >= v1.2 / v1.3"] {
+                     Self.clip1679Part3, "status != 0, ready == true, v18+, v0.28+'s, 0.28 / 0.7, < 30, >= v1.2 / v1.3",
+                     "Latency <50 ms, errors <5%, count<10, x<=-5, y > -2, p<0.05, I <3 it, >=1.2,<2"] {
             let once = say(text)
             #expect(say(once) == once)
             let cleaned = GoogleHomeClient.cleanForSpeech(text, length: .full)
