@@ -10,6 +10,12 @@ Component package providing implementation for `tools/merge-queue-stats/src`.
 - `[flow.rs:classify]`, `[flow.rs:refine]`: why the queue ejected an entry
 - `[flow.rs:report]`: the Markdown `--flow` prints
 - `[lib.rs:flow_report]`: reads GitHub and builds that report
+- `[release.rs:parse_release]`, `[release.rs:parse_pull]`, `[release.rs:parse_sources]`, `[release.rs:parse_export]`, `[release.rs:listed]`: GitHub's REST JSON and the catalog's files into the release report's own types
+- `[release.rs:changes]`: the pull requests a release's notes name
+- `[release.rs:exported]`: when the website holding a merge was exported
+- `[release.rs:traces]`: each release, from its changes to the moment it could be installed
+- `[release.rs:report]`: the Markdown `--releases` prints
+- `[lib.rs:releases_report]`: reads GitHub and builds that report
 - `[http.rs:Error]`
 - `[http.rs:Request]`
 - `[http.rs:send]`
