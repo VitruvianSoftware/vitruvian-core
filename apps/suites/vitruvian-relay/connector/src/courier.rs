@@ -253,6 +253,9 @@ pub struct CourierServer {
     /// Whether the log already says no token is saved, so it says so once
     /// (and again only after a token came and went), not at every listing.
     said_no_token: std::sync::atomic::AtomicBool,
+    /// The last listing the log described (its tool names), so a listing
+    /// is logged when it changes and not every time.
+    last_listed: std::sync::Mutex<Option<Vec<String>>>,
 }
 
 /// Why there is no bridge to use.
@@ -279,6 +282,7 @@ impl CourierServer {
             list_wait: LIST_WAIT,
             running: tokio::sync::Mutex::new(None),
             said_no_token: std::sync::atomic::AtomicBool::new(false),
+            last_listed: std::sync::Mutex::new(None),
         }
     }
 
@@ -363,6 +367,31 @@ impl CourierServer {
         self.ready().await.is_ok()
     }
 
+    /// Logs which of Courier's tools reach the relay, when that changes:
+    /// how many it listed and which of them are read tools.
+    fn note_listing(&self, tools: &[ToolDef]) {
+        let names: Vec<String> = tools.iter().map(|t| t.name.clone()).collect();
+        let mut last = self.last_listed.lock().unwrap();
+        if last.as_ref() == Some(&names) {
+            return;
+        }
+        *last = Some(names.clone());
+        if names.is_empty() {
+            return;
+        }
+        let passed: Vec<&str> = names
+            .iter()
+            .map(String::as_str)
+            .filter(|n| READ_TOOLS.contains(n))
+            .collect();
+        (self.log)(&format!(
+            "{NAME} lists {} tools; {} read tools reach the relay: {}",
+            names.len(),
+            passed.len(),
+            passed.join(", ")
+        ));
+    }
+
     async fn stop_running(&self) {
         if let Some((old, _)) = self.running.lock().await.take() {
             (self.log)(&format!(
@@ -394,13 +423,15 @@ impl Tools for CourierServer {
             }
         })
         .await;
-        listed.unwrap_or_else(|_| {
+        let tools = listed.unwrap_or_else(|_| {
             (self.log)(&format!(
                 "{NAME} did not start within {}s; listing without its tools",
                 wait.as_secs()
             ));
             Vec::new()
-        })
+        });
+        self.note_listing(&tools);
+        tools
     }
 
     fn call(
@@ -909,7 +940,7 @@ mod tests {
         let dir = test_dir("courier-warm");
         std::fs::create_dir_all(&dir).unwrap();
         let token = Arc::new(StdMutex::new(None));
-        let (s, _) = server(&dir, token.clone());
+        let (s, logged) = server(&dir, token.clone());
         let courier = Arc::new(s);
         let rt = rt();
         assert!(!rt.block_on(courier.warm()), "warm with no token");
@@ -921,6 +952,21 @@ mod tests {
         // The listing finds it running: no second start, no wait.
         assert_eq!(rt.block_on(courier.list()).len(), ALL_COURIER.len());
         assert_eq!(lines(&dir.join("spawns")).len(), 1);
+        // The listing is logged once, with the read tools that pass.
+        assert!(rt.block_on(courier.list()).len() == ALL_COURIER.len());
+        let said: Vec<String> = logged
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains("read tools reach the relay"))
+            .cloned()
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].contains(&format!("lists {} tools; 7 read tools", ALL_COURIER.len())),
+            "{}",
+            said[0]
+        );
         drop(rt);
         courier.stop();
         let _ = std::fs::remove_dir_all(&dir);
