@@ -452,3 +452,89 @@ fn nothing_is_stapled_and_the_workflow_says_why() {
         );
     }
 }
+
+const BUILD_STEP: &str = "Build and sign the release package";
+const PUBLISH_STEP: &str =
+    "Attach the tarball, its checksum and the Desktop extension to the release";
+const CACHE_FLAGS: &str = r#"${cache[@]+"${cache[@]}"}"#;
+
+/// The release reads (and fills) the BuildBuddy remote cache when it builds:
+/// without it every release compiled rules_swift's worker, abseil and the
+/// connector's crates from nothing, 12 to 15 minutes (runs 48900862113,
+/// 49700556205). The setup window's build, the cquery that names its zip and
+/// `package` all take it; the key is in that one step and no other, because
+/// the import step holds the signing secrets and the publish step the GitHub
+/// token, and a missing key (a fork) builds without it.
+#[test]
+fn the_package_is_built_with_the_remote_cache_and_only_that_step_has_its_key() {
+    let j = job(&workflow(), "publish-package");
+    let s = step(&j, BUILD_STEP);
+    assert!(
+        s.contains("BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}"),
+        "the build step has no BuildBuddy key:\n{s}"
+    );
+    assert!(
+        s.contains(r#"cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")"#),
+        "{s}"
+    );
+    // Only when the key is there: an empty --remote_header fails the build.
+    assert!(
+        s.contains(r#"if [ -n "${BUILDBUDDY_API_KEY}" ]; then"#),
+        "{s}"
+    );
+    // `set -u` under macOS's bash 3.2 fails on "${cache[@]}" when it is empty.
+    assert!(
+        !s.contains(r#" "${cache[@]}""#),
+        "an unguarded empty array:\n{s}"
+    );
+    let cmds = commands(&s);
+    for (what, needle) in [
+        (
+            "the setup build",
+            format!("bazel build -c opt --config=macos-app {SETUP_TARGET}"),
+        ),
+        (
+            "the cquery",
+            "bazel cquery -c opt --config=macos-app --output=files".to_string(),
+        ),
+        (
+            "package",
+            "bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package".to_string(),
+        ),
+    ] {
+        let c = cmds
+            .iter()
+            .find(|c| c.contains(&needle))
+            .unwrap_or_else(|| panic!("no {what} command:\n{s}"));
+        assert!(
+            c.contains(CACHE_FLAGS),
+            "{what} does not use the remote cache: {c}"
+        );
+    }
+    // Nowhere else in the job (comments aside).
+    let elsewhere: String = j
+        .replace(&s, "")
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        !elsewhere.contains("BUILDBUDDY") && !elsewhere.contains("remotecache"),
+        "the BuildBuddy key or cache is used outside {BUILD_STEP:?}"
+    );
+}
+
+/// `publish` links the connector library `package` was just built with at
+/// -c opt; at the default (fastbuild) it threw the analysis cache away and
+/// compiled all of it again in debug (114 compiles in run 49700556205).
+#[test]
+fn publish_is_built_as_package_was() {
+    let j = job(&workflow(), "publish-package");
+    let s = step(&j, PUBLISH_STEP);
+    assert!(
+        commands(&s).iter().any(|c| c.starts_with(
+            "bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:publish -- "
+        )),
+        "publish is not run with -c opt:\n{s}"
+    );
+}
