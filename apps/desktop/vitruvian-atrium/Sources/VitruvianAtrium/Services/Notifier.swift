@@ -6,6 +6,7 @@ import os.log
 import UserNotifications
 import VitruvianAtriumCore
 import VitruvianAtriumDesign
+import VitruvianToolProtocol
 
 package enum Notifier {
     package static let whatsAppOrganizerUndoActionIdentifier =

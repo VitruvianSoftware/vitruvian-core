@@ -1484,6 +1484,32 @@ mod tests {
             .status,
             200
         );
+        // open, on the phone mirror's hidden display.
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/notifications/action",
+                    r#"{"key":"k1","action":"open","display_id":16}"#
+                )
+                .with_header("Authorization", &auth)
+            )
+            .status,
+            200
+        );
+        // A negative display is no display.
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/notifications/action",
+                    r#"{"key":"k1","action":"open","display_id":-1}"#
+                )
+                .with_header("Authorization", &auth)
+            )
+            .status,
+            400
+        );
         assert_eq!(
             srv.handle(
                 &HttpRequest::new_test(
