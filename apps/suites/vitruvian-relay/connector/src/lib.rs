@@ -31,6 +31,7 @@ pub mod control;
 pub mod courier;
 pub mod desktop;
 pub mod diagnostics;
+pub mod jobs;
 pub mod jsonc;
 pub mod keys;
 pub mod link;

@@ -4755,3 +4755,67 @@ async fn a_reload_sends_tools_that_appeared_without_a_rules_change() {
         );
     }
 }
+
+/// A background job (`job_start`) goes through the same gate as a terminal
+/// command: denied at the dialog, it never reaches the tools; a command in
+/// `no_prompt_commands` runs without one; naming `job_start` in `no_prompt`
+/// skips nothing; and with `start_process` hidden it is neither listed nor
+/// run. (jobs_tests.rs checks the decision itself for every rule set.)
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_start_is_gated_exactly_as_start_process() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-job-gate");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["start_process", "job_start", "job_output"]);
+    p.rules.no_prompt_commands = vec!["git status".into()];
+    p.rules.no_prompt.push("job_start".into());
+    let asker = FakeAsker::answering(Some(Waited::Deny));
+    p.asker = asker.clone();
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, hello) = relay.welcome().await;
+    let names: Vec<_> = hello.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"job_start"), "{names:?}");
+
+    c.call("c1", "job_start", json!({"command": "rm -rf ~/x"}));
+    let r = c.result().await;
+    assert_eq!(text(&r), DENIED);
+    assert_eq!(tools.count(), 0);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    assert!(
+        asker.summaries.lock().unwrap()[0].contains("job_start: command=")
+            && asker.summaries.lock().unwrap()[0].contains("rm -rf ~/x"),
+        "{:?}",
+        asker.summaries.lock().unwrap()
+    );
+
+    c.call("c2", "job_start", json!({"command": "git status -s"}));
+    assert!(!c.result().await.is_error);
+    let started = until_logged(&dir, "running").await;
+    assert_eq!(started["tool"], "job_start");
+    assert_eq!(started["approval"], "no_prompt_commands");
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
+    assert_eq!(tools.count(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn hiding_start_process_hides_and_refuses_job_start() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-job-hidden");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["start_process", "job_start", "job_list"]);
+    p.rules.hidden.push("start_process".into());
+    p.rules.prompts = crate::rules::Prompts::Off;
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, hello) = relay.welcome().await;
+    let names: Vec<_> = hello.tools.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["job_list"]);
+    c.call("c1", "job_start", json!({"command": "ls"}));
+    let r = c.result().await;
+    assert!(
+        r.is_error && text(&r).contains("not available remotely"),
+        "{r:?}"
+    );
+    assert_eq!(tools.count(), 0);
+}

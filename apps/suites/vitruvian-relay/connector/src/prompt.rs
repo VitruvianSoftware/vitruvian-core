@@ -531,6 +531,9 @@ pub fn summary_keys(tool: &str) -> &'static [(&'static str, Need)] {
         "move_file" => &[("source", Required), ("destination", Required)],
         "create_directory" => &[("path", Required)],
         "kill_process" | "force_terminate" => &[("pid", Required)],
+        // vrelay's own job tools (jobs.rs), shown as their twins are.
+        "job_start" => &[("command", Required), ("shell", Optional)],
+        "job_output" | "job_cancel" => &[("job_id", Required)],
         // `path` is the PDF read or created; `outputPath` where a changed copy goes.
         "write_pdf" => &[("path", Required), ("outputPath", Optional)],
         _ => &[],

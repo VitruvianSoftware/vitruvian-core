@@ -153,6 +153,12 @@ sequenceDiagram
 4. If you allow it, desktop-commander runs it and the result goes back the same
    way.
 
+A command that may run longer than a call's 90 seconds can run as a background
+job instead (`job_start`): vrelay answers at once with a job id, and Claude
+reads the output and exit code later with `job_output`, even after the relay
+connection has dropped. Your rules decide `job_start` exactly as they decide a
+terminal command ([Background jobs](./connector/README.md#background-jobs)).
+
 If you take a while to answer the dialog, Claude can come back for the result
 later with the relay's own tool, `check_request`. AI apps that can show MCP
 App cards also get a live approval card while it waits; others just see the

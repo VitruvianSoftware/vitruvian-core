@@ -68,6 +68,8 @@ rust_library(
         "src/desktop_tests.rs",
         "src/diagnostics.rs",
         "src/diagnostics_tests.rs",
+        "src/jobs.rs",
+        "src/jobs_tests.rs",
         "src/jsonc.rs",
         "src/jsonc_tests.rs",
         "src/keys.rs",
