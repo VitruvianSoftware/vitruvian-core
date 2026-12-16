@@ -59,8 +59,10 @@ Courier, when it is installed. Read only.\n\
 - Diagnostics (vrelay_*): check on vrelay itself (vrelay_status, \
 vrelay_version, vrelay_log_tail). They only read.\n\
 - The relay's own tools, answered by the relay and never sent to a computer: \
-list_devices, relay_help, check_request, and, when the person has set up \
-GitHub pushes, wait_for_status and recent_status (CI runs and releases).",
+list_devices, relay_help, check_request, the help tools (search_remote_support, \
+read_remote_support_article, report_remote_support_outcome) and, when the \
+person has set up GitHub pushes, wait_for_status and recent_status (CI runs \
+and releases).",
     },
     Section {
         names: &["devices", "computers", "device"],
@@ -111,7 +113,10 @@ the same `device` argument picks the computer.",
     Section {
         names: &["docs", "documentation", "help"],
         heading: "Where the docs are",
-        body: "In the vitruvian-core repository: \
+        body: "For help with the relay itself (connecting a computer, offline, Claude or \
+Gemini setup, approvals, rules, limits), call search_remote_support with a few \
+words; it works with every computer offline. The same articles are public at \
+/help on this relay. More detail is in the vitruvian-core repository: \
 apps/suites/vitruvian-relay/README.md (overview), \
 apps/suites/vitruvian-relay/ARCHITECTURE.md (how a request travels and who \
 decides what), apps/suites/vitruvian-relay/relay/README.md (the relay's \
@@ -166,6 +171,23 @@ mod tests {
         assert!(!devices.contains("Background jobs"));
         assert!(help_text(Some("approvals")).contains("check_request"));
         assert!(help_text(Some("JOBS")).contains("job_start"));
+    }
+
+    #[test]
+    fn the_docs_section_points_at_the_help_centre_and_its_search_tool() {
+        let docs = help_text(Some("docs"));
+        assert!(
+            docs.contains("/help") && docs.contains("search_remote_support"),
+            "{docs}"
+        );
+        let tools = help_text(Some("tools"));
+        for name in [
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome",
+        ] {
+            assert!(tools.contains(name), "{name}");
+        }
     }
 
     #[test]

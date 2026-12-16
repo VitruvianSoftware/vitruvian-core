@@ -34,6 +34,7 @@ names, sizes and outcomes are logged, as JSON lines on stdout.
 | `GET /`, `/auth/login`, `/auth/callback`, `POST /auth/logout`, `GET /devices`, `/devices/{id}`, `POST /devices/{id}/rename`, `POST /devices/{id}/remove`, `GET /activity?device={id}`, `GET /static/relay.css` | a signed-in browser | [The dashboard](#the-dashboard) |
 | `GET /waitlist`, `/waitlist/callback`, `POST /waitlist`, `POST /waitlist/remove` | anyone with a sign-in account | [The waitlist](#the-waitlist) (404 unless switched on) |
 | `GET /admin/waitlist` | an admin's signed-in browser | The waitlist's list of people (404 unless switched on, and for anyone not in `ADMIN_SUBJECTS`) |
+| `GET /help`, `/help/{id}` | anyone, no sign-in | [The help centre](#the-help-centre): the help articles as pages (404 for an id that is not an article) |
 | `GET /healthz` | the cluster | Liveness |
 
 ## The relay's own tools
@@ -46,12 +47,52 @@ reach a computer, so they work with every computer offline.
 | `check_request` | The result of a request that was waiting for approval (any computer of the caller's) | its own (600/min) |
 | `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, `this_endpoint` (the one the address is for), and `platform` ("macOS 27.3, arm64") for a computer that is connected and said one; left out otherwise (the relay does not keep it) | 60/min, shared with `relay_help` |
 | `relay_help` | A short guide: what the relay is, tool groups, approvals and `check_request`, several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
+| `search_remote_support` | Ranks the help articles for a few words (`query`, and optionally `kind`: `question` or `problem`) and returns at most 4 with a link each, and a fresh `support_case_id` | its own (30/min, burst 10) |
+| `read_remote_support_article` | One help article in full (`article_id`), with its source link | as `search_remote_support` |
+| `report_remote_support_outcome` | Records how a case ended: `support_case_id`, `outcome` (`resolved`, `still_blocked`, `article_not_relevant`, `gave_up`) and a short `resolution` note. Changes nothing else; [what is recorded](#the-help-centre) | as `search_remote_support` |
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
+
+The three help tools are listed after `relay_help` on every path the relay
+serves (`/mcp/d/{device}` for Claude and `/mcp/app/{device}` for Gemini) and
+need the same sign-in as any call.
 
 A computer's own tool with one of these names is dropped from the list (and
 logged, `tool_dropped`): the relay answers the name itself. A computer's tool that
 declares a `device` input property of its own is passed through untouched (no
 relay `device` argument is added to it; see below).
+
+### The help centre
+
+Help articles about the relay (connecting a computer, a computer showing
+offline, adding it to Claude or Gemini, approvals, `rules.toml`, pausing,
+updating, limits, privacy), kept as Markdown in `relay/help/` with a short
+front matter (`id`, `title`, `summary`, `tags`) and compiled into the binary
+(`src/support/`). The same files serve two readers:
+
+- **People:** `GET /help` lists every article and `GET /help/{id}` shows one,
+  with no sign-in, in the dashboard's frame, stylesheet and security headers
+  (`src/support/pages.rs`). The chart publishes `/help` and `/help/`.
+- **AI apps:** `search_remote_support`, `read_remote_support_article` and
+  `report_remote_support_outcome`, answered by the relay, so they work with
+  every computer offline. An article's source link is
+  `{PUBLIC_URL}/help/{id}`.
+
+Search is plain keyword matching over each article's title, tags, summary and
+body (the title and tags weigh most; a `problem` nudges troubleshooting
+articles up). To add an article, add the file and one line to `FILES` in
+`src/support/articles.rs`; the tests check that it parses, has a unique id and
+title, and renders.
+
+**What is recorded.** The relay never keeps what the person or the AI app
+wrote. The search words and the outcome's note are not logged, not stored and
+not in a metric. A search logs `support_search` with the ids of the articles it
+returned and its `case_id`; a read logs `support_read` with the article id; an
+outcome logs `support_outcome` with the `case_id`, the outcome (one of four
+fixed words) and the article ids that case returned (kept in memory for a day,
+per person; `case_known` is false if the relay no longer has the case), and
+counts the outcome in `relay_support_outcomes_total{outcome=...}` on the
+metrics port. Reporting the same `support_case_id` again is allowed, and counts
+again.
 
 ### Tool panels (MCP Apps)
 

@@ -100,6 +100,8 @@ COPY --from=mcpauth src /src/packages/mcp-auth/src
 COPY relay/src relay/src
 # The schema is compiled in (include_str! in relay/src/store.rs).
 COPY relay/migrations relay/migrations
+# The help articles are compiled in (include_str! in relay/src/support/articles.rs).
+COPY relay/help relay/help
 COPY protocol/src protocol/src
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \

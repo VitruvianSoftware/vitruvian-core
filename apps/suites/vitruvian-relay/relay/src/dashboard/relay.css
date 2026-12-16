@@ -201,3 +201,14 @@ table.activity { width: 100%; border-collapse: collapse; background: var(--surfa
   .signout { order: 1; }
   .nav { order: 2; width: 100%; }
 }
+
+/* The help pages (src/support/pages.rs). */
+.help { max-width: 42rem; }
+.help h2 { margin-top: 1.75rem; }
+.help ul, .help ol { padding-left: 1.4rem; }
+.help li { margin: 0.4rem 0; }
+.help pre { background: var(--code-bg); padding: 0.75rem 1rem; border-radius: 0.5rem; overflow-x: auto; }
+.help pre code { padding: 0; background: none; }
+.help table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+.help th, .help td { border: 1px solid var(--line); padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+.help th { background: var(--surface); }
