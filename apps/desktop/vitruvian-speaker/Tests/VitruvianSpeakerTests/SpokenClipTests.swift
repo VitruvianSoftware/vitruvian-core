@@ -49,6 +49,21 @@ private final class ManualClock: @unchecked Sendable {
             await Task.yield()
         })
     }
+    /// The same time, but a sleep does not move it: it ends once something
+    /// else has (here the stand-in server and player). So a speaker's
+    /// first-audio wait and speech time limit pass only as the test's audio
+    /// plays, never because a busy Mac ran the test slowly. Short polls
+    /// still pass in real time.
+    var standing: AIVoiceClock {
+        AIVoiceClock(now: { self.now }, sleep: { seconds in
+            if seconds <= 0.1 {
+                try await Task.sleep(for: .seconds(max(0, seconds)))
+                return
+            }
+            let until = self.now.addingTimeInterval(seconds)
+            while self.now < until { try await Task.sleep(for: .milliseconds(5)) }
+        })
+    }
 }
 
 /// Plays each piece "at once": the observer hears the buffer played
@@ -74,13 +89,45 @@ private final class ObservedPlayer: PCMStreamPlaying, @unchecked Sendable {
 private struct Streamer: AIVoiceStreaming {
     let pieces: [Data]
     var failing: Error?
+    /// When set, each piece takes `secondsPerPiece` of this clock to come,
+    /// as a server's do, as it is read; otherwise all are there at once. On
+    /// a clock that stands still, pieces that took no time at all would make
+    /// the server infinitely fast, a rate the clip cannot be saved with.
+    var clock: ManualClock?
+    var secondsPerPiece: TimeInterval = 0.05
+
+    /// The same pieces, each taking time on `clock` to come.
+    func on(_ clock: ManualClock) -> Streamer {
+        var timed = self
+        timed.clock = clock
+        return timed
+    }
+
     func stream(_ request: URLRequest) -> AIVoiceAudioStream {
         let pieces = pieces, failing = failing
-        return AIVoiceAudioStream(AsyncThrowingStream { c in
-            for p in pieces { c.yield(p) }
-            if let failing { c.finish(throwing: failing) } else { c.finish() }
-        })
+        guard let clock else {
+            return AIVoiceAudioStream(AsyncThrowingStream { c in
+                for p in pieces { c.yield(p) }
+                if let failing { c.finish(throwing: failing) } else { c.finish() }
+            })
+        }
+        let next = NextPiece(), seconds = secondsPerPiece
+        return AIVoiceAudioStream(AsyncThrowingStream(unfolding: {
+            let at = next.take()
+            guard at < pieces.count else {
+                if let failing { throw failing }
+                return nil
+            }
+            clock.advance(seconds)
+            return pieces[at]
+        }))
     }
+}
+
+private final class NextPiece: @unchecked Sendable {
+    private let lock = NSLock()
+    private var next = 0
+    func take() -> Int { lock.withLock { defer { next += 1 }; return next } }
 }
 
 private struct ModelsServer: AIVoiceHTTP {
@@ -571,11 +618,14 @@ private func record(_ store: SpokenClipStore, clock: ManualClock, text: String =
 
     private func speaker(_ root: URL, runtime: AIVoiceRuntime, clips: SpokenClipStore,
                          streamer: Streamer, pacing: AIVoicePacing = .standard) -> AIVoiceSpeaker {
+        // The speaker runs on the clock its stand-in server and player move,
+        // not the wall clock: on a busy Mac a 15 s first-audio wait or speech
+        // time limit could pass before a few pieces had been read.
         let clock = ManualClock(start)
         return AIVoiceSpeaker(
             runtime: runtime, store: AIVoiceStore(root: root.appendingPathComponent("ai-voices")),
-            streamer: streamer, makePlayer: { ObservedPlayer(clock: clock, secondsPerPiece: 0.1) },
-            pacing: pacing, log: { _ in }, clips: clips)
+            streamer: streamer.on(clock), makePlayer: { ObservedPlayer(clock: clock, secondsPerPiece: 0.1) },
+            clock: clock.standing, pacing: pacing, log: { _ in }, clips: clips)
     }
 
     @Test func speakingKeepsAClipWithTheSourceAndOutcome() async throws {

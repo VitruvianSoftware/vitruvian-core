@@ -880,7 +880,8 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         let lockURL = dir.appendingPathComponent("speech.lock")
 
         let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
-        lease.release(cooldownUntil: Date().addingTimeInterval(30))
+        let released = Date()
+        lease.release(cooldownUntil: released.addingTimeInterval(30))
 
         let log = EventLog()
         let outcome = await SpeechLock.withLock(at: lockURL, maxWait: 0.05) {
@@ -889,7 +890,10 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         }
         #expect(outcome == .skippedQueueTooLong)
         #expect(log.events.isEmpty, "body must not run when remaining speaker cooldown exceeds maxWait")
-        #expect(SpeechLock.isBusy(at: lockURL), "active cooldown must remain intact after skipped wait")
+        // Asked as of the release, not of whenever this line runs: a busy Mac
+        // reached it after the 30 s cooldown was over. What is checked is
+        // that the skipped wait left the cooldown in the file.
+        #expect(SpeechLock.isBusy(at: lockURL, now: released), "active cooldown must remain intact after skipped wait")
     }
 
     @Test func speechLockMaxQueueWaitIsTenMinutes() {
@@ -903,7 +907,11 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         let lockURL = dir.appendingPathComponent("speech.lock")
 
         let lease = try #require(SpeechLock.tryAcquire(at: lockURL))
-        async let waiter = SpeechLock.withLock(at: lockURL, maxWait: 5) { "done" }
+        // The waiter stays in the queue until the test lets the lock go: with
+        // a 5 s wait of its own, a busy Mac gave up on it before this test saw
+        // it waiting, and the allowance had no wait to extend for. Its wait is
+        // bounded only by the test's hang guard, not by how fast it ran.
+        async let waiter = SpeechLock.withLock(at: lockURL, maxWait: waitLeftSeconds()) { "done" }
         await until { SpeechLock.waiters(at: lockURL) == 1 }
 
         let started = Date()
