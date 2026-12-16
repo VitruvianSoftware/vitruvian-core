@@ -847,6 +847,17 @@ jobs:
         if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
         uses: ./.github/actions/setup-bazel
 
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: build-test owns the
+      # save. Same gate as Set up Bazel, so a go-test-lanes-only PR still
+      # skips every cache restore.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
+
       - name: Bazel test naming linter harness
         if: needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false'
         run: |
@@ -880,6 +891,16 @@ jobs:
         run: |
           set -euo pipefail
           "$GO_TEST_LANES" "$GITHUB_WORKSPACE"
+
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always() && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false')
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
   dupcheck:
     # Flags code added in a PR or merge-queue commit that duplicates 12+
