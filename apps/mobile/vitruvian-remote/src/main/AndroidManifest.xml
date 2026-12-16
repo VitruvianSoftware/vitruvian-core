@@ -213,7 +213,7 @@
 
         <!--
           Phone mirroring's home screen: the Mac opens it on the hidden second
-          screen scrcpy creates (`am start --display <id>`, docs/phone-mirror.md).
+          screen scrcpy creates, with am start and the display id (docs/phone-mirror.md).
           exported="true" because ADB's shell user can only start exported
           activities; it only lists and opens launchable apps. No LAUNCHER
           entry: it is not an app of its own on the phone.
