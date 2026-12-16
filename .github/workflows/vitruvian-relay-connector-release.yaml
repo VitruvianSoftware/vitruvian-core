@@ -215,10 +215,26 @@ jobs:
       # the Developer ID (hardened runtime, secure timestamp). --expect-version
       # fails the build when the tag's version is not the one in
       # src/version.rs: the release PR moves both.
+      #
+      # The BuildBuddy remote cache (--config=remotecache-ci: cache only,
+      # execution stays on this Mac, outputs stay on disk), as the Courier
+      # release and ci.yaml's macos-build job use it. Without it every release
+      # compiled everything from nothing: since the setup window joined
+      # (Dec 11) this step went from 4-5 to 12-15 minutes, about 5.5 to 8.5 of
+      # them compiling rules_swift's worker and abseil "[for tool]" (runs
+      # 48900862113, 49700556205). That worker is an exec-config tool the
+      # --config=macos-app CI jobs also build and upload, so it should come
+      # from the cache; the connector's own -c opt Rust crates (about 4
+      # minutes) come from the previous release once one has run with this.
+      # The flags go after the target, so the build and the cquery keep the
+      # same build options (the cache flags change none). Only in this step:
+      # the import step holds the signing secrets in its environment, and the
+      # publish step the GitHub token. No key builds as before.
       - name: Build and sign the release package
         id: package
         env:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           set -euo pipefail
           version="${TAG#vitruvian-relay-connector-v}"
@@ -226,10 +242,17 @@ jobs:
             echo "::error::the tag '$TAG' is not vitruvian-relay-connector-vMAJOR.MINOR.PATCH"
             exit 1
           fi
+          cache=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          else
+            echo "::notice::no BuildBuddy key: building without the remote cache."
+          fi
           out="$RUNNER_TEMP/vrelay-release"
           rm -rf "$out"
-          bazel build -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup
-          files="$(bazel cquery -c opt --config=macos-app --output=files \
+          bazel build -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup \
+            ${cache[@]+"${cache[@]}"}
+          files="$(bazel cquery -c opt --config=macos-app --output=files ${cache[@]+"${cache[@]}"} \
             //apps/suites/vitruvian-relay/connector/setup:VitruvianDesktopRelaySetup)"
           setup_zip="$(printf '%s\n' "$files" | grep -E '\.zip$' || true)"
           if [ -z "$setup_zip" ] || [ "$(printf '%s\n' "$setup_zip" | wc -l | tr -d ' ')" != 1 ]; then
@@ -246,7 +269,7 @@ jobs:
           rm -rf "$setup_dir"
           ditto -x -k "$setup_zip" "$setup_dir"
           setup_app="$setup_dir/Vitruvian Desktop Relay Setup.app"
-          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package -- \
+          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package ${cache[@]+"${cache[@]}"} -- \
             --out "$out" --sign --expect-version "$version" --setup-app "$setup_app"
           {
             echo "version=$version"
@@ -367,13 +390,18 @@ jobs:
       # still matches the tarball and the extension's manifest is this
       # version's, then asks GitHub what the release holds and fails unless all
       # three are there at the size uploaded.
+      #
+      # -c opt, as `package` was built: `publish` links the same connector
+      # library and crates, so they are already built. At the default
+      # (fastbuild) Bazel discarded the analysis cache and compiled all of them
+      # again in debug, about 45 seconds (114 compiles in run 49700556205).
       - name: Attach the tarball, its checksum and the Desktop extension to the release
         env:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUT: ${{ steps.package.outputs.out }}
         run: |
-          bazel run //apps/suites/vitruvian-relay/connector/scripts:publish -- \
+          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:publish -- \
             --tag "$TAG" --dir "$OUT"
 
       # The tag stays `vitruvian-relay-connector-v<version>` (every installed Mac's
