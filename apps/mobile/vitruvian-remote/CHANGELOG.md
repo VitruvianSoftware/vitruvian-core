@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.87](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.86...vitruvian-remote-v0.1.87) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-remote:** add oMLX server monitoring to macagent and Android app ([#6674](https://github.com/VitruvianSoftware/vitruvian-core/issues/6674)) ([eb63806](https://github.com/VitruvianSoftware/vitruvian-core/commit/eb63806a463a92e2cf90d5dd4cb7c76bea468a4c))
+
 ## [0.1.86](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.85...vitruvian-remote-v0.1.86) (2026-12-15)
 
 
