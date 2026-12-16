@@ -461,12 +461,18 @@ class NodeMetrics(unittest.TestCase):
         self.m.API_KEY_FILE = str(kf)
         api = dict(API)
         api["/api/v1/node"] = {
-            "nodes": [self._node("r", "100.64.0.2", True, ["10.44.86.0/24"], ["10.44.86.0/24"])]
+            "nodes": [
+                self._node(
+                    "r", "100.64.0.2", True, ["10.44.86.0/24"], ["10.44.86.0/24"]
+                )
+            ]
         }
         self.m.get = lambda p, k: api[p]
         s = self.m.State()
         s.refresh(now=NOW)
-        self.assertIn('headscale_subnet_route_serving{cidr="10.44.86.0/24"} 1', s.metrics())
+        self.assertIn(
+            'headscale_subnet_route_serving{cidr="10.44.86.0/24"} 1', s.metrics()
+        )
 
 
 if __name__ == "__main__":
