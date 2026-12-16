@@ -1666,6 +1666,26 @@ spec:
                       receiver: pagerduty-data
                     - matchers: ['severity=~"page|warning"', 'pagerduty_service="apps"']
                       receiver: pagerduty-apps
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="tailnet"']
+                      receiver: pagerduty-tailnet
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="ingress"']
+                      receiver: pagerduty-ingress
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="grafana"']
+                      receiver: pagerduty-grafana
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="argocd"']
+                      receiver: pagerduty-argocd
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="sentry"']
+                      receiver: pagerduty-sentry
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="umami"']
+                      receiver: pagerduty-umami
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="k8s-api"']
+                      receiver: pagerduty-k8s-api
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="backstage"']
+                      receiver: pagerduty-backstage
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="relay"']
+                      receiver: pagerduty-relay
+                    - matchers: ['severity=~"page|warning"', 'pagerduty_service="zitadel"']
+                      receiver: pagerduty-zitadel
                     # cluster, plus any actionable alert whose rule has no (or an
                     # unknown) pagerduty_service label: it still pages somewhere.
                     - matchers: ['severity=~"page|warning"']
@@ -1695,6 +1715,66 @@ spec:
                   - name: pagerduty-apps
                     pagerduty_configs:
                       - routing_key_file: /etc/alertmanager/pagerduty/apps
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-tailnet
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/tailnet
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-ingress
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/ingress
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-grafana
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/grafana
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-argocd
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/argocd
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-sentry
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/sentry
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-umami
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/umami
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-k8s-api
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/k8s-api
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-backstage
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/backstage
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-relay
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/relay
+                        severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
+                        client: Alertmanager (dev-local)
+                        send_resolved: true
+                  - name: pagerduty-zitadel
+                    pagerduty_configs:
+                      - routing_key_file: /etc/alertmanager/pagerduty/zitadel
                         severity: '{{ if eq .CommonLabels.severity "warning" }}warning{{ else }}critical{{ end }}'
                         client: Alertmanager (dev-local)
                         send_resolved: true
