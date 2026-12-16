@@ -551,7 +551,10 @@ fn arc_seal(
 /// exports `<key>IntegrationKey`) and a `pagerduty-<key>` receiver reading
 /// /etc/alertmanager/pagerduty/<key> in
 /// gitops/argocd/platform/prometheus/applicationset.yaml.
-pub const PAGERDUTY_SERVICES: &[&str] = &["cluster", "data", "apps"];
+pub const PAGERDUTY_SERVICES: &[&str] = &[
+    "cluster", "data", "apps", "tailnet", "ingress", "grafana", "argocd", "sentry", "umami", "k8s-api",
+    "backstage", "relay", "zitadel",
+];
 
 const PAGERDUTY_USAGE: &[u8] = b"usage: bazel run //infrastructure/pulumi/platform/pagerduty:stack -- output --json --show-secrets --stack production \\\n         | bazel run //tools/gitops:seal-alert-pagerduty [-- --apply]";
 
@@ -726,12 +729,12 @@ mod tests {
 
     #[test]
     fn pagerduty_secret_carries_every_service_key_base64() {
-        let o = outputs(&[
-            ("clusterIntegrationKey", KEY),
-            ("dataIntegrationKey", KEY),
-            ("appsIntegrationKey", KEY),
-            ("sentryIntegrationKey", KEY),
-        ]);
+        let names: Vec<String> = PAGERDUTY_SERVICES
+            .iter()
+            .map(|s| format!("{}IntegrationKey", s))
+            .collect();
+        let pairs: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), KEY)).collect();
+        let o = outputs(&pairs);
         let j = pagerduty_secret_json(&o, "monitoring", "alertmanager-pagerduty-keys").unwrap();
         let v = crate::json::loads(&j).unwrap();
         assert!(matches!(v.get("kind"), Some(crate::json::Value::Str(s)) if s == "Secret"));
@@ -747,8 +750,8 @@ mod tests {
                 other => panic!("{}: {:?}", svc, other.map(|x| x.type_name())),
             }
         }
-        // Sentry's key is not Alertmanager's business: it stays out.
-        assert!(data.get("sentry").is_none());
+        // CI uses GitHub Actions, not Alertmanager: its key stays out.
+        assert!(data.get("ci").is_none());
         assert!(!j.contains(KEY), "the raw key must not appear unencoded");
     }
 
