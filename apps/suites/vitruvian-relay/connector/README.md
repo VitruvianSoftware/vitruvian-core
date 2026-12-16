@@ -578,6 +578,56 @@ file tools may not touch (ruling R17). That ruling keeps callers away from
 vrelay's secrets and from `calls.log`; this tool reads only `vrelay.log`, only
 its end, and only after redaction.
 
+## Background jobs
+
+A call through the relay has to finish within 90 seconds, and its answer is
+lost if the relay connection drops first. For a long command (an update, a
+build, a download), an agent starts a background job instead:
+
+| Relay tool | What it does | Decided by your rules as |
+|---|---|---|
+| `job_start` | Runs `command` with `<shell> -c` (your login shell unless `shell` is given) and answers at once with a job id (`j_` and 16 hex characters), after waiting `wait_seconds` (default 2, at most 30) for early output | `start_process` |
+| `job_output` | The job's state (`running`, `exited` with `exit_code`, `stopped`, `signalled`, `failed_to_start`) and its output from byte `offset`, at most 256 KiB per answer; `wait_seconds` waits for new output or the end | `read_process_output` |
+| `job_list` | Every job, newest first | `list_sessions` |
+| `job_cancel` | Stops a job and everything it started: SIGTERM to its process group, SIGKILL 3 seconds later | `force_terminate` |
+
+```mermaid
+sequenceDiagram
+  participant AI as Claude
+  participant V as vrelay
+  participant J as the job
+  AI->>V: job_start {command}
+  V->>V: rules decide as start_process (dialog if they say ask)
+  V->>J: sh -c command, own process group
+  V-->>AI: job_id, first output
+  Note over AI,V: the relay connection drops and comes back
+  AI->>V: job_output {job_id, offset}
+  V-->>AI: state, output from offset, next_offset
+```
+
+- **Same approval as a terminal command.** Each job tool is decided exactly
+  as its desktop-commander twin in the table, with the same arguments:
+  `prompts`, `no_prompt_commands`, "Allow for session", `hidden`, pause and
+  vrelay's guarded folders apply to `job_start` just as to `start_process`.
+  Hiding the twin hides the job tool; naming a job tool in `no_prompt`
+  changes nothing. With `prompts = "off"` jobs run without a dialog, as
+  commands do. The dialog, when there is one, reads `job_start: command=…`.
+- **Survives a dropped connection.** Jobs belong to the vrelay process, not
+  to a call, so a reconnect leaves them running. Reading the same `offset`
+  again gives the same bytes, so a retried read loses nothing; pass the
+  `next_offset` of the last answer to get only what is new.
+- **Ends with vrelay.** Each job runs in its own process group, killed when
+  vrelay stops or restarts (an update, `vrelay reload` does not restart it).
+  A job still running after 12 hours is stopped. `vrelay pause` refuses
+  every job call, as it does every other call, but leaves running jobs
+  running; vrelay quitting or restarting ends them.
+- **Bounded.** Each job keeps the last 1 MiB of its output (stdout and stderr
+  together); `output_dropped_before` says how much came before. At most 8 run
+  at once and 32 are kept; a finished job is forgotten an hour after it ends.
+  `stdin` is closed: for an interactive program use `start_process`.
+
+The code is `src/jobs.rs`.
+
 ## Files
 
 | Where | What |
@@ -607,7 +657,7 @@ reload. Nothing from the relay can change the rules.
 ### Fewer Allow dialogs
 
 By default every tool outside `no_prompt` (terminal commands, writes, moves)
-shows the Allow / Deny dialog. Three settings in `rules.toml` cut that down,
+shows the Allow / Deny dialog. These settings in `rules.toml` cut that down,
 all off by default; run `vrelay reload` after changing them.
 
 | Setting | What it does |
@@ -615,6 +665,7 @@ all off by default; run `vrelay reload` after changing them.
 | `prompts = "on"` (default) | The dialog decides for every tool outside `no_prompt`. |
 | `prompts = "off"` | No dialogs: every visible tool runs without asking. |
 | `no_prompt_commands = [...]` | Only the terminal commands you list run without asking. |
+| `strict_commands = true` | Listed commands also need their flags listed and their program unchanged. |
 | `session_allow_minutes = N` | The dialog gets an **Allow for session** button. |
 
 `hidden`, `paused`, vrelay's own folders and `allowed_folders` apply in every
@@ -658,6 +709,44 @@ An entry trusts every argument after it: `bazel run` would run any target,
 and `git log --output=<file>` writes a file. List reads, not tools that change
 things. `vrelay tools` shows the patterns next to `start_process`, and
 `vrelay status` warns about an entry that can never match.
+
+The list only matters with `prompts = "on"`: with prompts off, every command
+already runs without asking.
+
+**`strict_commands = true`** (off by default) tightens the list for when you
+want the reads to run on their own and everything else to ask:
+
+```toml
+prompts = "on"
+strict_commands = true
+no_prompt_commands = [
+  "git status",
+  { command = "gh run view", flags = ["--log", "--log-failed", "--json", "--jq", "--job"] },
+  { command = "git log", flags = ["--oneline", "-n"] },
+]
+```
+
+With it on, a command also asks first unless:
+
+- every word after the entry's words that starts with `-` is one of its
+  `flags`, exactly as written (`-sb` is its own flag; a listed `--json` also
+  allows `--json=<fields>`). Other words (`123`, `origin/main`) are fine. So
+  `gh run view 123 --log` runs, but `gh run view --web` and `git log
+  --output=x` ask;
+- its program is a plain name or an absolute path: not `./gh`, `~/gh`, a
+  `FOO=1` in front, or `node:local`;
+- its program does not run other programs or code (`sh`, `bash`, `env`,
+  `sudo`, `xargs`, `python3`, `node` and the like; `vrelay status` names
+  any such entry);
+- the program is still the file it was when vrelay loaded the list. vrelay
+  looks each program up on the `PATH` desktop-commander runs commands with and
+  writes where it found it to its log; a different file earlier on `PATH`,
+  a program written over, or one removed asks first until `vrelay reload`.
+  A `PATH` change in your `~/.zshenv` is not seen: use an absolute path
+  (`/opt/homebrew/bin/gh run view`) to pin one file whatever `PATH` says.
+
+Every command still goes in the call log with its full text and
+`approval: "no_prompt_commands"` when the list let it run.
 
 **Allow for session** (`session_allow_minutes = 60`, say) adds a third button
 to the dialog, which says what it would cover. Clicking it runs the call, and

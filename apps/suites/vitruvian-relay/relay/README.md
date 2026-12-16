@@ -124,6 +124,54 @@ it. Anyone else gets a 404.
 `inviteUserIds` in `infrastructure/pulumi/platform/zitadel-apps-relay` and merge;
 CI grants them the `relay-user` role. There is no invite button: roles are code.
 
+## Status pushes: CI runs and releases
+
+GitHub tells the relay when a GitHub Actions run finishes or a release is
+published, and an AI app hears about it from two of the relay's own tools, so
+an agent waiting on CI does not have to ask GitHub again and again:
+
+- **`wait_for_status`** waits (up to 75 s, under the call budget and
+  Cloudflare's 100 s) for the next run or release that matches its filters
+  (`repo`, `kind`, `branch`, `pull_request`, `run_id`, `tag`), and answers with
+  how it ended and a cursor. Calling it again with `after` set to that cursor
+  picks up where it left off, so nothing is missed between calls. A `run_id`
+  or `tag` that already finished is answered at once.
+- **`recent_status`** lists what finished in the last day.
+
+Both are **read-only and need no approval**: they read what GitHub reported,
+never reach the computer (they work with it offline), and start, re-run or
+cancel nothing. They have their own rate bucket (the `check_request` one), so
+waiting on CI never uses up a person's calls, and they are left out of the
+activity list, which is for what happened on the computer.
+
+GitHub posts to **`POST /hooks/github`** (a repository or organisation webhook,
+content type `application/json`, events "Workflow runs" and "Releases"). A
+delivery counts only with a valid `X-Hub-Signature-256` for the configured
+secret; a redelivery (same `X-GitHub-Delivery`) is kept once. Only
+`workflow_run` with action `completed` and `release` with action `published`
+are kept. Who hears about which repository is the relay's setting, never the
+payload's. Every string from GitHub (a branch name is chosen by whoever opens a
+pull request) is cut to plain characters and a short length before an AI app
+sees it, and the tools say to treat it as data. Events are kept in memory, 200
+per person for a day; a restart forgets them.
+
+It is **off until `GITHUB_WEBHOOK_SECRET` (32+ characters) and `STATUS_REPOS`
+(`owner/name=<Zitadel user id>`, comma separated) are both set** (the chart:
+`statusHooks`; see [deploying](deploy/README.md#status-pushes-off-until-switched-on)).
+While it is off, `/hooks/github` is a 404 and the two tools are not listed.
+
+**Which AI apps show these.** MCP lets a server push notifications, but the
+apps differ in what they do with them, which is why this is a tool the agent
+calls rather than a notification:
+
+- Claude on the web, desktop and phone do not support resource subscriptions,
+  and the relay answers JSON with no event stream, so an unasked push would
+  reach no one. A tool call reaches every app.
+- Claude Code shows `list_changed` and, in its research-preview "channels", a
+  local server's pushes; neither reaches it through a remote connector today.
+- The next step is to answer `wait_for_status` as an MCP task, which Claude's
+  apps check for themselves and hand to Claude when it finishes.
+
 ## Tenant isolation, and its canaries
 
 One person must never reach another's computer or request.

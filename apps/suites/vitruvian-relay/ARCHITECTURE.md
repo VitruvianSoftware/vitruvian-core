@@ -153,6 +153,12 @@ sequenceDiagram
 4. If you allow it, desktop-commander runs it and the result goes back the same
    way.
 
+A command that may run longer than a call's 90 seconds can run as a background
+job instead (`job_start`): vrelay answers at once with a job id, and Claude
+reads the output and exit code later with `job_output`, even after the relay
+connection has dropped. Your rules decide `job_start` exactly as they decide a
+terminal command ([Background jobs](./connector/README.md#background-jobs)).
+
 If you take a while to answer the dialog, Claude can come back for the result
 later with the relay's own tool, `check_request`. AI apps that can show MCP
 App cards also get a live approval card while it waits; others just see the
@@ -185,7 +191,8 @@ the first time a call needs it.
 
 - **Asking is a default, not a guarantee.** `prompts = "off"`,
   `no_prompt_commands` and "Allow for session" all let calls run without a
-  dialog. Turn them on only for work you trust.
+  dialog. Turn them on only for work you trust. `strict_commands = true`
+  narrows `no_prompt_commands` to listed flags and unchanged programs.
 - **Folder limits don't contain a terminal command.** A command you allow can
   reach anything your user account can. That is why terminal commands ask first
   by default.
@@ -219,6 +226,21 @@ flowchart LR
   on your Mac. They check on and control vrelay; they never go through the
   relay and can't run files or commands
   ([Agent plugins](./connector/README.md#agent-plugins)).
+
+## Status pushes
+
+GitHub can tell the relay when a CI run or a release finishes. The relay keeps
+that per person, in memory, and two tools of its own (`wait_for_status`,
+`recent_status`) hand it to the AI app. They are read-only, need no approval and
+never reach your Mac. They are tools rather than MCP notifications because
+Claude's web, desktop and phone apps do nothing with an unasked push today
+([details](./relay/README.md#status-pushes-ci-runs-and-releases)).
+
+```mermaid
+flowchart LR
+  G["GitHub"] -- "signed POST /hooks/github" --> R["Relay: status feed"]
+  A["Claude"] -- "wait_for_status" --> R
+```
 
 ## Where it is heading
 

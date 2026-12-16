@@ -92,6 +92,21 @@ appSignin:
   secretName: relay-app-signin
   secretKey: app-signin-key
 
+# Status pushes: GitHub tells the relay when a CI run or a release finishes, and
+# AI apps hear about it from the relay's own wait_for_status and recent_status
+# tools (read-only; they never reach the computer). Off by default. When on, the
+# HTTPRoute also publishes POST /hooks/github, and it needs:
+#   repos: who hears about which repository, "owner/name=<Zitadel user id>",
+#     comma separated. Becomes STATUS_REPOS.
+#   the webhook secret (32+ random characters) in the Secret secretName, the
+#     same one GitHub signs each delivery with (a SealedSecret under
+#     gitops/argocd/platform/sealed-secrets-manifests).
+statusHooks:
+  enabled: false
+  repos: ""
+  secretName: relay-github-webhook
+  secretKey: webhook-secret
+
 # What the dashboard calls each AI app, as label: client id (each id must be in
 # mcpClientIds). Becomes MCP_CLIENT_LABELS.
 mcpClientLabels: {}

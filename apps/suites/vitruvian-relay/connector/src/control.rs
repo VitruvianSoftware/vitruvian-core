@@ -104,7 +104,14 @@ pub fn render_tools(rules: &Rules, tools: &[ToolDef]) -> String {
         let extra = if !args.is_empty() {
             format!(" (asks first with {})", args.join(", "))
         } else if t.name == rules::COMMAND_TOOL && what == "ask first" && !commands.is_empty() {
-            format!(" (runs without asking: {})", commands.join("; "))
+            format!(
+                " (runs without asking: {})",
+                commands
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
         } else {
             String::new()
         };

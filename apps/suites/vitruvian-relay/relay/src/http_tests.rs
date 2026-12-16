@@ -5846,3 +5846,204 @@ async fn approval_mcp_app_resources_and_tool_meta_over_http() {
         APPROVAL_APP_HTML
     );
 }
+
+// ------------------------------------------------------------ GitHub hook
+
+const HOOK_SECRET: &str = "test-only-test-only-test-only-test";
+
+/// A relay with status pushes on: alice hears about acme/widgets.
+async fn status_harness() -> Harness {
+    harness_env(
+        Timing::default(),
+        &[
+            ("GITHUB_WEBHOOK_SECRET", HOOK_SECRET.to_string()),
+            ("STATUS_REPOS", format!("acme/widgets={ALICE}")),
+        ],
+    )
+    .await
+}
+
+fn hook_signature(secret: &str, body: &str) -> String {
+    let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret.as_bytes());
+    let tag = ring::hmac::sign(&key, body.as_bytes());
+    let hex: String = tag.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256={hex}")
+}
+
+fn finished_run_body(run_id: u64) -> String {
+    json!({
+        "action": "completed",
+        "repository": {"full_name": "acme/widgets"},
+        "workflow_run": {
+            "id": run_id, "name": "CI", "conclusion": "failure",
+            "head_branch": "main",
+            "html_url": format!("https://github.com/acme/widgets/actions/runs/{run_id}"),
+        },
+    })
+    .to_string()
+}
+
+impl Harness {
+    async fn deliver(
+        &self,
+        event: &str,
+        delivery: &str,
+        body: &str,
+        signature: Option<String>,
+    ) -> Reply {
+        let mut headers = vec![
+            ("content-type", "application/json".to_string()),
+            ("x-github-event", event.to_string()),
+            ("x-github-delivery", delivery.to_string()),
+        ];
+        if let Some(sig) = signature {
+            headers.push(("x-hub-signature-256", sig));
+        }
+        self.send("POST", crate::status::HOOK_PATH, &headers, body)
+            .await
+    }
+}
+
+#[tokio::test]
+async fn the_github_hook_is_not_there_while_status_pushes_are_off() {
+    let h = harness().await;
+    let body = finished_run_body(1);
+    let r = h
+        .deliver(
+            "workflow_run",
+            "d-1",
+            &body,
+            Some(hook_signature(HOOK_SECRET, &body)),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_signed_delivery_reaches_wait_for_status_and_nothing_else_does() {
+    let h = status_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    let body = finished_run_body(77);
+
+    // Unsigned, or signed with another secret: refused, and nothing kept.
+    let r = h.deliver("workflow_run", "d-0", &body, None).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+    let wrong = hook_signature("other-only-other-only-other-only-x", &body);
+    let r = h.deliver("workflow_run", "d-0", &body, Some(wrong)).await;
+    assert_eq!(r.status, StatusCode::UNAUTHORIZED);
+
+    let r = h
+        .deliver(
+            "workflow_run",
+            "d-1",
+            &body,
+            Some(hook_signature(HOOK_SECRET, &body)),
+        )
+        .await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::ACCEPTED, "kept"));
+    // GitHub's redelivery of the same delivery is not kept twice.
+    let r = h
+        .deliver(
+            "workflow_run",
+            "d-1",
+            &body,
+            Some(hook_signature(HOOK_SECRET, &body)),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::OK);
+
+    // The computer is not connected: the relay answers the tool itself.
+    let s = h.session(&device, ALICE).await;
+    let r = h
+        .rpc(
+            &device,
+            ALICE,
+            Some(&s),
+            call_body(
+                json!(1),
+                crate::status::WAIT_FOR_STATUS,
+                json!({"run_id": 77}),
+            ),
+        )
+        .await;
+    let result = &r.json()["result"];
+    assert_eq!(result["isError"], false, "{}", r.body);
+    let text = result["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.starts_with("CI run \"CI\" on acme/widgets finished: failure."),
+        "{text}"
+    );
+    assert_eq!(
+        result["structuredContent"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // Someone no repository is routed to hears nothing.
+    let (other, _) = h.new_device(BOB).await;
+    let s = h.session(&other, BOB).await;
+    let r = h
+        .rpc(
+            &other,
+            BOB,
+            Some(&s),
+            call_body(json!(2), crate::status::RECENT_STATUS, json!({})),
+        )
+        .await;
+    assert_eq!(
+        r.json()["result"]["content"][0]["text"],
+        crate::status::NOT_ROUTED
+    );
+
+    // The log says what came, never the secret.
+    let logs = h.logs.lock().unwrap().join("\n");
+    assert!(logs.contains("\"outcome\":\"kept\""), "{logs}");
+    assert!(logs.contains("bad_signature"), "{logs}");
+    assert!(!logs.contains(HOOK_SECRET));
+}
+
+#[tokio::test]
+async fn the_github_hook_answers_ping_and_refuses_what_it_cannot_use() {
+    let h = status_harness().await;
+    let ping = json!({"zen": "Keep it logically awesome.", "hook_id": 1}).to_string();
+    let r = h
+        .deliver(
+            "ping",
+            "p-1",
+            &ping,
+            Some(hook_signature(HOOK_SECRET, &ping)),
+        )
+        .await;
+    assert_eq!((r.status, r.body.as_str()), (StatusCode::OK, "pong"));
+
+    let form = "payload=%7B%7D";
+    let r = h
+        .deliver(
+            "workflow_run",
+            "f-1",
+            form,
+            Some(hook_signature(HOOK_SECRET, form)),
+        )
+        .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert!(r.body.contains("application/json"), "{}", r.body);
+
+    let push = json!({"repository": {"full_name": "acme/widgets"}}).to_string();
+    let r = h
+        .deliver(
+            "push",
+            "x-1",
+            &push,
+            Some(hook_signature(HOOK_SECRET, &push)),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (StatusCode::ACCEPTED, "ignored")
+    );
+
+    let r = h.send("GET", crate::status::HOOK_PATH, &[], "").await;
+    assert_eq!(r.status, StatusCode::METHOD_NOT_ALLOWED);
+}

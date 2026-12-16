@@ -145,7 +145,7 @@ pub(crate) fn app_protected_resource_metadata(app: &App, device_id: &str) -> Val
 /// whole one, so per-address would give one person endless buckets). A
 /// missing or malformed header shares one bucket rather than getting a
 /// fresh one per value.
-pub(super) fn client_key(req: &Request<Incoming>) -> String {
+pub(crate) fn client_key(req: &Request<Incoming>) -> String {
     let ip = header_str(req, header::HeaderName::from_static("cf-connecting-ip"))
         .and_then(|v| v.trim().parse::<IpAddr>().ok());
     match ip {

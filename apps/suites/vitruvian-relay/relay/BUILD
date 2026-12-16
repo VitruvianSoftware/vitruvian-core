@@ -83,6 +83,8 @@ _LIB_SRCS = [
     "src/parked.rs",
     "src/ratelimit.rs",
     "src/registry.rs",
+    "src/status.rs",
+    "src/status_tests.rs",
     "src/store.rs",
     "src/store_contract.rs",
 ]

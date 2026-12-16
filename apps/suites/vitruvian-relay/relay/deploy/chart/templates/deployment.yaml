@@ -128,6 +128,19 @@ spec:
                   name: {{ .Values.appSignin.secretName | quote }}
                   key: {{ .Values.appSignin.secretKey | quote }}
             {{- end }}
+            {{- if .Values.statusHooks.enabled }}
+            {{- /* Status pushes: which person hears about which repository. */}}
+            - name: STATUS_REPOS
+              value: {{ include "vitruvian-relay.statusRepos" . | quote }}
+            # The secret GitHub signs each delivery to /hooks/github with.
+            # Sealed secret in the relay namespace
+            # (gitops/argocd/platform/sealed-secrets-manifests).
+            - name: GITHUB_WEBHOOK_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.statusHooks.secretName | quote }}
+                  key: {{ .Values.statusHooks.secretKey | quote }}
+            {{- end }}
             # CloudNativePG writes the app user's connection string to the
             # relay-db-app secret (key `uri`) when it creates the cluster.
             - name: DATABASE_URL

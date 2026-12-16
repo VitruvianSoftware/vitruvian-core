@@ -26,11 +26,13 @@ pub mod agents;
 pub mod auth;
 pub mod awake;
 pub mod bridge;
+pub mod commands;
 pub mod config;
 pub mod control;
 pub mod courier;
 pub mod desktop;
 pub mod diagnostics;
+pub mod jobs;
 pub mod jsonc;
 pub mod keys;
 pub mod link;
@@ -52,6 +54,8 @@ pub mod version;
 
 #[cfg(test)]
 mod agents_tests;
+#[cfg(test)]
+mod commands_tests;
 #[cfg(test)]
 mod jsonc_tests;
 #[cfg(test)]

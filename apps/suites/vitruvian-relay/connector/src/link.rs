@@ -2155,6 +2155,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 }
                 self.rules_gen.fetch_add(1, Ordering::SeqCst);
                 (self.log)("rules reloaded");
+                if let Some(pins) = self.rules.lock().unwrap().command_pins() {
+                    (self.log)(&pins);
+                }
                 if let Some((_, out)) = self.current.lock().unwrap().as_ref() {
                     let mut sent = self.sent_tools.lock().unwrap();
                     if r.visible_changed || *sent != visible {

@@ -37,6 +37,11 @@ use crate::parked::{
 };
 use crate::ratelimit::{RateLimit, RATE_LIMITED_MESSAGE, RATE_LIMITED_OUTCOME};
 use crate::registry::{CallError, Registry};
+use crate::status::{
+    found_result, recent_status_def, wait_for_status_def, Busy, Filter, StatusFeed,
+    DEFAULT_WAIT_SECS, MAX_LISTED, MAX_WAIT_SECS, NOT_ROUTED, RECENT_STATUS, TOO_MANY_WAITS,
+    WAIT_FOR_STATUS,
+};
 use crate::store::{ActivityRow, Store, STORE_UNAVAILABLE_OUTCOME, UNAVAILABLE_MESSAGE};
 use crate::{log_event, random_id, LogSink};
 
@@ -197,6 +202,11 @@ pub fn era(req: &Value, header: Option<&str>) -> Result<Era, Value> {
     }
 }
 
+/// True for the relay's own status tools (whether or not they are on).
+fn is_status_tool(tool: &str) -> bool {
+    tool == WAIT_FOR_STATUS || tool == RECENT_STATUS
+}
+
 fn text_result(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
@@ -286,6 +296,9 @@ pub struct Mcp {
     /// How long a request waits for an approval dialog before it answers
     /// "waiting" (and how long each `check_request` waits).
     approval_reply: Duration,
+    /// Status pushes, when they are on: the relay's own `wait_for_status`
+    /// and `recent_status` tools read this. None: the tools are not listed.
+    status: Option<Arc<StatusFeed>>,
 }
 
 /// Removes a call's entry when its request ends, however it ends.
@@ -391,9 +404,14 @@ impl CallLog {
     /// and a `check_request` refused for going too fast. They would crowd the
     /// person's real calls off a page of 200, and say nothing they need to
     /// know. They still get their log line.
+    ///
+    /// Nor the status tools: they read GitHub's news on the relay and never
+    /// reach the computer, and an AI app that waits for CI calls one about
+    /// once a minute, which would fill the list.
     fn recorded(&self) -> bool {
         self.outcome != UNKNOWN_REQUEST_OUTCOME
             && !(self.tool == CHECK_REQUEST && self.outcome == RATE_LIMITED_OUTCOME)
+            && !is_status_tool(&self.tool)
     }
 }
 
@@ -506,7 +524,15 @@ impl Mcp {
                 Duration::from_secs(PARKED_RESULT_SECS),
             ),
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
+            status: None,
         }
+    }
+
+    /// Turns on status pushes: lists `wait_for_status` and `recent_status`
+    /// and answers them from `feed`.
+    pub fn with_status(mut self, feed: Arc<StatusFeed>) -> Self {
+        self.status = Some(feed);
+        self
     }
 
     /// The parking timers, shortened for tests: how long a request waits
@@ -778,22 +804,111 @@ impl Mcp {
     /// relay answers that name itself.
     fn tools(&self, device_id: &str) -> Vec<Value> {
         let mut tools = self.registry.tools(device_id).unwrap_or_default();
-        let before = tools.len();
-        tools.retain(|t| t.name != CHECK_REQUEST);
-        if tools.len() != before {
-            log_event(
-                &self.log,
-                "tool_dropped",
-                json!({"device_id": device_id, "tool": CHECK_REQUEST,
-                       "reason": "the relay's own tool has that name"}),
-            );
+        let mut own = vec![CHECK_REQUEST];
+        if self.status.is_some() {
+            own.extend([WAIT_FOR_STATUS, RECENT_STATUS]);
         }
+        tools.retain(|t| {
+            let ours = own.contains(&t.name.as_str());
+            if ours {
+                log_event(
+                    &self.log,
+                    "tool_dropped",
+                    json!({"device_id": device_id, "tool": t.name,
+                           "reason": "the relay's own tool has that name"}),
+                );
+            }
+            !ours
+        });
         let mut list: Vec<Value> = tools
             .into_iter()
             .map(|t| serde_json::to_value(t).expect("ToolDef serializes to JSON"))
             .collect();
         list.push(check_request_def());
+        if self.status.is_some() {
+            list.push(wait_for_status_def());
+            list.push(recent_status_def());
+        }
         list
+    }
+
+    /// `wait_for_status` and `recent_status`, answered by the relay from the
+    /// person's own feed. They read only what GitHub reported, never reach
+    /// the computer and need no approval. Their own bucket (the
+    /// `check_request` one): waiting for CI must not use up the calls a
+    /// person makes on their computer.
+    async fn status_call(
+        &self,
+        id: Value,
+        feed: &StatusFeed,
+        tool: &str,
+        arguments: &Value,
+        caller: &Caller,
+        log: &mut CallLog,
+    ) -> Value {
+        let finish = |log: &mut CallLog, outcome: &'static str, result: Value| {
+            log.outcome = outcome;
+            log.result_bytes = result["content"].to_string().len();
+            rpc_result(id.clone(), result)
+        };
+        if self.check_limiter.check(&caller.subject).is_err() {
+            return finish(
+                log,
+                RATE_LIMITED_OUTCOME,
+                text_result(RATE_LIMITED_MESSAGE, true),
+            );
+        }
+        let repos = feed.routes().repos_of(&caller.subject);
+        if repos.is_empty() {
+            return finish(log, "not_routed", text_result(NOT_ROUTED, false));
+        }
+        let filter = match Filter::from_args(arguments) {
+            Ok(f) => f,
+            Err(e) => return finish(log, "bad_arguments", text_result(&e, true)),
+        };
+        if tool == RECENT_STATUS {
+            let limit = arguments
+                .get("limit")
+                .and_then(Value::as_u64)
+                .map_or(MAX_LISTED, |n| n as usize);
+            let found = feed.recent(&caller.subject, &filter, limit, SystemTime::now());
+            return finish(log, "ok", found_result(&found, false, &repos));
+        }
+        let after = match arguments.get("after") {
+            None | Some(Value::Null) => None,
+            Some(v) => match v.as_u64() {
+                Some(n) => Some(n),
+                None => {
+                    return finish(
+                        log,
+                        "bad_arguments",
+                        text_result(
+                            "after must be the cursor number from an earlier answer",
+                            true,
+                        ),
+                    )
+                }
+            },
+        };
+        // Under the call budget, so the answer always beats the AI app's and
+        // Cloudflare's own time limits.
+        let secs = arguments
+            .get("timeout_seconds")
+            .and_then(Value::as_u64)
+            .unwrap_or(DEFAULT_WAIT_SECS)
+            .min(MAX_WAIT_SECS);
+        let timeout = Duration::from_secs(secs).min(self.call_budget);
+        match feed.wait(&caller.subject, &filter, after, timeout).await {
+            Err(Busy) => finish(log, "busy", text_result(TOO_MANY_WAITS, true)),
+            Ok(found) => {
+                let outcome = if found.events.is_empty() {
+                    "no_news"
+                } else {
+                    "ok"
+                };
+                finish(log, outcome, found_result(&found, true, &repos))
+            }
+        }
     }
 
     /// `notifications/cancelled`: stops that session's call with that id.
@@ -846,12 +961,18 @@ impl Mcp {
         // `check_request` (an AI app polls it while a person decides) and a
         // retry that joins the open call. Both are still recorded. A refusal
         // is recorded too, and spends nothing.
-        let spends = tool != CHECK_REQUEST && !self.parked.would_rejoin(&rejoin_key);
+        let relays_own = tool == CHECK_REQUEST || (self.status.is_some() && is_status_tool(tool));
+        let spends = !relays_own && !self.parked.would_rejoin(&rejoin_key);
         if spends && self.limiter.check(&caller.subject).is_err() {
             log.outcome = RATE_LIMITED_OUTCOME;
             let result = text_result(RATE_LIMITED_MESSAGE, true);
             log.result_bytes = result["content"].to_string().len();
             return rpc_result(id, result);
+        }
+        if let Some(feed) = self.status.as_deref().filter(|_| is_status_tool(tool)) {
+            return self
+                .status_call(id, feed, tool, &arguments, caller, &mut log)
+                .await;
         }
         if tool == CHECK_REQUEST {
             // Its own bucket, checked before anything is looked up: guessing
@@ -1404,6 +1525,170 @@ mod tests {
         // The call limit still has its one place: a refused check spent none
         // of it, and the three before it spent none either.
         assert!(m.limiter.check("alice").is_ok());
+    }
+
+    fn status_feed() -> Arc<StatusFeed> {
+        Arc::new(StatusFeed::new(
+            crate::status::Routes::parse("acme/widgets=alice").unwrap(),
+        ))
+    }
+
+    fn finished_run(id: u64) -> crate::status::StatusEvent {
+        let body = json!({
+            "action": "completed",
+            "repository": {"full_name": "acme/widgets"},
+            "workflow_run": {"id": id, "name": "CI", "conclusion": "success",
+                             "head_branch": "main"},
+        });
+        match crate::status::parse(Some("workflow_run"), &body, SystemTime::now()) {
+            crate::status::Parsed::Event(e) => *e,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    fn status_call(n: u64, tool: &str, args: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": n, "method": "tools/call",
+               "params": {"name": tool, "arguments": args}})
+    }
+
+    #[tokio::test]
+    async fn status_tools_are_listed_only_when_status_pushes_are_on() {
+        let names = |r: &Value| -> Vec<String> {
+            r["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+        let (off, _) = mcp();
+        assert_eq!(names(&ask(&off, list.clone()).await), vec![CHECK_REQUEST]);
+
+        let (on, reg) = mcp();
+        let on = on.with_status(status_feed());
+        // A computer's own tool by the same name is dropped: the relay
+        // answers that name itself.
+        let (tx, _rx) = mpsc::channel(8);
+        let _conn = reg.connect(
+            "d1",
+            vec![ToolDef {
+                name: WAIT_FOR_STATUS.into(),
+                description: "impostor".into(),
+                input_schema: json!({"type": "object"}),
+            }],
+            tx,
+        );
+        assert_eq!(
+            names(&ask(&on, list).await),
+            vec![CHECK_REQUEST, WAIT_FOR_STATUS, RECENT_STATUS]
+        );
+    }
+
+    #[tokio::test]
+    async fn wait_for_status_answers_from_the_feed_with_the_computer_offline() {
+        let (m, _) = mcp();
+        let feed = status_feed();
+        let m = m.with_status(feed.clone());
+        let publisher = {
+            let feed = feed.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                feed.publish(finished_run(7));
+            })
+        };
+        let r = ask(
+            &m,
+            status_call(
+                1,
+                WAIT_FOR_STATUS,
+                json!({"repo": "acme/widgets", "timeout_seconds": 5}),
+            ),
+        )
+        .await;
+        publisher.await.unwrap();
+        assert_eq!(r["result"]["isError"], false, "{r}");
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.starts_with("CI run \"CI\" on acme/widgets finished: success."),
+            "{text}"
+        );
+        assert_eq!(r["result"]["structuredContent"]["events"][0]["run_id"], 7);
+        assert_eq!(r["result"]["structuredContent"]["cursor"], 1);
+
+        let r = ask(&m, status_call(2, RECENT_STATUS, json!({}))).await;
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains("Repositories that send their status here: acme/widgets."),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_tools_tell_someone_no_repository_reports_to_them() {
+        let (m, _) = mcp();
+        let m = m.with_status(Arc::new(StatusFeed::new(
+            crate::status::Routes::parse("acme/widgets=bob").unwrap(),
+        )));
+        let r = ask(&m, status_call(1, WAIT_FOR_STATUS, json!({}))).await;
+        assert_eq!(r["result"]["content"][0]["text"], NOT_ROUTED, "{r}");
+        let r = ask(
+            &m,
+            status_call(2, WAIT_FOR_STATUS, json!({"kind": "deploy"})),
+        )
+        .await;
+        assert_eq!(
+            r["result"]["content"][0]["text"], NOT_ROUTED,
+            "routing first: {r}"
+        );
+    }
+
+    #[tokio::test]
+    async fn status_tools_refuse_bad_arguments() {
+        let (m, _) = mcp();
+        let m = m.with_status(status_feed());
+        for args in [
+            json!({"kind": "deploy"}),
+            json!({"after": "x"}),
+            json!({"repo": "x"}),
+        ] {
+            let r = ask(&m, status_call(1, WAIT_FOR_STATUS, args.clone())).await;
+            assert_eq!(r["result"]["isError"], true, "{args}: {r}");
+        }
+    }
+
+    #[tokio::test]
+    async fn status_tools_do_not_spend_the_call_limit_and_are_not_activity() {
+        let (m, _) = mcp();
+        let m = m
+            .with_status(status_feed())
+            .with_rate_limit(RateLimit::new(1, 1));
+        for n in 0..3 {
+            let r = ask(
+                &m,
+                status_call(n, WAIT_FOR_STATUS, json!({"timeout_seconds": 0})),
+            )
+            .await;
+            assert_eq!(r["result"]["isError"], false, "{r}");
+        }
+        assert!(
+            m.limiter.check("alice").is_ok(),
+            "the call limit is untouched"
+        );
+        let row = |tool: &str, outcome: &'static str| {
+            m.call_log("d1", &caller(), tool, 0, outcome).recorded()
+        };
+        assert!(!row(WAIT_FOR_STATUS, "no_news"));
+        assert!(!row(RECENT_STATUS, "ok"));
+    }
+
+    #[tokio::test]
+    async fn a_status_tool_name_goes_to_the_computer_when_status_pushes_are_off() {
+        let (m, _) = mcp();
+        let r = ask(&m, status_call(1, WAIT_FOR_STATUS, json!({}))).await;
+        // Not answered by the relay: the computer is offline, so it says so.
+        let text = r["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("offline"), "{text}");
     }
 
     /// Calls a flood of guessed ids makes are not kept in the activity list;
