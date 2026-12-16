@@ -370,10 +370,13 @@ import Testing
 
     @Test func aLongRunOfSymbolsIsLeftAloneQuickly() {
         let noise = String(repeating: "ab12", count: 50_000)
-        let clock = ContinuousClock()
-        let took = clock.measure { _ = say(noise) }
+        // The work done, in this thread's processor time, not how long a
+        // busy Mac took to give it a core (`cpuTime`): read from the wall
+        // clock this failed 2 of 65 runs under load (#6643). It takes well
+        // under 0.1 s.
+        let took = cpuTime { _ = say(noise) }
         #expect(say(noise) == noise)
-        #expect(took < .seconds(2))
+        #expect(took < .seconds(2), "\(took)")
     }
 
     // MARK: Where it runs
