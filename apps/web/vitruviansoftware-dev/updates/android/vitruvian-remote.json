@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.86",
-  "versionCode": 186,
+  "version": "0.1.87",
+  "versionCode": 187,
   "minSdk": 26,
-  "published": "2026-12-15",
+  "published": "2026-12-16",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.86/VitruvianRemote-0.1.86.apk",
-    "size": 17172353,
-    "sha256": "6f5d4baa25d8121646bba41214515fded1900a7eb3f01d155e5b38df5f5a1e98"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87.apk",
+    "size": 17180545,
+    "sha256": "55ae6e44fba9b01c4e3fbb64f0b9cb99b204fb181d683c9fed04505774ed70d2"
   },
-  "notes": ["pair by scanning one QR code, then a setup checklist"]
+  "notes": ["add oMLX server monitoring to macagent and Android app"]
 }
