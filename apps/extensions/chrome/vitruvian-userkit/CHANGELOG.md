@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-userkit-v0.1.0...vitruvian-userkit-v0.1.1) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-userkit:** improve novice UX across popup, catalog, and install flows ([#6715](https://github.com/VitruvianSoftware/vitruvian-core/issues/6715)) ([cba199b](https://github.com/VitruvianSoftware/vitruvian-core/commit/cba199bc1afe84fb329b3beddaa9a27f218ef63d))
+
 ## 0.1.0 (2026-12-13)
 
 
