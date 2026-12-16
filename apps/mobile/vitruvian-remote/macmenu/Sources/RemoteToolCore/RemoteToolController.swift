@@ -102,9 +102,17 @@ public final class RemoteToolController: @unchecked Sendable {
     private var bannerCount = 0
     public static let maxBannerTargets = 64
     /// Phone mirroring (docs/phone-mirror.md); its log sits beside the agent's.
-    public private(set) lazy var mirror = PhoneMirror(
-        logURL: profile.logURL.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log")
-    )
+    /// Under the fake status the tests use, it finds no scrcpy, so pressing
+    /// Mirror Phone in a test never reaches a real phone (on 2026-12-16 the
+    /// conformance checker's tap opened two real mirror windows).
+    public private(set) lazy var mirror: PhoneMirror = {
+        let findsNothing: @Sendable (String) -> URL? = { _ in nil }
+        return PhoneMirror(
+            logURL: profile.logURL.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log"),
+            findTool: mirrorFindsTools ? nil : findsNothing
+        )
+    }()
+    private let mirrorFindsTools: Bool
 
     public private(set) var section: RemotePages.SettingsSection = .general
     public private(set) var activeQR: RemotePages.ActiveQRSession?
@@ -168,8 +176,10 @@ public final class RemoteToolController: @unchecked Sendable {
         checkStandaloneInstalled: (@Sendable () -> Bool)? = nil,
         checkStandaloneAppBundleExists: (@Sendable () -> Bool)? = nil,
         terminateStandaloneApp: @escaping @Sendable () -> Void = RemoteToolController.defaultTerminateStandaloneApp,
-        trashStandaloneAppBundle: @escaping @Sendable () -> Void = RemoteToolController.defaultTrashStandaloneAppBundle
+        trashStandaloneAppBundle: @escaping @Sendable () -> Void = RemoteToolController.defaultTrashStandaloneAppBundle,
+        mirrorFindsTools: Bool = true
     ) {
+        self.mirrorFindsTools = mirrorFindsTools
         self.profile = profile
         let resolvedAppProfile = appProfile ?? .app(home: home)
         self.appProfile = resolvedAppProfile
@@ -376,7 +386,8 @@ public final class RemoteToolController: @unchecked Sendable {
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
             resolveLanAddress: lanFn,
-            checkStandaloneInstalled: standaloneFn
+            checkStandaloneInstalled: standaloneFn,
+            mirrorFindsTools: (env["REMOTETOOL_FAKE_STATUS"] ?? "").isEmpty
         )
     }
 
@@ -532,6 +543,8 @@ public final class RemoteToolController: @unchecked Sendable {
     }
 
     public func stop() {
+        // A mirror window outliving the extension would be one nothing can close.
+        mirror.stop()
         macEventsSubscriber.stop()
         Task { @MainActor [weak self] in
             self?.presenterOverlay?.hideImmediately()

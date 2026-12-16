@@ -25,6 +25,8 @@ keyboard / trackpad / clipboard ──────────▶
      real screen stays off and locked. Verified on a Pixel 11 Pro Fold
      (Android 17, scrcpy 5.1): the keyguard stayed up the whole session
      while Settings ran and took taps on the hidden screen.
+   - `--no-vd-system-decorations`: apps open full screen. With decorations,
+     Android 17 put them in floating desktop windows on the hidden screen.
    - `--no-power-on`: starting a session doesn't light the phone's screen.
    - `--no-vd-destroy-content`: closing the window moves its apps to the
      phone's own screen instead of killing them, so nothing you were doing is

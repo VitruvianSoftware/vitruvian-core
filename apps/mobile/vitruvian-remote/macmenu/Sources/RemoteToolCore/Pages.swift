@@ -632,8 +632,8 @@ public enum RemotePages {
                         Block.islandMirrorPairField,
                         title: .plain("Pair for mirroring, once: on the phone, Wireless debugging → Pair device with pairing code"),
                         placeholder: .plain("192.168.1.20:37123 123456"),
-                        submitTitle: .plain("Pair"),
-                        clearOnSubmit: true
+                        submitTitle: state.offersComposer ? .plain("Pair") : nil,
+                        clearOnSubmit: state.offersComposer
                     )
                 )
             }
