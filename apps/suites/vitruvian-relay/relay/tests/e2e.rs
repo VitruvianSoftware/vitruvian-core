@@ -411,7 +411,7 @@ impl Mcp {
     }
 
     /// The device's tools: what its connector listed, without the relay's
-    /// own `check_request` that every list ends with.
+    /// own tools that every list ends with.
     async fn tool_names(&self) -> Vec<String> {
         let v = self.rpc("tools/list", json!({})).await;
         let mut names: Vec<String> = v["result"]["tools"]
@@ -420,7 +420,8 @@ impl Mcp {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names.pop().as_deref(), Some("check_request"), "{v}");
+        let own = names.split_off(names.len().saturating_sub(3));
+        assert_eq!(own, ["check_request", "list_devices", "relay_help"], "{v}");
         names
     }
 

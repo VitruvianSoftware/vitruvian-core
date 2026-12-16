@@ -143,8 +143,14 @@ sequenceDiagram
    (`/mcp/app/<device id>`) and signs in through the relay instead; one Allow
    there covers every Mac on your account
    ([Connecting Gemini](./relay/deploy/README.md#connecting-gemini)).
+   The address is the *default* computer, not the only one: the relay's own
+   `list_devices` tool lists your computers, and an optional `device`
+   argument (an id or an exact name) on any tool sends that one call to
+   another of your Macs from the same chat. `relay_help` explains this to the
+   AI app ([the relay's own tools](./relay/README.md#the-relays-own-tools)).
 2. The relay checks your sign-in, that you were invited, that the Mac is yours
-   and that it is online. If any check fails, Claude gets a clear error, such as
+   and that it is online (the Mac named by `device`, if the call names one).
+   If any check fails, Claude gets a clear error, such as
    "your computer is offline".
 3. vrelay checks your rules. By default, reads run straight away and anything
    else, such as a terminal command, a write or a move, shows the Allow / Deny
@@ -171,7 +177,7 @@ Every safety decision has one place where it is made.
 | Question | Decided by | Where |
 |---|---|---|
 | Is this person signed in and invited? | Relay | Zitadel token and the `relay-user` role ([relay README](./relay/README.md)) |
-| Is this Mac theirs? | Relay | One ownership check for every route. Someone else's Mac looks exactly like one that doesn't exist. |
+| Is this Mac theirs? | Relay | One ownership check for every route, and one for a Mac named in a `device` argument or listed by `list_devices` (only your own are ever looked at). Someone else's Mac looks exactly like one that doesn't exist. |
 | Which tools Claude sees, which folders it reaches, what needs asking | Your Mac | `rules.toml` ([Rules](./connector/README.md#rules)) |
 | Stop everything now | Your Mac | `vrelay pause` |
 

@@ -67,6 +67,7 @@ _LIB_SRCS = [
     "src/dashboard/tests.rs",
     "src/dashboard/waitlist.rs",
     "src/devices.rs",
+    "src/help.rs",
     "src/http.rs",
     "src/http_tests.rs",
     "src/lib.rs",
@@ -109,7 +110,7 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     proc_macro_deps = ["@crates//:async-trait"],
-    # `relay_broken_ownership` (App::owned_device) and
+    # `relay_broken_ownership` (App::owned_device and Mcp::owned_devices) and
     # `relay_broken_request_ownership` (Mcp::owned_request) are the canaries'
     # cfgs and are never set here; naming them keeps rustc from calling them
     # typos. Once any --check-cfg is given, rules_rust's build no longer knows
@@ -123,8 +124,8 @@ rust_library(
 )
 
 # The canaries' relays: the same sources with one ownership check deliberately
-# broken each. This one breaks the device check (`App::owned_device` returns a
-# device whatever the subject). Only the isolation canary test is built on it,
+# broken each. This one breaks the device checks (`App::owned_device` returns a
+# device whatever the subject, and `Mcp::owned_devices` lists everyone's). Only the isolation canary test is built on it,
 # and it must never be linked into anything that ships.
 rust_library(
     name = "vitruvian_relay_broken_ownership",
@@ -363,8 +364,8 @@ sh_test(
     env = {
         "EXPECT_FAILURE_BINARY": "$(rootpath :isolation_canary_itest_bin)",
         "EXPECT_FAILURE_PREFIX": "isolation::",
-        # The tests that look at someone else's computer (the last two through
-        # the relay's own app sign-in).
+        # The tests that look at someone else's computer (two through the
+        # relay's own app sign-in, three through `device` and `list_devices`).
         "EXPECT_FAILURE_REQUIRED": " ".join([
             "isolation::mcp_initialize_tools_list_and_call_on_bobs_device",
             "isolation::dashboard_device_page_rename_remove_for_bobs_device",
@@ -372,6 +373,12 @@ sh_test(
             "isolation::check_request_on_bobs_device_endpoint",
             "isolation::gemini_flow_reaches_only_own_computer",
             "isolation::alice_cannot_sign_in_an_app_to_bobs_computer",
+            # The relay's `device` argument and `list_devices` (Mcp::owned_devices,
+            # broken by the same cfg).
+            "isolation::device_argument_with_bobs_device_id",
+            "isolation::device_argument_with_bobs_device_name",
+            "isolation::device_argument_with_a_shared_name_is_alices_own",
+            "isolation::list_devices_never_shows_bobs_devices",
         ]),
     },
     tags = ["manual"],

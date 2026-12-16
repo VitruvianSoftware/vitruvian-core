@@ -192,6 +192,11 @@ pub trait Store: Send + Sync {
     async fn revoked_device(&self, id: &str) -> Result<Option<DeviceRecord>, StoreError>;
     /// A person's devices (not revoked), oldest first.
     async fn devices_of(&self, owner_sub: &str) -> Result<Vec<DeviceRecord>, StoreError>;
+    /// Everyone's devices (not revoked). Exists only in the canary build
+    /// (`relay_broken_ownership`), where `Mcp::owned_devices` uses it to
+    /// ignore whose a computer is; never compiled into a relay that ships.
+    #[cfg(relay_broken_ownership)]
+    async fn devices_of_anyone(&self) -> Result<Vec<DeviceRecord>, StoreError>;
     /// `StoreError::TooManyDevices` when the owner already has
     /// [`MAX_DEVICES_PER_USER`]; checked and inserted as one step, so two at
     /// once cannot both get the last place.
@@ -389,6 +394,18 @@ impl Store for MemStore {
             .iter()
             .zip(&m.revoked)
             .filter(|(d, revoked)| d.owner_sub == owner_sub && !**revoked)
+            .map(|(d, _)| d.clone())
+            .collect())
+    }
+
+    #[cfg(relay_broken_ownership)]
+    async fn devices_of_anyone(&self) -> Result<Vec<DeviceRecord>, StoreError> {
+        self.check()?;
+        let m = self.inner.lock().unwrap();
+        Ok(m.devices
+            .iter()
+            .zip(&m.revoked)
+            .filter(|(_, revoked)| !**revoked)
             .map(|(d, _)| d.clone())
             .collect())
     }
@@ -963,6 +980,27 @@ impl Store for PgStore {
             )
             .await?;
         rows.iter().map(|r| self.record("devices_of", r)).collect()
+    }
+
+    #[cfg(relay_broken_ownership)]
+    async fn devices_of_anyone(&self) -> Result<Vec<DeviceRecord>, StoreError> {
+        let c = self.client("devices_of_anyone").await?;
+        let rows = self
+            .timed(
+                "devices_of_anyone",
+                c.deadline,
+                c.query(
+                    &format!(
+                        "SELECT {DEVICE_COLUMNS} FROM devices \
+                         WHERE revoked_at IS NULL ORDER BY created_at, id"
+                    ),
+                    &[],
+                ),
+            )
+            .await?;
+        rows.iter()
+            .map(|r| self.record("devices_of_anyone", r))
+            .collect()
     }
 
     async fn insert_device(&self, d: &NewDevice) -> Result<DeviceRecord, StoreError> {
