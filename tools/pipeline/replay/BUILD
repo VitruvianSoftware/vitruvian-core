@@ -23,11 +23,20 @@ load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 rust_library(
     name = "replay_lib",
-    srcs = ["src/lib.rs"] + glob(["src/tests.rs"]),
+    srcs = [
+        "src/lib.rs",
+        "src/overlap.rs",
+    ] + glob([
+        "src/overlap_tests.rs",
+        "src/tests.rs",
+    ]),
     crate_name = "replay",
     crate_root = "src/lib.rs",
     edition = "2021",
-    deps = ["//tools/pipeline/plan:pipeline_plan_lib"],
+    deps = [
+        "//tools/merge-queue-stats:merge_queue_stats_lib",
+        "//tools/pipeline/plan:pipeline_plan_lib",
+    ],
 )
 
 rust_binary(
@@ -37,6 +46,7 @@ rust_binary(
     visibility = ["//visibility:public"],
     deps = [
         ":replay_lib",
+        "//tools/merge-queue-stats:merge_queue_stats_lib",
         "//tools/pipeline/plan:pipeline_plan_lib",
     ],
 )

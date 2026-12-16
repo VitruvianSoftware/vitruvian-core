@@ -23,6 +23,9 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
+    # The overlap report sorts pull requests by who opened them with the
+    # same branch-name rule as --flow.
+    visibility = ["//tools/pipeline/replay:__pkg__"],
     deps = [
         "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
     ],

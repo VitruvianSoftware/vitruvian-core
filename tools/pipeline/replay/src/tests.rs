@@ -21,7 +21,7 @@ use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-fn v(s: &[&str]) -> Vec<String> {
+pub(crate) fn v(s: &[&str]) -> Vec<String> {
     s.iter().map(|x| x.to_string()).collect()
 }
 
@@ -38,7 +38,7 @@ pipeline_unit(
 )
 "#;
 
-fn repo(tag: &str) -> PathBuf {
+pub(crate) fn repo(tag: &str) -> PathBuf {
     let base = std::env::var("TEST_TMPDIR")
         .map(PathBuf::from)
         .unwrap_or_else(|_| std::env::temp_dir());
@@ -56,7 +56,7 @@ fn repo(tag: &str) -> PathBuf {
     d
 }
 
-fn map() -> RdepsMap {
+pub(crate) fn map() -> RdepsMap {
     let mut tests = BTreeMap::new();
     tests.insert(
         "suite/android".to_string(),

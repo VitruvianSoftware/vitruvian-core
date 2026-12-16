@@ -209,6 +209,7 @@ stack config) is in [CONTRIBUTING §7](../../CONTRIBUTING.md#7-secrets-handling)
 | `//tools/ci:gen` (or `//tools/delivery/gen:gen`) | Regenerates the declarative delivery workflows, one per app (`.github/workflows/delivery-<app>.yaml`), from declared units |
 | `//tools/delivery/orchestrate` | The decision and execution engine for graph-affected deployments on push to `main` |
 | `//tools/pipeline/plan` / `//tools/pipeline/gen` | Computes affected units and generates presubmit matrix jobs from `.pipeline.json` manifests |
+| `//tools/pipeline/replay -- --map <map.json>` | Plans recent `main` commits through the presubmit planner with the dependency map, without running Bazel: Mac unit wakes under the old and new rule, or with `--overlap` how often pull requests that would wait in the merge queue together touch the same files, Bazel targets or CI units |
 | `//tools/deploy:cloud-run` | The generic blue-green sequencer (candidate at 0% → smoke → promote). The reusable deploy workflow calls exactly this, so the same rollout runs from a workstation when Actions is down |
 | `//apps/suites/vitruvian-tabs/infra/app:deploy`, `//apps/web/oauth-user-inspector/infra/app:deploy` | Per-app wrappers with service/region/smoke baked in; support `--dry-run` |
 | `//tools/preview:provision-preview` | Provisions ephemeral PR preview environments (allocates Neon Postgres branch, provisions stack, posts PR comment) |
