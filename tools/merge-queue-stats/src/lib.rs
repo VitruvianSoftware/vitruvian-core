@@ -23,6 +23,7 @@
 //! (merge_queue_stats_rs_parity_test.py) holds the two together.
 
 pub use vitruvian_pycompat::argparse;
+pub mod flow;
 pub mod http;
 pub use vitruvian_pycompat::json;
 pub use vitruvian_pycompat::pyerr;
@@ -278,6 +279,250 @@ pub fn fetch_runs(
     Ok(runs)
 }
 
+/// One GET, tried twice: `--flow` makes well over a thousand requests, and
+/// one dropped connection should not cost the whole run.
+fn get(api: &str, tok: &str, path: &str) -> Result<Value, Fail> {
+    match call(api, tok, "GET", path, None) {
+        Err(Fail::Caught(_)) => {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            call(api, tok, "GET", path, None)
+        }
+        other => other,
+    }
+}
+
+/// Every page of a REST list. `key` names the array inside an object
+/// response (`jobs`); None when the response is the array itself.
+fn pages(api: &str, tok: &str, path: &str, key: Option<&str>) -> Result<Vec<Value>, Fail> {
+    let sep = if path.contains('?') { '&' } else { '?' };
+    let mut out = Vec::new();
+    let mut page = 1;
+    loop {
+        let data = get(
+            api,
+            tok,
+            &format!("{}{}per_page=100&page={}", path, sep, page),
+        )?;
+        let items = match key {
+            Some(k) => pyerr::iterate(&pyerr::index(&data, k)?)?,
+            None => pyerr::iterate(&data)?,
+        };
+        let n = items.len();
+        out.extend(items);
+        if n < 100 {
+            return Ok(out);
+        }
+        page += 1;
+    }
+}
+
+fn stamp_secs(t: i64) -> String {
+    pytime::format(t * 1_000_000, "%Y-%m-%dT%H:%M:%SZ")
+}
+
+/// Pull requests into main touched since `since`, newest change first.
+pub fn fetch_pull_list(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    since: i64,
+) -> Result<Vec<flow::Pull>, Fail> {
+    let mut out: Vec<flow::Pull> = Vec::new();
+    let mut page = 1;
+    loop {
+        let path = format!(
+            "/repos/{}/pulls?state=all&base=main&sort=updated&direction=desc&per_page=100&page={}",
+            repo, page
+        );
+        let items = pyerr::iterate(&get(api, tok, &path)?)?;
+        let mut older = false;
+        for p in items.iter().filter_map(flow::parse_pull) {
+            if p.updated < since {
+                older = true;
+            } else if !out.iter().any(|seen| seen.number == p.number) {
+                out.push(p);
+            }
+        }
+        if older || items.len() < 100 {
+            return Ok(out);
+        }
+        page += 1;
+    }
+}
+
+/// Merge-queue workflow runs created from `since` to `until`, both included.
+/// GitHub lists at most 1,000 runs for one query, so a busier span is halved
+/// until each half fits.
+pub fn fetch_queue_runs(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    since: i64,
+    until: i64,
+) -> Result<Vec<flow::Run>, Fail> {
+    let mut out: Vec<flow::Run> = Vec::new();
+    let mut todo = vec![(since, until)];
+    while let Some((a, b)) = todo.pop() {
+        let base = format!(
+            "/repos/{}/actions/runs?event=merge_group&created={}",
+            repo,
+            quote(&format!("{}..{}", stamp_secs(a), stamp_secs(b)))
+        );
+        let mut page = 1;
+        let mut data = get(api, tok, &format!("{}&per_page=100&page=1", base))?;
+        let total = data
+            .get("total_count")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0);
+        if total > 1000.0 && b - a > 60 {
+            let mid = a + (b - a) / 2;
+            todo.push((a, mid));
+            todo.push((mid + 1, b));
+            continue;
+        }
+        loop {
+            let items = pyerr::iterate(&pyerr::index(&data, "workflow_runs")?)?;
+            out.extend(items.iter().filter_map(flow::parse_run));
+            if items.len() < 100 {
+                break;
+            }
+            page += 1;
+            data = get(api, tok, &format!("{}&per_page=100&page={}", base, page))?;
+        }
+    }
+    out.sort_by_key(|r| r.id);
+    out.dedup_by_key(|r| r.id);
+    Ok(out)
+}
+
+pub fn fetch_timeline(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    number: u64,
+) -> Result<Vec<flow::Event>, Fail> {
+    let path = format!("/repos/{}/issues/{}/timeline", repo, number);
+    Ok(flow::parse_events(&pages(api, tok, &path, None)?))
+}
+
+/// The jobs of one attempt of a run.
+pub fn fetch_jobs(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    run: u64,
+    attempt: u64,
+) -> Result<Vec<flow::Job>, Fail> {
+    let path = format!(
+        "/repos/{}/actions/runs/{}/attempts/{}/jobs",
+        repo, run, attempt
+    );
+    Ok(flow::parse_jobs(&pages(api, tok, &path, Some("jobs"))?))
+}
+
+/// How the check runs named `name` ended on one commit.
+pub fn fetch_checks(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    sha: &str,
+    name: &str,
+) -> Result<Vec<String>, Fail> {
+    let path = format!(
+        "/repos/{}/commits/{}/check-runs?check_name={}",
+        repo,
+        sha,
+        quote(name).replace('/', "%2F")
+    );
+    Ok(pages(api, tok, &path, Some("check_runs"))?
+        .iter()
+        .filter_map(|c| c.get("conclusion").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect())
+}
+
+/// `--flow`: read GitHub and build the PR flow report.
+pub fn flow_report(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    since: Time,
+    until: Time,
+) -> Result<String, Fail> {
+    let (s, u) = (since.micros / 1_000_000, until.micros / 1_000_000);
+    let inside = |t: i64| s <= t && t < u;
+    let pulls = fetch_pull_list(api, tok, repo, s)?;
+    // An entry can straddle either end of the window, and its runs with it:
+    // read two hours each side (the queue drops an entry after 90 minutes).
+    // The report itself counts only the runs created inside the window.
+    let edge = 2 * 3600;
+    let runs_until = (u + edge).min(pytime::now() / 1_000_000);
+    let runs = fetch_queue_runs(api, tok, repo, s - edge, runs_until.max(s))?;
+    let mut by_pr: std::collections::HashMap<u64, Vec<&flow::Run>> =
+        std::collections::HashMap::new();
+    for r in &runs {
+        by_pr.entry(r.pr).or_default().push(r);
+    }
+    let mut read: Vec<(flow::Pull, Vec<flow::Entry>)> = Vec::new();
+    let mut ejections = Vec::new();
+    let mut check_minutes = Vec::new();
+    for (i, pull) in pulls.iter().enumerate() {
+        if i % 100 == 0 {
+            eprintln!(
+                "merge-queue-stats: reading pull request {} of {}",
+                i + 1,
+                pulls.len()
+            );
+        }
+        let events = fetch_timeline(api, tok, repo, pull.number)?;
+        let entries = flow::entries(pull, &events);
+        let mine: &[&flow::Run] = by_pr.get(&pull.number).map_or(&[], Vec::as_slice);
+        for (at, e) in entries.iter().enumerate() {
+            match e.end {
+                flow::End::Merged if pull.merged.is_some_and(inside) => {
+                    if let Some(m) = flow::group_minutes(&flow::last_group(mine, &entries, at)) {
+                        check_minutes.push(m);
+                    }
+                }
+                flow::End::Ejected if inside(e.added) => {
+                    let group = flow::last_group(mine, &entries, at);
+                    let mut jobs = Vec::new();
+                    for r in &group {
+                        for attempt in flow::attempts_to_read(r, 4) {
+                            jobs.extend(fetch_jobs(api, tok, repo, r.id, attempt)?);
+                        }
+                    }
+                    let then = flow::after(pull, &events, e);
+                    let mut verdict = flow::classify(e, &group, &jobs, then, flow::QUEUE_LIMIT_MIN);
+                    if let (Some(job), Some(sha)) =
+                        (verdict.check.clone(), flow::head_at(&events, e))
+                    {
+                        verdict = flow::refine(verdict, &fetch_checks(api, tok, repo, &sha, &job)?);
+                    }
+                    ejections.push(flow::Ejection {
+                        pr: pull.number,
+                        author: flow::author(&pull.head_ref),
+                        at: e.ended.unwrap_or(e.added),
+                        verdict,
+                        then,
+                    });
+                }
+                _ => {}
+            }
+        }
+        read.push((pull.clone(), entries));
+    }
+    Ok(flow::report(&flow::Flow {
+        repo,
+        since: s,
+        until: u,
+        pulls: &read,
+        ejections: &ejections,
+        runs: &runs,
+        check_minutes: &check_minutes,
+    }))
+}
+
 pub fn fetch_reverts(
     api: &str,
     tok: &str,
@@ -356,6 +601,17 @@ fn parser(prog: String) -> Parser {
                 help: None,
                 required: false,
             },
+            Opt {
+                strings: vec!["--flow"],
+                dest: "flow",
+                kind: Kind::Flag,
+                help: Some(
+                    "report where each pull request's time went and why the queue ejected \
+                     the ones it did (REST only, about one request per pull request)"
+                        .into(),
+                ),
+                required: false,
+            },
         ],
     }
 }
@@ -413,6 +669,19 @@ pub fn run(argv: &[String]) -> i32 {
     if tok.is_empty() {
         eprintln!("merge-queue-stats: no token (GH_TOKEN, GITHUB_TOKEN or gh auth token)");
         return 2;
+    }
+    if values.flag("flow") {
+        return match flow_report(&api, &tok, &repo, since, until) {
+            Ok(text) => {
+                print!("{}", text);
+                0
+            }
+            Err(Fail::Caught(m)) => {
+                eprintln!("merge-queue-stats: could not read GitHub: {}", m);
+                2
+            }
+            Err(Fail::Crash(c)) => crash(&c),
+        };
     }
     let fetched = fetch_pulls(&api, &tok, &repo, since, until).and_then(|pulls| {
         let runs = fetch_runs(&api, &tok, &repo, since, until)?;
