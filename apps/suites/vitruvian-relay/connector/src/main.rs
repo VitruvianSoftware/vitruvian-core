@@ -32,7 +32,7 @@ use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timi
 use vitruvian_relay_connector::relaunch::{self, Outcome};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
 use vitruvian_relay_connector::{
-    agents, control, mcp, permissions, rules, secrets, state, status, Result,
+    agents, control, courier, mcp, permissions, rules, secrets, state, status, Result,
 };
 
 use std::io::IsTerminal;
@@ -41,7 +41,7 @@ use std::time::Duration;
 
 const USAGE: &str =
     "usage: vrelay <login [--name <name>]|run|status|permissions [--terminal]|logout|pause|resume|reload|\
-                     tools [--raw]|\
+                     tools [--raw]|courier <connect|disconnect>|\
                      version|update [--check|--disable|--enable]|mcp|\
                      agents <install|uninstall> [--agents <list>] [--command <path>]>";
 
@@ -233,6 +233,38 @@ fn cmd_logout(cfg: &Config) -> Result<()> {
     Ok(())
 }
 
+/// `vrelay courier connect`: reads a Vitruvian Courier token (from Courier's
+/// Settings → Integrations) from stdin, without echoing it, saves it in the
+/// Keychain, and has the running agent list Courier's read tools.
+/// `vrelay courier disconnect` forgets it and takes them away. The token is
+/// never an argument, so it stays out of shell history and `ps`.
+fn cmd_courier(cfg: &Config, args: &[String]) -> Result<()> {
+    const USE: &str =
+        "usage: vrelay courier <connect|disconnect> (connect reads the token from stdin)";
+    let store = secrets::for_dir(&cfg.dir);
+    match args {
+        [c] if c == "connect" => {
+            ensure_dir(&cfg.dir)?;
+            let token = courier::read_secret_line(
+                "Paste the token from Vitruvian Courier → Settings → Integrations, then press Return: ",
+            )?;
+            courier::save_token(&*store, &token)?;
+            println!(
+                "Saved the Courier token in the Keychain. Only Courier's read tools \
+                 (courier_search, courier_get_chat, …) reach the relay; sending, archiving, \
+                 reminders and focus_app stay off."
+            );
+            reload_agent(cfg, "Listing Courier's read tools.")
+        }
+        [c] if c == "disconnect" => {
+            courier::forget_token(&*store)?;
+            println!("Removed the Courier token.");
+            reload_agent(cfg, "Courier's tools are gone from the relay.")
+        }
+        _ => Err(USE.to_string()),
+    }
+}
+
 /// Tells the running agent to re-read the rules, and prints what happened.
 fn reload_agent(cfg: &Config, what: &str) -> Result<()> {
     println!("{}", control::reload_agent(cfg, what)?);
@@ -347,6 +379,12 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     let bridge = Arc::new(Bridge::start(&cmd)?);
     let bridge_killer = bridge.killer();
     let log: vitruvian_relay_connector::bridge::Log = Arc::new(|s: &str| eprintln!("vrelay: {s}"));
+    // Vitruvian Courier's read tools, beside desktop-commander's, once a
+    // token is saved (`vrelay courier connect`); started when first listed.
+    let courier = Arc::new(courier::CourierServer::system(
+        secrets::for_dir(&cfg.dir),
+        log.clone(),
+    ));
     // Keep the Mac awake while we run, if the rules say so (a reload that
     // flips `keep_awake` starts or stops it; dropping it stops it).
     let awake = Arc::new(Awake::system());
@@ -361,7 +399,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         dir: cfg.dir.clone(),
         log_dir: cfg.log_dir.clone(),
         relay_url: cfg.relay_url.clone(),
-        tools: bridge.clone(),
+        tools: Arc::new(courier::WithCourier::new(bridge.clone(), courier.clone())),
         asker: Arc::new(Dialog),
         tokens: Arc::new(FileTokens::new(cfg.clone())),
         rules,
@@ -442,6 +480,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
     ));
     // (caffeinate also quits by itself when vrelay does.)
     let _ = awake_at_exit.set(false);
+    courier.stop();
     match Arc::try_unwrap(bridge) {
         Ok(b) => b.stop(),
         // Dropping the last handle kills desktop-commander at once.
@@ -550,6 +589,10 @@ fn main() {
         Some("agents") => {
             let rest: Vec<String> = std::env::args().skip(2).collect();
             agents::run_cli(&cfg, &rest, &mut std::io::stdout())
+        }
+        Some("courier") => {
+            let rest: Vec<String> = std::env::args().skip(2).collect();
+            cmd_courier(&cfg, &rest)
         }
         Some("tools") => match std::env::args().nth(2).as_deref() {
             None => cmd_tools(&cfg, false),

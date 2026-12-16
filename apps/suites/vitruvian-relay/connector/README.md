@@ -445,6 +445,7 @@ and restarts it if it stops.
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
+| `vrelay courier connect\|disconnect` | Adds Vitruvian Courier's read tools to what the relay sees, or takes them away (see Vitruvian Courier). `connect` reads the token from stdin without showing it |
 | `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list) |
 | `vrelay version` | Prints the version |
 | `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
@@ -476,11 +477,85 @@ is connected it adds that you are signed in as far as that vrelay is concerned.
 The LaunchAgent (`vrelay run`) is not affected: it already runs in the desktop
 session.
 
+## Vitruvian Courier
+
+vrelay can also pass on [Vitruvian Courier](../../../desktop/vitruvian-courier)'s
+tools, **read tools only**, so an AI app connected to the relay can search
+and read your chats. They appear in the same connector, named with a
+`courier_` prefix:
+
+| Relay tool | Courier tool |
+|---|---|
+| `courier_get_accounts` | `get_accounts` |
+| `courier_search` | `search` |
+| `courier_search_chats` | `search_chats` |
+| `courier_search_messages` | `search_messages` |
+| `courier_get_chat` | `get_chat` |
+| `courier_list_messages` | `list_messages` |
+| `courier_search_docs` | `search_docs` |
+
+Courier's other tools (`send_message`, `send_file`, `archive_chat`,
+`set_chat_reminder`, `clear_chat_reminder`, `focus_app`, and any tool a later
+Courier adds) are never listed, and a call for one is refused in vrelay before
+it reaches Courier, whatever `rules.toml` says (`prompts = "off"` included).
+The list is in the code (`src/courier.rs`, `READ_TOOLS`), not in the rules
+file, so widening it is a reviewed change. Write tools can come later behind
+an approval step.
+
+**Setting it up.**
+
+1. In Vitruvian Courier, open Settings → Integrations, turn on **Allow
+   connections**, and create a connection for vrelay with **Can send
+   messages** off. Copy its token.
+2. Run `vrelay courier connect` and paste the token (it isn't shown), or pipe
+   it in: `pbpaste | vrelay courier connect`. vrelay keeps it in the login
+   Keychain (service `dev.vitruvian.vrelay`, account `courier_token`; with
+   `VRELAY_SECRETS=file`, `courier.token`, 0600) and tells the running agent
+   to list the new tools.
+
+`vrelay courier disconnect` forgets the token and takes the tools away. To
+point vrelay at a Courier engine somewhere other than
+`/Applications/Vitruvian Courier.app/Contents/Helpers/vitruvian-courier-engine`,
+set `VRELAY_COURIER_ENGINE`.
+
+**How it works.** vrelay runs Courier's own stdio bridge,
+`vitruvian-courier-engine mcp-stdio`, as a second local server beside
+desktop-commander, with the token in its environment
+(`VITRUVIAN_COURIER_TOKEN`). The bridge talks to Courier's local API on
+127.0.0.1. The token never leaves the Mac: it is not in any frame to the
+relay, in `status.json`, `calls.log` or `vrelay.log`. Courier is started the
+first time the tools are listed, and again when the token changes. If Courier
+isn't running, the Mac connects with desktop-commander's tools alone; once
+Courier is up, `vrelay reload` lists its tools. Your rules apply to the
+`courier_` names like any other tool (`hidden`, `no_prompt`, the Allow /
+Deny dialog).
+
+```mermaid
+sequenceDiagram
+  participant AI as Claude
+  participant R as Relay server
+  participant V as vrelay (Mac)
+  participant C as Courier mcp-stdio
+  participant L as Courier local API
+  AI->>R: tools/call courier_search_messages
+  R->>V: call frame
+  V->>V: in READ_TOOLS? your rules
+  V->>C: tools/call search_messages
+  C->>L: MCP over HTTP, bearer token
+  L-->>C: result
+  C-->>V: result
+  V-->>R: result frame
+  R-->>AI: result
+  AI->>R: tools/call courier_send_message
+  R->>V: call frame
+  V-->>R: refused: not available through the relay
+```
+
 ## Files
 
 | Where | What |
 |---|---|
-| `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens` and `device_key`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
+| `~/Library/Application Support/vrelay/` (`VRELAY_HOME`) | `device.json`, `rules.toml`, `status.json`, `seen_calls.jsonl`; folder 0700. The sign-in and the device key are in the login Keychain (service `dev.vitruvian.vrelay`, accounts `tokens`, `device_key` and, after `vrelay courier connect`, `courier_token`); a `token.json` or `device.key` left by an older vrelay is moved there the first time it runs. `VRELAY_SECRETS=file` keeps them as `token.json` and `device.key` (0600) instead |
 | `~/Library/Logs/vrelay/` (`VRELAY_LOG_DIR`) | `calls.log` (every call, arguments included, 0600, 10 MiB then rotated), `vrelay.log` (the agent's own output, cut back past 10 MiB), `update.log` (one line per update attempt, 256 KiB then rotated), `update-agent.log` (what the update agent printed) and `agents.log` (one line per `vrelay agents` run, 256 KiB then rotated) |
 | `~/.local/share/vrelay/` | `Vitruvian Desktop Relay.app` (the program), `vrelay` (a link into the app, so the path stays the same), desktop-commander and `bridge.json` |
 | `~/Library/LaunchAgents/com.vitruvian.vrelay.plist` | The LaunchAgent (runs the program inside the app) |

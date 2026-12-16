@@ -41,6 +41,7 @@ flowchart LR
   R -- "the Mac's own connection,<br/>opened by the Mac" --> V
   subgraph mac["Your Mac"]
     V["vrelay<br/>checks your rules"] -- "stdio" --> DC["desktop-commander<br/>files, search, terminal"]
+    V -- "stdio, read tools only" --> CO["Vitruvian Courier<br/>mcp-stdio (optional)"]
     V -- "Allow / Deny" --> YOU(["You"])
   end
   R -.- Z["Zitadel<br/>sign-in, invites"]
@@ -59,6 +60,11 @@ flowchart LR
 - **desktop-commander** is an open-source tool (MIT licence) that does the
   actual file, search and terminal work. vrelay runs it unchanged, at a pinned
   version ([`connector/dc/`](./connector/dc)).
+- **Vitruvian Courier** (optional) is our chat app. Once you connect it
+  (`vrelay courier connect`), vrelay runs Courier's own stdio bridge too and
+  passes on its read tools, named `courier_*`. Its send, archive, reminder
+  and focus tools are refused in vrelay ([Vitruvian
+  Courier](./connector/README.md#vitruvian-courier)).
 - **The protocol** ([`protocol/`](./protocol/README.md)) is the set of
   messages the relay and vrelay send each other.
 
@@ -217,11 +223,14 @@ flowchart LR
 ## Where it is heading
 
 The design makes vrelay a bridge to any tool server on your Mac, not just
-desktop-commander. Today it bridges only desktop-commander. Planned next:
+desktop-commander. Today it bridges desktop-commander and, read tools only,
+Vitruvian Courier. Planned next:
 
 - **Cua Driver** (`cua.ai`), for using Mac apps in the background through the
   accessibility tree, without taking over your screen.
-- **Other local tool servers you choose**, such as Courier.
+- **Courier's write tools** (sending, archiving, reminders), behind an
+  approval step of their own.
+- **Other local tool servers you choose.**
 - Paid plans through the Stripe stack, and installers for Linux and Windows.
   The relay is invite-only until the launch checklist in the design spec is
   done.

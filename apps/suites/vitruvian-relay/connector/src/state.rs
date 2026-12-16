@@ -55,6 +55,11 @@ pub fn remembered_device_path(dir: &Path) -> PathBuf {
 pub fn key_path(dir: &Path) -> PathBuf {
     dir.join("device.key")
 }
+/// Where the Vitruvian Courier token lives when secrets are files
+/// (`VRELAY_SECRETS=file`, or off a Mac).
+pub fn courier_token_path(dir: &Path) -> PathBuf {
+    dir.join("courier.token")
+}
 pub fn status_path(dir: &Path) -> PathBuf {
     dir.join("status.json")
 }
