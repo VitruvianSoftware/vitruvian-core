@@ -379,6 +379,8 @@ sh_test(
             "isolation::device_argument_with_bobs_device_name",
             "isolation::device_argument_with_a_shared_name_is_alices_own",
             "isolation::list_devices_never_shows_bobs_devices",
+            "isolation::offline_endpoint_tools_list_never_comes_from_bobs_computer",
+            "isolation::offline_endpoint_answer_never_names_bobs_computers",
         ]),
     },
     tags = ["manual"],

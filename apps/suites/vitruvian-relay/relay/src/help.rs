@@ -73,8 +73,13 @@ for.\n\
 - Add the optional `device` argument to any computer tool to run it on \
 another computer: its id, or its exact name (any capitals). The relay removes \
 the argument before the call is passed on. A computer that is not the \
-person's, or that does not exist, gets the same plain \"no match\" answer. If \
-two of the person's computers share a name, use the id.\n\
+person's, or that does not exist, gets the same plain \"no match\" answer; an \
+empty `device` is an error, not \"this computer\". If two of the person's \
+computers share a name, use the id.\n\
+- `device` applies only to the computer's own tools. The relay's own tools \
+(list_devices, relay_help, check_request, wait_for_status, recent_status) \
+ignore it; check_request finds a request on any of the person's computers by \
+itself.\n\
 - An offline computer answers \"offline\" with when it was last seen; wait or \
 choose another.",
     },

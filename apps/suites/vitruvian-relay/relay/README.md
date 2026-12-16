@@ -49,14 +49,17 @@ reach a computer, so they work with every computer offline.
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
 
 A computer's own tool with one of these names is dropped from the list (and
-logged, `tool_dropped`): the relay answers the name itself.
+logged, `tool_dropped`): the relay answers the name itself. A computer's tool that
+declares a `device` input property of its own is passed through untouched (no
+relay `device` argument is added to it; see below).
 
 ### Several computers from one conversation
 
 Each tool the relay lists for a computer has one more optional argument,
 `device`: the id, or the exact name (any capitals), of another of the caller's
 computers. The relay removes it and sends the call there instead; the tool list
-itself still comes from the computer the address is for. Only the caller's own
+itself still comes from the computer the address is for (unless it is offline,
+see below). Only the caller's own
 computers are looked at (`Mcp::owned_devices`, the one check, which asks the
 store for that person's devices only), so:
 
@@ -64,14 +67,30 @@ store for that person's devices only), so:
   ("None of your computers matches that device"), and nothing is sent anywhere;
 - a name two of the caller's computers share gets "More than one of your
   computers has that name", and the id has to be used;
-- an offline computer gets the same "offline" answer as before, naming it.
+- an offline computer gets the same "offline" answer as before, naming it;
+- an empty `device` (`""` or spaces) is an error, never "this computer": only
+  leaving it out, or `null`, means the connection's own. Names are compared
+  trimmed and ignoring case;
+- a tool that declares a `device` property of its own keeps it: the relay adds
+  nothing to its schema and neither removes nor routes on its `device`, so the
+  arguments reach the connection's own computer untouched;
+- the relay's own tools ignore `device` (`check_request` finds a request on any
+  of the person's computers by itself);
+- while the connection's own computer is offline, `tools/list` shows the tools
+  of the person's most recently connected online computer (still only theirs, so
+  the AI app can discover `device`; with none online, just the relay's tools).
+  A call with no `device` to the offline one gets the usual offline answer plus
+  a sentence naming the person's other online computers and saying to pass
+  `device`.
 
 The call is for that computer in every way that matters: its row in the
 activity list and the call log carry its id, the retry key and the "waiting for
 approval" text use it, and approval stays with that computer's connector. A
 `device` call spends the caller's call limit like any other, before the
 computer is looked up (so made-up names cannot hammer the database), and gives
-the place back if it joins a call that is already open. A `request_id` belongs
+the place back if it joins a call that is already open. A call with an
+unknown `device` therefore still counts against the per-person call allowance.
+A `request_id` belongs
 to the person, so `check_request` finds it whichever computer it ran on, and
 never for anyone else.
 

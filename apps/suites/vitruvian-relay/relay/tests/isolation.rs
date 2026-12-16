@@ -1749,4 +1749,89 @@ mod isolation {
         );
         assert_bobs_laptop_untouched(&w).await;
     }
+
+    /// Alice's computers are all offline and Bob's are online with a tool of
+    /// his own. The tool list the relay falls back on is hers or empty, and
+    /// never his.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offline_endpoint_tools_list_never_comes_from_bobs_computer() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![tool("bobs_secret_tool")],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(
+            !r.body.contains("bobs_secret_tool"),
+            "Alice's tool list came from Bob's computer: {}",
+            r.body
+        );
+        // With one of her own online, hers is what she gets.
+        let _hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![tool("alices_tool")],
+            )
+            .await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            )
+            .await;
+        assert!(r.body.contains("alices_tool"), "{}", r.body);
+        assert!(!r.body.contains("bobs_secret_tool"), "{}", r.body);
+    }
+
+    /// The offline answer names Alice's online computers, never Bob's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offline_endpoint_answer_never_names_bobs_computers() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.other.id,
+                &w.bob.other.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                call_body(2, "read_file", json!({"path": "/x"})),
+            )
+            .await;
+        let text = text_of(&r);
+        assert!(text.contains("is offline"), "{text}");
+        assert!(
+            !text.contains("Studio") && !text.contains("online now"),
+            "the offline answer mentions Bob's computer: {text}"
+        );
+    }
 }

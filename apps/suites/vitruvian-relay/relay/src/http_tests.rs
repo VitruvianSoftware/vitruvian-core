@@ -6214,7 +6214,7 @@ async fn a_tool_runs_on_another_computer_by_id_or_by_name() {
     assert!(rows.iter().all(|r| r.device_id == f.laptop), "{rows:?}");
     // Without `device` a call still goes to the endpoint's own computer;
     // a blank or null one means the same.
-    for (n, device) in [(3, json!(null)), (4, json!("  "))] {
+    for (n, device) in [(3, json!(null))] {
         let first = spawn_rpc(
             &f.h,
             &f.desk,
@@ -6456,4 +6456,244 @@ async fn relay_help_answers_from_the_relay() {
     let unknown = text_of(&f.alice_calls("relay_help", json!({"topic": "zzz"})).await);
     assert_eq!(unknown, all);
     Fleet::assert_quiet(&mut f.desk_fake).await;
+}
+
+// ------------------------------------- an offline endpoint, and a tool's own `device`
+
+/// The names in a `tools/list` answer.
+fn listed_names(r: &Reply) -> Vec<String> {
+    r.json()["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
+    let h = Arc::new(harness_with(approval_timing()).await);
+    let mut ids = Vec::new();
+    for name in ["Desk", "Laptop", "Mini"] {
+        let (id, key) = h.new_device(ALICE).await;
+        h.store.rename(&id, ALICE, name).await.unwrap();
+        ids.push((id, key));
+    }
+    let (desk, _desk_key) = &ids[0];
+    let session = h.session(desk, ALICE).await;
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    // Nothing is online: the relay's own tools only.
+    let r = h.rpc(desk, ALICE, Some(&session), list.clone()).await;
+    assert_eq!(
+        listed_names(&r),
+        ["check_request", "list_devices", "relay_help"]
+    );
+    // The laptop connects, then the mini: the newest one's tools are listed,
+    // each with the `device` argument.
+    let _laptop = h
+        .connect(ALICE, &ids[1].0, &ids[1].1, vec![tool("only_laptop")])
+        .await;
+    let mut mini = h
+        .connect(ALICE, &ids[2].0, &ids[2].1, vec![tool("only_mini")])
+        .await;
+    let r = h.rpc(desk, ALICE, Some(&session), list.clone()).await;
+    assert_eq!(
+        listed_names(&r),
+        ["only_mini", "check_request", "list_devices", "relay_help"]
+    );
+    assert_eq!(
+        r.json()["result"]["tools"][0]["inputSchema"]["properties"]["device"]["type"],
+        "string"
+    );
+    // A call with no `device` to the offline desk keeps the offline answer
+    // and says which computers are on.
+    let r = h
+        .rpc(
+            desk,
+            ALICE,
+            Some(&session),
+            call_body(json!(2), "only_mini", json!({})),
+        )
+        .await;
+    assert_eq!(r.json()["result"]["isError"], true);
+    assert_eq!(
+        text_of(&r),
+        format!(
+            "{} Your other computers online now: \"Laptop\", \"Mini\". \
+             Pass one as the `device` argument to run this there.",
+            offline_said("Desk", "never")
+        )
+    );
+    // Naming one works, and its answer has no such sentence.
+    let first = spawn_rpc(
+        &h,
+        desk,
+        ALICE,
+        &session,
+        call_body(json!(3), "only_mini", json!({"device": "Mini"})),
+    );
+    let call = mini.next_call().await;
+    mini.reply(&call.call_id, "from the mini");
+    assert_eq!(text_of(&within(first).await.unwrap()), "from the mini");
+    // Naming the offline desk itself gets just the offline answer.
+    let r = h
+        .rpc(
+            desk,
+            ALICE,
+            Some(&session),
+            call_body(json!(4), "x", json!({"device": "Desk"})),
+        )
+        .await;
+    assert_eq!(text_of(&r), offline_said("Desk", "never"));
+}
+
+#[tokio::test]
+async fn an_offline_endpoint_never_borrows_another_persons_computer() {
+    let h = harness().await;
+    let (desk, _key) = h.new_device(ALICE).await;
+    let (studio, studio_key) = h.new_device(BOB).await;
+    h.store.rename(&studio, BOB, "Studio").await.unwrap();
+    let _bobs = h
+        .connect(BOB, &studio, &studio_key, vec![tool("bobs_only")])
+        .await;
+    let session = h.session(&desk, ALICE).await;
+    let r = h
+        .rpc(
+            &desk,
+            ALICE,
+            Some(&session),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+    assert_eq!(
+        listed_names(&r),
+        ["check_request", "list_devices", "relay_help"]
+    );
+    let r = h
+        .rpc(
+            &desk,
+            ALICE,
+            Some(&session),
+            call_body(json!(2), "bobs_only", json!({})),
+        )
+        .await;
+    assert_eq!(text_of(&r), offline_said("My Mac", "never"));
+}
+
+#[tokio::test]
+async fn a_tool_that_declares_its_own_device_property_keeps_it() {
+    let mut f = fleet().await;
+    let own = ToolDef {
+        name: "pick".into(),
+        description: "a tool with its own device".into(),
+        input_schema: json!({"type": "object",
+                             "properties": {"device": {"type": "integer"}}}),
+    };
+    // The desk reconnects with it listed; the laptop is on the same account.
+    let (id, key) = f.h.new_device(ALICE).await;
+    f.h.store.rename(&id, ALICE, "Third").await.unwrap();
+    let mut third = f.h.connect(ALICE, &id, &key, vec![own.clone()]).await;
+    let session = f.h.session(&id, ALICE).await;
+    let r =
+        f.h.rpc(
+            &id,
+            ALICE,
+            Some(&session),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        )
+        .await;
+    // Not injected: the schema is the tool's own.
+    assert_eq!(
+        r.json()["result"]["tools"][0]["inputSchema"],
+        own.input_schema
+    );
+    // Not stripped, not routed: a number, and even the name of another of
+    // the person's computers, reach this endpoint's computer as sent.
+    for (n, device) in [(2, json!(3)), (3, json!("Laptop"))] {
+        let first = spawn_rpc(
+            &f.h,
+            &id,
+            ALICE,
+            &session,
+            call_body(json!(n), "pick", json!({"device": device, "x": 1})),
+        );
+        let call = third.next_call().await;
+        assert_eq!(call.arguments, json!({"device": device, "x": 1}));
+        third.reply(&call.call_id, "mine");
+        assert_eq!(text_of(&within(first).await.unwrap()), "mine");
+    }
+    Fleet::assert_quiet(&mut f.laptop_fake).await;
+}
+
+#[tokio::test]
+async fn a_blank_device_is_an_error_not_this_computer() {
+    let mut f = fleet().await;
+    for blank in ["", "   ", "\t"] {
+        let r = f
+            .alice_calls("read_file", json!({"path": "/x", "device": blank}))
+            .await;
+        assert_eq!(r.json()["result"]["isError"], true, "{blank:?}");
+        assert_eq!(text_of(&r), crate::mcp::EMPTY_DEVICE_ARG, "{blank:?}");
+    }
+    // Nothing ran anywhere, the endpoint's own computer included.
+    Fleet::assert_quiet(&mut f.desk_fake).await;
+    Fleet::assert_quiet(&mut f.laptop_fake).await;
+    // `null` and no `device` at all still mean this connection's computer.
+    let first = spawn_rpc(
+        &f.h,
+        &f.desk,
+        ALICE,
+        &f.session,
+        call_body(json!(9), "read_file", json!({"path": "/x", "device": null})),
+    );
+    let call = f.desk_fake.next_call().await;
+    f.desk_fake.reply(&call.call_id, "desk");
+    assert_eq!(text_of(&within(first).await.unwrap()), "desk");
+}
+
+#[tokio::test]
+async fn a_name_with_spaces_at_its_edges_is_found_by_the_trimmed_name() {
+    let mut f = fleet().await;
+    f.h.store
+        .rename(&f.laptop, ALICE, "  Spare Mac ")
+        .await
+        .unwrap();
+    for wanted in ["Spare Mac", "  sPaRe mAc  "] {
+        let first = spawn_rpc(
+            &f.h,
+            &f.desk,
+            ALICE,
+            &f.session,
+            call_body(
+                json!(5),
+                "read_file",
+                json!({"path": "/s", "device": wanted}),
+            ),
+        );
+        let call = f.laptop_fake.next_call().await;
+        f.laptop_fake.reply(&call.call_id, "spare");
+        assert_eq!(
+            text_of(&within(first).await.unwrap()),
+            "spare",
+            "{wanted:?}"
+        );
+    }
+    Fleet::assert_quiet(&mut f.desk_fake).await;
+}
+
+#[tokio::test]
+async fn the_relays_own_tools_ignore_a_device_argument() {
+    let mut f = fleet().await;
+    // list_devices still answers for the caller, and `device` does not send it
+    // anywhere (nor is it an error, even for an empty one).
+    for device in [json!(f.laptop.clone()), json!(""), json!(5)] {
+        let r = f
+            .alice_calls("list_devices", json!({"device": device}))
+            .await;
+        assert_eq!(r.json()["result"]["isError"], false, "{}", r.body);
+        let listed: Value = serde_json::from_str(&text_of(&r)).unwrap();
+        assert_eq!(listed["devices"].as_array().unwrap().len(), 2);
+    }
+    Fleet::assert_quiet(&mut f.desk_fake).await;
+    Fleet::assert_quiet(&mut f.laptop_fake).await;
 }

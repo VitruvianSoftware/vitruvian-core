@@ -711,10 +711,22 @@ async fn start_connector_as(
     }
 }
 
-/// Waits until the relay lists the device's tools: the link is up.
+/// Waits until the relay says this URL's own computer is online. (Its tool
+/// list is no sign: while the computer is offline the relay lists another of
+/// the person's online computers' tools instead.)
 async fn until_online(mcp: &Mcp) {
     let end = Instant::now() + WAIT;
-    while mcp.tool_names().await.is_empty() {
+    loop {
+        let (text, _) = mcp.call("list_devices", json!({})).await;
+        let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
+        let online = listed["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["this_endpoint"] == true && d["online"] == true);
+        if online && !mcp.tool_names().await.is_empty() {
+            return;
+        }
         assert!(Instant::now() < end, "the connector never came online");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
