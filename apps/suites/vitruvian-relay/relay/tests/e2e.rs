@@ -749,18 +749,23 @@ async fn start_connector_as(
 async fn until_online(mcp: &Mcp) {
     let end = Instant::now() + WAIT;
     loop {
-        let (text, _) = mcp.call("list_devices", json!({})).await;
-        let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
-        let online = listed["devices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["this_endpoint"] == true && d["online"] == true);
-        if online && !mcp.tool_names().await.is_empty() {
-            return;
+        // `tools/list` has no limit of its own; `list_devices` has (60 a
+        // minute, a burst of 20), so it is asked only once there are tools,
+        // and not faster than that bucket refills a few times over.
+        if !mcp.tool_names().await.is_empty() {
+            let (text, _) = mcp.call("list_devices", json!({})).await;
+            let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
+            let online = listed["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["this_endpoint"] == true && d["online"] == true);
+            if online {
+                return;
+            }
         }
         assert!(Instant::now() < end, "the connector never came online");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 

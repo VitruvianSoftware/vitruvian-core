@@ -1120,6 +1120,26 @@ fn remove_expired_records(dir: &Path, now_unix: u64, window: Duration) -> usize 
     gone
 }
 
+/// One of the [`MAX_READS_IN_FLIGHT`] places for a panel read; given back
+/// when it is dropped.
+struct ReadSlot(Arc<AtomicUsize>);
+
+impl ReadSlot {
+    fn take(counter: &Arc<AtomicUsize>) -> Option<ReadSlot> {
+        if counter.fetch_add(1, Ordering::SeqCst) >= MAX_READS_IN_FLIGHT {
+            counter.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(ReadSlot(counter.clone()))
+    }
+}
+
+impl Drop for ReadSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 /// The answer to a panel read: the page's `contents`, or why not.
 fn resource_answer(call_id: &str, contents: std::result::Result<Value, &str>) -> ToRelay {
     let (contents, is_error) = match contents {
@@ -1194,7 +1214,7 @@ struct Shared<T, A> {
     /// `HOME`, for [`crate::privacy::blocked_hint`].
     home: PathBuf,
     /// Panel reads running now ([`MAX_READS_IN_FLIGHT`]).
-    reads: AtomicUsize,
+    reads: Arc<AtomicUsize>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -1477,22 +1497,22 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         if !named {
             return refuse(NOT_A_PANEL, "not a panel the relay was sent");
         }
-        if self.reads.fetch_add(1, Ordering::SeqCst) >= MAX_READS_IN_FLIGHT {
-            self.reads.fetch_sub(1, Ordering::SeqCst);
+        // Given back however the read ends, a panic included.
+        let Some(slot) = ReadSlot::take(&self.reads) else {
             return refuse(READS_BUSY, "too many reads in flight");
-        }
+        };
         let budget = Duration::from_millis(deadline_ms).min(self.timing.max_call);
         let deadline = Instant::now() + budget;
         let me = self.clone();
         let out = out.clone();
         let shown = shown.clone();
         tokio::spawn(async move {
+            let _slot = slot;
             let read = tokio::time::timeout_at(
                 tokio::time::Instant::from_std(deadline),
                 me.tools.read_resource(&uri, deadline),
             )
             .await;
-            me.reads.fetch_sub(1, Ordering::SeqCst);
             let (frame, how) = match read {
                 Err(_) => (resource_answer(&call_id, Err(TIMED_OUT_READ)), "timed_out"),
                 Ok(Err(why)) => {
@@ -2732,7 +2752,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rewrite_status: Arc::new(tokio::sync::Notify::new()),
             permissions: permissions.clone(),
             home: self.home.clone(),
-            reads: AtomicUsize::new(0),
+            reads: Arc::new(AtomicUsize::new(0)),
             #[cfg(test)]
             hooks: self.hooks.clone(),
         });
@@ -3036,6 +3056,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
     async fn hello(&self, shared: &Shared<T, A>, device_id: &str, token: &str) -> Hello {
         let all = self.tools.list().await;
         let tools = shared.rules.lock().unwrap().visible(&all);
+        let platform = platform().await;
         let key = self.current_key().await;
         let ts = (self.clock)();
         Hello {
@@ -3045,7 +3066,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             ts,
             sig: sign_hello(&key, device_id, ts, token),
             tools,
-            platform: Some(platform()),
+            platform: Some(platform),
             features: vec![FEATURE_READ_RESOURCE.to_string()],
         }
     }
@@ -3056,29 +3077,37 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
 /// What the `hello` says this computer runs ("macOS 27.3, arm64"): shown by
 /// `list_devices`, never acted on. Read once; nothing is sent that names the
 /// person or the machine.
-fn platform() -> String {
+async fn platform() -> String {
     static PLATFORM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    PLATFORM
-        .get_or_init(|| {
-            let version = if cfg!(target_os = "macos") {
-                std::process::Command::new("/usr/bin/sw_vers")
-                    .arg("-productVersion")
-                    .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success())
-                    .and_then(|o| String::from_utf8(o.stdout).ok())
-            } else {
-                None
-            };
-            platform_text(
-                std::env::consts::OS,
-                version.as_deref(),
-                std::env::consts::ARCH,
-            )
-        })
-        .clone()
+    if let Some(p) = PLATFORM.get() {
+        return p.clone();
+    }
+    // `sw_vers` is a process to wait for: off the async threads.
+    let read = tokio::task::spawn_blocking(|| {
+        PLATFORM
+            .get_or_init(|| {
+                let version = if cfg!(target_os = "macos") {
+                    std::process::Command::new("/usr/bin/sw_vers")
+                        .arg("-productVersion")
+                        .stdin(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| String::from_utf8(o.stdout).ok())
+                } else {
+                    None
+                };
+                platform_text(
+                    std::env::consts::OS,
+                    version.as_deref(),
+                    std::env::consts::ARCH,
+                )
+            })
+            .clone()
+    })
+    .await;
+    read.unwrap_or_else(|_| platform_text(std::env::consts::OS, None, std::env::consts::ARCH))
 }
 
 /// [`platform`] from its parts: the system's name (`macos` becomes "macOS"),

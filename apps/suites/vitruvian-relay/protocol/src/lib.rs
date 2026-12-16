@@ -137,6 +137,24 @@ impl ToolDef {
             .and_then(Value::as_str)
             .filter(|u| u.starts_with("ui://") && u.len() > "ui://".len())
     }
+
+    /// True for a tool only a panel calls (MCP Apps: `_meta.ui.visibility`
+    /// lists `app` and not `model`, as desktop-commander 0.3.6's
+    /// `prepare_reviewed_call` and `approve_reviewed_call` do). A tool that
+    /// says nothing about visibility is for the model too.
+    pub fn is_app_only(&self) -> bool {
+        let Some(vis) = self
+            .meta
+            .as_ref()
+            .and_then(|m| m.get("ui"))
+            .and_then(|u| u.get("visibility"))
+            .and_then(Value::as_array)
+        else {
+            return false;
+        };
+        let names = |n: &str| vis.iter().any(|v| v.as_str() == Some(n));
+        names("app") && !names("model")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -565,6 +583,21 @@ mod tests {
             assert_eq!(t.panel_uri(), None, "{meta}");
         }
         assert_eq!(tool().panel_uri(), None);
+    }
+
+    #[test]
+    fn app_only_means_visible_to_the_panel_and_not_the_model() {
+        let with = |vis: Value| ToolDef {
+            meta: Some(json!({"ui": {"visibility": vis}})),
+            ..Default::default()
+        };
+        assert!(with(json!(["app"])).is_app_only());
+        assert!(!with(json!(["model", "app"])).is_app_only());
+        assert!(!with(json!(["model"])).is_app_only());
+        assert!(!with(json!([])).is_app_only());
+        assert!(!with(json!("app")).is_app_only());
+        assert!(!panel_tool().is_app_only());
+        assert!(!tool().is_app_only());
     }
 
     #[test]

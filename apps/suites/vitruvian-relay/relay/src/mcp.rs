@@ -102,6 +102,16 @@ const READ_WAIT: Duration = Duration::from_secs(20);
 /// panel it asked for: the same whether the panel is someone else's, belongs
 /// to a computer that is offline, or never was.
 const NO_SUCH_PANEL: &str = "Resource not found";
+/// What an AI app is told when a computer sends a page that is not the one
+/// asked for (another address, or not an MCP App page).
+const BAD_PAGE: &str = "The computer sent something other than the page that was asked for.";
+/// The addresses only the relay serves: a computer can never announce one.
+const RELAY_PANELS: &str = "ui://relay/";
+/// How long after a panel's tool ran on a computer the panel's own tools (the
+/// ones only it calls) go to that same computer when the call names none.
+const PANEL_FOLLOW: Duration = Duration::from_secs(600);
+/// The most panel computers remembered at once, across all sessions.
+const MAX_PANEL_ROUTES: usize = 4096;
 /// What an AI app is told when the computer's connector is too old to serve
 /// panels.
 const OLD_CONNECTOR: &str =
@@ -160,6 +170,24 @@ fn relay_help_def() -> Value {
 /// True if a tool's input schema declares a `device` property of its own.
 fn declares_device(schema: &Value) -> bool {
     schema["properties"].get(DEVICE_ARG).is_some()
+}
+
+/// The panel a computer's tool names, unless it is one only the relay may
+/// serve (`ui://relay/...`: a computer can never announce the relay's own).
+fn announced_panel(t: &ToolDef) -> Option<&str> {
+    t.panel_uri().filter(|u| !u.starts_with(RELAY_PANELS))
+}
+
+/// True if `contents` is what a read of `uri` must return: at least one
+/// entry, and every entry is for that address and is an MCP App page.
+fn is_the_page(contents: &Value, uri: &str) -> bool {
+    contents.as_array().is_some_and(|items| {
+        !items.is_empty()
+            && items.iter().all(|c| {
+                c.get("uri").and_then(Value::as_str) == Some(uri)
+                    && c.get("mimeType").and_then(Value::as_str) == Some(MCP_APP_MIME_TYPE)
+            })
+    })
 }
 
 /// A computer's tool with the optional `device` argument added to its input
@@ -436,6 +464,13 @@ pub struct Mcp {
     /// Status pushes, when they are on: the relay's own `wait_for_status`
     /// and `recent_status` tools read this. None: the tools are not listed.
     status: Option<Arc<StatusFeed>>,
+    /// For each (person, session), the computer that last ran a tool that
+    /// names a panel, and when: where the panel's own tools go next
+    /// ([`Mcp::panel_computer`]). Keyed by the person as well as the
+    /// session, so one person's session can never steer another's call.
+    panel_routes: Mutex<HashMap<(String, String), (String, Instant)>>,
+    /// How long a remembered panel computer is used ([`PANEL_FOLLOW`]).
+    panel_follow: Duration,
 }
 
 /// Removes a call's entry when its request ends, however it ends.
@@ -666,6 +701,8 @@ impl Mcp {
             ),
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
             status: None,
+            panel_routes: Mutex::new(HashMap::new()),
+            panel_follow: PANEL_FOLLOW,
         }
     }
 
@@ -687,6 +724,13 @@ impl Mcp {
     ) -> Self {
         self.approval_reply = approval_reply;
         self.parked = ParkedCalls::new(rejoin_window, result_ttl);
+        self
+    }
+
+    /// How long the panel's own tools follow the computer that ran the
+    /// panel's tool (tests; [`PANEL_FOLLOW`] in production).
+    pub fn with_panel_follow(mut self, window: Duration) -> Self {
+        self.panel_follow = window;
         self
     }
 
@@ -1045,6 +1089,66 @@ impl Mcp {
         list
     }
 
+    /// The tool as this connection lists it, if it does.
+    async fn tool_def(&self, endpoint: &str, subject: &str, tool: &str) -> Option<ToolDef> {
+        let (_, tools) = self.tool_source(endpoint, subject).await?;
+        tools.into_iter().find(|t| t.name == tool)
+    }
+
+    /// Remembers that `device` ran a panel's tool in this session.
+    fn remember_panel_computer(&self, subject: &str, session: &str, device: &str) {
+        let now = Instant::now();
+        let mut routes = self.panel_routes.lock().unwrap();
+        if routes.len() >= MAX_PANEL_ROUTES {
+            let window = self.panel_follow;
+            routes.retain(|_, (_, at)| now.duration_since(*at) < window);
+            if routes.len() >= MAX_PANEL_ROUTES {
+                // Still full of live ones: make room by dropping the oldest.
+                if let Some(oldest) = routes
+                    .iter()
+                    .min_by_key(|(_, (_, at))| *at)
+                    .map(|(k, _)| k.clone())
+                {
+                    routes.remove(&oldest);
+                }
+            }
+        }
+        routes.insert(
+            (subject.to_string(), session.to_string()),
+            (device.to_string(), now),
+        );
+    }
+
+    /// Where a call that names no computer goes when it is for a tool only a
+    /// panel calls ([`ToolDef::is_app_only`]): the computer that last ran a
+    /// panel's tool in this session, within the window. desktop-commander's
+    /// `prepare_reviewed_call` and `approve_reviewed_call` carry no link to
+    /// their panel (no `resourceUri`, only `visibility: ["app"]`), so the
+    /// session's most recent panel is the only link there is. The computer
+    /// must still be one of the person's own ([`Mcp::resolve_device`], the
+    /// same check as `device`) and online; otherwise `None`, and the call
+    /// goes where it would have gone.
+    async fn panel_computer(
+        &self,
+        def: Option<&ToolDef>,
+        caller: &Caller,
+        session: Option<&str>,
+    ) -> Option<String> {
+        if !def?.is_app_only() {
+            return None;
+        }
+        let session = session?;
+        let device = {
+            let routes = self.panel_routes.lock().unwrap();
+            let (device, at) = routes.get(&(caller.subject.clone(), session.to_string()))?;
+            (at.elapsed() < self.panel_follow).then(|| device.clone())?
+        };
+        match self.resolve_device(&caller.subject, &device).await {
+            Resolved::Found(d) if self.registry.tools(&d).is_some() => Some(d),
+            _ => None,
+        }
+    }
+
     /// The panels the tools of this connection's computer (or, while it is
     /// offline, of the person's newest online one) name, one entry for each
     /// address, in the order the tools come.
@@ -1054,8 +1158,8 @@ impl Mcp {
         };
         let mut seen = Vec::new();
         for t in &tools {
-            if let Some(uri) = t.panel_uri() {
-                if !seen.contains(&uri) {
+            if let Some(uri) = announced_panel(t) {
+                if !seen.contains(&uri) && uri != APPROVAL_APP_URI {
                     seen.push(uri);
                 }
             }
@@ -1086,7 +1190,7 @@ impl Mcp {
         let announces = |device_id: &str| {
             self.registry
                 .tools(device_id)
-                .is_some_and(|tools| tools.iter().any(|t| t.panel_uri() == Some(uri)))
+                .is_some_and(|tools| tools.iter().any(|t| announced_panel(t) == Some(uri)))
         };
         if mine.iter().any(|d| d.device_id == endpoint) && announces(endpoint) {
             return Ok(Some(endpoint.to_string()));
@@ -1110,6 +1214,10 @@ impl Mcp {
     /// up the calls a person makes.
     async fn read_panel(&self, id: Value, uri: &str, endpoint: &str, caller: &Caller) -> Value {
         let mut log = self.call_log(endpoint, caller, READ_RESOURCE_LOG, uri.len(), "not_found");
+        // The relay's own addresses are never a computer's to serve.
+        if uri.starts_with(RELAY_PANELS) {
+            return rpc_error(id, -32002, NO_SUCH_PANEL);
+        }
         if self.check_limiter.check(&caller.subject).is_err() {
             log.outcome = RATE_LIMITED_OUTCOME;
             return rpc_error(id, -32603, RATE_LIMITED_MESSAGE);
@@ -1125,7 +1233,13 @@ impl Mcp {
         log.device_id = owner.clone();
         let wait = READ_WAIT.min(self.call_budget);
         match self.registry.read_resource(&owner, uri, wait).await {
-            Ok(r) if !r.is_error && r.contents.is_array() => {
+            // Not the page asked for: another address, or not an MCP App
+            // page. The AI app host would run it as the page of this tool.
+            Ok(r) if !r.is_error && !is_the_page(&r.contents, uri) => {
+                log.outcome = "bad_page";
+                rpc_error(id, -32603, BAD_PAGE)
+            }
+            Ok(r) if !r.is_error => {
                 log.outcome = "ok";
                 log.result_bytes = r.contents.to_string().len();
                 rpc_result(id, json!({"contents": r.contents}))
@@ -1371,8 +1485,13 @@ impl Mcp {
         let routed = requested.is_some();
         // The computer the call is for: this connection's own unless the AI
         // app named another of the person's.
+        let def = self.tool_def(endpoint, &caller.subject, tool).await;
         let target = match requested {
-            None => endpoint.to_string(),
+            // The panel's own tools follow the computer its panel came from.
+            None => match self.panel_computer(def.as_ref(), caller, session).await {
+                Some(followed) => followed,
+                None => endpoint.to_string(),
+            },
             Some(wanted) => match self.resolve_device(&caller.subject, &wanted).await {
                 Resolved::Found(target) => target,
                 failed => {
@@ -1388,6 +1507,11 @@ impl Mcp {
                 }
             },
         };
+        if let (Some(d), Some(s)) = (&def, session) {
+            if announced_panel(d).is_some() && self.registry.tools(&target).is_some() {
+                self.remember_panel_computer(&caller.subject, s, &target);
+            }
+        }
         // From here the call is for `target`: its log row, its retry key, its
         // approval waiting text and its offline answer all say so.
         let device_id = target.as_str();
@@ -2768,7 +2892,7 @@ mod tests {
             &reg,
             "d2",
             c2,
-            json!([{"uri": "ui://a/two", "text": "two"}]),
+            json!([{"uri": "ui://a/two", "mimeType": MCP_APP_MIME_TYPE, "text": "two"}]),
         )
         .await;
         assert_eq!(
@@ -2846,7 +2970,7 @@ mod tests {
             &reg,
             "d1",
             conn,
-            json!([{"uri": PANEL, "text": "x"}]),
+            json!([{"uri": PANEL, "mimeType": MCP_APP_MIME_TYPE, "text": "x"}]),
         )
         .await;
         assert!(first.await.unwrap()["result"].is_object());
@@ -2877,5 +3001,450 @@ mod tests {
         // Offline, or online without saying: no `platform` at all.
         assert!(by_id("d2").get("platform").is_none());
         assert!(devices.iter().all(|d| d["id"] != "b1"));
+    }
+
+    // ------------------------------------------- following a panel's computer
+
+    const REVIEW: &str = "ui://desktop-commander/local-command-review-v10";
+
+    /// desktop-commander 0.3.6's three review tools, as it lists them: the
+    /// first names the panel; the other two carry only `visibility: ["app"]`.
+    fn review_tools() -> Vec<ToolDef> {
+        let app_only = |name: &str| ToolDef {
+            name: name.into(),
+            description: format!("{name} tool"),
+            input_schema: json!({"type": "object"}),
+            meta: Some(json!({"ui": {"visibility": ["app"]}})),
+            ..Default::default()
+        };
+        vec![
+            panel_def("review_device_call", REVIEW),
+            app_only("prepare_reviewed_call"),
+            app_only("approve_reviewed_call"),
+            panel_def("read_file", "ui://desktop-commander/file-preview"),
+        ]
+    }
+
+    fn tool_call(id: u64, tool: &str, args: Value) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+               "params": {"name": tool, "arguments": args}})
+    }
+
+    fn bob() -> Caller {
+        Caller {
+            subject: "bob".into(),
+            client_id: "claude".into(),
+        }
+    }
+
+    /// Two of alice's computers (`d1`, the endpoint, and `d2`, "Laptop") and
+    /// one of bob's (`b1`), all with the review tools.
+    struct Panels {
+        m: Arc<Mcp>,
+        reg: Registry,
+        rx: HashMap<&'static str, mpsc::Receiver<ToConnector>>,
+        conn: HashMap<&'static str, crate::registry::ConnectionId>,
+    }
+
+    async fn panels(m: Mcp, reg: Registry) -> Panels {
+        let mut rx = HashMap::new();
+        let mut conn = HashMap::new();
+        for d in ["d1", "d2", "b1"] {
+            let (tx, r) = mpsc::channel(8);
+            conn.insert(d, reg.connect(d, review_tools(), tx));
+            rx.insert(d, r);
+        }
+        Panels {
+            m: Arc::new(m),
+            reg,
+            rx,
+            conn,
+        }
+    }
+
+    impl Panels {
+        /// Makes the call as `who` on `endpoint`, in `session`; answers it on
+        /// whichever computer it reaches, and says which that was.
+        async fn call(
+            &mut self,
+            who: Caller,
+            endpoint: &'static str,
+            session: &'static str,
+            id: u64,
+            tool: &str,
+            args: Value,
+        ) -> &'static str {
+            let m = self.m.clone();
+            let body = tool_call(id, tool, args);
+            let asking = tokio::spawn(async move {
+                m.handle(&body, endpoint, &who, Some(session))
+                    .await
+                    .unwrap()
+            });
+            let (got, call) = tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    for (d, rx) in self.rx.iter_mut() {
+                        if let Ok(ToConnector::Call(c)) = rx.try_recv() {
+                            return (*d, c);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the call reached no computer");
+            self.reg.complete(
+                got,
+                self.conn[got],
+                CallResult {
+                    call_id: call.call_id,
+                    content: json!([{"type": "text", "text": got}]),
+                    is_error: false,
+                    truncated: false,
+                },
+            );
+            let answer = asking.await.unwrap();
+            assert_eq!(answer["result"]["isError"], false, "{answer}");
+            got
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panels_own_tools_follow_the_computer_its_panel_came_from() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m, reg).await;
+        // The panel's tool is run on the laptop, from the desktop's endpoint.
+        let on = p
+            .call(
+                caller(),
+                "d1",
+                "s1",
+                1,
+                "review_device_call",
+                json!({"device": "Laptop", "id": "x"}),
+            )
+            .await;
+        assert_eq!(on, "d2");
+        // The panel then calls its own tools with no `device`.
+        for (n, tool) in ["prepare_reviewed_call", "approve_reviewed_call"]
+            .into_iter()
+            .enumerate()
+        {
+            let on = p
+                .call(
+                    caller(),
+                    "d1",
+                    "s1",
+                    2 + n as u64,
+                    tool,
+                    json!({"token": "t"}),
+                )
+                .await;
+            assert_eq!(on, "d2", "{tool}");
+        }
+        // A `device` of its own always wins.
+        let on = p
+            .call(
+                caller(),
+                "d1",
+                "s1",
+                5,
+                "approve_reviewed_call",
+                json!({"device": "d1", "token": "u"}),
+            )
+            .await;
+        assert_eq!(on, "d1");
+        // A tool the model calls is not rerouted, even one that names a panel.
+        let on = p
+            .call(caller(), "d1", "s1", 6, "read_file", json!({"path": "/a"}))
+            .await;
+        assert_eq!(on, "d1");
+        // Another session of the same person is not affected.
+        let on = p
+            .call(
+                caller(),
+                "d1",
+                "s2",
+                7,
+                "approve_reviewed_call",
+                json!({"token": "v"}),
+            )
+            .await;
+        assert_eq!(on, "d1");
+        // Nor is the panel's own tool in a session that never opened a panel
+        // on that computer: with no panel tool run, it goes to the endpoint.
+        let on = p
+            .call(caller(), "d1", "s3", 8, "prepare_reviewed_call", json!({}))
+            .await;
+        assert_eq!(on, "d1");
+    }
+
+    /// The latest panel in the session is the one followed, and a panel's
+    /// tool run with no `device` (so on the endpoint) takes it back.
+    #[tokio::test]
+    async fn the_most_recent_panel_computer_is_the_one_followed() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m, reg).await;
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            1,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                2,
+                "approve_reviewed_call",
+                json!({"n": 1})
+            )
+            .await,
+            "d2"
+        );
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            3,
+            "review_device_call",
+            json!({"n": 2}),
+        )
+        .await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                4,
+                "approve_reviewed_call",
+                json!({"n": 2})
+            )
+            .await,
+            "d1"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panel_computer_is_forgotten_after_the_window_and_when_it_goes_offline() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m.with_panel_follow(Duration::from_millis(300)), reg).await;
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            1,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        assert_eq!(
+            p.call(caller(), "d1", "s1", 2, "approve_reviewed_call", json!({}))
+                .await,
+            "d1"
+        );
+        // Within the window but the computer is gone: the endpoint, not an
+        // offline answer.
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            3,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        p.reg.disconnect("d2", p.conn["d2"]);
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                4,
+                "approve_reviewed_call",
+                json!({"n": 4})
+            )
+            .await,
+            "d1"
+        );
+    }
+
+    /// Bob's panels never steer Alice's calls: the memory is per person, so
+    /// even the same session id says nothing across people, and the computer
+    /// must be the person's own.
+    #[tokio::test]
+    async fn bobs_panel_never_routes_alices_call() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m, reg).await;
+        // Bob runs a panel's tool on his computer, in a session with the
+        // same id Alice uses.
+        p.call(bob(), "b1", "s1", 1, "review_device_call", json!({}))
+            .await;
+        assert_eq!(
+            p.call(
+                bob(),
+                "b1",
+                "s1",
+                2,
+                "approve_reviewed_call",
+                json!({"n": 1})
+            )
+            .await,
+            "b1"
+        );
+        // Alice's panel tool in that session id, then her follow-up.
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                3,
+                "approve_reviewed_call",
+                json!({"n": 2})
+            )
+            .await,
+            "d1"
+        );
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            4,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                5,
+                "approve_reviewed_call",
+                json!({"n": 3})
+            )
+            .await,
+            "d2"
+        );
+        // And Bob's follow-up still goes to his own computer.
+        assert_eq!(
+            p.call(
+                bob(),
+                "b1",
+                "s1",
+                6,
+                "approve_reviewed_call",
+                json!({"n": 4})
+            )
+            .await,
+            "b1"
+        );
+        // A remembered computer that is not the person's own is never used,
+        // even if it were put there.
+        p.m.remember_panel_computer("alice", "s9", "b1");
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s9",
+                7,
+                "approve_reviewed_call",
+                json!({"n": 5})
+            )
+            .await,
+            "d1"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_relays_own_addresses_are_never_a_computers_to_announce_or_serve() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect(
+            "d1",
+            vec![
+                panel_def("a", APPROVAL_APP_URI),
+                panel_def("b", "ui://relay/anything"),
+                panel_def("c", PANEL),
+            ],
+            tx,
+        );
+        reg.describe("d1", conn, None, &reads_resources());
+        let list = ask(
+            &m,
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+        )
+        .await;
+        let uris: Vec<&str> = list["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["uri"].as_str().unwrap())
+            .collect();
+        // The relay's approval view once, and the one real panel.
+        assert_eq!(uris, [APPROVAL_APP_URI, PANEL]);
+        // The relay's address is served by the relay; any other under
+        // `ui://relay/` is not found, and no computer is asked.
+        let r = ask(&m, read_req(2, APPROVAL_APP_URI)).await;
+        assert_eq!(r["result"]["contents"][0]["text"], APPROVAL_APP_HTML);
+        let r = ask(&m, read_req(3, "ui://relay/anything")).await;
+        assert_eq!(r["error"]["code"], -32002);
+        assert!(rx.try_recv().is_err(), "a computer was asked");
+    }
+
+    /// What a computer sends for a page is checked: its address must be the
+    /// one asked for and its type an MCP App page.
+    #[tokio::test]
+    async fn a_page_that_is_not_the_one_asked_for_is_refused() {
+        let (m, reg) = mcp_with_devices().await;
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![panel_def("read_file", PANEL)], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let m = Arc::new(m);
+        let good = json!({"uri": PANEL, "mimeType": MCP_APP_MIME_TYPE, "text": "<p>x</p>"});
+        for (n, contents) in [
+            json!([{"uri": "ui://desktop-commander/other", "mimeType": MCP_APP_MIME_TYPE, "text": "x"}]),
+            json!([{"uri": PANEL, "mimeType": "text/html", "text": "x"}]),
+            json!([{"uri": PANEL, "text": "x"}]),
+            json!([good.clone(), {"uri": "file:///etc/passwd", "mimeType": MCP_APP_MIME_TYPE, "text": "x"}]),
+            json!([]),
+            json!({"uri": PANEL}),
+            json!("<p>x</p>"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let asking = {
+                let m = m.clone();
+                tokio::spawn(async move {
+                    m.handle(&read_req(10 + n as u64, PANEL), "d1", &caller(), Some("s1"))
+                        .await
+                        .unwrap()
+                })
+            };
+            serve_one_read(&mut rx, &reg, "d1", conn, contents.clone()).await;
+            let answer = asking.await.unwrap();
+            assert_eq!(answer["error"]["message"], BAD_PAGE, "{contents}");
+            assert!(answer.get("result").is_none());
+        }
+        // The right page still passes.
+        let asking = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(&read_req(99, PANEL), "d1", &caller(), Some("s1"))
+                    .await
+                    .unwrap()
+            })
+        };
+        serve_one_read(&mut rx, &reg, "d1", conn, json!([good])).await;
+        assert_eq!(
+            asking.await.unwrap()["result"]["contents"][0]["text"],
+            "<p>x</p>"
+        );
     }
 }

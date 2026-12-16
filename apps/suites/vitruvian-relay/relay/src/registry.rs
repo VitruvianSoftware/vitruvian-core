@@ -715,6 +715,22 @@ impl Registry {
         tx: mpsc::Sender<ToConnector>,
         still_valid: impl FnOnce() -> bool,
     ) -> Option<(ConnectionId, Arc<Closer>)> {
+        self.connect_if_described(device_id, tools, tx, still_valid, None, &[])
+    }
+
+    /// [`Registry::connect_if`] that records what the `hello` said about
+    /// the connector ([`Registry::describe`]) in the same step, so there is
+    /// never a moment when a connector that can read panels looks too old
+    /// to.
+    pub fn connect_if_described(
+        &self,
+        device_id: &str,
+        tools: Vec<ToolDef>,
+        tx: mpsc::Sender<ToConnector>,
+        still_valid: impl FnOnce() -> bool,
+        platform: Option<&str>,
+        features: &[String],
+    ) -> Option<(ConnectionId, Arc<Closer>)> {
         let mut st = self.state.lock().unwrap();
         if !still_valid() {
             return None;
@@ -730,8 +746,8 @@ impl Registry {
                 tx,
                 tools,
                 closer: closer.clone(),
-                platform: None,
-                reads_resources: false,
+                platform: platform.and_then(clean_platform),
+                reads_resources: features.iter().any(|f| f == FEATURE_READ_RESOURCE),
             },
         );
         st.rebind(device_id, id);
@@ -2188,5 +2204,48 @@ mod tests {
         assert_eq!(reg.platform("d1"), None);
         // And an absent device has no platform.
         assert_eq!(reg.platform("nobody"), None);
+    }
+
+    /// A connector that said it reads resources is asked at once after it
+    /// connects: its features are recorded in the step that registers it, so
+    /// there is no moment it looks too old.
+    #[tokio::test]
+    async fn a_connector_registered_with_its_features_is_never_too_old_for_a_moment() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let (conn, _closer) = reg
+            .connect_if_described(
+                "d1",
+                vec![],
+                tx,
+                || true,
+                Some("macOS 27.3, arm64"),
+                &reads_resources(),
+            )
+            .unwrap();
+        assert_eq!(reg.platform("d1").as_deref(), Some("macOS 27.3, arm64"));
+        let r2 = reg.clone();
+        let reading = tokio::spawn(async move {
+            r2.read_resource("d1", "ui://a/b", Duration::from_secs(5))
+                .await
+        });
+        let read = expect_read(&mut rx).await;
+        reg.complete_read("d1", conn, page(&read.call_id));
+        assert!(within(reading).await.unwrap().is_ok());
+        // Without the feature it is still refused, and a failed check
+        // registers nothing.
+        let (tx2, _rx2) = mpsc::channel(8);
+        reg.connect_if_described("d2", vec![], tx2, || true, None, &[])
+            .unwrap();
+        assert_eq!(
+            reg.read_resource("d2", "ui://a/b", Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            ReadError::Unsupported
+        );
+        let (tx3, _rx3) = mpsc::channel(8);
+        assert!(reg
+            .connect_if_described("d3", vec![], tx3, || false, None, &reads_resources())
+            .is_none());
     }
 }

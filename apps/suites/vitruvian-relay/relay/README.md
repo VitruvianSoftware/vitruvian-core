@@ -73,9 +73,32 @@ with a `read_resource` frame (up to 20 s, under the call budget). It is told
 "Resource not found" when none does, whoever's the page is and whether or not
 that computer is connected; a connector too old to read pages (its `hello` does
 not list the `read_resource` feature) is never sent the frame and the AI app is
-told to update vrelay; a refusal from the computer comes back as the error. Reading pages has the
+told to update vrelay; a refusal from the computer comes back as the error. Whatever the computer sends is checked
+before it goes on: every entry must be for the address asked and have the type
+`text/html;profile=mcp-app`, or the AI app is told the computer sent something
+else. `ui://relay/` belongs to the relay: a computer cannot announce or serve an
+address under it, and `ui://relay/approval` is listed once. Reading pages has the
 `check_request` bucket, and is in the log (tool `resources/read`) but not in the
 activity list: it is a page, not something done on the computer.
+
+#### A panel's own calls follow the panel
+
+A panel opened by a tool run on another computer (`review_device_call` with
+`device` set) makes its own calls (`prepare_reviewed_call`,
+`approve_reviewed_call`) through the AI app with no `device`. They have to
+reach the computer the panel came from, so the relay remembers, for each
+person's session, which computer last ran a tool that names a panel, and sends
+a later call with no `device` there when the tool is **only for panels**
+(`_meta.ui.visibility` lists `app` and not `model`) and the panel's tool ran
+within the last 10 minutes. desktop-commander 0.3.6's follow-up tools carry no
+`resourceUri` (only that `visibility`), so the session's most recent panel is
+the only link there is. Not followed: a tool the model also calls, even one
+that names the same panel; a call that names its `device`; a computer that is
+offline or no longer the person's (the call goes where it would have). The
+memory is kept per person and session and the computer is checked against the
+person's own computers like any `device`, so nobody's panel can route someone
+else's call. A sessionless request (the 2026-07-28 style) has no session to
+remember, so its follow-ups go to the endpoint's computer.
 
 ### Several computers from one conversation
 

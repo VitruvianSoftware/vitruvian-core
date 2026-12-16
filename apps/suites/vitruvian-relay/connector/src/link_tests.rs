@@ -387,6 +387,8 @@ struct FakeTools {
     reads: Mutex<Vec<String>>,
     /// How long each resource read takes.
     read_delay: Mutex<Duration>,
+    /// Whether a resource read panics.
+    read_panics: std::sync::atomic::AtomicBool,
 }
 
 impl FakeTools {
@@ -420,8 +422,12 @@ impl Tools for FakeTools {
             .cloned()
             .unwrap_or_else(|| Err("no such resource".into()));
         let delay = *self.read_delay.lock().unwrap();
+        let panics = self.read_panics.load(Ordering::SeqCst);
         async move {
             tokio::time::sleep(delay).await;
+            if panics {
+                panic!("test: the tool side panicked reading a page");
+            }
             answer
         }
     }
@@ -2948,6 +2954,33 @@ async fn only_a_few_panels_are_read_at_once() {
     // The places are given back.
     c.read("later", PANEL);
     assert!(!c.resource().await.is_error);
+}
+
+/// A read that panics gives its place back: after more panics than there are
+/// places, a read still goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_that_panics_does_not_leak_its_place() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-read-panic");
+    let p = parts_with_panels();
+    let tools = p.tools.clone();
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    tools.read_panics.store(true, Ordering::SeqCst);
+    for n in 0..(MAX_READS_IN_FLIGHT * 2) {
+        c.read(&format!("p{n}"), PANEL);
+        // Wait for each to have been taken (and to have panicked).
+        until("the read to be taken", || {
+            tools.reads.lock().unwrap().len() > n
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    tools.read_panics.store(false, Ordering::SeqCst);
+    c.read("fine", PANEL);
+    let r = c.resource().await;
+    assert_eq!(r.call_id, "fine");
+    assert!(!r.is_error, "a place was leaked: {r:?}");
 }
 
 /// The panel's own calls (`approve_reviewed_call`...) are ordinary calls

@@ -1833,7 +1833,7 @@ mod isolation {
         assert_eq!(read.uri, BOBS_PANEL);
         hers.reply_resource(
             &read.call_id,
-            json!([{"uri": BOBS_PANEL, "text": "<p>hers</p>"}]),
+            json!([{"uri": BOBS_PANEL, "mimeType": "text/html;profile=mcp-app", "text": "<p>hers</p>"}]),
         );
         let answer = reading.await.unwrap();
         assert_eq!(answer["result"]["contents"][0]["text"], "<p>hers</p>");

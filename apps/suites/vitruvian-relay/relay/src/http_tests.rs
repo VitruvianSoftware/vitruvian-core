@@ -6293,6 +6293,184 @@ async fn a_panel_is_read_over_the_socket_from_a_connector_that_can() {
     assert_eq!(listed["devices"][0]["platform"], "macOS 27.3, arm64");
 }
 
+/// The review panel opened from one computer's chat on another computer: its
+/// own follow-up calls (no `device`, as the panel sends them) go to the
+/// computer the panel came from, over real sockets. Bob's computer and
+/// session never take part.
+#[tokio::test]
+async fn a_panels_follow_up_calls_go_to_the_computer_it_came_from() {
+    let h = Arc::new(harness().await);
+    let review_tools = || {
+        let app_only = |name: &str| ToolDef {
+            meta: Some(json!({"ui": {"visibility": ["app"]}})),
+            ..tool(name)
+        };
+        vec![
+            ToolDef {
+                meta: Some(json!({"ui": {"resourceUri": "ui://desktop-commander/review"}})),
+                ..tool("review_device_call")
+            },
+            app_only("approve_reviewed_call"),
+            tool("read_file"),
+        ]
+    };
+    let mut devices = Vec::new();
+    for (sub, name) in [(ALICE, "Desk"), (ALICE, "Laptop"), (BOB, "Studio")] {
+        let (id, key) = h.new_device(sub).await;
+        assert!(h.store.rename(&id, sub, name).await.unwrap());
+        let fake = h.connect(sub, &id, &key, review_tools()).await;
+        devices.push((id, fake));
+    }
+    let (studio, mut studio_fake) = devices.pop().unwrap();
+    let (_laptop, mut laptop_fake) = devices.pop().unwrap();
+    let (desk, mut desk_fake) = devices.pop().unwrap();
+    let alice = h.session(&desk, ALICE).await;
+    let bob = h.session(&studio, BOB).await;
+
+    // Runs `tool` as the person on the endpoint, answers it on whichever
+    // computer it reaches (at most one of the three), and says which.
+    async fn call_on(
+        h: &Arc<Harness>,
+        (endpoint, sub, session): (&str, &str, &str),
+        n: u64,
+        tool: &str,
+        args: Value,
+        fakes: [(&'static str, &mut FakeDevice); 3],
+    ) -> &'static str {
+        let asking = spawn_rpc(h, endpoint, sub, session, call_body(json!(n), tool, args));
+        let mut fakes = fakes;
+        let reached = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                for (name, fake) in fakes.iter_mut() {
+                    if let Ok(ToConnector::Call(c)) = fake.frames.try_recv() {
+                        fake.out
+                            .send(ToRelay::Result(vitruvian_relay_protocol::CallResult {
+                                call_id: c.call_id,
+                                content: json!([{"type": "text", "text": *name}]),
+                                is_error: false,
+                                truncated: false,
+                            }))
+                            .unwrap();
+                        return *name;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the call reached no computer");
+        assert_eq!(text_of(&within(asking).await.unwrap()), reached);
+        reached
+    }
+    macro_rules! on {
+        ($endpoint:expr, $sub:expr, $session:expr, $n:expr, $tool:expr, $args:expr) => {
+            call_on(
+                &h,
+                ($endpoint, $sub, $session),
+                $n,
+                $tool,
+                $args,
+                [
+                    ("desk", &mut desk_fake),
+                    ("laptop", &mut laptop_fake),
+                    ("studio", &mut studio_fake),
+                ],
+            )
+            .await
+        };
+    }
+
+    // Alice opens the review for the laptop from her desk's chat.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            1,
+            "review_device_call",
+            json!({"device": "Laptop", "id": "a"})
+        ),
+        "laptop"
+    );
+    // Bob opens one on his own computer.
+    assert_eq!(
+        on!(
+            &studio,
+            BOB,
+            &bob,
+            2,
+            "review_device_call",
+            json!({"id": "b"})
+        ),
+        "studio"
+    );
+    // The panel's calls, with no `device`: each person's go where their
+    // panel came from.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            3,
+            "approve_reviewed_call",
+            json!({"t": 1})
+        ),
+        "laptop"
+    );
+    assert_eq!(
+        on!(
+            &studio,
+            BOB,
+            &bob,
+            4,
+            "approve_reviewed_call",
+            json!({"t": 2})
+        ),
+        "studio"
+    );
+    // A tool the model calls, with no `device`, is not followed.
+    assert_eq!(
+        on!(&desk, ALICE, &alice, 5, "read_file", json!({"path": "/a"})),
+        "desk"
+    );
+    // Alice's panel's tool called on Bob's session id is Bob's problem, not
+    // hers: the relay refuses a session that is not the caller's, and
+    // nothing reaches any computer.
+    let r = h
+        .rpc(
+            &desk,
+            ALICE,
+            Some(&bob),
+            call_body(json!(6), "approve_reviewed_call", json!({"t": 3})),
+        )
+        .await;
+    assert!(
+        r.status != StatusCode::OK || r.json().get("error").is_some(),
+        "{}",
+        r.body
+    );
+    for fake in [&mut desk_fake, &mut laptop_fake, &mut studio_fake] {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), fake.frames.recv())
+                .await
+                .is_err(),
+            "a call got through on someone else's session"
+        );
+    }
+    // Alice's panel carries on at the laptop.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            7,
+            "approve_reviewed_call",
+            json!({"t": 4})
+        ),
+        "laptop"
+    );
+}
+
 /// A connector built before panels says neither a platform nor features, in
 /// the same bytes it always did. It connects, and is never sent a read (it
 /// would log a bad frame and the AI app would wait out the time).

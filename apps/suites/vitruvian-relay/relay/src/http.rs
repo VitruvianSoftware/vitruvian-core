@@ -1792,8 +1792,6 @@ async fn run_connection<S>(
     }
 
     let device_id = hello.device_id.clone();
-    let hello_platform = hello.platform.clone();
-    let hello_features = hello.features.clone();
     let send_timeout = t.send_timeout;
     let (mut sink, mut stream) = ws.split();
     let (tx, mut rx) = mpsc::channel(CONNECTION_QUEUE);
@@ -1804,10 +1802,14 @@ async fn run_connection<S>(
     // The closer is set when a cancel could not be queued: end at once,
     // sending nothing more, so the device treats it as a drop (and never runs
     // the call).
-    let Some((conn, closer)) =
-        app.registry
-            .connect_if(&device_id, hello.tools, tx, key_still_current)
-    else {
+    let Some((conn, closer)) = app.registry.connect_if_described(
+        &device_id,
+        hello.tools,
+        tx,
+        key_still_current,
+        hello.platform.as_deref(),
+        &hello.features,
+    ) else {
         app.log(
             "connect_rejected",
             json!({"device_id": device_id, "reason": "device registered again or removed"}),
@@ -1821,8 +1823,6 @@ async fn run_connection<S>(
         return;
     };
     let conn: ConnectionId = conn;
-    app.registry
-        .describe(&device_id, conn, hello_platform.as_deref(), &hello_features);
     // Welcomed only once registered: a connector told "welcome" is never
     // then rejected (it would write "connected" and send `tools_changed`
     // to a link about to close). A call queued meanwhile waits in `rx`
