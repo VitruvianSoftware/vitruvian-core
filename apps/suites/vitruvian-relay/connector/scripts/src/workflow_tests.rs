@@ -343,7 +343,9 @@ fn the_setup_window_is_built_and_packaged_into_the_release() {
     let packaged = cmds
         .iter()
         .position(|c| {
-            c.contains("bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package")
+            c.contains(
+                "bazel run -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/scripts:package",
+            )
         })
         .expect("the package command");
     // An optimised build's zip is compressed (`package` reads stored zips
@@ -499,7 +501,8 @@ fn the_package_is_built_with_the_remote_cache_and_only_that_step_has_its_key() {
         ),
         (
             "package",
-            "bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package".to_string(),
+            "bazel run -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/scripts:package"
+                .to_string(),
         ),
     ] {
         let c = cmds
@@ -533,8 +536,25 @@ fn publish_is_built_as_package_was() {
     let s = step(&j, PUBLISH_STEP);
     assert!(
         commands(&s).iter().any(|c| c.starts_with(
-            "bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:publish -- "
+            "bazel run -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/scripts:publish -- "
         )),
         "publish is not run with -c opt:\n{s}"
+    );
+}
+
+/// Every Bazel command in the publishing job carries --config=macos-app, so it
+/// uses Xcode's C/C++ toolchain and never downloads the hermetic LLVM one. The
+/// signing import is the job's first Bazel command: without the config it
+/// fetched and extracted LLVM (about 3m49s cold) for a target that links none
+/// of it.
+#[test]
+fn the_signing_identity_is_imported_with_the_macos_app_config() {
+    let j = job(&workflow(), "publish-package");
+    let s = step(&j, "Import the signing identity");
+    assert!(
+        commands(&s).iter().any(|c| c.contains(
+            "bazel run --config=macos-app //apps/desktop/vitruvian-atrium:ci_setup_signing"
+        )),
+        "the signing identity is not imported with --config=macos-app:\n{s}"
     );
 }
