@@ -679,6 +679,12 @@ impl Rules {
     /// `config_allow`. `no_prompt` and `config_allow` stay exact-match: a
     /// near-miss there is the safe direction (it asks, or stays hidden).
     pub fn is_hidden(&self, tool: &str) -> bool {
+        // A job tool is hidden whenever its desktop-commander twin is.
+        if let Some(t) = crate::jobs::twin(tool) {
+            if self.is_hidden(t) {
+                return true;
+            }
+        }
         let norm = tool.trim().to_lowercase();
         if self.hidden.iter().any(|h| h.trim().to_lowercase() == norm) {
             return true;
@@ -703,6 +709,15 @@ impl Rules {
     /// everything else, including a tool nobody has heard of, asks first.
     /// Apart from that one check, decisions go by the tool's name.
     pub fn decide(&self, tool: &str, args: &Value) -> Decision {
+        // A job tool (`job_start`...) is decided exactly as its
+        // desktop-commander twin (`start_process`...), with the same
+        // arguments: naming the job tool in `no_prompt` changes nothing.
+        if let Some(t) = crate::jobs::twin(tool) {
+            if self.is_hidden(tool) {
+                return Decision::Refuse("this tool is not available remotely");
+            }
+            return self.decide(t, args);
+        }
         if self.paused {
             return Decision::Refuse("paused on this Mac");
         }
@@ -774,6 +789,9 @@ impl Rules {
     /// by its program (`git status` and `git push` both by `git`); any
     /// other tool by its name.
     pub fn session_key(&self, tool: &str, args: &Value) -> Option<String> {
+        // A job tool shares its twin's key: one "Allow for session" covers
+        // `git` run either way, as one decision does.
+        let tool = crate::jobs::twin(tool).unwrap_or(tool);
         if self.session_allow_minutes == 0
             || tool == "interact_with_process"
             || SEARCH_TOOLS.contains(&tool)

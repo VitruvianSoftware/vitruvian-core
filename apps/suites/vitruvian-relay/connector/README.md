@@ -578,6 +578,56 @@ file tools may not touch (ruling R17). That ruling keeps callers away from
 vrelay's secrets and from `calls.log`; this tool reads only `vrelay.log`, only
 its end, and only after redaction.
 
+## Background jobs
+
+A call through the relay has to finish within 90 seconds, and its answer is
+lost if the relay connection drops first. For a long command (an update, a
+build, a download), an agent starts a background job instead:
+
+| Relay tool | What it does | Decided by your rules as |
+|---|---|---|
+| `job_start` | Runs `command` with `<shell> -c` (your login shell unless `shell` is given) and answers at once with a job id (`j_` and 16 hex characters), after waiting `wait_seconds` (default 2, at most 30) for early output | `start_process` |
+| `job_output` | The job's state (`running`, `exited` with `exit_code`, `stopped`, `signalled`, `failed_to_start`) and its output from byte `offset`, at most 256 KiB per answer; `wait_seconds` waits for new output or the end | `read_process_output` |
+| `job_list` | Every job, newest first | `list_sessions` |
+| `job_cancel` | Stops a job and everything it started: SIGTERM to its process group, SIGKILL 3 seconds later | `force_terminate` |
+
+```mermaid
+sequenceDiagram
+  participant AI as Claude
+  participant V as vrelay
+  participant J as the job
+  AI->>V: job_start {command}
+  V->>V: rules decide as start_process (dialog if they say ask)
+  V->>J: sh -c command, own process group
+  V-->>AI: job_id, first output
+  Note over AI,V: the relay connection drops and comes back
+  AI->>V: job_output {job_id, offset}
+  V-->>AI: state, output from offset, next_offset
+```
+
+- **Same approval as a terminal command.** Each job tool is decided exactly
+  as its desktop-commander twin in the table, with the same arguments:
+  `prompts`, `no_prompt_commands`, "Allow for session", `hidden`, pause and
+  vrelay's guarded folders apply to `job_start` just as to `start_process`.
+  Hiding the twin hides the job tool; naming a job tool in `no_prompt`
+  changes nothing. With `prompts = "off"` jobs run without a dialog, as
+  commands do. The dialog, when there is one, reads `job_start: command=…`.
+- **Survives a dropped connection.** Jobs belong to the vrelay process, not
+  to a call, so a reconnect leaves them running. Reading the same `offset`
+  again gives the same bytes, so a retried read loses nothing; pass the
+  `next_offset` of the last answer to get only what is new.
+- **Ends with vrelay.** Each job runs in its own process group, killed when
+  vrelay stops or restarts (an update, `vrelay reload` does not restart it).
+  A job still running after 12 hours is stopped. `vrelay pause` refuses
+  every job call, as it does every other call, but leaves running jobs
+  running; vrelay quitting or restarting ends them.
+- **Bounded.** Each job keeps the last 1 MiB of its output (stdout and stderr
+  together); `output_dropped_before` says how much came before. At most 8 run
+  at once and 32 are kept; a finished job is forgotten an hour after it ends.
+  `stdin` is closed: for an interactive program use `start_process`.
+
+The code is `src/jobs.rs`.
+
 ## Files
 
 | Where | What |
