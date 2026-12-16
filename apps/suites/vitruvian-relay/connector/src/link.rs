@@ -68,7 +68,7 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -83,9 +83,9 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{Connector, MaybeTlsStream, WebSocketStream};
 use vitruvian_relay_protocol::{
-    decode_to_connector, encode, Call, CallResult, Hello, ToConnector, ToRelay, ToolDef,
-    CALL_BUDGET_SECS, IN_CALL_PING_SECS, MAX_FRAME_BYTES, MAX_MISSED_PINGS, PING_SECS, PROTOCOL,
-    RECONNECT_GRACE_SECS,
+    decode_to_connector, encode, Call, CallResult, Hello, ReadResource, ResourceResult,
+    ToConnector, ToRelay, ToolDef, CALL_BUDGET_SECS, FEATURE_READ_RESOURCE, IN_CALL_PING_SECS,
+    MAX_FRAME_BYTES, MAX_MISSED_PINGS, PING_SECS, PROTOCOL, RECONNECT_GRACE_SECS,
 };
 
 use crate::auth::{fresh_token_checked_from, RefreshError};
@@ -126,6 +126,20 @@ pub const DIALOG_OPEN: &str = "Another call is waiting for an answer on the comp
 pub const EVICTED: &str =
     "This call already ran; its result is no longer kept, and it is not run again.";
 const TIMED_OUT: &str = "No answer on the computer in time; not run.";
+/// What a panel read is told when it is not for a panel the relay was sent.
+/// The name a panel read goes under in `calls.log` (an MCP method, not a tool).
+const READ_RESOURCE_TOOL: &str = "resources/read";
+/// What a panel read is told when its server did not answer in time.
+const TIMED_OUT_READ: &str = "The computer did not answer in time.";
+pub const NOT_A_PANEL: &str = "Refused on the computer: only a tool's panel can be read.";
+/// What a panel read is told when too many are already running.
+pub const READS_BUSY: &str = "Too many panels are being read on the computer; try again.";
+/// What a panel read is told when the panel does not fit in one frame.
+pub const PANEL_TOO_BIG: &str = "That panel is too big to send.";
+/// The most panel reads running at once.
+const MAX_READS_IN_FLIGHT: usize = 4;
+/// The longest address a panel read takes.
+const MAX_URI_BYTES: usize = 512;
 /// A tool's text longer than this is not a refusal message: no hint is added
 /// to it (see `Shared::explain_blocked`).
 const BLOCKED_TEXT_MAX_BYTES: usize = 4096;
@@ -327,6 +341,17 @@ pub trait Tools: Send + Sync + 'static {
         deadline: Instant,
         wanted: StillWanted,
     ) -> impl Future<Output = Option<BridgeOutput>> + Send;
+    /// Reads one resource (a tool's panel), its MCP `contents`, by
+    /// `deadline`. The caller has checked the address may be read. A tool
+    /// side with no resources says so.
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        let _ = (uri, deadline);
+        async { Err("this tool side has no resources".to_string()) }
+    }
 }
 
 impl Tools for Bridge {
@@ -342,6 +367,14 @@ impl Tools for Bridge {
         wanted: StillWanted,
     ) -> impl Future<Output = Option<BridgeOutput>> + Send {
         Bridge::call_if(self, tool, args, deadline, move || wanted())
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        Bridge::read_resource(self, uri, deadline)
     }
 }
 
@@ -1087,6 +1120,39 @@ fn remove_expired_records(dir: &Path, now_unix: u64, window: Duration) -> usize 
     gone
 }
 
+/// One of the [`MAX_READS_IN_FLIGHT`] places for a panel read; given back
+/// when it is dropped.
+struct ReadSlot(Arc<AtomicUsize>);
+
+impl ReadSlot {
+    fn take(counter: &Arc<AtomicUsize>) -> Option<ReadSlot> {
+        if counter.fetch_add(1, Ordering::SeqCst) >= MAX_READS_IN_FLIGHT {
+            counter.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(ReadSlot(counter.clone()))
+    }
+}
+
+impl Drop for ReadSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The answer to a panel read: the page's `contents`, or why not.
+fn resource_answer(call_id: &str, contents: std::result::Result<Value, &str>) -> ToRelay {
+    let (contents, is_error) = match contents {
+        Ok(c) => (c, false),
+        Err(why) => (json!(why), true),
+    };
+    ToRelay::ResourceResult(ResourceResult {
+        call_id: call_id.to_string(),
+        contents,
+        is_error,
+    })
+}
+
 fn error_result(call_id: &str, text: &str) -> CallResult {
     CallResult {
         call_id: call_id.to_string(),
@@ -1147,6 +1213,8 @@ struct Shared<T, A> {
     permissions: Arc<Mutex<Option<Value>>>,
     /// `HOME`, for [`crate::privacy::blocked_hint`].
     home: PathBuf,
+    /// Panel reads running now ([`MAX_READS_IN_FLIGHT`]).
+    reads: Arc<AtomicUsize>,
     #[cfg(test)]
     hooks: Hooks,
 }
@@ -1384,6 +1452,96 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     }
 
     /// A `call` frame. Decides at once; the dialog and the tool run in tasks.
+    /// A panel read: the relay wants one resource a tool's panel is made of.
+    /// Answered at once with an error unless the address is a `ui://` one
+    /// that a tool the relay was sent names (so it can never ask this Mac
+    /// for anything else), and never while paused. It runs nothing and
+    /// needs no approval: it only reads the page the tool's own server serves.
+    /// Logged in `calls.log` as a call to `resources/read`, with the address
+    /// and nothing else.
+    fn on_read_resource(self: &Arc<Self>, read: ReadResource, out: &Out) {
+        let ReadResource {
+            call_id,
+            uri,
+            deadline_ms,
+        } = read;
+        let shown: String = uri.chars().take(MAX_URI_BYTES).collect();
+        let refuse = |why: &str, reason: &str| {
+            self.log_line(
+                &call_id,
+                READ_RESOURCE_TOOL,
+                None,
+                "refused",
+                json!({"uri": shown, "reason": reason}),
+            );
+            let _ = out.send(resource_answer(&call_id, Err(why)));
+        };
+        if call_id.len() > CALL_ID_RESERVE {
+            return refuse(ID_TOO_LONG, "call id over 256 bytes");
+        }
+        if self.draining.load(Ordering::SeqCst) {
+            return refuse(RESTARTING, "vrelay is restarting");
+        }
+        if self.rules.lock().unwrap().paused {
+            return refuse(PAUSED, "paused");
+        }
+        // The panels of the tools the relay was last sent: what it can have
+        // seen, and nothing a rule hides.
+        let named = uri.len() <= MAX_URI_BYTES
+            && self
+                .sent_tools
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|t| t.panel_uri() == Some(uri.as_str()));
+        if !named {
+            return refuse(NOT_A_PANEL, "not a panel the relay was sent");
+        }
+        // Given back however the read ends, a panic included.
+        let Some(slot) = ReadSlot::take(&self.reads) else {
+            return refuse(READS_BUSY, "too many reads in flight");
+        };
+        let budget = Duration::from_millis(deadline_ms).min(self.timing.max_call);
+        let deadline = Instant::now() + budget;
+        let me = self.clone();
+        let out = out.clone();
+        let shown = shown.clone();
+        tokio::spawn(async move {
+            let _slot = slot;
+            let read = tokio::time::timeout_at(
+                tokio::time::Instant::from_std(deadline),
+                me.tools.read_resource(&uri, deadline),
+            )
+            .await;
+            let (frame, how) = match read {
+                Err(_) => (resource_answer(&call_id, Err(TIMED_OUT_READ)), "timed_out"),
+                Ok(Err(why)) => {
+                    // The server's own words, cut: they are shown to the person.
+                    let why: String = why.chars().take(300).collect();
+                    (resource_answer(&call_id, Err(&why)), "error")
+                }
+                Ok(Ok(contents)) => {
+                    let frame = resource_answer(&call_id, Ok(contents));
+                    // A panel is a page: cutting it would break it, so one
+                    // that does not fit is refused whole.
+                    if encode(&frame).is_ok() {
+                        (frame, "ok")
+                    } else {
+                        (resource_answer(&call_id, Err(PANEL_TOO_BIG)), "too_big")
+                    }
+                }
+            };
+            me.log_line(
+                &call_id,
+                READ_RESOURCE_TOOL,
+                None,
+                how,
+                json!({"uri": shown}),
+            );
+            let _ = out.send(frame);
+        });
+    }
+
     fn on_call(self: &Arc<Self>, call: Call, conn: u64, out: &Out) {
         let Call {
             call_id,
@@ -2594,6 +2752,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rewrite_status: Arc::new(tokio::sync::Notify::new()),
             permissions: permissions.clone(),
             home: self.home.clone(),
+            reads: Arc::new(AtomicUsize::new(0)),
             #[cfg(test)]
             hooks: self.hooks.clone(),
         });
@@ -2897,6 +3056,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
     async fn hello(&self, shared: &Shared<T, A>, device_id: &str, token: &str) -> Hello {
         let all = self.tools.list().await;
         let tools = shared.rules.lock().unwrap().visible(&all);
+        let platform = platform().await;
         let key = self.current_key().await;
         let ts = (self.clock)();
         Hello {
@@ -2906,12 +3066,70 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             ts,
             sig: sign_hello(&key, device_id, ts, token),
             tools,
+            platform: Some(platform),
+            features: vec![FEATURE_READ_RESOURCE.to_string()],
         }
     }
 }
 
 /// One connection, from `hello` to the drop. Returns how long it was up
 /// after `welcome` (if it got that far) and whether vrelay is stopping.
+/// What the `hello` says this computer runs ("macOS 27.3, arm64"): shown by
+/// `list_devices`, never acted on. Read once; nothing is sent that names the
+/// person or the machine.
+async fn platform() -> String {
+    static PLATFORM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(p) = PLATFORM.get() {
+        return p.clone();
+    }
+    // `sw_vers` is a process to wait for: off the async threads.
+    let read = tokio::task::spawn_blocking(|| {
+        PLATFORM
+            .get_or_init(|| {
+                let version = if cfg!(target_os = "macos") {
+                    std::process::Command::new("/usr/bin/sw_vers")
+                        .arg("-productVersion")
+                        .stdin(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| String::from_utf8(o.stdout).ok())
+                } else {
+                    None
+                };
+                platform_text(
+                    std::env::consts::OS,
+                    version.as_deref(),
+                    std::env::consts::ARCH,
+                )
+            })
+            .clone()
+    })
+    .await;
+    read.unwrap_or_else(|_| platform_text(std::env::consts::OS, None, std::env::consts::ARCH))
+}
+
+/// [`platform`] from its parts: the system's name (`macos` becomes "macOS"),
+/// its version if known, and the CPU (`aarch64` is said "arm64").
+fn platform_text(os: &str, version: Option<&str>, arch: &str) -> String {
+    let os = match os {
+        "macos" => "macOS".to_string(),
+        other => other.to_string(),
+    };
+    let arch = match arch {
+        "aarch64" => "arm64",
+        other => other,
+    };
+    let version = version.map(str::trim).filter(|v| {
+        !v.is_empty() && v.len() <= 16 && v.chars().all(|c| c.is_ascii_digit() || c == '.')
+    });
+    match version {
+        Some(v) => format!("{os} {v}, {arch}"),
+        None => format!("{os}, {arch}"),
+    }
+}
+
 /// A connection made, its `hello` ready to send.
 struct Dialed {
     ws: Ws,
@@ -3158,6 +3376,13 @@ async fn session<T: Tools, A: Asker>(
                             shared.on_call(c, conn, &out);
                         } else {
                             log("ignored a call that came before welcome");
+                        }
+                    }
+                    Ok(ToConnector::ReadResource(r)) => {
+                        if welcomed.is_some() {
+                            shared.on_read_resource(r, &out);
+                        } else {
+                            log("ignored a panel read that came before welcome");
                         }
                     }
                     Ok(ToConnector::Cancel { call_id }) => shared.on_cancel(&call_id),

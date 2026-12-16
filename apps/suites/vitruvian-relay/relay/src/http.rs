@@ -1802,10 +1802,14 @@ async fn run_connection<S>(
     // The closer is set when a cancel could not be queued: end at once,
     // sending nothing more, so the device treats it as a drop (and never runs
     // the call).
-    let Some((conn, closer)) =
-        app.registry
-            .connect_if(&device_id, hello.tools, tx, key_still_current)
-    else {
+    let Some((conn, closer)) = app.registry.connect_if_described(
+        &device_id,
+        hello.tools,
+        tx,
+        key_still_current,
+        hello.platform.as_deref(),
+        &hello.features,
+    ) else {
         app.log(
             "connect_rejected",
             json!({"device_id": device_id, "reason": "device registered again or removed"}),
@@ -1975,6 +1979,7 @@ async fn run_connection<S>(
                             }
                         }
                     }
+                    Ok(ToRelay::ResourceResult(r)) => app.registry.complete_read(&device_id, conn, r),
                     Ok(ToRelay::ToolsChanged { tools }) => app.registry.update_tools(&device_id, conn, tools),
                     Ok(ToRelay::Ping { n }) => {
                         if let Err(e) = send_frame(&mut sink, &ToConnector::Pong { n }, send_timeout).await {

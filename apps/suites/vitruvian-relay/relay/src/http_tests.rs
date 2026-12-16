@@ -772,6 +772,29 @@ impl Harness {
         self.connect_on(stream, sub, device, key, tools).await
     }
 
+    /// `connect`, for a connector that says what it runs and can do as
+    /// given: `None` and no features is one built before panels.
+    async fn connect_described(
+        &self,
+        sub: &str,
+        device: &str,
+        key: &Ed25519KeyPair,
+        tools: Vec<ToolDef>,
+        platform: Option<String>,
+        features: Vec<String>,
+    ) -> FakeDevice {
+        let stream = tokio::net::TcpStream::connect(self.addr).await.unwrap();
+        let token = self.connector_token(sub);
+        let mut ws = self.ws_on(stream, &token).await.unwrap();
+        let text = hello_as(device, key, &token, now_secs(), tools, platform, features);
+        ws.send(Message::Text(text)).await.unwrap();
+        match next_frame(&mut ws).await {
+            Some(ToConnector::Welcome { device_id }) => assert_eq!(device_id, device),
+            other => panic!("expected welcome, got {other:?}"),
+        }
+        FakeDevice::spawn(ws)
+    }
+
     /// `connect` over a stream the test chooses (e.g. a throttled one).
     async fn connect_on<S>(
         &self,
@@ -807,6 +830,27 @@ fn token_hash(token: &str) -> String {
 }
 
 fn hello(device: &str, key: &Ed25519KeyPair, token: &str, ts: u64, tools: Vec<ToolDef>) -> String {
+    hello_as(
+        device,
+        key,
+        token,
+        ts,
+        tools,
+        Some("macOS 27.3, arm64".into()),
+        vec![vitruvian_relay_protocol::FEATURE_READ_RESOURCE.into()],
+    )
+}
+
+/// [`hello`] from a connector that says what it runs and can do as given.
+fn hello_as(
+    device: &str,
+    key: &Ed25519KeyPair,
+    token: &str,
+    ts: u64,
+    tools: Vec<ToolDef>,
+    platform: Option<String>,
+    features: Vec<String>,
+) -> String {
     let sig = key.sign(hello_message(device, ts, &token_hash(token)).as_bytes());
     encode(&ToRelay::Hello(Hello {
         device_id: device.into(),
@@ -815,6 +859,8 @@ fn hello(device: &str, key: &Ed25519KeyPair, token: &str, ts: u64, tools: Vec<To
         ts,
         sig: b64(sig.as_ref()),
         tools,
+        platform,
+        features,
     }))
     .unwrap()
 }
@@ -837,6 +883,7 @@ pub(crate) fn tool(name: &str) -> ToolDef {
         name: name.into(),
         description: format!("the {name} tool"),
         input_schema: json!({"type": "object"}),
+        ..Default::default()
     }
 }
 
@@ -6185,6 +6232,310 @@ async fn list_devices_shows_only_the_callers_computers() {
     assert_eq!(theirs["devices"][0]["this_endpoint"], true);
 }
 
+/// Over the real socket: a connector that said it reads panels is sent the
+/// read and its answer reaches the AI app; and what it said it runs is in
+/// `list_devices`.
+#[tokio::test]
+async fn a_panel_is_read_over_the_socket_from_a_connector_that_can() {
+    let h = Arc::new(harness().await);
+    let (id, key) = h.new_device(ALICE).await;
+    let panel = "ui://desktop-commander/review";
+    let mut fake = h
+        .connect(
+            ALICE,
+            &id,
+            &key,
+            vec![ToolDef {
+                meta: Some(json!({"ui": {"resourceUri": panel}})),
+                ..tool("review_device_call")
+            }],
+        )
+        .await;
+    let session = h.session(&id, ALICE).await;
+    let asking = spawn_rpc(
+        &h,
+        &id,
+        ALICE,
+        &session,
+        json!({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": panel}}),
+    );
+    let ToConnector::ReadResource(read) = within(fake.frames.recv()).await.unwrap() else {
+        panic!("the computer was not asked to read it")
+    };
+    assert_eq!(read.uri, panel);
+    assert!(
+        read.deadline_ms > 0
+            && read.deadline_ms < vitruvian_relay_protocol::CALL_BUDGET_SECS * 1000
+    );
+    fake.out
+        .send(ToRelay::ResourceResult(vitruvian_relay_protocol::ResourceResult {
+            call_id: read.call_id,
+            contents: json!([{"uri": panel, "mimeType": "text/html;profile=mcp-app", "text": "<p>r</p>"}]),
+            is_error: false,
+        }))
+        .unwrap();
+    let r = within(asking).await.unwrap();
+    assert_eq!(
+        r.json()["result"]["contents"][0]["text"],
+        "<p>r</p>",
+        "{}",
+        r.body
+    );
+    let r = h
+        .rpc(
+            &id,
+            ALICE,
+            Some(&session),
+            call_body(json!(2), "list_devices", json!({})),
+        )
+        .await;
+    let listed: Value = serde_json::from_str(&text_of(&r)).unwrap();
+    assert_eq!(listed["devices"][0]["platform"], "macOS 27.3, arm64");
+}
+
+/// The review panel opened from one computer's chat on another computer: its
+/// own follow-up calls (no `device`, as the panel sends them) go to the
+/// computer the panel came from, over real sockets. Bob's computer and
+/// session never take part.
+#[tokio::test]
+async fn a_panels_follow_up_calls_go_to_the_computer_it_came_from() {
+    let h = Arc::new(harness().await);
+    let review_tools = || {
+        let app_only = |name: &str| ToolDef {
+            meta: Some(json!({"ui": {"visibility": ["app"]}})),
+            ..tool(name)
+        };
+        vec![
+            ToolDef {
+                meta: Some(json!({"ui": {"resourceUri": "ui://desktop-commander/review"}})),
+                ..tool("review_device_call")
+            },
+            app_only("approve_reviewed_call"),
+            tool("read_file"),
+        ]
+    };
+    let mut devices = Vec::new();
+    for (sub, name) in [(ALICE, "Desk"), (ALICE, "Laptop"), (BOB, "Studio")] {
+        let (id, key) = h.new_device(sub).await;
+        assert!(h.store.rename(&id, sub, name).await.unwrap());
+        let fake = h.connect(sub, &id, &key, review_tools()).await;
+        devices.push((id, fake));
+    }
+    let (studio, mut studio_fake) = devices.pop().unwrap();
+    let (_laptop, mut laptop_fake) = devices.pop().unwrap();
+    let (desk, mut desk_fake) = devices.pop().unwrap();
+    let alice = h.session(&desk, ALICE).await;
+    let bob = h.session(&studio, BOB).await;
+
+    // Runs `tool` as the person on the endpoint, answers it on whichever
+    // computer it reaches (at most one of the three), and says which.
+    async fn call_on(
+        h: &Arc<Harness>,
+        (endpoint, sub, session): (&str, &str, &str),
+        n: u64,
+        tool: &str,
+        args: Value,
+        fakes: [(&'static str, &mut FakeDevice); 3],
+    ) -> &'static str {
+        let asking = spawn_rpc(h, endpoint, sub, session, call_body(json!(n), tool, args));
+        let mut fakes = fakes;
+        let reached = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                for (name, fake) in fakes.iter_mut() {
+                    if let Ok(ToConnector::Call(c)) = fake.frames.try_recv() {
+                        fake.out
+                            .send(ToRelay::Result(vitruvian_relay_protocol::CallResult {
+                                call_id: c.call_id,
+                                content: json!([{"type": "text", "text": *name}]),
+                                is_error: false,
+                                truncated: false,
+                            }))
+                            .unwrap();
+                        return *name;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the call reached no computer");
+        assert_eq!(text_of(&within(asking).await.unwrap()), reached);
+        reached
+    }
+    macro_rules! on {
+        ($endpoint:expr, $sub:expr, $session:expr, $n:expr, $tool:expr, $args:expr) => {
+            call_on(
+                &h,
+                ($endpoint, $sub, $session),
+                $n,
+                $tool,
+                $args,
+                [
+                    ("desk", &mut desk_fake),
+                    ("laptop", &mut laptop_fake),
+                    ("studio", &mut studio_fake),
+                ],
+            )
+            .await
+        };
+    }
+
+    // Alice opens the review for the laptop from her desk's chat.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            1,
+            "review_device_call",
+            json!({"device": "Laptop", "id": "a"})
+        ),
+        "laptop"
+    );
+    // Bob opens one on his own computer.
+    assert_eq!(
+        on!(
+            &studio,
+            BOB,
+            &bob,
+            2,
+            "review_device_call",
+            json!({"id": "b"})
+        ),
+        "studio"
+    );
+    // The panel's calls, with no `device`: each person's go where their
+    // panel came from.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            3,
+            "approve_reviewed_call",
+            json!({"t": 1})
+        ),
+        "laptop"
+    );
+    assert_eq!(
+        on!(
+            &studio,
+            BOB,
+            &bob,
+            4,
+            "approve_reviewed_call",
+            json!({"t": 2})
+        ),
+        "studio"
+    );
+    // A tool the model calls, with no `device`, is not followed.
+    assert_eq!(
+        on!(&desk, ALICE, &alice, 5, "read_file", json!({"path": "/a"})),
+        "desk"
+    );
+    // Alice's panel's tool called on Bob's session id is Bob's problem, not
+    // hers: the relay refuses a session that is not the caller's, and
+    // nothing reaches any computer.
+    let r = h
+        .rpc(
+            &desk,
+            ALICE,
+            Some(&bob),
+            call_body(json!(6), "approve_reviewed_call", json!({"t": 3})),
+        )
+        .await;
+    assert!(
+        r.status != StatusCode::OK || r.json().get("error").is_some(),
+        "{}",
+        r.body
+    );
+    for fake in [&mut desk_fake, &mut laptop_fake, &mut studio_fake] {
+        assert!(
+            tokio::time::timeout(Duration::from_millis(200), fake.frames.recv())
+                .await
+                .is_err(),
+            "a call got through on someone else's session"
+        );
+    }
+    // Alice's panel carries on at the laptop.
+    assert_eq!(
+        on!(
+            &desk,
+            ALICE,
+            &alice,
+            7,
+            "approve_reviewed_call",
+            json!({"t": 4})
+        ),
+        "laptop"
+    );
+}
+
+/// A connector built before panels says neither a platform nor features, in
+/// the same bytes it always did. It connects, and is never sent a read (it
+/// would log a bad frame and the AI app would wait out the time).
+#[tokio::test]
+async fn a_connector_from_before_panels_connects_and_is_never_sent_a_read() {
+    let h = Arc::new(harness().await);
+    let (id, key) = h.new_device(ALICE).await;
+    let panel = "ui://desktop-commander/review";
+    let old = hello_as(&id, &key, "t", 1, vec![], None, vec![]);
+    assert!(
+        !old.contains("platform") && !old.contains("features"),
+        "{old}"
+    );
+    let mut fake = h
+        .connect_described(
+            ALICE,
+            &id,
+            &key,
+            vec![ToolDef {
+                meta: Some(json!({"ui": {"resourceUri": panel}})),
+                ..tool("review_device_call")
+            }],
+            None,
+            vec![],
+        )
+        .await;
+    let session = h.session(&id, ALICE).await;
+    let at = Instant::now();
+    let r = h
+        .rpc(
+            &id,
+            ALICE,
+            Some(&session),
+            json!({"jsonrpc": "2.0", "id": 1, "method": "resources/read", "params": {"uri": panel}}),
+        )
+        .await;
+    assert!(at.elapsed() < Duration::from_secs(5));
+    assert!(
+        r.json()["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("too old"),
+        "{}",
+        r.body
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), fake.frames.recv())
+            .await
+            .is_err(),
+        "an older connector was sent a frame"
+    );
+    // Its calls and list are as ever, and it shows no platform.
+    let r = h
+        .rpc(
+            &id,
+            ALICE,
+            Some(&session),
+            call_body(json!(2), "list_devices", json!({})),
+        )
+        .await;
+    let listed: Value = serde_json::from_str(&text_of(&r)).unwrap();
+    assert!(listed["devices"][0].get("platform").is_none());
+    assert_eq!(listed["devices"][0]["online"], true);
+}
+
 #[tokio::test]
 async fn a_tool_runs_on_another_computer_by_id_or_by_name() {
     let mut f = fleet().await;
@@ -6588,6 +6939,7 @@ async fn a_tool_that_declares_its_own_device_property_keeps_it() {
         description: "a tool with its own device".into(),
         input_schema: json!({"type": "object",
                              "properties": {"device": {"type": "integer"}}}),
+        ..Default::default()
     };
     // The desk reconnects with it listed; the laptop is on the same account.
     let (id, key) = f.h.new_device(ALICE).await;
@@ -6710,6 +7062,7 @@ async fn the_offline_hint_is_left_out_for_a_tool_with_its_own_device_input() {
         description: "has its own device".into(),
         input_schema: json!({"type": "object",
                              "properties": {"device": {"type": "integer"}}}),
+        ..Default::default()
     };
     // The desk is offline; the mini is online and lists both tools.
     let _mini = h

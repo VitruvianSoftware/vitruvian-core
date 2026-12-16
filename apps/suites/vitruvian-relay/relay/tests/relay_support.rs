@@ -443,11 +443,24 @@ pub fn ed25519() -> Ed25519KeyPair {
     Ed25519KeyPair::from_pkcs8(doc.as_ref()).unwrap()
 }
 
+/// A tool that names a panel, as desktop-commander's do.
+pub fn panel_tool(name: &str, uri: &str) -> ToolDef {
+    ToolDef {
+        meta: Some(json!({"ui": {"resourceUri": uri}})),
+        ..tool(name)
+    }
+}
+
+pub fn read_body(id: u64, uri: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "method": "resources/read", "params": {"uri": uri}})
+}
+
 pub fn tool(name: &str) -> ToolDef {
     ToolDef {
         name: name.into(),
         description: format!("the {name} tool"),
         input_schema: json!({"type": "object"}),
+        ..Default::default()
     }
 }
 
@@ -461,6 +474,26 @@ fn token_hash(token: &str) -> String {
 
 /// What a connector sends first: signed with `key`, for `token`.
 pub fn hello(device: &str, key: &Ed25519KeyPair, token: &str, tools: Vec<ToolDef>) -> String {
+    hello_as(
+        device,
+        key,
+        token,
+        tools,
+        Some("macOS 27.3, arm64".into()),
+        vec![vitruvian_relay_protocol::FEATURE_READ_RESOURCE.into()],
+    )
+}
+
+/// [`hello`] from a connector that says what it runs and can do as given:
+/// `None` and no features is one built before panels.
+pub fn hello_as(
+    device: &str,
+    key: &Ed25519KeyPair,
+    token: &str,
+    tools: Vec<ToolDef>,
+    platform: Option<String>,
+    features: Vec<String>,
+) -> String {
     let ts = now_secs();
     let sig = key.sign(hello_message(device, ts, &token_hash(token)).as_bytes());
     encode(&ToRelay::Hello(Hello {
@@ -470,6 +503,8 @@ pub fn hello(device: &str, key: &Ed25519KeyPair, token: &str, tools: Vec<ToolDef
         ts,
         sig: b64(sig.as_ref()),
         tools,
+        platform,
+        features,
     }))
     .unwrap()
 }
@@ -516,6 +551,28 @@ impl Relay {
         key: &Ed25519KeyPair,
         tools: Vec<ToolDef>,
     ) -> FakeDevice {
+        self.connect_as(
+            sub,
+            device,
+            key,
+            tools,
+            Some("macOS 27.3, arm64".into()),
+            vec![vitruvian_relay_protocol::FEATURE_READ_RESOURCE.into()],
+        )
+        .await
+    }
+
+    /// [`Relay::connect`] for a connector that says what it runs and can do
+    /// as given: `None` and no features is one built before panels.
+    pub async fn connect_as(
+        &self,
+        sub: &str,
+        device: &str,
+        key: &Ed25519KeyPair,
+        tools: Vec<ToolDef>,
+        platform: Option<String>,
+        features: Vec<String>,
+    ) -> FakeDevice {
         let token = self.connector_token(sub);
         let stream = TcpStream::connect(self.addr).await.unwrap();
         let mut req = format!("ws://{}/connect", self.addr)
@@ -528,9 +585,11 @@ impl Relay {
         let (mut ws, _) = tokio_tungstenite::client_async(req, stream)
             .await
             .expect("the upgrade to /connect");
-        ws.send(Message::Text(hello(device, key, &token, tools)))
-            .await
-            .unwrap();
+        ws.send(Message::Text(hello_as(
+            device, key, &token, tools, platform, features,
+        )))
+        .await
+        .unwrap();
         match next_frame(&mut ws).await {
             Some(ToConnector::Welcome { device_id }) => assert_eq!(device_id, device),
             other => panic!("expected welcome, got {other:?}"),
@@ -543,6 +602,8 @@ impl Relay {
 /// hands the calls to the test, and sends what the test gives it.
 pub struct FakeDevice {
     calls: mpsc::UnboundedReceiver<vitruvian_relay_protocol::Call>,
+    /// The resource reads the relay sent.
+    reads: mpsc::UnboundedReceiver<vitruvian_relay_protocol::ReadResource>,
     out: mpsc::UnboundedSender<ToRelay>,
     closed: Arc<AtomicBool>,
 }
@@ -550,6 +611,7 @@ pub struct FakeDevice {
 impl FakeDevice {
     fn spawn(ws: Ws) -> Self {
         let (calls_tx, calls) = mpsc::unbounded_channel();
+        let (reads_tx, reads) = mpsc::unbounded_channel();
         let (out, mut out_rx) = mpsc::unbounded_channel::<ToRelay>();
         let closed = Arc::new(AtomicBool::new(false));
         let closed2 = closed.clone();
@@ -572,6 +634,9 @@ impl FakeDevice {
                                 let _ = sink.send(Message::Text(ack)).await;
                                 let _ = calls_tx.send(c);
                             }
+                            ToConnector::ReadResource(r) => {
+                                let _ = reads_tx.send(r);
+                            }
                             _ => {}
                         },
                         Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
@@ -581,7 +646,12 @@ impl FakeDevice {
             }
             closed2.store(true, Ordering::SeqCst);
         });
-        FakeDevice { calls, out, closed }
+        FakeDevice {
+            calls,
+            reads,
+            out,
+            closed,
+        }
     }
 
     /// The next call the relay sends this computer.
@@ -590,6 +660,41 @@ impl FakeDevice {
             .await
             .expect("no call reached the computer in time")
             .expect("the computer's link closed")
+    }
+
+    /// The next resource read the relay sends this computer.
+    pub async fn next_read(&mut self) -> vitruvian_relay_protocol::ReadResource {
+        tokio::time::timeout(WAIT, self.reads.recv())
+            .await
+            .expect("no resource read reached the computer in time")
+            .expect("the computer's link closed")
+    }
+
+    /// True if no resource read reaches this computer within `for_`.
+    pub async fn gets_no_read(&mut self, for_: Duration) -> bool {
+        tokio::time::timeout(for_, self.reads.recv()).await.is_err()
+    }
+
+    /// Answers a resource read with `contents`.
+    pub fn reply_resource(&self, call_id: &str, contents: Value) {
+        self.send(ToRelay::ResourceResult(
+            vitruvian_relay_protocol::ResourceResult {
+                call_id: call_id.into(),
+                contents,
+                is_error: false,
+            },
+        ));
+    }
+
+    /// Answers a resource read with an error.
+    pub fn refuse_resource(&self, call_id: &str, why: &str) {
+        self.send(ToRelay::ResourceResult(
+            vitruvian_relay_protocol::ResourceResult {
+                call_id: call_id.into(),
+                contents: json!(why),
+                is_error: true,
+            },
+        ));
     }
 
     /// True if no call reaches this computer within `for_`.

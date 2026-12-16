@@ -27,7 +27,8 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::{mpsc, oneshot, watch, Notify};
 use vitruvian_relay_protocol::{
-    Call, CallResult, ToConnector, ToolDef, ACK_SECS, RECONNECT_GRACE_SECS,
+    Call, CallResult, ReadResource, ResourceResult, ToConnector, ToolDef, ACK_SECS,
+    FEATURE_READ_RESOURCE, RECONNECT_GRACE_SECS,
 };
 
 /// How long the relay waits for the device's `Ack` after writing a `Call`.
@@ -71,11 +72,40 @@ impl CallError {
     }
 }
 
+/// Why a read of a computer's resource (a tool's panel) failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    /// No connection for the device when the read was made.
+    Offline,
+    /// The connector is older than panels: it would never answer, so it is
+    /// not asked.
+    Unsupported,
+    /// The connection ended before the answer.
+    Disconnected,
+    /// No answer in time.
+    Deadline,
+}
+
 struct Connection {
     id: ConnectionId,
     tx: mpsc::Sender<ToConnector>,
     tools: Vec<ToolDef>,
     closer: Arc<Closer>,
+    /// What the connector's `hello` said it runs, cleaned
+    /// ([`Registry::describe`]).
+    platform: Option<String>,
+    /// Whether the connector answers `read_resource` (its `hello`
+    /// `features`).
+    reads_resources: bool,
+}
+
+/// A read of one resource, waiting for the computer's answer.
+struct PendingRead {
+    /// The device the read was sent to: its answer is taken only from that
+    /// device's current connection.
+    device_id: String,
+    conn_id: ConnectionId,
+    done: oneshot::Sender<ResourceResult>,
 }
 
 /// Tells a session to end its connection now, without sending what is still
@@ -110,6 +140,23 @@ impl Closer {
         self.closed.store(true, Ordering::SeqCst);
         self.notify.notify_waiters();
     }
+}
+
+/// What a resource read leaves out of the time it gives the device, for the
+/// frame to arrive: the device stops waiting before the relay does.
+const READ_TRANSIT: Duration = Duration::from_secs(1);
+
+/// A `platform` from a `hello`, made safe to show: control characters
+/// removed, cut to [`vitruvian_relay_protocol::PLATFORM_MAX_CHARS`]
+/// characters, trimmed. `None` if nothing is left.
+fn clean_platform(raw: &str) -> Option<String> {
+    let kept: String = raw
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(vitruvian_relay_protocol::PLATFORM_MAX_CHARS)
+        .collect();
+    let kept = kept.trim();
+    (!kept.is_empty()).then(|| kept.to_string())
 }
 
 /// How long a `Cancel` may wait for room in a full connection queue before
@@ -148,6 +195,9 @@ struct State {
     next_token: u64,
     devices: HashMap<String, Connection>,
     pending: HashMap<String, Pending>,
+    /// Resource reads waiting for an answer, by their id. Not held for a
+    /// dropped link: the read fails and the AI app asks again.
+    reads: HashMap<String, PendingRead>,
     /// `Cancel`s the relay owes a device it could not reach when it gave up
     /// on a call (the device had no connection, or its session was ending):
     /// sent on its next connection, until the call's own deadline. The
@@ -188,6 +238,8 @@ impl State {
             _ => return None,
         }
         let conn = self.devices.remove(device_id).unwrap();
+        // Dropping each read's sender tells its waiter the link ended.
+        self.reads.retain(|_, r| r.conn_id != conn.id);
         let mut held = false;
         let ids: Vec<String> = self
             .pending
@@ -637,6 +689,8 @@ impl Registry {
                 tx,
                 tools,
                 closer: Arc::default(),
+                platform: None,
+                reads_resources: false,
             },
         );
         st.rebind(device_id, id);
@@ -661,6 +715,22 @@ impl Registry {
         tx: mpsc::Sender<ToConnector>,
         still_valid: impl FnOnce() -> bool,
     ) -> Option<(ConnectionId, Arc<Closer>)> {
+        self.connect_if_described(device_id, tools, tx, still_valid, None, &[])
+    }
+
+    /// [`Registry::connect_if`] that records what the `hello` said about
+    /// the connector ([`Registry::describe`]) in the same step, so there is
+    /// never a moment when a connector that can read panels looks too old
+    /// to.
+    pub fn connect_if_described(
+        &self,
+        device_id: &str,
+        tools: Vec<ToolDef>,
+        tx: mpsc::Sender<ToConnector>,
+        still_valid: impl FnOnce() -> bool,
+        platform: Option<&str>,
+        features: &[String],
+    ) -> Option<(ConnectionId, Arc<Closer>)> {
         let mut st = self.state.lock().unwrap();
         if !still_valid() {
             return None;
@@ -676,6 +746,8 @@ impl Registry {
                 tx,
                 tools,
                 closer: closer.clone(),
+                platform: platform.and_then(clean_platform),
+                reads_resources: features.iter().any(|f| f == FEATURE_READ_RESOURCE),
             },
         );
         st.rebind(device_id, id);
@@ -734,6 +806,118 @@ impl Registry {
         if let Some(c) = self.state.lock().unwrap().devices.get_mut(device_id) {
             if c.id == conn {
                 c.tools = tools;
+            }
+        }
+    }
+
+    /// What the connector's `hello` said about itself, for connection `conn`
+    /// (only while it is still the current one): its system as `platform`
+    /// (cut to [`vitruvian_relay_protocol::PLATFORM_MAX_CHARS`], control
+    /// characters removed, `None` if nothing is left) and whether `features`
+    /// lists [`FEATURE_READ_RESOURCE`].
+    pub fn describe(
+        &self,
+        device_id: &str,
+        conn: ConnectionId,
+        platform: Option<&str>,
+        features: &[String],
+    ) {
+        if let Some(c) = self.state.lock().unwrap().devices.get_mut(device_id) {
+            if c.id == conn {
+                c.platform = platform.and_then(clean_platform);
+                c.reads_resources = features.iter().any(|f| f == FEATURE_READ_RESOURCE);
+            }
+        }
+    }
+
+    /// The system the device's connector said it runs, if it is connected
+    /// and said.
+    pub fn platform(&self, device_id: &str) -> Option<String> {
+        self.state
+            .lock()
+            .unwrap()
+            .devices
+            .get(device_id)
+            .and_then(|c| c.platform.clone())
+    }
+
+    /// Asks the device for one resource (a tool's panel) and waits for the
+    /// answer, at most `wait`. Only a connector that said it can
+    /// ([`FEATURE_READ_RESOURCE`]) is asked: an older one would drop the
+    /// frame and the read would wait out its time. The device stops waiting
+    /// a little before the relay does.
+    pub async fn read_resource(
+        &self,
+        device_id: &str,
+        uri: &str,
+        wait: Duration,
+    ) -> Result<ResourceResult, ReadError> {
+        let (tx, call_id, mut rx) = {
+            let mut st = self.state.lock().unwrap();
+            let conn = st.devices.get(device_id).ok_or(ReadError::Offline)?;
+            if !conn.reads_resources {
+                return Err(ReadError::Unsupported);
+            }
+            let (conn_id, tx) = (conn.id, conn.tx.clone());
+            st.next_token += 1;
+            let call_id = format!("read-{}", st.next_token);
+            let (done, rx) = oneshot::channel();
+            st.reads.insert(
+                call_id.clone(),
+                PendingRead {
+                    device_id: device_id.to_string(),
+                    conn_id,
+                    done,
+                },
+            );
+            (tx, call_id, rx)
+        };
+        // Forgotten however this ends, so an answer that comes late finds
+        // nothing and is dropped.
+        struct Forget<'a>(&'a Registry, String);
+        impl Drop for Forget<'_> {
+            fn drop(&mut self) {
+                self.0.state.lock().unwrap().reads.remove(&self.1);
+            }
+        }
+        let _forget = Forget(self, call_id.clone());
+        let outcome = tokio::time::timeout(wait, async {
+            let frame = ToConnector::ReadResource(ReadResource {
+                call_id: call_id.clone(),
+                uri: uri.to_string(),
+                deadline_ms: wait.saturating_sub(READ_TRANSIT).as_millis() as u64,
+            });
+            tokio::select! {
+                sent = tx.send(frame) => if sent.is_err() {
+                    return Err(ReadError::Disconnected);
+                },
+                answer = &mut rx => return answer.map_err(|_| ReadError::Disconnected),
+            }
+            rx.await.map_err(|_| ReadError::Disconnected)
+        })
+        .await;
+        match outcome {
+            Ok(r) => r,
+            Err(_) => Err(ReadError::Deadline),
+        }
+    }
+
+    /// Hands a device's answer to the read waiting for it. `conn` must be
+    /// the device's current connection and the read must have gone to this
+    /// device: anything else (another device's, an old link's, an id nobody
+    /// is waiting on) is dropped.
+    pub fn complete_read(&self, device_id: &str, conn: ConnectionId, result: ResourceResult) {
+        let mut st = self.state.lock().unwrap();
+        if st.devices.get(device_id).is_none_or(|c| c.id != conn) {
+            return;
+        }
+        if st
+            .reads
+            .get(&result.call_id)
+            .is_some_and(|r| r.device_id == device_id && r.conn_id == conn)
+        {
+            if let Some(r) = st.reads.remove(&result.call_id) {
+                let _ = r.done.send(result);
             }
         }
     }
@@ -982,6 +1166,7 @@ mod tests {
             name: name.into(),
             description: "d".into(),
             input_schema: json!({"type": "object"}),
+            ..Default::default()
         }
     }
 
@@ -1854,5 +2039,213 @@ mod tests {
         assert_eq!(got, want, "every owed cancel arrives, once");
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(rx.try_recv().is_err());
+    }
+
+    // ------------------------------------------------------ resource reads
+
+    fn reads_resources() -> Vec<String> {
+        vec![FEATURE_READ_RESOURCE.to_string()]
+    }
+
+    async fn expect_read(rx: &mut mpsc::Receiver<ToConnector>) -> ReadResource {
+        match within(rx.recv()).await {
+            Some(ToConnector::ReadResource(r)) => r,
+            other => panic!("expected a read, got {other:?}"),
+        }
+    }
+
+    fn page(call_id: &str) -> ResourceResult {
+        ResourceResult {
+            call_id: call_id.into(),
+            contents: json!([{"uri": "ui://a/b", "text": "<p>hi</p>"}]),
+            is_error: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_read_gets_the_devices_answer() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        reg.describe("d1", conn, Some("macOS 27.3, arm64"), &reads_resources());
+        let r2 = reg.clone();
+        let reading = tokio::spawn(async move {
+            r2.read_resource("d1", "ui://a/b", Duration::from_secs(5))
+                .await
+        });
+        let read = expect_read(&mut rx).await;
+        assert_eq!(read.uri, "ui://a/b");
+        // The device stops waiting before the relay does.
+        assert!(
+            read.deadline_ms <= 4_000 && read.deadline_ms > 0,
+            "{}",
+            read.deadline_ms
+        );
+        reg.complete_read("d1", conn, page(&read.call_id));
+        let got = within(reading).await.unwrap().unwrap();
+        assert_eq!(got.contents[0]["text"], "<p>hi</p>");
+        assert!(reg.state.lock().unwrap().reads.is_empty());
+    }
+
+    /// A connector that did not say it reads resources is never sent the
+    /// frame (it would drop it and the read would wait out its time).
+    #[tokio::test]
+    async fn an_older_connector_is_never_sent_a_read() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        // `describe` with no features, as an older connector's hello has.
+        reg.describe("d1", conn, None, &[]);
+        let at = Instant::now();
+        let got = reg
+            .read_resource("d1", "ui://a/b", Duration::from_secs(5))
+            .await;
+        assert_eq!(got.unwrap_err(), ReadError::Unsupported);
+        assert!(at.elapsed() < Duration::from_secs(1));
+        assert!(rx.try_recv().is_err(), "a frame was sent");
+        // Nor one that was never described at all.
+        let (tx2, mut rx2) = mpsc::channel(8);
+        reg.connect("d2", vec![], tx2);
+        assert_eq!(
+            reg.read_resource("d2", "ui://a/b", Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            ReadError::Unsupported
+        );
+        assert!(rx2.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_read_of_an_offline_device_fails_at_once() {
+        let reg = Registry::new();
+        assert_eq!(
+            reg.read_resource("nobody", "ui://a/b", Duration::from_secs(5))
+                .await
+                .unwrap_err(),
+            ReadError::Offline
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_with_no_answer_ends_at_its_time_and_a_late_answer_is_dropped() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let got = reg
+            .read_resource("d1", "ui://a/b", Duration::from_millis(100))
+            .await;
+        assert_eq!(got.unwrap_err(), ReadError::Deadline);
+        let read = expect_read(&mut rx).await;
+        assert!(reg.state.lock().unwrap().reads.is_empty(), "still waiting");
+        // Late: finds nothing, harmlessly.
+        reg.complete_read("d1", conn, page(&read.call_id));
+    }
+
+    #[tokio::test]
+    async fn a_read_fails_when_the_link_ends() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        reg.describe("d1", conn, None, &reads_resources());
+        let r2 = reg.clone();
+        let reading = tokio::spawn(async move {
+            r2.read_resource("d1", "ui://a/b", Duration::from_secs(30))
+                .await
+        });
+        expect_read(&mut rx).await;
+        reg.disconnect("d1", conn);
+        assert_eq!(
+            within(reading).await.unwrap().unwrap_err(),
+            ReadError::Disconnected
+        );
+    }
+
+    /// Only the device the read went to, on its current connection, can
+    /// answer it.
+    #[tokio::test]
+    async fn another_devices_or_an_old_links_answer_is_not_taken() {
+        let reg = Registry::new();
+        let (tx1, mut rx1) = mpsc::channel(8);
+        let (tx2, _rx2) = mpsc::channel(8);
+        let c1 = reg.connect("d1", vec![], tx1);
+        let c2 = reg.connect("d2", vec![], tx2);
+        reg.describe("d1", c1, None, &reads_resources());
+        let r2 = reg.clone();
+        let reading = tokio::spawn(async move {
+            r2.read_resource("d1", "ui://a/b", Duration::from_millis(400))
+                .await
+        });
+        let read = expect_read(&mut rx1).await;
+        // d2 answers d1's read: ignored.
+        reg.complete_read("d2", c2, page(&read.call_id));
+        // d1's answer on a connection that is not its current one: ignored.
+        reg.complete_read("d1", ConnectionId(9999), page(&read.call_id));
+        assert_eq!(
+            within(reading).await.unwrap().unwrap_err(),
+            ReadError::Deadline
+        );
+    }
+
+    #[test]
+    fn the_platform_is_cleaned_and_only_the_current_connection_sets_it() {
+        let reg = Registry::new();
+        let (tx, _rx) = mpsc::channel(8);
+        let conn = reg.connect("d1", vec![], tx);
+        assert_eq!(reg.platform("d1"), None);
+        reg.describe("d1", conn, Some("  macOS\n27.3\u{7}, arm64 "), &[]);
+        assert_eq!(reg.platform("d1").as_deref(), Some("macOS27.3, arm64"));
+        reg.describe("d1", conn, Some(&"x".repeat(500)), &[]);
+        assert_eq!(reg.platform("d1").unwrap().chars().count(), 64);
+        reg.describe("d1", conn, Some(" \n "), &[]);
+        assert_eq!(reg.platform("d1"), None);
+        // A stale connection's hello changes nothing.
+        reg.describe("d1", ConnectionId(77), Some("old"), &reads_resources());
+        assert_eq!(reg.platform("d1"), None);
+        // And an absent device has no platform.
+        assert_eq!(reg.platform("nobody"), None);
+    }
+
+    /// A connector that said it reads resources is asked at once after it
+    /// connects: its features are recorded in the step that registers it, so
+    /// there is no moment it looks too old.
+    #[tokio::test]
+    async fn a_connector_registered_with_its_features_is_never_too_old_for_a_moment() {
+        let reg = Registry::new();
+        let (tx, mut rx) = mpsc::channel(8);
+        let (conn, _closer) = reg
+            .connect_if_described(
+                "d1",
+                vec![],
+                tx,
+                || true,
+                Some("macOS 27.3, arm64"),
+                &reads_resources(),
+            )
+            .unwrap();
+        assert_eq!(reg.platform("d1").as_deref(), Some("macOS 27.3, arm64"));
+        let r2 = reg.clone();
+        let reading = tokio::spawn(async move {
+            r2.read_resource("d1", "ui://a/b", Duration::from_secs(5))
+                .await
+        });
+        let read = expect_read(&mut rx).await;
+        reg.complete_read("d1", conn, page(&read.call_id));
+        assert!(within(reading).await.unwrap().is_ok());
+        // Without the feature it is still refused, and a failed check
+        // registers nothing.
+        let (tx2, _rx2) = mpsc::channel(8);
+        reg.connect_if_described("d2", vec![], tx2, || true, None, &[])
+            .unwrap();
+        assert_eq!(
+            reg.read_resource("d2", "ui://a/b", Duration::from_secs(1))
+                .await
+                .unwrap_err(),
+            ReadError::Unsupported
+        );
+        let (tx3, _rx3) = mpsc::channel(8);
+        assert!(reg
+            .connect_if_described("d3", vec![], tx3, || false, None, &reads_resources())
+            .is_none());
     }
 }

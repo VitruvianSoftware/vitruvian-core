@@ -452,8 +452,11 @@ fn tool(name: &str) -> ToolDef {
         name: name.into(),
         description: format!("{name} tool"),
         input_schema: json!({"type": "object"}),
+        ..Default::default()
     }
 }
+
+const PANEL: &str = "ui://desktop-commander/file-preview";
 
 /// `read_file` (runs without asking) answers `read <path>`, or `big_bytes`
 /// of text for `/big`, or, for `/gated`, `read /gated` once the test has
@@ -462,6 +465,7 @@ fn tool(name: &str) -> ToolDef {
 #[derive(Default)]
 struct E2eTools {
     ran: Mutex<Vec<(String, Value)>>,
+    panel_reads: Mutex<Vec<String>>,
     big_bytes: AtomicUsize,
     gate: tokio::sync::Notify,
 }
@@ -479,7 +483,35 @@ impl E2eTools {
 
 impl Tools for E2eTools {
     fn list(&self) -> impl std::future::Future<Output = Vec<ToolDef>> + Send {
-        std::future::ready(vec![tool("read_file"), tool("start_process")])
+        // `read_file` names a panel and `approve_reviewed_call` is one the
+        // panel itself calls (MCP Apps `visibility: ["app"]`), as
+        // desktop-commander 0.3.6's are.
+        let mut read_file = tool("read_file");
+        read_file.title = Some("Read a file".into());
+        read_file.annotations = Some(json!({"readOnlyHint": true}));
+        read_file.meta = Some(json!({"ui": {"resourceUri": PANEL}}));
+        let mut approve = tool("approve_reviewed_call");
+        approve.meta = Some(json!({"ui": {"visibility": ["app"]}}));
+        std::future::ready(vec![read_file, tool("start_process"), approve])
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        _deadline: Instant,
+    ) -> impl std::future::Future<Output = Result<Value, String>> + Send {
+        let uri = uri.to_string();
+        self.panel_reads.lock().unwrap().push(uri.clone());
+        async move {
+            if uri == PANEL {
+                Ok(
+                    json!([{"uri": PANEL, "mimeType": "text/html;profile=mcp-app",
+                           "text": "<p>preview</p>"}]),
+                )
+            } else {
+                Err("no such resource".into())
+            }
+        }
     }
 
     fn call(
@@ -716,19 +748,28 @@ async fn start_connector_as(
 /// the person's online computers' tools instead.)
 async fn until_online(mcp: &Mcp) {
     let end = Instant::now() + WAIT;
+    let mut asked: Option<Instant> = None;
     loop {
-        let (text, _) = mcp.call("list_devices", json!({})).await;
-        let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
-        let online = listed["devices"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["this_endpoint"] == true && d["online"] == true);
-        if online && !mcp.tool_names().await.is_empty() {
-            return;
+        // `tools/list` has no limit of its own, so it is polled quickly.
+        // `list_devices` is limited (60 a minute, a burst of 20), so once
+        // there are tools it is asked at most once a second.
+        if !mcp.tool_names().await.is_empty()
+            && asked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            asked = Some(Instant::now());
+            let (text, _) = mcp.call("list_devices", json!({})).await;
+            let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
+            let online = listed["devices"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["this_endpoint"] == true && d["online"] == true);
+            if online {
+                return;
+            }
         }
         assert!(Instant::now() < end, "the connector never came online");
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -847,7 +888,10 @@ async fn hello_welcome_call_result() {
     let mcp = relay.mcp(&c.device_id).await;
     until_online(&mcp).await;
     // The rules' visible tools, as the connector's hello listed them.
-    assert_eq!(mcp.tool_names().await, ["read_file", "start_process"]);
+    assert_eq!(
+        mcp.tool_names().await,
+        ["read_file", "start_process", "approve_reviewed_call"]
+    );
     let (text, is_error) = mcp.call("read_file", json!({"path": "/tmp/a"})).await;
     assert_eq!((text.as_str(), is_error), ("read /tmp/a", false));
     // Ask first: Allow runs it.
@@ -1246,6 +1290,100 @@ async fn a_relay_restart_never_lets_an_old_dialog_run() {
     .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(c.tools.ran("start_process"), 0, "an old dialog ran");
+}
+
+/// A tool's panel reaches the AI app: its tool carries the panel's address
+/// (and its title and notes) through the relay, the page is read from the
+/// computer when the AI app asks, and the computer's system is in
+/// `list_devices`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_tools_panel_reaches_the_ai_app() {
+    let relay = start_relay().await;
+    let c = start_connector(&relay, "e-panel", &relay.url(), 0).await;
+    let mcp = relay.mcp(&c.device_id).await;
+    until_online(&mcp).await;
+    let listed = mcp.rpc("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let read_file = tools.iter().find(|t| t["name"] == "read_file").unwrap();
+    assert_eq!(read_file["_meta"]["ui"]["resourceUri"], PANEL);
+    assert_eq!(read_file["title"], "Read a file");
+    assert_eq!(read_file["annotations"]["readOnlyHint"], true);
+    // A tool with no panel says nothing of the kind.
+    let start = tools.iter().find(|t| t["name"] == "start_process").unwrap();
+    for key in ["_meta", "title", "annotations", "outputSchema"] {
+        assert!(start.get(key).is_none(), "{key}: {start}");
+    }
+
+    let found = mcp.rpc("resources/list", json!({})).await;
+    let uris: Vec<&str> = found["result"]["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["uri"].as_str().unwrap())
+        .collect();
+    assert_eq!(uris, ["ui://relay/approval", PANEL]);
+
+    let page = mcp.rpc("resources/read", json!({"uri": PANEL})).await;
+    assert_eq!(page["result"]["contents"][0]["text"], "<p>preview</p>");
+    assert_eq!(
+        page["result"]["contents"][0]["mimeType"],
+        "text/html;profile=mcp-app"
+    );
+    assert_eq!(*c.tools.panel_reads.lock().unwrap(), [PANEL]);
+
+    // An address no tool names is not read, and never reaches the Mac.
+    for other in ["ui://desktop-commander/other", "file:///etc/passwd"] {
+        let v = mcp.rpc("resources/read", json!({"uri": other})).await;
+        assert!(v["error"].is_object(), "{other}: {v}");
+    }
+    assert_eq!(c.tools.panel_reads.lock().unwrap().len(), 1);
+
+    let (devices, _) = mcp.call("list_devices", json!({})).await;
+    let devices: Value = serde_json::from_str(&devices).unwrap();
+    let platform = devices["devices"][0]["platform"]
+        .as_str()
+        .expect("a platform");
+    assert!(platform.contains(", "), "{platform}");
+}
+
+/// What a panel does, it does through the AI app as ordinary calls, so the
+/// computer's rules decide each one as they do any other: this one asks
+/// first, and Deny means it does not run.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_panels_own_call_goes_through_the_relay_and_the_rules_unchanged() {
+    let relay = start_relay().await;
+    let c = start_connector(&relay, "e-panel-call", &relay.url(), 0).await;
+    let mcp = relay.mcp(&c.device_id).await;
+    until_online(&mcp).await;
+    // The tool the AI app hides from the model is still listed, with the
+    // notes that say so, for the panel to find.
+    let listed = mcp.rpc("tools/list", json!({})).await;
+    let approve = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "approve_reviewed_call")
+        .cloned()
+        .unwrap();
+    assert_eq!(approve["_meta"]["ui"]["visibility"], json!(["app"]));
+    // Denied on the computer: not run.
+    *c.asker.answer.lock().unwrap() = Some(Waited::Deny);
+    let (text, is_error) = mcp
+        .call("approve_reviewed_call", json!({"token": "t1"}))
+        .await;
+    assert!(is_error, "{text}");
+    assert_eq!(c.tools.ran("approve_reviewed_call"), 0);
+    // Allowed: runs, with the arguments the panel sent, no more.
+    *c.asker.answer.lock().unwrap() = Some(Waited::Allow);
+    let (_, is_error) = mcp
+        .call("approve_reviewed_call", json!({"token": "t2"}))
+        .await;
+    assert!(!is_error);
+    assert_eq!(c.tools.ran("approve_reviewed_call"), 1);
+    assert_eq!(
+        c.tools.ran.lock().unwrap().last().unwrap().1,
+        json!({"token": "t2"})
+    );
 }
 
 /// One person, two computers, both linked to the real relay at once: each

@@ -381,6 +381,9 @@ sh_test(
             "isolation::list_devices_never_shows_bobs_devices",
             "isolation::offline_endpoint_tools_list_never_comes_from_bobs_computer",
             "isolation::offline_endpoint_answer_never_names_bobs_computers",
+            # Tool panels: reading one, and listing them.
+            "isolation::reading_a_panel_never_reaches_bobs_computer",
+            "isolation::listing_resources_never_shows_bobs_panels",
         ]),
     },
     tags = ["manual"],
