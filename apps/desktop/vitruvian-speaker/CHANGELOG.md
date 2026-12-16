@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.1...vitruvian-speaker-v1.55.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** never play known babble; Mac voice and comparisons said right ([#6633](https://github.com/VitruvianSoftware/vitruvian-core/issues/6633)) ([891d517](https://github.com/VitruvianSoftware/vitruvian-core/commit/891d5176df5ff04e0e3348934c761f2276677c0f))
+
 ## [1.55.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.0...vitruvian-speaker-v1.55.1) (2026-12-15)
 
 
