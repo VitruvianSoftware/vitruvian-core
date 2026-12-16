@@ -76,6 +76,7 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertEqual(args, [
             "--serial=100.64.0.1:34963",
             "--new-display",
+            "--no-vd-system-decorations",
             "--no-power-on",
             "--no-vd-destroy-content",
             "--window-title=Pixel 11 Pro Fold",

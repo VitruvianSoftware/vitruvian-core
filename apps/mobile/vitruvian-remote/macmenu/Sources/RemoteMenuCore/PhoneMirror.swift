@@ -106,13 +106,17 @@ public enum PhoneMirrorPlan {
     }
 
     /// scrcpy's arguments. `--new-display` runs the phone's apps on a hidden
-    /// second screen so the phone itself stays locked; `--no-power-on` keeps
-    /// its screen dark; `--no-vd-destroy-content` hands open apps back to the
-    /// phone's own screen when the window closes instead of killing them.
+    /// second screen so the phone itself stays locked; without system
+    /// decorations Android 17 opens apps there full screen rather than as
+    /// desktop windows (our app grid stands in for the launcher it drops);
+    /// `--no-power-on` keeps the phone's screen dark; `--no-vd-destroy-content`
+    /// hands open apps back to the phone's own screen when the window closes
+    /// instead of killing them.
     public static func scrcpyArguments(serial: String, title: String) -> [String] {
         [
             "--serial=\(serial)",
             "--new-display",
+            "--no-vd-system-decorations",
             "--no-power-on",
             "--no-vd-destroy-content",
             "--window-title=\(title)",
@@ -215,11 +219,16 @@ public final class PhoneMirror: @unchecked Sendable {
     private var displayID: Int?
     private var adbURL: URL?
     private var lastLogLines: [String] = []
+    private let findTool: (@Sendable (String) -> URL?)?
 
-    public init(logURL: URL, home: String = NSHomeDirectory(), env: [String: String] = ProcessInfo.processInfo.environment) {
+    /// `findTool` replaces the search for scrcpy and adb; tests pass one that
+    /// finds nothing, so nothing they press reaches a real phone.
+    public init(logURL: URL, home: String = NSHomeDirectory(), env: [String: String] = ProcessInfo.processInfo.environment,
+                findTool: (@Sendable (String) -> URL?)? = nil) {
         self.logURL = logURL
         self.home = home
         self.env = env
+        self.findTool = findTool
     }
 
     public var isRunning: Bool {
@@ -228,7 +237,8 @@ public final class PhoneMirror: @unchecked Sendable {
     }
 
     private func tool(_ name: String) -> URL? {
-        PhoneMirrorPlan.locate(tool: name, home: home, env: env) { FileManager.default.isExecutableFile(atPath: $0) }
+        if let findTool { return findTool(name) }
+        return PhoneMirrorPlan.locate(tool: name, home: home, env: env) { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
     /// Start mirroring, or bring the open window forward.
