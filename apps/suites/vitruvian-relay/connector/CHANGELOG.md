@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.11...vitruvian-relay-connector-v0.1.12) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-relay-connector:** Desktop Commander's tool panels work through the relay ([#6686](https://github.com/VitruvianSoftware/vitruvian-core/issues/6686)) ([485f13f](https://github.com/VitruvianSoftware/vitruvian-core/commit/485f13f59893a5a14098afad2e3f2bbbc20345d4))
+
 ## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.10...vitruvian-relay-connector-v0.1.11) (2026-12-16)
 
 
