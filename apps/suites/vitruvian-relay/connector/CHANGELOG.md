@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.8...vitruvian-relay-connector-v0.1.9) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-relay-connector:** read-only vrelay status, version and log tail through the relay ([#6647](https://github.com/VitruvianSoftware/vitruvian-core/issues/6647)) ([dfe2826](https://github.com/VitruvianSoftware/vitruvian-core/commit/dfe28267dd83b69880ce8fb0508ecf8aee7c8a32))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.7...vitruvian-relay-connector-v0.1.8) (2026-12-16)
 
 
