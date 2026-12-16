@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.10...vitruvian-relay-connector-v0.1.11) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-relay-connector:** show every Desktop Commander tool, on Desktop Commander 0.3.6 ([#6669](https://github.com/VitruvianSoftware/vitruvian-core/issues/6669)) ([dba4b6d](https://github.com/VitruvianSoftware/vitruvian-core/commit/dba4b6d862eecaf36da3018e456f0b09e5acb1c0))
+
 ## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.9...vitruvian-relay-connector-v0.1.10) (2026-12-16)
 
 
