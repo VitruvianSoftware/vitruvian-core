@@ -85,16 +85,41 @@ body.popup {
 .bar .tab {
   display: flex;
   align-items: center;
+  gap: var(--space-2);
   margin-bottom: 0;
 }
 .bar .tab::after {
   bottom: -1px;
 }
+.tab-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 5px;
+  border: 1px solid var(--color-line);
+  color: var(--color-text-dim);
+  background: var(--color-bg);
+}
+.tab-count.active {
+  color: var(--color-accent-text);
+  border-color: var(--color-accent);
+  background: var(--color-accent-quiet);
+}
+.tab-count[hidden] {
+  display: none;
+}
 
-.theme {
+.header-actions {
   margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 .theme .seg-opt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
   padding: 5px var(--space-3);
   font-size: 10px;
 }
@@ -103,8 +128,30 @@ body.popup {
   outline: 2px solid var(--color-accent-text);
   outline-offset: -2px;
 }
+.open-dashboard {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+}
 
-/* The popup is narrow: the tabs take a row of their own under the brand. */
+/* The popup is narrow: compact icon theme picker + Dashboard on row 1,
+   the tabs on row 2. Dashboard keeps the full text theme picker. */
+body.popup .theme .seg-text {
+  display: none;
+}
+body.popup .theme .seg-opt {
+  padding: 5px 7px;
+}
+body.dashboard .theme .seg-icon {
+  display: none;
+}
+body.dashboard .open-dashboard {
+  display: none;
+}
+body.popup .bar {
+  column-gap: var(--space-3);
+}
 body.popup .bar .tabs {
   order: 3;
   flex-basis: 100%;
@@ -113,10 +160,41 @@ body.popup .bar .tabs {
   border-top: 1px solid var(--color-line);
 }
 body.popup .bar .tab {
-  min-height: 38px;
+  min-height: 36px;
 }
 body.dashboard .bar .tab {
   min-height: var(--hit-1);
+}
+
+/* ── Setup banner (shown when Chrome's "Allow User Scripts" is off) ──────── */
+.setup-banner {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-warn);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.setup-banner[hidden] {
+  display: none;
+}
+.setup-copy {
+  flex: 1 1 200px;
+  color: var(--color-text);
+}
+.setup-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.dismiss-banner {
+  min-width: 24px;
+  padding-inline: 6px;
 }
 
 /* ── The tenant's own page ───────────────────────────────────────────────── */
