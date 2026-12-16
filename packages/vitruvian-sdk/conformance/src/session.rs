@@ -22,6 +22,7 @@
 //! temporary data directory management.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -97,11 +98,25 @@ pub struct Link {
 
 impl Link {
     pub fn spawn(command: &[String], folder: &Path) -> io::Result<Self> {
+        Self::spawn_with_env(command, folder, std::iter::empty::<(&str, &str)>())
+    }
+
+    /// [`Link::spawn`], with `env` added to the tool's environment (on top
+    /// of this process's own). Use this rather than `std::env::set_var`
+    /// before `spawn`: the environment belongs to the whole process, so
+    /// setting it races every other test thread in the same binary.
+    pub fn spawn_with_env<I, K, V>(command: &[String], folder: &Path, env: I) -> io::Result<Self>
+    where
+        I: IntoIterator<Item = (K, V)>,
+        K: AsRef<OsStr>,
+        V: AsRef<OsStr>,
+    {
         let (prog, args) = command
             .split_first()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "empty command"))?;
         let mut process = Command::new(prog)
             .args(args)
+            .envs(env)
             .current_dir(folder)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -1103,9 +1118,19 @@ impl Drop for TempDir {
 /// The tool, started once more by an app from before 3.48: its hello names no
 /// `features`, and it answers `ui/status` with -32601.
 pub fn an_older_app(command: &[String], manifest: &Value) -> Result<String, Failure> {
+    an_older_app_with_env(command, manifest, &[] as &[(&str, &str)])
+}
+
+/// [`an_older_app`], with `env` added to the tool's environment.
+pub fn an_older_app_with_env<K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    command: &[String],
+    manifest: &Value,
+    env: &[(K, V)],
+) -> Result<String, Failure> {
     let temp = TempDir::new("vitruvian-conformance-").map_err(|e| Failure::new(e.to_string()))?;
     let data_folder = temp.path().to_string_lossy().into_owned();
-    let link = Link::spawn(command, temp.path()).map_err(|e| Failure::new(e.to_string()))?;
+    let link = Link::spawn_with_env(command, temp.path(), env.iter().map(|(k, v)| (k, v)))
+        .map_err(|e| Failure::new(e.to_string()))?;
     let mut run = Run::new(link, manifest, data_folder, None);
     let mut did = Vec::new();
     let step_result: Result<(), Failure> = (|| {
@@ -1152,4 +1177,29 @@ pub fn an_older_app(command: &[String], manifest: &Value) -> Result<String, Fail
         );
     }
     Ok(said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_with_env_gives_the_tool_the_variables() {
+        let temp = TempDir::new("link-env-").unwrap();
+        let command = vec![
+            "/bin/sh".to_string(),
+            "-c".to_string(),
+            r#"printf '{"probe":"%s"}\n' "$LINK_ENV_PROBE""#.to_string(),
+        ];
+        let mut link =
+            Link::spawn_with_env(&command, temp.path(), [("LINK_ENV_PROBE", "set")]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let answer = link.receive(deadline, 10, false).unwrap().unwrap();
+        assert_eq!(answer.get("probe").and_then(|v| v.as_str()), Some("set"));
+        assert!(
+            std::env::var_os("LINK_ENV_PROBE").is_none(),
+            "the variable reached the tool, not this process"
+        );
+        let _ = link.wait_exit(Duration::from_secs(10));
+    }
 }

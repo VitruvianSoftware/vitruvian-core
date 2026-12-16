@@ -25,7 +25,9 @@
 //! for each protocol version), and tools that break the protocol fail the check
 //! meant to catch them.
 
+use std::collections::BTreeMap;
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -36,7 +38,7 @@ use std::time::{Duration, Instant};
 use conformance_rs_lib::json::{self, Value};
 use conformance_rs_lib::pystr;
 use conformance_rs_lib::{
-    check_to, Failure, Link, Run, TempDir, Transport, EXIT_SECONDS, FEATURES,
+    check_to_with_env, Failure, Link, Run, TempDir, Transport, EXIT_SECONDS, FEATURES,
 };
 
 use crate::find_package_dir;
@@ -1195,9 +1197,19 @@ pub fn maybe_run_mock_tool(args: &[String]) -> Option<i32> {
     None
 }
 
-fn check(folder: &Path, via: &str, expect_refusal: bool) -> (i32, String) {
+/// What the mock tools are told to break (`BROKEN_HOW`, `BROKEN_ID`,
+/// `BROKEN_PIDFILE`). It is handed to each copy of the tool the check starts,
+/// never set on this process: the environment is shared by every thread.
+type Broken = BTreeMap<&'static str, OsString>;
+
+fn set(broken: &mut Broken, key: &'static str, value: impl AsRef<OsStr>) {
+    broken.insert(key, value.as_ref().to_os_string());
+}
+
+fn check(folder: &Path, via: &str, expect_refusal: bool, broken: &Broken) -> (i32, String) {
     let mut buf = Vec::new();
-    let status = check_to(folder, Some(via), expect_refusal, &mut buf).unwrap_or(1);
+    let env: Vec<(&str, &OsString)> = broken.iter().map(|(k, v)| (*k, v)).collect();
+    let status = check_to_with_env(folder, Some(via), expect_refusal, &env, &mut buf).unwrap_or(1);
     let printed = String::from_utf8_lossy(&buf).into_owned();
     (status, printed)
 }
@@ -1216,12 +1228,12 @@ fn end_left_behind(pid_file: &Path) {
     }
 }
 
-fn never_stops_writing(folder: &Path, via: &str) -> Vec<String> {
+fn never_stops_writing(folder: &Path, via: &str, broken: &mut Broken) -> Vec<String> {
     let pid_file = folder.join("left-behind.pid");
-    env::set_var("BROKEN_HOW", "never stops writing");
-    env::set_var("BROKEN_PIDFILE", &pid_file);
+    set(broken, "BROKEN_HOW", "never stops writing");
+    set(broken, "BROKEN_PIDFILE", &pid_file);
     let started = Instant::now();
-    let (status, printed) = check(folder, via, false);
+    let (status, printed) = check(folder, via, false, broken);
     end_left_behind(&pid_file);
     let took = started.elapsed().as_secs_f64();
 
@@ -1268,7 +1280,7 @@ fn remove_obj_field(obj: &mut Value, key: &str) {
     }
 }
 
-fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
+fn panels(base_manifest: &Value, via: &str, broken: &mut Broken) -> Vec<String> {
     let mut problems = Vec::new();
     let mut manifest = base_manifest.clone();
     set_obj_field(&mut manifest, "protocol", str_val("2"));
@@ -1314,8 +1326,8 @@ fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
     let _ = fs::write(folder.join("vitruvian-tool.json"), manifest.dumps_compact());
     let _ = fs::write(folder.join("panel.py"), "# mock panel tool\n");
 
-    env::set_var("BROKEN_HOW", "draws well");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "draws well");
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = "ok       a panel: counter: a page of 2 blocks, and a new page after a tap on add; settings: a page of 2 blocks; log: a page of 2 blocks";
     if status != 0
         || !printed.contains(wanted)
@@ -1325,16 +1337,16 @@ fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
     }
 
     for (how, line) in OPENS_WELL {
-        env::set_var("BROKEN_HOW", how);
-        let (status, printed) = check(folder, via, false);
+        set(broken, "BROKEN_HOW", how);
+        let (status, printed) = check(folder, via, false, broken);
         if status != 0 || !printed.contains(line) {
             problems.push(format!("a tool that {how} does not pass:\n{printed}"));
         }
     }
 
     for (how, line) in BROKEN_PANEL {
-        env::set_var("BROKEN_HOW", how);
-        let (status, printed) = check(folder, via, false);
+        set(broken, "BROKEN_HOW", how);
+        let (status, printed) = check(folder, via, false, broken);
         let failed: Vec<&str> = printed
             .lines()
             .filter(|t| t.starts_with("NOT OK"))
@@ -1377,9 +1389,9 @@ fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
     ));
 
     for (how, named, line) in &ill_named {
-        env::set_var("BROKEN_HOW", how);
-        env::set_var("BROKEN_ID", named.as_deref().unwrap_or(""));
-        let (status, printed) = check(folder, via, false);
+        set(broken, "BROKEN_HOW", how);
+        set(broken, "BROKEN_ID", named.as_deref().unwrap_or(""));
+        let (status, printed) = check(folder, via, false, broken);
         let failed: Vec<&str> = printed
             .lines()
             .filter(|t| t.starts_with("NOT OK"))
@@ -1407,9 +1419,9 @@ fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
         "names a row of a list",
     ] {
         for named in &well_names {
-            env::set_var("BROKEN_HOW", how);
-            env::set_var("BROKEN_ID", named);
-            let (status, printed) = check(folder, via, false);
+            set(broken, "BROKEN_HOW", how);
+            set(broken, "BROKEN_ID", named);
+            let (status, printed) = check(folder, via, false, broken);
             if status != 0 || !printed.contains("ok       a panel: counter: a page of 3 blocks") {
                 problems.push(format!(
                     "a tool that {how} {} does not pass:\n{printed}",
@@ -1418,11 +1430,11 @@ fn panels(base_manifest: &Value, via: &str) -> Vec<String> {
             }
         }
     }
-    env::remove_var("BROKEN_ID");
+    broken.remove("BROKEN_ID");
     problems
 }
 
-fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
+fn statuses(base_manifest: &Value, via: &str, broken: &mut Broken) -> Vec<String> {
     let mut problems = Vec::new();
     let mut manifest = base_manifest.clone();
     set_obj_field(&mut manifest, "protocol", str_val("2"));
@@ -1465,8 +1477,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
     write_manifest(&manifest);
     let _ = fs::write(folder.join("status.py"), "# mock status tool\n");
 
-    env::set_var("BROKEN_HOW", "shows a status well");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "shows a status well");
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = [
         "ok       a command: hello: ran, and set the status: busy, none",
         "ok       a panel: lights: a page of 2 blocks",
@@ -1479,8 +1491,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
         ));
     }
 
-    env::set_var("BROKEN_HOW", "asks an older app");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "asks an older app");
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = "ok       an older app: answered the hello, ran hello, drew lights and left with 0; 1 ui/status refused with -32601, as an app before 3.48 does";
     if status != 0 || !printed.contains(wanted) {
         problems.push(format!(
@@ -1488,8 +1500,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
         ));
     }
 
-    env::set_var("BROKEN_HOW", "draws a choice whatever the app has");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "draws a choice whatever the app has");
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = "its page holds a choice, which that app draws as its fallback text";
     if status != 0 || !printed.contains(wanted) {
         problems.push(format!(
@@ -1502,8 +1514,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
         "sections and help well",
         "says section: false to an older app",
     ] {
-        env::set_var("BROKEN_HOW", how);
-        let (status, printed) = check(folder, via, false);
+        set(broken, "BROKEN_HOW", how);
+        let (status, printed) = check(folder, via, false, broken);
         let wanted = [
             "ok       a panel: lights: a page of",
             "ok       an older app: answered the hello, ran hello, drew lights and left with 0",
@@ -1516,9 +1528,9 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
     }
 
     for (how, line) in BROKEN_STATUS {
-        env::set_var("BROKEN_HOW", how);
+        set(broken, "BROKEN_HOW", how);
         let started = Instant::now();
-        let (status, printed) = check(folder, via, false);
+        let (status, printed) = check(folder, via, false, broken);
         let took = started.elapsed().as_secs_f64();
         let failed: Vec<&str> = printed
             .lines()
@@ -1540,8 +1552,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
         set_obj_field(&mut undeclared, "contributes", c);
     }
     write_manifest(&undeclared);
-    env::set_var("BROKEN_HOW", "shows a status well");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "shows a status well");
+    let (status, printed) = check(folder, via, false, broken);
     let failed: Vec<&str> = printed
         .lines()
         .filter(|t| t.starts_with("NOT OK"))
@@ -1554,8 +1566,8 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
     }
 
     write_manifest(&manifest);
-    env::set_var("BROKEN_HOW", "says a few words");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "says a few words");
+    let (status, printed) = check(folder, via, false, broken);
     let failed: Vec<&str> = printed
         .lines()
         .filter(|t| t.starts_with("NOT OK"))
@@ -1580,7 +1592,7 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
         set_obj_field(&mut declared, "contributes", c);
     }
     write_manifest(&declared);
-    let (status, printed) = check(folder, via, false);
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = [
         "ok       a command: hello: ran, and set the status: busy, busy",
         "ok       an older app: answered the hello, ran hello, drew lights and left with 0; it sent no ui/status",
@@ -1593,7 +1605,7 @@ fn statuses(base_manifest: &Value, via: &str) -> Vec<String> {
     problems
 }
 
-fn slots(base_manifest: &Value, via: &str) -> Vec<String> {
+fn slots(base_manifest: &Value, via: &str, broken: &mut Broken) -> Vec<String> {
     let mut problems = Vec::new();
     let mut manifest = base_manifest.clone();
     set_obj_field(&mut manifest, "protocol", str_val("2"));
@@ -1630,8 +1642,8 @@ fn slots(base_manifest: &Value, via: &str) -> Vec<String> {
     write_manifest(&manifest);
     let _ = fs::write(folder.join("slot.py"), "# mock slot tool\n");
 
-    env::set_var("BROKEN_HOW", "docks well");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "docks well");
+    let (status, printed) = check(folder, via, false, broken);
     let wanted = [
         "ok       handshake: version 2, tool 0, and told where its slot is",
         "ok       a command: hello: ran, and asked for its slot",
@@ -1643,8 +1655,8 @@ fn slots(base_manifest: &Value, via: &str) -> Vec<String> {
     }
 
     for (how, line) in BROKEN_SLOT {
-        env::set_var("BROKEN_HOW", how);
-        let (status, printed) = check(folder, via, false);
+        set(broken, "BROKEN_HOW", how);
+        let (status, printed) = check(folder, via, false, broken);
         let failed: Vec<&str> = printed
             .lines()
             .filter(|t| t.starts_with("NOT OK"))
@@ -1661,8 +1673,8 @@ fn slots(base_manifest: &Value, via: &str) -> Vec<String> {
         obj_val(vec![("commands", commands)]),
     );
     write_manifest(&undeclared);
-    env::set_var("BROKEN_HOW", "docks well");
-    let (status, printed) = check(folder, via, false);
+    set(broken, "BROKEN_HOW", "docks well");
+    let (status, printed) = check(folder, via, false, broken);
     let failed: Vec<&str> = printed
         .lines()
         .filter(|t| t.starts_with("NOT OK"))
@@ -1869,8 +1881,9 @@ pub fn run_all() -> Result<Vec<String>, String> {
         .into_owned();
 
     let mut problems = Vec::new();
+    let broken = &mut Broken::new();
 
-    let (status, printed) = check(&reference, &current_exe, true);
+    let (status, printed) = check(&reference, &current_exe, true, broken);
     let wanted = [
         "ok       handshake",
         "ok       a command: hello: ran",
@@ -1883,7 +1896,7 @@ pub fn run_all() -> Result<Vec<String>, String> {
         problems.push(format!("the reference tool does not pass:\n{printed}"));
     }
 
-    let (status, printed) = check(&reference_2, &current_exe, true);
+    let (status, printed) = check(&reference_2, &current_exe, true, broken);
     let wanted = [
         "ok       handshake: version 2, tool 0.1.0",
         "ok       a command: hello: ran",
@@ -1920,9 +1933,9 @@ pub fn run_all() -> Result<Vec<String>, String> {
         .map_err(|e| format!("write broken.py: {e}"))?;
 
     for (how, line) in BROKEN {
-        env::set_var("BROKEN_HOW", how);
+        set(broken, "BROKEN_HOW", how);
         let started = Instant::now();
-        let (status, printed) = check(folder, &current_exe, false);
+        let (status, printed) = check(folder, &current_exe, false, broken);
         let took = started.elapsed().as_secs_f64();
         let failed: Vec<&str> = printed
             .lines()
@@ -1938,34 +1951,34 @@ pub fn run_all() -> Result<Vec<String>, String> {
         }
     }
 
-    env::set_var("BROKEN_HOW", "nothing");
-    let (status, printed) = check(folder, &current_exe, true);
+    set(broken, "BROKEN_HOW", "nothing");
+    let (status, printed) = check(folder, &current_exe, true, broken);
     if status != 1 || !printed.contains("--expect-refusal was given") {
         problems.push(format!(
             "a tool that asks for nothing passes --expect-refusal:\n{printed}"
         ));
     }
-    let (status, printed) = check(folder, &current_exe, false);
+    let (status, printed) = check(folder, &current_exe, false, broken);
     if status != 0 || !printed.contains("nothing was refused") {
         problems.push(format!(
             "a tool that only answers does not pass:\n{printed}"
         ));
     }
 
-    env::set_var("BROKEN_HOW", "parts well");
-    let (status, printed) = check(folder, &current_exe, false);
+    set(broken, "BROKEN_HOW", "parts well");
+    let (status, printed) = check(folder, &current_exe, false, broken);
     if status != 0 || !printed.contains("exited with 0, after 1 more message") {
         problems.push(format!(
             "a tool that says a last good word does not pass:\n{printed}"
         ));
     }
 
-    problems.extend(never_stops_writing(folder, &current_exe));
+    problems.extend(never_stops_writing(folder, &current_exe, broken));
     drop(temp);
 
-    problems.extend(panels(&manifest, &current_exe));
-    problems.extend(statuses(&manifest, &current_exe));
-    problems.extend(slots(&manifest, &current_exe));
+    problems.extend(panels(&manifest, &current_exe, broken));
+    problems.extend(statuses(&manifest, &current_exe, broken));
+    problems.extend(slots(&manifest, &current_exe, broken));
     problems.extend(the_hello(&manifest));
     problems.extend(a_line_always_waiting());
 
