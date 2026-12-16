@@ -88,7 +88,7 @@ spec:
       source:
         repoURL: https://argoproj.github.io/argo-helm
         chart: argocd-image-updater
-        targetRevision: "1.5.2"
+        targetRevision: "1.5.3"
         helm:
           version: v3
           values: |
