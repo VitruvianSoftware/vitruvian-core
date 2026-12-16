@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.2...vitruvian-speaker-v1.55.3) (2026-12-16)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** count a spoken comparison sign as said in the listen-back check ([#6666](https://github.com/VitruvianSoftware/vitruvian-core/issues/6666)) ([7a8ebf0](https://github.com/VitruvianSoftware/vitruvian-core/commit/7a8ebf04456e9636f927351ee03defb7247325c1))
+
 ## [1.55.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.1...vitruvian-speaker-v1.55.2) (2026-12-16)
 
 
