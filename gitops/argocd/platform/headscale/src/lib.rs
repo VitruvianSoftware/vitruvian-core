@@ -1153,6 +1153,25 @@ mod tests {
     }
 
     #[test]
+    fn test_policy_auto_approves_homelab_subnet_routes() {
+        let policy = load_policy();
+        let routes = policy
+            .pointer("/autoApprovers/routes")
+            .and_then(Value::as_object)
+            .expect("policy.hujson must declare autoApprovers.routes");
+        for cidr in ["10.44.86.0/24", "192.168.86.0/24"] {
+            let approvers = routes
+                .get(cidr)
+                .and_then(Value::as_array)
+                .unwrap_or_else(|| panic!("autoApprovers.routes missing {cidr}"));
+            assert!(
+                approvers.iter().any(|v| v.as_str() == Some("james@")),
+                "autoApprovers.routes[{cidr}] must include \"james@\", got {approvers:?}"
+            );
+        }
+    }
+
+    #[test]
     fn test_gateway_port_agrees_across_policy_tunnel_and_envoy() {
         let http_envoy = load_envoy_http_nodeport();
         let https_envoy = load_envoy_https_nodeport();
