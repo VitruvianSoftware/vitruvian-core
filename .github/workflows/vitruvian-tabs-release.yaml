@@ -228,6 +228,16 @@ jobs:
         if: ${{ matrix.package == 'apps/suites/vitruvian-tabs/extension' && steps.release.outputs['apps/suites/vitruvian-tabs/extension--release_created'] == 'true' }}
         uses: ./.github/actions/setup-bazel
 
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save. See the llvm-cache-restore composite for the rationale.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        if: ${{ matrix.package == 'apps/suites/vitruvian-tabs/extension' && steps.release.outputs['apps/suites/vitruvian-tabs/extension--release_created'] == 'true' }}
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
+
       - name: Build extension package
         if: ${{ matrix.package == 'apps/suites/vitruvian-tabs/extension' && steps.release.outputs['apps/suites/vitruvian-tabs/extension--release_created'] == 'true' }}
         env:
@@ -260,3 +270,13 @@ jobs:
           # v0.1.11 cut with "not a git repository").
           gh release upload "$TAG" "$RUNNER_TEMP/${TAG}-chrome.zip" \
             --repo "$GITHUB_REPOSITORY" --clobber
+
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: ${{ always() && (matrix.package == 'apps/suites/vitruvian-tabs/extension' && steps.release.outputs['apps/suites/vitruvian-tabs/extension--release_created'] == 'true') }}
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
