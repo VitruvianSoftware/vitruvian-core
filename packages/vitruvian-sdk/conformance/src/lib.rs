@@ -30,12 +30,12 @@ pub mod session;
 pub use cli::{check, check_to, main_with_args, parse_args, resolve_folder, Options, ParseOutcome};
 pub use protocol::{
     check_params, is_actions, is_block, is_chips, is_choice, is_count, is_equivalent, is_flag,
-    is_id, is_image_preview, is_message, is_number, is_saved, is_since, is_state, is_text, is_tree,
-    is_ui_text, is_whole, kind_of, misnamed, name_rule_broken, newer_than, Failure, MsgKind,
-    ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS,
-    MAX_ACTIONS, MAX_BLOCKS, MAX_CHOICE_OPTIONS, MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME,
-    MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES, METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES,
-    UNAVAILABLE, VERSIONS,
+    is_id, is_image_preview, is_message, is_notice_tap, is_number, is_saved, is_since, is_state,
+    is_text, is_tree, is_ui_text, is_whole, kind_of, misnamed, name_rule_broken, newer_than,
+    notice_newer_than, Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS, FEATURES,
+    FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS, MAX_ACTIONS, MAX_BLOCKS, MAX_CHOICE_OPTIONS,
+    MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME, MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES,
+    METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES, UNAVAILABLE, VERSIONS,
 };
 pub use session::{an_older_app, Link, Run, TempDir, Transport};
 
@@ -87,6 +87,63 @@ mod tests {
             .collect();
         assert_eq!(newer_than(&tree, Some(&newer), "chat"), None);
         assert!(FEATURES.contains(&"ui.imagePreview"));
+    }
+
+    #[test]
+    fn test_a_notice_tap() {
+        let tapped = json::loads(
+            r#"{"jsonrpc": "2.0", "id": 1, "method": "notify/notice", "params": {"icon": "bell", "title": "Messages", "system": true, "tap": {"panel": "remote", "block": "open:1"}}}"#,
+        )
+        .unwrap();
+        assert!(check_params(&tapped).is_ok());
+        let half = json::loads(
+            r#"{"jsonrpc": "2.0", "id": 1, "method": "notify/notice", "params": {"icon": "bell", "title": "x", "tap": {"panel": "remote"}}}"#,
+        )
+        .unwrap();
+        assert!(check_params(&half).is_err(), "a tap names both");
+        assert!(!is_notice_tap(&json::loads(r#""open:1""#).unwrap()));
+        assert!(FEATURES.contains(&"notify.notice.tap"));
+
+        struct Kept;
+        impl Transport for Kept {
+            fn send(&mut self, _message: &Value) -> Result<(), Failure> {
+                Ok(())
+            }
+            fn receive(
+                &mut self,
+                _deadline: Instant,
+                _seconds: u64,
+                _leaving: bool,
+            ) -> Result<Option<Value>, Failure> {
+                Ok(None)
+            }
+        }
+        let manifest = json::loads(r#"{"uses": ["notify"]}"#).unwrap();
+        let older: Vec<String> = vec!["notify.notice".to_string()];
+        let mut before = Run::new(Kept, &manifest, "/tmp/data", Some(older.clone()));
+        let said = before
+            .serve(&tapped, false)
+            .expect_err("an app without notify.notice.tap is warned");
+        assert!(said.0.contains("notify.notice.tap"), "{}", said.0);
+        assert_eq!(
+            notice_newer_than(tapped.get("params").unwrap(), Some(&older)),
+            Some(said.0)
+        );
+        let mut now = Run::new(
+            Kept,
+            &manifest,
+            "/tmp/data",
+            Run::<Kept>::default_features(),
+        );
+        assert!(now.serve(&tapped, false).is_ok());
+        let plain = json::loads(
+            r#"{"jsonrpc": "2.0", "id": 2, "method": "notify/notice", "params": {"icon": "bell", "title": "Done"}}"#,
+        )
+        .unwrap();
+        assert!(
+            before.serve(&plain, false).is_ok(),
+            "a notice without tap is fine"
+        );
     }
 
     #[test]

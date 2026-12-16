@@ -35,6 +35,7 @@ from .generated.messages import (
     CommandRunParams,
     InitializeParams,
     LanguageChangedParams,
+    NoticeTap,
     PreferencesChangedParams,
     RPCErrorObject,
     ShapeError,
@@ -125,6 +126,11 @@ class Feature:
     the picture of a `message` or `image` block with an `id` is pressed,
     and optional `preview` on `UIEventResult`: a picture shown large. An
     app without it draws no picture in a message and shows no preview."""
+    NOTICE_TAP = "notify.notice.tap"
+    """Optional `tap` on `notify/notice`: when the person clicks the macOS
+    notification, the app sends `ui/event` with that panel and block and
+    the event `tap`, whether or not the panel is open. An app without it
+    posts the notification and tells the tool nothing on a click."""
 
 
 class CommandRefused(Exception):
@@ -248,17 +254,26 @@ class App(AppCalls):
         icon: str,
         detail: Optional[str] = None,
         system: bool = False,
+        tap: Optional[NoticeTap] = None,
     ) -> None:
         """Shows a notice: `title` with an SF Symbol `icon` in the island,
         and `detail` under it. With `system` true the app also posts a macOS
         notification. Needs notify in the manifest's uses. To an app that did
         not name notify.notice it sends notify/hud with the title instead, so
-        the person still sees it."""
+        the person still sees it.
+
+        `tap` names the block a click on the macOS notification taps: the
+        app sends ui/event with it. It is sent only to an app that named
+        notify.notice.tap; elsewhere a click tells the tool nothing."""
         if not self.supports(Feature.NOTICE):
             self.notify.hud(icon=icon, message=title)
             return
         self.notify.notice(
-            icon=icon, title=title, detail=detail, system=True if system else None
+            icon=icon,
+            title=title,
+            detail=detail,
+            system=True if system else None,
+            tap=tap if self.supports(Feature.NOTICE_TAP) else None,
         )
 
     def dock_to_slot(self) -> bool:

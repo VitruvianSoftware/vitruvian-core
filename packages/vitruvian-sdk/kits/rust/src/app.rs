@@ -29,9 +29,9 @@ use crate::error::ToolError;
 use crate::generated::{
     methods, ClipboardReadTextResult, ClipboardWriteTextParams, ClipboardWriteTextResult,
     CommandsStateParams, Empty, KeyEquivalent, KeystrokesPasteParams,
-    KeystrokesPressMenuItemParams, KeystrokesPressMenuItemResult, LogParams, NotifyHudParams,
-    NotifyNoticeParams, OpenUrlParams, OpenUrlResult, ProcessesTerminateParams, StorageGetParams,
-    StorageGetResult, StorageSetParams, UiBadgeParams, UiStatusParams, UiText,
+    KeystrokesPressMenuItemParams, KeystrokesPressMenuItemResult, LogParams, NoticeTap,
+    NotifyHudParams, NotifyNoticeParams, OpenUrlParams, OpenUrlResult, ProcessesTerminateParams,
+    StorageGetParams, StorageGetResult, StorageSetParams, UiBadgeParams, UiStatusParams, UiText,
 };
 use crate::tool::State;
 
@@ -84,6 +84,11 @@ pub mod features {
     /// and optional `preview` on `UiEventResult`: a picture shown large. An
     /// app without it draws no picture in a message and shows no preview.
     pub const IMAGE_PREVIEW: &str = "ui.imagePreview";
+    /// Optional `tap` on `notify/notice`: when the person clicks the macOS
+    /// notification, the app sends `ui/event` with that panel and block and
+    /// the event `tap`, whether or not the panel is open. An app without it
+    /// posts the notification and tells the tool nothing on a click.
+    pub const NOTICE_TAP: &str = "notify.notice.tap";
 }
 
 /// What [`Ui::status_with`] takes beside the state. Every field may be left
@@ -176,14 +181,36 @@ impl<'a> App<'a> {
         icon: &str,
         system: bool,
     ) -> Result<(), ToolError> {
+        self.show_notice_with_tap(title, detail, icon, system, None)
+    }
+
+    /// [`App::show_notice`] with `tap`: the block a click on the macOS
+    /// notification taps. The app then sends `ui/event` with that panel and
+    /// block and the event `tap`. It is sent only to an app that named
+    /// [`features::NOTICE_TAP`]; elsewhere, and when it is `None`, a click
+    /// tells the tool nothing.
+    pub fn show_notice_with_tap(
+        &mut self,
+        title: &str,
+        detail: Option<&str>,
+        icon: &str,
+        system: bool,
+        tap: Option<NoticeTap>,
+    ) -> Result<(), ToolError> {
         if !self.supports(features::NOTICE) {
             return self.notify().hud(title, icon);
         }
+        let tap = if self.supports(features::NOTICE_TAP) {
+            tap
+        } else {
+            None
+        };
         let params = NotifyNoticeParams {
             icon: icon.to_string(),
             title: title.to_string(),
             detail: detail.map(str::to_string),
             system: if system { Some(true) } else { None },
+            tap,
         };
         self.state.call::<Empty>(methods::NOTIFY_NOTICE, &params)?;
         Ok(())

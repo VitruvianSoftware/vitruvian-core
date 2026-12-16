@@ -32,9 +32,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 use vitruvian_tool_kit::{
     button, chips, choice, divider, features, field, heading, image, link, list, progress, row,
-    section, spacer, status, text, toggle, tree, Error, LocalizedText, PanelAnswer, PanelEvent,
-    RefusalCode, StatusOptions, Tool, ToolError, UiBlock, UiChipOption, UiChoiceOption, UiListRow,
-    UiText, METHODS,
+    section, spacer, status, text, toggle, tree, Error, LocalizedText, NoticeTap, PanelAnswer,
+    PanelEvent, RefusalCode, StatusOptions, Tool, ToolError, UiBlock, UiChipOption, UiChoiceOption,
+    UiListRow, UiText, METHODS,
 };
 
 /// What the tool writes, kept where the test can read it.
@@ -1054,7 +1054,8 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             features::COMPOSER,
             features::PINNED_BARS,
             features::MESSAGE_MARKDOWN,
-            features::IMAGE_PREVIEW
+            features::IMAGE_PREVIEW,
+            features::NOTICE_TAP
         ],
         [
             "ui.status",
@@ -1073,7 +1074,8 @@ fn supports_is_true_only_for_what_the_hello_listed() {
             "ui.composer",
             "ui.pinnedBars",
             "ui.messageMarkdown",
-            "ui.imagePreview"
+            "ui.imagePreview",
+            "notify.notice.tap"
         ]
     );
     assert_eq!(
@@ -1135,6 +1137,38 @@ fn a_notice_is_sent_to_an_app_that_has_it() {
         messages(&[
             r#"{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"checkmark.circle","title":"Claude finished","detail":"the tests pass","system":true}}"#,
             r#"{"jsonrpc":"2.0","id":2,"method":"notify/notice","params":{"icon":"bell","title":"Waiting"}}"#,
+        ])
+    );
+}
+
+#[test]
+fn a_notice_tap_is_sent_only_to_an_app_that_has_it() {
+    let mut sent = Vec::new();
+    for features in [
+        r#"["notify.notice","notify.notice.tap"]"#,
+        r#"["notify.notice"]"#,
+    ] {
+        let bench = Bench::default()
+            .hello_with(r#"["2"]"#, features)
+            .run("tell", 2)
+            .app(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#)
+            .goodbye();
+        let mut tool = bench.tool();
+        tool.command("tell", |app| {
+            let tap = NoticeTap {
+                panel: "remote".into(),
+                block: "open:1".into(),
+            };
+            app.show_notice_with_tap("Messages", None, "bell", true, Some(tap))
+        });
+        assert_eq!(tool.serve(), 0);
+        sent.push(bench.lines()[1].clone());
+    }
+    assert_eq!(
+        sent,
+        messages(&[
+            r#"{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"bell","title":"Messages","system":true,"tap":{"panel":"remote","block":"open:1"}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"bell","title":"Messages","system":true}}"#,
         ])
     );
 }

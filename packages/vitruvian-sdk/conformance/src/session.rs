@@ -34,9 +34,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::json::{self, Value};
 use crate::protocol::{
     check_params, gated_spec, is_image_preview, is_text, is_tree, kind_of, misnamed, newer_than,
-    service_spec, Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS,
-    INVALID_PARAMS, MAX_LINE_BYTES, MAX_STATUS_AFTER_REFUSAL, METHOD_NOT_FOUND, NOT_IN_USES,
-    UNAVAILABLE, VERSIONS,
+    notice_newer_than, service_spec, Failure, MsgKind, ANSWER_SECONDS, EXIT_SECONDS, FEATURES,
+    FIRST_ANSWER_SECONDS, INVALID_PARAMS, MAX_LINE_BYTES, MAX_STATUS_AFTER_REFUSAL,
+    METHOD_NOT_FOUND, NOT_IN_USES, UNAVAILABLE, VERSIONS,
 };
 use crate::pystr;
 
@@ -425,6 +425,11 @@ impl<L: Transport> Run<L> {
                     "{} to an app whose hello does not name {}. That app answers it with -32601: ask what the app has first, and {}",
                     method, feature, instead
                 )));
+            }
+        }
+        if method == "notify/notice" {
+            if let Some(newer) = notice_newer_than(params, self.features.as_deref()) {
+                return Err(Failure::new(newer));
             }
         }
         if method == "ui/dock" {

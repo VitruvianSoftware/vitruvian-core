@@ -128,6 +128,11 @@ const (
 	// and preview on uiEventResult: a picture shown large. An app without
 	// it draws no picture in a message and shows no preview.
 	FeatureImagePreview = "ui.imagePreview"
+	// FeatureNoticeTap is tap on notify/notice: when the person clicks the
+	// macOS notification, the app sends ui/event with that panel and block
+	// and the event tap, whether or not the panel is open. An app without
+	// it posts the notification and tells the tool nothing on a click.
+	FeatureNoticeTap = "notify.notice.tap"
 )
 
 // Supports is whether this app has something a later release added to the
@@ -178,6 +183,15 @@ func (n Notify) Beep() error {
 // an app that did not name FeatureNotice it sends notify/hud with the title
 // instead, so the person still sees it.
 func (n Notify) ShowNotice(title, detail, icon string, system bool) error {
+	return n.ShowNoticeWithTap(title, detail, icon, system, nil)
+}
+
+// ShowNoticeWithTap is ShowNotice with tap: the block a click on the macOS
+// notification taps. The app then sends ui/event with that panel and block
+// and the event tap. tap is sent only to an app that named
+// FeatureNoticeTap; elsewhere, and when it is nil, a click tells the tool
+// nothing.
+func (n Notify) ShowNoticeWithTap(title, detail, icon string, system bool, tap *NoticeTap) error {
 	if !n.tool.features[FeatureNotice] {
 		return n.HUD(title, icon)
 	}
@@ -187,6 +201,9 @@ func (n Notify) ShowNotice(title, detail, icon string, system bool) error {
 	}
 	if system {
 		params.System = &system
+	}
+	if tap != nil && n.tool.features[FeatureNoticeTap] {
+		params.Tap = tap
 	}
 	return n.tool.call(MethodNotifyNotice, params, nil)
 }
