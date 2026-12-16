@@ -53,7 +53,9 @@ private final class ManualClock: @unchecked Sendable {
     /// else has (here the stand-in server and player). So a speaker's
     /// first-audio wait and speech time limit pass only as the test's audio
     /// plays, never because a busy Mac ran the test slowly. Short polls
-    /// still pass in real time.
+    /// still pass in real time. A stand-in stream that stalls and never
+    /// ends would leave the speaker waiting until the target's timeout, so
+    /// every stream here ends.
     var standing: AIVoiceClock {
         AIVoiceClock(now: { self.now }, sleep: { seconds in
             if seconds <= 0.1 {

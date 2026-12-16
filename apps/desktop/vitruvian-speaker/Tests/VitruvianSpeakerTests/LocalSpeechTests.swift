@@ -931,7 +931,7 @@ final class FakeSynth: SpeechSynthesizing, @unchecked Sendable {
         #expect(unextended == baseTimeout)
 
         lease.release()
-        _ = await waiter
+        #expect(await waiter == .ran("done"), "the waiter waited for the lock, and got it")
     }
 
     @Test func commandLineAnnouncementSkipsWithoutRecordingHistoryWhenQueueTooLong() async throws {
