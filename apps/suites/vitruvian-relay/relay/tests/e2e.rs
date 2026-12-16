@@ -411,7 +411,7 @@ impl Mcp {
     }
 
     /// The device's tools: what its connector listed, without the relay's
-    /// own `check_request` that every list ends with.
+    /// own tools that every list ends with.
     async fn tool_names(&self) -> Vec<String> {
         let v = self.rpc("tools/list", json!({})).await;
         let mut names: Vec<String> = v["result"]["tools"]
@@ -420,7 +420,8 @@ impl Mcp {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names.pop().as_deref(), Some("check_request"), "{v}");
+        let own = names.split_off(names.len().saturating_sub(3));
+        assert_eq!(own, ["check_request", "list_devices", "relay_help"], "{v}");
         names
     }
 
@@ -710,10 +711,22 @@ async fn start_connector_as(
     }
 }
 
-/// Waits until the relay lists the device's tools: the link is up.
+/// Waits until the relay says this URL's own computer is online. (Its tool
+/// list is no sign: while the computer is offline the relay lists another of
+/// the person's online computers' tools instead.)
 async fn until_online(mcp: &Mcp) {
     let end = Instant::now() + WAIT;
-    while mcp.tool_names().await.is_empty() {
+    loop {
+        let (text, _) = mcp.call("list_devices", json!({})).await;
+        let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
+        let online = listed["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["this_endpoint"] == true && d["online"] == true);
+        if online && !mcp.tool_names().await.is_empty() {
+            return;
+        }
         assert!(Instant::now() < end, "the connector never came online");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }

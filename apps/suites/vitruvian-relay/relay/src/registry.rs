@@ -747,6 +747,17 @@ impl Registry {
             .map(|c| c.tools.clone())
     }
 
+    /// When the device's current connection was made, as a number that only
+    /// grows: a larger one connected later. `None` if it is not connected.
+    pub fn connection_order(&self, device_id: &str) -> Option<u64> {
+        self.state
+            .lock()
+            .unwrap()
+            .devices
+            .get(device_id)
+            .map(|c| c.id.0)
+    }
+
     /// True while the device's current connection has a call in flight. The
     /// session uses it to ping every 2 s instead of every 20 s.
     pub fn in_flight(&self, device_id: &str) -> bool {

@@ -29,20 +29,29 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{json, Value};
 use tokio::sync::{oneshot, Semaphore};
 use vitruvian_mcp_auth::Caller;
-use vitruvian_relay_protocol::{Call, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS};
+use vitruvian_relay_protocol::{
+    Call, ToolDef, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS,
+};
 
+use crate::dashboard::pages::iso_utc;
 use crate::devices::DeviceRecord;
+use crate::help::{help_text, RELAY_HELP};
 use crate::parked::{
     CallHandle, Delivery, Fetch, Outcome, Owned, ParkedCalls, RejoinKey, RequestId, UNKNOWN_REQUEST,
 };
-use crate::ratelimit::{RateLimit, RATE_LIMITED_MESSAGE, RATE_LIMITED_OUTCOME};
+use crate::ratelimit::{
+    RateLimit, OWN_TOOLS_BURST, OWN_TOOLS_PER_MINUTE_PER_USER, RATE_LIMITED_MESSAGE,
+    RATE_LIMITED_OUTCOME,
+};
 use crate::registry::{CallError, Registry};
 use crate::status::{
     found_result, recent_status_def, wait_for_status_def, Busy, Filter, StatusFeed,
     DEFAULT_WAIT_SECS, MAX_LISTED, MAX_WAIT_SECS, NOT_ROUTED, RECENT_STATUS, TOO_MANY_WAITS,
     WAIT_FOR_STATUS,
 };
-use crate::store::{ActivityRow, Store, STORE_UNAVAILABLE_OUTCOME, UNAVAILABLE_MESSAGE};
+use crate::store::{
+    ActivityRow, Store, StoreError, STORE_UNAVAILABLE_OUTCOME, UNAVAILABLE_MESSAGE,
+};
 use crate::{log_event, random_id, LogSink};
 
 /// The revisions `initialize` agrees to, newest first: the handshake-and-
@@ -64,6 +73,24 @@ pub const SERVER_TITLE: &str = "Vitruvian Desktop Relay";
 /// The relay's own tool, added to every device's list: fetches the result of
 /// a request that was waiting for approval on the computer.
 pub const CHECK_REQUEST: &str = "check_request";
+/// The relay's own tool that lists the person's computers.
+pub const LIST_DEVICES: &str = "list_devices";
+/// The optional argument every computer tool takes: which of the person's
+/// computers to run on. The relay removes it before the call is passed on.
+pub const DEVICE_ARG: &str = "device";
+/// What a call is told when `device` matches none of the person's computers.
+/// The same words whether the computer is someone else's or never existed.
+pub const NO_SUCH_DEVICE: &str = "None of your computers matches that device. Call list_devices to see them, then use a computer's id or its exact name.";
+/// What a call is told when two of the person's computers share the name.
+pub const AMBIGUOUS_DEVICE: &str = "More than one of your computers has that name. Call list_devices and use the id of the one you mean.";
+/// What a call is told when `device` is not a piece of text.
+pub const BAD_DEVICE_ARG: &str =
+    "device must be the id or the exact name of one of your computers (see list_devices).";
+/// What a call is told when `device` is empty or only spaces: it is never
+/// taken to mean "this computer", since that may not be the one meant.
+pub const EMPTY_DEVICE_ARG: &str = "device is empty. Leave it out to use this connection's own computer, or call list_devices and pass a computer's id or exact name.";
+/// The outcome recorded for a call whose `device` could not be used.
+const BAD_DEVICE_OUTCOME: &str = "bad_device";
 /// The MCP App resource URI for the interactive approval status card.
 pub const APPROVAL_APP_URI: &str = "ui://relay/approval";
 /// MIME type for MCP App HTML resources.
@@ -91,6 +118,57 @@ fn check_request_def() -> Value {
             },
         },
     })
+}
+
+fn list_devices_def() -> Value {
+    json!({
+        "name": LIST_DEVICES,
+        "description": "List your computers: id, name, whether each is online now, when it was last seen, and which one this connection is for. Pass a computer's id or name as the `device` argument of any other tool to run it there.",
+        "inputSchema": {"type": "object", "properties": {}},
+    })
+}
+
+fn relay_help_def() -> Value {
+    json!({
+        "name": RELAY_HELP,
+        "description": "A short guide to this relay: the tool groups, how approvals work, how to use several computers. Optional topic: overview, tools, devices, approvals, jobs or docs.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "description": "Just one part of the guide. Leave out for all of it.",
+                },
+            },
+        },
+    })
+}
+
+/// True if a tool's input schema declares a `device` property of its own.
+fn declares_device(schema: &Value) -> bool {
+    schema["properties"].get(DEVICE_ARG).is_some()
+}
+
+/// A computer's tool with the optional `device` argument added to its input
+/// schema (the schema is made if it has none). A tool that declares a
+/// `device` property itself is left exactly as it is: that argument is the
+/// tool's, and the relay neither routes on it nor removes it.
+fn with_device_argument(mut tool: Value) -> Value {
+    if declares_device(&tool["inputSchema"]) {
+        return tool;
+    }
+    let schema = &mut tool["inputSchema"];
+    if !schema.is_object() {
+        *schema = json!({"type": "object"});
+    }
+    if !schema["properties"].is_object() {
+        schema["properties"] = json!({});
+    }
+    schema["properties"][DEVICE_ARG] = json!({
+        "type": "string",
+        "description": "Optional: run this on another of your computers. Its id or exact name, from list_devices. Leave out to use this connection's own computer.",
+    });
+    tool
 }
 
 /// Where a computer is named in a reply: its name in quotes, or "your
@@ -207,6 +285,50 @@ fn is_status_tool(tool: &str) -> bool {
     tool == WAIT_FOR_STATUS || tool == RECENT_STATUS
 }
 
+/// What is wrong with a `device` argument.
+#[derive(Debug, PartialEq, Eq)]
+enum BadDevice {
+    /// Blank: not "this computer", an error.
+    Empty,
+    /// Not a piece of text.
+    NotText,
+}
+
+/// Takes the relay's `device` argument out of a call's arguments: `Ok(None)`
+/// when there is none (or it is null), the text when there is, and `Err` when
+/// it is blank or something else.
+fn take_device_argument(arguments: &mut Value) -> Result<Option<String>, BadDevice> {
+    let Some(taken) = arguments.as_object_mut().and_then(|a| a.remove(DEVICE_ARG)) else {
+        return Ok(None);
+    };
+    match taken {
+        Value::Null => Ok(None),
+        Value::String(s) if s.trim().is_empty() => Err(BadDevice::Empty),
+        Value::String(s) => Ok(Some(s.trim().to_string())),
+        _ => Err(BadDevice::NotText),
+    }
+}
+
+/// What a `device` argument came to.
+enum Resolved {
+    /// One of the person's computers: its id.
+    Found(String),
+    /// None of theirs: someone else's, removed, or never there. One answer
+    /// for all three.
+    NoMatch,
+    /// Two or more of theirs have that name.
+    Ambiguous,
+    /// The database did not answer.
+    Unavailable,
+}
+
+/// True for the relay's own tools that never reach a computer and that a
+/// loop may call fast: a refusal for going too fast is not put in the
+/// person's activity list.
+fn relay_polled(tool: &str) -> bool {
+    tool == CHECK_REQUEST || tool == LIST_DEVICES || tool == RELAY_HELP
+}
+
 fn text_result(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
@@ -291,6 +413,8 @@ pub struct Mcp {
     /// `check_request`s per person: a bucket of its own, so polling never
     /// uses up the call limit and a flood of guessed ids is still stopped.
     check_limiter: RateLimit,
+    /// `list_devices` and `relay_help` per person: their own bucket too.
+    own_limiter: RateLimit,
     in_flight: Mutex<HashMap<Key, InFlight>>,
     parked: ParkedCalls,
     /// How long a request waits for an approval dialog before it answers
@@ -410,7 +534,7 @@ impl CallLog {
     /// once a minute, which would fill the list.
     fn recorded(&self) -> bool {
         self.outcome != UNKNOWN_REQUEST_OUTCOME
-            && !(self.tool == CHECK_REQUEST && self.outcome == RATE_LIMITED_OUTCOME)
+            && !(relay_polled(&self.tool) && self.outcome == RATE_LIMITED_OUTCOME)
             && !is_status_tool(&self.tool)
     }
 }
@@ -518,6 +642,7 @@ impl Mcp {
                 crate::ratelimit::CHECKS_PER_MINUTE_PER_USER,
                 crate::ratelimit::CHECK_BURST,
             ),
+            own_limiter: RateLimit::new(OWN_TOOLS_PER_MINUTE_PER_USER, OWN_TOOLS_BURST),
             in_flight: Mutex::new(HashMap::new()),
             parked: ParkedCalls::new(
                 Duration::from_secs(REJOIN_WINDOW_SECS),
@@ -560,6 +685,12 @@ impl Mcp {
     /// Replaces the per-person `check_request` limit (tests).
     pub fn with_check_rate_limit(mut self, limiter: RateLimit) -> Self {
         self.check_limiter = limiter;
+        self
+    }
+
+    /// Replaces the per-person `list_devices` / `relay_help` limit (tests).
+    pub fn with_own_tools_rate_limit(mut self, limiter: RateLimit) -> Self {
+        self.own_limiter = limiter;
         self
     }
 
@@ -718,7 +849,7 @@ impl Mcp {
                 // person, and stale as soon as the device reconnects with a
                 // different list.
                 json!({
-                    "tools": self.tools(device_id),
+                    "tools": self.tools(device_id, caller).await,
                     "ttlMs": 0,
                     "cacheScope": "private",
                 }),
@@ -799,12 +930,75 @@ impl Mcp {
         Some(rpc_result(id, result))
     }
 
-    /// The device's tools with the relay's `check_request` after them. A
-    /// device tool of the same name is dropped (and the drop logged): the
-    /// relay answers that name itself.
-    fn tools(&self, device_id: &str) -> Vec<Value> {
-        let mut tools = self.registry.tools(device_id).unwrap_or_default();
-        let mut own = vec![CHECK_REQUEST];
+    /// The computer whose tool list stands for this connection, with that
+    /// list: its own, or, while it is offline, the person's most recently
+    /// connected online computer (only theirs: [`Mcp::owned_devices`]).
+    /// `None` if none is online.
+    async fn tool_source(&self, endpoint: &str, subject: &str) -> Option<(String, Vec<ToolDef>)> {
+        if let Some(tools) = self.registry.tools(endpoint) {
+            return Some((endpoint.to_string(), tools));
+        }
+        let mine = tokio::time::timeout(DEVICE_LOOKUP_LIMIT, self.owned_devices(subject))
+            .await
+            .ok()?
+            .ok()?;
+        let (_, newest) = mine
+            .iter()
+            .filter_map(|d| {
+                self.registry
+                    .connection_order(&d.device_id)
+                    .map(|order| (order, d))
+            })
+            .max_by_key(|(order, _)| *order)?;
+        let tools = self.registry.tools(&newest.device_id)?;
+        Some((newest.device_id.clone(), tools))
+    }
+
+    /// True if the tool, as this connection lists it, declares a `device`
+    /// property of its own.
+    async fn tool_declares_device(&self, endpoint: &str, subject: &str, tool: &str) -> bool {
+        match self.tool_source(endpoint, subject).await {
+            Some((_, tools)) => tools
+                .iter()
+                .any(|t| t.name == tool && declares_device(&t.input_schema)),
+            None => false,
+        }
+    }
+
+    /// A sentence naming the person's other computers that are online now,
+    /// for the answer to a call to an offline one; empty when none is.
+    async fn online_alternatives(&self, subject: &str, offline: &str) -> String {
+        let Ok(Ok(mine)) =
+            tokio::time::timeout(DEVICE_LOOKUP_LIMIT, self.owned_devices(subject)).await
+        else {
+            return String::new();
+        };
+        let names: Vec<String> = mine
+            .iter()
+            .filter(|d| d.device_id != offline && self.registry.tools(&d.device_id).is_some())
+            .map(|d| format!("\"{}\"", d.name))
+            .collect();
+        if names.is_empty() {
+            return String::new();
+        }
+        format!(
+            " Your other computers online now: {}. Pass one as the `device` argument to run this there.",
+            names.join(", ")
+        )
+    }
+
+    /// The tools of this connection's computer (or, while it is offline, of
+    /// the person's newest online one), each with the relay's `device`
+    /// argument, and the relay's own tools after them. A computer tool of the
+    /// same name as one of ours is dropped (and the drop logged): the relay
+    /// answers that name itself.
+    async fn tools(&self, endpoint: &str, caller: &Caller) -> Vec<Value> {
+        let (device_id, mut tools) = match self.tool_source(endpoint, &caller.subject).await {
+            Some((id, tools)) => (id, tools),
+            None => (endpoint.to_string(), Vec::new()),
+        };
+        let device_id = device_id.as_str();
+        let mut own = vec![CHECK_REQUEST, LIST_DEVICES, RELAY_HELP];
         if self.status.is_some() {
             own.extend([WAIT_FOR_STATUS, RECENT_STATUS]);
         }
@@ -823,8 +1017,11 @@ impl Mcp {
         let mut list: Vec<Value> = tools
             .into_iter()
             .map(|t| serde_json::to_value(t).expect("ToolDef serializes to JSON"))
+            .map(with_device_argument)
             .collect();
         list.push(check_request_def());
+        list.push(list_devices_def());
+        list.push(relay_help_def());
         if self.status.is_some() {
             list.push(wait_for_status_def());
             list.push(recent_status_def());
@@ -928,7 +1125,7 @@ impl Mcp {
         &self,
         id: Value,
         params: &Value,
-        device_id: &str,
+        endpoint: &str,
         caller: &Caller,
         session: Option<&str>,
         delivery: &mut Option<Delivery>,
@@ -940,7 +1137,7 @@ impl Mcp {
         else {
             return rpc_error(id, -32602, "Invalid params: tools/call needs a tool name");
         };
-        let arguments = match params.get("arguments") {
+        let mut arguments = match params.get("arguments") {
             None | Some(Value::Null) => json!({}),
             Some(v @ Value::Object(_)) => v.clone(),
             Some(_) => return rpc_error(id, -32602, "Invalid params: arguments must be an object"),
@@ -948,21 +1145,30 @@ impl Mcp {
         // A request that ends without an answer left its call running: it is
         // parked, for the retry to find.
         let mut log = self.call_log(
-            device_id,
+            endpoint,
             caller,
             tool,
             arguments.to_string().len(),
             "parked",
         );
-        let rejoin_key = RejoinKey::new(&caller.subject, device_id, tool, &arguments);
+        let relays_own = tool == CHECK_REQUEST
+            || tool == LIST_DEVICES
+            || tool == RELAY_HELP
+            || (self.status.is_some() && is_status_tool(tool));
+        // A computer's tool may carry a `device` argument: whether it is the
+        // relay's or the tool's own is decided below, after the limit is spent.
+        let has_device_key = !relays_own && arguments.get(DEVICE_ARG).is_some();
+        let mut rejoin_key = RejoinKey::new(&caller.subject, endpoint, tool, &arguments);
         // Per person, whatever the computer or the AI app: a flood is stopped
         // before it reaches the computer. Asking again about a request that
         // is already running does not start anything, so it spends nothing:
         // `check_request` (an AI app polls it while a person decides) and a
         // retry that joins the open call. Both are still recorded. A refusal
-        // is recorded too, and spends nothing.
-        let relays_own = tool == CHECK_REQUEST || (self.status.is_some() && is_status_tool(tool));
-        let spends = !relays_own && !self.parked.would_rejoin(&rejoin_key);
+        // is recorded too, and spends nothing. A call for another computer
+        // spends before that computer is looked up (so a flood of made-up
+        // names cannot hammer the database), and gets the place back below if
+        // it turns out to join an open call.
+        let mut spends = !relays_own && (has_device_key || !self.parked.would_rejoin(&rejoin_key));
         if spends && self.limiter.check(&caller.subject).is_err() {
             log.outcome = RATE_LIMITED_OUTCOME;
             let result = text_result(RATE_LIMITED_MESSAGE, true);
@@ -988,6 +1194,76 @@ impl Mcp {
             return self
                 .check_request(id, &arguments, caller, &mut log, delivery)
                 .await;
+        }
+        if tool == LIST_DEVICES || tool == RELAY_HELP {
+            let result = if self.own_limiter.check(&caller.subject).is_err() {
+                log.outcome = RATE_LIMITED_OUTCOME;
+                text_result(RATE_LIMITED_MESSAGE, true)
+            } else if tool == RELAY_HELP {
+                log.outcome = "ok";
+                let topic = arguments.get("topic").and_then(Value::as_str);
+                text_result(&help_text(topic), false)
+            } else {
+                self.list_devices(caller, endpoint, &mut log).await
+            };
+            log.result_bytes = result["content"].to_string().len();
+            return rpc_result(id, result);
+        }
+        // `device` is the relay's argument, not the computer's: it comes out
+        // before the call is made, so the retry key and the byte count are
+        // for what the computer is asked. Unless the tool declares a `device`
+        // property of its own: then it is the tool's, and the call goes to
+        // this connection's computer with its arguments untouched.
+        let requested = if has_device_key
+            && !self
+                .tool_declares_device(endpoint, &caller.subject, tool)
+                .await
+        {
+            match take_device_argument(&mut arguments) {
+                Ok(r) => r,
+                Err(bad) => {
+                    log.outcome = BAD_DEVICE_OUTCOME;
+                    let said = match bad {
+                        BadDevice::Empty => EMPTY_DEVICE_ARG,
+                        BadDevice::NotText => BAD_DEVICE_ARG,
+                    };
+                    let result = text_result(said, true);
+                    log.result_bytes = result["content"].to_string().len();
+                    return rpc_result(id, result);
+                }
+            }
+        } else {
+            None
+        };
+        log.arg_bytes = arguments.to_string().len();
+        let routed = requested.is_some();
+        // The computer the call is for: this connection's own unless the AI
+        // app named another of the person's.
+        let target = match requested {
+            None => endpoint.to_string(),
+            Some(wanted) => match self.resolve_device(&caller.subject, &wanted).await {
+                Resolved::Found(target) => target,
+                failed => {
+                    let (said, outcome_) = match failed {
+                        Resolved::Ambiguous => (AMBIGUOUS_DEVICE, BAD_DEVICE_OUTCOME),
+                        Resolved::Unavailable => (UNAVAILABLE_MESSAGE, STORE_UNAVAILABLE_OUTCOME),
+                        _ => (NO_SUCH_DEVICE, BAD_DEVICE_OUTCOME),
+                    };
+                    log.outcome = outcome_;
+                    let result = text_result(said, true);
+                    log.result_bytes = result["content"].to_string().len();
+                    return rpc_result(id, result);
+                }
+            },
+        };
+        // From here the call is for `target`: its log row, its retry key, its
+        // approval waiting text and its offline answer all say so.
+        let device_id = target.as_str();
+        log.device_id = target.clone();
+        rejoin_key = RejoinKey::new(&caller.subject, device_id, tool, &arguments);
+        if spends && self.parked.would_rejoin(&rejoin_key) {
+            self.limiter.refund(&caller.subject);
+            spends = false;
         }
         let (cancel_tx, mut cancel_rx) = oneshot::channel();
         let key = session.map(|s| (s.to_string(), id.to_string()));
@@ -1101,7 +1377,22 @@ impl Mcp {
                         } else {
                             outcome(e)
                         };
-                        let said = self.failure_text(e, device_id).await;
+                        let mut said = self.failure_text(e, device_id).await;
+                        // The AI app did not name a computer and this
+                        // connection's own is off: say which of the person's
+                        // others are on, so it can pass `device`. Not for a
+                        // tool whose own `device` input the relay does not
+                        // route on: the hint would be wrong.
+                        if e == CallError::Offline
+                            && !routed
+                            && !self
+                                .tool_declares_device(endpoint, &caller.subject, tool)
+                                .await
+                        {
+                            said.push_str(
+                                &self.online_alternatives(&caller.subject, device_id).await,
+                            );
+                        }
                         rpc_result(id, text_result(&said, true))
                     }
                 }
@@ -1170,6 +1461,80 @@ impl Mcp {
                 rpc_result(id, text_result(UNKNOWN_REQUEST, true))
             }
         }
+    }
+
+    /// The person's own computers, oldest first: the single check behind
+    /// everything the relay does with a computer it was only told the id or
+    /// name of (`list_devices`, and the `device` argument). It asks the
+    /// store for `subject`'s devices only, so nothing downstream can see
+    /// anyone else's.
+    async fn owned_devices(&self, subject: &str) -> Result<Vec<DeviceRecord>, StoreError> {
+        // The canary's deliberate break (BUILD: `relay_broken_ownership`, run
+        // by `:vitruvian_relay_isolation_canary_test`, which must see the
+        // isolation tests fail). Set on no build that ships.
+        #[cfg(relay_broken_ownership)]
+        {
+            let _ = subject;
+            self.store.devices_of_anyone().await
+        }
+        #[cfg(not(relay_broken_ownership))]
+        self.store.devices_of(subject).await
+    }
+
+    /// The computer of `subject`'s that `wanted` names: its id, or else its
+    /// name, any capitals. Only their own are looked at.
+    async fn resolve_device(&self, subject: &str, wanted: &str) -> Resolved {
+        let mine = match self.owned_devices(subject).await {
+            Ok(m) => m,
+            Err(_) => return Resolved::Unavailable,
+        };
+        if let Some(d) = mine.iter().find(|d| d.device_id == wanted) {
+            return Resolved::Found(d.device_id.clone());
+        }
+        let wanted = wanted.to_lowercase();
+        let mut named = mine
+            .iter()
+            .filter(|d| d.name.trim().to_lowercase() == wanted);
+        match (named.next(), named.next()) {
+            (Some(d), None) => Resolved::Found(d.device_id.clone()),
+            (Some(_), Some(_)) => Resolved::Ambiguous,
+            _ => Resolved::NoMatch,
+        }
+    }
+
+    /// The relay's own `list_devices`: the person's computers, as JSON text.
+    /// Never reaches a computer. `endpoint` is the one this connection is for.
+    async fn list_devices(&self, caller: &Caller, endpoint: &str, log: &mut CallLog) -> Value {
+        let mine = match self.owned_devices(&caller.subject).await {
+            Ok(m) => m,
+            Err(_) => {
+                log.outcome = STORE_UNAVAILABLE_OUTCOME;
+                return text_result(UNAVAILABLE_MESSAGE, true);
+            }
+        };
+        let now = SystemTime::now();
+        let devices: Vec<Value> = mine
+            .iter()
+            .map(|d| {
+                json!({
+                    "id": d.device_id,
+                    "name": d.name,
+                    "online": self.registry.tools(&d.device_id).is_some(),
+                    "last_seen": d.last_seen.map(iso_utc),
+                    "last_seen_ago": ago(d.last_seen, now),
+                    "this_endpoint": d.device_id == endpoint,
+                })
+            })
+            .collect();
+        log.outcome = "ok";
+        let answer = json!({
+            "devices": devices,
+            "how_to_use": "Pass a computer's id or exact name as the `device` argument of any other tool to run it there. Leave `device` out to use the computer this connection is for.",
+        });
+        text_result(
+            &serde_json::to_string_pretty(&answer).expect("JSON serializes"),
+            false,
+        )
     }
 
     /// The single check that a request id is `subject`'s. Everything that
@@ -1482,6 +1847,86 @@ mod tests {
         assert_eq!(answered["result"]["isError"], false, "{answered}");
     }
 
+    fn own_call(id: u64, tool: &str) -> Value {
+        json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+               "params": {"name": tool, "arguments": {}}})
+    }
+
+    /// `list_devices` and `relay_help` share a bucket of their own: a loop on
+    /// them is refused in plain words, and uses up neither the call limit nor
+    /// `check_request`'s.
+    #[tokio::test]
+    async fn list_devices_and_relay_help_have_a_bucket_of_their_own() {
+        let (m, _) = mcp();
+        let m = m
+            .with_own_tools_rate_limit(RateLimit::new(1, 2))
+            .with_rate_limit(RateLimit::new(1, 1));
+        assert_eq!(
+            ask(&m, own_call(1, LIST_DEVICES)).await["result"]["isError"],
+            false
+        );
+        assert_eq!(
+            ask(&m, own_call(2, RELAY_HELP)).await["result"]["isError"],
+            false
+        );
+        for tool in [LIST_DEVICES, RELAY_HELP] {
+            let refused = ask(&m, own_call(3, tool)).await;
+            assert_eq!(refused["result"]["isError"], true);
+            assert_eq!(
+                refused["result"]["content"][0]["text"], RATE_LIMITED_MESSAGE,
+                "{tool}"
+            );
+        }
+        // The other buckets are untouched.
+        let r = ask(&m, check_call(4, "guess")).await;
+        assert_eq!(r["result"]["content"][0]["text"], UNKNOWN_REQUEST);
+    }
+
+    #[test]
+    fn the_device_argument_comes_out_of_the_arguments() {
+        let mut a = json!({"path": "/x", "device": " Laptop "});
+        assert_eq!(take_device_argument(&mut a), Ok(Some("Laptop".into())));
+        assert_eq!(a, json!({"path": "/x"}));
+        for none in [json!({}), json!({"device": null})] {
+            let mut a = none;
+            assert_eq!(take_device_argument(&mut a), Ok(None));
+            assert!(a.get("device").is_none());
+        }
+        // Blank is an error, not "this computer".
+        for blank in ["", "  ", "\t\n"] {
+            let mut a = json!({"device": blank});
+            assert_eq!(take_device_argument(&mut a), Err(BadDevice::Empty));
+        }
+        let mut bad = json!({"device": 3});
+        assert_eq!(take_device_argument(&mut bad), Err(BadDevice::NotText));
+    }
+
+    #[test]
+    fn the_device_property_is_added_to_a_computer_tool_not_required() {
+        let with = |schema: Value| {
+            with_device_argument(json!({"name": "t", "description": "", "inputSchema": schema}))
+        };
+        for schema in [
+            json!({}),
+            json!(null),
+            json!({"type": "object", "properties": {}}),
+        ] {
+            let t = with(schema);
+            assert_eq!(t["inputSchema"]["properties"]["device"]["type"], "string");
+            assert!(t["inputSchema"].get("required").is_none());
+        }
+        let kept = with(
+            json!({"type": "object", "properties": {"path": {"type": "string"}},
+                               "required": ["path"]}),
+        );
+        assert_eq!(kept["inputSchema"]["properties"]["path"]["type"], "string");
+        assert_eq!(kept["inputSchema"]["required"], json!(["path"]));
+        // The relay's own tools have none.
+        for def in [check_request_def(), list_devices_def(), relay_help_def()] {
+            assert!(def["inputSchema"]["properties"].get("device").is_none());
+        }
+    }
+
     fn check_call(id: u64, request_id: &str) -> Value {
         json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
                "params": {"name": CHECK_REQUEST, "arguments": {"request_id": request_id}}})
@@ -1563,7 +2008,10 @@ mod tests {
         };
         let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
         let (off, _) = mcp();
-        assert_eq!(names(&ask(&off, list.clone()).await), vec![CHECK_REQUEST]);
+        assert_eq!(
+            names(&ask(&off, list.clone()).await),
+            vec![CHECK_REQUEST, LIST_DEVICES, RELAY_HELP]
+        );
 
         let (on, reg) = mcp();
         let on = on.with_status(status_feed());
@@ -1581,7 +2029,13 @@ mod tests {
         );
         assert_eq!(
             names(&ask(&on, list).await),
-            vec![CHECK_REQUEST, WAIT_FOR_STATUS, RECENT_STATUS]
+            vec![
+                CHECK_REQUEST,
+                LIST_DEVICES,
+                RELAY_HELP,
+                WAIT_FOR_STATUS,
+                RECENT_STATUS
+            ]
         );
     }
 
@@ -1886,7 +2340,7 @@ mod tests {
         )
         .await;
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 2);
+        assert_eq!(tools.len(), 4);
         assert_eq!(tools[0]["name"], "read_file");
         assert!(tools[0].get("_meta").is_none());
 

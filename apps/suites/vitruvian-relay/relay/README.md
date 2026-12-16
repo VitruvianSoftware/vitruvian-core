@@ -27,7 +27,7 @@ names, sizes and outcomes are logged, as JSON lines on stdout.
 
 | Route | Who | What |
 |---|---|---|
-| `POST /mcp/d/{device}` | AI app (its own Zitadel client) | MCP over Streamable HTTP, answered as JSON |
+| `POST /mcp/d/{device}` | AI app (its own Zitadel client) | MCP over Streamable HTTP, answered as JSON. The address picks the computer a call goes to by default; a call can name another of the person's computers ([several computers](#several-computers-from-one-conversation)) |
 | `POST /devices` | `vrelay login` | `{public_key, name, device_id?}`: with the `device_id` this person already has, replaces that computer's key; without one, adds a computer (up to 5 per person) |
 | `GET /connect` | `vrelay run` | The device's WebSocket |
 | `GET /.well-known/oauth-protected-resource[/mcp/d/{device}]` | anyone | Where to sign in |
@@ -35,6 +35,64 @@ names, sizes and outcomes are logged, as JSON lines on stdout.
 | `GET /waitlist`, `/waitlist/callback`, `POST /waitlist`, `POST /waitlist/remove` | anyone with a sign-in account | [The waitlist](#the-waitlist) (404 unless switched on) |
 | `GET /admin/waitlist` | an admin's signed-in browser | The waitlist's list of people (404 unless switched on, and for anyone not in `ADMIN_SUBJECTS`) |
 | `GET /healthz` | the cluster | Liveness |
+
+## The relay's own tools
+
+Every computer's tool list ends with tools the relay answers itself. They never
+reach a computer, so they work with every computer offline.
+
+| Tool | What it does | Bucket |
+|---|---|---|
+| `check_request` | The result of a request that was waiting for approval (any computer of the caller's) | its own (600/min) |
+| `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, and `this_endpoint` (the one the address is for). No platform: the relay is not told one | 60/min, shared with `relay_help` |
+| `relay_help` | A short guide: what the relay is, tool groups, approvals and `check_request`, several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
+| `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
+
+A computer's own tool with one of these names is dropped from the list (and
+logged, `tool_dropped`): the relay answers the name itself. A computer's tool that
+declares a `device` input property of its own is passed through untouched (no
+relay `device` argument is added to it; see below).
+
+### Several computers from one conversation
+
+Each tool the relay lists for a computer has one more optional argument,
+`device`: the id, or the exact name (any capitals), of another of the caller's
+computers. The relay removes it and sends the call there instead; the tool list
+itself still comes from the computer the address is for (unless it is offline,
+see below). Only the caller's own
+computers are looked at (`Mcp::owned_devices`, the one check, which asks the
+store for that person's devices only), so:
+
+- a computer that is someone else's, removed, or never existed gets one answer
+  ("None of your computers matches that device"), and nothing is sent anywhere;
+- a name two of the caller's computers share gets "More than one of your
+  computers has that name", and the id has to be used;
+- an offline computer gets the same "offline" answer as before, naming it;
+- an empty `device` (`""` or spaces) is an error, never "this computer": only
+  leaving it out, or `null`, means the connection's own. Names are compared
+  trimmed and ignoring case;
+- a tool that declares a `device` property of its own keeps it: the relay adds
+  nothing to its schema and neither removes nor routes on its `device`, so the
+  arguments reach the connection's own computer untouched;
+- the relay's own tools ignore `device` (`check_request` finds a request on any
+  of the person's computers by itself);
+- while the connection's own computer is offline, `tools/list` shows the tools
+  of the person's most recently connected online computer (still only theirs, so
+  the AI app can discover `device`; with none online, just the relay's tools).
+  A call with no `device` to the offline one gets the usual offline answer plus
+  a sentence naming the person's other online computers and saying to pass
+  `device`.
+
+The call is for that computer in every way that matters: its row in the
+activity list and the call log carry its id, the retry key and the "waiting for
+approval" text use it, and approval stays with that computer's connector. A
+`device` call spends the caller's call limit like any other, before the
+computer is looked up (so made-up names cannot hammer the database), and gives
+the place back if it joins a call that is already open. A call with an
+unknown `device` therefore still counts against the per-person call allowance.
+A `request_id` belongs
+to the person, so `check_request` finds it whichever computer it ran on, and
+never for anyone else.
 
 Settings come from the environment (`src/config.rs`): `PUBLIC_URL`,
 `ISSUER`, `PROJECT_ID`, `MCP_CLIENT_IDS`, `CONNECTOR_CLIENT_ID`,
@@ -180,7 +238,8 @@ One person must never reach another's computer or request.
 request is byte for byte what she is told about one that does not exist, and
 that Bob's side is untouched. There are two checks, and each is the only place
 its question is decided: `App::owned_device` for every route that names a
-computer, and `Mcp::owned_request` for every request id.
+computer, and `Mcp::owned_request` for every request id. Naming a computer in the `device`
+argument or listing computers goes through a third, `Mcp::owned_devices`.
 
 ```
 bazel test //apps/suites/vitruvian-relay/relay:vitruvian_relay_isolation_test
@@ -190,15 +249,22 @@ bazel test //apps/suites/vitruvian-relay/relay:vitruvian_relay_isolation_request
 
 A check that cannot fail would prove nothing, so each check has a canary: the
 same tests built against a relay with that one check broken on purpose (the
-`relay_broken_ownership` and `relay_broken_request_ownership` cfgs, each in
-exactly one place), run by `tests/expect_failure.sh`. A canary passes only if
+`relay_broken_ownership` cfg breaks `App::owned_device` and
+`Mcp::owned_devices`, and `relay_broken_request_ownership` breaks
+`Mcp::owned_request`), run by `tests/expect_failure.sh`. A canary passes only if
 the tests named for its break all fail, and some other test still passes (so
 the failures are the break being noticed, not the database being down).
 
-- The device canary (`App::owned_device`) must fail
+- The device canary (`App::owned_device` and `Mcp::owned_devices`) must fail
   `mcp_initialize_tools_list_and_call_on_bobs_device`,
   `dashboard_device_page_rename_remove_for_bobs_device`,
-  `hello_with_bobs_device_id` and `check_request_on_bobs_device_endpoint`.
+  `hello_with_bobs_device_id`, `check_request_on_bobs_device_endpoint`,
+  `gemini_flow_reaches_only_own_computer`,
+  `alice_cannot_sign_in_an_app_to_bobs_computer`,
+  `device_argument_with_bobs_device_id`,
+  `device_argument_with_bobs_device_name`,
+  `device_argument_with_a_shared_name_is_alices_own` and
+  `list_devices_never_shows_bobs_devices`.
 - The request canary (`Mcp::owned_request`) must fail
   `check_request_with_bobs_request_id`.
 
