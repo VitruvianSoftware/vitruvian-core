@@ -6697,3 +6697,48 @@ async fn the_relays_own_tools_ignore_a_device_argument() {
     Fleet::assert_quiet(&mut f.desk_fake).await;
     Fleet::assert_quiet(&mut f.laptop_fake).await;
 }
+
+#[tokio::test]
+async fn the_offline_hint_is_left_out_for_a_tool_with_its_own_device_input() {
+    let h = Arc::new(harness_with(approval_timing()).await);
+    let (desk, _desk_key) = h.new_device(ALICE).await;
+    h.store.rename(&desk, ALICE, "Desk").await.unwrap();
+    let (mini, mini_key) = h.new_device(ALICE).await;
+    h.store.rename(&mini, ALICE, "Mini").await.unwrap();
+    let own = ToolDef {
+        name: "pick".into(),
+        description: "has its own device".into(),
+        input_schema: json!({"type": "object",
+                             "properties": {"device": {"type": "integer"}}}),
+    };
+    // The desk is offline; the mini is online and lists both tools.
+    let _mini = h
+        .connect(ALICE, &mini, &mini_key, vec![own, tool("read_file")])
+        .await;
+    let session = h.session(&desk, ALICE).await;
+    let ask = |n: u64, name: &'static str| {
+        let (h, desk, session) = (h.clone(), desk.clone(), session.clone());
+        async move {
+            h.rpc(
+                &desk,
+                ALICE,
+                Some(&session),
+                call_body(json!(n), name, json!({})),
+            )
+            .await
+        }
+    };
+    // An ordinary tool: the hint names the caller's own online computer.
+    let said = text_of(&ask(1, "read_file").await);
+    assert_eq!(
+        said,
+        format!(
+            "{} Your other computers online now: \"Mini\". \
+             Pass one as the `device` argument to run this there.",
+            offline_said("Desk", "never")
+        )
+    );
+    // A tool with its own `device`: the relay won't route on it, so no hint.
+    let said = text_of(&ask(2, "pick").await);
+    assert_eq!(said, offline_said("Desk", "never"));
+}

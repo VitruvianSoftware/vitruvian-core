@@ -1380,8 +1380,15 @@ impl Mcp {
                         let mut said = self.failure_text(e, device_id).await;
                         // The AI app did not name a computer and this
                         // connection's own is off: say which of the person's
-                        // others are on, so it can pass `device`.
-                        if e == CallError::Offline && !routed {
+                        // others are on, so it can pass `device`. Not for a
+                        // tool whose own `device` input the relay does not
+                        // route on: the hint would be wrong.
+                        if e == CallError::Offline
+                            && !routed
+                            && !self
+                                .tool_declares_device(endpoint, &caller.subject, tool)
+                                .await
+                        {
                             said.push_str(
                                 &self.online_alternatives(&caller.subject, device_id).await,
                             );
