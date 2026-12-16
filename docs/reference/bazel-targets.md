@@ -63,6 +63,7 @@ mindmap
 | `//tools/watch-pr -- <pr#\|branch\|sha>` | Autonomous PR watchdog: monitors CI checks, extracts failed logs, tracks merge queue, and verifies post-merge pipeline on `main` |
 | `//tools/landed -- <pr#\|branch\|sha>` | Resolves whether a PR or branch has landed on `origin/main` by inspecting the squashed commit (`main` is squash-only). `-- --branch <name>` is the stricter delete gate: is every commit on that LOCAL branch on `origin/main` |
 | `//tools/pipeline-status -- <pr#\|sha>` | Evaluates the health of post-merge push workflows on `main`, asserting that CI, delivery, and image builds completed green |
+| `//tools/merge-queue-stats -- --since <date>` | How `main`'s merge queue did over a window of days: queue time, ejections, failed push runs, reverts. `-- --flow` reports where each pull request's time went, who filled the queue, and why the queue ejected the ones it did (infrastructure, flaky, clash, real bug), over REST only |
 | `//:tidy` | **The single hygiene entrypoint**: gazelle → python manifest → all formatters. Required check (`tidy-check`); run before every PR |
 | `//:gazelle` | Regenerate `BUILD` files after adding/moving code |
 | `//tools/pnpm:lock` | Re-lock `pnpm-lock.yaml` after editing a `package.json` (`-- --check` reports drift, changes nothing). `-- --dir <path>` re-locks a separate pnpm workspace inside the repo instead, such as `apps/suites/vitruvian-relay/connector/dc` (with `--check` too) |
