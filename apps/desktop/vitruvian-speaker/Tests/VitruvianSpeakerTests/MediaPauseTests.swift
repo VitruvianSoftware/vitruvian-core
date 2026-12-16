@@ -1022,7 +1022,11 @@ final class FakeNowPlaying: NowPlayingRunner, @unchecked Sendable {
     @Test func perlLoadsThisImageAndMediaRemoteAnswers() async throws {
         let image = try #require(NowPlayingRemote.imagePath(), "dladdr must find the image holding the entry")
         #expect(FileManager.default.fileExists(atPath: image))
-        let runner = PerlNowPlayingRunner()
+        // Whether perl and MediaRemote answer at all, not how fast: on a busy
+        // Mac, perl loading this whole test bundle can take longer than the
+        // app's 3 s, and was killed before it answered. Only a perl that
+        // never answers uses up the test's hang guard (`waitLeft`).
+        let runner = PerlNowPlayingRunner(deadline: waitLeftSeconds(), image: image)
         switch await runner.list() {
         case .failure(let e): Issue.record("perl + MediaRemote failed: \(e.message)")
         case .success(let clients):

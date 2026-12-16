@@ -29,8 +29,9 @@ import Testing
     @Test func aLongTextWithManyTablesIsRewrittenInOnePass() {
         let table = "Done: | Name | Size | |---|---| | a | 1 | | b | 2 | and ls | grep x. "
         let text = String(repeating: table, count: 600)
-        let clock = ContinuousClock()
-        let took = clock.measure { _ = SpokenTables.rewriteInline(text) }
+        // Processor time, not the wall clock, so a busy Mac cannot fail it
+        // by keeping this thread waiting for a core (`cpuTime`).
+        let took = cpuTime { _ = SpokenTables.rewriteInline(text) }
         #expect(took < .seconds(1), "took \(took) for \(text.count) characters")
         #expect(SpokenTables.rewriteInline(table) == "Done: A table of 2 rows: a; b. and ls, grep x.")
     }

@@ -334,11 +334,12 @@ import Testing
         let long = ["a.", "a-", "1.", "a:", "a_", "a/"].map { String(repeating: $0, count: 10_000) }
             + ["v" + String(repeating: "1.", count: 10_000) + "x", "a" + String(repeating: "1", count: 19_997) + ":!",
                "a" + String(repeating: ".", count: 19_999)]
+        // Processor time, not the wall clock: a busy Mac that kept this
+        // thread waiting for a core failed it at 0.55 s (`cpuTime`).
         for text in long {
             let unit = String(text.prefix(3))
-            let began = Date()
-            _ = said(text)
-            #expect(Date().timeIntervalSince(began) < 0.5, "slow on \(unit)")
+            let took = cpuTime { _ = said(text) }
+            #expect(took < .milliseconds(500), "slow on \(unit): \(took)")
         }
     }
 
