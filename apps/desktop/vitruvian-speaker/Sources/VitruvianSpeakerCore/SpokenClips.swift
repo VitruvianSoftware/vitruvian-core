@@ -147,8 +147,16 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
             /// played unchecked, as it arrived or as made, so nothing waited.
             case notInTime = "not_in_time"
             /// Both failed and the Mac voice could not say it in time: the
-            /// attempt closer to the words played.
+            /// attempt closer to the words played, whole. Speaker 1.55 and
+            /// before; kept so their clips still read.
             case closestAttempt = "closest_attempt"
+            /// Both failed and the Mac voice could not say it: the take that
+            /// said more of it right played only up to where its words
+            /// stopped matching (`playedAttempt`, `cutAtSeconds`).
+            case cutAttempt = "cut_attempt"
+            /// Both failed, the Mac voice could not say it, and neither take
+            /// said half of it right: nothing played in its place.
+            case skipped
         }
 
         public struct Attempt: Codable, Equatable, Sendable {
@@ -197,12 +205,28 @@ public struct SpokenClipRecord: Codable, Equatable, Sendable {
         public var text: String
         public var attempts: [Attempt]
         public var outcome: Outcome
+        /// Why the Mac voice could not say it, when it was asked to.
+        public var macVoiceError: String?
+        /// The take that played cut (counted from 1), and how much of it.
+        public var playedAttempt: Int?
+        public var cutAtSeconds: Double?
 
-        public init(part: Int, text: String, attempts: [Attempt], outcome: Outcome) {
+        public init(part: Int, text: String, attempts: [Attempt], outcome: Outcome, macVoiceError: String? = nil,
+                    playedAttempt: Int? = nil, cutAtSeconds: Double? = nil) {
             self.part = part
             self.text = text
             self.attempts = attempts
             self.outcome = outcome
+            self.macVoiceError = macVoiceError
+            self.playedAttempt = playedAttempt
+            self.cutAtSeconds = cutAtSeconds
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case part, text, attempts, outcome
+            case macVoiceError = "mac_voice_error"
+            case playedAttempt = "played_attempt"
+            case cutAtSeconds = "cut_at_seconds"
         }
     }
 
@@ -767,8 +791,14 @@ public final class SpokenClipRecorder: PlaybackObserving, @unchecked Sendable {
     public func timedOutWhilePlaying() { lock.withLock { timedOut = true } }
 
     /// One part's listen-back check, in the order the parts play.
+    /// What the check found for a part; a second record for the same part
+    /// replaces the first.
     public func listenedBack(_ part: SpokenClipRecord.ListenBackPart) {
-        lock.withLock { record.listenBack = (record.listenBack ?? []) + [part] }
+        lock.withLock {
+            var parts = record.listenBack ?? []
+            if let at = parts.firstIndex(where: { $0.part == part.part }) { parts[at] = part } else { parts.append(part) }
+            record.listenBack = parts
+        }
     }
 
     /// More audio came than the length limit; it was cut `seconds` in.
