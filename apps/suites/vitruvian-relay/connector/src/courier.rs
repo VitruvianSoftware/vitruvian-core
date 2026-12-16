@@ -52,6 +52,7 @@
 use std::ffi::OsString;
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -249,6 +250,9 @@ pub struct CourierServer {
     list_wait: Duration,
     /// The running bridge and the SHA-256 of the token it was started with.
     running: tokio::sync::Mutex<Option<(Arc<Bridge>, String)>>,
+    /// Whether the log already says no token is saved, so it says so once
+    /// (and again only after a token came and went), not at every listing.
+    said_no_token: std::sync::atomic::AtomicBool,
 }
 
 /// Why there is no bridge to use.
@@ -274,6 +278,7 @@ impl CourierServer {
             log,
             list_wait: LIST_WAIT,
             running: tokio::sync::Mutex::new(None),
+            said_no_token: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -298,8 +303,17 @@ impl CourierServer {
     /// A changed or removed token stops the old one.
     async fn ready(&self) -> std::result::Result<Arc<Bridge>, Unavailable> {
         let token = match (self.token)() {
-            Ok(Some(t)) => t,
+            Ok(Some(t)) => {
+                self.said_no_token.store(false, Ordering::SeqCst);
+                t
+            }
             Ok(None) => {
+                if !self.said_no_token.swap(true, Ordering::SeqCst) {
+                    (self.log)(&format!(
+                        "no {NAME} token is saved, so its tools are off \
+                         (`vrelay courier connect` saves one)"
+                    ));
+                }
                 self.stop_running().await;
                 return Err(Unavailable::NotConnected);
             }
@@ -801,7 +815,7 @@ mod tests {
     fn with_no_token_lists_nothing_starts_nothing_and_refuses_calls() {
         let dir = test_dir("courier-no-token");
         std::fs::create_dir_all(&dir).unwrap();
-        let (s, _) = server(&dir, Arc::new(StdMutex::new(None)));
+        let (s, logged) = server(&dir, Arc::new(StdMutex::new(None)));
         let both = WithCourier::new(Fake::listing(&["read_file"]), Arc::new(s));
         let rt = rt();
         let names: Vec<String> = rt
@@ -819,6 +833,14 @@ mod tests {
             lines(&dir.join("spawns")).is_empty(),
             "the engine was started"
         );
+        // The log says so once, not at every listing or call.
+        let said = logged
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|l| l.contains("no Vitruvian Courier token is saved"))
+            .count();
+        assert_eq!(said, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
