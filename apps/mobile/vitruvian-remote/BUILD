@@ -48,6 +48,8 @@ exports_files([
     "release-please-config.json",
     # The Mac agent's tests check it serves every path the phone calls.
     "src/main/kotlin/dev/vitruvian/remote/state/AgentClient.kt",
+    # The Mac's phone-mirroring tests check it starts this activity by its real name.
+    "src/main/kotlin/dev/vitruvian/remote/mirror/MirrorHomeActivity.kt",
 ])
 
 # Everything but the manifest: state, shell, screens and overlays.
@@ -63,6 +65,7 @@ kt_android_library(
         # taking them here too would define every symbol twice.
         exclude = [
             "src/main/kotlin/dev/vitruvian/remote/hid/HidCodes.kt",
+            "src/main/kotlin/dev/vitruvian/remote/mirror/MirrorApps.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/AppInfo.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgePolicy.kt",
             "src/main/kotlin/dev/vitruvian/remote/state/BridgeRestartPolicy.kt",
@@ -96,6 +99,7 @@ kt_android_library(
         ":derive",
         ":format",
         ":hid_codes",
+        ":mirror_apps",
         ":tuning",
         ":update",
         ":wake_on_lan",
@@ -375,6 +379,23 @@ kt_jvm_test(
         "//packages/design-system/android:lib",
         "@maven//:io_sentry_sentry",
         "@maven//:io_sentry_sentry_android_core",
+        "@maven//:junit_junit",
+    ],
+)
+
+# What the phone-mirroring app grid shows and in what order (mirror/MirrorApps.kt),
+# split out like :hid_codes so its test runs on the JVM without a phone.
+kt_jvm_library(
+    name = "mirror_apps",
+    srcs = ["src/main/kotlin/dev/vitruvian/remote/mirror/MirrorApps.kt"],
+)
+
+kt_jvm_test(
+    name = "mirror_apps_test",
+    srcs = ["src/test/kotlin/dev/vitruvian/remote/mirror/MirrorAppsTest.kt"],
+    test_class = "dev.vitruvian.remote.mirror.MirrorAppsTest",
+    deps = [
+        ":mirror_apps",
         "@maven//:junit_junit",
     ],
 )

@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="/userkit/design-system/tokens.css">
   <link rel="stylesheet" href="/userkit/shell.css">
   <script src="/userkit/config.js"></script>
+  <script src="/userkit/catalog-core.js"></script>
   <script src="/userkit/shell.js" defer></script>
 </head>
 <body>
@@ -43,12 +44,37 @@
       <span class="wordmark">Vitruvian <b>Userkit</b></span>
     </div>
     <nav class="tabs" role="tablist" aria-label="Userkit"></nav>
-    <div class="seg theme" role="radiogroup" aria-label="Theme">
-      <label class="seg-opt" title="Follow the system"><input type="radio" name="theme" value="system">System</label>
-      <label class="seg-opt"><input type="radio" name="theme" value="light">Light</label>
-      <label class="seg-opt"><input type="radio" name="theme" value="dark">Dark</label>
+    <div class="header-actions">
+      <div class="seg theme" role="radiogroup" aria-label="Theme">
+        <label class="seg-opt" title="Theme: Follow system">
+          <input type="radio" name="theme" value="system" aria-label="System theme">
+          <svg class="seg-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><rect x="2" y="3" width="12" height="8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 13h5M8 11v2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>
+          <span class="seg-text">System</span>
+        </label>
+        <label class="seg-opt" title="Theme: Light">
+          <input type="radio" name="theme" value="light" aria-label="Light theme">
+          <svg class="seg-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>
+          <span class="seg-text">Light</span>
+        </label>
+        <label class="seg-opt" title="Theme: Dark">
+          <input type="radio" name="theme" value="dark" aria-label="Dark theme">
+          <svg class="seg-icon" viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.4 5.4 0 1 0 6.6 6.6Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="miter"/></svg>
+          <span class="seg-text">Dark</span>
+        </label>
+      </div>
+      <button class="btn btn-ghost btn-sm open-dashboard" type="button" title="Open the full Userkit dashboard">
+        Dashboard
+        <svg viewBox="0 0 12 12" width="10" height="10" aria-hidden="true"><path d="M4.5 2.5h5v5M9.5 2.5 3 9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square"/></svg>
+      </button>
     </div>
   </header>
+  <div class="setup-banner" role="alert" hidden>
+    <span class="setup-copy">Turn on <strong>Allow User Scripts</strong> in Chrome so scripts can run (styles work already).</span>
+    <div class="setup-actions">
+      <button class="btn btn-primary btn-sm open-ext-settings" type="button">Extension Settings</button>
+      <button class="btn btn-ghost btn-sm dismiss-banner" type="button" aria-label="Dismiss" title="Dismiss">×</button>
+    </div>
+  </div>
   <main></main>
 </body>
 </html>

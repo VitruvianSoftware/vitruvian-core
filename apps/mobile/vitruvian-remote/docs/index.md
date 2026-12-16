@@ -25,5 +25,6 @@ A fresh install opens unpaired with the message **No Mac paired** and three choi
 
 - [Privacy](PRIVACY.md): What leaves the phone, what stays on the phone, and how crash reports and Phone Bridge are controlled.
 - [Phone Bridge Architecture](phone-bridge.md): Protocol, streaming architecture, and device connection management.
+- [Phone Mirroring](phone-mirror.md): Use the phone from the Mac in a window while it stays locked, built on scrcpy.
 - [Agent Questions (design)](agent-questions.md): Answering every kind of Claude Code question from the phone with A2UI screens.
 - [Mac Agent API](macagent-api.md): Host agent daemon contract, REST endpoints, and authentication.

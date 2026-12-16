@@ -377,3 +377,91 @@ test("pages: a tenant owns exactly the pages listed for it", () => {
   assert.equal(t.ownsUrl("chrome-extension://x/popup/index.html?tab=1"), true);
   assert.equal(t.ownsUrl("chrome-extension://x/popup.html"), false);
 });
+
+test("dashboard: openOptionsPage and dashboard tabs.create/update route into Userkit's shell", async () => {
+  const real = fakeChrome();
+  const created = [];
+  const updated = [];
+  real.tabs = {
+    async create(props) {
+      created.push(props);
+      return { id: created.length, ...props };
+    },
+    async update(id, props) {
+      updated.push([id, props]);
+      return { id, ...props };
+    },
+  };
+  const sandbox = {};
+  new Function("globalThis", SOURCE)(sandbox);
+  const { makeTenantChrome, tenantFromConfig } = sandbox.__userkit;
+  const stylus = makeTenantChrome(
+    real,
+    tenantFromConfig({
+      id: "stylus",
+      index: 0,
+      label: "Stylus",
+      messages: { field: "cmd", present: false },
+      views: { popup: "/popup.html", dashboard: "/manage.html" },
+      optionsUrl: "/manage.html",
+      pages: ["/manage.html"],
+      manifest: { name: "Stylus", version: "1" },
+    }),
+  );
+  const vm = makeTenantChrome(
+    real,
+    tenantFromConfig({
+      id: "vm",
+      index: 1,
+      label: "Violentmonkey",
+      messages: { field: "cmd", present: true },
+      views: { popup: "/popup/index.html", dashboard: "/options/index.html" },
+      optionsUrl: "/options/index.html",
+      pages: ["/options/index.html"],
+      manifest: { name: "VM", version: "1" },
+    }),
+  );
+
+  await stylus.runtime.openOptionsPage();
+  await stylus.tabs.create({
+    url: "chrome-extension://x/manage.html?search=example",
+  });
+  await vm.tabs.create({
+    url: "chrome-extension://x/options/index.html#scripts/1",
+  });
+  await vm.tabs.create({
+    url: "chrome-extension://x/confirm/index.html",
+  });
+  await vm.tabs.create({ url: "https://example.com/" });
+  await vm.tabs.update(7, {
+    url: "chrome-extension://x/options/index.html#settings",
+  });
+  await vm.tabs.update(null, {
+    url: "chrome-extension://x/options/index.html#about",
+  });
+
+  assert.deepEqual(
+    created.map((c) => c.url),
+    [
+      "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=stylus",
+      "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=stylus&params=%3Fsearch%3Dexample",
+      "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=vm#scripts/1",
+      "chrome-extension://x/confirm/index.html",
+      "https://example.com/",
+    ],
+  );
+  assert.deepEqual(updated, [
+    [
+      7,
+      {
+        url: "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=vm#settings",
+      },
+    ],
+    [
+      null,
+      {
+        url: "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=vm#about",
+      },
+    ],
+  ]);
+});
