@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.6...vitruvian-scribe-v0.1.7) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-scribe:** add local oMLX provider for single-pass meeting notes ([#6673](https://github.com/VitruvianSoftware/vitruvian-core/issues/6673)) ([b1acacf](https://github.com/VitruvianSoftware/vitruvian-core/commit/b1acacf42a8bac0ae7c140b1f9683bef68f40ac8))
+
 ## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-scribe-v0.1.5...vitruvian-scribe-v0.1.6) (2026-12-14)
 
 
