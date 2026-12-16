@@ -97,8 +97,10 @@ Record a call without a bot joining it: **Record Meeting** on the island (or the
 - **Notes:** title, summary, key points, decisions, action items and chapters. Automatic uses
   Apple Intelligence on this Mac when it is available. Or choose Claude Code (`claude`, your
   subscription), Antigravity (`agy`, your subscription), an Anthropic, OpenAI, Gemini or
-  OpenRouter API key, or Ollama. API keys are stored in `secrets.json` in Scribe's data folder
-  (owner read/write only).
+  OpenRouter API key, **oMLX** (local MLX server at `http://127.0.0.1:8000/v1`, single-pass
+  full-meeting summary, auto-discovering the first chat model and optional API key from
+  `secrets.json`, `OMLX_API_KEY`, or `~/.omlx/settings.json`), or Ollama. API keys are stored in
+  `secrets.json` in Scribe's data folder (owner read/write only).
 - **Kept:** forever by default (or 1 day to 1 year: older meetings go to the Trash with a
   Markdown copy). Audio is kept and compressed to AAC. A Markdown file per meeting goes to
   `~/Documents/Scribe Meetings`; copy as Markdown, text, SRT or WebVTT from the window.

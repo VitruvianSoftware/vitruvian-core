@@ -56,10 +56,8 @@ public struct MeetingProcessor: Sendable {
 
     public init(store: MeetingStoring, catalog: ModelCatalog, resolver: ModelResolver, settings: MeetingSettings,
                 secrets: SecretStore, makeEngine: @escaping @Sendable () -> TranscriptionEngine,
-                makeGenerator: @escaping @Sendable (SummaryProviderKind, MeetingSettings, SecretStore) throws
-                    -> any MeetingTextGenerating = { kind, settings, secrets in
-                        try MeetingNotesProviders.generator(for: kind, settings: settings, secrets: secrets)
-                    },
+                makeGenerator: (@Sendable (SummaryProviderKind, MeetingSettings, SecretStore) throws
+                    -> any MeetingTextGenerating)? = nil,
                 appleIntelligenceAvailable: @escaping @Sendable () -> Bool = { AppleIntelligence.isAvailable },
                 clock: @escaping @Sendable () -> Date = { Date() },
                 home: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -69,7 +67,9 @@ public struct MeetingProcessor: Sendable {
         self.settings = settings
         self.secrets = secrets
         self.makeEngine = makeEngine
-        self.makeGenerator = makeGenerator
+        self.makeGenerator = makeGenerator ?? { kind, settings, secrets in
+            try MeetingNotesProviders.generator(for: kind, settings: settings, secrets: secrets, home: home)
+        }
         self.appleIntelligenceAvailable = appleIntelligenceAvailable
         self.clock = clock
         self.home = home
