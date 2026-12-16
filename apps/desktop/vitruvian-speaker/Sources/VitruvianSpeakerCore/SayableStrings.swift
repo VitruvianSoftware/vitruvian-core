@@ -259,15 +259,16 @@ public enum SayableStrings {
     /// A plain number a sign is on: "5", "0.05", "1,200", "250ms", "5%".
     /// Not one that goes on into a word, an address, a path, a range, a
     /// time, a file name or a tag ("123abc@x", "5-10", "12:30", "1.txt",
-    /// "3>"), or a list closed by ">" ("3, 4>": a template).
-    private static let plainNumber = "[0-9]+(?:[.,][0-9]+)*"
+    /// "3>"), or a list closed by a ">" on no number ("3, 4>": a template;
+    /// "5, y>3" is two comparisons).
+    private static let plainNumber = "(?:[0-9]+(?:[.,][0-9]+)*|\\.[0-9]+)"
         + "(?:%|ms|µs|us|ns|s|secs?|mins?|m|hrs?|h|d|[kKMGB]|[KMGT]i?B|kB|x|px|fps|rps|qps)?"
-        + "(?![\\w@<>/\\\\-]|[.:]\\w|[ \\t]*(?:,[ \\t]*[\\w:.]+[ \\t]*)*>)"
+        + "(?![\\w@<>/\\\\-]|[.:]\\w|[ \\t]*(?:,[ \\t]*[\\w:.]+[ \\t]*)*>(?![ \\t]*(?:-|minus[ \\t]+)?\\.?[0-9]))"
 
-    /// A bare "<" or ">" (after a space, a bracket or a quote), or any sign
-    /// right after a name; then a minus, if any; on a plain number.
+    /// A bare "<" or ">" (after a space, a bracket, a quote or a colon), or
+    /// any sign right after a name; then a minus, if any; on a plain number.
     private static let tightSign = try! NSRegularExpression(
-        pattern: "(?:(?<![^\\s(\\[\"“])(<|>)|(?<=[A-Za-z_)\\]])(<=|>=|≤|≥|<|>))"
+        pattern: "(?:(?<![^\\s(\\[\"“'‘:])(<|>)|(?<=[A-Za-z_)\\]])(<=|>=|≤|≥|<|>))"
             + "((?:-|minus[ \\t]+)?)(?=\(plainNumber))")
 
     /// A unit after a space that makes "<3" a number, not a heart.
@@ -283,10 +284,13 @@ public enum SayableStrings {
     /// "<3" alone (a heart; "<3 seconds" and "<3%" are numbers); a sign
     /// after a number ("2>1", "10<20": a redirect as often as a comparison)
     /// or inside a run of signs ("<<", "->", "=>", "<-", "<=>", "~>"); a word
-    /// with another "<", ">", "=" or "@" (a tag, a template, an address, a
-    /// version range: "<td>5</td>", "Array<3>", "requests>=2.28,<3"); a
-    /// bare "<" or ">" before a negative number ("<-5" is an arrow, ">-" a
-    /// YAML marker); and a ">" starting a line, a markdown quote.
+    /// with another sign or "@" (a tag, a template, an address, a version
+    /// range: "<td>5</td>", "Array<3>", "requests>=2.28,<3"), which also
+    /// keeps a second clean from saying what the first left; a "<" before a
+    /// negative number ("x<-5" is R's arrow); and a ">" starting a line, a
+    /// markdown quote. Code in inline backticks is said too: the cleaner
+    /// has taken the backticks off by now, and "count<10" is a comparison
+    /// wherever it is written.
     static func sayTightComparisons(_ text: String) -> String {
         guard text.utf8.contains(where: { $0 == 0x3C || $0 == 0x3E || $0 == 0xE2 }) else { return text }
         let ns = text as NSString
@@ -294,8 +298,9 @@ public enum SayableStrings {
         // How far a sign looks for the rest of its word: a longer word is
         // not prose, and is left. Bounded, so a long run is not quadratic.
         let window = 64
-        // "<", ">", "=" and "@": a tag, a template, a version range, an address.
-        let marks: Set<unichar> = [0x3C, 0x3E, 0x3D, 0x40]
+        // "<", ">", "=", "≤", "≥" and "@": a tag, a template, a version
+        // range, an address.
+        let marks: Set<unichar> = [0x3C, 0x3E, 0x3D, 0x2264, 0x2265, 0x40]
         var result = ""
         var at = 0
         for match in tightSign.matches(in: text, range: NSRange(location: 0, length: length)) {
@@ -303,7 +308,7 @@ public enum SayableStrings {
             let sign = ns.substring(with: match.range(at: bare ? 1 : 2))
             let negative = match.range(at: 3).length > 0
             let start = match.range.location, end = start + match.range.length
-            var keep = negative && (sign == "<" || sign == ">")
+            var keep = negative && sign == "<"
             if !keep, bare, sign == ">" {
                 // A ">" starting a line is a quote.
                 var i = start - 1
@@ -327,10 +332,10 @@ public enum SayableStrings {
                 }
             }
             if !keep {
-                // The rest of the word, both ways (a bare sign starts its
-                // word): no other sign, address or overlong word.
+                // The rest of the word, both ways: no other sign, address or
+                // overlong word.
                 var i = start - 1, steps = 0
-                while !bare, i >= 0, steps < window, !isSpace(ns.character(at: i)) {
+                while i >= 0, steps < window, !isSpace(ns.character(at: i)) {
                     if marks.contains(ns.character(at: i)) { keep = true }
                     i -= 1; steps += 1
                 }

@@ -301,6 +301,9 @@ import Testing
         #expect(say("Timeouts are now <30 seconds.") == "Timeouts are now less than 30 seconds.")
         #expect(say("Flaky tests dropped (<2%).") == "Flaky tests dropped (less than 2%).")
         #expect(say("Targets: [<5%], \"<1s\".") == "Targets: [less than 5%], \"less than 1s\".")
+        // After a quote or a colon, and a number with no digit before its point.
+        #expect(say("Set it to '<50 ms', Latency:<50ms, ratio >.9.")
+            == "Set it to 'less than 50 ms', Latency:less than 50ms, ratio greater than .9.")
         #expect(say("It needs >0.5 GB free.") == "It needs greater than 0.5 GB free.")
         // A 3 with a unit is a number, not a heart.
         #expect(say("Each step takes <3 seconds, <3s or <3%.") == "Each step takes less than 3 seconds, less than 3s or less than 3%.")
@@ -324,6 +327,7 @@ import Testing
         #expect(say("Alert when x > -5.") == "Alert when x greater than -5.")
         #expect(say("Alert when x < -0.5 or y >= -10.") == "Alert when x less than -0.5 or y at least -10.")
         #expect(say("Keep x<=-5 and y>=-3 and z >=-2.") == "Keep x at most -5 and y at least -3 and z at least -2.")
+        #expect(say("Keep count>-5 and x >-2.") == "Keep count greater than -5 and x greater than -2.")
         // The cleaner says "-5" as "minus 5" before this step.
         #expect(GoogleHomeClient.cleanForSpeech("Alert when the margin is > -5 points.", length: .full)
             == "Alert when the margin is greater than minus 5 points.")
@@ -337,6 +341,10 @@ import Testing
         #expect(GoogleHomeClient.cleanForSpeech("Retry while `count<10`, and keep p99 <250ms.", length: .full)
             == "Retry while count less than 10, and keep p99 less than 250 milliseconds.")
         #expect(GoogleHomeClient.cleanForSpeech("Each step takes <3s.", length: .full) == "Each step takes less than 3 seconds.")
+        // Inline code loses its backticks first: a comparison in it is said
+        // as one, as a reader would.
+        #expect(GoogleHomeClient.cleanForSpeech("Use `if (count<10) retry()` here.", length: .full)
+            == "Use if (count less than 10) retry() here.")
     }
 
     @Test func signsThatAreCodeMarkupOrAHeartStay() {
@@ -352,8 +360,9 @@ import Testing
             "run >>3.log", "cmd >& 2",
             // Shifts, arrows and other runs of signs.
             "1<<10", "x<<2", "x>>3", "x<<=2", "y>>=1", "x>>>2", "a->5", "x=>5", "5->6", "v1 => v2", "x<-5",
-            "go <- 5", "y>-5", "<-5", ">-5", "a<=>5", "x~>5", "gem ~> 2.0", "a<->5", "x!<5",
+            "go <- 5", "<-5", ">-5", "a<=>5", "x~>5", "gem ~> 2.0", "a<->5", "x!<5",
             // Angle-bracket addresses, dates and times.
+            "Keep a>5,b≤3 here.", "x<5,y≥3", "Rate=<5% today.",
             "<a@b.com>", "<123abc@mail.example.com>", "<12@x>", "<2026-12-14>", "<12:30>", "<555-1234>",
             // Version ranges with more than one sign.
             "requests>=2.28,<3", "foo>=1.2,!=1.3", "pkg<2,>=1", "pin <2,>=1.5",
@@ -374,12 +383,12 @@ import Testing
     @Test func aLongRunOfSignsWithNoSpaceIsSaidQuickly() {
         // Each sign looks at the rest of its word, never more than 64
         // characters each way, so a long run with no space is not
-        // quadratic. Under 0.25 s here (`cpuTime`).
+        // quadratic. About 0.25 s here (`cpuTime`).
         let run = String(repeating: "a)<5)", count: 40_000)
         let took = cpuTime { _ = say(run) }
         #expect(took < .seconds(2), "\(took)")
         // Each said in words makes three words of one, for the rest of the
-        // step: about a quarter of a second here, as for text already worded.
+        // step: about 0.4 s here, as for text already worded.
         let spaced = String(repeating: "x<5 ", count: 20_000)
         let tookSpaced = cpuTime { _ = say(spaced) }
         #expect(say(spaced).hasPrefix("x less than 5 x less than 5 "))
@@ -441,7 +450,10 @@ import Testing
         // The Stop hook cleans a reply twice, and the speaker cleans again.
         for text in [Self.clip1530, Self.clip1582, "f09ced1e-cf22-419a-80cf-6e4c66bab984", "2026-12-14T20:39:20Z",
                      Self.clip1679Part3, "status != 0, ready == true, v18+, v0.28+'s, 0.28 / 0.7, < 30, >= v1.2 / v1.3",
-                     "Latency <50 ms, errors <5%, count<10, x<=-5, y > -2, p<0.05, I <3 it, >=1.2,<2"] {
+                     "Latency <50 ms, errors <5%, count<10, x<=-5, y > -2, p<0.05, I <3 it, >=1.2,<2",
+                     // Found in review: a sign kept only for a sign beside it
+                     // that the first pass then said in words.
+                     "Keep a>5,b≤3 here.", "x<5,y≥3", "m<5\"%/x)3-%\">5"] {
             let once = say(text)
             #expect(say(once) == once)
             let cleaned = GoogleHomeClient.cleanForSpeech(text, length: .full)
