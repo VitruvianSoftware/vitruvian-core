@@ -72,7 +72,24 @@ pub struct Settings {
     /// Who may open the waitlist's admin page: Zitadel user ids (token
     /// subjects), from `ADMIN_SUBJECTS` (comma separated, may be empty).
     pub admin_subjects: Vec<String>,
+    /// Status pushes ([`crate::status`]): GitHub tells the relay when a CI
+    /// run or a release finishes. None unless both `GITHUB_WEBHOOK_SECRET`
+    /// and `STATUS_REPOS` are set; then `/hooks/github` answers 404 and the
+    /// status tools are not listed.
+    pub status_hooks: Option<StatusHooks>,
 }
+
+/// What status pushes need: the secret GitHub signs each delivery with, and
+/// which person hears about which repository.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StatusHooks {
+    pub secret: Secret,
+    pub routes: crate::status::Routes,
+}
+
+/// Shortest webhook secret accepted: GitHub's own advice is a long random
+/// string, and a short one could be guessed.
+pub const MIN_WEBHOOK_SECRET_LEN: usize = 32;
 
 /// What the waitlist needs. Its sign-in has its own Zitadel client and
 /// project. People sign up in the same Vitruvian organisation as the invited
@@ -328,6 +345,23 @@ impl Settings {
             }
         };
         let admin_subjects = csv(&opt("ADMIN_SUBJECTS").unwrap_or_default());
+        let status_hooks = match (opt("GITHUB_WEBHOOK_SECRET"), opt("STATUS_REPOS")) {
+            (None, None) => None,
+            (Some(secret), Some(repos)) => {
+                if secret.len() < MIN_WEBHOOK_SECRET_LEN {
+                    return Err(format!(
+                        "GITHUB_WEBHOOK_SECRET must be at least {MIN_WEBHOOK_SECRET_LEN} characters"
+                    ));
+                }
+                Some(StatusHooks {
+                    secret: Secret(secret),
+                    routes: crate::status::Routes::parse(&repos)?,
+                })
+            }
+            _ => {
+                return Err("GITHUB_WEBHOOK_SECRET and STATUS_REPOS must be set together".into());
+            }
+        };
         Ok(Settings {
             port,
             metrics_port,
@@ -346,6 +380,7 @@ impl Settings {
             app_signin,
             waitlist,
             admin_subjects,
+            status_hooks,
         })
     }
 
@@ -484,6 +519,42 @@ mod tests {
 
     fn load(env: &HashMap<&str, &str>) -> Result<Settings, String> {
         Settings::from_lookup(|k| env.get(k).map(|v| v.to_string()))
+    }
+
+    const HOOK_SECRET: &str = "test-only-test-only-test-only-test";
+
+    #[test]
+    fn status_hooks_are_off_unless_both_are_set() {
+        assert_eq!(load(&base()).unwrap().status_hooks, None);
+
+        let mut both = base();
+        both.insert("GITHUB_WEBHOOK_SECRET", HOOK_SECRET);
+        both.insert("STATUS_REPOS", "Acme/Widgets=user-1");
+        let hooks = load(&both).unwrap().status_hooks.unwrap();
+        assert_eq!(hooks.secret.expose(), HOOK_SECRET);
+        assert_eq!(hooks.routes.subjects("acme/widgets"), vec!["user-1"]);
+        assert!(
+            !format!("{hooks:?}").contains(HOOK_SECRET),
+            "the secret never prints"
+        );
+
+        for half in ["GITHUB_WEBHOOK_SECRET", "STATUS_REPOS"] {
+            let mut env = both.clone();
+            env.remove(half);
+            let err = load(&env).unwrap_err();
+            assert!(err.contains("set together"), "{err}");
+        }
+    }
+
+    #[test]
+    fn status_hooks_refuse_a_short_secret_or_bad_repos() {
+        let mut env = base();
+        env.insert("GITHUB_WEBHOOK_SECRET", "short");
+        env.insert("STATUS_REPOS", "acme/widgets=user-1");
+        assert!(load(&env).unwrap_err().contains("at least"));
+        env.insert("GITHUB_WEBHOOK_SECRET", HOOK_SECRET);
+        env.insert("STATUS_REPOS", "acme-widgets");
+        assert!(load(&env).unwrap_err().contains("STATUS_REPOS"));
     }
 
     #[test]

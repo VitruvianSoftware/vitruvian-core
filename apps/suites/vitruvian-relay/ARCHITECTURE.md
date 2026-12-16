@@ -227,6 +227,21 @@ flowchart LR
   relay and can't run files or commands
   ([Agent plugins](./connector/README.md#agent-plugins)).
 
+## Status pushes
+
+GitHub can tell the relay when a CI run or a release finishes. The relay keeps
+that per person, in memory, and two tools of its own (`wait_for_status`,
+`recent_status`) hand it to the AI app. They are read-only, need no approval and
+never reach your Mac. They are tools rather than MCP notifications because
+Claude's web, desktop and phone apps do nothing with an unasked push today
+([details](./relay/README.md#status-pushes-ci-runs-and-releases)).
+
+```mermaid
+flowchart LR
+  G["GitHub"] -- "signed POST /hooks/github" --> R["Relay: status feed"]
+  A["Claude"] -- "wait_for_status" --> R
+```
+
 ## Where it is heading
 
 The design makes vrelay a bridge to any tool server on your Mac, not just

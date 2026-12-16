@@ -82,6 +82,7 @@ use crate::oauth;
 use crate::parked::Delivery;
 use crate::ratelimit::{RateLimit, CALLS_PER_MINUTE_PER_USER, RATE_BURST};
 use crate::registry::{ConnectionId, Registry, ACK_TIMEOUT, RECONNECT_GRACE};
+use crate::status::StatusFeed;
 use crate::store::{Store, StoreError, UNAVAILABLE_MESSAGE};
 use crate::{hex, log_event, random_id, uuid_v4, LogSink};
 
@@ -379,6 +380,14 @@ pub struct App {
     pub(crate) token_limit: RateLimit,
     /// App sign-ins in progress, consents waiting and codes handed out.
     pub(crate) pending: crate::oauth::Pending,
+    /// Status pushes' feed, when they are on (`STATUS_REPOS` and
+    /// `GITHUB_WEBHOOK_SECRET`): `/hooks/github` fills it, the MCP status
+    /// tools read it.
+    pub(crate) status: Option<Arc<StatusFeed>>,
+    /// Deliveries to `/hooks/github` per source address: 600 a minute, a
+    /// burst of 120. GitHub sends from a few shared addresses; unsigned
+    /// floods are refused before the body is read in full.
+    pub(crate) hook_limit: RateLimit,
     mcp: Mcp,
     sessions: Mutex<HashMap<String, Session>>,
     pub(crate) timing: Timing,
@@ -418,19 +427,29 @@ impl App {
         let rate_clock = timing.rate_clock;
         let limit =
             |per_minute, burst| RateLimit::with_clock(per_minute, burst, Arc::new(rate_clock));
+        let status = settings
+            .status_hooks
+            .as_ref()
+            .map(|h| Arc::new(StatusFeed::new(h.routes.clone())));
+        let mut mcp_server = Mcp::new(
+            registry.clone(),
+            timing.call_budget,
+            log.clone(),
+            store.clone(),
+        )
+        .with_rate_limit(limit(timing.calls_per_minute, timing.rate_burst))
+        .with_parking(
+            timing.approval_reply,
+            timing.rejoin_window,
+            timing.parked_result,
+        );
+        if let Some(feed) = &status {
+            mcp_server = mcp_server.with_status(feed.clone());
+        }
         Arc::new(App {
-            mcp: Mcp::new(
-                registry.clone(),
-                timing.call_budget,
-                log.clone(),
-                store.clone(),
-            )
-            .with_rate_limit(limit(timing.calls_per_minute, timing.rate_burst))
-            .with_parking(
-                timing.approval_reply,
-                timing.rejoin_window,
-                timing.parked_result,
-            ),
+            mcp: mcp_server,
+            status,
+            hook_limit: limit(600, 120),
             settings,
             mcp_verifier: Arc::new(mcp),
             connector_verifier: Arc::new(connector),
@@ -869,9 +888,119 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
             ),
         ),
         (Method::POST, "/devices") => register_device(app, req).await,
+        (_, crate::status::HOOK_PATH) => github_hook(app, req).await,
         (Method::GET, "/connect") => upgrade(app, req).await,
         (_, "/devices") | (_, "/connect") => text(StatusCode::METHOD_NOT_ALLOWED, "wrong method"),
         _ => not_found(),
+    }
+}
+
+// ------------------------------------------------------------ GitHub hook
+
+/// `POST /hooks/github`: GitHub's word that a CI run finished or a release
+/// was published. Answers 404 while status pushes are off. A delivery counts
+/// only with a valid `X-Hub-Signature-256` for the configured secret; it is
+/// then handed to the people routed to its repository. Nothing here starts
+/// anything: the event is kept for the status tools to read.
+async fn github_hook(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
+    let (Some(hooks), Some(feed)) = (app.settings.status_hooks.as_ref(), app.status.clone()) else {
+        return not_found();
+    };
+    if req.method() != Method::POST {
+        let mut r = text(StatusCode::METHOD_NOT_ALLOWED, "POST only");
+        r.headers_mut()
+            .insert(header::ALLOW, HeaderValue::from_static("POST"));
+        return r;
+    }
+    let refused = |reason: &'static str, status: StatusCode, msg: &'static str| {
+        app.log("status_hook_refused", json!({"reason": reason}));
+        text(status, msg)
+    };
+    if let Err(retry) = app.hook_limit.check(&oauth::client_key(&req)) {
+        let mut r = refused("rate_limited", StatusCode::TOO_MANY_REQUESTS, "slow down");
+        let secs = retry.after.as_secs_f64().ceil().max(1.0) as u64;
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from(secs));
+        return r;
+    }
+    // Copied out before the body is read: GitHub's own labels, checked to be
+    // short and plain before they are used or logged.
+    let plain = |v: Option<&str>, max: usize| {
+        v.filter(|s| {
+            !s.is_empty()
+                && s.len() <= max
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .map(String::from)
+    };
+    let event = plain(
+        header_str(&req, header::HeaderName::from_static("x-github-event")),
+        64,
+    );
+    let delivery = plain(
+        header_str(&req, header::HeaderName::from_static("x-github-delivery")),
+        64,
+    );
+    let signature =
+        header_str(&req, header::HeaderName::from_static("x-hub-signature-256")).map(String::from);
+    let body = match read_body(
+        req.into_body(),
+        crate::status::MAX_HOOK_BODY_BYTES,
+        app.timing.body_timeout,
+    )
+    .await
+    {
+        Ok(b) => b,
+        Err(resp) => {
+            app.log("status_hook_refused", json!({"reason": "body"}));
+            return *resp;
+        }
+    };
+    if !crate::status::signature_ok(
+        hooks.secret.expose().as_bytes(),
+        &body,
+        signature.as_deref(),
+    ) {
+        return refused("bad_signature", StatusCode::UNAUTHORIZED, "bad signature");
+    }
+    let Ok(payload) = serde_json::from_slice::<Value>(&body) else {
+        return refused(
+            "not_json",
+            StatusCode::BAD_REQUEST,
+            "send JSON: set the hook's content type to application/json",
+        );
+    };
+    // After the signature check, so only GitHub can fill the list.
+    if let Some(id) = &delivery {
+        if !feed.first_delivery(id) {
+            app.log(
+                "status_hook",
+                json!({"event": event, "outcome": "redelivery"}),
+            );
+            return text(StatusCode::OK, "already seen");
+        }
+    }
+    match crate::status::parse(event.as_deref(), &payload, SystemTime::now()) {
+        crate::status::Parsed::Ping => {
+            app.log("status_hook", json!({"event": "ping", "outcome": "pong"}));
+            text(StatusCode::OK, "pong")
+        }
+        crate::status::Parsed::Ignored(why) => {
+            app.log("status_hook", json!({"event": event, "outcome": why}));
+            text(StatusCode::ACCEPTED, "ignored")
+        }
+        crate::status::Parsed::Event(e) => {
+            let (kind, repo, result) = (e.kind.label(), e.repo.clone(), e.result.clone());
+            let delivered_to = feed.publish(*e);
+            app.log(
+                "status_hook",
+                json!({"event": event, "outcome": if delivered_to == 0 { "not_routed" } else { "kept" },
+                       "kind": kind, "repo": repo, "result": result,
+                       "delivered_to": delivered_to}),
+            );
+            text(StatusCode::ACCEPTED, "kept")
+        }
     }
 }
 

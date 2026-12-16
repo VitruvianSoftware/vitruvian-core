@@ -25,6 +25,9 @@
 pub mod clients;
 mod consent;
 mod http;
+/// The rate-limit key for a request (its caller's address), shared with the
+/// GitHub hook.
+pub(crate) use self::http::client_key;
 pub mod pending;
 pub mod seal;
 #[cfg(test)]

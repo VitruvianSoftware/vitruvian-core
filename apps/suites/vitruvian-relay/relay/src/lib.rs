@@ -32,6 +32,7 @@ pub mod oauth;
 pub mod parked;
 pub mod ratelimit;
 pub mod registry;
+pub mod status;
 pub mod store;
 #[doc(hidden)]
 pub mod store_contract;
