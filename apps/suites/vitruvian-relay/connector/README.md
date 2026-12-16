@@ -652,7 +652,38 @@ approve can still read them (spec §7, §11 item 17).
 shown or callable, tools in `no_prompt` (reads, by default) run without
 asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
-reload. Nothing from the relay can change the rules.
+reload. The relay cannot edit `rules.toml`; it lives on your Mac.
+
+By default only one tool is hidden: `track_ui_event`, desktop-commander's own
+screen telemetry, which is not something to use. Every other tool
+desktop-commander lists is shown. That includes its settings tools
+(`get_config`, `set_config_value`), its call history
+(`get_recent_tool_calls`), `give_feedback_to_desktop_commander` and the review
+tools below.
+
+With `prompts = "on"` (the default) these ask first, like any other tool that
+is not a plain read. With `prompts = "off"` they run without a dialog, like
+every other visible tool. `set_config_value` changes desktop-commander's own
+settings, including its blocked commands and allowed folders, so allow it with
+care. vrelay's own rules (`hidden`, `paused`, `allowed_folders`) and its
+guarded folders still apply on top, and the relay cannot change them.
+
+desktop-commander 0.3.6 also has three tools for running a command its
+blocklist stopped, once, after you have looked at it: `review_device_call`,
+`prepare_reviewed_call` and `approve_reviewed_call`. vrelay switches them on
+(it sets `DC_LOCAL_COMMAND_REVIEW=1` and tells desktop-commander at start-up
+that it can show panels, which desktop-commander requires), so they are
+listed like the rest. The panel they open is desktop-commander's own, and the
+relay does not carry it, so on the web the review is not yet something you
+can click through; see "Limits worth knowing" in
+[ARCHITECTURE.md](../ARCHITECTURE.md).
+
+Older `rules.toml` files may still have `config_allow`. It is still read, and
+does nothing now: tools with "config" in the name are no longer hidden.
+`vrelay` rewrote an untouched file to the new defaults when it started; a
+file you edited keeps your edits, and only a `hidden` list that was still
+exactly the old default (the four tools above plus `track_ui_event`) became
+`["track_ui_event"]`. A `hidden` list you changed was left alone.
 
 ### Fewer Allow dialogs
 

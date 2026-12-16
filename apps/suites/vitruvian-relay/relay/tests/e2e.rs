@@ -856,7 +856,7 @@ async fn hello_welcome_call_result() {
     assert_eq!((text.as_str(), is_error), ("ran ls", false));
     assert_eq!(c.tools.ran("start_process"), 1);
     // A hidden tool is refused on the Mac, whatever the relay forwards.
-    let (text, is_error) = mcp.call("set_config_value", json!({})).await;
+    let (text, is_error) = mcp.call("track_ui_event", json!({})).await;
     assert!(
         is_error && text.contains("Refused on the computer"),
         "{text}"

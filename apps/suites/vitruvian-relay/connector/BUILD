@@ -180,7 +180,7 @@ rust_test(
     crate = ":vitruvian_relay_connector",
     data = [
         "release-please-config.json",
-        "testdata/dc-0.3.4-tools.json",
+        "testdata/dc-0.3.6-tools.json",
         ":fake_agent",
         ":fake_courier",
         ":fake_mcp",

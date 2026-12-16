@@ -107,7 +107,9 @@ meant as a copy of that service. Its aim is to be a bridge to whatever tool
 servers you run on your Mac, with desktop-commander as the first. Today:
 
 - **Your Mac makes the safety decisions.** Your rules, hidden tools and the
-  Allow dialog run in vrelay, and nothing from the relay can loosen them.
+  Allow dialog run in vrelay, and the relay cannot edit them. Every
+  desktop-commander tool is listed, settings tools and call history
+  included; they ask first like any tool that is more than a read.
 - **The relay keeps no call content**, only tool names, sizes, times and
   outcomes.
 - **Calls arrive straight away** over the connection your Mac keeps open, with
@@ -206,6 +208,14 @@ the first time a call needs it.
   (sign-in, rules, logs, and desktop-commander's own log) are refused, and a
   search rooted above them asks. But a search or terminal command you approve
   can still read them ([Files](./connector/README.md#files)).
+- **The AI can change desktop-commander's own settings.** `get_config` and
+  `set_config_value` are listed like any other tool, and an approved
+  `set_config_value` can change what desktop-commander blocks or allows. That
+  does not reach vrelay's own rules or folders, which are checked first on your
+  Mac, but read each settings change before you allow it.
+- **desktop-commander's command review has no panel on the web yet.** Its three
+  review tools (`review_device_call` and two more) are listed, but the panel
+  they open is served by desktop-commander and the relay does not carry it.
 - **Text the AI reads can steer it.** A web page or file can tell the AI to run
   a command. The rules and the Allow dialog are the defence, so read what you
   approve.

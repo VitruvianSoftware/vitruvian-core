@@ -32,7 +32,7 @@ text, so headlines and captions go on top in whatever layout uses them.
 |---|---|---|
 | [hero.jpg](./hero.jpg) (16:9) | A phone and a browser reach a laptop through a shield | Page headers, social cards, the README |
 | [approval.jpg](./approval.jpg) (4:3) | A request from a chat lands as an Allow/Deny dialog on the Mac | "You approve every action" |
-| [rules-locked.jpg](./rules-locked.jpg) (4:3) | A robot hand stopped short of locked settings | "The AI can't change its own rules" |
+| [rules-locked.jpg](./rules-locked.jpg) (4:3) | A robot hand stopped short of a locked rules panel (your `rules.toml`, which only you edit) | "Your rules live on your Mac, not in the cloud" |
 | [pause.jpg](./pause.jpg) (4:3) | A switch turned off and the link broken | "Pause everything with one switch" |
 | [mark.jpg](./mark.jpg) (1:1) | A shield medallion in a tile | Avatars and listing tiles. Not a finished app icon: it has a background, not transparency |
 
