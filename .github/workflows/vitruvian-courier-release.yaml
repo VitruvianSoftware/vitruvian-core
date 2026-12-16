@@ -104,12 +104,24 @@ jobs:
 
       # REQUIRE_SIGNING: a release signed ad hoc would not open on anyone's Mac,
       # so missing signing secrets fail here rather than ship.
+      #
+      # Every `bazel run` on this Mac passes --config=macos-app, the flag the
+      # publisher's own build uses: without it the Rust launcher links with the
+      # hermetic @llvm_toolchain, so the runner downloads and extracts LLVM for
+      # nothing and the next build discards the analysis cache. The cache flags
+      # are added only when the BuildBuddy key is there.
       - name: Import the signing identity
         env:
           SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
           REQUIRE_SIGNING: "1"
-        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app "${cache_flags[@]}" //apps/desktop/vitruvian-atrium:ci_setup_signing
 
       - name: Mint App token for the Homebrew tap
         id: tap-token
@@ -135,7 +147,12 @@ jobs:
           COURIER_TELEGRAM_API_HASH: ${{ secrets.COURIER_TELEGRAM_API_HASH }}
           # KLIPY's key for GIF search, built into the app as Resources/KlipyApp.plist. Optional; never printed.
           COURIER_KLIPY_API_KEY: ${{ secrets.COURIER_KLIPY_API_KEY }}
-        run: bazel run //apps/desktop/vitruvian-courier/app:publish
+        run: |
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app "${cache_flags[@]}" //apps/desktop/vitruvian-courier/app:publish
 
       # The job's last word, and not the publishing script's: ask GitHub what
       # the release holds (Vitruvian Speaker 1.12.0 and 1.13.0 were published with no
@@ -144,9 +161,14 @@ jobs:
         env:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         run: |
           version="${TAG#vitruvian-courier-v}"
-          bazel run //tools/desktop-package:package-desktop -- --verify-only \
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app "${cache_flags[@]}" //tools/desktop-package:package-desktop -- --verify-only \
             --app-name "Vitruvian Courier" --version "${version}" --tag "${TAG}" \
             --require-asset "VitruvianCourier-${version}-tool.zip"
           gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets \

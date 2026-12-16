@@ -103,7 +103,7 @@ runs:
         fi
         # The contents/<hash> dir that actually holds clang after the build
         # (empty when this lane never needed LLVM).
-        LIVE=$("$STAGE_BIN" live "${LLVM_CACHE_CONTENTS:-/home/runner/.cache/bazel-repo/contents}")
+        LIVE=$("$STAGE_BIN" live "${LLVM_CACHE_CONTENTS:-${HOME}/.cache/bazel-repo/contents}")
         # A missing $PIN is the ordinary cache-miss state; the step runs under
         # `bash -e -o pipefail`, so never let `ls` of an absent dir kill it.
         POST_COUNT=$( { [ -n "$PIN" ] && ls "$PIN" 2>/dev/null || true; } | wc -l | tr -d ' ')

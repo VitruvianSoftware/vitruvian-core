@@ -421,7 +421,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
         # replaces packages/peripherals/publish.sh
-        run: bazel run //packages/peripherals:publish
+        run: bazel run --config=macos-app //packages/peripherals:publish
 
   # PROMOTION rung 1/1 — release-gated on a gravastar-mouse-v* release, never reached by a push.
   gravastar-mouse-publish-production:
@@ -463,7 +463,7 @@ jobs:
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
           HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}
         # replaces packages/peripherals/publish.sh
-        run: bazel run //packages/peripherals:publish
+        run: bazel run --config=macos-app //packages/peripherals:publish
 
   # ======== unit: oauth-user-inspector → development → nonproduction → production ========
   # Declared in apps/web/oauth-user-inspector/infra/app/BUILD; break-glass target: //apps/web/oauth-user-inspector/infra/app:deploy
@@ -1248,7 +1248,7 @@ jobs:
         env:
           SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
-        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:ci_setup_signing
 
       - name: Build, package and publish the DMG
         env:
@@ -1262,7 +1262,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}
           REQUIRE_NOTARIZATION: "1"
-        run: bazel run //apps/desktop/vitruvian-atrium:publish
+        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:publish
 
   # PROMOTION rung 1/1 — release-gated on a vitruvian-atrium-v* release, never reached by a push.
   vitruvian-atrium-production:
@@ -1291,7 +1291,7 @@ jobs:
         env:
           SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
-        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:ci_setup_signing
 
       - name: Mint App token for the Homebrew tap
         id: tap-token
@@ -1314,7 +1314,7 @@ jobs:
           NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}
           REQUIRE_NOTARIZATION: "1"
-        run: bazel run //apps/desktop/vitruvian-atrium:publish
+        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:publish
 
   # ======== unit: vitruvian-deck → beta → production ========
   # Declared in apps/embedded/vitruvian-deck/BUILD; break-glass target: //apps/embedded/vitruvian-deck:publish

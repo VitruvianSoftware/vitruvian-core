@@ -122,13 +122,15 @@ runs:
   steps:
     # The only place the two folders are named. Exported to the job env too,
     # so the llvm-cache-tripwire composite stages into the same stage folder
-    # without every caller passing it through.
+    # without every caller passing it through. Rooted at $HOME, the same root
+    # setup-bazel gives the repository cache, so a macOS runner
+    # (/Users/runner) finds them as well as a Linux one (/home/runner).
     - name: Resolve LLVM cache paths
       id: paths
       shell: bash
       run: |
-        stage=/home/runner/.cache/llvm-contents-stage
-        contents=/home/runner/.cache/bazel-repo/contents
+        stage="${HOME}/.cache/llvm-contents-stage"
+        contents="${HOME}/.cache/bazel-repo/contents"
         echo "stage=$stage" >> "$GITHUB_OUTPUT"
         echo "contents=$contents" >> "$GITHUB_OUTPUT"
         echo "LLVM_CACHE_STAGE=$stage" >> "$GITHUB_ENV"

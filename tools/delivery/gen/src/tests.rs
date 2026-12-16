@@ -1068,6 +1068,39 @@ fn vitruvian_atrium_beta_and_production_both_notarize() {
 }
 
 #[test]
+fn mac_runner_bazel_runs_use_the_apple_toolchain() {
+    // A Mac-runner `bazel run` without --config=macos-app links its Rust
+    // launcher with the hermetic @llvm_toolchain, which the runner then
+    // downloads and extracts for nothing.
+    for unit in ["vitruvian-atrium", "gravastar-mouse-publish"] {
+        let units: Vec<Unit> = fixtures().into_iter().filter(|u| u.name == unit).collect();
+        assert_eq!(units.len(), 1, "{unit} fixture");
+        let rendered = must_render(&units, 2);
+        // Only steps in jobs that run on a Mac; the orchestrate jobs run on
+        // Linux and must not pick the flag up.
+        let mut on_mac = false;
+        let mut runs: Vec<&str> = Vec::new();
+        for line in rendered.lines().map(str::trim) {
+            if let Some(runner) = line.strip_prefix("runs-on: ") {
+                on_mac = runner.starts_with("xcode-") || runner.starts_with("macos-");
+            } else if on_mac && line.starts_with("run: bazel run ") {
+                runs.push(line);
+            }
+        }
+        assert!(
+            !runs.is_empty(),
+            "{unit} renders no Mac-runner bazel run step"
+        );
+        for run in runs {
+            assert!(
+                run.starts_with("run: bazel run --config=macos-app //"),
+                "{unit}: Mac-runner step must pass --config=macos-app: {run}"
+            );
+        }
+    }
+}
+
+#[test]
 fn tinkerglass_rungs_render_beta_and_production_publish() {
     let tg: Vec<Unit> = fixtures()
         .into_iter()

@@ -207,12 +207,24 @@ jobs:
 
       # REQUIRE_SIGNING: an app signed ad hoc would not open on anyone's Mac,
       # so missing signing secrets fail here rather than ship.
+      #
+      # Every `bazel run` on this Mac passes --config=macos-app, the flag the
+      # publisher's own macOS build uses: without it the Rust launcher links
+      # with the hermetic @llvm_toolchain, so the runner downloads and extracts
+      # LLVM for nothing. The cache flags are added only when the BuildBuddy
+      # key is there.
       - name: Import the signing identity
         env:
           SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
           REQUIRE_SIGNING: "1"
-        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+          BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+        run: |
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app "${cache_flags[@]}" //apps/desktop/vitruvian-atrium:ci_setup_signing
 
       - name: Mint App token for the Homebrew tap
         id: tap-token
@@ -232,7 +244,12 @@ jobs:
           NOTARY_API_KEY_P8: ${{ secrets.VITRUVIAN_NOTARY_API_KEY_P8 }}
           NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}
           NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}
-        run: bazel run //apps/suites/vitruvian-wand/build/release:publish -- macos
+        run: |
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app "${cache_flags[@]}" //apps/suites/vitruvian-wand/build/release:publish -- macos
 
   # The release's last word, and not the publishing scripts': ask GitHub what
   # the release holds (Vitruvian Speaker 1.12.0 and 1.13.0 were published with
