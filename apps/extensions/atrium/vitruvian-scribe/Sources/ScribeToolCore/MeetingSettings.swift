@@ -93,6 +93,7 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
     case openAI
     case gemini
     case openRouter
+    case omlx
     case ollama
     case off
 
@@ -106,12 +107,13 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
         case .openAI: return "OpenAI API key"
         case .gemini: return "Google Gemini API key"
         case .openRouter: return "OpenRouter API key"
+        case .omlx: return "oMLX (local)"
         case .ollama: return "Ollama (local)"
         case .off: return "Off"
         }
     }
 
-    /// The model used when the person has not named one. Empty: the CLI's own default.
+    /// The model used when the person has not named one. Empty: the CLI's own default or auto-discovered.
     public var defaultModel: String {
         switch self {
         case .anthropic: return "claude-opus-5-5"
@@ -119,7 +121,7 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
         case .gemini: return "gemini-2.5-flash"
         case .openRouter: return "openrouter/auto"
         case .ollama: return "llama3.2"
-        case .automatic, .appleIntelligence, .claudeCode, .antigravity, .off: return ""
+        case .automatic, .appleIntelligence, .claudeCode, .antigravity, .omlx, .off: return ""
         }
     }
 
@@ -138,7 +140,17 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
         case .openAI: return "openai"
         case .gemini: return "gemini"
         case .openRouter: return "openrouter"
+        case .omlx: return "omlx"
         default: return nil
+        }
+    }
+
+    /// Whether an API key must be configured in `SecretStore` or environment variables.
+    /// `omlx` accepts an optional key (auto-read from `~/.omlx/settings.json` or unauthenticated on loopback).
+    public var requiresAPIKey: Bool {
+        switch self {
+        case .anthropic, .openAI, .gemini, .openRouter: return true
+        default: return false
         }
     }
 
@@ -149,6 +161,7 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
         case .openAI: return ["OPENAI_API_KEY"]
         case .gemini: return ["GEMINI_API_KEY", "GOOGLE_API_KEY"]
         case .openRouter: return ["OPENROUTER_API_KEY"]
+        case .omlx: return ["OMLX_API_KEY"]
         default: return []
         }
     }
@@ -156,7 +169,7 @@ public enum SummaryProviderKind: String, Codable, Equatable, Sendable, CaseItera
     /// Whether the transcript leaves this Mac.
     public var sendsTranscriptOffDevice: Bool {
         switch self {
-        case .automatic, .appleIntelligence, .ollama, .off: return false
+        case .automatic, .appleIntelligence, .omlx, .ollama, .off: return false
         default: return true
         }
     }
@@ -194,6 +207,7 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
     /// Model per provider (`SummaryProviderKind.rawValue`), when not the default.
     public var summaryModels: [String: String] = [:]
     public var ollamaBaseURL: String = "http://localhost:11434"
+    public var omlxBaseURL: String = "http://127.0.0.1:8000/v1"
 
     public init() {}
 
@@ -201,7 +215,7 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
         case speechModel, diarizationModel, diarizeMicrophone, liveSpeakers, suppressEcho, retention, keepAudio
         case compressAudio, autoExport, exportFolder, detection, useCalendar, detectWebCalls, stopWhenCallEnds
         case summaryProvider
-        case autoSummarize, summaryModels, ollamaBaseURL
+        case autoSummarize, summaryModels, ollamaBaseURL, omlxBaseURL
     }
 
     /// Tolerant: a missing or unknown value keeps its default, so an older or newer file never
@@ -228,6 +242,7 @@ public struct MeetingSettings: Codable, Equatable, Sendable {
         autoSummarize = (try? c.decodeIfPresent(Bool.self, forKey: .autoSummarize)) ?? d.autoSummarize
         summaryModels = (try? c.decodeIfPresent([String: String].self, forKey: .summaryModels)) ?? d.summaryModels
         ollamaBaseURL = (try? c.decodeIfPresent(String.self, forKey: .ollamaBaseURL)) ?? d.ollamaBaseURL
+        omlxBaseURL = (try? c.decodeIfPresent(String.self, forKey: .omlxBaseURL)) ?? d.omlxBaseURL
     }
 
     public func summaryModel(for kind: SummaryProviderKind) -> String {

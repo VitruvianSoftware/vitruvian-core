@@ -20,6 +20,9 @@
 
 import ColabGPU
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import VitruvianToolKit
 import VitruvianToolProtocol
 import XCTest
@@ -1238,4 +1241,415 @@ final class MeetingCoreTests: XCTestCase {
         if case .page = answer {} else { XCTFail("settings redraw") }
         XCTAssertEqual(fixture.settingsStore.load().retention, .month)
     }
+
+    // MARK: oMLX
+
+    func testOMLXSettingsPropertiesCodableRoundTripAndBackwardsCompatibility() throws {
+        XCTAssertEqual(SummaryProviderKind.omlx.title, "oMLX (local)")
+        XCTAssertEqual(SummaryProviderKind.omlx.defaultModel, "")
+        XCTAssertTrue(SummaryProviderKind.omlx.hasModelChoice)
+        XCTAssertEqual(SummaryProviderKind.omlx.secretKey, "omlx")
+        XCTAssertEqual(SummaryProviderKind.omlx.environmentKeys, ["OMLX_API_KEY"])
+        XCTAssertFalse(SummaryProviderKind.omlx.requiresAPIKey)
+        XCTAssertFalse(SummaryProviderKind.omlx.sendsTranscriptOffDevice)
+        XCTAssertTrue(SummaryProviderKind.anthropic.requiresAPIKey)
+        XCTAssertTrue(SummaryProviderKind.openAI.requiresAPIKey)
+        XCTAssertTrue(SummaryProviderKind.gemini.requiresAPIKey)
+        XCTAssertTrue(SummaryProviderKind.openRouter.requiresAPIKey)
+        XCTAssertFalse(SummaryProviderKind.ollama.requiresAPIKey)
+
+        let defaults = MeetingSettings()
+        XCTAssertEqual(defaults.omlxBaseURL, "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(defaults.summaryModel(for: .omlx), "")
+
+        // Backwards compatibility: older settings files without `omlxBaseURL` keep the default.
+        let legacyJSON = #"{"summaryProvider":"ollama","ollamaBaseURL":"http://localhost:11434"}"#
+        let legacyDecoded = try JSONDecoder().decode(MeetingSettings.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(legacyDecoded.omlxBaseURL, "http://127.0.0.1:8000/v1")
+
+        // Round-trip + Equatable for `.omlx`.
+        var original = MeetingSettings()
+        original.summaryProvider = .omlx
+        original.omlxBaseURL = "http://mac-studio.local:8000/v1"
+        original.summaryModels["omlx"] = "Qwen4-35B-A3B"
+        let data = try JSONEncoder().encode(original)
+        let roundTripped = try JSONDecoder().decode(MeetingSettings.self, from: data)
+        XCTAssertEqual(roundTripped, original)
+        XCTAssertEqual(roundTripped.summaryModel(for: .omlx), "Qwen4-35B-A3B")
+
+        let notesWithModel = MeetingNotes(provider: SummaryProviderKind.omlx.rawValue, model: "Qwen4-35B-A3B",
+                                          generatedAt: fixedStart)
+        XCTAssertEqual(MeetingFormat.providerCredit(notesWithModel), "oMLX (Qwen4-35B-A3B)")
+        let notesWithoutModel = MeetingNotes(provider: SummaryProviderKind.omlx.rawValue, model: nil,
+                                             generatedAt: fixedStart)
+        XCTAssertEqual(MeetingFormat.providerCredit(notesWithoutModel), "oMLX")
+    }
+
+    func testOMLXURLNormalizationAndGeneratorDefaults() throws {
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("").absoluteString, "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("   ").absoluteString, "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("http://127.0.0.1:8000").absoluteString,
+                       "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("http://127.0.0.1:8000/").absoluteString,
+                       "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("http://127.0.0.1:8000/v1").absoluteString,
+                       "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("http://127.0.0.1:8000/v1///").absoluteString,
+                       "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(try MeetingNotesProviders.normalizedOMLXBaseURL("http://studio.local:9000/").absoluteString,
+                       "http://studio.local:9000/v1")
+        XCTAssertThrowsError(try MeetingNotesProviders.normalizedOMLXBaseURL("not a url")) {
+            XCTAssertTrue(($0 as? MeetingNotesError)?.errorDescription?.contains("oMLX address") == true)
+        }
+        XCTAssertThrowsError(try MeetingNotesProviders.normalizedOMLXBaseURL("localhost:8000"))
+
+        let folder = try tempFolder()
+        let secrets = SecretStore(dataFolder: folder, environment: [:])
+        var settings = MeetingSettings()
+        settings.summaryProvider = .omlx
+        settings.omlxBaseURL = "http://studio.local:8000/"
+        XCTAssertEqual(MeetingNotesProviders.effectiveKind(settings, appleIntelligenceAvailable: false), .omlx)
+
+        let generator = try MeetingNotesProviders.generator(for: .omlx, settings: settings, secrets: secrets, home: folder)
+        let openAI = try XCTUnwrap(generator as? OpenAICompatibleGenerator)
+        XCTAssertEqual(openAI.baseURL.absoluteString, "http://studio.local:8000/v1")
+        XCTAssertEqual(openAI.maxTranscriptChars, 150_000)
+        XCTAssertEqual(openAI.name, "oMLX")
+        XCTAssertEqual(openAI.model, "")
+        XCTAssertEqual(openAI.credit, "oMLX")
+        XCTAssertNil(openAI.apiKey)
+        let req = try openAI.request(instructions: "I", prompt: "P", model: "Qwen4-35B-A3B")
+        XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+
+        settings.summaryModels["omlx"] = "Qwen4-35B-A3B"
+        let named = try MeetingNotesProviders.generator(for: .omlx, settings: settings, secrets: secrets, home: folder)
+        XCTAssertEqual(named.credit, "oMLX (Qwen4-35B-A3B)")
+    }
+
+    func testOMLXAPIKeyResolutionPriority() throws {
+        let folder = try tempFolder()
+        let omlxDir = folder.appendingPathComponent(".omlx", isDirectory: true)
+        try FileManager.default.createDirectory(at: omlxDir, withIntermediateDirectories: true)
+        let omlxSettings = omlxDir.appendingPathComponent("settings.json")
+
+        // No key anywhere -> nil.
+        let emptySecrets = SecretStore(dataFolder: folder, environment: [:])
+        XCTAssertNil(MeetingNotesProviders.resolveOMLXAPIKey(secrets: emptySecrets, home: folder))
+
+        // Empty/whitespace api_key in ~/.omlx/settings.json -> nil.
+        try Data(#"{"auth":{"api_key":"   "}}"#.utf8).write(to: omlxSettings)
+        XCTAssertNil(MeetingNotesProviders.resolveOMLXAPIKey(secrets: emptySecrets, home: folder))
+
+        // ~/.omlx/settings.json provides auth.api_key when no secret or env var is set.
+        try Data(#"{"auth":{"api_key":"omlx-file-key"}}"#.utf8).write(to: omlxSettings)
+        XCTAssertEqual(MeetingNotesProviders.resolveOMLXAPIKey(secrets: emptySecrets, home: folder), "omlx-file-key")
+
+        // OMLX_API_KEY env var beats ~/.omlx/settings.json.
+        let envSecrets = SecretStore(dataFolder: folder, environment: ["OMLX_API_KEY": "omlx-env-key"])
+        XCTAssertEqual(MeetingNotesProviders.resolveOMLXAPIKey(secrets: envSecrets, home: folder), "omlx-env-key")
+
+        // Saved SecretStore key beats both OMLX_API_KEY and ~/.omlx/settings.json.
+        try envSecrets.setKey("omlx-saved-key", for: .omlx)
+        XCTAssertEqual(MeetingNotesProviders.resolveOMLXAPIKey(secrets: envSecrets, home: folder), "omlx-saved-key")
+
+        // Generator receives the resolved key and sets Bearer auth header.
+        var settings = MeetingSettings()
+        settings.summaryProvider = .omlx
+        let gen = try XCTUnwrap(
+            try MeetingNotesProviders.generator(for: .omlx, settings: settings, secrets: envSecrets, home: folder)
+                as? OpenAICompatibleGenerator)
+        XCTAssertEqual(gen.apiKey, "omlx-saved-key")
+        XCTAssertEqual(try gen.request(instructions: "I", prompt: "P", model: "m").value(forHTTPHeaderField: "Authorization"),
+                       "Bearer omlx-saved-key")
+    }
+
+    func testOMLXFirstChatModelSelectionFiltersNonChatTypes() {
+        let mixedPayload = """
+            {
+              "object": "list",
+              "data": [
+                {"id": "whisper-large-v3-turbo", "model_type": "audio_stt"},
+                {"id": "kokoro-82m", "model_type": "audio_tts"},
+                {"id": "qwen3-embedding-0.6b", "model_type": "embedding"},
+                {"id": "bge-reranker-v2", "model_type": "reranker"},
+                {"id": "Qwen4-35B-A3B", "model_type": "llm"},
+                {"id": "second-chat-model", "model_type": "llm"}
+              ]
+            }
+            """
+        XCTAssertEqual(OpenAICompatibleGenerator.firstChatModel(in: Data(mixedPayload.utf8)), "Qwen4-35B-A3B")
+
+        let noTypePayload = #"{"data":[{"id":"mlx-community/Llama-4"}]}"#
+        XCTAssertEqual(OpenAICompatibleGenerator.firstChatModel(in: Data(noTypePayload.utf8)), "mlx-community/Llama-4")
+
+        let nonChatOnly = """
+            {"data":[
+              {"id":"tts","model_type":"audio_tts"},
+              {"id":"stt","model_type":"audio_stt"},
+              {"id":"emb","model_type":"embedding"},
+              {"id":"rr","model_type":"reranker"}
+            ]}
+            """
+        XCTAssertNil(OpenAICompatibleGenerator.firstChatModel(in: Data(nonChatOnly.utf8)))
+        XCTAssertNil(OpenAICompatibleGenerator.firstChatModel(in: Data(#"{"data":[]}"#.utf8)))
+    }
+
+    func testOMLXAutoDiscoversModelAndStripsThinkBlocksEndToEnd() async throws {
+        let host = "127.0.0.1"
+        let folder = try tempFolder()
+        let omlxDir = folder.appendingPathComponent(".omlx", isDirectory: true)
+        try FileManager.default.createDirectory(at: omlxDir, withIntermediateDirectories: true)
+        try Data(#"{"auth":{"api_key":"omlx-auto-key"}}"#.utf8)
+            .write(to: omlxDir.appendingPathComponent("settings.json"))
+
+        // Non-loopback URLs must never inherit ~/.omlx/settings.json's local API key,
+        // and non-HTTP(S) schemes must be rejected.
+        let remoteURL = try MeetingNotesProviders.normalizedOMLXBaseURL("https://remote-omlx.example/v1")
+        XCTAssertNil(MeetingNotesProviders.resolveOMLXAPIKey(
+            secrets: SecretStore(dataFolder: folder, environment: [:]),
+            baseURL: remoteURL,
+            home: folder))
+        XCTAssertThrowsError(try MeetingNotesProviders.normalizedOMLXBaseURL("file:///tmp/omlx"))
+
+        let seenRequests = LockedBox<[String]>([])
+        StubURLProtocol.register(host: host) { request in
+            let path = request.url?.path ?? ""
+            var list = seenRequests.get()
+            list.append("\(request.httpMethod ?? "") \(path)")
+            seenRequests.set(list)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer omlx-auto-key")
+
+            if path == "/v1/models" {
+                let payload = """
+                    {"data":[
+                      {"id":"whisper-stt","model_type":"audio_stt"},
+                      {"id":"kokoro-tts","model_type":"audio_tts"},
+                      {"id":"qwen-embed","model_type":"embedding"},
+                      {"id":"bge-rerank","model_type":"reranker"},
+                      {"id":"Qwen4-35B-A3B","model_type":"llm"}
+                    ]}
+                    """
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (resp, Data(payload.utf8))
+            }
+            if path == "/v1/chat/completions" {
+                let bodyData = request.httpBody ?? Self.readBodyStream(request)
+                let body = (try? JSONSerialization.jsonObject(with: bodyData)) as? [String: Any]
+                XCTAssertEqual(body?["model"] as? String, "Qwen4-35B-A3B")
+                let replyJSON: [String: Any] = [
+                    "choices": [[
+                        "message": [
+                            "role": "assistant",
+                            "content": "<think>Drafting notes with {braces} inside thinking...</think>\n"
+                                + #"{"title":"Private Sync","summary":"Discussed local MLX notes.","keyPoints":["Single pass"],"decisions":["Use oMLX"],"actionItems":[],"chapters":[{"start":"00:00","title":"Intro"}]}"#,
+                        ],
+                    ]],
+                ]
+                let data = try JSONSerialization.data(withJSONObject: replyJSON)
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                return (resp, data)
+            }
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 404, httpVersion: nil, headerFields: nil)!
+            return (resp, Data())
+        }
+        defer { StubURLProtocol.unregister(host: host) }
+
+        var settings = MeetingSettings()
+        settings.summaryProvider = .omlx
+        settings.omlxBaseURL = "http://\(host):8000"
+        let secrets = SecretStore(dataFolder: folder, environment: [:])
+        let generator = try MeetingNotesProviders.generator(for: .omlx, settings: settings, secrets: secrets,
+                                                            session: StubURLProtocol.makeSession(), home: folder)
+        let segments = [segment(1, .microphone, 0, 4_000, "Let's summarize meetings privately with oMLX.")]
+        let notes = try await MeetingNotesWriter.write(meeting: meeting(), segments: segments, generator: generator,
+                                                       provider: .omlx, model: nil, now: fixedStart)
+        XCTAssertEqual(notes.title, "Private Sync")
+        XCTAssertEqual(notes.summary, "Discussed local MLX notes.")
+        XCTAssertEqual(notes.decisions, ["Use oMLX"])
+        XCTAssertEqual(notes.provider, "omlx")
+        XCTAssertEqual(notes.model, "Qwen4-35B-A3B")
+        XCTAssertEqual(generator.credit, "oMLX (Qwen4-35B-A3B)")
+        XCTAssertEqual(seenRequests.get(), ["GET /v1/models", "POST /v1/chat/completions"])
+    }
+
+    func testOMLXModelDiscoveryErrorsWhenUnreachableOrNoChatModels() async throws {
+        // 1. Unreachable server
+        let unreachableHost = "omlx-unreachable.test"
+        StubURLProtocol.register(host: unreachableHost) { _ in
+            throw URLError(.cannotConnectToHost)
+        }
+        defer { StubURLProtocol.unregister(host: unreachableHost) }
+
+        let unreachableGen = OpenAICompatibleGenerator(
+            baseURL: URL(string: "http://\(unreachableHost):8000/v1")!,
+            apiKey: nil, model: "", name: "oMLX", maxTranscriptChars: 150_000,
+            session: StubURLProtocol.makeSession())
+        do {
+            _ = try await unreachableGen.resolveModel()
+            XCTFail("expected unavailable error")
+        } catch let error as MeetingNotesError {
+            if case .unavailable(let message) = error {
+                XCTAssertTrue(message.contains("Could not reach oMLX"), message)
+            } else {
+                XCTFail("expected .unavailable, got \(error)")
+            }
+        }
+
+        // 2. Only non-chat models loaded
+        let noChatHost = "omlx-nochat.test"
+        StubURLProtocol.register(host: noChatHost) { request in
+            let payload = #"{"data":[{"id":"kokoro","model_type":"audio_tts"},{"id":"embed","model_type":"embedding"}]}"#
+            let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            return (resp, Data(payload.utf8))
+        }
+        defer { StubURLProtocol.unregister(host: noChatHost) }
+
+        let noChatGen = OpenAICompatibleGenerator(
+            baseURL: URL(string: "http://\(noChatHost):8000/v1")!,
+            apiKey: nil, model: "", name: "oMLX", maxTranscriptChars: 150_000,
+            session: StubURLProtocol.makeSession())
+        do {
+            _ = try await noChatGen.resolveModel()
+            XCTFail("expected unavailable error")
+        } catch let error as MeetingNotesError {
+            if case .unavailable(let message) = error {
+                XCTAssertTrue(message.contains("No chat models"), message)
+            } else {
+                XCTFail("expected .unavailable, got \(error)")
+            }
+        }
+    }
+
+    func testThinkTagStrippingHandlesCommonReasoningFormats() {
+        XCTAssertEqual(MeetingNotesWriter.stripThinking("<think>plan {x}</think>\n{\"title\":\"Sync\"}"),
+                       "{\"title\":\"Sync\"}")
+        XCTAssertEqual(MeetingNotesWriter.stripThinking("<THINK>a</THINK>One <think>b</think>Two"), "One Two")
+        XCTAssertEqual(MeetingNotesWriter.stripThinking("prefilled reasoning\n</think>\nFinal answer."),
+                       "Final answer.")
+        XCTAssertEqual(MeetingNotesWriter.stripThinking("<think>unclosed reasoning"), "")
+        XCTAssertEqual(MeetingNotesWriter.stripThinking("Plain summary without tags."), "Plain summary without tags.")
+
+        let jsonWithThink = """
+            <think>
+            Maybe draft {"wrong": true} first.
+            </think>
+            ```json
+            {"title": "Architecture Review", "summary": "Approved local MLX."}
+            ```
+            """
+        let parsed = MeetingNotesWriter.parse(jsonWithThink, provider: .omlx, model: "Qwen4-35B-A3B", now: fixedStart)
+        XCTAssertEqual(parsed.title, "Architecture Review")
+        XCTAssertEqual(parsed.summary, "Approved local MLX.")
+
+        let markdownWithThink = "<think>Thinking...</think>\nPlain markdown summary."
+        let fallback = MeetingNotesWriter.parse(markdownWithThink, provider: .omlx, model: "Qwen4-35B-A3B",
+                                                now: fixedStart)
+        XCTAssertEqual(fallback.summary, "Plain markdown summary.")
+    }
+
+    func testMeetingPagesRendersAndUpdatesOMLXSettings() throws {
+        let fixture = try MeetingFixture()
+        let controller = fixture.controller
+        controller.start()
+
+        // Switch provider to oMLX
+        XCTAssertEqual(controller.settingsEvent(PanelEvent(block: "mset_provider", kind: .change, value: .string("omlx"))),
+                       .render)
+        XCTAssertEqual(controller.settings.summaryProvider, .omlx)
+
+        let blocks = controller.settingsBlocks(choices: true, sections: true)
+        XCTAssertLessThanOrEqual(blocks.count, UILimits.maxBlocks)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let rendered = String(decoding: try encoder.encode(UITree(blocks: blocks)), as: UTF8.self)
+        XCTAssertTrue(rendered.contains("oMLX (local)"), rendered)
+        XCTAssertTrue(rendered.contains("mset_omlx_url"), rendered)
+        XCTAssertTrue(rendered.contains("http://127.0.0.1:8000/v1"), rendered)
+        XCTAssertTrue(rendered.contains("mset_provider_model"), rendered)
+        XCTAssertTrue(rendered.contains("Auto-detect first chat model"), rendered)
+        XCTAssertTrue(rendered.contains("mset_provider_key"), rendered)
+        XCTAssertTrue(rendered.contains("API key (optional)"), rendered)
+        XCTAssertTrue(rendered.contains("~/.omlx/settings.json"), rendered)
+        XCTAssertFalse(rendered.contains("mset_ollama_url"), rendered)
+
+        // Update oMLX address, model, and optional API key
+        XCTAssertEqual(controller.settingsEvent(PanelEvent(block: "mset_omlx_url", kind: .submit,
+                                                           value: .string("  http://mac-studio.local:8000  "))), .render)
+        XCTAssertEqual(controller.settings.omlxBaseURL, "http://mac-studio.local:8000")
+        XCTAssertEqual(fixture.settingsStore.load().omlxBaseURL, "http://mac-studio.local:8000")
+
+        XCTAssertEqual(controller.settingsEvent(PanelEvent(block: "mset_provider_model", kind: .submit,
+                                                           value: .string("Qwen4-35B-A3B"))), .render)
+        XCTAssertEqual(controller.settings.summaryModel(for: .omlx), "Qwen4-35B-A3B")
+
+        XCTAssertEqual(controller.settingsEvent(PanelEvent(block: "mset_provider_key", kind: .submit,
+                                                           value: .string("omlx-secret-9999"))), .render)
+        XCTAssertTrue(controller.env.secrets.hasSavedKey(for: .omlx))
+        let afterKey = String(decoding: try JSONEncoder().encode(UITree(blocks: controller.settingsBlocks(choices: true, sections: true))),
+                              as: UTF8.self)
+        XCTAssertTrue(afterKey.contains("mset_provider_key_clear"), afterKey)
+    }
+
+    private static func readBodyStream(_ request: URLRequest) -> Data {
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4_096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count > 0 { data.append(buffer, count: count) } else { break }
+        }
+        return data
+    }
+}
+
+private final class StubURLProtocol: URLProtocol, @unchecked Sendable {
+    typealias Handler = @Sendable (URLRequest) throws -> (HTTPURLResponse, Data)
+
+    private final class Registry: @unchecked Sendable {
+        let lock = NSLock()
+        var handlers: [String: Handler] = [:]
+    }
+
+    private static let registry = Registry()
+
+    static func register(host: String, handler: @escaping Handler) {
+        registry.lock.withLock { registry.handlers[host] = handler }
+    }
+
+    static func unregister(host: String) {
+        registry.lock.withLock { registry.handlers[host] = nil }
+    }
+
+    static func makeSession() -> URLSession {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        return URLSession(configuration: config)
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool {
+        guard let host = request.url?.host else { return false }
+        return registry.lock.withLock { registry.handlers[host] != nil }
+    }
+
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let host = request.url?.host,
+              let handler = Self.registry.lock.withLock({ Self.registry.handlers[host] }) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotFindHost))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

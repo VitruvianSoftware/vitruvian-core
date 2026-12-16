@@ -35,7 +35,13 @@ public protocol MeetingTextGenerating: Sendable {
     var credit: String { get }
     /// The most transcript characters one call takes; longer transcripts are done in parts.
     var maxTranscriptChars: Int { get }
+    /// The concrete model name used by this generator, if known (including after auto-discovery).
+    var resolvedModel: String? { get }
     func generate(instructions: String, prompt: String) async throws -> String
+}
+
+public extension MeetingTextGenerating {
+    var resolvedModel: String? { nil }
 }
 
 public enum MeetingNotesError: Error, LocalizedError, Equatable {
@@ -154,7 +160,8 @@ public enum MeetingNotesWriter {
         progress?("Writing notes…")
         let reply = try await generator.generate(instructions: notesInstructions,
                                                  prompt: finalPrompt(meeting: meeting, speakers: speakers, body: body))
-        let notes = parse(reply, provider: provider, model: model, now: now)
+        let resolvedModel = (model?.isEmpty == false ? model : nil) ?? generator.resolvedModel
+        let notes = parse(reply, provider: provider, model: resolvedModel, now: now)
         guard !notes.isEmpty || !notes.title.isEmpty else {
             throw MeetingNotesError.failed("The notes provider answered with nothing")
         }
@@ -180,10 +187,11 @@ public enum MeetingNotesWriter {
 
     /// The model's JSON, read leniently; an answer that is not JSON becomes the summary.
     public static func parse(_ reply: String, provider: SummaryProviderKind, model: String?, now: Date) -> MeetingNotes {
+        let cleaned = stripThinking(reply)
         var notes = MeetingNotes(provider: provider.rawValue, model: model?.isEmpty == true ? nil : model,
                                  generatedAt: now)
-        guard let object = jsonObject(in: reply) else {
-            notes.summary = stripFences(reply)
+        guard let object = jsonObject(in: cleaned) else {
+            notes.summary = stripFences(cleaned)
             return notes
         }
         notes.title = String(MeetingFormat.oneLine(string(object["title"])).prefix(120))
@@ -216,6 +224,26 @@ public enum MeetingNotesWriter {
             return MeetingChapter(startMs: start, title: title, summary: summary.isEmpty ? nil : summary)
         }.sorted { $0.startMs < $1.startMs }
         return notes
+    }
+
+    /// Removes `<think>...</think>` reasoning blocks emitted by thinking models (such as Qwen4)
+    /// before JSON or Markdown output. Also handles completions where a chat template pre-filled
+    /// the opening `<think>` tag so the model only emitted a closing `</think>`.
+    public static func stripThinking(_ text: String) -> String {
+        var result = text
+        while let open = result.range(of: "<think>", options: .caseInsensitive) {
+            if let close = result.range(of: "</think>", options: .caseInsensitive,
+                                        range: open.upperBound..<result.endIndex) {
+                result.removeSubrange(open.lowerBound..<close.upperBound)
+            } else {
+                result.removeSubrange(open.lowerBound..<result.endIndex)
+                break
+            }
+        }
+        if let trailingClose = result.range(of: "</think>", options: [.caseInsensitive, .backwards]) {
+            result = String(result[trailingClose.upperBound...])
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     static func jsonObject(in text: String) -> [String: Any]? {
@@ -446,14 +474,23 @@ public struct AnthropicGenerator: MeetingTextGenerating {
     }
 }
 
-/// OpenAI's Chat Completions shape: OpenAI, OpenRouter and Ollama.
+/// OpenAI's Chat Completions shape: OpenAI, OpenRouter, oMLX and Ollama.
 public struct OpenAICompatibleGenerator: MeetingTextGenerating {
+    /// Non-chat `model_type` values reported by oMLX `/v1/models` that cannot write meeting notes.
+    public static let nonChatModelTypes: Set<String> = [
+        "audio_tts",
+        "audio_stt",
+        "embedding",
+        "reranker",
+    ]
+
     public let baseURL: URL
     public let apiKey: String?
     public let model: String
     public let name: String
     public let maxTranscriptChars: Int
     public let session: URLSession
+    private let discoveredModel = LockedBox<String?>(nil)
 
     public init(baseURL: URL, apiKey: String?, model: String, name: String, maxTranscriptChars: Int,
                 session: URLSession = .shared) {
@@ -465,9 +502,84 @@ public struct OpenAICompatibleGenerator: MeetingTextGenerating {
         self.session = session
     }
 
-    public var credit: String { "\(name) (\(model))" }
+    public var credit: String {
+        let active = resolvedModel ?? ""
+        return active.isEmpty ? name : "\(name) (\(active))"
+    }
 
-    public func request(instructions: String, prompt: String) throws -> URLRequest {
+    public var resolvedModel: String? {
+        let configured = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configured.isEmpty { return configured }
+        return discoveredModel.get()
+    }
+
+    public func modelsRequest() -> URLRequest {
+        var request = URLRequest(url: baseURL.appendingPathComponent("models"), timeoutInterval: 15)
+        request.httpMethod = "GET"
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
+        request.setValue("Vitruvian Scribe", forHTTPHeaderField: "X-Title")
+        return request
+    }
+
+    /// Picks the first chat-capable model id from an OpenAI/oMLX `/v1/models` payload,
+    /// skipping non-chat `model_type` entries (`audio_tts`, `audio_stt`, `embedding`, `reranker`).
+    public static func firstChatModel(in data: Data) -> String? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let items = object["data"] as? [[String: Any]] else {
+            return nil
+        }
+        for item in items {
+            guard let rawID = item["id"] as? String else { continue }
+            let id = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !id.isEmpty else { continue }
+            if let modelType = (item["model_type"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+               nonChatModelTypes.contains(modelType) {
+                continue
+            }
+            return id
+        }
+        return nil
+    }
+
+    /// Resolves the model id to use: the configured model if non-empty, otherwise auto-discovers
+    /// the first chat model via `GET <baseURL>/models`.
+    public func resolveModel() async throws -> String {
+        let configured = model.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !configured.isEmpty { return configured }
+        if let cached = discoveredModel.get(), !cached.isEmpty { return cached }
+        let req = modelsRequest()
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: req)
+        } catch {
+            throw MeetingNotesError.unavailable(
+                "Could not reach \(name) at \(baseURL.absoluteString): \(error.localizedDescription). "
+                    + "Start \(name) or check its address in Scribe Settings › Meetings.")
+        }
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if http.statusCode == 401 || http.statusCode == 403 {
+                throw MeetingNotesError.unavailable(
+                    "\(name) rejected the API key (HTTP \(http.statusCode)). "
+                        + "Check the API key in Scribe Settings › Meetings or ~/.omlx/settings.json.")
+            }
+            throw MeetingNotesError.unavailable(
+                "\(name) returned HTTP \(http.statusCode) from \(req.url?.absoluteString ?? baseURL.absoluteString).")
+        }
+        guard let discovered = Self.firstChatModel(in: data) else {
+            throw MeetingNotesError.unavailable(
+                "No chat models are available on \(name) at \(baseURL.absoluteString). "
+                    + "Load a chat model in \(name) or enter a model name in Scribe Settings › Meetings.")
+        }
+        discoveredModel.set(discovered)
+        return discovered
+    }
+
+    public func request(instructions: String, prompt: String, model overrideModel: String? = nil) throws -> URLRequest {
+        let activeModel = overrideModel ?? model
         var request = URLRequest(url: baseURL.appendingPathComponent("chat/completions"), timeoutInterval: 600)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -476,7 +588,7 @@ public struct OpenAICompatibleGenerator: MeetingTextGenerating {
         }
         request.setValue("Vitruvian Scribe", forHTTPHeaderField: "X-Title")
         let body: [String: Any] = [
-            "model": model,
+            "model": activeModel,
             "messages": [
                 ["role": "system", "content": instructions],
                 ["role": "user", "content": prompt],
@@ -487,12 +599,18 @@ public struct OpenAICompatibleGenerator: MeetingTextGenerating {
     }
 
     public func generate(instructions: String, prompt: String) async throws -> String {
-        let (data, response) = try await session.data(for: try request(instructions: instructions, prompt: prompt))
+        let activeModel = try await resolveModel()
+        let (data, response) = try await session.data(
+            for: try request(instructions: instructions, prompt: prompt, model: activeModel))
         let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         try HTTPReply.check(response, object: object, provider: name)
         let choices = object["choices"] as? [[String: Any]] ?? []
         let message = choices.first?["message"] as? [String: Any]
-        guard let text = message?["content"] as? String, !text.isEmpty else {
+        guard let raw = message?["content"] as? String else {
+            throw MeetingNotesError.failed("\(name) answered with no text")
+        }
+        let text = MeetingNotesWriter.stripThinking(raw)
+        guard !text.isEmpty else {
             throw MeetingNotesError.failed("\(name) answered with no text")
         }
         return text
@@ -572,10 +690,62 @@ public enum MeetingNotesProviders {
         }
     }
 
+    /// Normalizes an oMLX base URL: defaults to `http://127.0.0.1:8000/v1`, strips trailing
+    /// slashes, appends `/v1` when missing, and permits only `http` or `https` URLs.
+    public static func normalizedOMLXBaseURL(_ raw: String) throws -> URL {
+        var base = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if base.isEmpty { base = MeetingSettings().omlxBaseURL }
+        while base.hasSuffix("/") { base.removeLast() }
+        let normalized = base.hasSuffix("/v1") ? base : base + "/v1"
+        guard let url = URL(string: normalized),
+              let scheme = url.scheme?.lowercased(), (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            throw MeetingNotesError.unavailable("The oMLX address \(base) is not an HTTP(S) URL")
+        }
+        return url
+    }
+
+    /// Whether `url` targets this Mac's loopback interface.
+    public static func isLoopbackURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
+    }
+
+    /// Resolves the optional oMLX API key in priority order:
+    /// `secrets.key(for: .omlx)` -> `OMLX_API_KEY` env var -> `~/.omlx/settings.json` (`auth.api_key`, loopback URLs only) -> `nil`.
+    public static func resolveOMLXAPIKey(
+        secrets: SecretStore,
+        baseURL: URL? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser,
+        omlxSettingsURL: URL? = nil
+    ) -> String? {
+        if let key = secrets.key(for: .omlx), !key.isEmpty {
+            return key
+        }
+        if let baseURL, !isLoopbackURL(baseURL) {
+            return nil
+        }
+        let settingsURL = omlxSettingsURL ?? home.appendingPathComponent(".omlx/settings.json")
+        return readOMLXSettingsAPIKey(from: settingsURL)
+    }
+
+    /// Reads `auth.api_key` from an oMLX `settings.json` file, if present and non-empty.
+    public static func readOMLXSettingsAPIKey(from fileURL: URL) -> String? {
+        guard let data = try? Data(contentsOf: fileURL),
+              let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let auth = root["auth"] as? [String: Any],
+              let rawKey = auth["api_key"] as? String else {
+            return nil
+        }
+        let trimmed = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     /// A generator for `kind`, or an error saying what is missing.
     public static func generator(for kind: SummaryProviderKind, settings: MeetingSettings, secrets: SecretStore,
                                  runner: any ColabCommandRunning = ProcessColabRunner(),
-                                 session: URLSession = .shared) throws -> any MeetingTextGenerating {
+                                 session: URLSession = .shared,
+                                 home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> any MeetingTextGenerating {
         let model = settings.summaryModel(for: kind)
         switch kind {
         case .automatic, .appleIntelligence:
@@ -602,6 +772,12 @@ public enum MeetingNotesProviders {
         case .openRouter:
             return OpenAICompatibleGenerator(baseURL: URL(string: "https://openrouter.ai/api/v1")!,
                                              apiKey: try key(kind, secrets), model: model, name: "OpenRouter",
+                                             maxTranscriptChars: 150_000, session: session)
+        case .omlx:
+            let url = try Self.normalizedOMLXBaseURL(settings.omlxBaseURL)
+            let apiKey = Self.resolveOMLXAPIKey(secrets: secrets, baseURL: url, home: home)
+            // Local MLX models on Apple Silicon routinely handle full meetings in a single pass.
+            return OpenAICompatibleGenerator(baseURL: url, apiKey: apiKey, model: model, name: "oMLX",
                                              maxTranscriptChars: 150_000, session: session)
         case .ollama:
             var base = settings.ollamaBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)

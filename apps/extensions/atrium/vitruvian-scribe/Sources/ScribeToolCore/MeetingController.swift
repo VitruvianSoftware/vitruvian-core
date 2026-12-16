@@ -53,10 +53,8 @@ public struct MeetingEnvironment: Sendable {
                 makeEngine: @escaping @Sendable () -> TranscriptionEngine,
                 activity: AudioActivityProbing, downloader: ModelDownloading,
                 colab: any ColabBatchTranscribing,
-                makeGenerator: @escaping @Sendable (SummaryProviderKind, MeetingSettings, SecretStore) throws
-                    -> any MeetingTextGenerating = { kind, settings, secrets in
-                        try MeetingNotesProviders.generator(for: kind, settings: settings, secrets: secrets)
-                    },
+                makeGenerator: (@Sendable (SummaryProviderKind, MeetingSettings, SecretStore) throws
+                    -> any MeetingTextGenerating)? = nil,
                 appleIntelligenceAvailable: @escaping @Sendable () -> Bool = { AppleIntelligence.isAvailable },
                 systemAudioPermission: @escaping @Sendable () -> SystemAudioPermission = { SystemAudioPermission.current() },
                 runner: any ColabCommandRunning = ProcessColabRunner(),
@@ -73,7 +71,9 @@ public struct MeetingEnvironment: Sendable {
         self.activity = activity
         self.downloader = downloader
         self.colab = colab
-        self.makeGenerator = makeGenerator
+        self.makeGenerator = makeGenerator ?? { kind, settings, secrets in
+            try MeetingNotesProviders.generator(for: kind, settings: settings, secrets: secrets, home: home)
+        }
         self.appleIntelligenceAvailable = appleIntelligenceAvailable
         self.systemAudioPermission = systemAudioPermission
         self.runner = runner
