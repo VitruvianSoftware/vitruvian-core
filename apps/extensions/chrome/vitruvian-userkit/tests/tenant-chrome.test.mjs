@@ -436,6 +436,9 @@ test("dashboard: openOptionsPage and dashboard tabs.create/update route into Use
   await vm.tabs.update(7, {
     url: "chrome-extension://x/options/index.html#settings",
   });
+  await vm.tabs.update(null, {
+    url: "chrome-extension://x/options/index.html#about",
+  });
 
   assert.deepEqual(
     created.map((c) => c.url),
@@ -452,6 +455,12 @@ test("dashboard: openOptionsPage and dashboard tabs.create/update route into Use
       7,
       {
         url: "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=vm#settings",
+      },
+    ],
+    [
+      null,
+      {
+        url: "chrome-extension://x/userkit/shell.html?view=dashboard&tenant=vm#about",
       },
     ],
   ]);

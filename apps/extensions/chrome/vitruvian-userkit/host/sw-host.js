@@ -82,8 +82,8 @@
         const counts = {};
         for (const t of config.tenants) {
           counts[t.id] =
-            (tabId != null && badgeFor(tabId).get(t.id)) ??
-            badgeFor("global").get(t.id) ??
+            (tabId != null ? badges.get(tabId)?.get(t.id) : undefined) ??
+            badges.get("global")?.get(t.id) ??
             "";
         }
         respond(counts);

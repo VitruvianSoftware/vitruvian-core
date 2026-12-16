@@ -485,9 +485,9 @@
       create: (props, ...args) => realTabs.create(rewriteProps(props), ...args),
       update: (...args) => {
         // chrome.tabs.update([tabId,] updateProperties[, callback])
-        if (typeof args[0] === "object") {
+        if (args[0] && typeof args[0] === "object") {
           args[0] = rewriteProps(args[0]);
-        } else if (typeof args[1] === "object") {
+        } else if (args[1] && typeof args[1] === "object") {
           args[1] = rewriteProps(args[1]);
         }
         return realTabs.update(...args);

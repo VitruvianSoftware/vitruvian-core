@@ -239,15 +239,8 @@ try {
     bannerCleared,
   );
 
-  // Install a style through Stylus's own page API, and a script through Violentmonkey's.
-  const manage = await chrome.open(`${X}/manage.html`);
-  const style = await waitFor(() =>
-    manage.evaluate(
-      `API.usercss.install({sourceCode: ${JSON.stringify(STYLE)}}).then(s => s.name)`,
-    ),
-  );
-  check("Stylus installs a style", style === "Userkit e2e", style);
-
+  // Install a script first (0 styles, 1 script) and verify a fresh popup sees
+  // the installed script and does not fall back to the empty-state Catalog tab.
   const options = await chrome.open(`${X}/options/index.html`);
   const installed = await options.evaluate(`new Promise((resolve, reject) => {
     const id = 987654;
@@ -260,6 +253,30 @@ try {
     installed === "Script installed.",
     installed,
   );
+  const scriptOnlyPopup = await chrome.open(
+    `${X}/userkit/shell.html?view=popup`,
+  );
+  const scriptOnlySelected = await waitFor(
+    () =>
+      scriptOnlyPopup.evaluate(
+        "document.querySelector('nav button[aria-selected=\"true\"]')?.dataset.tenant",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "with a script installed (0 styles), popup opens on the tenant tab instead of Catalog",
+    scriptOnlySelected === "stylus",
+    scriptOnlySelected,
+  );
+
+  // Install a style through Stylus's own page API.
+  const manage = await chrome.open(`${X}/manage.html`);
+  const style = await waitFor(() =>
+    manage.evaluate(
+      `API.usercss.install({sourceCode: ${JSON.stringify(STYLE)}}).then(s => s.name)`,
+    ),
+  );
+  check("Stylus installs a style", style === "Userkit e2e", style);
 
   // Both apply to an ordinary web page.
   const site = await chrome.open(PAGE);
@@ -640,11 +657,18 @@ try {
 
   const tabCounts = await popup.evaluate(`(async () => {
     const [tab] = await chrome.tabs.query({ url: '${PAGE}*' });
-    return JSON.stringify(await chrome.runtime.sendMessage({ __userkit: 'get-tab-badges', tabId: tab.id }));
+    const withTab = await chrome.runtime.sendMessage({ __userkit: 'get-tab-badges', tabId: tab.id });
+    const noTab = await chrome.runtime.sendMessage({ __userkit: 'get-tab-badges', tabId: null });
+    window.postMessage('primitive-payload', location.origin);
+    return JSON.stringify({ withTab, noTab });
   })()`);
   check(
-    "the popup can read per-tenant tab counts from the host",
-    tabCounts === JSON.stringify({ stylus: "2", vm: "3" }),
+    "the popup can read per-tenant tab counts from the host (including null tabId)",
+    tabCounts ===
+      JSON.stringify({
+        withTab: { stylus: "2", vm: "3" },
+        noTab: { stylus: "", vm: "" },
+      }),
     tabCounts,
   );
 

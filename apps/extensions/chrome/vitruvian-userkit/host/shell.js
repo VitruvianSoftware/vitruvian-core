@@ -223,7 +223,13 @@
 
   // ── Messages from child frames ────────────────────────────────────────────
   addEventListener("message", (e) => {
-    if (e.origin !== location.origin || !e.data || !(HOST in e.data)) return;
+    if (
+      e.origin !== location.origin ||
+      !e.data ||
+      typeof e.data !== "object" ||
+      !(HOST in e.data)
+    )
+      return;
     const op = e.data[HOST];
     if (op === "close") {
       window.close();
@@ -358,7 +364,7 @@
         .catch(() => false),
       core
         .askViolentmonkey("GetData", { num: true })
-        .then((res) => Boolean(res?.numbers?.[0] > 0))
+        .then((res) => Boolean(res?.numbers?.scripts > 0))
         .catch(() => false),
     ];
     const timeout = new Promise((resolve) =>
