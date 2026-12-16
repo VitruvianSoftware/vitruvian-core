@@ -2091,7 +2091,10 @@ pub(crate) fn probe_omlx(omlx_dir: &Path, timeout: Duration) -> Omlx {
     }
     req.push_str("\r\n");
 
-    if let Err(e) = stream.write_all(req.as_bytes()).and_then(|_| stream.flush()) {
+    if let Err(e) = stream
+        .write_all(req.as_bytes())
+        .and_then(|_| stream.flush())
+    {
         return Omlx {
             available: false,
             reason: format!("oMLX request failed: {}", e),
@@ -2435,8 +2438,8 @@ PID    #PORTS
 
     #[test]
     fn probe_omlx_handles_live_auth_stats_ssrf_and_errors() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use crate::http_util::{HttpRequest, HttpResponse, TestServer};
+        use std::sync::atomic::{AtomicUsize, Ordering};
 
         static COUNTER: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -2524,11 +2527,30 @@ PID    #PORTS
         assert_eq!(st.completion_tokens, 500);
         assert!((st.cache_hit_rate - 0.75).abs() < 1e-9);
 
-        // 4. Unreachable loopback port -> available: false with honest reason
+        // 4. Unreachable loopback port -> available: false with honest reason.
+        // Bind and synchronously drop a listener on this thread rather than reusing
+        // `ts`'s port (TestServer's background accept thread drops its listener
+        // asynchronously after `drop(ts)`).
         drop(ts);
+        let closed_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+            l.local_addr().unwrap().port()
+        };
+        fs::write(
+            dir.join("settings.json"),
+            format!(
+                r#"{{"server":{{"host":"127.0.0.1","port":{}}},"auth":{{"api_key":"test-secret"}}}}"#,
+                closed_port
+            ),
+        )
+        .unwrap();
         let down = probe_omlx(&dir, Duration::from_millis(500));
         assert!(!down.available);
-        assert!(down.reason.contains("unreachable"));
+        assert!(
+            down.reason.contains("unreachable"),
+            "unexpected reason: {}",
+            down.reason
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

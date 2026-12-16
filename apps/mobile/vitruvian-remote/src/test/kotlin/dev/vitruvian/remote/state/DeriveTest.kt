@@ -3299,13 +3299,16 @@ public class DeriveTest {
 
     assertEquals(catalogKeys.size, drawn.size + generic.size)
     // This list is the record of keys that deliberately show under "Other settings": the two
-    // snooze keys, ai_voice (which AI voice the Mac speaks in), keep_spoken_clips (whether the
-    // Mac keeps its last spoken AI-voice clips) and phone_voice_engine. Each is a plain picker
-    // or switch, so the generic row is enough.
+    // oMLX style fields (omlx_url, omlx_model), the two snooze keys, ai_voice (which AI voice
+    // the Mac speaks in), keep_spoken_clips (whether the Mac keeps its last spoken AI-voice
+    // clips) and phone_voice_engine. Each is a plain text field, picker or switch, so the
+    // generic row is enough.
     // Any other key Vitruvian Speaker adds later fails here as a prompt to decide whether it
     // deserves a hand-made row.
     val expectedGeneric =
         listOf(
+                "omlx_url",
+                "omlx_model",
                 "snooze_default_minutes",
                 "snooze_queue",
                 "ai_voice",

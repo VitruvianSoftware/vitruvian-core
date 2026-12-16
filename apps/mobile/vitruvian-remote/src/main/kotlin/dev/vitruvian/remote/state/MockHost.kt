@@ -420,9 +420,7 @@ public object MockHost {
                               "demo endpoint localhost:8000 · 3 MLX models ready",
                               TerminalTone.Ok),
                           TerminalLine(
-                              " ",
-                              "demo stats · 142 reqs · cache hit 81.4%",
-                              TerminalTone.Dim),
+                              " ", "demo stats · 142 reqs · cache hit 81.4%", TerminalTone.Dim),
                       ),
                   cursor = false,
                   prompts = false,

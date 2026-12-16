@@ -583,8 +583,7 @@ public class AgentClient(
   public suspend fun ollama(): AgentOllama =
       withContext(Dispatchers.IO) { parseOllama(get("/v1/ollama")) }
 
-  public suspend fun omlx(): AgentOmlx =
-      withContext(Dispatchers.IO) { parseOmlx(get("/v1/omlx")) }
+  public suspend fun omlx(): AgentOmlx = withContext(Dispatchers.IO) { parseOmlx(get("/v1/omlx")) }
 
   public suspend fun vms(): AgentList<AgentVm> =
       withContext(Dispatchers.IO) { parseVms(get("/v1/vms")) }

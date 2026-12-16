@@ -2554,8 +2554,7 @@ public class RemoteState(
                 tag =
                     when {
                       !x.available -> "no source"
-                      modelCount > 0 ->
-                          "$modelCount ${if (modelCount == 1) "model" else "models"}"
+                      modelCount > 0 -> "$modelCount ${if (modelCount == 1) "model" else "models"}"
                       else -> "idle"
                     },
                 tagTone =
@@ -7424,8 +7423,7 @@ public class RemoteState(
         status =
             when {
               !available -> "no source"
-              models.isNotEmpty() ->
-                  "${models.size} ${if (models.size == 1) "model" else "models"}"
+              models.isNotEmpty() -> "${models.size} ${if (models.size == 1) "model" else "models"}"
               else -> "idle"
             },
         statusTone = if (available) StatusTone.Ok else StatusTone.Neutral,
