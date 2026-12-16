@@ -22,6 +22,8 @@
 //! `unit_packages` removed (the rule before it) -- and count how often each
 //! Mac unit would wake under each. See README.md.
 
+pub mod overlap;
+
 use std::collections::BTreeMap;
 
 use plan::{is_mac_runner, Engine, QueryRunner, RdepsMap};
