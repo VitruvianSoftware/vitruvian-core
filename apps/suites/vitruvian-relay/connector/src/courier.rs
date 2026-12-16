@@ -354,6 +354,15 @@ impl CourierServer {
         }
     }
 
+    /// Starts Courier's bridge if a token is saved, with no time limit but
+    /// the bridge's own. True if it is running. `vrelay run` calls this as it
+    /// starts and then reloads, so Courier's tools reach the relay even when
+    /// Courier was too slow for the first listing (which waits only
+    /// [`LIST_WAIT`]).
+    pub async fn warm(&self) -> bool {
+        self.ready().await.is_ok()
+    }
+
     async fn stop_running(&self) {
         if let Some((old, _)) = self.running.lock().await.take() {
             (self.log)(&format!(
@@ -890,6 +899,28 @@ mod tests {
             !logged.lock().unwrap().iter().any(|l| l.contains("tok-e2e")),
             "the token was logged"
         );
+        drop(rt);
+        courier.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn warm_starts_courier_once_for_the_listing_after_it() {
+        let dir = test_dir("courier-warm");
+        std::fs::create_dir_all(&dir).unwrap();
+        let token = Arc::new(StdMutex::new(None));
+        let (s, _) = server(&dir, token.clone());
+        let courier = Arc::new(s);
+        let rt = rt();
+        assert!(!rt.block_on(courier.warm()), "warm with no token");
+        assert!(lines(&dir.join("spawns")).is_empty());
+
+        *token.lock().unwrap() = Some("tok-w".to_string());
+        assert!(rt.block_on(courier.warm()));
+        assert_eq!(lines(&dir.join("spawns")).len(), 1);
+        // The listing finds it running: no second start, no wait.
+        assert_eq!(rt.block_on(courier.list()).len(), ALL_COURIER.len());
+        assert_eq!(lines(&dir.join("spawns")).len(), 1);
         drop(rt);
         courier.stop();
         let _ = std::fs::remove_dir_all(&dir);

@@ -428,6 +428,16 @@ fn cmd_run(cfg: &Config) -> Result<()> {
             }
         });
         let (reload_tx, reload_rx) = tokio::sync::mpsc::channel(4);
+        // Start Courier now, and reload once it runs: the first `hello`
+        // lists it only if it starts within its listing wait, and a reload
+        // sends the relay any tools it does not have yet.
+        let warm = courier.clone();
+        let warm_tx = reload_tx.clone();
+        tokio::spawn(async move {
+            if warm.warm().await {
+                let _ = warm_tx.send(()).await;
+            }
+        });
         tokio::spawn(async move {
             while hup.recv().await.is_some() {
                 let _ = reload_tx.try_send(());
