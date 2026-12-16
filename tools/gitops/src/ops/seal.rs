@@ -552,8 +552,19 @@ fn arc_seal(
 /// /etc/alertmanager/pagerduty/<key> in
 /// gitops/argocd/platform/prometheus/applicationset.yaml.
 pub const PAGERDUTY_SERVICES: &[&str] = &[
-    "cluster", "data", "apps", "tailnet", "ingress", "grafana", "argocd", "sentry", "umami", "k8s-api",
-    "backstage", "relay", "zitadel",
+    "cluster",
+    "data",
+    "apps",
+    "tailnet",
+    "ingress",
+    "grafana",
+    "argocd",
+    "sentry",
+    "umami",
+    "k8s-api",
+    "backstage",
+    "relay",
+    "zitadel",
 ];
 
 const PAGERDUTY_USAGE: &[u8] = b"usage: bazel run //infrastructure/pulumi/platform/pagerduty:stack -- output --json --show-secrets --stack production \\\n         | bazel run //tools/gitops:seal-alert-pagerduty [-- --apply]";
