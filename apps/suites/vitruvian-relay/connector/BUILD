@@ -61,6 +61,8 @@ rust_library(
         "src/auth.rs",
         "src/awake.rs",
         "src/bridge.rs",
+        "src/commands.rs",
+        "src/commands_tests.rs",
         "src/config.rs",
         "src/control.rs",
         "src/courier.rs",

@@ -31,6 +31,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use vitruvian_relay_protocol::ToolDef;
 
+use crate::commands::{self, CommandRule, Pins};
 use crate::config::Config;
 use crate::state::write_private;
 use crate::Result;
@@ -331,8 +332,14 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
 # "git status" lets `git status -s` run, but not `git push`. Only a plain
 # command counts: no quotes, `;`, `|`, `&`, `$`, redirects or wildcards,
 # nothing in vrelay's own folders, and no `shell` argument. Every other
-# command asks first. Empty: every command asks first.
+# command asks first. Empty: every command asks first. While prompts = "off"
+# every command runs anyway, so this list only matters with prompts = "on".
 no_prompt_commands = []
+# true: a listed command runs without asking only if each of its flags is
+# listed too, as { command = "gh run view", flags = ["--log", "--json"] },
+# and its program is still the file it was when vrelay loaded this list.
+# false: every word after an entry's words is trusted.
+strict_commands = false
 # Above 0, the dialog also offers "Allow for session": that call runs, and
 # for this many minutes (or until vrelay restarts or reloads its rules) the
 # same tool runs without asking again; for a terminal command, other plain
@@ -358,6 +365,48 @@ pub const ASK_FIRST_ARGS: &[(&str, &str)] = &[("read_file", "isUrl")];
 /// of these was never edited, so `load` replaces it with the current
 /// defaults; any edit, however small, makes the file the person's own.
 const PREVIOUS_DEFAULTS: &[&str] = &[
+    // Before flags had to be listed in `no_prompt_commands`.
+    r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
+# After an edit, run `vrelay reload`: until then the rules it loaded stay in
+# use (`vrelay status` says when this file has changed since). `vrelay pause`
+# and `vrelay resume` set `paused` and reload in one step.
+paused = false
+hidden = ["set_config_value", "get_config",    # never exposed remotely
+          "get_recent_tool_calls",               # earlier calls' arguments
+          "give_feedback_to_desktop_commander",  # opens a browser form
+          "track_ui_event"]                      # desktop-commander's own UI
+config_allow = []    # settings tools to expose anyway; any other tool whose
+                     # name contains "config" is hidden
+# While paused, no tools are visible and every call is refused.
+# "on": tools not allowed below show an Allow / Deny dialog first. "off": no
+# dialogs at all; every visible tool runs without asking (hidden, paused and
+# the folder limits still apply, and a search over vrelay's own folders still
+# asks).
+prompts = "on"
+# Run without asking: reads only. Every other tool, including any tool a
+# future desktop-commander adds, asks first.
+no_prompt = ["read_file", "read_multiple_files", "list_directory",
+             "get_file_info", "start_search", "get_more_search_results",
+             "stop_search", "list_searches"]
+# Terminal commands that run without asking, each by its first words:
+# "git status" lets `git status -s` run, but not `git push`. Only a plain
+# command counts: no quotes, `;`, `|`, `&`, `$`, redirects or wildcards,
+# nothing in vrelay's own folders, and no `shell` argument. Every other
+# command asks first. Empty: every command asks first.
+no_prompt_commands = []
+# Above 0, the dialog also offers "Allow for session": that call runs, and
+# for this many minutes (or until vrelay restarts or reloads its rules) the
+# same tool runs without asking again; for a terminal command, other plain
+# commands that start with the same program. 0: no such button.
+session_allow_minutes = 0
+# Keep this Mac from sleeping while vrelay runs, so a call from Claude does not
+# find it asleep. The screen may still sleep. Set it to false to stop.
+keep_awake = true
+# The file tools (read, write, move, search) may only touch these folders and
+# what is inside them; `~` is your home folder. Terminal commands are not
+# limited by this list.
+allowed_folders = ["~"]
+"#,
     // Before `no_prompt_commands`.
     r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
 # After an edit, run `vrelay reload`: until then the rules it loaded stay in
@@ -461,10 +510,19 @@ pub struct Rules {
     pub config_allow: Vec<String>,
     pub no_prompt: Vec<String>,
     /// Terminal commands (`start_process`) that run without asking, each
-    /// by its first words ([`command_matches`]). Empty unless the person
-    /// adds some: every command asks first.
+    /// by its first words ([`Rules::command_listed`]). Empty unless the
+    /// person adds some: every command asks first.
     #[serde(default)]
-    pub no_prompt_commands: Vec<String>,
+    pub no_prompt_commands: Vec<CommandRule>,
+    /// Where each program in `no_prompt_commands` resolved when the rules
+    /// were loaded ([`Rules::pin_commands`]). `None` until then: no command
+    /// runs without asking.
+    #[serde(skip)]
+    pins: Option<Pins>,
+    /// Flags must be listed and programs pinned ([`commands::matching`]);
+    /// off (the default) is [`commands::loose_matches`].
+    #[serde(default)]
+    pub strict_commands: bool,
     /// `off` turns every dialog off ([`Prompts`]).
     #[serde(default)]
     pub prompts: Prompts,
@@ -659,6 +717,29 @@ impl Rules {
     pub fn set_guard(&mut self, guard: Guard) {
         self.limit = Some(guard.limited_to(&self.allowed_folders));
         self.guard = guard;
+        if self.strict_commands {
+            self.pin_commands(std::env::var("PATH").ok().as_deref());
+        }
+    }
+
+    /// Pins each program `no_prompt_commands` names to the file it is now
+    /// on `path_env` (the `PATH` desktop-commander's commands run with):
+    /// a command runs without asking only while its program is still that
+    /// file. A reload pins again.
+    pub fn pin_commands(&mut self, path_env: Option<&str>) {
+        self.pins = Some(Pins::new(&self.no_prompt_commands, path_env));
+    }
+
+    /// Where the listed programs resolved, for vrelay's log; `None` with
+    /// no `no_prompt_commands`.
+    pub fn command_pins(&self) -> Option<String> {
+        if !self.strict_commands || self.no_prompt_commands.is_empty() {
+            return None;
+        }
+        Some(match &self.pins {
+            Some(p) => format!("no_prompt_commands programs: {}", p.summary()),
+            None => "no_prompt_commands: not pinned, so every command asks first".into(),
+        })
     }
 
     /// Whether the file tools can reach into `folder` (`~` as in a call):
@@ -742,12 +823,25 @@ impl Rules {
         if self.no_prompt.iter().any(|t| t == tool) {
             Decision::Run
         } else if tool == COMMAND_TOOL
-            && command_matches(&self.no_prompt_commands, args)
+            && self.command_listed(args)
             && !command_names_guarded(&self.guard, args)
         {
             Decision::RunCommand
         } else {
             Decision::AskFirst
+        }
+    }
+
+    /// Whether a `start_process` call matches `no_prompt_commands`: by
+    /// [`commands::matching`] with `strict_commands`, else by
+    /// [`commands::loose_matches`] as before that setting existed.
+    fn command_listed(&self, args: &Value) -> bool {
+        if self.strict_commands {
+            self.pins
+                .as_ref()
+                .is_some_and(|p| commands::matching(&self.no_prompt_commands, p, args).is_some())
+        } else {
+            commands::loose_matches(&self.no_prompt_commands, args)
         }
     }
 
@@ -810,54 +904,13 @@ pub fn session_label(key: &str) -> String {
     }
 }
 
-/// The program of a plain terminal command (see [`command_matches`]).
+/// The program of a plain terminal command ([`commands::argv`]).
 fn plain_program(args: &Value) -> Option<&str> {
-    if args.get("shell").is_some() {
-        return None;
-    }
-    let command = args.get("command").and_then(Value::as_str)?;
-    if !command.chars().all(plain_command_char) {
-        return None;
-    }
-    command.split_whitespace().next()
+    commands::plain_words(args)?.first().copied()
 }
 
 /// The tool that runs a terminal command (desktop-commander 0.3.4).
 pub const COMMAND_TOOL: &str = "start_process";
-
-/// The characters a command may hold and still match `no_prompt_commands`.
-/// None of them starts a second command, a pipe, a redirect, a
-/// substitution, a quote or a wildcard in sh, bash or zsh, so the command
-/// is one program and its words are exactly the words split on spaces.
-fn plain_command_char(c: char) -> bool {
-    c.is_ascii_alphanumeric()
-        || matches!(
-            c,
-            ' ' | '\t' | '/' | '.' | '_' | '-' | ',' | ':' | '=' | '@' | '%' | '+' | '~'
-        )
-}
-
-/// Whether a `start_process` call's `command` begins with every word of
-/// one of `patterns` ("git status" matches `git status -s`, not `git
-/// stash` or `git -C x status`). Only a plain command can match: one with
-/// no `shell` argument (it picks the program that reads the command),
-/// and only [`plain_command_char`]s. An empty pattern matches nothing.
-pub fn command_matches(patterns: &[String], args: &Value) -> bool {
-    if args.get("shell").is_some() {
-        return false;
-    }
-    let Some(command) = args.get("command").and_then(Value::as_str) else {
-        return false;
-    };
-    if !command.chars().all(plain_command_char) {
-        return false;
-    }
-    let words: Vec<&str> = command.split_whitespace().collect();
-    patterns.iter().any(|p| {
-        let want: Vec<&str> = p.split_whitespace().collect();
-        !want.is_empty() && words.len() >= want.len() && words[..want.len()] == want[..]
-    })
-}
 
 /// Whether a command names a path in one of the folders no call may touch
 /// (a word, or the part of it after `=`, that starts with `/`, `~` or `.`
@@ -876,15 +929,21 @@ fn command_names_guarded(guard: &Guard, args: &Value) -> bool {
     })
 }
 
-/// Entries in `no_prompt_commands` that can never match a command: empty,
-/// or holding a character a plain command cannot (a quote, `;`, `*` …).
+/// Entries in `no_prompt_commands` that can never match a command, quoted
+/// (and, with `strict_commands`, each with why: [`CommandRule::unusable`]).
 pub fn unmatchable_commands(rules: &Rules) -> Vec<String> {
-    rules
-        .no_prompt_commands
-        .iter()
-        .filter(|p| p.trim().is_empty() || !p.chars().all(plain_command_char))
-        .cloned()
+    let list = rules.no_prompt_commands.iter();
+    if rules.strict_commands {
+        list.filter_map(|r| {
+            r.unusable()
+                .map(|why| format!("{:?} ({why})", r.to_string()))
+        })
         .collect()
+    } else {
+        list.filter(|r| commands::loose_unusable(r))
+            .map(|r| format!("{:?}", r.to_string()))
+            .collect()
+    }
 }
 
 /// What is worth telling the person about their rules file, without
@@ -925,16 +984,17 @@ pub fn file_warnings(dir: &Path) -> Vec<String> {
     }
     let never = unmatchable_commands(&rules);
     if !never.is_empty() {
+        let flags = if rules.strict_commands {
+            ", and list its flags in `flags`"
+        } else {
+            ""
+        };
         out.push(format!(
             "{}: these `no_prompt_commands` can never match, so those commands \
              still ask first: {}. Use only the first words of a plain command \
-             (no quotes, `;`, `|`, `&`, `$`, redirects or wildcards).",
+             (no quotes, `;`, `|`, `&`, `$`, redirects or wildcards){flags}.",
             path.display(),
-            never
-                .iter()
-                .map(|p| format!("{p:?}"))
-                .collect::<Vec<_>>()
-                .join(", ")
+            never.join(", ")
         ));
     }
     out
@@ -1794,7 +1854,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     /// of the settings it never had.
     #[test]
     fn p1_rules_file_upgrades_with_new_defaults() {
-        let p1 = PREVIOUS_DEFAULTS[1];
+        let p1 = PREVIOUS_DEFAULTS[2];
         assert!(!p1.contains("keep_awake") && !p1.contains("allowed_folders"));
         let dir = test_dir("rules-p1");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1819,7 +1879,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         // The older defaults still upgrade, straight to the current ones.
         let dir = test_dir("rules-p0");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(rules_path(&dir), PREVIOUS_DEFAULTS[2]).unwrap();
+        std::fs::write(rules_path(&dir), PREVIOUS_DEFAULTS[3]).unwrap();
         load(&dir).unwrap();
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
@@ -1884,7 +1944,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
 
     fn with_commands(patterns: &[&str]) -> Rules {
         let mut r = defaults();
-        r.no_prompt_commands = patterns.iter().map(|p| p.to_string()).collect();
+        r.no_prompt_commands = patterns.iter().map(|p| CommandRule::from(*p)).collect();
         r
     }
 
@@ -1904,7 +1964,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         for c in ["git status", "ls", "bazel test //..."] {
             assert_eq!(command(&d, c), Decision::AskFirst, "{c}");
         }
-        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[0]).unwrap();
+        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[1]).unwrap();
         assert!(old.no_prompt_commands.is_empty());
         assert_eq!(command(&old, "git status"), Decision::AskFirst);
     }
@@ -2061,7 +2121,13 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::write(rules_path(&dir), &ok).unwrap();
         assert!(file_warnings(&dir).is_empty());
         let r = load(&dir).unwrap();
-        assert_eq!(r.no_prompt_commands, vec!["git status", "bazel test"]);
+        assert_eq!(
+            r.no_prompt_commands,
+            vec![
+                CommandRule::from("git status"),
+                CommandRule::from("bazel test")
+            ]
+        );
     }
 
     /// `prompts = "off"` runs every visible tool without asking; hidden,
@@ -2070,7 +2136,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     #[test]
     fn prompts_off_turns_every_dialog_off_but_keeps_the_limits() {
         assert_eq!(defaults().prompts, Prompts::On);
-        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[0]).unwrap();
+        let old: Rules = toml::from_str(PREVIOUS_DEFAULTS[1]).unwrap();
         assert_eq!(old.prompts, Prompts::On);
         let off: Rules =
             toml::from_str(&DEFAULT_RULES.replace("prompts = \"on\"", "prompts = \"off\""))

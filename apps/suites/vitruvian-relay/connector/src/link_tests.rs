@@ -1410,6 +1410,8 @@ async fn a_command_in_no_prompt_commands_runs_without_a_dialog() {
     let started = until_logged(&dir, "running").await;
     assert_eq!(started["call_id"], "c1");
     assert_eq!(started["approval"], "no_prompt_commands");
+    // The log line says which command ran without asking.
+    assert_eq!(started["arguments"]["command"], "git status -s");
     assert_eq!(asker.opened.load(Ordering::SeqCst), 0);
     // Not on the list: the dialog opens (and is denied here).
     c.call("c2", "start_process", json!({"command": "git push"}));

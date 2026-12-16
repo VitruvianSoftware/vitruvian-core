@@ -360,6 +360,9 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         .map_err(|e| format!("not starting: the rules file does not load: {e}"))?;
     // vrelay's own folders are off limits to remote calls (ruling R17).
     rules.set_guard(rules::Guard::new(cfg));
+    if let Some(pins) = rules.command_pins() {
+        eprintln!("vrelay: {pins}");
+    }
     let key = Arc::new(load_or_create(&cfg.dir)?);
     let cmd = BridgeCommand::locate()?;
     let rt = tokio::runtime::Builder::new_multi_thread()
