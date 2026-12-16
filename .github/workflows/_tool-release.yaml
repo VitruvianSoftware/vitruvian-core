@@ -102,8 +102,20 @@ jobs:
           VERSION: ${{ needs.release-please.outputs.version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TOOL_PKG: ${{ inputs.tool-dir }}
+        # --config=macos-app builds only the Rust launcher here (the packager
+        # picks the extension's own flags for the build it ships), and keeps
+        # it off the hermetic @llvm_toolchain, which this Mac would otherwise
+        # download and extract for nothing when the extension builds with
+        # --config=macos-app too (all but Vitruvian TV, whose own build still
+        # needs LLVM). The cache flags are added only when the BuildBuddy key
+        # is there.
         run: |
-          ROOT="$GITHUB_WORKSPACE" TOOL_DIR="$GITHUB_WORKSPACE/${TOOL_PKG}" bazel run "//${TOOL_PKG}:publish-tool"
+          cache_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY:-}" ]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          ROOT="$GITHUB_WORKSPACE" TOOL_DIR="$GITHUB_WORKSPACE/${TOOL_PKG}" \
+            bazel run --config=macos-app "${cache_flags[@]}" "//${TOOL_PKG}:publish-tool"
 
   check-release:
     needs: [release-please, publish-tool]

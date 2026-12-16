@@ -567,7 +567,12 @@ fn render_vitruvian_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: &O
     b.push_str("        env:\n");
     b.push_str("          SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}\n");
     b.push_str("          SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}\n");
-    b.push_str("        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing\n");
+    // --config=macos-app on every Mac-runner `bazel run`: without it the
+    // launcher links with the hermetic @llvm_toolchain, which a Mac runner
+    // downloads and extracts just to build a small Rust program, and the
+    // publisher's own `--config=macos-app` build then discards the analysis
+    // cache because the flags changed.
+    b.push_str("        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:ci_setup_signing\n");
     b.push('\n');
     if env == "production" {
         render_tap_token_step(b);
@@ -587,7 +592,9 @@ fn render_vitruvian_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: &O
     b.push_str("          NOTARY_KEY_ID: ${{ secrets.VITRUVIAN_NOTARY_KEY_ID }}\n");
     b.push_str("          NOTARY_ISSUER_ID: ${{ secrets.VITRUVIAN_NOTARY_ISSUER_ID }}\n");
     b.push_str("          REQUIRE_NOTARIZATION: \"1\"\n");
-    b.push_str("        run: bazel run //apps/desktop/vitruvian-atrium:publish\n");
+    b.push_str(
+        "        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:publish\n",
+    );
     Ok(())
 }
 
@@ -617,7 +624,8 @@ fn render_gravastar_mouse_publish_steps(b: &mut String, _u: &Unit, env: &str, op
         b.push_str("          HOMEBREW_TAP_TOKEN: ${{ steps.tap-token.outputs.token }}\n");
     }
     b.push_str("        # replaces packages/peripherals/publish.sh\n");
-    b.push_str("        run: bazel run //packages/peripherals:publish\n");
+    // --config=macos-app: as in render_vitruvian_publish_steps.
+    b.push_str("        run: bazel run --config=macos-app //packages/peripherals:publish\n");
     Ok(())
 }
 
