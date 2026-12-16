@@ -30,9 +30,11 @@
 //! report), the done and asked checks, how a task ends (done, asked, max
 //! turns, stuck, stopped, timeout, error) and Esc. Dry-run only: a client
 //! that asks for another mode is refused with `dry_run_only` (see safety.rs).
-//! A line this brain cannot run yet (note, task, inspect, wait, open, copy,
-//! point, focus, element and drawing lines) ends the task with an error,
-//! rather than running it differently from Python.
+//! Lines: pointer, keys, typing, say, done, note (to the active task), task
+//! (add, activate, done) and wait and open (the client runs them). A line
+//! this brain cannot run yet (inspect, copy, point, focus, element and
+//! drawing lines) ends the task with an error, rather than running it
+//! differently from Python.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -53,6 +55,7 @@ use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::safety::{Assessment, assess, gate_command};
+use crate::tasks::{Status, TaskStore};
 
 /// What `session.created` calls this brain.
 pub const BRAIN: &str = "vitruvian-pilot/rust";
@@ -63,7 +66,8 @@ const MUTATING: &[&str] = &[
 ];
 /// The verbs this brain runs. Others end the task (see the module doc).
 const SUPPORTED: &[&str] = &[
-    "move", "click", "double", "drag", "scroll", "type", "press", "hold", "release", "say", "done",
+    "note", "task", "wait", "open", "move", "click", "double", "drag", "scroll", "type", "press",
+    "hold", "release", "say", "done",
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -81,16 +85,6 @@ const FAKE_DONE_ANSWER: f64 = 0.5;
 const DONE_THRESHOLD: f64 = 0.5;
 const NO_FRAMES: &str = "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)";
 
-/// A task in the session's list, as `task.updated` describes it.
-#[derive(Debug, Clone)]
-struct Task {
-    id: i64,
-    title: String,
-    state: &'static str,
-    notes: Vec<String>,
-    user: bool,
-}
-
 struct Inner {
     id: String,
     created: bool,
@@ -105,7 +99,15 @@ struct Inner {
     held: Vec<String>,
     /// The client's state as it sent it, keys in their order (`self.state`).
     state: Ordered,
-    tasks: Vec<Task>,
+    tasks: TaskStore,
+    /// The task being planned now.
+    current: Option<i64>,
+    /// Tasks that ended without done (shown as stopped), and the user's own.
+    stopped: BTreeSet<i64>,
+    user_tasks: BTreeSet<i64>,
+    /// What was last published of each task: (status, stopped, user's).
+    published: HashMap<i64, (Status, bool, bool)>,
+    last_note_id: i64,
     serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
     job: Option<tokio::task::JoinHandle<()>>,
@@ -253,7 +255,12 @@ impl Session {
                 frames_received: 0,
                 held: vec![],
                 state: Ordered::Object(vec![]),
-                tasks: vec![],
+                tasks: TaskStore::default(),
+                current: None,
+                stopped: BTreeSet::new(),
+                user_tasks: BTreeSet::new(),
+                published: HashMap::new(),
+                last_note_id: 0,
                 serial: 0,
                 pending: HashMap::new(),
                 job: None,
@@ -446,14 +453,9 @@ impl Session {
             if s.job.as_ref().is_some_and(|j| !j.is_finished()) {
                 return Err("a task is already running; this brain runs one at a time".into());
             }
-            let id = s.tasks.len() as i64 + 1;
-            s.tasks.push(Task {
-                id,
-                title: text.clone(),
-                state: "active",
-                notes: vec![],
-                user: true,
-            });
+            let id = s.tasks.add(&text, true).id;
+            s.user_tasks.insert(id);
+            s.current = Some(id);
             id
         };
         let me = Arc::clone(self);
@@ -464,71 +466,99 @@ impl Session {
 
     /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
     fn stop(&self) {
-        let (job, stopped) = {
+        let job = {
             let mut s = self.inner.lock().unwrap();
             let job = s.job.take();
-            let running = job.as_ref().is_some_and(|j| !j.is_finished());
-            let stopped = if running {
-                s.tasks
-                    .iter_mut()
-                    .rev()
-                    .find(|t| t.state == "active")
-                    .map(|t| {
-                        t.state = "stopped";
-                        t.id
-                    })
-            } else {
-                None
-            };
-            (job, stopped)
+            if job.as_ref().is_some_and(|j| !j.is_finished())
+                && let Some(id) = s.current.take()
+            {
+                s.stopped.insert(id);
+                s.tasks.done(id);
+            }
+            job
         };
         if let Some(j) = job {
             j.abort();
         }
         self.label("Paused");
-        if let Some(id) = stopped {
-            self.emit("task.updated", self.describe(id));
-        }
+        self.publish_tasks();
     }
 
-    fn describe(&self, id: i64) -> Value {
-        let s = self.inner.lock().unwrap();
-        let t = s.tasks.iter().find(|t| t.id == id).expect("a known task");
-        let notes: Vec<&String> = t.notes.iter().rev().take(10).rev().collect();
+    /// `describe`: a task as `task.updated` carries it.
+    fn describe(s: &Inner, id: i64) -> Value {
+        let t = s.tasks.get(id).expect("a known task");
+        let state = if s.stopped.contains(&id) {
+            "stopped"
+        } else {
+            t.status.as_str()
+        };
         json!({
             "task_id": t.id,
             "title": t.title,
-            "state": t.state,
-            "notes": notes,
-            "origin": if t.user { "user" } else { "model" },
+            "state": state,
+            "notes": s.tasks.notes(id, 10),
+            "origin": if s.user_tasks.contains(&id) { "user" } else { "model" },
         })
+    }
+
+    /// `publish_tasks`: each task once, then again only when its state,
+    /// stopped flag or origin changes, or it gets a note.
+    fn publish_tasks(&self) {
+        let updates: Vec<Value> = {
+            let mut s = self.inner.lock().unwrap();
+            for (note_id, task) in s.tasks.note_targets_since(s.last_note_id) {
+                if let Some(id) = task {
+                    s.published.remove(&id);
+                }
+                s.last_note_id = note_id;
+            }
+            let mut out = vec![];
+            for t in s.tasks.list().to_vec() {
+                let version = (
+                    t.status,
+                    s.stopped.contains(&t.id),
+                    s.user_tasks.contains(&t.id),
+                );
+                if s.published.get(&t.id) == Some(&version) {
+                    continue;
+                }
+                out.push(Self::describe(&s, t.id));
+                s.published.insert(t.id, version);
+            }
+            out
+        };
+        for data in updates {
+            self.emit("task.updated", data);
+        }
     }
 
     /// The end of `Session.plan`: the note, the error, the task, the label.
     fn finish(&self, task: i64, result: &RunResult) {
-        let (state, note) = if result.status == "done" || result.status == "asked" {
+        let (failed, note) = if result.status == "done" || result.status == "asked" {
             let note = if result.summary.is_empty() {
                 result.status.to_string()
             } else {
                 result.summary.clone()
             };
-            ("done", note)
+            (false, note)
         } else {
             let message = failure_message(result);
             self.emit(
                 "error",
                 json!({ "code": result.status, "message": message }),
             );
-            ("stopped", message)
+            (true, message)
         };
         {
             let mut s = self.inner.lock().unwrap();
-            if let Some(t) = s.tasks.iter_mut().find(|t| t.id == task) {
-                t.notes.push(note);
-                t.state = state;
+            s.tasks.note_for(Some(task), &note);
+            if failed {
+                s.stopped.insert(task);
             }
+            s.tasks.done(task);
+            s.current = None;
         }
-        self.emit("task.updated", self.describe(task));
+        self.publish_tasks();
         self.label("Listening");
     }
 
@@ -547,7 +577,7 @@ impl Session {
 
     /// One task: Python's `Session.plan` around `Brain._run`.
     async fn plan(self: Arc<Self>, task: i64, title: String) {
-        self.emit("task.updated", self.describe(task));
+        self.publish_tasks();
         self.label("Thinking");
         let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title)).await {
             Ok(r) => r,
@@ -642,14 +672,13 @@ impl Session {
         hints: &[String],
         st: &mut RunState,
     ) -> TurnOutcome {
-        let (frame, platform, draw, draw_visible, held, tasks_summary) = {
+        let (frame, platform, draw, draw_visible, held, tasks_summary, notes) = {
             let s = self.inner.lock().unwrap();
-            let tasks: Vec<String> = s
-                .tasks
-                .iter()
-                .filter(|t| t.state == "active")
-                .map(|t| format!("#{} [{}] {}", t.id, t.state, t.title))
-                .collect();
+            // The active task's notes, unless it is done (Python: notes(a.id)).
+            let notes = match s.tasks.active() {
+                Some(a) if a.status != Status::Done => s.tasks.notes(a.id, 10),
+                _ => vec![],
+            };
             (
                 s.frames
                     .last()
@@ -663,7 +692,8 @@ impl Session {
                 } else {
                     s.held.join(", ")
                 },
-                tasks.join("\n"),
+                s.tasks.summary(),
+                notes,
             )
         };
         let system = SystemPrompt {
@@ -677,6 +707,7 @@ impl Session {
         let user = Context {
             task: title,
             tasks_summary: &tasks_summary,
+            notes: &notes,
             frame_width: frame.width,
             frame_height: frame.height,
             frame_t: frame.t,
@@ -766,6 +797,15 @@ impl Session {
             }
             self.emit("computer.safety.started", Value::Object(started));
             let written = cmd.as_written().to_string();
+            // A note belongs to the task active when it is sent, even if the
+            // active task changes before the client answers.
+            let note_task = (cmd.verb == "note")
+                .then(|| self.inner.lock().unwrap().tasks.active().map(|t| t.id))
+                .flatten();
+            if cmd.verb == "task" {
+                let feedback = self.task_line(cmd);
+                st.feedback.push(feedback);
+            }
 
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
@@ -830,6 +870,9 @@ impl Session {
                 self.emit("say", json!({ "text": text }));
                 st.said.push(text);
             }
+            if cmd.verb == "task" {
+                self.publish_tasks();
+            }
             self.label("Working");
             let mut item = json!({
                 "cmd_id": cmd_id,
@@ -860,6 +903,14 @@ impl Session {
                     };
                     st.confirmed.push(format!("{written} ({status})"));
                     st.rules.note_ran(&gate_command(cmd));
+                    if cmd.verb == "note" {
+                        self.inner
+                            .lock()
+                            .unwrap()
+                            .tasks
+                            .note_for(note_task, &text_arg(cmd));
+                        self.publish_tasks();
+                    }
                 }
                 Ok(Ok(r)) => {
                     // The client ran it and it failed: the model hears why.
@@ -882,6 +933,37 @@ impl Session {
             }
         }
         out
+    }
+
+    /// `_task_cmd`: a `task add|activate|done` line changes the task list;
+    /// the model hears what happened on its next turn.
+    fn task_line(&self, cmd: &Command) -> String {
+        let op = cmd.args.get("op").and_then(Value::as_str).unwrap_or("");
+        let id = cmd.args.get("id").and_then(Value::as_i64).unwrap_or(0);
+        let mut s = self.inner.lock().unwrap();
+        match op {
+            "add" => {
+                let t = s.tasks.add(&text_arg(cmd), false);
+                format!("task #{} added ({})", t.id, t.status.as_str())
+            }
+            "activate" => format!(
+                "task #{id} {}",
+                if s.tasks.activate(id).is_some() {
+                    "activated"
+                } else {
+                    "not found"
+                }
+            ),
+            "done" => format!(
+                "task #{id} {}",
+                if s.tasks.done(id).is_some() {
+                    "done"
+                } else {
+                    "not found"
+                }
+            ),
+            other => format!("task {other}: not a task command"),
+        }
     }
 
     /// The client went away: stop planning.

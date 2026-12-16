@@ -70,5 +70,49 @@
     "provider": "fake:script",
     "text": "move around",
     "replies": ["click 900 900\nmove 1 1", "move 2 2", "done \"moved\""]
+  },
+  {
+    "name": "note_lines",
+    "provider": "fake:script",
+    "text": "remember the code",
+    "replies": [
+      "note \"the code is 42\"\nmove 5 5",
+      "note \"second note\"\ndone \"noted\""
+    ]
+  },
+  {
+    "name": "task_lines",
+    "provider": "fake:script",
+    "text": "plan the trip",
+    "replies": [
+      "task add \"book the hotel\"\ntask add \"book the train\"\nmove 5 5",
+      "task done 2\ntask activate 3\nmove 6 6",
+      "done \"planned\""
+    ]
+  },
+  {
+    "name": "wait_line",
+    "provider": "fake:script",
+    "text": "wait for it",
+    "replies": ["wait 300\nclick 10 10", "done \"waited\""]
+  },
+  {
+    "name": "open_line",
+    "provider": "fake:script",
+    "text": "go to safari",
+    "replies": [
+      "open \"Safari\"\nopen \"https://example.com\"",
+      "done \"opened\""
+    ]
+  },
+  {
+    "name": "note_on_other_task",
+    "provider": "fake:script",
+    "text": "sort the inbox",
+    "replies": [
+      "task add \"archive old mail\"\ntask activate 2\nnote \"started with 2019\"\ntask done 99\nmove 1 1",
+      "move 2 2",
+      "done \"sorted\""
+    ]
   }
 ]

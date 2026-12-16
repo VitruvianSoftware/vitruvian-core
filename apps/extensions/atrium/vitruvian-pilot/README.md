@@ -101,14 +101,16 @@ code (`brain/src/`).
 (`fake:demo` and `fake:script`, one reply per turn): the handshake, screen
 frames, client state, and a typed task planned over up to six turns. Each
 turn builds Freefall's prompt (the system prompt and the turn's context:
-task, screenshot, confirmed commands, feedback, client state), parses the
-reply, feeds rejected lines back, checks each line (the safety verdict and
-the repeat guard), sends it and waits for its result. A task ends done,
+task, task list, notes, screenshot, confirmed commands, feedback, client
+state), parses the reply, feeds rejected lines back, checks each line (the
+safety verdict and the repeat guard), sends it and waits for its result. The
+model can keep notes on the active task and manage a task list (`task add`,
+`task activate`, `task done`), as in Freefall. A task ends done,
 asked (the model asked the user something), after six turns, stuck
 (repeating itself), stopped (a denied line, or Esc twice), on its time limit
 or on an error, with Python's messages.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays ten
+**How it is held to Python:** `:pilot_brain_parity_test` replays fifteen
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -125,9 +127,9 @@ Python brain's answers.
   so nothing this brain plans may reach an app yet.
 - Real models (OpenAI, Anthropic, Gemini, local) and real deciders: only
   `fake:demo` and the fake decider.
-- Lines that need more than the client: note, task, inspect (zoom), wait,
-  open, copy, point, focus, element and drawing lines end the task with an
-  error rather than run differently from Python. Also not yet: accessibility
+- Lines not ported yet end the task with an error rather than run
+  differently from Python: inspect and copy (they crop the screenshot, which
+  needs a JPEG decoder), point, focus, and element and drawing lines. Also not yet: accessibility
   elements, instant commands ("scroll down" without a model), voice, Live
   mode, routines, a real done check (a decider looking at the screen).
 
@@ -144,9 +146,9 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
 1. **This preview:** prove capture and overlay work inside Atrium.
 2. **Rust brain, part 1 (in progress):** upstream's Rust crates vendored and
    tested; dry-run sessions over up to six turns with Freefall's prompt,
-   matching the Python brain event for event and prompt for prompt. Next:
-   the line verbs still refused (note, task, inspect, wait, open), then the
-   model adapters.
+   matching the Python brain event for event and prompt for prompt, with
+   notes and the task list. Next: inspect and copy (the screenshot crop),
+   then the model adapters.
 3. **Rust brain, part 2:** model adapters and the safety gate.
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and

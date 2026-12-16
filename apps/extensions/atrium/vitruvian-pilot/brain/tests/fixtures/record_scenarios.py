@@ -167,7 +167,13 @@ async def record(sc):
                 await say("confirm.reply", confirm_id=d["confirm_id"], approved=False)
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
-            if ev["type"] == "task.updated" and d["state"] not in ("active",):
+            # The run ends when the user's task (the first one) is done or
+            # stopped; tasks the model adds come and go meanwhile.
+            if (
+                ev["type"] == "task.updated"
+                and d["task_id"] == 1
+                and d["state"] in ("done", "stopped")
+            ):
                 break
     # Anything the brain sends right after the task ends (the label).
     await asyncio.sleep(0.3)

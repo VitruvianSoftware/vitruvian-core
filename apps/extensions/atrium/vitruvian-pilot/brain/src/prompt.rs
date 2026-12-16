@@ -28,8 +28,8 @@
 //! Ported: the action prompt for macOS, Windows and Linux, the app client's
 //! `open` lines, drawing on or off, pixels or the 0-1000 grid, and the
 //! context lines a dry-run task reaches. Not yet: Guide mode, the element
-//! and pointer prompts, the language hint, notes, transcripts and app notes
-//! (the session does not reach them yet).
+//! and pointer prompts, the language hint, transcripts and app notes (the
+//! session does not reach them yet).
 
 /// What the model is told it is.
 pub const AGENT_NAME: &str = "Vitruvian Pilot";
@@ -183,6 +183,8 @@ pub struct Context<'a> {
     pub task: &'a str,
     /// Every task not done, as `#id [status] title`, one per line.
     pub tasks_summary: &'a str,
+    /// The active task's notes (the last five are shown).
+    pub notes: &'a [String],
     pub frame_width: u32,
     pub frame_height: u32,
     /// When the brain received the frame, on the session clock (seconds).
@@ -207,6 +209,9 @@ impl Context<'_> {
         let mut lines = vec![format!("Task: {}", self.task)];
         if !self.tasks_summary.is_empty() && self.tasks_summary != "none" {
             lines.push(format!("Tasks:\n{}", self.tasks_summary));
+        }
+        if !self.notes.is_empty() {
+            lines.push(format!("Notes: {}", tail(self.notes, 5).join(" | ")));
         }
         let mut screen = format!(
             "Screenshot: {}x{} px, captured at t={:.2}s",
@@ -308,6 +313,7 @@ mod tests {
         let c = Context {
             task: "t",
             tasks_summary: "#1 [active] t",
+            notes: &[],
             frame_width: 128,
             frame_height: 96,
             frame_t: 0.125,
