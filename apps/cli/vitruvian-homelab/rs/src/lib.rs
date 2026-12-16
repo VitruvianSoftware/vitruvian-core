@@ -160,9 +160,11 @@ nodes:
       disk: 10GiB
 "#;
         let path = write_temp(content);
-        env::set_var("HOMELAB_CONFIG", path.to_str().unwrap());
-        let cfg = Config::load("homelab.yaml").expect("unexpected error");
-        env::remove_var("HOMELAB_CONFIG");
+        // A private lookup stands in for the environment, so this test never
+        // changes the real HOMELAB_CONFIG under the other tests' feet.
+        let config_path = path.to_str().unwrap().to_string();
+        let env = move |key: &str| (key == "HOMELAB_CONFIG").then(|| config_path.clone());
+        let cfg = Config::load_with_env("homelab.yaml", &env).expect("unexpected error");
         assert_eq!(cfg.cluster.name, "env-test");
     }
 

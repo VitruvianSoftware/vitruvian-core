@@ -61,13 +61,32 @@ impl fmt::Display for ConfigError {
 
 impl std::error::Error for ConfigError {}
 
+/// Looks up one environment variable by name.
+///
+/// Rust runs a crate's tests as threads of one process, and the environment
+/// belongs to the whole process, so a test that set real variables could
+/// change what another test running at the same time sees. The `_with_env`
+/// functions read through this instead: the plain versions pass
+/// [`process_env`], and tests pass their own map.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The real process environment.
+pub fn process_env(key: &str) -> Option<String> {
+    env::var(key).ok()
+}
+
 pub fn expand_tilde(raw: &str) -> PathBuf {
+    expand_tilde_with_env(raw, &process_env)
+}
+
+/// [`expand_tilde`], reading `HOME` through `env`.
+pub fn expand_tilde_with_env(raw: &str, env: EnvLookup) -> PathBuf {
     if raw == "~" {
-        if let Ok(home) = env::var("HOME") {
+        if let Some(home) = env("HOME") {
             return PathBuf::from(home);
         }
     } else if let Some(rest) = raw.strip_prefix("~/") {
-        if let Ok(home) = env::var("HOME") {
+        if let Some(home) = env("HOME") {
             return PathBuf::from(home).join(rest);
         }
     }
@@ -75,16 +94,22 @@ pub fn expand_tilde(raw: &str) -> PathBuf {
 }
 
 pub fn config_dir() -> PathBuf {
-    if let Ok(override_dir) = env::var(HOME_ENV) {
+    config_dir_with_env(&process_env)
+}
+
+/// [`config_dir`], reading its variables through `env`.
+pub fn config_dir_with_env(env: EnvLookup) -> PathBuf {
+    if let Some(override_dir) = env(HOME_ENV) {
         if !override_dir.is_empty() {
-            return expand_tilde(&override_dir);
+            return expand_tilde_with_env(&override_dir, env);
         }
     }
-    let base = env::var("XDG_CONFIG_HOME")
-        .ok()
+    let base = env("XDG_CONFIG_HOME")
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "~/.config".to_string());
-    expand_tilde(&base).join("vitruvian").join("roborock-mcp")
+    expand_tilde_with_env(&base, env)
+        .join("vitruvian")
+        .join("roborock-mcp")
 }
 
 pub fn credentials_path() -> PathBuf {
@@ -104,8 +129,13 @@ pub fn log_path() -> PathBuf {
 }
 
 pub fn daemon_port() -> Result<u16, ConfigError> {
-    let raw = match env::var(PORT_ENV) {
-        Ok(val) if !val.is_empty() => val,
+    daemon_port_with_env(&process_env)
+}
+
+/// [`daemon_port`], reading the port variable through `env`.
+pub fn daemon_port_with_env(env: EnvLookup) -> Result<u16, ConfigError> {
+    let raw = match env(PORT_ENV) {
+        Some(val) if !val.is_empty() => val,
         _ => return Ok(DEFAULT_DAEMON_PORT),
     };
     let port: i64 = raw
