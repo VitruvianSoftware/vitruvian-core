@@ -67,8 +67,7 @@ if not pd_services:
 # they are, Alertmanager's catch-all route sends them to pagerduty-cluster.
 # Naming one here is a promise to wire it: once its receiver exists it must
 # come off this list (checked below), so the list only ever shrinks.
-PENDING_PD_SERVICES = {"argocd", "backstage", "grafana", "k8s-api", "relay",
-                       "sentry", "tailnet", "umami", "zitadel"}
+PENDING_PD_SERVICES = set()
 stale = sorted(PENDING_PD_SERVICES & pd_services)
 if stale:
     raise SystemExit("PENDING_PD_SERVICES lists services that now have a pagerduty-<name> "
