@@ -66,6 +66,13 @@ spec:
             type: Exact
             value: "/.well-known/oauth-authorization-server"
         {{- end }}
+        {{- if .Values.statusHooks.enabled }}
+        # Status pushes, only when they are on (statusHooks.enabled): GitHub's
+        # signed deliveries. Exact: nothing else under /hooks/ is published.
+        - path:
+            type: Exact
+            value: "/hooks/github"
+        {{- end }}
         {{- if .Values.oidc.dashboardClientId }}
         # The dashboard, only when it is on (oidc.dashboardClientId): the front
         # page, sign-in and sign-out (/auth/), the stylesheet (/static/), a

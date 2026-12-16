@@ -66,3 +66,10 @@ appSignin:
 mcpClientLabels:
   Claude: "400571151425734985"
   Gemini: "400000000000000001"
+
+# Status pushes are rendered ON here so CI exercises their env, their route and
+# the "no repos" refusal. The user id is a PLACEHOLDER. The live values
+# (gitops/argocd/platform/relay) keep it off until its sealed secret exists.
+statusHooks:
+  enabled: true
+  repos: "VitruvianSoftware/vitruvian-core=400000000000000005"

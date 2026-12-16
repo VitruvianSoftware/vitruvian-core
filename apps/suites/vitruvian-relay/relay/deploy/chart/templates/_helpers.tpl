@@ -133,3 +133,16 @@ e.g. "60s", "1m", "1m10s"; anything else, zero, or 75 s and up fails the render.
 {{- end -}}
 {{ $t }}
 {{- end -}}
+
+{{/*
+Who hears about which repository, for status pushes (statusHooks.enabled):
+"owner/name=<Zitadel user id>", comma separated. The relay refuses to start
+without it, so an empty one is refused here, at render time.
+*/}}
+{{- define "vitruvian-relay.statusRepos" -}}
+{{- $repos := required "statusHooks.repos is required when statusHooks.enabled is true: owner/name=<Zitadel user id>, comma separated" .Values.statusHooks.repos | toString -}}
+{{- if not (contains "=" $repos) -}}
+{{- fail (printf "statusHooks.repos must be owner/name=<Zitadel user id> pairs; got %q" $repos) -}}
+{{- end -}}
+{{ $repos }}
+{{- end -}}

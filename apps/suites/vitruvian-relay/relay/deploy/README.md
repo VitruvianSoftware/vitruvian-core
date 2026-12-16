@@ -169,6 +169,36 @@ The CI render values turn the waitlist on (with placeholder ids) so the
 templates and the all-or-none refusal are tested; the live values do not copy
 that block until the values PR.
 
+## Status pushes, off until switched on
+
+GitHub can tell the relay when a CI run or a release finishes (`/hooks/github`,
+and the `wait_for_status` and `recent_status` tools; see
+[the relay README](../README.md#status-pushes-ci-runs-and-releases)). Off by
+default: with `statusHooks.enabled: false` the chart renders exactly what it did
+before.
+
+| Value | Env var | What it is |
+|---|---|---|
+| `statusHooks.repos` | `STATUS_REPOS` | `owner/name=<Zitadel user id>`, comma separated: who hears about which repository |
+| `statusHooks.secretName` / `secretKey` | `GITHUB_WEBHOOK_SECRET` | 32+ random characters, the same secret the GitHub webhook signs with |
+
+Turning it on, in order:
+
+1. Make the secret and seal it into the relay namespace (a SealedSecret
+   `relay-github-webhook`, key `webhook-secret`, under
+   `gitops/argocd/platform/sealed-secrets-manifests`), and give GitHub the same
+   value.
+2. Add the webhook to the repository: payload URL
+   `https://relay.vitruviansoftware.dev/hooks/github`, content type
+   `application/json`, events "Workflow runs" and "Releases". As code, next to
+   the repo-config stack's other webhook.
+3. A values PR (`gitops/argocd/platform/relay/values.yaml`) with
+   `statusHooks.enabled: true` and `repos`. The HTTPRoute then also publishes
+   exactly `/hooks/github`. No network policy changes.
+
+The chart refuses to render with `enabled` and no `repos` (the relay would
+refuse to start). The CI render values turn it on with a placeholder user id.
+
 ## The hostname
 
 `relay.vitruviansoftware.dev` is published the way `storybook.`, `stats.` and
