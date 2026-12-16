@@ -1,16 +1,18 @@
 # Merge Queue Stats
 
 ## Overview
-How `main`'s merge queue is doing over a window of days. Two reports, both
-Markdown on stdout:
+How `main`'s merge queue is doing over a window of days, and how long a merged
+change then takes to reach users. Three reports, all Markdown on stdout:
 
 | Report | Answers | Reads |
 |---|---|---|
 | default | Queue time, ejections by GitHub's own reason, failed push runs on `main`, reverts | GraphQL and REST |
 | `--flow` | Where each pull request's time went, who filled the queue, and **why** the queue ejected the ones it did | REST only, so it also runs where GraphQL is closed (a cloud agent session) |
+| `--releases` | How long a merged change takes to become installable, for each product, and which step of the release took the time | REST only |
 
 ```sh
 bazel run //tools/merge-queue-stats -- --since 2026-12-02 --flow
+bazel run //tools/merge-queue-stats -- --since 2026-12-02 --releases
 bazel run //tools/merge-queue-stats -- --since 2026-12-02 --until 2026-12-09
 ```
 
@@ -77,6 +79,73 @@ Jobs that only report another job's result (`gate/all-required-passed`,
 About one request per pull request touched in the window, plus one per 100
 merge-queue runs and a few per ejection: roughly 130 requests and 90 seconds
 for a day of 100 merges. A workflow's own `GITHUB_TOKEN` allows 1,000 an hour.
+
+## The `--releases` report
+`--flow` ends when a pull request merges. This report starts there, and
+follows each release published in the window to the moment a user could
+install it.
+
+A product reaches users by one of three routes, told from the data:
+
+| Route | Which products | Installable when |
+|---|---|---|
+| tool catalog | The tools `catalog/sources.json` lists | A signed-catalog pull request (`auto/catalog-publish`) that lists the version, or a later one, has merged, and the website holding it has been exported (`copybara-export-site-vitruviansoftware-dev`) |
+| release files | Any other product with a file on one of its releases in the window (Atrium, whose own updater reads the release) | The last file is attached to the release |
+| the release itself | A product that attached no file to any release in the window (the SDK) | The release is published |
+
+For each route and each product:
+
+- **Change merged to installable**, for each change the release notes name.
+  Median and p90, nearest rank.
+- **Release PR merged to installable**: the pipeline's own time, with the wait
+  for the release pull request left out.
+- **Where the time goes**: the median of each step, measured from the step
+  before it. Release PR merged (from the last change to merge), release
+  published, files attached, catalog PR opened, catalog PR merged, signed
+  catalog merged, website exported.
+- **Releases the catalog skipped**: the next release came out before this
+  one's catalog pull request merged, so the catalog went straight to the later
+  version and the change shipped in that one.
+- **Slowest releases**, each with its longest step, and the releases that are
+  **not installable yet**.
+
+### How a release is followed
+Only what GitHub recorded is used:
+
+- **Its changes** are the pull requests its release notes name: the last link
+  on each line, since a revert's line names the reverted pull request first.
+  So a change is a commit of a kind release-please lists (`feat`, `fix`).
+- **Its release pull request** is the merged one on release-please's branch
+  for the component whose title names the version. A release without one is
+  left out and counted: `vitruvian-v…` repeats each Atrium release under the
+  name older Macs look for.
+- **Whether a signed catalog lists it** is read from the website's copy of the
+  catalog at that pull request's merge commit, not inferred from timing.
+- **A release from before its tool was in the catalog** is left out and
+  counted. A person lists a tool the first time, and that wait is not the
+  pipeline's. The test: the first signed catalog after the release does not
+  hold the tool at all.
+- **The export** is the first to finish among the runs that carry the merge: a
+  run for the merge's own commit, or one started at the merge or after it.
+  The queue can merge several pull requests in one push, and the run for the
+  last commit can finish before the run for an earlier one.
+
+### What it does not see
+- The website's own build and deploy, which run in the repository the website
+  is exported to. A catalog release is installable a few minutes after the
+  time this report gives.
+- The build of a tool whose files come from a mirror repository (Vitruvian
+  Code, Vitruvian GitHub). It is inside the "catalog PR opened" step.
+- Vitruvian Remote's Android update feed, a second pull request
+  (`auto/remote-update-feed`) signed by the same publish step. The report
+  follows Remote's Mac extension only.
+- Commits release-please does not list. A `chore` or `docs` change ships with
+  the next release and is not timed.
+
+### Cost
+One request per 100 pull requests touched in the window, per 100 releases and
+per 100 export runs, plus one per signed catalog: about 120 requests and 40
+seconds for two weeks.
 
 ## Subdirectories & Boundaries
 - [src](./src/README.md): Component package providing implementation for tools/merge-queue-stats/src.
