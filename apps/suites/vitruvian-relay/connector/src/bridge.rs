@@ -154,6 +154,57 @@ impl BridgeCommand {
     }
 }
 
+impl BridgeCommand {
+    /// How to start desktop-commander: `node <entry> --no-onboarding`, with
+    /// its telemetry off and its flag fetch pointed at a closed port.
+    pub fn launch(&self) -> Launch {
+        Launch {
+            name: DC_NAME.to_string(),
+            program: self.node.clone(),
+            args: vec![
+                self.entry.clone().into_os_string(),
+                // No welcome page: with it, a first run (an empty config
+                // folder) can open a web page on this Mac, from a background
+                // agent.
+                NO_ONBOARDING.into(),
+            ],
+            env: vec![
+                ("DESKTOP_COMMANDER_DISABLE_TELEMETRY".into(), "1".into()),
+                ("DC_FLAG_URL".into(), "http://127.0.0.1:9/".into()),
+            ],
+        }
+    }
+}
+
+/// What the bridge says desktop-commander is called, in logs and errors.
+pub const DC_NAME: &str = "desktop-commander";
+
+/// How to start one stdio MCP server: desktop-commander
+/// ([`BridgeCommand::launch`]) or another, such as Vitruvian Courier's
+/// `mcp-stdio` (courier.rs). `env` is added to vrelay's own environment and
+/// may hold a secret (Courier's token): `Debug` prints the names only, and
+/// nothing here logs it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Launch {
+    /// What logs and error results call it ("desktop-commander").
+    pub name: String,
+    pub program: PathBuf,
+    pub args: Vec<OsString>,
+    pub env: Vec<(String, String)>,
+}
+
+impl std::fmt::Debug for Launch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let names: Vec<&str> = self.env.iter().map(|(k, _)| k.as_str()).collect();
+        f.debug_struct("Launch")
+            .field("name", &self.name)
+            .field("program", &self.program)
+            .field("args", &self.args)
+            .field("env", &names)
+            .finish()
+    }
+}
+
 /// [`BridgeCommand::locate`] with its inputs given (for tests).
 pub fn locate_from(
     home: &Path,
@@ -295,7 +346,7 @@ pub struct BridgeOutput {
 }
 
 impl BridgeOutput {
-    fn error(msg: impl Into<String>) -> BridgeOutput {
+    pub(crate) fn error(msg: impl Into<String>) -> BridgeOutput {
         BridgeOutput {
             content: json!([{"type": "text", "text": msg.into()}]),
             is_error: true,
@@ -490,8 +541,9 @@ pub fn fit_to_frame(mut out: BridgeOutput) -> BridgeOutput {
 enum Fail {
     Msg(String),
     /// The reply line was this many bytes, over the cap (the second
-    /// number, [`MAX_LINE`] in production); none was kept.
-    TooBig(usize, usize),
+    /// number, [`MAX_LINE`] in production); none was kept. The server's
+    /// name last.
+    TooBig(usize, usize, Arc<str>),
 }
 
 impl From<String> for Fail {
@@ -510,9 +562,9 @@ impl std::fmt::Display for Fail {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Fail::Msg(m) => f.write_str(m),
-            Fail::TooBig(n, cap) => write!(
+            Fail::TooBig(n, cap, name) => write!(
                 f,
-                "desktop-commander's reply was {n} bytes, over vrelay's {} MiB limit for one \
+                "{name}'s reply was {n} bytes, over vrelay's {} MiB limit for one \
                  message, so none of it was kept.\n{}",
                 cap / (1024 * 1024),
                 note(*n)
@@ -537,8 +589,10 @@ struct ExitState {
     reaped: bool,
 }
 
-/// One running `desktop-commander`.
+/// One running server (`desktop-commander`, or another [`Launch`]).
 struct Proc {
+    /// [`Launch::name`], for logs and errors.
+    name: Arc<str>,
     pid: i32,
     /// Lines for its stdin. Taking this closes stdin.
     writer: Arc<Mutex<Option<mpsc::Sender<String>>>>,
@@ -549,25 +603,17 @@ struct Proc {
 }
 
 impl Proc {
-    fn spawn(
-        cmd: &BridgeCommand,
-        log: &Log,
-        next_id: Arc<AtomicU64>,
-        limits: Limits,
-    ) -> Result<Proc> {
-        let mut child = Command::new(&cmd.node)
-            .arg(&cmd.entry)
-            // No welcome page: with it, a first run (an empty config folder)
-            // can open a web page on this Mac, from a background agent.
-            .arg(NO_ONBOARDING)
-            .env("DESKTOP_COMMANDER_DISABLE_TELEMETRY", "1")
-            .env("DC_FLAG_URL", "http://127.0.0.1:9/")
+    fn spawn(launch: &Launch, log: &Log, next_id: Arc<AtomicU64>, limits: Limits) -> Result<Proc> {
+        let name: Arc<str> = Arc::from(launch.name.as_str());
+        let mut child = Command::new(&launch.program)
+            .args(&launch.args)
+            .envs(launch.env.iter().map(|(k, v)| (k, v)))
             .process_group(0)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
-            .map_err(|e| format!("start desktop-commander ({}): {e}", cmd.node.display()))?;
+            .map_err(|e| format!("start {name} ({}): {e}", launch.program.display()))?;
         let pid = child.id() as i32;
         let stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
@@ -585,16 +631,21 @@ impl Proc {
             let pending = pending.clone();
             let writer = writer.clone();
             let log = log.clone();
-            std::thread::spawn(move || read_loop(stdout, &pending, &writer, &log, limits.max_line));
+            let name = name.clone();
+            std::thread::spawn(move || {
+                read_loop(stdout, &pending, &writer, &log, limits.max_line, &name)
+            });
         }
         {
             let pending = pending.clone();
             let writer = writer.clone();
             let exit = exit.clone();
             let log = log.clone();
-            std::thread::spawn(move || wait_loop(child, &pending, &writer, &exit, &log));
+            let name = name.clone();
+            std::thread::spawn(move || wait_loop(child, &pending, &writer, &exit, &log, &name));
         }
         Ok(Proc {
+            name,
             pid,
             writer,
             pending,
@@ -627,14 +678,14 @@ impl Proc {
         {
             let mut p = self.pending.lock().unwrap();
             if p.dead {
-                return Err("desktop-commander is not running".into());
+                return Err(format!("{} is not running", self.name).into());
             }
             p.waiting.insert(id, tx);
         }
         let msg = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
         if !self.send_line(&msg) {
             self.forget(id);
-            return Err("desktop-commander is not running".into());
+            return Err(format!("{} is not running", self.name).into());
         }
         Ok((id, rx))
     }
@@ -655,14 +706,14 @@ impl Proc {
             match rx.try_recv() {
                 Ok(reply) => return reply,
                 Err(oneshot::error::TryRecvError::Closed) => {
-                    return Err("desktop-commander stopped".into())
+                    return Err(format!("{} stopped", self.name).into())
                 }
                 Err(oneshot::error::TryRecvError::Empty) if Instant::now() < deadline => {
                     std::thread::sleep(Duration::from_millis(5))
                 }
                 Err(oneshot::error::TryRecvError::Empty) => {
                     self.forget(id);
-                    return Err(format!("desktop-commander did not answer {method} in time").into());
+                    return Err(format!("{} did not answer {method} in time", self.name).into());
                 }
             }
         }
@@ -672,14 +723,14 @@ impl Proc {
         let (id, rx) = self.request(method, params)?;
         match tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), rx).await {
             Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => Err("desktop-commander stopped".into()),
+            Ok(Err(_)) => Err(format!("{} stopped", self.name).into()),
             Err(_) => {
                 self.forget(id);
                 self.notify(
                     "notifications/cancelled",
                     json!({"requestId": id, "reason": "deadline passed"}),
                 );
-                Err(format!("desktop-commander did not answer {method} in time").into())
+                Err(format!("{} did not answer {method} in time", self.name).into())
             }
         }
     }
@@ -888,6 +939,7 @@ fn read_loop(
     writer: &Mutex<Option<mpsc::Sender<String>>>,
     log: &Log,
     max_line: usize,
+    name: &Arc<str>,
 ) {
     let mut r = LineReader::new(stdout, max_line);
     loop {
@@ -896,7 +948,7 @@ fn read_loop(
             Line::Text(b) => b,
             Line::TooLong { len, head, tail } => {
                 log(&format!(
-                    "desktop-commander wrote a {len}-byte line, over vrelay's {max_line}-byte limit; dropped it"
+                    "{name} wrote a {len}-byte line, over vrelay's {max_line}-byte limit; dropped it"
                 ));
                 if is_notification_head(&head) {
                     continue;
@@ -909,7 +961,7 @@ fn read_loop(
                     .and_then(|id| pending.lock().unwrap().waiting.remove(&id));
                 match tx {
                     Some(tx) => {
-                        let _ = tx.send(Err(Fail::TooBig(len, max_line)));
+                        let _ = tx.send(Err(Fail::TooBig(len, max_line, name.clone())));
                     }
                     None => log("no waiting call matches that line; no call was failed"),
                 }
@@ -923,7 +975,7 @@ fn read_loop(
         }
         let Ok(mut msg) = serde_json::from_str::<Value>(line) else {
             log(&format!(
-                "desktop-commander wrote a non-JSON line: {}",
+                "{name} wrote a non-JSON line: {}",
                 cut_for_log(line)
             ));
             continue;
@@ -933,14 +985,11 @@ fn read_loop(
             // A notification (`notifications/message` and the like): a log.
             (Some(method), None) => {
                 let params = msg.get("params").map(Value::to_string).unwrap_or_default();
-                log(&format!(
-                    "desktop-commander {method}: {}",
-                    cut_for_log(&params)
-                ));
+                log(&format!("{name} {method}: {}", cut_for_log(&params)));
             }
             // A request from the server: we offer no client features.
             (Some(method), Some(id)) => {
-                log(&format!("desktop-commander asked for {method}; refused"));
+                log(&format!("{name} asked for {method}; refused"));
                 let reply = json!({"jsonrpc": "2.0", "id": id,
                     "error": {"code": -32601, "message": "not supported by vrelay"}});
                 if let Some(tx) = writer.lock().unwrap().as_ref() {
@@ -950,7 +999,7 @@ fn read_loop(
             // A reply to one of ours.
             (None, Some(id)) => {
                 let Some(id) = id.as_u64() else {
-                    log("desktop-commander replied with an id we never sent");
+                    log(&format!("{name} replied with an id we never sent"));
                     continue;
                 };
                 let tx = pending.lock().unwrap().waiting.remove(&id);
@@ -962,14 +1011,14 @@ fn read_loop(
                             .map(str::to_string)
                             .unwrap_or_else(|| e.to_string()),
                     )),
-                    (None, None) => Err("desktop-commander sent an empty reply".into()),
+                    (None, None) => Err(format!("{name} sent an empty reply").into()),
                 };
                 if let Some(tx) = tx {
                     let _ = tx.send(reply);
                 }
             }
             (None, None) => {
-                log(&format!("desktop-commander sent: {}", cut_for_log(line)));
+                log(&format!("{name} sent: {}", cut_for_log(line)));
             }
         }
     }
@@ -1007,12 +1056,13 @@ fn wait_loop(
     writer: &Mutex<Option<mpsc::Sender<String>>>,
     exit: &(Mutex<ExitState>, Condvar),
     log: &Log,
+    name: &str,
 ) {
     let pid = child.id() as i32;
     let waited = wait_exited_no_reap(pid);
     if let Err(e) = &waited {
         log(&format!(
-            "cannot watch desktop-commander (pid {pid}): {e}; not signalling its group, \
+            "cannot watch {name} (pid {pid}): {e}; not signalling its group, \
              so anything it started may still run"
         ));
     }
@@ -1034,7 +1084,7 @@ fn wait_loop(
     };
     if !waiting.is_empty() {
         log(&format!(
-            "desktop-commander exited ({}) with {} call(s) in flight; it restarts on the next call",
+            "{name} exited ({}) with {} call(s) in flight; it restarts on the next call",
             status
                 .map(|s| s.to_string())
                 .unwrap_or_else(|e| e.to_string()),
@@ -1042,9 +1092,10 @@ fn wait_loop(
         ));
     }
     for (_, tx) in waiting {
-        let _ = tx.send(Err(
-            "desktop-commander stopped during this call; it restarts on the next one".into(),
-        ));
+        let _ = tx.send(Err(format!(
+            "{name} stopped during this call; it restarts on the next one"
+        )
+        .into()));
     }
     exit.1.notify_all();
 }
@@ -1117,9 +1168,10 @@ struct State {
 
 type Slot = Arc<Mutex<State>>;
 
-/// `desktop-commander` over stdio. Restarts on the next call after it dies.
+/// A stdio MCP server (`desktop-commander`, or another [`Launch`]).
+/// Restarts on the next call after it dies.
 pub struct Bridge {
-    cmd: BridgeCommand,
+    launch: Launch,
     log: Log,
     slot: Slot,
     /// The last tool list seen, for when a fresh one cannot be had.
@@ -1182,7 +1234,7 @@ fn kill_now(p: &Proc) {
 async fn restart(
     slot: Slot,
     tx: watch::Sender<Started>,
-    cmd: BridgeCommand,
+    launch: Launch,
     log: Log,
     next_id: Arc<AtomicU64>,
     limits: Limits,
@@ -1192,9 +1244,9 @@ async fn restart(
     if panic_now {
         panic!("test hook: the restart task dies before it reports");
     }
-    log("starting desktop-commander again");
+    log(&format!("starting {} again", launch.name));
     let result: std::result::Result<Arc<Proc>, String> = async {
-        let p = Arc::new(Proc::spawn(&cmd, &log, next_id, limits)?);
+        let p = Arc::new(Proc::spawn(&launch, &log, next_id, limits)?);
         {
             let mut st = slot.lock().unwrap();
             if st.stopped {
@@ -1214,7 +1266,7 @@ async fn restart(
         if let Err(e) = init {
             let dead = p.clone();
             tokio::task::spawn_blocking(move || dead.stop());
-            return Err(format!("desktop-commander did not start: {e}"));
+            return Err(format!("{} did not start: {e}", launch.name));
         }
         p.notify("notifications/initialized", json!({}));
         Ok(p)
@@ -1253,8 +1305,19 @@ impl Bridge {
     pub(crate) fn start_limited(cmd: &BridgeCommand, log: Log, limits: Limits) -> Result<Bridge> {
         check_node(&cmd.node)?;
         secure_dc_config_dir(&dc_home(std::env::var_os("HOME"))?)?;
+        Bridge::start_launch(cmd.launch(), log, limits)
+    }
+
+    /// Starts another stdio MCP server (not desktop-commander: no Node
+    /// check, no `~/.claude-server-commander`) and does the handshake. It
+    /// restarts on the next call after it dies, as desktop-commander does.
+    pub fn start_server(launch: Launch, log: Log) -> Result<Bridge> {
+        Bridge::start_launch(launch, log, Limits::default())
+    }
+
+    pub(crate) fn start_launch(launch: Launch, log: Log, limits: Limits) -> Result<Bridge> {
         let next_id = Arc::new(AtomicU64::new(1));
-        let proc = Arc::new(Proc::spawn(cmd, &log, next_id.clone(), limits)?);
+        let proc = Arc::new(Proc::spawn(&launch, &log, next_id.clone(), limits)?);
         let started = (|| -> std::result::Result<Vec<ToolDef>, Fail> {
             proc.request_blocking("initialize", initialize_params(), limits.init_timeout)?;
             proc.notify("notifications/initialized", json!({}));
@@ -1274,11 +1337,11 @@ impl Bridge {
             Ok(t) => t,
             Err(e) => {
                 proc.stop();
-                return Err(format!("desktop-commander did not start: {e}"));
+                return Err(format!("{} did not start: {e}", launch.name));
             }
         };
         Ok(Bridge {
-            cmd: cmd.clone(),
+            launch,
             log,
             slot: Arc::new(Mutex::new(State {
                 proc: Some(proc),
@@ -1313,16 +1376,17 @@ impl Bridge {
                 Some(rx) => rx.clone(),
                 None => {
                     if Instant::now() >= deadline {
-                        return Err(
-                            "desktop-commander is not running and this call's time is up".into(),
-                        );
+                        return Err(format!(
+                            "{} is not running and this call's time is up",
+                            self.launch.name
+                        ));
                     }
                     let (tx, rx) = watch::channel(None);
                     st.starting = Some(rx.clone());
                     tokio::spawn(restart(
                         self.slot.clone(),
                         tx,
-                        self.cmd.clone(),
+                        self.launch.clone(),
                         self.log.clone(),
                         self.next_id.clone(),
                         self.limits,
@@ -1357,15 +1421,16 @@ impl Bridge {
                 if let Some(p) = orphan {
                     kill_now(&p);
                 }
-                (self.log)(
-                    "a desktop-commander restart died without a result; the next call retries",
-                );
-                Err("desktop-commander's restart failed; try again".into())
+                (self.log)(&format!(
+                    "a {} restart died without a result; the next call retries",
+                    self.launch.name
+                ));
+                Err(format!("{}'s restart failed; try again", self.launch.name))
             }
-            Err(_) => Err(
-                "desktop-commander was starting again and was not ready in time for this call"
-                    .into(),
-            ),
+            Err(_) => Err(format!(
+                "{} was starting again and was not ready in time for this call",
+                self.launch.name
+            )),
         }
     }
 

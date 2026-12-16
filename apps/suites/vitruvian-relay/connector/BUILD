@@ -63,6 +63,7 @@ rust_library(
         "src/bridge.rs",
         "src/config.rs",
         "src/control.rs",
+        "src/courier.rs",
         "src/desktop.rs",
         "src/desktop_tests.rs",
         "src/jsonc.rs",
@@ -149,6 +150,13 @@ rust_binary(
     deps = ["@crates//:serde_json"],
 )
 
+# A stand-in for Vitruvian Courier's `mcp-stdio`, for courier.rs's tests.
+sh_binary(
+    name = "fake_courier",
+    testonly = True,
+    srcs = ["testdata/fake_courier.sh"],
+)
+
 # A tiny stand-in MCP server for the bridge tests.
 sh_binary(
     name = "fake_mcp",
@@ -166,6 +174,7 @@ rust_test(
         "release-please-config.json",
         "testdata/dc-0.3.4-tools.json",
         ":fake_agent",
+        ":fake_courier",
         ":fake_mcp",
         ":plugin_files",
         "//apps/suites/vitruvian-relay/connector/dc:package.json",

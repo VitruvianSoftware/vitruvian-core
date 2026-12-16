@@ -23,11 +23,13 @@
 //! live in the login Keychain, so another program reading the state folder
 //! finds nothing. `VRELAY_SECRETS=file` (and every other platform) keeps them
 //! in the state folder as before: `token.json` and `device.key`, mode 0600.
+//! A third, optional secret is the Vitruvian Courier token (`courier_token`,
+//! `courier.token` in the files), set by `vrelay courier connect`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::state::{key_path, token_path, write_private};
+use crate::state::{courier_token_path, key_path, token_path, write_private};
 
 /// The Keychain service name every vrelay secret is stored under.
 pub const SERVICE: &str = "dev.vitruvian.vrelay";
@@ -35,6 +37,9 @@ pub const SERVICE: &str = "dev.vitruvian.vrelay";
 pub const TOKENS: &str = "tokens";
 /// The device's 32-byte Ed25519 seed.
 pub const DEVICE_KEY: &str = "device_key";
+/// The token Vitruvian Courier issued for vrelay (courier.rs). Only ever
+/// given to Courier's own `mcp-stdio` on this Mac; never sent to the relay.
+pub const COURIER_TOKEN: &str = "courier_token";
 
 /// What to do about a Keychain that will not answer: appended to its errors.
 pub const KEYCHAIN_NEXT_STEP: &str = "unlock your login Keychain and restart vrelay";
@@ -193,6 +198,7 @@ impl FileSecrets {
         match account {
             TOKENS => Ok(token_path(&self.dir)),
             DEVICE_KEY => Ok(key_path(&self.dir)),
+            COURIER_TOKEN => Ok(courier_token_path(&self.dir)),
             other => Err(SecretError::new(format!("no such secret: {other}"))),
         }
     }
