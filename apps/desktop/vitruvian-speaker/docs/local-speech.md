@@ -26,12 +26,17 @@ Vitruvian Speaker can speak an announcement on the Mac it runs on, in a natural 
 | `custom_voices` | array | `[]` | Custom cloned voices (`{id, name, created_at}`), whose audio clips live in `voices/<id>/` alongside `secrets.json`. |
 | `announcement_style` | `verbatim` / `listening` / `plain` / `briefing` / `casual` / `custom` | `verbatim` | How a coding agent's reply is worded. `listening` ("Written for listening") has a model say the whole reply for the ear and is used only when every fact survives; `plain`, `briefing`, `casual` and `custom` say it in a sentence or two. |
 | `custom_style_prompt` | string | empty | The instruction for `custom`; empty reads the reply as written. |
-| `style_model` | `apple` / `gemini` | `apple` | Which model rewords: Apple's on-device model, or Gemini (`gemini-3.5-flash`). |
+| `style_model` | `apple` / `omlx` / `gemini` | `apple` | Which model rewords: Apple's on-device model (`apple`), a local oMLX OpenAI-compatible server (`omlx`), or Gemini (`gemini`, `gemini-3.5-flash`). |
+| `omlx_url` | string | `http://127.0.0.1:8000/v1` | Base URL for the local oMLX server (`style_model: omlx`). Trailing `/` and optional `/v1` are normalized; calls `POST <baseURL>/chat/completions` and (when `omlx_model` is empty) `GET <baseURL>/models`. |
+| `omlx_model` | string | empty | Model ID on the oMLX server (`style_model: omlx`). Empty auto-discovers the first chat model from `GET <baseURL>/models`, skipping `audio_tts`, `audio_stt`, `embedding`, and `reranker` models. |
 
-On the Mac (Settings, the menu bar and the Vitruvian extension) these two are one **Style** picker:
-"As written", then each style "— on this Mac", then each style "— Gemini". Picking a row writes
+On the Mac (Settings, the menu bar and the Vitruvian extension) `announcement_style` and `style_model` are one **Style** picker:
+"As written", then each style "— on this Mac", then each style "— oMLX", then each style "— Gemini". Picking a row writes
 both keys; nothing new is stored. The menu bar lists the Gemini rows only once a Gemini key is
-saved, since it has nowhere to type one. The phone still shows them as two pickers.
+saved, since it has nowhere to type one; oMLX rows are always listed because they need no Gemini key.
+When `omlx` needs an API key, Vitruvian Speaker checks the `OMLX_API_KEY` environment variable first,
+then `~/.omlx/settings.json` (`auth.api_key`), and omits `Authorization` when neither is set.
+The phone still shows `announcement_style` and `style_model` as two pickers (plus `omlx_url` and `omlx_model` when `style_model` is `omlx`).
 
 The Gemini API key is not a setting: it lives in `secrets.json` as `geminiApiKey` (0600, beside
 the Slack and Beeper tokens), saved from Settings or with
@@ -104,12 +109,14 @@ available to apps.
     synthesized Gemini audio alongside the text, falling back to text-only (the phone's own voice)
     when no key is saved or Gemini fails.
 12. `announcement_style` rewords coding agents' replies only (the Stop hook's `--announce`); chat
-    messages, Quick Announce and `--say` are read as written. Gemini (with a key) is tried first
-    when chosen, then Apple's model, each for at most 4 s, then the reply as written. Whatever
-    comes back is cleaned for speech again. `listening` gives each model `listeningTimeout`
-    instead, since it says the whole reply, and speaks a rewrite only when `ListeningFidelity`
-    finds every PR number, count, name, file and outcome of the reply in it and nothing new;
-    otherwise the reply is read as written. Measure it on your own replies with
+    messages, Quick Announce and `--say` are read as written. When `style_model` is `gemini` (with
+    a key) or `omlx` (local OpenAI-compatible server; strips `<think>...</think>` reasoning blocks
+    if emitted), that model is tried first, then Apple's model, each for at most 4 s, then the
+    reply as written. Whatever comes back is cleaned for speech again. `listening` gives each model
+    its `listeningTimeouts` budget instead (10 s for Gemini, 15 s for oMLX, 30 s for Apple), since
+    it says the whole reply, and speaks a rewrite only when `ListeningFidelity` finds every PR
+    number, count, name, file and outcome of the reply in it and nothing new; otherwise the reply
+    is read as written. Measure it on your own replies with
     `bazel run --config=macos-app //apps/desktop/vitruvian-speaker:style-lab -- --data "<data folder>"`. With a style on, the Stop hook always hands the whole
     reply to a detached `--announce`, since rewording can outlast Claude Code's 10 s hook limit.
 

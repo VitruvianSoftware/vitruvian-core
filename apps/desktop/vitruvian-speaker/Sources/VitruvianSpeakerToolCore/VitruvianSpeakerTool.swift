@@ -995,6 +995,7 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
                  Pages.Block.muteOwnMessages?, Pages.Block.pollInterval?,
                  Pages.Block.claudeCodeEnabled?, Pages.Block.antigravityEnabled?, Pages.Block.opencodeEnabled?, Pages.Block.codexEnabled?,
                  Pages.Block.announceSource?, Pages.Block.announcementStyle?,
+                 Pages.Block.omlxURL?, Pages.Block.omlxModel?,
                  Pages.Block.localEngine?, Pages.Block.phoneVoiceEngine?, Pages.Block.geminiVoice?,
                  Pages.Block.aiVoice?, Pages.Block.keepSpokenClips?:
                 guard try saveSetting(event, picked: picked) else { return .keep }
@@ -1192,6 +1193,12 @@ public final class VitruvianSpeakerTool: @unchecked Sendable {
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 config.customStylePrompt = text
             }
+        case Pages.Block.omlxURL?:
+            guard let text = event.text else { return false }
+            _ = try applySetting(.omlxURL, text)
+        case Pages.Block.omlxModel?:
+            guard let text = event.text else { return false }
+            _ = try applySetting(.omlxModel, text)
         case Pages.Block.localEngine?:
             guard let picked else { return false }
             return try applySetting(.localEngine, picked)

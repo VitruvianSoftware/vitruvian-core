@@ -351,6 +351,8 @@ public enum Pages {
         public static let announceSource = "announceSource"
         public static let announcementStyle = "announcementStyle"
         public static let customStylePrompt = "customStylePrompt"
+        public static let omlxURL = "omlxURL"
+        public static let omlxModel = "omlxModel"
         public static let localEngine = "localEngine"
         public static let geminiVoice = "geminiVoice"
         public static let aiVoice = "aiVoice"
@@ -1167,6 +1169,22 @@ public enum Pages {
                       value: status.config.effectiveCustomStylePrompt, placeholder: UIText.plain(customStylePlaceholder))]
     }
 
+    /// Local oMLX server URL and optional model id, while an oMLX style row is picked.
+    static func omlxStyleBlocks(_ status: Status) -> [UIBlock] {
+        var blocks: [UIBlock] = []
+        if SettingsCatalog.Key.omlxURL.shown(config: status.config) {
+            blocks.append(field(Block.omlxURL, title: UIText.plain(SettingsCatalog.Key.omlxURL.label()),
+                                value: status.config.omlxURL ?? "",
+                                placeholder: UIText.plain(SpeakerConfig.defaultOMLXURL)))
+        }
+        if SettingsCatalog.Key.omlxModel.shown(config: status.config) {
+            blocks.append(field(Block.omlxModel, title: UIText.plain(SettingsCatalog.Key.omlxModel.label()),
+                                value: status.config.omlxModel ?? "",
+                                placeholder: "Auto-detect first chat model"))
+        }
+        return blocks
+    }
+
     /// What speaks on this Mac.
     static func localEnginePicker(_ status: Status) -> [UIBlock] {
         let entry = SettingsCatalog(config: status.config).entry(.localEngine)
@@ -1490,6 +1508,7 @@ public enum Pages {
             if SettingsCatalog.Key.announcementStyle.shown(config: config) {
                 stylePicker(status)
                 customStyleBlocks(status)
+                omlxStyleBlocks(status)
                 // A Gemini row's key, here unless Speakers › This Mac shows
                 // it (one place at a time: every section can be on one page).
                 if config.showsStyleGeminiKey {

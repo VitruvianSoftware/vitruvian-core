@@ -20,6 +20,8 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/S
 - `[AnnouncementStylist.swift:GeminiAPI]`
 - `[AnnouncementStylist.swift:GeminiAPIError]`
 - `[AnnouncementStylist.swift:AppleStyleRewriter]`
+- `[AnnouncementStylist.swift:OMLXStyleRewriter]`
+- `[AnnouncementStylist.swift:OMLXAPIError]`
 - `[ListeningFidelity.swift:ListeningFidelity]`
 - `[AIVoice.swift:AIVoicePlatform]` — which Macs run the AI voice (Apple silicon)
 - `[AIVoice.swift:AIVoiceModel]`, `[AIVoice.swift:AIVoiceStock]`, `[AIVoice.swift:AIVoiceRequest]` — the models, stock voices and server requests

@@ -44,6 +44,8 @@ public class SettingsViewModel: ObservableObject {
     @Published public var showReplaceCourierToken: Bool = false
     /// Beeper's and Courier's addresses as typed, saved on Return.
     @Published public var chatAppAddresses: [ChatApp: String] = [:]
+    /// Local oMLX server URL as typed, saved on Return.
+    @Published public var omlxURL: String = ""
     @Published public var geminiApiKey: String = ""
     @Published public var showReplaceGeminiKey: Bool = false
     @Published public var oauthClientId: String = ""
@@ -89,6 +91,7 @@ public class SettingsViewModel: ObservableObject {
         showReplaceCourierToken = false
         let monitor = resolvedConfig.config.effectiveChatMonitor
         chatAppAddresses = Dictionary(uniqueKeysWithValues: ChatApp.allCases.map { ($0, monitor.address(for: $0)) })
+        omlxURL = resolvedConfig.config.omlxURL ?? ""
         geminiApiKey = s.geminiApiKey ?? ""
         showReplaceGeminiKey = false
         oauthClientId = s.oauthClientIdOverride ?? ""
@@ -640,11 +643,40 @@ public struct SettingsView: View {
         if configManager.config.showsStyleGeminiKey {
             geminiKeyControls
         }
+        if SettingsCatalog.Key.omlxURL.shown(config: configManager.config) {
+            TextField(SettingsCatalog.Key.omlxURL.label(), text: $viewModel.omlxURL,
+                      prompt: Text(SpeakerConfig.defaultOMLXURL))
+                .onSubmit(saveOMLXURL)
+                .accessibilityHint("Base URL for a local OpenAI-compatible oMLX server. Leave blank for the default.")
+            if let problem = OMLXStyleRewriter.urlProblem(viewModel.omlxURL) {
+                Label(problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        }
+        if SettingsCatalog.Key.omlxModel.shown(config: configManager.config) {
+            TextField(SettingsCatalog.Key.omlxModel.label(), text: Binding(
+                get: { configManager.config.omlxModel ?? "" },
+                set: { configManager.applySetting(.omlxModel, .string($0)) }
+            ), prompt: Text("Auto-detect first chat model"))
+            .accessibilityHint("Model id on the oMLX server; leave blank to pick the first chat model automatically")
+        }
         if configManager.config.effectiveAnnouncementStyle != .verbatim {
             Text(SettingsCatalog.styleModelHelp + " Chat messages and what you type are always read as written.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    private func saveOMLXURL() {
+        let draft = viewModel.omlxURL
+        if let problem = OMLXStyleRewriter.urlProblem(draft) {
+            status(problem, isError: true)
+            return
+        }
+        configManager.applySetting(.omlxURL, .string(draft))
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        viewModel.omlxURL = trimmed
+        status(trimmed.isEmpty ? "oMLX server URL reset to default." : "oMLX server URL saved.")
     }
 
     /// The Style picker as Settings places it: every row, key or not, since

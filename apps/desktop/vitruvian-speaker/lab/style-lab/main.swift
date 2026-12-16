@@ -180,6 +180,7 @@ let instructions: String = {
 let models: [(String, StyleRewriting)] = options.models.compactMap {
     switch $0 {
     case "apple": return ("apple", AppleStyleRewriter())
+    case "omlx": return ("omlx", OMLXStyleRewriter())
     case "gemini": return ("gemini", GeminiStyleRewriter())
     default: usage("unknown model \($0)")
     }

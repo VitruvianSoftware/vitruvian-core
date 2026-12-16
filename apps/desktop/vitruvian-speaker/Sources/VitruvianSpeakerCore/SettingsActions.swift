@@ -457,6 +457,8 @@ public enum SettingsActions {
         case .snoozeQueue: return .bool(config.effectiveSnoozeQueue)
         case .pollIntervalSeconds: return .int(config.effectiveChatMonitor.pollIntervalSeconds)
         case .customStylePrompt: return .string(config.customStylePrompt ?? "")
+        case .omlxURL: return .string(config.omlxURL ?? "")
+        case .omlxModel: return .string(config.omlxModel ?? "")
         case .gwsAccount: return .string(config.effectiveChatMonitor.gwsAccount)
         case .beeperAddress: return .string(config.effectiveChatMonitor.beeperAddress)
         case .courierAddress: return .string(config.effectiveChatMonitor.courierAddress)
@@ -577,6 +579,17 @@ public enum SettingsActions {
         case .customStylePrompt:
             config.customStylePrompt = rawText
             return rawText
+        case .omlxURL:
+            if let problem = OMLXStyleRewriter.urlProblem(rawText) {
+                throw Refusal.invalidAddress(key: key.rawValue, reason: problem)
+            }
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            config.omlxURL = trimmed.isEmpty ? nil : trimmed
+            return trimmed
+        case .omlxModel:
+            let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+            config.omlxModel = trimmed.isEmpty ? nil : trimmed
+            return trimmed
         case .gwsAccount:
             let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
             config.effectiveChatMonitor.gwsAccount = trimmed

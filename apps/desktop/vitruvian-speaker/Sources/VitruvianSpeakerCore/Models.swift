@@ -140,12 +140,15 @@ public enum AnnouncementStyle: String, Codable, CaseIterable, Sendable {
 public enum StyleModel: String, Codable, CaseIterable, Sendable {
     /// Apple's on-device model (FoundationModels): private and free.
     case apple
+    /// A local oMLX OpenAI-compatible server; Apple's model when that fails.
+    case omlx
     /// Gemini, with the saved Gemini API key; Apple's model when that fails.
     case gemini
 
     public var label: String {
         switch self {
         case .apple: return "Apple (on this Mac)"
+        case .omlx: return "oMLX (local)"
         case .gemini: return "Gemini"
         }
     }
@@ -155,6 +158,7 @@ public enum StyleModel: String, Codable, CaseIterable, Sendable {
     public var pickerName: String {
         switch self {
         case .apple: return "on this Mac"
+        case .omlx: return "oMLX"
         case .gemini: return "Gemini"
         }
     }
@@ -163,7 +167,7 @@ public enum StyleModel: String, Codable, CaseIterable, Sendable {
     /// cannot take a key offers it only once one is saved.
     public var needsGeminiKey: Bool {
         switch self {
-        case .apple: return false
+        case .apple, .omlx: return false
         case .gemini: return true
         }
     }
@@ -375,6 +379,12 @@ public struct SpeakerConfig: Codable, Equatable {
     /// The instruction for `.custom`.
     public var customStylePrompt: String?
     public var styleModel: StyleModel?
+    /// Base URL for a local oMLX OpenAI-compatible server (`style_model: omlx`).
+    /// Absent or empty means `defaultOMLXURL`.
+    public var omlxURL: String?
+    /// Model id to request from oMLX (`style_model: omlx`). Absent or empty
+    /// means auto-discover the first chat model from `GET /v1/models`.
+    public var omlxModel: String?
     /// What speaks on this Mac, and the Gemini voice when that is Gemini.
     public var localEngine: LocalVoiceEngine?
     public var geminiVoice: String?
@@ -424,6 +434,8 @@ public struct SpeakerConfig: Codable, Equatable {
         case announcementStyle = "announcement_style"
         case customStylePrompt = "custom_style_prompt"
         case styleModel = "style_model"
+        case omlxURL = "omlx_url"
+        case omlxModel = "omlx_model"
         case localEngine = "local_engine"
         case geminiVoice = "gemini_voice"
         case aiVoice = "ai_voice"
@@ -438,6 +450,9 @@ public struct SpeakerConfig: Codable, Equatable {
     /// Siri-only `com.apple.siri.natural.Aaron` is reserved for Apple-signed
     /// processes -- Vitruvian Speaker cannot see it and fell back to a novelty voice.
     public static let defaultLocalVoice = "com.apple.ttsbundle.siri_Aaron_en-US_premium"
+
+    /// Default OpenAI-compatible base URL for a local oMLX server (`omlx_url`).
+    public static let defaultOMLXURL = "http://127.0.0.1:8000/v1"
 
     public init(
         enabled: Bool = true,
@@ -523,6 +538,8 @@ public struct SpeakerConfig: Codable, Equatable {
         self.announcementStyle = try container.decodeIfPresent(AnnouncementStyle.self, forKey: .announcementStyle)
         self.customStylePrompt = try container.decodeIfPresent(String.self, forKey: .customStylePrompt)
         self.styleModel = try container.decodeIfPresent(StyleModel.self, forKey: .styleModel)
+        self.omlxURL = try container.decodeIfPresent(String.self, forKey: .omlxURL)
+        self.omlxModel = try container.decodeIfPresent(String.self, forKey: .omlxModel)
         self.localEngine = try container.decodeIfPresent(LocalVoiceEngine.self, forKey: .localEngine)
         self.geminiVoice = try container.decodeIfPresent(String.self, forKey: .geminiVoice)
         self.aiVoice = (try? container.decodeIfPresent(String.self, forKey: .aiVoice)) ?? nil
@@ -569,6 +586,8 @@ public struct SpeakerConfig: Codable, Equatable {
         try container.encodeIfPresent(announcementStyle, forKey: .announcementStyle)
         try container.encodeIfPresent(customStylePrompt, forKey: .customStylePrompt)
         try container.encodeIfPresent(styleModel, forKey: .styleModel)
+        try container.encodeIfPresent(omlxURL, forKey: .omlxURL)
+        try container.encodeIfPresent(omlxModel, forKey: .omlxModel)
         try container.encodeIfPresent(localEngine, forKey: .localEngine)
         try container.encodeIfPresent(geminiVoice, forKey: .geminiVoice)
         try container.encodeIfPresent(aiVoice, forKey: .aiVoice)
@@ -682,6 +701,21 @@ public struct SpeakerConfig: Codable, Equatable {
     public var effectiveStyleModel: StyleModel {
         get { styleModel ?? .apple }
         set { styleModel = newValue }
+    }
+
+    /// Base URL for the local oMLX server; absent or blank uses `defaultOMLXURL`.
+    public var effectiveOMLXURL: String {
+        get {
+            let v = omlxURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return v.isEmpty ? Self.defaultOMLXURL : v
+        }
+        set { omlxURL = newValue }
+    }
+
+    /// Explicit oMLX model id, trimmed; empty means auto-discover from `/v1/models`.
+    public var effectiveOMLXModel: String {
+        get { omlxModel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "" }
+        set { omlxModel = newValue }
     }
 
     /// The system voice unless chosen.
@@ -815,6 +849,12 @@ public struct SpeakerConfig: Codable, Equatable {
     /// not already shown under the Gemini voice controls (`!geminiSpeaks`).
     public var showsStyleGeminiKey: Bool {
         showsAnnouncementStyle && effectiveAnnouncementStyle != .verbatim && effectiveStyleModel.needsGeminiKey && !geminiSpeaks
+    }
+
+    /// Whether the oMLX server settings belong under the style controls:
+    /// a coding agent announces, the style rewords, and `style_model` is oMLX.
+    public var showsOMLXStyle: Bool {
+        showsAnnouncementStyle && effectiveAnnouncementStyle != .verbatim && effectiveStyleModel == .omlx
     }
 
     /// What the Home speakers' Cast voice adds up to, for both Settings'
