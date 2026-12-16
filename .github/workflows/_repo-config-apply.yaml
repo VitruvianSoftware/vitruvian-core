@@ -123,6 +123,10 @@ jobs:
                   # //tools/gitops:rotate-github-otel-webhook-secret. REQUIRED:
                   # without it the run fails rather than deleting the webhook.
                   OTEL_GITHUB_WEBHOOK_SECRET: ${{ secrets.OTEL_GITHUB_WEBHOOK_SECRET }}
+                  # Relay status-push webhook secret (relay_status_webhook), from
+                  # //tools/gitops:rotate-relay-github-webhook-secret. Unused until
+                  # the relayStatusWebhook config is true; REQUIRED after that.
+                  RELAY_GITHUB_WEBHOOK_SECRET: ${{ secrets.RELAY_GITHUB_WEBHOOK_SECRET }}
               run: |
                   # +e to capture pulumi's real exit code for the digest below.
                   set +e -u -o pipefail
