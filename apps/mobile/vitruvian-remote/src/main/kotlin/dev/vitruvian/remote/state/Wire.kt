@@ -992,6 +992,83 @@ public object VitruvianSpeakerWire {
   }
 }
 
+// --- oMLX (`GET /v1/omlx`) ---------------------------------------------
+
+/** `GET /v1/omlx`: local oMLX inference server models and usage stats. */
+public data class AgentOmlx(
+    val available: Boolean,
+    val reason: String,
+    val endpoint: String,
+    val models: List<AgentOmlxModel>,
+    val stats: AgentOmlxStats?,
+)
+
+public data class AgentOmlxModel(
+    val id: String,
+    val modelType: String,
+    val maxModelLen: Long,
+)
+
+public data class AgentOmlxStats(
+    val requests: Long,
+    val promptTokens: Long,
+    val completionTokens: Long,
+    val cacheHitRate: Double,
+)
+
+/** Pure-JVM wire parser for `GET /v1/omlx`, shared by `AgentClient` and `WireTest`. */
+public object OmlxWire {
+  public fun parse(json: String): AgentOmlx {
+    val o =
+        runCatching { JsonReader(json).readValue() as? Map<*, *> }.getOrNull()
+            ?: return AgentOmlx(
+                available = false,
+                reason = "invalid oMLX response",
+                endpoint = "",
+                models = emptyList(),
+                stats = null,
+            )
+    val available = (o["available"] as? Boolean) ?: false
+    val reason = (o["reason"] as? String).orEmpty()
+    val endpoint = (o["endpoint"] as? String).orEmpty()
+    val models =
+        (o["models"] as? List<*>).orEmpty().mapNotNull { element ->
+          val item = element as? Map<*, *> ?: return@mapNotNull null
+          val id = (item["id"] as? String)?.trim().orEmpty()
+          if (id.isEmpty()) return@mapNotNull null
+          val modelType = (item["model_type"] as? String)?.trim().orEmpty()
+          val maxModelLen = ((item["max_model_len"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+          AgentOmlxModel(id = id, modelType = modelType, maxModelLen = maxModelLen)
+        }
+    val statsObj = o["stats"] as? Map<*, *>
+    val stats =
+        if (statsObj != null) {
+          val requests = ((statsObj["requests"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+          val promptTokens =
+              ((statsObj["prompt_tokens"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+          val completionTokens =
+              ((statsObj["completion_tokens"] as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+          val rawRate = (statsObj["cache_hit_rate"] as? Number)?.toDouble() ?: 0.0
+          val cacheHitRate = if (rawRate.isFinite()) rawRate.coerceIn(0.0, 1.0) else 0.0
+          AgentOmlxStats(
+              requests = requests,
+              promptTokens = promptTokens,
+              completionTokens = completionTokens,
+              cacheHitRate = cacheHitRate,
+          )
+        } else {
+          null
+        }
+    return AgentOmlx(
+        available = available,
+        reason = reason,
+        endpoint = endpoint,
+        models = models,
+        stats = stats,
+    )
+  }
+}
+
 /**
  * The smallest JSON reader that can read what [HostCodec] writes, and survive what it did not.
  *

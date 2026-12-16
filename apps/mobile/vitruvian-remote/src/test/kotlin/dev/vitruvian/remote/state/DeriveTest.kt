@@ -834,6 +834,7 @@ public class DeriveTest {
                 PollSource.Prs,
                 PollSource.Antigravity,
                 PollSource.Ollama,
+                PollSource.Omlx,
                 PollSource.Vms,
                 PollSource.K8s,
                 PollSource.Argo,
@@ -868,6 +869,7 @@ public class DeriveTest {
     val atSlowTick = Derive.pollDue(home, tick, tick * Derive.SLOW_POLL_EVERY, fetched)
     assertFalse(PollSource.VitruvianSpeaker in atSlowTick)
     assertFalse(PollSource.Ollama in atSlowTick)
+    assertFalse(PollSource.Omlx in atSlowTick)
     assertTrue(PollSource.Metrics in atSlowTick)
     assertTrue(PollSource.ClaudeSessions in atSlowTick)
     assertTrue(PollSource.Sessions in atSlowTick)
@@ -909,6 +911,7 @@ public class DeriveTest {
     assertEquals(setOf(PollSource.Argo, PollSource.K8s), extras("homelab"))
     assertEquals(setOf(PollSource.Vms), extras("lima"))
     assertEquals(setOf(PollSource.Ollama), extras("ollama"))
+    assertEquals(setOf(PollSource.Omlx), extras("omlx"))
     assertEquals(setOf(PollSource.Prs), extras("prs"))
     assertEquals(setOf(PollSource.Containers), extras("docker"))
     assertEquals(setOf(PollSource.ClaudeSessions, PollSource.Sessions), extras("claude"))
@@ -3296,13 +3299,16 @@ public class DeriveTest {
 
     assertEquals(catalogKeys.size, drawn.size + generic.size)
     // This list is the record of keys that deliberately show under "Other settings": the two
-    // snooze keys, ai_voice (which AI voice the Mac speaks in), keep_spoken_clips (whether the
-    // Mac keeps its last spoken AI-voice clips) and phone_voice_engine. Each is a plain picker
-    // or switch, so the generic row is enough.
+    // oMLX style fields (omlx_url, omlx_model), the two snooze keys, ai_voice (which AI voice
+    // the Mac speaks in), keep_spoken_clips (whether the Mac keeps its last spoken AI-voice
+    // clips) and phone_voice_engine. Each is a plain text field, picker or switch, so the
+    // generic row is enough.
     // Any other key Vitruvian Speaker adds later fails here as a prompt to decide whether it
     // deserves a hand-made row.
     val expectedGeneric =
         listOf(
+                "omlx_url",
+                "omlx_model",
                 "snooze_default_minutes",
                 "snooze_queue",
                 "ai_voice",
@@ -3937,10 +3943,10 @@ public class DeriveTest {
         Derive.discoveredModuleIds(rules, setOf("adb", "kubectl", "limactl", "docker")),
     )
     assertEquals(
-        setOf("claude", "antigravity", "prs", "ollama", "speaker"),
+        setOf("claude", "antigravity", "prs", "ollama", "omlx", "speaker"),
         Derive.discoveredModuleIds(
             rules,
-            setOf("adb", "kubectl", "limactl", "agy", "gh", "ollama", "speaker"),
+            setOf("adb", "kubectl", "limactl", "agy", "gh", "ollama", "omlx", "speaker"),
         ),
     )
   }
@@ -5846,5 +5852,33 @@ public class DeriveTest {
     val imeSection = phoneBridge.substringAfter("private fun RemoteKeyboardImeSection(")
     assertFalse(Regex("""\d+\.(dp|sp)\b""").containsMatchIn(imeSection))
     assertFalse(imeSection.contains("Color("))
+  }
+
+  @Test
+  public fun `oMLX model labels tags and breakdown summary classify chat audio and other models`() {
+    assertEquals("Audio TTS", Derive.omlxModelTypeLabel("audio_tts"))
+    assertEquals("Audio STT", Derive.omlxModelTypeLabel("audio_stt"))
+    assertEquals("Chat", Derive.omlxModelTypeLabel("chat"))
+    assertEquals("Chat", Derive.omlxModelTypeLabel("llm"))
+    assertEquals("Vision", Derive.omlxModelTypeLabel("vlm"))
+    assertEquals("Embedding", Derive.omlxModelTypeLabel("embedding"))
+    assertEquals("Model", Derive.omlxModelTypeLabel(""))
+
+    assertEquals("tts", Derive.omlxModelTag("audio_tts"))
+    assertEquals("stt", Derive.omlxModelTag("audio_stt"))
+    assertEquals("chat", Derive.omlxModelTag("chat"))
+    assertEquals("vlm", Derive.omlxModelTag("vlm"))
+    assertEquals("ready", Derive.omlxModelTag(""))
+
+    assertEquals("discovered", Derive.omlxModelSummary(emptyList()))
+    assertEquals(
+        "1 chat · 2 audio · 1 other",
+        Derive.omlxModelSummary(
+            listOf(
+                AgentOmlxModel("qwen3-32b", "chat", 65536L),
+                AgentOmlxModel("qwen3-tts", "audio_tts", 131072L),
+                AgentOmlxModel("parakeet-stt", "audio_stt", 131072L),
+                AgentOmlxModel("bge-large", "embedding", 512L),
+            )))
   }
 }

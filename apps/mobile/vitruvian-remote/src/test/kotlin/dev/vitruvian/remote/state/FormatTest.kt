@@ -284,4 +284,16 @@ public class FormatTest {
     assertEquals("", Format.lastSeen(null, now))
     assertEquals("", Format.lastSeen("not-a-timestamp", now))
   }
+
+  @Test
+  public fun `compactCount formats counts without trailing zero`() {
+    assertEquals("0", Format.compactCount(0L))
+    assertEquals("0", Format.compactCount(-5L))
+    assertEquals("999", Format.compactCount(999L))
+    assertEquals("1k", Format.compactCount(1_000L))
+    assertEquals("1.5k", Format.compactCount(1_500L))
+    assertEquals("131.1k", Format.compactCount(131_072L))
+    assertEquals("2.4M", Format.compactCount(2_400_000L))
+    assertEquals("1B", Format.compactCount(1_000_000_000L))
+  }
 }

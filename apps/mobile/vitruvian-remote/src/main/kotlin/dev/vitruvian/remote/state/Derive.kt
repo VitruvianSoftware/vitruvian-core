@@ -2294,6 +2294,7 @@ public object Derive {
     Vms,
     Containers,
     Ollama,
+    Omlx,
     VitruvianSpeaker,
     SpeakerVolume,
     Tv,
@@ -2365,6 +2366,7 @@ public object Derive {
         "homelab" -> setOf(PollSource.Argo, PollSource.K8s)
         "docker" -> setOf(PollSource.Containers)
         "ollama" -> setOf(PollSource.Ollama)
+        "omlx" -> setOf(PollSource.Omlx)
         "speaker" -> setOf(PollSource.VitruvianSpeaker, PollSource.SpeakerVolume)
         "tv" -> setOf(PollSource.Tv)
         "hub" -> setOf(PollSource.Hub)
@@ -2380,6 +2382,7 @@ public object Derive {
           PollSource.Prs,
           PollSource.Antigravity,
           PollSource.Ollama,
+          PollSource.Omlx,
           PollSource.Vms,
           PollSource.K8s,
           PollSource.Argo,
@@ -2579,6 +2582,56 @@ public object Derive {
     }
     return if (nothingRan) "no Mac is configured, so nothing ran"
     else "no Mac is configured, so nothing was asked"
+  }
+
+  /** Human-readable label for an oMLX `model_type` string. */
+  public fun omlxModelTypeLabel(modelType: String): String =
+      when (modelType.trim().lowercase()) {
+        "audio_tts" -> "Audio TTS"
+        "audio_stt" -> "Audio STT"
+        "chat",
+        "llm" -> "Chat"
+        "vlm" -> "Vision"
+        "embedding",
+        "embed" -> "Embedding"
+        "" -> "Model"
+        else -> modelType.trim()
+      }
+
+  /** Short trailing badge for an oMLX model row. */
+  public fun omlxModelTag(modelType: String): String {
+    val norm = modelType.trim().lowercase()
+    return when {
+      norm == "audio_tts" -> "tts"
+      norm == "audio_stt" -> "stt"
+      norm.startsWith("audio") -> "audio"
+      norm == "chat" || norm == "llm" -> "chat"
+      norm == "vlm" -> "vlm"
+      norm == "embedding" || norm == "embed" -> "embed"
+      norm.isEmpty() -> "ready"
+      else -> norm
+    }
+  }
+
+  /** Breakdown subtitle for oMLX's Models metric tile (e.g. `"2 chat · 4 audio"`). */
+  public fun omlxModelSummary(models: List<AgentOmlxModel>): String {
+    if (models.isEmpty()) return "discovered"
+    var chat = 0
+    var audio = 0
+    var other = 0
+    for (m in models) {
+      val t = m.modelType.trim().lowercase()
+      when {
+        t == "chat" || t == "llm" || t == "vlm" -> chat++
+        t.startsWith("audio") -> audio++
+        else -> other++
+      }
+    }
+    val parts = mutableListOf<String>()
+    if (chat > 0) parts += "$chat chat"
+    if (audio > 0) parts += "$audio audio"
+    if (other > 0) parts += "$other other"
+    return parts.joinToString(" · ")
   }
 
   /**
