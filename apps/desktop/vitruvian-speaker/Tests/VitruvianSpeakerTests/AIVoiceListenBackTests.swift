@@ -1322,6 +1322,21 @@ private func int16Buffer(_ values: [Int16], rate: Double = 16_000) -> AVAudioPCM
         #expect(weakJob == nil)
     }
 
+    /// The same with the system's synthesizer (`RenderJob.system()`), opt-in
+    /// like the other heavy real-voice test (`MAC_VOICE_LIVE=1`).
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["MAC_VOICE_LIVE"] == "1"
+                       && !AVSpeechSynthesisVoice.speechVoices().isEmpty, "set MAC_VOICE_LIVE=1, with a Mac voice installed"))
+    func aSystemRenderingIsFreedWhenItEnds() async throws {
+        weak var weakJob: RenderJob?
+        do {
+            let job = RenderJob.system()
+            weakJob = job
+            _ = try await job.run(text: "Hi.", voiceID: nil)
+        }
+        await until({ weakJob == nil }, within: .seconds(30))
+        #expect(weakJob == nil)
+    }
+
     /// A synthesizer that never says it is done ends after going quiet,
     /// with what it made; one that made nothing fails, as the Mac voice's.
     @Test func aSynthesizerThatGoesQuietEndsTheRendering() async throws {
