@@ -4710,3 +4710,48 @@ async fn a_hint_that_would_not_fit_the_frame_is_left_off() {
         }
     }
 }
+
+/// A reload sends the tools again when the tools changed, even though the
+/// rules did not: Vitruvian Courier's tools appear when `vrelay courier
+/// connect` saves a token and nudges a reload, and the relay must hear of
+/// them without a restart. A reload that changes nothing sends nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_sends_tools_that_appeared_without_a_rules_change() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reload-new-tools");
+    let mut p = parts();
+    p.rules = crate::rules::load(&dir).unwrap();
+    let tools = p.tools.clone();
+    let run = start(&dir, &relay.url(), p);
+    let (mut c, hello) = relay.welcome().await;
+    let names = |t: &[ToolDef]| t.iter().map(|t| t.name.clone()).collect::<Vec<_>>();
+    assert_eq!(names(&hello.tools), ["read_file", "start_process"]);
+
+    tools.defs.lock().unwrap().push(tool("courier_search"));
+    run.reload.send(()).await.unwrap();
+    let sent = loop {
+        if let ToRelay::ToolsChanged { tools } = c.recv_any().await {
+            break tools;
+        }
+    };
+    assert_eq!(
+        names(&sent),
+        ["read_file", "start_process", "courier_search"]
+    );
+
+    // Nothing changed since: the reload is confirmed and sends no list.
+    let before = crate::status::reloads(&dir, now_unix());
+    run.reload.send(()).await.unwrap();
+    let d = dir.clone();
+    tokio::task::spawn_blocking(move || crate::status::wait_for_reload(&d, before, WAIT))
+        .await
+        .unwrap()
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    while let Ok(Some(f)) = tokio::time::timeout(Duration::from_millis(50), c.from.recv()).await {
+        assert!(
+            !matches!(f, ToRelay::ToolsChanged { .. }),
+            "sent the tools again: {f:?}"
+        );
+    }
+}

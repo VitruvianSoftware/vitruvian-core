@@ -1114,6 +1114,12 @@ struct Shared<T, A> {
     seen_lock: Mutex<()>,
     /// The connection that is up, for `tools_changed` after a reload.
     current: Mutex<Option<(u64, Out)>>,
+    /// The tools the relay was last sent on the connection that is up (in
+    /// its `hello` or a `tools_changed`). A reload compares against this,
+    /// not only against the old rules: the tools themselves can change
+    /// without the rules changing (Vitruvian Courier's appear once
+    /// `vrelay courier connect` saves a token).
+    sent_tools: Mutex<Vec<ToolDef>>,
     /// Bumped when a link is welcomed and when one that was ends, so the
     /// timer started by a drop can tell whether anything came since.
     link_epoch: AtomicU64,
@@ -2149,8 +2155,10 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 }
                 self.rules_gen.fetch_add(1, Ordering::SeqCst);
                 (self.log)("rules reloaded");
-                if r.visible_changed {
-                    if let Some((_, out)) = self.current.lock().unwrap().as_ref() {
+                if let Some((_, out)) = self.current.lock().unwrap().as_ref() {
+                    let mut sent = self.sent_tools.lock().unwrap();
+                    if r.visible_changed || *sent != visible {
+                        *sent = visible.clone();
                         let _ = out.send(ToRelay::ToolsChanged { tools: visible });
                     }
                 }
@@ -2573,6 +2581,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             calls_log: calls_log.clone(),
             seen_lock: Mutex::new(()),
             current: Mutex::new(None),
+            sent_tools: Mutex::new(Vec::new()),
             link_epoch: AtomicU64::new(0),
             draining: AtomicBool::new(false),
             rules_gen: AtomicU64::new(0),
@@ -3097,6 +3106,7 @@ async fn session<T: Tools, A: Asker>(
                             // for the mark to clear, and must never see a
                             // link that is up with the calls unmarked.
                             shared.await_confirmation(conn, epoch);
+                            *shared.sent_tools.lock().unwrap() = hello_tools.clone();
                             *shared.current.lock().unwrap() = Some((conn, out.clone()));
                             shared.resend_unacked(&out);
                             log("connected to the relay");
@@ -3110,6 +3120,7 @@ async fn session<T: Tools, A: Asker>(
                                     let all = s.tools.list().await;
                                     let tools = s.rules.lock().unwrap().visible(&all);
                                     if tools != sent {
+                                        *s.sent_tools.lock().unwrap() = tools.clone();
                                         let _ = out.send(ToRelay::ToolsChanged { tools });
                                     }
                                 });

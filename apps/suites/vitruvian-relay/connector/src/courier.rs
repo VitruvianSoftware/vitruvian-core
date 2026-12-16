@@ -328,6 +328,7 @@ impl CourierServer {
             .and_then(|r| r);
         match started {
             Ok(b) => {
+                (self.log)(&format!("started {NAME}'s bridge (read tools only)"));
                 let b = Arc::new(b);
                 *running = Some((b.clone(), hash));
                 Ok(b)
