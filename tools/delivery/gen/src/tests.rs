@@ -103,7 +103,17 @@ fn render_err(units: &[Unit], phase: i64) -> String {
     }
 }
 
+/// `UPDATE_GOLDENS=1 bazel run //tools/delivery/gen:gen_test` rewrites the
+/// goldens in the source tree instead of comparing (bazel run sets
+/// BUILD_WORKSPACE_DIRECTORY; bazel test does not, so CI always compares).
 fn assert_golden(name: &str, got: &str) {
+    if std::env::var("UPDATE_GOLDENS").as_deref() == Ok("1") {
+        if let Ok(ws) = std::env::var("BUILD_WORKSPACE_DIRECTORY") {
+            let path = format!("{}/tools/delivery/gen/testdata/{}", ws, name);
+            std::fs::write(&path, got).unwrap();
+            return;
+        }
+    }
     let want = std::fs::read_to_string(format!("{}/{}", testdata(), name)).unwrap();
     if want != got {
         let (w, g): (Vec<&str>, Vec<&str>) = (want.lines().collect(), got.lines().collect());
@@ -1134,5 +1144,132 @@ fn tinkerglass_rungs_render_beta_and_production_publish() {
                 "tinkerglass-{name} job must include {want:?}:\n{job}"
             );
         }
+    }
+}
+
+/// One rendered job: its id, runner and steps (each step's raw text).
+struct RenderedJob {
+    id: String,
+    runs_on: String,
+    steps: Vec<String>,
+}
+
+fn rendered_jobs(yaml: &str) -> Vec<RenderedJob> {
+    let body = yaml.split_once("\njobs:\n").expect("workflow has jobs").1;
+    let mut jobs: Vec<RenderedJob> = Vec::new();
+    for line in body.lines() {
+        if let Some(id) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':')) {
+            if !id.starts_with(' ') && !id.starts_with('#') {
+                jobs.push(RenderedJob {
+                    id: id.to_string(),
+                    runs_on: String::new(),
+                    steps: Vec::new(),
+                });
+                continue;
+            }
+        }
+        let Some(job) = jobs.last_mut() else { continue };
+        if let Some(r) = line.strip_prefix("    runs-on: ") {
+            job.runs_on = r.to_string();
+        } else if line.starts_with("      - ") {
+            job.steps.push(format!("{line}\n"));
+        } else if line.starts_with("        ") || line.starts_with("      #") || line.is_empty() {
+            if let Some(step) = job.steps.last_mut() {
+                if !line.starts_with("      #") && !line.is_empty() {
+                    step.push_str(line);
+                    step.push('\n');
+                }
+            }
+        }
+    }
+    jobs
+}
+
+fn step_if(step: &str) -> Option<&str> {
+    step.lines()
+        .map(|l| l.trim_start().trim_start_matches("- "))
+        .find_map(|l| l.strip_prefix("if: "))
+}
+
+#[test]
+fn linux_bazel_jobs_restore_llvm_read_only_and_end_with_the_tripwire() {
+    // Every rendering the real generator produces: the combined fixture
+    // workflow (graph-mode orchestrate) and one workflow per app (path-only
+    // orchestrate for stripe, pagerduty, oauth-user-inspector).
+    let mut renders = vec![must_render(&fixtures(), 2)];
+    for g in render::group_by_app(&fixtures()).unwrap() {
+        renders.push(must_render(&g.units, 2));
+    }
+    let mut checked = std::collections::BTreeSet::new();
+    for yaml in &renders {
+        for job in rendered_jobs(yaml) {
+            let setup = job
+                .steps
+                .iter()
+                .position(|s| s.contains("uses: ./.github/actions/setup-bazel\n"));
+            let has_restore = job.steps.iter().any(|s| s.contains("llvm-cache-restore"));
+            let has_tripwire = job.steps.iter().any(|s| s.contains("llvm-cache-tripwire"));
+            let Some(setup) = setup.filter(|_| job.runs_on.starts_with("ubuntu-")) else {
+                assert!(
+                    !has_restore && !has_tripwire,
+                    "{} ({}) does not set Bazel up on Linux but restores LLVM",
+                    job.id,
+                    job.runs_on
+                );
+                continue;
+            };
+            let restore = &job.steps[setup + 1];
+            assert!(
+                restore.contains("uses: ./.github/actions/llvm-cache-restore\n")
+                    && restore.contains("id: llvm-contents\n")
+                    && restore.contains("restore-only: \"true\"\n"),
+                "{}: the step after setup-bazel must be the read-only LLVM restore:\n{restore}",
+                job.id
+            );
+            let setup_if = step_if(&job.steps[setup]);
+            assert_eq!(
+                step_if(restore),
+                setup_if,
+                "{}: the restore must run exactly when setup-bazel does",
+                job.id
+            );
+            let tripwire = job.steps.last().unwrap();
+            assert!(
+                tripwire.contains("uses: ./.github/actions/llvm-cache-tripwire\n"),
+                "{}: the LLVM tripwire must be the last step:\n{tripwire}",
+                job.id
+            );
+            let want_if = match setup_if {
+                Some(c) => format!("always() && ({c})"),
+                None => "always()".to_string(),
+            };
+            assert_eq!(step_if(tripwire), Some(want_if.as_str()), "{}", job.id);
+            for input in [
+                "restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}",
+                "cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}",
+                "pre-count: ${{ steps.llvm-contents.outputs.pre-count }}",
+                "pin-path: ${{ steps.llvm-contents.outputs.pin-path }}",
+            ] {
+                assert!(
+                    tripwire.contains(input),
+                    "{}: tripwire lacks {input:?}",
+                    job.id
+                );
+            }
+            checked.insert(job.id.clone());
+        }
+    }
+    for want in [
+        "orchestrate",
+        "vitruvian-tabs-build",
+        "vitruvian-tabs-dev-latest",
+        "vitruvian-deck-beta",
+        "tinkerglass-beta",
+        "tinkerglass-production",
+    ] {
+        assert!(
+            checked.iter().any(|j| j.starts_with(want)),
+            "no Linux Bazel job named {want}* was checked; checked {checked:?}"
+        );
     }
 }
