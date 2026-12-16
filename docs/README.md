@@ -60,7 +60,7 @@ Read these once; they explain *why* the repo works the way it does.
 | [Guiding Principles](engineering/application-development-principles.md) | **The authoritative standard** — cross-cutting principles + a per-category playbook for every app type |
 | [Core vs. application infrastructure](engineering/core-vs-application-infrastructure.md) | Where a resource's IaC lives — the core/archetype/application split |
 | [Deployment strategy](engineering/deployment-strategy.md) | One promotion model: merge → development; release cut → nonproduction → production |
-| [CI/CD approach](engineering/ci-cd-approach.md) | Smart CI (affected targets) and the safety invariants behind it |
+| [CI/CD approach](engineering/ci-cd-approach.md) | Smart CI (affected targets), the safety invariants behind it, and the targets the merge queue is held to |
 | [CI/CD vocabulary](../.github/CI_DEFINITIONS.md) | Presubmit, postsubmit, safety floor, deploy gate, blue-green, WIF… |
 
 ## How-to guides

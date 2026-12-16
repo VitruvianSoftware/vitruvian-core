@@ -93,7 +93,7 @@ pub(crate) fn text2<'a>(v: &'a Value, outer: &str, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
-fn num(v: &Value, key: &str) -> Option<u64> {
+pub(crate) fn num(v: &Value, key: &str) -> Option<u64> {
     match v.get(key)? {
         Value::Int(s) => s.parse().ok(),
         _ => None,
