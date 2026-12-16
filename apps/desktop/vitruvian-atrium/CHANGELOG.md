@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.114.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.113.0...vitruvian-atrium-v3.114.0) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-atrium:** recognize oMLX provider, Qwen4 naming, and local zero-cost pricing ([#6676](https://github.com/VitruvianSoftware/vitruvian-core/issues/6676)) ([8f6aa2e](https://github.com/VitruvianSoftware/vitruvian-core/commit/8f6aa2e521180fa296beedf9b800b2927f8eafdc))
+
 ## [3.113.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.112.0...vitruvian-atrium-v3.113.0) (2026-12-14)
 
 
