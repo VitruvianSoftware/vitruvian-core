@@ -21,13 +21,14 @@
 //! Command-line argument parsing and orchestration for the seven protocol checks.
 
 use std::env;
+use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 
 use crate::json::{self, Value};
 use crate::protocol::Failure;
-use crate::session::{an_older_app, Link, Run, TempDir, Transport};
+use crate::session::{an_older_app_with_env, Link, Run, TempDir, Transport};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Options {
@@ -165,6 +166,20 @@ pub fn check_to<W: Write>(
     expect_refusal: bool,
     out: &mut W,
 ) -> io::Result<i32> {
+    check_to_with_env(folder, via, expect_refusal, &[] as &[(&str, &str)], out)
+}
+
+/// [`check_to`], with `env` added to the environment of every copy of the
+/// tool it starts. Pass variables this way rather than with
+/// `std::env::set_var`: the environment belongs to the whole process, so
+/// setting it races every other thread, test threads included.
+pub fn check_to_with_env<W: Write, K: AsRef<OsStr>, V: AsRef<OsStr>>(
+    folder: &Path,
+    via: Option<&str>,
+    expect_refusal: bool,
+    env: &[(K, V)],
+    out: &mut W,
+) -> io::Result<i32> {
     let manifest_path = folder.join("vitruvian-tool.json");
     let manifest_text = fs::read_to_string(&manifest_path)?;
     let manifest: Value =
@@ -188,7 +203,7 @@ pub fn check_to<W: Write>(
     let mut passed = true;
     let temp = TempDir::new("vitruvian-conformance-")?;
     let data_folder = temp.path().to_string_lossy().into_owned();
-    let link = Link::spawn(&command, temp.path())?;
+    let link = Link::spawn_with_env(&command, temp.path(), env.iter().map(|(k, v)| (k, v)))?;
     let mut run = Run::new(
         link,
         &manifest,
@@ -218,7 +233,7 @@ pub fn check_to<W: Write>(
             "a panel" => run.a_panel(),
             "refusals" => run.refusals(),
             "shutdown" => run.shutdown(),
-            "an older app" => an_older_app(&command, &manifest),
+            "an older app" => an_older_app_with_env(&command, &manifest, env),
             _ => unreachable!(),
         };
         match res {
@@ -246,8 +261,13 @@ pub fn check_to<W: Write>(
 
 /// Convenience entrypoint matching `conformance.py` for a tool folder with default options.
 pub fn check(folder: &Path) -> i32 {
+    check_with_env(folder, &[] as &[(&str, &str)])
+}
+
+/// [`check`], with `env` added to the tool's environment.
+pub fn check_with_env<K: AsRef<OsStr>, V: AsRef<OsStr>>(folder: &Path, env: &[(K, V)]) -> i32 {
     let mut stdout = io::stdout();
-    check_to(folder, None, false, &mut stdout).unwrap_or(1)
+    check_to_with_env(folder, None, false, env, &mut stdout).unwrap_or(1)
 }
 
 /// CLI entrypoint matching `conformance.main(arguments)`.
