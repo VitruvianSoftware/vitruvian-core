@@ -108,6 +108,69 @@ private enum Clip1679 {
         ])
 }
 
+/// A part as the production voice said it, with no prototype score.
+private func said(_ text: String, _ seconds: Double, _ heard: [AIVoiceListenBack.HeardWord]) -> ListenBackCase {
+    ListenBackCase(text: text, seconds: seconds, errorRate: 0, longestMiss: 0, unexplained: 0, heard: heard)
+}
+
+/// Parts with a comparison sign the text's cleaning leaves as written,
+/// made by the production voice (Narrator Velvet, Qwen3-TTS 1.7B Base
+/// 4-bit, at the pinned revision) in a scratch folder and written down by
+/// Parakeet as Speaker's server loads it, 2026-12-15: what was heard, word
+/// by word. Of 59 such signs in 47 takes, the voice said 35 in words; it
+/// left most of the rest out.
+private enum SignHeard {
+    static let lessOrEqualAndGreaterOrEqual = said("Use x<=5 and y>=3.", 6.24, [
+        w("Use", 0.32, 0.80), w("x", 0.80, 1.04), w("less", 1.36, 1.76), w("than", 1.76, 2.00), w("or", 2.00, 2.32),
+        w("equal", 2.32, 2.64), w("to", 2.64, 2.80), w("five", 2.80, 3.12), w("and", 3.20, 3.44), w("y", 3.44, 3.68),
+        w("greater", 3.92, 4.40), w("than", 4.40, 4.64), w("or", 4.80, 5.04), w("equal", 5.04, 5.44), w("to", 5.44, 5.68),
+        w("three.", 5.68, 6.24)])
+    /// "less" misheard as "s", and an "it's" that is not in the text.
+    static let lessOrEqualMisheard = said("Use x<=5 and y>=3.", 5.92, [
+        w("Use", 0.56, 1.12), w("x", 1.12, 1.36), w("s", 1.52, 1.68), w("than", 1.84, 2.08), w("or", 2.24, 2.40),
+        w("equal", 2.40, 2.80), w("to", 2.80, 2.96), w("5", 2.96, 3.28), w("and", 3.36, 3.60), w("y", 3.60, 3.84),
+        w("it's", 4.00, 4.24), w("greater", 4.24, 4.56), w("than", 4.56, 4.80), w("or", 4.80, 4.96), w("equal", 4.96, 5.28),
+        w("to", 5.28, 5.44), w("3.", 5.44, 5.92)])
+    static let lessUnsaidAndLessOrEqual = said("Retry when count<10 and size<=64.", 5.68, [
+        w("Retray", 0.80, 1.76), w("when", 1.76, 2.00), w("count", 2.00, 2.32), w("10", 2.32, 2.72), w("and", 2.72, 2.96),
+        w("size", 2.96, 3.44), w("less", 3.44, 3.84), w("than", 3.84, 4.08), w("or", 4.08, 4.24), w("equal", 4.24, 4.56),
+        w("to", 4.56, 4.80), w("64.", 4.80, 5.60)])
+    static let greaterThan = said("Coverage is >90% now.", 3.52, [
+        w("Coverage", 0.32, 1.20), w("is", 1.20, 1.44), w("greater", 1.44, 2.00), w("than", 2.00, 2.24), w("90%", 2.24, 2.96),
+        w("now.", 3.20, 3.52)])
+    static let lessThanTwice = said("Keep p95 latency <200 ms and errors <1%.", 7.2, [
+        w("Keep", 0.24, 0.72), w("P95", 0.72, 1.68), w("latency", 1.68, 2.56), w("less", 2.56, 2.96), w("than", 2.96, 3.12),
+        w("200", 3.12, 3.76), w("milliseconds", 3.76, 4.72), w("and", 4.72, 4.96), w("errors", 4.96, 5.68),
+        w("less", 5.68, 6.00), w("than", 6.00, 6.32), w("1%.", 6.32, 7.20)])
+    static let greaterThanTwice = said("CPU stayed >80% and memory >90%.", 4.8, [
+        w("CPU", 0.32, 1.12), w("stayed", 1.12, 1.52), w("greater", 1.52, 1.76), w("than", 1.76, 2.00), w("80%", 2.00, 2.56),
+        w("and", 2.88, 3.12), w("memory", 3.12, 3.52), w("greater", 3.52, 3.84), w("than", 3.84, 4.00), w("90%.", 4.00, 4.80)])
+    /// The sign not said: "to 100 milliseconds", "is 90% now".
+    static let lessUnsaid = said("Latency went from 300 milliseconds to <100 milliseconds.", 4.72, [
+        w("Latency", 0.24, 1.12), w("went", 1.12, 1.28), w("from", 1.28, 1.52), w("300", 1.52, 2.08),
+        w("milliseconds", 2.08, 2.88), w("to", 2.88, 3.04), w("100", 3.04, 3.52), w("milliseconds.", 3.52, 4.64)])
+    static let greaterUnsaid = said("Coverage is >90% now.", 2.64, [
+        w("Coverage", 0.32, 1.20), w("is", 1.20, 1.36), w("90%", 1.36, 2.00), w("now.", 2.24, 2.56)])
+    /// "<" before a letter, which the voice skipped: still a mark.
+    static let signBeforeALetter = said("It loops while i < n and j greater than 0.", 3.36, [
+        w("It", 0.24, 0.48), w("loops", 0.48, 0.80), w("while", 0.96, 1.28), w("i", 1.28, 1.52), w("n", 1.68, 1.84),
+        w("and", 1.92, 2.16), w("j", 2.16, 2.48), w("greater", 2.48, 2.80), w("than", 2.80, 2.96), w("zero.", 2.96, 3.28)])
+    /// As the cleaning says ">=", "<=", "!=" and "==" before a value.
+    static let atLeastAndAtMost = said("It needs Node at least 18 and Python at least 3.11, with at most 2 retries.", 7.2, [
+        w("It", 0.16, 0.48), w("needs", 0.48, 0.88), w("node", 0.88, 1.36), w("at", 1.36, 1.52), w("least", 1.52, 1.84),
+        w("18", 1.84, 2.32), w("and", 2.32, 2.56), w("Python", 2.56, 3.20), w("at", 3.20, 3.36), w("least", 3.36, 3.68),
+        w("3.11,", 3.68, 5.36), w("with", 5.36, 5.60), w("at", 5.60, 5.84), w("most", 5.84, 6.08), w("two", 6.08, 6.40),
+        w("retries.", 6.40, 7.12)])
+    static let isNotAndEquals = said("The check fails when status is not 0 and passes when ready equals true.", 5.2, [
+        w("The", 0.00, 0.32), w("check", 0.32, 0.72), w("fails", 0.72, 1.20), w("when", 1.20, 1.52), w("status", 1.52, 1.92),
+        w("is", 1.92, 2.16), w("not", 2.16, 2.48), w("zero", 2.48, 2.88), w("and", 3.04, 3.28), w("passes", 3.28, 3.76),
+        w("when", 3.76, 4.00), w("ready", 4.00, 4.40), w("equals", 4.40, 4.88), w("true.", 4.88, 5.20)])
+    /// Babble: "We need P0 Bort Point zero five".
+    static let babbleAfterASign = said("We need p<0.05.", 3.68, [
+        w("We", 0.56, 0.88), w("need", 0.88, 1.20), w("P0", 1.20, 1.76), w("Bort", 2.00, 2.24), w("Point", 2.40, 2.64),
+        w("zero", 2.88, 3.20), w("five.", 3.20, 3.68)])
+}
+
 @Suite struct AIVoiceListenBackScoreTests {
     /// Where a failed take's words stop matching (`cleanSeconds`), so the
     /// last resort can play it up to there and not the babble after.
@@ -179,6 +242,119 @@ private enum Clip1679 {
             seconds: 3.2)
         #expect(score.errorRate == 0)
         #expect(score.passed)
+    }
+
+    /// A comparison sign the text's cleaning leaves as written ("<5%",
+    /// "size<=64", ">90%") is said by the voice ("less than or equal to")
+    /// most of the time. The check used to drop the sign as a mark, so those
+    /// words were extra, and a short part said right failed: the Mac voice
+    /// then said it for nothing. Real takes (`SignHeard`): each failed
+    /// before the sign was a word of its own.
+    @Test(arguments: [
+        ("<= and >=, said", SignHeard.lessOrEqualAndGreaterOrEqual),
+        ("< unsaid and <=, said", SignHeard.lessUnsaidAndLessOrEqual),
+        (">, said", SignHeard.greaterThan),
+        ("< twice, said", SignHeard.lessThanTwice),
+        ("> twice, said", SignHeard.greaterThanTwice),
+    ])
+    fileprivate func aComparisonSignSaidInWordsPasses(name: String, part: ListenBackCase) {
+        let score = AIVoiceListenBack.score(text: part.text, heard: part.heard, seconds: part.seconds)
+        #expect(score.passed, "\(name): \(score.failure ?? "")")
+        #expect(score.errorRate <= 1.0 / 7, "\(name): \(score.errorRate), heard \(score.heard)")
+        #expect(score.cleanWords == score.words, "\(name): clean to the end")
+    }
+
+    /// The same, and how much each part said right counts against it.
+    @Test func aComparisonSignCostsOnlyWhatWasSaidWrong() {
+        // Not said at all ("latency went from 300 ms to 100 ms"): as before.
+        for part in [SignHeard.lessUnsaid, SignHeard.greaterUnsaid] {
+            let score = AIVoiceListenBack.score(text: part.text, heard: part.heard, seconds: part.seconds)
+            #expect(score.passed && score.errorRate == 0, "\(score.heard)")
+        }
+        // Said with "less" misheard ("x s than or equal to 5"), and an extra
+        // "it's": two words wrong, not six.
+        let misheard = SignHeard.lessOrEqualMisheard
+        let score = AIVoiceListenBack.score(text: misheard.text, heard: misheard.heard, seconds: misheard.seconds)
+        #expect(score.words == 6, "the signs are not words asked for")
+        #expect(score.errorRate == 2.0 / 6, "\(score.errorRate)")
+        // As written, not counted: "it loops while i < n" ("<" before a
+        // letter stays a mark, as before), and the words the cleaning
+        // already says ("at least", "is not", "equals") pass as they did.
+        for part in [SignHeard.signBeforeALetter, SignHeard.atLeastAndAtMost, SignHeard.isNotAndEquals] {
+            let said = AIVoiceListenBack.score(text: part.text, heard: part.heard, seconds: part.seconds)
+            #expect(said.passed && said.errorRate == 0, "\(part.text): \(said.heard)")
+        }
+    }
+
+    /// The sign is never a way for babble, or the wrong words, to pass.
+    @Test func aComparisonSignExcusesNothingElse() {
+        // Real babble on a part with a sign ("we need P0 Bort Point zero
+        // five" for "We need p<0.05.") still fails.
+        let babble = SignHeard.babbleAfterASign
+        #expect(!AIVoiceListenBack.score(text: babble.text, heard: babble.heard, seconds: babble.seconds).passed)
+        let text = "Coverage is >90% now."
+        func heard(_ words: [String]) -> [AIVoiceListenBack.HeardWord] {
+            words.enumerated().map { w($1, 0.3 + Double($0) * 0.3, 0.55 + Double($0) * 0.3) }
+        }
+        func score(_ words: [String]) -> AIVoiceListenBack.Score {
+            AIVoiceListenBack.score(text: text, heard: heard(words), seconds: 0.6 + Double(words.count) * 0.3)
+        }
+        // The right way said: free.
+        #expect(score(["Coverage", "is", "greater", "than", "90%", "now."]).errorRate == 0)
+        // Said the wrong way round: "less" for "greater" is a word wrong, as
+        // it is when the text says "greater than" in words.
+        let backwards = score(["Coverage", "is", "less", "than", "90%", "now."])
+        #expect(backwards.errorRate == 1.0 / 5, "\(backwards.errorRate)")
+        let inWords = AIVoiceListenBack.score(text: "Coverage is greater than 90% now.",
+                                              heard: heard(["Coverage", "is", "less", "than", "90%", "now."]), seconds: 2.4)
+        #expect(inWords.errorRate == 1.0 / 7, "the same one word, of seven asked for")
+        // Said twice: the second is extra, two words of five.
+        let twice = score(["Coverage", "is", "greater", "than", "greater", "than", "90%", "now."])
+        #expect(!twice.passed && twice.errorRate == 2.0 / 5, "\(twice.errorRate)")
+        // Said, but the number it is about left out: still missing.
+        let noNumber = score(["Coverage", "is", "greater", "than", "now."])
+        #expect(!noNumber.passed && noNumber.errorRate == 2.0 / 5 && noNumber.missed == "90 percent", "\(noNumber.errorRate)")
+        // Other words where the sign is: extra, as anywhere.
+        #expect(!score(["Coverage", "is", "glurb", "plash", "90%", "now."]).passed)
+        // A word of it misheard and drawn out is not the words: its time
+        // is not accounted for.
+        let drawnOut = AIVoiceListenBack.score(text: text, heard: [
+            w("Coverage", 0.3, 1.0), w("is", 1.0, 1.3), w("greater", 1.3, 1.8), w("plash", 1.8, 6.8),
+            w("90%", 6.8, 7.4), w("now.", 7.4, 7.8)], seconds: 8)
+        #expect(drawnOut.unexplainedSeconds == 3.5, "\(drawnOut.unexplainedSeconds)")
+        #expect(drawnOut.cleanSeconds == 1.3, "right until \"is\": \(drawnOut.cleanSeconds)")
+        // Said right but slowly, it is still the words: the take is right to
+        // its end, not cut before the sign's 3.6 s.
+        let slow = AIVoiceListenBack.score(text: "Use x<=5 now.", heard: [
+            w("Use", 0.3, 0.6), w("x", 0.6, 0.9), w("less", 1.0, 2.0), w("than", 2.0, 3.0), w("or", 3.0, 3.5),
+            w("equal", 3.5, 4.2), w("to", 4.2, 4.6), w("5", 4.6, 5.0), w("now.", 5.0, 5.4)], seconds: 5.6)
+        #expect(slow.passed && slow.cleanSeconds == 5.4 && slow.cleanWords == slow.words, "\(slow.cleanSeconds)")
+    }
+
+    /// A sign Parakeet writes as a sign (it wrote none in the takes
+    /// measured, but may): it stands for the same sign or its words, and is
+    /// a word extra anywhere else.
+    @Test func aComparisonSignHeardAsASignIsCheckedToo() {
+        func score(_ text: String, _ heard: [String]) -> AIVoiceListenBack.Score {
+            AIVoiceListenBack.score(text: text, heard: heard.enumerated().map { w($1, 0.3 + Double($0) * 0.3, 0.55 + Double($0) * 0.3) },
+                                    seconds: 0.6 + Double(heard.count) * 0.3)
+        }
+        #expect(score("Coverage is >90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 0)
+        #expect(score("Coverage is greater than 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 0)
+        #expect(score("Coverage is at least 90% now.", ["Coverage", "is", "≥90%", "now."]).errorRate == 0)
+        // The wrong sign, or one the text does not have: a word extra.
+        #expect(score("Coverage is >90% now.", ["Coverage", "is", "<90%", "now."]).errorRate == 1.0 / 5)
+        #expect(score("Coverage is 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 1.0 / 5)
+        // Not the sign's words in the text: the words are missing, the sign extra.
+        #expect(score("Coverage is less than 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 3.0 / 7)
+    }
+
+    @Test func aComparisonSignBeforeANumberIsOneWord() {
+        func words(_ text: String) -> [String] { AIVoiceListenBack.normalize(text: text).map(\.word) }
+        #expect(words("size<=64, <5% and >2x") == ["size", "cmle", "64", "cmlt", "5", "percent", "and", "cmgt", "2", "x"])
+        #expect(words("≥ 8 GB, ≤v1.2, a!=0, b==1") == ["cmge", "8", "gb", "cmle", "v", "12", "a", "cmne", "0", "b", "cmeq", "1"])
+        // Not before a number, or part of an arrow: a mark, as before.
+        #expect(words("File > Export, i < n, a -> 5, b => 6, c <- 7") == ["file", "export", "i", "n", "a", "5", "b", "6", "c", "7"])
     }
 
     @Test func theAnswerIsReadIntoWordsWithTimes() throws {
