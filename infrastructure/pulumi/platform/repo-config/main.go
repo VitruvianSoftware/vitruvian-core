@@ -49,6 +49,7 @@ import (
 
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/repo-config/internal/cicd_webhook"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/repo-config/internal/copybara_sync"
+	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/repo-config/internal/relay_status_webhook"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/repo-config/internal/secrets"
 	"github.com/VitruvianSoftware/vitruvian-core/infrastructure/pulumi/repo-config/internal/site_domain"
 )
@@ -546,6 +547,13 @@ func program(ctx *pulumi.Context) error {
 
 	// GitHub Actions run/job events -> the CI collector (cicd-telemetry).
 	if err := cicd_webhook.Manage(ctx); err != nil {
+		return err
+	}
+
+	// Finished CI runs and published releases -> the relay, which tells
+	// signed-in agents (status pushes). Off until the relayStatusWebhook
+	// config is true; see internal/relay_status_webhook.
+	if err := relay_status_webhook.Manage(ctx); err != nil {
 		return err
 	}
 
