@@ -514,6 +514,15 @@ impl BlockingAsker {
     fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
+    /// The calls once there are at least `n`: the ask runs on a thread of
+    /// its own, so a read can come back before that thread has asked.
+    fn calls_after(&self, n: usize) -> Vec<String> {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while self.calls.lock().unwrap().len() < n && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.calls()
+    }
 }
 
 impl Asker for BlockingAsker {
@@ -635,7 +644,7 @@ fn a_dialog_nobody_answers_holds_up_no_read() {
             "{out}"
         );
     }
-    assert_eq!(asker.calls(), vec!["applescript"]);
+    assert_eq!(asker.calls_after(1), vec!["applescript"]);
     // It is answered: the next read has the answer and the id.
     release.send(()).unwrap();
     done.recv_timeout(Duration::from_secs(5)).expect("done");
@@ -659,7 +668,7 @@ fn a_request_while_asking_waits_its_turn() {
         cfg.dir.join(REQUEST_FILE).exists(),
         "the second request was taken"
     );
-    assert_eq!(asker.calls(), vec!["applescript"]);
+    assert_eq!(asker.calls_after(1), vec!["applescript"]);
     assert_eq!(r.asking.unwrap().items, vec![Service::AppleScript]);
     // Once the first is answered, the next read takes the second.
     release.send(()).unwrap();
