@@ -85,6 +85,37 @@ final class AppearanceSnapshotTests: XCTestCase {
         XCTAssertGreaterThan(try brightness(images[0].url), try brightness(images[1].url))
     }
 
+    /// What the view's first layout leaves for later still lands before the
+    /// picture is taken: a main-queue block, a task on the main actor, and a
+    /// run-loop timer due within the settle budget. Each turns the view from
+    /// red to green, so a picture taken too early is red.
+    func testWorkLeftForLaterIsDrawn() throws {
+        for later in LaterSwatch.Later.allCases {
+            // A new swatch per appearance (the closure runs once for each), so the dark one is checked on its own.
+            let images = try AppearanceSnapshot.render("later-\(later)", width: 40, height: 40, into: directory) {
+                LaterSwatch(box: LaterSwatch.Box(), later: later)
+            }
+            for image in images {
+                let rep = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: image.url)))
+                let colour = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?
+                    .usingColorSpace(.deviceRGB))
+                XCTAssertGreaterThan(colour.greenComponent, colour.redComponent,
+                                     "\(later) \(image.url.lastPathComponent) was drawn before the work landed")
+            }
+        }
+    }
+
+    /// With nothing waiting, settling stops as soon as the run loop is quiet
+    /// and says so, rather than spending its whole budget (it returns false
+    /// only when the budget runs out).
+    func testSettlingAQuietViewReturnsEarly() {
+        let host = NSHostingView(rootView: Text("Still"))
+        host.frame = NSRect(x: 0, y: 0, width: 100, height: 30)
+        // Let anything creating the view queued drain first.
+        AppearanceSnapshot.settle(host)
+        XCTAssertTrue(AppearanceSnapshot.settle(host), "a quiet view should not wait out the budget")
+    }
+
     /// Under Bazel the PNGs go to the test's undeclared outputs; outside it,
     /// to the named folder under the temporary directory.
     func testTheOutputDirectoryIsBazelsOrTheFallback() {
@@ -96,5 +127,35 @@ final class AppearanceSnapshotTests: XCTestCase {
         }
         var isFolder: ObjCBool = false
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder) && isFolder.boolValue)
+    }
+}
+
+/// Red until work it leaves for later lands, then green.
+private struct LaterSwatch: View {
+    @MainActor final class Box: ObservableObject {
+        @Published var done = false
+    }
+
+    enum Later: CaseIterable { case mainQueue, task, timer }
+
+    @ObservedObject var box: Box
+    let later: Later
+
+    var body: some View {
+        (box.done ? Color.green : Color.red)
+            .onAppear {
+                let box = box
+                switch later {
+                case .mainQueue:
+                    DispatchQueue.main.async { MainActor.assumeIsolated { box.done = true } }
+                case .task:
+                    Task { @MainActor in box.done = true }
+                case .timer:
+                    // Due well inside the settle budget: the fixed passes this replaced would have let it fire.
+                    Timer.scheduledTimer(withTimeInterval: AppearanceSnapshot.settleBudget / 4, repeats: false) { _ in
+                        MainActor.assumeIsolated { box.done = true }
+                    }
+                }
+            }
     }
 }

@@ -81,14 +81,10 @@ public enum AppearanceSnapshot {
             host.frame = NSRect(origin: .zero, size: size)
             host.layoutSubtreeIfNeeded()
             // A second pass for AppKit controls that size themselves in the
-            // first, and for what `prepare` did. The run loop handles what is
-            // already waiting; nothing waits for time.
+            // first, and for what `prepare` did.
             window.displayIfNeeded()
             prepare(host)
-            for _ in 0 ..< 25 {
-                RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.004))
-                host.layoutSubtreeIfNeeded()
-            }
+            settle(host)
             window.displayIfNeeded()
             guard let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
                 throw SnapshotError.noBitmap(name)
@@ -102,6 +98,48 @@ public enum AppearanceSnapshot {
             window.contentView = nil
         }
         return images
+    }
+
+    /// The longest `settle` runs the run loop for: what the 25 fixed passes
+    /// of up to 4 ms each, which it replaces, could take.
+    public static let settleBudget: TimeInterval = 0.1
+
+    /// Lets the main run loop handle what laying `view` out left waiting
+    /// (main-queue blocks and tasks, AppKit's and SwiftUI's deferred updates,
+    /// a run-loop timer due before the budget runs out), laying `view` out
+    /// again after each pass, and stops once two passes in a row find nothing
+    /// to do. A view with nothing pending costs a couple of milliseconds
+    /// instead of the whole budget. Returns true if the run loop went quiet,
+    /// false if the budget ran out first.
+    @discardableResult
+    public static func settle(_ view: NSView, within budget: TimeInterval = settleBudget) -> Bool {
+        let deadline = CFAbsoluteTimeGetCurrent() + budget
+        // Each pass may sleep this long: long enough that the run loop goes
+        // through "before waiting", where AppKit, SwiftUI and Core Animation
+        // flush their updates (a zero-timeout pass skips it), but no longer.
+        let pass: CFTimeInterval = 0.001
+        var quietPasses = 0
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            let handled = CFRunLoopRunInMode(.defaultMode, pass, true) == .handledSource
+            view.layoutSubtreeIfNeeded()
+            if handled || view.needsLayout {
+                quietPasses = 0
+                continue
+            }
+            // Nothing came in. A timer due before the deadline would have
+            // fired under the fixed passes, so wait for it too.
+            let now = CFAbsoluteTimeGetCurrent()
+            let nextTimer = CFRunLoopGetNextTimerFireDate(CFRunLoopGetMain(), .defaultMode)
+            if nextTimer > now, nextTimer < deadline {
+                CFRunLoopRunInMode(.defaultMode, nextTimer - now + pass, true)
+                view.layoutSubtreeIfNeeded()
+                quietPasses = 0
+                continue
+            }
+            quietPasses += 1
+            if quietPasses >= 2 { return true }
+        }
+        return false
     }
 }
 

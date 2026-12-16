@@ -37,6 +37,15 @@ final class StreamBRound2ViewTests: XCTestCase {
         }
     }
 
+    /// Runs the run loop for `seconds`, laying out every view in `views` after each turn.
+    private func pump(_ views: [NSView], for seconds: TimeInterval) {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005))
+            for view in views { view.layoutSubtreeIfNeeded() }
+        }
+    }
+
     /// Reduce Motion on for the life of the returned closure's owner: `NSWorkspace`'s answer is swapped for "yes".
     private func withReduceMotion(_ on: Bool, _ body: () throws -> Void) throws {
         guard on else { return try body() }
@@ -123,7 +132,10 @@ final class StreamBRound2ViewTests: XCTestCase {
         let row = Fixture.row("!wrap", "Trail crew", ts: 5, preview: preview, unread: 3)
         var moving: [String] = []
         try withReduceMotion(reduceMotion) {
-            for width in stride(from: 280, through: 336, by: 4) {
+            // Every width's row is up at once, each in its own window, so the waits for the rows to settle overlap
+            // instead of adding up. Each row's early picture is still taken 0.04 s after its own change, one row at a
+            // time, as when the widths ran one after another; only the long waits are shared.
+            let slots = stride(from: 280, through: 336, by: 4).map { width in
                 let w = CGFloat(width)
                 let box = SelectingBox()
                 let host = NSHostingView(rootView: SelectingRow(box: box, row: row, style: style, width: w,
@@ -136,18 +148,29 @@ final class StreamBRound2ViewTests: XCTestCase {
                 window.contentView = host
                 host.frame = NSRect(x: 0, y: 0, width: w, height: 140)
                 window.orderFrontRegardless()
-                pump(host, for: 0.25)
-                for entering in [true, false] {
-                    box.selecting = entering
-                    pump(host, for: 0.04)
-                    let early = try snapshot(host)
-                    pump(host, for: 0.6)
-                    let settled = try snapshot(host)
-                    let moved = differingBytes(early, settled, width: w, from: 48, to: w - 70)
-                    if moved != 0 { moving.append("\(width) pt \(entering ? "entering" : "leaving") select") }
+                return (width: width, box: box, host: host, window: window)
+            }
+            defer {
+                for slot in slots {
+                    slot.window.orderOut(nil)
+                    slot.window.contentView = nil
                 }
-                window.orderOut(nil)
-                window.contentView = nil
+            }
+            pump(slots.map(\.host), for: 0.25)
+            for entering in [true, false] {
+                var early: [NSBitmapImageRep] = []
+                for slot in slots {
+                    slot.box.selecting = entering
+                    pump(slot.host, for: 0.04)
+                    try early.append(snapshot(slot.host))
+                }
+                pump(slots.map(\.host), for: 0.6)
+                for (slot, early) in zip(slots, early) {
+                    let settled = try snapshot(slot.host)
+                    let moved = differingBytes(early, settled, width: CGFloat(slot.width), from: 48,
+                                               to: CGFloat(slot.width) - 70)
+                    if moved != 0 { moving.append("\(slot.width) pt \(entering ? "entering" : "leaving") select") }
+                }
             }
         }
         return moving
