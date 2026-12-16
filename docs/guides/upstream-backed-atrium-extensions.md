@@ -328,7 +328,7 @@ When adding a new upstream-backed Atrium extension, verify **every** invariant b
 
 - [ ] **MIT License Headers & Upstream Exemption:**
   - All first-party files (`BUILD`, `*.bzl`, `*.rs`, `*.swift`, `*.yaml`) carry the standard 19-line VitruvianSoftware MIT header (`bazel run //tools/license:add`).
-  - Add `"apps/extensions/atrium/vitruvian-<noun>/upstream/**"` to `_IGNORE_GLOBS` in `tools/license/BUILD` AND `"apps/extensions/atrium/vitruvian-<noun>/upstream/"` to the exempt prefixes in `tools/license/src/lib.rs` so upstream copyright headers stay verbatim and `//tools/license:check` + `//tools/license:verify` both pass.
+  - Add `apps/extensions/atrium/vitruvian-<noun>/upstream/**` as a line in `tools/license/ignore-globs.txt` AND `"apps/extensions/atrium/vitruvian-<noun>/upstream/"` to the exempt prefixes in `tools/license/src/lib.rs` so upstream copyright headers stay verbatim and `//tools/license:check` + `//tools/license:verify` both pass.
 - [ ] **Formatter Exemption (`.gitattributes`):**
   - Add `apps/extensions/atrium/vitruvian-<noun>/upstream/** rules-lint-ignored=true` to `.gitattributes` so `//tools/format` / `//:tidy` never reformat vendored upstream code or minified bundles (which would break upstream diffs and patches).
   - Note: `apps/**/vitruvian-tool.json` is already covered globally in `.gitattributes`.

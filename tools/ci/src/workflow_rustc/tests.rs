@@ -168,19 +168,30 @@ const GUARDS: &[&str] = &[
     ".github/workflows/queue-runner-watch.yaml",
 ];
 
-/// The `if ! command -v rustc ...` block of `text`, through its `fi`.
-fn guard_block(file: &str, text: &str) -> String {
+/// Every `if ! command -v rustc ...` block of `text`, each through its `fi`.
+/// ci.yaml has more than one (license-check's verifier self-test and the
+/// actionlint job's pin check), and each must behave, not just the first.
+fn guard_blocks(file: &str, text: &str) -> Vec<String> {
     let lines: Vec<&str> = text.lines().collect();
-    let start = lines
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(off) = lines[i..]
         .iter()
         .position(|l| l.trim() == "if ! command -v rustc >/dev/null 2>&1; then")
-        .unwrap_or_else(|| panic!("{file}: no rustc guard block"));
-    let end = start
-        + lines[start..]
-            .iter()
-            .position(|l| l.trim() == "fi")
-            .unwrap_or_else(|| panic!("{file}: rustc guard block has no fi"));
-    lines[start..=end].join("\n")
+    {
+        let start = i + off;
+        let end = start
+            + lines[start..]
+                .iter()
+                .position(|l| l.trim() == "fi")
+                .unwrap_or_else(|| {
+                    panic!("{file}: rustc guard block at line {} has no fi", start + 1)
+                });
+        out.push(lines[start..=end].join("\n"));
+        i = end + 1;
+    }
+    assert!(!out.is_empty(), "{file}: no rustc guard block");
+    out
 }
 
 /// Run `block` then `echo REACHED` under `bash -eo pipefail` (GitHub's step
@@ -209,28 +220,33 @@ fn exe(path: &Path, body: &str) {
 fn a_runner_without_rustc_fails_the_step_by_name() {
     let root = std::env::current_dir().unwrap();
     for file in GUARDS {
-        let block = guard_block(file, &std::fs::read_to_string(root.join(file)).unwrap());
-        for runner_env in ["self-hosted", "github-hosted", ""] {
-            let fakes = tmpdir(&format!("no-rustc-{runner_env}-{}", file.replace('/', "_")));
-            exe(
-                &fakes.join("sudo"),
-                "#!/bin/bash\necho SUDO-CALLED\nexit 0\n",
-            );
-            let o = run_guard_on(runner_env, &block, &fakes);
-            let out = String::from_utf8_lossy(&o.stdout);
-            assert_eq!(o.status.code(), Some(1), "{file} {runner_env:?}: {out}");
-            assert!(
-                out.contains("no rustc on this runner"),
-                "{file} {runner_env:?}: {out}"
-            );
-            assert!(
-                !out.contains("SUDO-CALLED"),
-                "{file} {runner_env:?}: apt ran: {out}"
-            );
-            assert!(
-                !out.contains("REACHED"),
-                "{file} {runner_env:?}: the step went on without rustc"
-            );
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        for (n, block) in guard_blocks(file, &text).iter().enumerate() {
+            for runner_env in ["self-hosted", "github-hosted", ""] {
+                let fakes = tmpdir(&format!(
+                    "no-rustc-{runner_env}-{}-{n}",
+                    file.replace('/', "_")
+                ));
+                exe(
+                    &fakes.join("sudo"),
+                    "#!/bin/bash\necho SUDO-CALLED\nexit 0\n",
+                );
+                let o = run_guard_on(runner_env, block, &fakes);
+                let out = String::from_utf8_lossy(&o.stdout);
+                assert_eq!(o.status.code(), Some(1), "{file} {runner_env:?}: {out}");
+                assert!(
+                    out.contains("no rustc on this runner"),
+                    "{file} {runner_env:?}: {out}"
+                );
+                assert!(
+                    !out.contains("SUDO-CALLED"),
+                    "{file} {runner_env:?}: apt ran: {out}"
+                );
+                assert!(
+                    !out.contains("REACHED"),
+                    "{file} {runner_env:?}: the step went on without rustc"
+                );
+            }
         }
     }
 }
@@ -239,20 +255,22 @@ fn a_runner_without_rustc_fails_the_step_by_name() {
 fn a_runner_with_rustc_goes_on() {
     let root = std::env::current_dir().unwrap();
     for file in GUARDS {
-        let block = guard_block(file, &std::fs::read_to_string(root.join(file)).unwrap());
-        let fakes = tmpdir(&format!("has-rustc-{}", file.replace('/', "_")));
-        exe(&fakes.join("rustc"), "#!/bin/bash\nexit 0\n");
-        exe(
-            &fakes.join("sudo"),
-            "#!/bin/bash\necho SUDO-CALLED\nexit 0\n",
-        );
-        let o = run_guard_on("self-hosted", &block, &fakes);
-        let out = String::from_utf8_lossy(&o.stdout);
-        assert!(o.status.success(), "{file}: {out}");
-        assert!(
-            out.contains("REACHED") && !out.contains("SUDO-CALLED"),
-            "{file}: {out}"
-        );
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        for (n, block) in guard_blocks(file, &text).iter().enumerate() {
+            let fakes = tmpdir(&format!("has-rustc-{}-{n}", file.replace('/', "_")));
+            exe(&fakes.join("rustc"), "#!/bin/bash\nexit 0\n");
+            exe(
+                &fakes.join("sudo"),
+                "#!/bin/bash\necho SUDO-CALLED\nexit 0\n",
+            );
+            let o = run_guard_on("self-hosted", block, &fakes);
+            let out = String::from_utf8_lossy(&o.stdout);
+            assert!(o.status.success(), "{file}: {out}");
+            assert!(
+                out.contains("REACHED") && !out.contains("SUDO-CALLED"),
+                "{file}: {out}"
+            );
+        }
     }
 }
 

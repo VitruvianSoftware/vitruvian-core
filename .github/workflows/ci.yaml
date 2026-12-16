@@ -708,11 +708,18 @@ jobs:
           esac
 
   license-check:
-    # Whole-repo MIT license-header check, now hermetic via Bazel. The addlicense
-    # binary + the ignore set both live in //tools/license (BUILD.bazel), so the
-    # check runs identically here and locally (`bazel run //tools/license:check`);
-    # `bazel run //tools/license:add` fixes missing headers. Generated/tool-managed
-    # files are ignored there (BUILD = gazelle, lockfiles, baselines, etc.).
+    # Whole-repo MIT license-header check, with no Bazel. Two tools:
+    # addlicense (presence of a header) and //tools/license's Rust verifier
+    # (content: MIT + VitruvianSoftware). addlicense is the same pinned v1.2.0
+    # that `bazel run //tools/license:check` uses (tools/tools.lock.json),
+    # installed checksum-verified by ./.github/actions/install-pinned-tool, and
+    # both read one ignore list, tools/license/ignore-globs.txt (generated and
+    # tool-managed files: BUILD = gazelle, lockfiles, baselines, etc.), with the
+    # same flags. So this job and `bazel run //tools/license:check` agree;
+    # `bazel run //tools/license:add` fixes missing headers. The verifier is a
+    # std-only lib.rs + main.rs that the runner's rustc builds from the checkout
+    # with packages/pycompat/vitruvian-pycompat/rustc-build.sh, the build
+    # //packages/pycompat/vitruvian-pycompat:rustc_build_test runs on every PR.
     #
     # On a PR this job does not start at all when the `changes` job finds that
     # every changed file is one neither tool reads (`license-check` there says
@@ -721,8 +728,6 @@ jobs:
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
     runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 45
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -733,58 +738,80 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       # Deliberately UNGATED and ahead of the changed-paths gate: it is a few
-      # seconds of pure bash with no Bazel, and it guards the verifier that this
-      # required check's verdict rests on. A silent hole in :verify (see the
+      # seconds of plain rustc, and it guards the verifier that this required
+      # check's verdict rests on. A silent hole in the verifier (see the
       # SIGPIPE case the test pins) is invisible in every other lane.
       - name: Self-test the license verifier
         run: |
           set -euo pipefail
+          # Fails here, by name, when the runner has no rustc (a missing one must
+          # not surface later as "rustc: command not found"). Both runners this
+          # job uses ship one, the homelab queue runner's image included (#4183).
+          # //tools/ci:workflow_rustc_test runs this block with no rustc.
+          if ! command -v rustc >/dev/null 2>&1; then
+            echo "::error::no rustc on this runner; the runner image must ship one"
+            exit 1
+          fi
           bash packages/pycompat/vitruvian-pycompat/rustc-build.sh --test "$RUNNER_TEMP" license_verify tools/license/src/lib.rs
           "$RUNNER_TEMP/license_verify-test"
-      # This was the last heavy Bazel lane with NO changed-paths gate, so a
-      # docs-only PR still paid the full ~3min LLVM toolchain fetch here after
-      # build-test/tidy-check/conformance-check had all already short-circuited.
-      # On the merge queue and main the job always starts and only the Bazel
-      # steps are gated here. (A job skipped by its `if:`, as on a PR above,
-      # still reports the required check as passing; see `changes`.)
+      # On the merge queue and main the job always starts and only the license
+      # steps are gated here, so a docs-only change skips the addlicense
+      # download and the whole-repo scan. (A job skipped by its `if:`, as on a
+      # PR above, still reports the required check as passing; see `changes`.)
       #
       # ignore-regex is deliberately NARROWER than the script default, which
       # also treats gitops/ as inert. addlicense does not ignore gitops/ (those
-      # manifests carry MIT headers today) and //tools/license:{check,verify}
-      # are `bazel run` binaries, so `bazel test //...` and
-      # the nightly periodic-full-sweep never cover them (the self-test step
-      # above is what covers :verify). Treating gitops/ as
-      # skippable here would let an unlicensed gitops file dodge a required
-      # check with no backstop. docs/ and *.md ARE inert: addlicense ignores
-      # **/docs/** and never headers markdown, and :verify only scans source
-      # extensions.
+      # manifests carry MIT headers today), and this job is the only place
+      # either tool runs on a change: //tools/license:{check,verify} are
+      # `bazel run` binaries, so `bazel test //...` and the nightly
+      # periodic-full-sweep never run them. Treating gitops/ as skippable here
+      # would let an unlicensed gitops file dodge a required check with no
+      # backstop. docs/ and *.md ARE inert: addlicense ignores **/docs/** and
+      # never headers markdown, and the verifier only scans source extensions.
       - name: Gate on changed paths
         id: gate
         uses: ./.github/actions/changed-paths-gate
         with:
           ignore-regex: '^docs/|\.md$'
-      - name: Set up Bazel
+      # The same addlicense that @multitool//tools/addlicense pins for
+      # `bazel run //tools/license:check`; install-pinned-tool checks it against
+      # the sha256 tools/tools.lock.json records for this URL.
+      - name: Install addlicense (pinned + checksum-verified)
         if: steps.gate.outputs.relevant != 'false'
-        uses: ./.github/actions/setup-bazel
+        uses: ./.github/actions/install-pinned-tool
+        with:
+          base-url: https://github.com/google/addlicense/releases/download/v1.2.0
+          asset: addlicense_v1.2.0_Linux_x86_64.tar.gz
+          bin-name: addlicense
+          mode: tar
+      # The flags of //tools/license:check, and the globs of ignore-globs.txt
+      # read as its launcher (tools/license/defs.bzl) reads them: whitespace
+      # trimmed, blank lines and `#` comments skipped.
       - name: Check license headers present (whole repo)
         if: steps.gate.outputs.relevant != 'false'
         run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel run "${cache[@]}" //tools/license:check
+          set -euo pipefail
+          args=(-c VitruvianSoftware -l mit -check)
+          while IFS= read -r glob || [ -n "$glob" ]; do
+            glob="${glob#"${glob%%[![:space:]]*}"}"
+            glob="${glob%"${glob##*[![:space:]]}"}"
+            case "$glob" in
+              "" | "#"*) continue ;;
+            esac
+            args+=(-ignore "$glob")
+          done <tools/license/ignore-globs.txt
+          addlicense "${args[@]}" .
       # addlicense -check above is PRESENCE-only (an Apache header with a wrong
       # holder passes it). This CONTENT gate enforces MIT + VitruvianSoftware in
       # every first-party LICENSE and any source header present (issue #457).
+      # Outside Bazel there is no BUILD_WORKSPACE_DIRECTORY, so the verifier
+      # finds the repo root with `git rev-parse --show-toplevel`.
       - name: Verify license content is MIT + VitruvianSoftware
         if: steps.gate.outputs.relevant != 'false'
         run: |
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel run "${cache[@]}" //tools/license:verify
+          set -euo pipefail
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" license_verify tools/license/src/lib.rs tools/license/src/main.rs
+          "$RUNNER_TEMP/license_verify"
 
   lint-naming:
     # Two checks: the naming linter's own unit tests, and "every Go test is run
