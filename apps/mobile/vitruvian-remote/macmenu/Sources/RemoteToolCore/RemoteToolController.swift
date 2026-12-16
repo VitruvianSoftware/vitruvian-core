@@ -42,6 +42,7 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let openLog = "openLog"
         public static let pingPhone = "pingPhone"
         public static let ringPhone = "ringPhone"
+        public static let mirrorPhone = "mirrorPhone"
         public static let shareFileToPhone = "shareFileToPhone"
         public static let shareFinderSelection = "shareFinderSelection"
         public static let toggleClipboardSync = "toggleClipboardSync"
@@ -58,6 +59,7 @@ public final class RemoteToolController: @unchecked Sendable {
             openLog,
             pingPhone,
             ringPhone,
+            mirrorPhone,
             shareFileToPhone,
             shareFinderSelection,
             toggleClipboardSync,
@@ -90,6 +92,10 @@ public final class RemoteToolController: @unchecked Sendable {
     private let terminateStandaloneApp: @Sendable () -> Void
     private let trashStandaloneAppBundle: @Sendable () -> Void
     private var liveLock: LiveLock?
+    /// Phone mirroring (docs/phone-mirror.md); its log sits beside the agent's.
+    public private(set) lazy var mirror = PhoneMirror(
+        logURL: profile.logURL.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log")
+    )
 
     public private(set) var section: RemotePages.SettingsSection = .general
     public private(set) var activeQR: RemotePages.ActiveQRSession?
@@ -566,7 +572,8 @@ public final class RemoteToolController: @unchecked Sendable {
             rulePackageDraft: rulePackageDraft,
             ruleMirrorDraft: ruleMirrorDraft,
             rulePauseMediaDraft: rulePauseMediaDraft,
-            ruleMuteMacDraft: ruleMuteMacDraft
+            ruleMuteMacDraft: ruleMuteMacDraft,
+            mirroring: mirror.isRunning
         )
     }
 
@@ -972,6 +979,25 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = "Sent ping to paired phone."
             case .failure(let err):
                 notice = err.userMessage
+            }
+
+        case RemotePages.Block.islandMirrorPhone:
+            notice = mirror.start(pairedModel: lastSnapshot.phone?.device?.model).message
+
+        case RemotePages.Block.islandShowPhoneApps:
+            notice = mirror.showApps().message
+
+        case RemotePages.Block.islandStopMirroring:
+            mirror.stop()
+            notice = "Stopped mirroring."
+
+        case RemotePages.Block.islandMirrorPairField:
+            if event.kind == .submit, let text = event.text {
+                if let pairing = PhoneMirrorPlan.parsePairing(text) {
+                    notice = mirror.pair(hostPort: pairing.hostPort, code: pairing.code).message
+                } else {
+                    notice = "Type the address with its port and the six-digit code, like 192.168.1.20:37123 123456."
+                }
             }
 
         case RemotePages.Block.islandRingPhone:
@@ -1645,6 +1671,13 @@ public final class RemoteToolController: @unchecked Sendable {
                 try? app.showMessage("Pinged paired phone", icon: "bell.badge")
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
+            }
+        case Command.mirrorPhone:
+            switch mirror.start(pairedModel: lastSnapshot.phone?.device?.model) {
+            case .failed(let why):
+                throw CommandRefused(why)
+            case let outcome:
+                try? app.showMessage(outcome.message, icon: "iphone")
             }
         case Command.ringPhone:
             switch continuityClient.ringPhone(action: "start") {

@@ -68,6 +68,8 @@ swift_test(
     data = [
         "Resources/Info.plist",
         "//apps/mobile/vitruvian-remote/macagent:Resources/AgentInfo.plist",
+        # PhoneMirrorTests checks the Mac starts the Android grid by its real name.
+        "//apps/mobile/vitruvian-remote:src/main/kotlin/dev/vitruvian/remote/mirror/MirrorHomeActivity.kt",
         "//catalog:public-key.txt",
     ],
     tags = ["manual"],
@@ -108,6 +110,18 @@ swift_test(
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
     ],
+)
+
+# One live phone-mirroring session from the command line, to check PhoneMirror
+# against a real phone without installing the app or the extension:
+# bazel run --config=macos-app //apps/mobile/vitruvian-remote/macmenu:mirror-probe -- [seconds] [model]
+swift_binary(
+    name = "mirror-probe",
+    srcs = glob(["Sources/MirrorProbe/*.swift"]),
+    module_name = "MirrorProbe",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [":RemoteMenuCore"],
 )
 
 swift_binary(
