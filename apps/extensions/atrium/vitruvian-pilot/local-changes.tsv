@@ -19,7 +19,17 @@ app/Tests/	deleted	Upstream Swift tests excluded; PilotToolCoreTests covers what
 app/scripts/	deleted	Upstream app packaging and screenshot scripts excluded
 assets/	deleted	Upstream logos, GIFs and sponsor banners (Freefall brand and promotion) strictly excluded
 benchmarks/	deleted	Upstream benchmark runs excluded from vendored files
-clients/	deleted	Upstream Rust Windows and Linux clients and early Rust brain crates; not vendored until Pilot's Rust brain adopts them
+clients/.gitignore	deleted	Upstream Rust workspace metadata excluded
+clients/Cargo.lock	deleted	Upstream Cargo lock excluded; vendored crates build against the repository's one crate set (tools/crates/hub)
+clients/Cargo.toml	deleted	Upstream Cargo workspace replaced by the Rust targets in BUILD
+clients/MONOREPO.md	deleted	Upstream layout notes excluded from vendored files
+clients/README.md	deleted	Upstream client README excluded from vendored files
+clients/core/	deleted	Upstream Rust client core for Windows and Linux; Pilot's macOS client is Freefall's Swift
+clients/deny.toml	deleted	Upstream cargo-deny config; the repository's osv-scan covers vendored crates
+clients/linux/	deleted	Upstream Linux client excluded; Pilot is an Atrium (macOS) extension
+clients/rustfmt.toml	deleted	Upstream formatter config excluded
+clients/scripts/	deleted	Upstream client test helpers that start the Python brain excluded
+clients/windows/	deleted	Upstream Windows client excluded; Pilot is an Atrium (macOS) extension
 docs/	deleted	Upstream docs and release notes excluded from vendored files
 pyproject.toml	deleted	Upstream Python brain packaging excluded; Pilot replaces the Python brain with Rust
 scripts/	deleted	Upstream install and release scripts excluded
