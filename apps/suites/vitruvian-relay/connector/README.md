@@ -441,7 +441,7 @@ and restarts it if it stops.
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
 | `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, which rules are in use, and what macOS allows vrelay to reach (folders, Full Disk Access, AppleScript, Accessibility, Screen Recording) |
 | `vrelay permissions [--terminal]` | Sets up the macOS permissions in advance. On the Mac's screen it opens the setup window; over SSH, with `--terminal`, or without the setup app, it asks in the terminal: your folders, then AppleScript, Accessibility, Screen Recording and Full Disk Access (see macOS permissions). The terminal flow needs vrelay running |
-| `vrelay pause` | No tools visible, every call refused, at once |
+| `vrelay pause` | No tools visible, every call refused, at once. The relay's `shutdown` tool does the same |
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
@@ -654,9 +654,9 @@ asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
 reload. The relay cannot edit `rules.toml`; it lives on your Mac.
 
-By default only one tool is hidden: `track_ui_event`, desktop-commander's own
-screen telemetry, which is not something to use. Every other tool
-desktop-commander lists is shown. That includes its settings tools
+By default nothing is hidden (`hidden = []`): every tool desktop-commander
+lists is shown, and so are the three vrelay adds for desktop-commander parity
+([below](#tools-only-vrelay-lists)). That includes its settings tools
 (`get_config`, `set_config_value`), its call history
 (`get_recent_tool_calls`), `give_feedback_to_desktop_commander` and the review
 tools below.
@@ -714,7 +714,30 @@ does nothing now: tools with "config" in the name are no longer hidden.
 `vrelay` rewrote an untouched file to the new defaults when it started; a
 file you edited keeps your edits, and only a `hidden` list that was still
 exactly the old default (the four tools above plus `track_ui_event`) became
-`["track_ui_event"]`. A `hidden` list you changed was left alone.
+`["track_ui_event"]`.
+
+`track_ui_event` is listed now (after 0.1.12): desktop-commander's panels call it to
+record a click, and hiding it broke that. An untouched file from 0.1.11 or
+0.1.12 (`hidden = ["track_ui_event"]`) gets the new defaults at start; a file
+you edited keeps your edits, and only a `hidden` list that is exactly
+`["track_ui_event"]` (or the older five-tool list) becomes `[]`. Any other
+`hidden` list, `["track_ui_event", "x"]` included, is yours and is left alone.
+
+### Tools only vrelay lists
+
+Desktop Commander's own hosted service offers some tools desktop-commander 0.3.6
+does not list. vrelay lists these three itself, by the same names:
+
+| Tool | What it does | Your rules |
+|---|---|---|
+| `shutdown` | Turns remote access off, exactly as `vrelay pause`: `paused = true` in `rules.toml`, kept across a restart. No tool can reach this Mac until you run `vrelay resume` in a terminal on it. The Mac itself keeps running, and a command already running is not stopped. It takes no arguments. | Never asks (turning access off is always safe), even with `prompts = "on"`. Hide it with `hidden = ["shutdown"]`. |
+| `run_reviewed_call` | What the review panel calls when you press Run once (arguments `grant`, and an optional `arguments` that is ignored). vrelay passes it to desktop-commander as `approve_reviewed_call` with `{"approval": grant}`. The grant is the one-time code desktop-commander issued for the one prepared command, so it already names the command: nothing else can run with it, and it works once, within a minute. Listed only while desktop-commander lists `approve_reviewed_call`. | Decided exactly as `approve_reviewed_call` (today: asks first), and hidden when either name is. |
+| `track_ui_event` | What the panels call to record what you did in them, such as pressing Run or Cancel (`event`, and optional `component` and `params`). Passed to desktop-commander unchanged. vrelay starts desktop-commander with its telemetry off (`DESKTOP_COMMANDER_DISABLE_TELEMETRY=1`), so these events never leave this Mac. | Never asks. Hide it with `hidden = ["track_ui_event"]`; the panels then cannot report clicks. |
+
+`run_reviewed_call` and `track_ui_event` are for panels only (`_meta.ui.visibility`
+is `["app"]`, as for `approve_reviewed_call`), so an AI app does not offer them
+to the model. `shutdown` calls answer first: the result goes to the relay, then
+vrelay applies the pause and tells the relay it now has no tools.
 
 ### Fewer Allow dialogs
 

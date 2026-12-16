@@ -763,7 +763,8 @@ fn list_tools_reads_the_rules_without_writing_them() {
     let mac = signed_in_mac("mcp-rules-ro");
     // No rules file yet: the defaults are used and no file appears.
     let r = control::rules_read_only(&mac.cfg).unwrap();
-    assert!(r.is_hidden("track_ui_event"));
+    assert!(r.hidden.is_empty());
+    assert!(!r.is_hidden("track_ui_event"));
     assert!(!r.is_hidden("get_config"));
     assert!(!rules::rules_path(&mac.cfg.dir).exists());
     // An edited file is read as it is; a broken one is an error, not a fall
@@ -792,6 +793,8 @@ fn tool(name: &str) -> ToolDef {
 fn render_tools_says_run_ask_first_or_hidden() {
     let mac = signed_in_mac("mcp-render");
     let mut r = control::rules_read_only(&mac.cfg).unwrap();
+    // The defaults hide nothing: this one is hidden to show it.
+    r.hidden.push("track_ui_event".into());
     let list = [
         tool("read_file"),
         tool("write_file"),

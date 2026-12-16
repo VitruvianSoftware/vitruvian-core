@@ -2102,6 +2102,10 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             truncated: output.truncated,
         };
         self.explain_blocked(&tool, &args, &mut r);
+        // `shutdown` has written `paused = true`; the rules in use change
+        // only after its answer has been handed to the link (below), so the
+        // relay gets the answer before it sees no tools.
+        let pause_after = tool == crate::shutdown::TOOL && !r.is_error;
         let cancelled = {
             let mut calls = self.calls.lock().unwrap();
             let c = matches!(
@@ -2131,6 +2135,13 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             (self.log)(&format!(
                 "call {call_id}: no link to send its result on; it is kept for the next one"
             ));
+        }
+        // Even if the answer was not wanted any more: the file says paused.
+        if pause_after {
+            (self.log)(&format!(
+                "call {call_id}: shutdown, so remote access is off"
+            ));
+            self.reload().await;
         }
     }
 

@@ -311,10 +311,11 @@ pub const DEFAULT_RULES: &str = r#"# What the relay may do on this Mac. vrelay r
 # use (`vrelay status` says when this file has changed since). `vrelay pause`
 # and `vrelay resume` set `paused` and reload in one step.
 paused = false
-# Never shown and never callable. Everything else desktop-commander offers is
-# listed, its settings and call-history tools included. track_ui_event is its
-# own UI telemetry, not a tool for you.
-hidden = ["track_ui_event"]
+# Never shown and never callable: name a tool here to take it away. Empty:
+# everything desktop-commander offers is listed, its settings and call-history
+# tools included, and so are vrelay's own (shutdown, run_reviewed_call,
+# track_ui_event). Hiding approve_reviewed_call also hides run_reviewed_call.
+hidden = []
 # While paused, no tools are visible and every call is refused.
 # "on": tools not allowed below show an Allow / Deny dialog first. "off": no
 # dialogs at all; every visible tool runs without asking (hidden, paused and
@@ -527,7 +528,59 @@ keep_awake = true
 # limited by this list.
 allowed_folders = ["~"]
 "#,
+    // Before `track_ui_event` was listed, for the panels that call it (0.1.11).
+    r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
+# After an edit, run `vrelay reload`: until then the rules it loaded stay in
+# use (`vrelay status` says when this file has changed since). `vrelay pause`
+# and `vrelay resume` set `paused` and reload in one step.
+paused = false
+# Never shown and never callable. Everything else desktop-commander offers is
+# listed, its settings and call-history tools included. track_ui_event is its
+# own UI telemetry, not a tool for you.
+hidden = ["track_ui_event"]
+# While paused, no tools are visible and every call is refused.
+# "on": tools not allowed below show an Allow / Deny dialog first. "off": no
+# dialogs at all; every visible tool runs without asking (hidden, paused and
+# the folder limits still apply, and a search over vrelay's own folders still
+# asks).
+prompts = "on"
+# Run without asking: reads only. Every other tool, including any tool a
+# future desktop-commander adds, asks first.
+no_prompt = ["read_file", "read_multiple_files", "list_directory",
+             "get_file_info", "start_search", "get_more_search_results",
+             "stop_search", "list_searches"]
+# Terminal commands that run without asking, each by its first words:
+# "git status" lets `git status -s` run, but not `git push`. Only a plain
+# command counts: no quotes, `;`, `|`, `&`, `$`, redirects or wildcards,
+# nothing in vrelay's own folders, and no `shell` argument. Every other
+# command asks first. Empty: every command asks first. While prompts = "off"
+# every command runs anyway, so this list only matters with prompts = "on".
+no_prompt_commands = []
+# true: a listed command runs without asking only if each of its flags is
+# listed too, as { command = "gh run view", flags = ["--log", "--json"] },
+# and its program is still the file it was when vrelay loaded this list.
+# false: every word after an entry's words is trusted.
+strict_commands = false
+# Above 0, the dialog also offers "Allow for session": that call runs, and
+# for this many minutes (or until vrelay restarts or reloads its rules) the
+# same tool runs without asking again; for a terminal command, other plain
+# commands that start with the same program. 0: no such button.
+session_allow_minutes = 0
+# Keep this Mac from sleeping while vrelay runs, so a call from Claude does not
+# find it asleep. The screen may still sleep. Set it to false to stop.
+keep_awake = true
+# The file tools (read, write, move, search) may only touch these folders and
+# what is inside them; `~` is your home folder. Terminal commands are not
+# limited by this list.
+allowed_folders = ["~"]
+"#,
 ];
+
+/// vrelay's own tools that never show the Allow dialog, whatever `no_prompt`
+/// says: `shutdown` (it only ever turns remote access off, the safe way) and
+/// `track_ui_event` (a panel recording a click, which stays on this Mac).
+/// `hidden` and `paused` still refuse them.
+const NEVER_ASKS: &[&str] = &[crate::shutdown::TOOL, crate::panel_tools::TRACK];
 
 /// The refusal for a path outside `allowed_folders`.
 pub const OUTSIDE_ALLOWED: &str =
@@ -660,20 +713,25 @@ fn with_paused(text: &str, paused: bool) -> Option<String> {
     found.then(|| out.concat())
 }
 
-/// The `hidden` list every default had until desktop-commander's settings,
-/// history and feedback tools were shown (2026-12). A file whose `hidden`
-/// is exactly this, in any order, gets only that value rewritten
+/// The `hidden` lists earlier defaults had. A file whose `hidden` is exactly
+/// one of these, in any order, gets only that value rewritten
 /// ([`retarget_hidden`]).
-const OLD_HIDDEN: &[&str] = &[
-    "set_config_value",
-    "get_config",
-    "get_recent_tool_calls",
-    "give_feedback_to_desktop_commander",
-    "track_ui_event",
+const OLD_HIDDEN: &[&[&str]] = &[
+    // Until desktop-commander's settings, history and feedback tools were
+    // shown (2026-12).
+    &[
+        "set_config_value",
+        "get_config",
+        "get_recent_tool_calls",
+        "give_feedback_to_desktop_commander",
+        "track_ui_event",
+    ],
+    // Until `track_ui_event` was listed, for the panels that call it (0.1.11).
+    &["track_ui_event"],
 ];
 
 /// What the rewritten `hidden` value is: the current default's.
-const NEW_HIDDEN_VALUE: &str = r#"["track_ui_event"]"#;
+const NEW_HIDDEN_VALUE: &str = "[]";
 
 /// The byte range of the `[ ... ]` in the file's top-level `hidden = [ ... ]`
 /// line, comments inside it included. Strings and comments are skipped over,
@@ -758,9 +816,12 @@ fn retarget_hidden(text: &str) -> Option<String> {
     let rules: Rules = toml::from_str(text).ok()?;
     let mut have: Vec<&str> = rules.hidden.iter().map(String::as_str).collect();
     have.sort_unstable();
-    let mut old: Vec<&str> = OLD_HIDDEN.to_vec();
-    old.sort_unstable();
-    if have != old {
+    let is_old = OLD_HIDDEN.iter().any(|old| {
+        let mut old: Vec<&str> = old.to_vec();
+        old.sort_unstable();
+        have == old
+    });
+    if !is_old {
         return None;
     }
     let (from, to) = hidden_value_span(text)?;
@@ -768,7 +829,7 @@ fn retarget_hidden(text: &str) -> Option<String> {
     // The result must load and differ from the file in `hidden` alone.
     let after: Rules = toml::from_str(&new).ok()?;
     let expected = Rules {
-        hidden: vec!["track_ui_event".to_string()],
+        hidden: Vec::new(),
         ..rules
     };
     (after == expected).then_some(new)
@@ -930,6 +991,12 @@ impl Rules {
                 return true;
             }
         }
+        // `run_reviewed_call` is hidden whenever `approve_reviewed_call` is.
+        if let Some(t) = crate::panel_tools::alias_of(tool) {
+            if self.is_hidden(t) {
+                return true;
+            }
+        }
         let norm = tool.trim().to_lowercase();
         self.hidden.iter().any(|h| h.trim().to_lowercase() == norm)
     }
@@ -960,11 +1027,25 @@ impl Rules {
             }
             return self.decide(t, args);
         }
+        // `run_reviewed_call` is decided exactly as `approve_reviewed_call`
+        // (the same dialog, the same hiding): never a looser decision.
+        if let Some(t) = crate::panel_tools::alias_of(tool) {
+            if self.is_hidden(tool) {
+                return Decision::Refuse("this tool is not available remotely");
+            }
+            return self.decide(t, args);
+        }
         if self.paused {
             return Decision::Refuse("paused on this Mac");
         }
         if self.is_hidden(tool) {
             return Decision::Refuse("this tool is not available remotely");
+        }
+        // Never a dialog: `shutdown` only ever turns access off, and a
+        // panel's `track_ui_event` only records a click. (Paused and hidden
+        // still refuse, above.)
+        if NEVER_ASKS.contains(&tool) {
+            return Decision::Run;
         }
         let paths = path_args(args);
         if paths.iter().any(|p| self.guard.under(p)) {
@@ -1046,7 +1127,9 @@ impl Rules {
     pub fn session_key(&self, tool: &str, args: &Value) -> Option<String> {
         // A job tool shares its twin's key: one "Allow for session" covers
         // `git` run either way, as one decision does.
-        let tool = crate::jobs::twin(tool).unwrap_or(tool);
+        let tool = crate::jobs::twin(tool)
+            .or_else(|| crate::panel_tools::alias_of(tool))
+            .unwrap_or(tool);
         if self.session_allow_minutes == 0
             || tool == "interact_with_process"
             || SEARCH_TOOLS.contains(&tool)
@@ -1183,8 +1266,14 @@ pub fn file_warnings(dir: &Path) -> Vec<String> {
 /// test calls use, [`Rules::is_hidden`]).
 pub fn missing_default_hidden(rules: &Rules) -> Vec<String> {
     let defaults: Rules = toml::from_str(DEFAULT_RULES).expect("the default rules parse");
+    missing_hidden(&defaults, rules)
+}
+
+/// The tools `defaults` hides that `rules` does not.
+fn missing_hidden(defaults: &Rules, rules: &Rules) -> Vec<String> {
     defaults
         .hidden
+        .clone()
         .into_iter()
         .filter(|t| !rules.is_hidden(t))
         .collect()
@@ -1272,19 +1361,20 @@ mod tests {
 
     #[test]
     fn hidden_tools_never_visible_or_callable() {
-        let r = defaults();
-        let tools = vec![tool("read_file"), tool("track_ui_event")];
+        let mut r = defaults();
+        r.hidden = vec!["get_usage_stats".into()];
+        let tools = vec![tool("read_file"), tool("get_usage_stats")];
         let names: Vec<_> = r.visible(&tools).into_iter().map(|t| t.name).collect();
         assert_eq!(names, vec!["read_file"]);
         assert!(matches!(
-            r.decide("track_ui_event", &json!({})),
+            r.decide("get_usage_stats", &json!({})),
             Decision::Refuse(_)
         ));
         // Hidden wins even if the same tool is also listed as no_prompt.
         let mut r2 = r.clone();
-        r2.no_prompt.push("track_ui_event".into());
+        r2.no_prompt.push("get_usage_stats".into());
         assert!(matches!(
-            r2.decide("track_ui_event", &json!({})),
+            r2.decide("get_usage_stats", &json!({})),
             Decision::Refuse(_)
         ));
     }
@@ -1329,7 +1419,8 @@ mod tests {
 
     /// Every tool desktop-commander 0.3.6 lists to vrelay: its 25 tools and
     /// the three blocked-command review tools vrelay switches on
-    /// (`bridge::REVIEW_ENV`). `track_ui_event` is callable but never listed.
+    /// (`bridge::REVIEW_ENV`). `track_ui_event` is callable but never listed:
+    /// vrelay lists it itself ([`crate::panel_tools`]).
     const DC_TOOLS: [&str; 28] = [
         "review_device_call",
         "prepare_reviewed_call",
@@ -1363,21 +1454,22 @@ mod tests {
 
     /// Parity with desktop-commander's own hosted tool list: under the default
     /// rules the relay shows every tool the pinned desktop-commander lists
-    /// (`testdata/dc-0.3.6-tools.json`, saved from `vrelay tools --raw`), none
-    /// hidden but its own UI telemetry. A bump that adds a tool, or a rule
-    /// that hides one, fails here until someone decides.
+    /// (`testdata/dc-0.3.6-tools.json`, saved from `vrelay tools --raw`),
+    /// none hidden, and the two panel tools vrelay adds beside them
+    /// (`run_reviewed_call`, `track_ui_event`). A bump that adds a tool, or a
+    /// rule that hides one, fails here until someone decides.
     #[test]
     fn the_default_rules_show_every_desktop_commander_tool() {
         let path = crate::bridge::pinned_tool_list_path();
         let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        let tools: Vec<ToolDef> = raw["tools"]
+        let dc: Vec<ToolDef> = raw["tools"]
             .as_array()
             .unwrap()
             .iter()
             .map(|t| tool(t["name"].as_str().unwrap()))
             .collect();
         // The saved list is the one this test pins.
-        let mut saved: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        let mut saved: Vec<&str> = dc.iter().map(|t| t.name.as_str()).collect();
         saved.sort_unstable();
         let mut pinned = DC_TOOLS.to_vec();
         pinned.sort_unstable();
@@ -1386,25 +1478,29 @@ mod tests {
             "re-save the tool list and decide the new ones"
         );
 
+        // What the relay is offered: desktop-commander's, and the panel
+        // tools vrelay lists itself.
+        let tools = crate::panel_tools::extend(dc);
         let r = defaults();
         let shown: Vec<String> = r.visible(&tools).into_iter().map(|t| t.name).collect();
-        let want: Vec<String> = tools
-            .iter()
-            .map(|t| t.name.clone())
-            .filter(|n| n != "track_ui_event")
-            .collect();
+        let mut want: Vec<String> = DC_TOOLS.iter().map(|t| t.to_string()).collect();
+        want.extend([
+            "run_reviewed_call".to_string(),
+            "track_ui_event".to_string(),
+        ]);
         assert_eq!(shown, want);
-        assert_eq!(shown.len(), 28);
+        assert_eq!(shown.len(), 30);
+        assert!(r.hidden.is_empty());
         // None is refused outright either: each runs or asks first.
-        for t in DC_TOOLS {
+        for t in &shown {
             assert!(
                 !matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
                 "{t}"
             );
         }
-        // The one it keeps hidden is not a listed tool.
+        // `track_ui_event` is not one of desktop-commander's listed tools.
         assert!(!DC_TOOLS.contains(&"track_ui_event"));
-        assert!(r.is_hidden("track_ui_event"));
+        assert!(!r.is_hidden("track_ui_event"));
     }
 
     /// An older file's `config_allow` still loads, and now does nothing.
@@ -1542,14 +1638,10 @@ mod tests {
     }
 
     #[test]
-    fn only_the_ui_telemetry_tool_is_hidden_by_default() {
+    fn nothing_is_hidden_by_default() {
         let r = defaults();
-        assert!(r.is_hidden("track_ui_event"));
-        assert!(matches!(
-            r.decide("track_ui_event", &json!({})),
-            Decision::Refuse(_)
-        ));
-        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.hidden.is_empty());
+        assert!(!r.is_hidden("track_ui_event"));
         // Hiding one is an edit of rules.toml.
         let mut r2 = r.clone();
         r2.hidden.push("get_recent_tool_calls".into());
@@ -1557,6 +1649,94 @@ mod tests {
             r2.decide("get_recent_tool_calls", &json!({})),
             Decision::Refuse(_)
         ));
+    }
+
+    /// `track_ui_event` (a panel recording a click) and `shutdown` (access
+    /// off) never show the Allow dialog, on or off, and still refuse when
+    /// hidden or paused. Without the special case both would ask first, as
+    /// any tool not in `no_prompt` does.
+    #[test]
+    fn track_ui_event_and_shutdown_never_ask() {
+        let r = defaults();
+        for t in ["track_ui_event", "shutdown"] {
+            assert!(r.visible(&[tool(t)]).len() == 1, "{t}");
+            assert_eq!(r.decide(t, &json!({})), Decision::Run, "{t}");
+            assert_eq!(r.decide_at(t, &json!({}), 0), Decision::Run, "{t}");
+            // Arguments change nothing (a panel's params, say).
+            assert_eq!(
+                r.decide(t, &json!({"event": "run", "params": {"path": "/etc"}})),
+                Decision::Run,
+                "{t}"
+            );
+            // No "Allow for session" to offer: there is no dialog.
+            assert_eq!(r.session_key(t, &json!({})), None, "{t}");
+            // A person may hide it, and a pause refuses it.
+            let mut hidden = r.clone();
+            hidden.hidden = vec![t.to_string()];
+            assert!(hidden.visible(&[tool(t)]).is_empty(), "{t}");
+            assert!(matches!(hidden.decide(t, &json!({})), Decision::Refuse(_)));
+            let mut paused = r.clone();
+            paused.paused = true;
+            assert!(matches!(paused.decide(t, &json!({})), Decision::Refuse(_)));
+            // Prompts off: still no dialog, whichever way it is said.
+            let mut off = r.clone();
+            off.prompts = Prompts::Off;
+            assert!(matches!(
+                off.decide(t, &json!({})),
+                Decision::Run | Decision::PromptsOff
+            ));
+        }
+    }
+
+    /// `run_reviewed_call` is decided exactly as `approve_reviewed_call`,
+    /// whatever the rules say about either, and hidden when it is.
+    #[test]
+    fn run_reviewed_call_is_decided_as_approve_reviewed_call() {
+        let args = json!({"grant": "x"});
+        let mut r = defaults();
+        // Today: not in no_prompt, so it asks first.
+        assert_eq!(r.decide("approve_reviewed_call", &args), Decision::AskFirst);
+        assert_eq!(r.decide("run_reviewed_call", &args), Decision::AskFirst);
+        // Allowed without asking by name: both run.
+        r.no_prompt.push("approve_reviewed_call".into());
+        assert_eq!(r.decide("run_reviewed_call", &args), Decision::Run);
+        // Naming the alias in `no_prompt` alone does not loosen it.
+        let mut r = defaults();
+        r.no_prompt.push("run_reviewed_call".into());
+        assert_eq!(r.decide("run_reviewed_call", &args), Decision::AskFirst);
+        // Hiding either hides it; hiding it does not hide approve.
+        let mut r = defaults();
+        r.hidden = vec!["approve_reviewed_call".into()];
+        assert!(r.is_hidden("run_reviewed_call"));
+        assert!(matches!(
+            r.decide("run_reviewed_call", &args),
+            Decision::Refuse(_)
+        ));
+        let mut r = defaults();
+        r.hidden = vec!["run_reviewed_call".into()];
+        assert!(matches!(
+            r.decide("run_reviewed_call", &args),
+            Decision::Refuse(_)
+        ));
+        assert_eq!(r.decide("approve_reviewed_call", &args), Decision::AskFirst);
+        // Paused refuses it, and prompts off lets it run like approve.
+        let mut r = defaults();
+        r.paused = true;
+        assert!(matches!(
+            r.decide("run_reviewed_call", &args),
+            Decision::Refuse(_)
+        ));
+        let mut r = defaults();
+        r.prompts = Prompts::Off;
+        assert_eq!(r.decide("run_reviewed_call", &args), Decision::PromptsOff);
+        // One "Allow for session" covers both.
+        let mut r = defaults();
+        r.session_allow_minutes = 5;
+        assert_eq!(
+            r.session_key("run_reviewed_call", &args),
+            r.session_key("approve_reviewed_call", &args)
+        );
+        assert!(r.session_key("run_reviewed_call", &args).is_some());
     }
 
     /// The defaults before R13 (Tasks 6 and 7, first commit), exactly as
@@ -1581,7 +1761,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         let r = load(&dir).unwrap();
         assert!(!r.is_hidden("get_recent_tool_calls"));
         assert!(!r.is_hidden("set_config_value"));
-        assert!(r.is_hidden("track_ui_event"));
+        assert!(!r.is_hidden("track_ui_event"));
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
             DEFAULT_RULES
@@ -1613,6 +1793,17 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         );
     }
 
+    /// The defaults until 2026-12-15 (`hidden` has the settings, history and
+    /// feedback tools too). The one after it is [`v0_1_11_default`].
+    fn dec_2026_12_default() -> &'static str {
+        PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 2]
+    }
+
+    /// The defaults of 0.1.11 and 0.1.12: `hidden = ["track_ui_event"]`.
+    fn v0_1_11_default() -> &'static str {
+        PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1]
+    }
+
     /// The `hidden` value the defaults had until 2026-12-15, as written.
     const OLD_HIDDEN_BLOCK: &str = r#"["set_config_value", "get_config",    # never exposed remotely
           "get_recent_tool_calls",               # earlier calls' arguments
@@ -1622,7 +1813,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     /// A rules file like James's: the old defaults, edited (`prompts = "off"`,
     /// one more `no_prompt` entry, his own comments, a stray `config_allow`).
     fn edited_with_old_hidden() -> String {
-        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        let last = dec_2026_12_default();
         assert!(last.contains(OLD_HIDDEN_BLOCK));
         last.replace("prompts = \"on\"", "prompts = \"off\"  # I trust it")
             .replace(
@@ -1642,12 +1833,12 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     /// The same file as it should be after the upgrade: the `hidden` value
     /// replaced, nothing else.
     fn upgraded_hidden(text: &str) -> String {
-        text.replace(OLD_HIDDEN_BLOCK, "[\"track_ui_event\"]")
+        text.replace(OLD_HIDDEN_BLOCK, "[]")
     }
 
     #[test]
     fn an_untouched_file_with_the_old_defaults_gets_the_new_defaults() {
-        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        let last = dec_2026_12_default();
         let dir = test_dir("rules-2026-12-untouched");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(rules_path(&dir), last).unwrap();
@@ -1656,7 +1847,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
             DEFAULT_RULES
         );
-        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.hidden.is_empty());
         assert!(!r.is_hidden("get_config"));
         // Nothing more to do on the next start.
         assert_eq!(upgraded(DEFAULT_RULES), None);
@@ -1665,7 +1856,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     #[test]
     fn an_edited_file_with_the_old_hidden_list_gets_only_that_value_changed() {
         let edited = edited_with_old_hidden();
-        assert_ne!(edited, PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1]);
+        assert_ne!(edited, dec_2026_12_default());
         let dir = test_dir("rules-2026-12-edited");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(rules_path(&dir), &edited).unwrap();
@@ -1680,7 +1871,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         assert!(after.contains("# mine [x]\n# [notes] ]"));
         assert!(after.contains("config_allow = [\"get_config\"]  # from before"));
         assert_eq!(r.prompts, Prompts::Off);
-        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.hidden.is_empty());
         assert!(r.no_prompt.contains(&"start_process".to_string()));
         assert_eq!(r.source_sha256, crate::keys::sha256_hex(&after));
         // A second start changes nothing.
@@ -1711,7 +1902,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
                 "# top\n  hidden = {hidden}{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
             );
             let want = format!(
-                "# top\n  hidden = [\"track_ui_event\"]{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
+                "# top\n  hidden = []{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
             );
             assert_eq!(upgraded(&text), Some(want), "{text}");
         }
@@ -1735,9 +1926,11 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
             // One duplicated in place of another.
             r#"["set_config_value", "set_config_value", "get_recent_tool_calls", "give_feedback_to_desktop_commander", "track_ui_event"]"#.into(),
             // Already the new default.
-            r#"["track_ui_event"]"#.into(),
-            // Empty.
             "[]".into(),
+            // The 0.1.11 default with one more, which is the person's own.
+            r#"["track_ui_event", "start_process"]"#.into(),
+            // The 0.1.11 default in another case.
+            r#"["Track_UI_Event"]"#.into(),
             // Other case.
             r#"["SET_CONFIG_VALUE", "get_config", "get_recent_tool_calls", "give_feedback_to_desktop_commander", "track_ui_event"]"#.into(),
         ];
@@ -1754,12 +1947,76 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         }
     }
 
+    /// 0.1.11 and 0.1.12 hid `track_ui_event`; panels call it, so it is listed
+    /// now. An untouched file gets the new defaults; an edited one that still
+    /// has exactly that `hidden` list gets only the value rewritten, comment
+    /// after it and every other line kept; any other list is the person's.
+    #[test]
+    fn the_0_1_11_hidden_default_becomes_empty() {
+        let old = v0_1_11_default();
+        assert!(old.contains("hidden = [\"track_ui_event\"]\n"));
+        // Untouched, and paused (`vrelay pause` edits only that line).
+        let dir = test_dir("rules-0-1-11-untouched");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), old).unwrap();
+        let r = load(&dir).unwrap();
+        assert!(r.hidden.is_empty());
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            DEFAULT_RULES
+        );
+        std::fs::write(rules_path(&dir), with_paused(old, true).unwrap()).unwrap();
+        assert!(load(&dir).unwrap().paused);
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            with_paused(DEFAULT_RULES, true).unwrap()
+        );
+        // Edited elsewhere: only the value changes, with and without a
+        // trailing comment.
+        for tail in ["", "  # desktop-commander's own UI"] {
+            let before = format!(
+                "# mine\nhidden = [\"track_ui_event\"]{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
+            );
+            let after = format!(
+                "# mine\nhidden = []{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
+            );
+            assert_eq!(upgraded(&before).as_deref(), Some(after.as_str()), "{tail}");
+            let dir = test_dir("rules-0-1-11-edited");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(rules_path(&dir), &before).unwrap();
+            let r = load(&dir).unwrap();
+            assert!(r.hidden.is_empty());
+            assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), after);
+            // And the start after that changes nothing.
+            assert_eq!(upgraded(&after), None);
+        }
+        // The default file with one more setting changed.
+        let edited = old.replace("prompts = \"on\"", "prompts = \"off\"");
+        assert_ne!(edited, old);
+        assert_eq!(
+            upgraded(&edited),
+            Some(edited.replace("hidden = [\"track_ui_event\"]", "hidden = []"))
+        );
+        // The person's own lists stay: more tools, other tools, and an
+        // already-empty list.
+        for hidden in [
+            r#"["track_ui_event", "x"]"#,
+            r#"["x", "track_ui_event"]"#,
+            r#"["x"]"#,
+            r#"["Track_UI_Event"]"#,
+            "[]",
+        ] {
+            let text = edited.replace("[\"track_ui_event\"]", hidden);
+            assert_eq!(upgraded(&text), None, "{hidden}");
+        }
+    }
+
     /// `vrelay pause` before the upgrade: the file stays paused after it,
     /// edited or not.
     #[test]
     fn a_paused_file_with_the_old_hidden_list_stays_paused() {
         // Untouched but for the pause.
-        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        let last = dec_2026_12_default();
         let dir = test_dir("rules-2026-12-paused");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(rules_path(&dir), with_paused(last, true).unwrap()).unwrap();
@@ -1776,7 +2033,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::write(rules_path(&dir), &edited).unwrap();
         let r = load(&dir).unwrap();
         assert!(r.paused);
-        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.hidden.is_empty());
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
             upgraded_hidden(&edited)
@@ -1807,7 +2064,7 @@ no_prompt = [\"read_file\", \"start_process\"]\n\
 allowed_folders = [\"~\"]\n";
         let after = "# my rules\n\
 paused = false\n\
-hidden = [\"track_ui_event\"] # desktop-commander's own UI\n\
+hidden = [] # desktop-commander's own UI\n\
 prompts = \"off\"\n\
 no_prompt = [\"read_file\", \"start_process\"]\n\
 # keep this\n\
@@ -1818,7 +2075,7 @@ allowed_folders = [\"~\"]\n";
         std::fs::write(rules_path(&dir), before).unwrap();
         let r = load(&dir).unwrap();
         assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), after);
-        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.hidden.is_empty());
         assert_eq!(r.prompts, Prompts::Off);
     }
 
@@ -1885,19 +2142,15 @@ allowed_folders = [\"~\"]\n";
     }
 
     #[test]
-    fn an_edited_file_missing_new_hidden_defaults_is_warned_about_not_edited() {
+    fn an_edited_file_gets_no_hidden_warning_while_the_defaults_hide_nothing() {
         let dir = test_dir("rules-warn-edited");
         std::fs::create_dir_all(&dir).unwrap();
         let edited = R6_DEFAULTS.replace("no_prompt = [", "no_prompt = [\"start_process\", ");
         std::fs::write(rules_path(&dir), &edited).unwrap();
+        // The current defaults hide nothing, so an edited file is never
+        // missing a default: no warning (see `missing_hidden_follows...`).
         let w = file_warnings(&dir);
-        assert_eq!(w.len(), 1, "{w:?}");
-        assert!(w[0].contains("track_ui_event"), "{w:?}");
-        // The tools the old defaults hid are shown now: not missing.
-        for t in ["get_recent_tool_calls", "give_feedback", "get_config"] {
-            assert!(!w[0].contains(t), "{w:?}");
-        }
-        assert!(w[0].contains("rules.toml"), "{w:?}");
+        assert!(w.is_empty(), "{w:?}");
         // Never edited.
         assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), edited);
     }
@@ -1924,12 +2177,17 @@ allowed_folders = [\"~\"]\n";
     #[test]
     fn missing_default_hidden_follows_the_hiding_rules() {
         assert!(missing_default_hidden(&defaults()).is_empty());
+        // The current defaults hide nothing, whatever a file hides.
         let mut r = defaults();
         r.hidden = vec!["SET_CONFIG_VALUE ".into()];
-        assert_eq!(missing_default_hidden(&r), vec!["track_ui_event"]);
-        // Case and surrounding spaces do not matter.
-        r.hidden = vec![" Track_UI_Event".into()];
         assert!(missing_default_hidden(&r).is_empty());
+        // A default that did hide a tool: missing unless the file hides it too
+        // (case and surrounding spaces do not matter).
+        let mut hides = defaults();
+        hides.hidden = vec!["track_ui_event".into()];
+        assert_eq!(missing_hidden(&hides, &r), vec!["track_ui_event"]);
+        r.hidden = vec![" Track_UI_Event".into()];
+        assert!(missing_hidden(&hides, &r).is_empty());
     }
 
     #[test]
@@ -2610,8 +2868,10 @@ allowed_folders = [\"~\"]\n";
             assert_eq!(off.decide(t, &a), Decision::PromptsOff, "{t}");
         }
         // Hidden still wins over prompts = "off".
+        let mut hidden = off.clone();
+        hidden.hidden = vec!["track_ui_event".into()];
         assert!(matches!(
-            off.decide("track_ui_event", &json!({})),
+            hidden.decide("track_ui_event", &json!({})),
             Decision::Refuse(_)
         ));
         let mut paused = off.clone();

@@ -624,17 +624,20 @@ mod tests {
     }
 
     #[test]
-    fn status_warns_when_an_edited_rules_file_misses_new_hidden_defaults() {
+    fn status_warns_when_an_edited_rules_file_has_a_command_that_never_matches() {
         let dir = test_dir("status-rules");
         assert!(!render(&dir, 1000).contains("Rules:"));
+        // The defaults hide no tool, so a hidden list is never "missing"
+        // one; an entry that can never match is what a file can still get
+        // wrong.
         write_private(
             &crate::rules::rules_path(&dir),
-            b"hidden = [\"set_config_value\"]\nno_prompt = []\n",
+            b"hidden = []\nno_prompt = []\nno_prompt_commands = [\"git status; rm x\"]\n",
         )
         .unwrap();
         let out = render(&dir, 1000);
         assert!(out.contains("Rules:    "), "{out}");
-        assert!(out.contains("track_ui_event"), "{out}");
+        assert!(out.contains("git status; rm x"), "{out}");
     }
 }
 

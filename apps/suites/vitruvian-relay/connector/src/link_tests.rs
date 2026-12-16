@@ -671,6 +671,14 @@ struct Parts<A: Asker, K: TokenSource> {
     log: Log,
 }
 
+/// The default rules, plus `track_ui_event` hidden: the defaults hide
+/// nothing, and many tests here need one tool the rules hide.
+fn rules_hiding_track_ui_event() -> Rules {
+    let mut r: Rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    r.hidden = vec!["track_ui_event".to_string()];
+    r
+}
+
 fn parts() -> Parts<FakeAsker, FakeTokens> {
     Parts {
         tools: FakeTools::with(&["read_file", "start_process", "track_ui_event"]),
@@ -678,7 +686,7 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
         tokens: Arc::new(FakeTokens::default()),
         rng: Arc::new(Mutex::new(|cap: u64| cap)),
         timing: fast(),
-        rules: toml::from_str(crate::rules::DEFAULT_RULES).unwrap(),
+        rules: rules_hiding_track_ui_event(),
         // Nothing to start: tests that look at it bring their own.
         awake: Arc::new(Awake::new("/nonexistent/caffeinate")),
         clock: Arc::new(now_unix),
@@ -703,12 +711,24 @@ impl Drop for Running {
 }
 
 fn start<A: Asker, K: TokenSource>(dir: &Path, url: &str, p: Parts<A, K>) -> Running {
+    let tools = p.tools.clone();
+    start_with(dir, url, p, tools)
+}
+
+/// [`start`], with `tools` as the tool side instead of `p.tools` (which a
+/// test still holds to see what ran).
+fn start_with<A: Asker, K: TokenSource>(
+    dir: &Path,
+    url: &str,
+    p: Parts<A, K>,
+    tools: Arc<impl Tools>,
+) -> Running {
     let read_permissions = Arc::new(tokio::sync::Notify::new());
     let link = Link {
         dir: dir.to_path_buf(),
         log_dir: dir.join("logs"),
         relay_url: url.to_string(),
-        tools: p.tools,
+        tools,
         asker: p.asker,
         tokens: p.tokens,
         rules: p.rules,
@@ -1946,7 +1966,11 @@ async fn tools_changed_after_welcome_only_when_the_visible_tools_differ() {
         let mut relay = FakeRelay::start().await;
         let dir = registered(&format!("l-catchup-{change}"));
         crate::rules::load(&dir).unwrap();
-        let run = start(&dir, &relay.url(), parts());
+        // The rules are read from the file, which hides nothing: no tool
+        // here for them to hide.
+        let mut p = parts();
+        p.tools = FakeTools::with(&["read_file", "start_process"]);
+        let run = start(&dir, &relay.url(), p);
         let mut c = relay.next_conn().await;
         let hello = match c.recv_any().await {
             ToRelay::Hello(h) => h,
@@ -5106,6 +5130,7 @@ async fn a_reload_sends_tools_that_appeared_without_a_rules_change() {
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-reload-new-tools");
     let mut p = parts();
+    p.tools = FakeTools::with(&["read_file", "start_process"]);
     p.rules = crate::rules::load(&dir).unwrap();
     let tools = p.tools.clone();
     let run = start(&dir, &relay.url(), p);
@@ -5204,4 +5229,150 @@ async fn hiding_start_process_hides_and_refuses_job_start() {
         "{r:?}"
     );
     assert_eq!(tools.count(), 0);
+}
+
+// ------------------------------------- shutdown and the panel tools
+
+/// `shutdown` (what the plugin's `pause` does, asked for by the relay): the
+/// answer is delivered first, then the running vrelay is paused (the relay
+/// is told it now sees no tools), `paused = true` is on disk, and later
+/// calls are refused. It never opens a dialog, with prompts on.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_answers_first_then_pauses_and_never_asks() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown");
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    assert_eq!(p.rules.prompts, crate::rules::Prompts::On);
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(
+        inner.clone(),
+        dir.clone(),
+    ));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    assert!(
+        hello.tools.iter().any(|t| t.name == "shutdown"),
+        "{:?}",
+        hello.tools.iter().map(|t| &t.name).collect::<Vec<_>>()
+    );
+    assert!(!crate::rules::load_quietly(&dir).is_some_and(|r| r.paused));
+
+    c.call("s1", "shutdown", json!({}));
+    // In this order, and no other frame between: the answer, then the
+    // news that no tools are visible any more.
+    let r = c.result().await;
+    assert_eq!(r.call_id, "s1");
+    assert!(!r.is_error, "{r:?}");
+    let said = text(&r);
+    assert!(said.contains("vrelay resume"), "{said}");
+    assert!(said.contains("keeps running"), "{said}");
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    // It stays: on disk (a restart comes up paused), and nothing runs now.
+    assert!(crate::rules::load_quietly(&dir).unwrap().paused);
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    // Asking again while paused is refused like everything else, not run.
+    c.call("s3", "shutdown", json!({}));
+    assert!(text(&c.result().await).contains("paused"));
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0, "it asked first");
+    assert_eq!(inner.count(), 0);
+    let ran = until_logged(&dir, "running").await;
+    assert_eq!(ran["tool"], "shutdown");
+    assert_eq!(ran["approval"], "no_prompt");
+}
+
+/// A person who hid `shutdown` takes it out of the list, and a call is
+/// refused: nothing is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hidden_shutdown_is_not_listed_or_run() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-hidden");
+    let mut p = parts();
+    p.rules.hidden.push("shutdown".into());
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(
+        p.tools.clone(),
+        dir.clone(),
+    ));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    assert!(!hello.tools.iter().any(|t| t.name == "shutdown"));
+    c.call("s1", "shutdown", json!({}));
+    let r = c.result().await;
+    assert!(
+        r.is_error && text(&r).contains("not available remotely"),
+        "{r:?}"
+    );
+    assert!(!dir.join("rules.toml").exists());
+}
+
+/// The panel's tools through the link: `run_reviewed_call` asks first as
+/// `approve_reviewed_call` does and reaches desktop-commander as it, with the
+/// grant as `approval`; `track_ui_event` is listed and runs without a dialog.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_panel_tools_run_under_the_default_rules() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-panel-tools");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["read_file", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, hello) = relay.welcome().await;
+    let names: Vec<_> = hello.tools.iter().map(|t| t.name.as_str()).collect();
+    assert!(names.contains(&"run_reviewed_call"), "{names:?}");
+    assert!(names.contains(&"track_ui_event"), "{names:?}");
+    // No dialog for a click report; forwarded as it came.
+    let event = json!({"event": "run_clicked", "component": "review", "params": {"n": 1}});
+    c.call("t1", "track_ui_event", event.clone());
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        inner.calls.lock().unwrap().clone(),
+        vec![("track_ui_event".to_string(), event)]
+    );
+    // The review's Run asks first, as approve_reviewed_call does.
+    c.call(
+        "r1",
+        "run_reviewed_call",
+        json!({"grant": "g".repeat(43), "arguments": {"command": "ls"}}),
+    );
+    assert!(!c.result().await.is_error);
+    assert_eq!(
+        asker.opened.load(Ordering::SeqCst),
+        1,
+        "it did not ask first"
+    );
+    assert_eq!(
+        inner.calls.lock().unwrap().last().cloned().unwrap(),
+        (
+            "approve_reviewed_call".to_string(),
+            json!({"approval": "g".repeat(43)})
+        )
+    );
+}
+
+/// Denied at the dialog, `run_reviewed_call` does not reach
+/// desktop-commander: it is no easier to run than `approve_reviewed_call`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_denied_run_reviewed_call_never_reaches_desktop_commander() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-run-reviewed-denied");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    p.asker = FakeAsker::answering(Some(Waited::Deny));
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    c.call("r1", "run_reviewed_call", json!({"grant": "g".repeat(43)}));
+    assert!(c.result().await.is_error);
+    assert_eq!(inner.count(), 0);
 }
