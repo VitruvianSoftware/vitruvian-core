@@ -104,8 +104,9 @@ deleted after 30 days.
 
 **What it doesn't keep.** The relay never writes down what was in a request or
 its answer. They exist only in the relay's memory while the request is handled,
-and for at most 5 minutes after it finishes if your AI app comes back for a
-result that took a long time. The relay's operational logs hold the same kind of
+and after it finishes for at most 5 minutes if your AI app comes back for a
+result that took a long time, or at most 30 minutes if a tool panel asks the
+relay to keep that result. The relay's operational logs hold the same kind of
 details as the activity records, never request contents.
 
 **Cookies.** The relay's pages use cookies only to keep you signed in and to
