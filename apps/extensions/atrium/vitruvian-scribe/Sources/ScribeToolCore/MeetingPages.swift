@@ -233,20 +233,37 @@ extension MeetingController {
         let kind = settings.summaryProvider
         blocks.append(row(nil, "Notes", subtitle: .plain(providerDescription(kind)), icon: "text.badge.checkmark"))
         if kind.hasModelChoice {
-            let placeholder = kind.defaultModel.isEmpty ? "The CLI's default model" : kind.defaultModel
+            let placeholder: String
+            if !kind.defaultModel.isEmpty {
+                placeholder = kind.defaultModel
+            } else if kind == .omlx {
+                placeholder = "Auto-detect first chat model"
+            } else {
+                placeholder = "The CLI's default model"
+            }
             blocks.append(field("mset_provider_model", title: "Model", value: settings.summaryModels[kind.rawValue] ?? "",
                                 placeholder: .plain(placeholder), submitTitle: save))
         }
         if kind.secretKey != nil {
             let saved = env.secrets.hasSavedKey(for: kind)
-            let placeholder: UIText = saved
-                ? .plain("Saved: \(SecretStore.masked(env.secrets.key(for: kind) ?? ""))")
-                : "Paste your API key"
-            blocks.append(field("mset_provider_key", title: "API key", value: nil, placeholder: placeholder,
+            let placeholder: UIText
+            if saved {
+                placeholder = .plain("Saved: \(SecretStore.masked(env.secrets.key(for: kind) ?? ""))")
+            } else if kind.requiresAPIKey {
+                placeholder = "Paste your API key"
+            } else {
+                placeholder = "Optional (auto-reads ~/.omlx/settings.json)"
+            }
+            blocks.append(field("mset_provider_key", title: kind.requiresAPIKey ? "API key" : "API key (optional)",
+                                value: nil, placeholder: placeholder,
                                 kind: .secret, submitTitle: save, clearOnSubmit: clears))
             if saved {
                 blocks.append(button("mset_provider_key_clear", "Remove Saved Key", style: .destructive))
             }
+        }
+        if kind == .omlx {
+            blocks.append(field("mset_omlx_url", title: "oMLX address", value: settings.omlxBaseURL,
+                                placeholder: "http://127.0.0.1:8000/v1", submitTitle: save))
         }
         if kind == .ollama {
             blocks.append(field("mset_ollama_url", title: "Ollama address", value: settings.ollamaBaseURL,
@@ -302,6 +319,8 @@ extension MeetingController {
             return "Written with your Gemini API key. The transcript goes to Google."
         case .openRouter:
             return "Written with your OpenRouter API key. The transcript goes to OpenRouter and its model's provider."
+        case .omlx:
+            return "Written by a local MLX model in oMLX in one pass. The transcript stays on this Mac."
         case .ollama:
             return "Written by a model running in Ollama. The transcript stays on the machine Ollama runs on."
         case .off:
@@ -388,6 +407,9 @@ extension MeetingController {
         case "mset_provider_key_clear":
             try? env.secrets.setKey(nil, for: settings.summaryProvider)
             host.showMessage("API key removed", icon: "trash")
+        case "mset_omlx_url":
+            guard event.kind == .submit, let value = event.text else { return .keep }
+            updateSettings { $0.omlxBaseURL = value.trimmingCharacters(in: .whitespacesAndNewlines) }
         case "mset_ollama_url":
             guard event.kind == .submit, let value = event.text else { return .keep }
             updateSettings { $0.ollamaBaseURL = value.trimmingCharacters(in: .whitespacesAndNewlines) }

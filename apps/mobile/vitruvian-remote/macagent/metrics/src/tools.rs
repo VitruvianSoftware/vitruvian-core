@@ -18,7 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! Developer tools, processes, VMs, containers, k8s nodes, audio, Ollama, and Antigravity parsers.
+//! Developer tools, processes, VMs, containers, k8s nodes, audio, Ollama, oMLX, and Antigravity parsers.
 
 use std::collections::BTreeMap;
 
@@ -811,6 +811,255 @@ pub fn parse_ollama_ps(out: &str) -> Result<Vec<OllamaLoaded>, String> {
     Ok(loaded)
 }
 
+/// Default loopback host and port used by oMLX when omitted from `~/.omlx/settings.json`.
+pub const DEFAULT_OMLX_HOST: &str = "127.0.0.1";
+pub const DEFAULT_OMLX_PORT: u16 = 8000;
+
+/// Body of `GET /v1/omlx`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Omlx {
+    pub available: bool,
+    pub reason: String,
+    pub endpoint: String,
+    pub models: Vec<OmlxModel>,
+    pub stats: Option<OmlxStats>,
+}
+
+impl Omlx {
+    pub fn to_json(&self) -> JsonValue {
+        self.to_json_value()
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("available", JsonValue::from_bool(self.available));
+        m.insert("reason", JsonValue::from_str_val(&self.reason));
+        m.insert("endpoint", JsonValue::from_str_val(&self.endpoint));
+        m.insert(
+            "models",
+            JsonValue::Array(self.models.iter().map(|x| x.to_json_value()).collect()),
+        );
+        match &self.stats {
+            Some(stats) => m.insert("stats", stats.to_json_value()),
+            None => m.insert("stats", JsonValue::Null),
+        }
+        JsonValue::Object(m)
+    }
+
+    pub fn to_json_string(&self) -> String {
+        self.to_json_value().to_json_string()
+    }
+}
+
+/// One model reported by oMLX's OpenAI-compatible `GET /v1/models`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OmlxModel {
+    pub id: String,
+    pub model_type: String,
+    pub max_model_len: i64,
+}
+
+impl OmlxModel {
+    pub fn to_json(&self) -> JsonValue {
+        self.to_json_value()
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("id", JsonValue::from_str_val(&self.id));
+        m.insert("model_type", JsonValue::from_str_val(&self.model_type));
+        m.insert("max_model_len", JsonValue::from_i64(self.max_model_len));
+        JsonValue::Object(m)
+    }
+}
+
+/// Cumulative usage counters from `~/.omlx/stats.json`.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct OmlxStats {
+    pub requests: i64,
+    pub prompt_tokens: i64,
+    pub completion_tokens: i64,
+    pub cache_hit_rate: f64,
+}
+
+impl OmlxStats {
+    pub fn to_json(&self) -> JsonValue {
+        self.to_json_value()
+    }
+
+    pub fn to_json_value(&self) -> JsonValue {
+        let mut m = JsonMap::new();
+        m.insert("requests", JsonValue::from_i64(self.requests));
+        m.insert("prompt_tokens", JsonValue::from_i64(self.prompt_tokens));
+        m.insert(
+            "completion_tokens",
+            JsonValue::from_i64(self.completion_tokens),
+        );
+        m.insert("cache_hit_rate", JsonValue::from_f64(self.cache_hit_rate));
+        JsonValue::Object(m)
+    }
+}
+
+/// Server settings extracted from `~/.omlx/settings.json`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OmlxSettings {
+    pub host: String,
+    pub port: u16,
+    pub api_key: String,
+}
+
+impl Default for OmlxSettings {
+    fn default() -> Self {
+        Self {
+            host: DEFAULT_OMLX_HOST.to_string(),
+            port: DEFAULT_OMLX_PORT,
+            api_key: String::new(),
+        }
+    }
+}
+
+/// True only for loopback hosts so the agent never probes a remote host from `settings.json`.
+pub fn is_loopback_omlx_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    trimmed == "127.0.0.1"
+        || trimmed.eq_ignore_ascii_case("localhost")
+        || trimmed == "::1"
+        || trimmed == "[::1]"
+}
+
+/// Parses `~/.omlx/settings.json` for `server.host`, `server.port`, and `auth.api_key`.
+pub fn parse_omlx_settings(json: &str) -> Result<OmlxSettings, String> {
+    let v = JsonValue::parse(json).map_err(|e| format!("omlx settings.json: {}", e))?;
+    let Some(obj) = v.as_object() else {
+        return Err("omlx settings.json: expected JSON object".to_string());
+    };
+
+    let mut host = DEFAULT_OMLX_HOST.to_string();
+    let mut port = DEFAULT_OMLX_PORT;
+    if let Some(server_val) = obj.get("server") {
+        let Some(server) = server_val.as_object() else {
+            return Err("omlx settings.json: server must be an object".to_string());
+        };
+        if let Some(h) = server.get_opt_str("host") {
+            let trimmed = h.trim();
+            if !trimmed.is_empty() {
+                host = trimmed.to_string();
+            }
+        }
+        if let Some(port_val) = server.get("port") {
+            if !port_val.is_null() {
+                let Some(p) = port_val.as_i64() else {
+                    return Err("omlx settings.json: server.port must be an integer".to_string());
+                };
+                if !(1..=65535).contains(&p) {
+                    return Err(format!(
+                        "omlx settings.json: server.port {} out of range",
+                        p
+                    ));
+                }
+                port = p as u16;
+            }
+        }
+    }
+
+    let mut api_key = String::new();
+    if let Some(auth) = obj.get("auth").and_then(|a| a.as_object()) {
+        if let Some(k) = auth.get_opt_str("api_key") {
+            api_key = k.trim().to_string();
+        }
+    }
+
+    Ok(OmlxSettings {
+        host,
+        port,
+        api_key,
+    })
+}
+
+/// Parses oMLX's OpenAI-compatible `GET /v1/models` response.
+pub fn parse_omlx_models(json: &str) -> Result<Vec<OmlxModel>, String> {
+    let v = JsonValue::parse(json).map_err(|e| format!("omlx /v1/models: {}", e))?;
+    let Some(obj) = v.as_object() else {
+        return Err("omlx /v1/models: expected JSON object".to_string());
+    };
+    let Some(data) = obj.get("data").and_then(|d| d.as_array()) else {
+        return Err("omlx /v1/models: missing data array".to_string());
+    };
+
+    let mut models = Vec::new();
+    for item in data {
+        let Some(m) = item.as_object() else {
+            continue;
+        };
+        let id = m.get_str("id").trim().to_string();
+        if id.is_empty() {
+            continue;
+        }
+        let model_type = m.get_str("model_type").trim().to_string();
+        let max_model_len = m.get_i64("max_model_len").max(0);
+        models.push(OmlxModel {
+            id,
+            model_type,
+            max_model_len,
+        });
+    }
+    Ok(models)
+}
+
+/// Parses `~/.omlx/stats.json`.
+///
+/// Supports both oMLX's native `total_*` counters (`total_requests`, `total_prompt_tokens`,
+/// `total_completion_tokens`, `total_cached_tokens`) and pre-aggregated fields (`requests`,
+/// `prompt_tokens`, `completion_tokens`, `cache_hit_rate`).
+pub fn parse_omlx_stats(json: &str) -> Result<OmlxStats, String> {
+    let v = JsonValue::parse(json).map_err(|e| format!("omlx stats.json: {}", e))?;
+    let Some(obj) = v.as_object() else {
+        return Err("omlx stats.json: expected JSON object".to_string());
+    };
+
+    let requests = obj
+        .get_opt_i64("total_requests")
+        .or_else(|| obj.get_opt_i64("requests"))
+        .unwrap_or(0)
+        .max(0);
+    let prompt_tokens = obj
+        .get_opt_i64("total_prompt_tokens")
+        .or_else(|| obj.get_opt_i64("prompt_tokens"))
+        .unwrap_or(0)
+        .max(0);
+    let completion_tokens = obj
+        .get_opt_i64("total_completion_tokens")
+        .or_else(|| obj.get_opt_i64("completion_tokens"))
+        .unwrap_or(0)
+        .max(0);
+
+    let cache_hit_rate = if let Some(rate) = obj
+        .get("cache_hit_rate")
+        .and_then(|x| x.as_f64())
+        .filter(|x| x.is_finite())
+    {
+        rate.clamp(0.0, 1.0)
+    } else if let Some(cached) = obj
+        .get_opt_i64("total_cached_tokens")
+        .or_else(|| obj.get_opt_i64("cached_tokens"))
+    {
+        if prompt_tokens > 0 {
+            (cached.max(0) as f64 / prompt_tokens as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    } else {
+        0.0
+    };
+
+    Ok(OmlxStats {
+        requests,
+        prompt_tokens,
+        completion_tokens,
+        cache_hit_rate,
+    })
+}
+
 /// Body of `GET /v1/tools`.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Tools {
@@ -1247,5 +1496,165 @@ Currently in use:\n\
         let a = parse_agy_agents("reviewer  some description\nshipper\n");
         assert_eq!(a.len(), 2);
         assert_eq!(a[0], "reviewer");
+    }
+
+    #[test]
+    fn test_parse_omlx_settings_defaults_and_overrides() {
+        let defaults = parse_omlx_settings("{}").expect("empty settings uses defaults");
+        assert_eq!(defaults.host, "127.0.0.1");
+        assert_eq!(defaults.port, 8000);
+        assert_eq!(defaults.api_key, "");
+
+        let custom = parse_omlx_settings(
+            r#"{
+                "version": "1.0",
+                "server": {"host": "localhost", "port": 8123},
+                "auth": {"api_key": "  secret-token  "}
+            }"#,
+        )
+        .expect("custom settings");
+        assert_eq!(custom.host, "localhost");
+        assert_eq!(custom.port, 8123);
+        assert_eq!(custom.api_key, "secret-token");
+
+        assert!(is_loopback_omlx_host("127.0.0.1"));
+        assert!(is_loopback_omlx_host("localhost"));
+        assert!(is_loopback_omlx_host("LOCALHOST"));
+        assert!(is_loopback_omlx_host("::1"));
+        assert!(is_loopback_omlx_host("[::1]"));
+        assert!(!is_loopback_omlx_host("0.0.0.0"));
+        assert!(!is_loopback_omlx_host("192.168.1.10"));
+        assert!(!is_loopback_omlx_host("example.com"));
+
+        assert!(parse_omlx_settings(r#"{"server":{"port":0}}"#).is_err());
+        assert!(parse_omlx_settings(r#"{"server":{"port":70000}}"#).is_err());
+        assert!(parse_omlx_settings(r#"{"server":"bad"}"#).is_err());
+        assert!(parse_omlx_settings("not json").is_err());
+    }
+
+    #[test]
+    fn test_parse_omlx_models() {
+        let body = r#"{
+            "object": "list",
+            "data": [
+                {
+                    "id": "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit",
+                    "object": "model",
+                    "created": 1797408519,
+                    "owned_by": "omlx",
+                    "model_type": "audio_tts",
+                    "max_model_len": 131072
+                },
+                {
+                    "id": "mlx-community--Qwen3-32B-4bit",
+                    "model_type": "chat",
+                    "max_model_len": 65536
+                },
+                {
+                    "id": "",
+                    "model_type": "ignored"
+                }
+            ]
+        }"#;
+        let models = parse_omlx_models(body).expect("parse_omlx_models");
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[0].id, "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit");
+        assert_eq!(models[0].model_type, "audio_tts");
+        assert_eq!(models[0].max_model_len, 131072);
+        assert_eq!(models[1].id, "mlx-community--Qwen3-32B-4bit");
+        assert_eq!(models[1].model_type, "chat");
+        assert_eq!(models[1].max_model_len, 65536);
+
+        assert_eq!(
+            parse_omlx_models(r#"{"object":"list","data":[]}"#)
+                .expect("empty data")
+                .len(),
+            0
+        );
+        assert!(parse_omlx_models(r#"{"object":"list"}"#).is_err());
+        assert!(parse_omlx_models("bad json").is_err());
+    }
+
+    #[test]
+    fn test_parse_omlx_stats() {
+        // Real ~/.omlx/stats.json format with total_* counters.
+        let native = parse_omlx_stats(
+            r#"{
+                "total_prompt_tokens": 1000,
+                "total_completion_tokens": 250,
+                "total_cached_tokens": 750,
+                "total_requests": 14,
+                "total_prefill_duration": 1.2,
+                "total_generation_duration": 3.4,
+                "per_model": {}
+            }"#,
+        )
+        .expect("native stats");
+        assert_eq!(native.requests, 14);
+        assert_eq!(native.prompt_tokens, 1000);
+        assert_eq!(native.completion_tokens, 250);
+        assert!((native.cache_hit_rate - 0.75).abs() < 1e-9);
+
+        // Zero prompt tokens must not produce NaN.
+        let zero = parse_omlx_stats(
+            r#"{"total_prompt_tokens":0,"total_completion_tokens":0,"total_cached_tokens":0,"total_requests":0}"#,
+        )
+        .expect("zero stats");
+        assert_eq!(zero.cache_hit_rate, 0.0);
+
+        // Explicit cache_hit_rate format.
+        let explicit = parse_omlx_stats(
+            r#"{"requests":42,"prompt_tokens":5000,"completion_tokens":1200,"cache_hit_rate":0.62}"#,
+        )
+        .expect("explicit stats");
+        assert_eq!(explicit.requests, 42);
+        assert_eq!(explicit.prompt_tokens, 5000);
+        assert_eq!(explicit.completion_tokens, 1200);
+        assert!((explicit.cache_hit_rate - 0.62).abs() < 1e-9);
+
+        assert!(parse_omlx_stats("[]").is_err());
+        assert!(parse_omlx_stats("not json").is_err());
+    }
+
+    #[test]
+    fn test_omlx_to_json_roundtrip_shape() {
+        let with_stats = Omlx {
+            available: true,
+            reason: String::new(),
+            endpoint: "http://127.0.0.1:8000".to_string(),
+            models: vec![OmlxModel {
+                id: "mlx-community--parakeet-tdt-0.6b-v3".to_string(),
+                model_type: "audio_stt".to_string(),
+                max_model_len: 131072,
+            }],
+            stats: Some(OmlxStats {
+                requests: 5,
+                prompt_tokens: 400,
+                completion_tokens: 120,
+                cache_hit_rate: 0.5,
+            }),
+        };
+        let parsed = JsonValue::parse(&with_stats.to_json_string()).expect("valid json");
+        assert!(parsed.get_bool("available"));
+        assert_eq!(parsed.get_str("reason"), "");
+        assert_eq!(parsed.get_str("endpoint"), "http://127.0.0.1:8000");
+        assert_eq!(parsed.get("models").unwrap().as_array().unwrap().len(), 1);
+        let stats = parsed.get("stats").unwrap().as_object().unwrap();
+        assert_eq!(stats.get_i64("requests"), 5);
+        assert_eq!(stats.get_i64("prompt_tokens"), 400);
+        assert_eq!(stats.get_i64("completion_tokens"), 120);
+        assert!((stats.get_f64("cache_hit_rate") - 0.5).abs() < 1e-9);
+
+        let without_stats = Omlx {
+            available: false,
+            reason: "connection refused".to_string(),
+            endpoint: "http://127.0.0.1:8000".to_string(),
+            models: Vec::new(),
+            stats: None,
+        };
+        let parsed_down = JsonValue::parse(&without_stats.to_json_string()).expect("valid json");
+        assert!(!parsed_down.get_bool("available"));
+        assert_eq!(parsed_down.get_str("reason"), "connection refused");
+        assert!(parsed_down.get("stats").unwrap().is_null());
     }
 }

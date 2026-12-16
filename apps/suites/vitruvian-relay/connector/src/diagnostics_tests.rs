@@ -63,6 +63,7 @@ impl Tools for Inner {
                 name: n.clone(),
                 description: String::new(),
                 input_schema: json!({"type": "object"}),
+                ..Default::default()
             })
             .collect()
     }

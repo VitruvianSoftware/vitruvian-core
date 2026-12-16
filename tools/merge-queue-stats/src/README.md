@@ -4,6 +4,12 @@
 Component package providing implementation for `tools/merge-queue-stats/src`.
 
 ## Interface
+- `[flow.rs:parse_pull]`, `[flow.rs:parse_events]`, `[flow.rs:parse_run]`, `[flow.rs:parse_jobs]`: GitHub's REST JSON into the report's own types
+- `[flow.rs:entries]`: a pull request's trips through the queue, and how each ended
+- `[flow.rs:last_group]`: the runs of the last merge group built for one entry
+- `[flow.rs:classify]`, `[flow.rs:refine]`: why the queue ejected an entry
+- `[flow.rs:report]`: the Markdown `--flow` prints
+- `[lib.rs:flow_report]`: reads GitHub and builds that report
 - `[http.rs:Error]`
 - `[http.rs:Request]`
 - `[http.rs:send]`
@@ -30,4 +36,4 @@ Component package providing implementation for `tools/merge-queue-stats/src`.
 - [lib.rs:44]: `query($q: String!, $after: String) {`
 
 ## Verification
-- Run: `bazel test //tools/merge-queue-stats/src/...`
+- Run: `bazel test //tools/merge-queue-stats:merge_queue_stats_lib_test`

@@ -634,7 +634,7 @@ mod tests {
         .unwrap();
         let out = render(&dir, 1000);
         assert!(out.contains("Rules:    "), "{out}");
-        assert!(out.contains("get_recent_tool_calls"), "{out}");
+        assert!(out.contains("track_ui_event"), "{out}");
     }
 }
 

@@ -1279,4 +1279,66 @@ public class WireTest {
     assertNull(media.players[1].artworkBase64)
     assertNull(media.players[2].artworkBase64)
   }
+
+  @Test
+  public fun `OmlxWire parses full payload, null stats, unavailable reason, and malformed input`() {
+    val full =
+        OmlxWire.parse(
+            """
+            {
+              "available": true,
+              "reason": "",
+              "endpoint": "http://127.0.0.1:8000",
+              "models": [
+                {"id": "mlx-community--Qwen3-32B-4bit", "model_type": "chat", "max_model_len": 65536},
+                {"id": "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit", "model_type": "audio_tts", "max_model_len": 131072},
+                {"id": "", "model_type": "ignored"}
+              ],
+              "stats": {
+                "requests": 24,
+                "prompt_tokens": 12000,
+                "completion_tokens": 3400,
+                "cache_hit_rate": 0.72
+              }
+            }
+            """
+                .trimIndent())
+    assertTrue(full.available)
+    assertEquals("", full.reason)
+    assertEquals("http://127.0.0.1:8000", full.endpoint)
+    assertEquals(2, full.models.size)
+    assertEquals(
+        AgentOmlxModel("mlx-community--Qwen3-32B-4bit", "chat", 65536L),
+        full.models[0],
+    )
+    assertEquals(
+        AgentOmlxModel("mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit", "audio_tts", 131072L),
+        full.models[1],
+    )
+    assertNotNull(full.stats)
+    assertEquals(24L, full.stats!!.requests)
+    assertEquals(12000L, full.stats!!.promptTokens)
+    assertEquals(3400L, full.stats!!.completionTokens)
+    assertEquals(0.72, full.stats!!.cacheHitRate, 1e-9)
+
+    val down =
+        OmlxWire.parse(
+            """{"available":false,"reason":"oMLX unreachable","endpoint":"http://127.0.0.1:8000","models":[],"stats":null}""")
+    assertFalse(down.available)
+    assertEquals("oMLX unreachable", down.reason)
+    assertTrue(down.models.isEmpty())
+    assertNull(down.stats)
+
+    val nullReason =
+        OmlxWire.parse(
+            """{"available":true,"reason":null,"endpoint":"http://127.0.0.1:8000","models":[],"stats":null}""")
+    assertTrue(nullReason.available)
+    assertEquals("", nullReason.reason)
+    assertNull(nullReason.stats)
+
+    val invalid = OmlxWire.parse("not json")
+    assertFalse(invalid.available)
+    assertTrue(invalid.reason.isNotBlank())
+    assertNull(invalid.stats)
+  }
 }

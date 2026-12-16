@@ -107,7 +107,9 @@ meant as a copy of that service. Its aim is to be a bridge to whatever tool
 servers you run on your Mac, with desktop-commander as the first. Today:
 
 - **Your Mac makes the safety decisions.** Your rules, hidden tools and the
-  Allow dialog run in vrelay, and nothing from the relay can loosen them.
+  Allow dialog run in vrelay, and the relay cannot edit them. Every
+  desktop-commander tool is listed, settings tools and call history
+  included; they ask first like any tool that is more than a read.
 - **The relay keeps no call content**, only tool names, sizes, times and
   outcomes.
 - **Calls arrive straight away** over the connection your Mac keeps open, with
@@ -143,8 +145,14 @@ sequenceDiagram
    (`/mcp/app/<device id>`) and signs in through the relay instead; one Allow
    there covers every Mac on your account
    ([Connecting Gemini](./relay/deploy/README.md#connecting-gemini)).
+   The address is the *default* computer, not the only one: the relay's own
+   `list_devices` tool lists your computers, and an optional `device`
+   argument (an id or an exact name) on any tool sends that one call to
+   another of your Macs from the same chat. `relay_help` explains this to the
+   AI app ([the relay's own tools](./relay/README.md#the-relays-own-tools)).
 2. The relay checks your sign-in, that you were invited, that the Mac is yours
-   and that it is online. If any check fails, Claude gets a clear error, such as
+   and that it is online (the Mac named by `device`, if the call names one).
+   If any check fails, Claude gets a clear error, such as
    "your computer is offline".
 3. vrelay checks your rules. By default, reads run straight away and anything
    else, such as a terminal command, a write or a move, shows the Allow / Deny
@@ -171,7 +179,7 @@ Every safety decision has one place where it is made.
 | Question | Decided by | Where |
 |---|---|---|
 | Is this person signed in and invited? | Relay | Zitadel token and the `relay-user` role ([relay README](./relay/README.md)) |
-| Is this Mac theirs? | Relay | One ownership check for every route. Someone else's Mac looks exactly like one that doesn't exist. |
+| Is this Mac theirs? | Relay | One ownership check for every route, and one for a Mac named in a `device` argument or listed by `list_devices` (only your own are ever looked at). Someone else's Mac looks exactly like one that doesn't exist. |
 | Which tools Claude sees, which folders it reaches, what needs asking | Your Mac | `rules.toml` ([Rules](./connector/README.md#rules)) |
 | Stop everything now | Your Mac | `vrelay pause` |
 
@@ -200,6 +208,16 @@ the first time a call needs it.
   (sign-in, rules, logs, and desktop-commander's own log) are refused, and a
   search rooted above them asks. But a search or terminal command you approve
   can still read them ([Files](./connector/README.md#files)).
+- **The AI can change desktop-commander's own settings.** `get_config` and
+  `set_config_value` are listed like any other tool, and an approved
+  `set_config_value` can change what desktop-commander blocks or allows. That
+  does not reach vrelay's own rules or folders, which are checked first on your
+  Mac, but read each settings change before you allow it.
+- **A panel can only do what the AI app's calls can.** Tools such as
+  desktop-commander's command review come with a page (an MCP App) that the AI
+  app shows. The relay fetches the page from your Mac, but the page's buttons
+  are ordinary tool calls from the AI app, so your rules and Allow dialogs
+  decide each one. Only a page a listed tool names is ever read.
 - **Text the AI reads can steer it.** A web page or file can tell the AI to run
   a command. The rules and the Allow dialog are the defence, so read what you
   approve.

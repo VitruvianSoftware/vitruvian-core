@@ -318,6 +318,44 @@ Answers to the other checks:
 - **Not about us, noted:** `command-manager.js` now reads commands with a shell grammar (new `unbash`) to check
   `blockedCommands`, and `start_process` can refuse more commands. The connector does not rely on that list.
 
+### D: re-validated for 0.3.6 (2026-12-15)
+
+The pin moved from 0.3.4 to 0.3.6 (`sha512-Kx4szf2A3PZXLyJ1AUPb56qk6XX5VFZCBWygAWxIUXMW2eN6B6eQNNNHqJNO16Hm3+wyFB5z4Nby2tvBepag8g==`,
+the lock's `resolution.integrity`; re-locked with `bazel run //tools/pnpm:lock -- --dir
+apps/suites/vitruvian-relay/connector/dc`). The lock also moved a few transitive packages
+(`@tiptap/*` 3.34 to 3.35, `open` 10 to 11 with its two new helpers, `unpdf`, `unbash`, `mqtt` 5.16.1); the
+four `pnpm.overrides` still apply. Source read from the package Bazel built, then a real run over stdio
+with Node 26, a throwaway `HOME`, and a preload that logged every connect, listen, DNS lookup, `fetch`,
+`http(s).request` and child process (the 0.3.4 method), once with vrelay's environment and capability and once
+without.
+
+**Short answer: still nothing new opens a connection or a listener when we start it the way `bridge.rs` does.**
+
+- **Remote mode is still only reachable with the `remote` argument.** `dist/index.js:35-37` runs `runRemote()` only when
+  `argv[2] === 'remote'`; `bridge.rs` passes only `--no-onboarding`. The only importer of `remote-device/` is
+  `npm-scripts/remote.js` (via `index.js:14`); the other mentions are comments. A guard test
+  (`bridge::tests::lists_tools`) still pins the argument count.
+- **The traced run:** one `fetch`, to `http://127.0.0.1:9/` (the flag fetch, closed port), `zsh --version` and the
+  call's `zsh -l -c`. No DNS lookup, no HTTPS, no listener, with every tool called (a command, a write, a listing,
+  `get_config`, `set_config_value`, `get_recent_tool_calls`, `review_device_call`). The listeners that exist are
+  unchanged: the `write_pdf` render server on `127.0.0.1` (`tools/pdf/markdown.js:543`) and the threadpool socket for
+  Windows (`utils/threadpool-size.js:121`).
+- **Chrome download after `initialized`** (`index.js:114`): unchanged, not exercised here (Chrome is installed).
+- **Telemetry, flag URL, config path, postinstall, Node `>=22.12.0`:** unchanged.
+- **Tools: 25 before, 28 now.** The 25 have the same names, descriptions and input schemas as 0.3.4. The three new ones
+  are the blocked-command review tools from `tools/local-command-review.js`: `review_device_call` (opens desktop-commander's
+  review panel; reads only), `prepare_reviewed_call` and `approve_reviewed_call` (panel-only, `ui.visibility: ['app']`;
+  the second runs a stored command once for a one-time code). They are listed only when `localReviewEnabled()` is true:
+  not a remote call, the client said at `initialize` that it shows MCP Apps
+  (`capabilities.extensions['io.modelcontextprotocol/ui'].mimeTypes` has `text/html;profile=mcp-app`), **and** either
+  `DC_LOCAL_COMMAND_REVIEW=1` or the `local_command_review_enabled` feature flag (which we redirect to a closed port, so
+  it is never on). vrelay now sets the variable and sends the capability to desktop-commander only (`Launch::mcp_apps`),
+  so the run above listed 28 tools with both and 25 without. `track_ui_event` is dispatched by `server.js` but never listed.
+  `connector/testdata/dc-0.3.6-tools.json` was saved with `vrelay tools --raw` (real 0.3.6, Bazel build).
+- **Not solved by this:** the review panel is a `ui://desktop-commander/local-command-review-v10` resource that
+  desktop-commander serves. The relay's `resources/list` knows only its own approval view, so on the web the review tool
+  answers "Review open" with no panel to show.
+
 ### One correction to the spec, recorded there too
 
 The sibling `zitadel-apps-mcp-slack` stack found that in this Zitadel, a token's

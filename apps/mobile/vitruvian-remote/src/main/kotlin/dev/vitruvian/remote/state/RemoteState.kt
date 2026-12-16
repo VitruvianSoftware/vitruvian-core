@@ -684,6 +684,7 @@ public class RemoteState(
     private set
 
   public var agentOllama: AgentOllama? by mutableStateOf(null)
+  public var agentOmlx: AgentOmlx? by mutableStateOf(null)
     private set
 
   /** Vitruvian Speaker on the Mac, from `/v1/speaker`; null until the first answer. */
@@ -2532,6 +2533,38 @@ public class RemoteState(
                     },
             )
       }
+      agentOmlx?.let { x ->
+        val modelCount = x.models.size
+        val reqs = x.stats?.requests
+        rows +=
+            RunningItem(
+                moduleId = "omlx",
+                title = "oMLX",
+                subtitle =
+                    if (x.available) {
+                      Format.parts(
+                          "$modelCount ${if (modelCount == 1) "model" else "models"}",
+                          reqs?.let { "${Format.compactCount(it)} reqs" },
+                          x.endpoint.ifBlank { null },
+                      )
+                    } else {
+                      x.reason
+                    },
+                tone = if (!x.available) StatusTone.Neutral else StatusTone.Ok,
+                tag =
+                    when {
+                      !x.available -> "no source"
+                      modelCount > 0 -> "$modelCount ${if (modelCount == 1) "model" else "models"}"
+                      else -> "idle"
+                    },
+                tagTone =
+                    when {
+                      !x.available -> TagTone.Outline
+                      modelCount > 0 -> TagTone.Ok
+                      else -> TagTone.Neutral
+                    },
+            )
+      }
       agentVms?.let { v ->
         val running = v.items.count { it.status.equals("Running", ignoreCase = true) }
         val stopped = v.items.size - running
@@ -2735,6 +2768,7 @@ public class RemoteState(
         "homelab" -> homelabDashboard()
         "docker" -> dockerDashboard()
         "ollama" -> ollamaDashboard()
+        "omlx" -> omlxDashboard()
         "speaker" -> vitruvianSpeakerDashboard()
         "tv" -> tvDashboard()
         "hub" -> hubDashboard()
@@ -7341,6 +7375,104 @@ public class RemoteState(
     )
   }
 
+  private fun omlxDashboard(): ModuleDashboard {
+    val x = agentOmlx
+    val available = x?.available == true
+    val models = x?.models ?: emptyList()
+    val stats = x?.stats
+    val endpoint = x?.endpoint?.ifBlank { null }
+    val head =
+        TerminalLine(
+            "$",
+            "GET ${endpoint ?: "http://127.0.0.1:8000"}/v1/models",
+            TerminalTone.Text,
+        )
+    val lines =
+        when {
+          x == null -> listOf(head, TerminalLine(" ", "asking…", TerminalTone.Dim))
+          !x.available ->
+              listOf(
+                  head,
+                  TerminalLine(" ", x.reason.ifBlank { "oMLX unavailable" }, TerminalTone.Warn),
+              )
+          else ->
+              buildList {
+                add(head)
+                if (endpoint != null) {
+                  add(TerminalLine(" ", "endpoint  $endpoint", TerminalTone.Ok))
+                }
+                if (stats != null) {
+                  add(
+                      TerminalLine(
+                          " ",
+                          "requests  ${stats.requests}  prompt ${Format.compactCount(stats.promptTokens)}  completion ${Format.compactCount(stats.completionTokens)}  cache ${Format.decimal(stats.cacheHitRate * 100.0)}%",
+                          TerminalTone.Text,
+                      ))
+                } else {
+                  add(TerminalLine(" ", "stats.json unavailable", TerminalTone.Dim))
+                }
+                if (models.isEmpty()) {
+                  add(TerminalLine(" ", "no models discovered", TerminalTone.Dim))
+                }
+              }
+        }
+    return ModuleDashboard(
+        id = "omlx",
+        name = "oMLX",
+        meta = endpoint ?: "oMLX · /v1/models",
+        status =
+            when {
+              !available -> "no source"
+              models.isNotEmpty() -> "${models.size} ${if (models.size == 1) "model" else "models"}"
+              else -> "idle"
+            },
+        statusTone = if (available) StatusTone.Ok else StatusTone.Neutral,
+        metrics =
+            listOf(
+                ModuleMetric(
+                    "Models",
+                    if (available) "${models.size}" else "n/a",
+                    if (available) Derive.omlxModelSummary(models) else "unavailable",
+                ),
+                ModuleMetric(
+                    "Requests",
+                    if (available && stats != null) Format.compactCount(stats.requests) else "n/a",
+                    if (available && stats != null) {
+                      "${Format.compactCount(stats.promptTokens + stats.completionTokens)} tokens"
+                    } else {
+                      "stats unavailable"
+                    },
+                ),
+                ModuleMetric(
+                    "Cache hit",
+                    if (available && stats != null) {
+                      "${Format.decimal(stats.cacheHitRate * 100.0)}%"
+                    } else {
+                      "n/a"
+                    },
+                    if (available && stats != null) "KV prompt cache" else "stats unavailable",
+                ),
+            ),
+        streamLabel = "oMLX server",
+        lines = lines,
+        cursor = false,
+        prompts = false,
+        listLabel = "Models",
+        rows =
+            models.map { m ->
+              val typeLabel = Derive.omlxModelTypeLabel(m.modelType)
+              val ctxLabel =
+                  if (m.maxModelLen > 0L) "ctx ${Format.compactCount(m.maxModelLen)}" else null
+              ModuleRow(
+                  m.id,
+                  Format.parts(typeLabel, ctxLabel),
+                  Derive.omlxModelTag(m.modelType),
+                  StatusTone.Ok,
+              )
+            },
+    )
+  }
+
   private fun dockerDashboard(): ModuleDashboard {
     val c = agentContainers
     val available = c?.available == true
@@ -9510,6 +9642,7 @@ public class RemoteState(
     agentProcesses = null
     agentVms = null
     agentOllama = null
+    agentOmlx = null
     agentTools = null
     agentAntigravity = null
     promqlResult = null
@@ -9716,6 +9849,7 @@ public class RemoteState(
       prs: AgentList<AgentPr>? = agentPrs,
       argo: AgentList<AgentArgoApp>? = agentArgo,
       ollama: AgentOllama? = agentOllama,
+      omlx: AgentOmlx? = agentOmlx,
       antigravity: AgentAntigravity? = agentAntigravity,
       vitruvianSpeaker: AgentVitruvianSpeaker? = agentVitruvianSpeaker,
       audio: AgentAudio? = agentAudio,
@@ -9732,6 +9866,7 @@ public class RemoteState(
     agentPrs = prs
     agentArgo = argo
     agentOllama = ollama
+    agentOmlx = omlx
     agentAntigravity = antigravity
     if (vitruvianSpeaker != null) applyAgentVitruvianSpeaker(vitruvianSpeaker)
     agentAudio = audio
@@ -9808,6 +9943,7 @@ public class RemoteState(
         Derive.PollSource.Containers ->
             runCatching { client.containers() }.onSuccess { agentContainers = it }
         Derive.PollSource.Ollama -> runCatching { client.ollama() }.onSuccess { agentOllama = it }
+        Derive.PollSource.Omlx -> runCatching { client.omlx() }.onSuccess { agentOmlx = it }
         Derive.PollSource.VitruvianSpeaker ->
             runCatching { client.vitruvianSpeaker() }.onSuccess { applyAgentVitruvianSpeaker(it) }
         Derive.PollSource.SpeakerVolume ->

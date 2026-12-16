@@ -182,8 +182,7 @@ fn tail_lines(path: &Path) -> Result<Vec<String>> {
 
 /// One calls.log line as `recent_calls` shows it, or `None` if it is not a
 /// call's line. Only fields that say what happened are kept: never the
-/// arguments (paths, commands, contents), only their names. That is the
-/// line `rules.toml` draws for `get_recent_tool_calls` too.
+/// arguments (paths, commands, contents), only their names.
 fn shown(line: &str) -> Option<Value> {
     let v: Value = serde_json::from_str(line).ok()?;
     let o = v.as_object()?;

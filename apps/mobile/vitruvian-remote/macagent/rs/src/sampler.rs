@@ -22,7 +22,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -31,18 +32,19 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use vitruvian_remote_macagent_metrics::{
-    count_processes_named, cpu_percent_from_ticks, cwd_from_transcript, parse_agy_agents,
-    parse_agy_models, parse_argo_apps, parse_battery, parse_boottime, parse_default_interface,
-    parse_df, parse_docker_ps, parse_ether, parse_gh_pr_view, parse_gh_search_prs,
-    parse_kubectl_nodes, parse_lima_list, parse_load_avg, parse_nested_battery_temperature,
-    parse_netstat, parse_ollama_list, parse_ollama_ps, parse_podman_ps, parse_processes,
+    count_processes_named, cpu_percent_from_ticks, cwd_from_transcript, is_loopback_omlx_host,
+    parse_agy_agents, parse_agy_models, parse_argo_apps, parse_battery, parse_boottime,
+    parse_default_interface, parse_df, parse_docker_ps, parse_ether, parse_gh_pr_view,
+    parse_gh_search_prs, parse_kubectl_nodes, parse_lima_list, parse_load_avg,
+    parse_nested_battery_temperature, parse_netstat, parse_ollama_list, parse_ollama_ps,
+    parse_omlx_models, parse_omlx_settings, parse_omlx_stats, parse_podman_ps, parse_processes,
     parse_therm, parse_transcript_tail, parse_vm_stat, parse_womp, pr_checks_verdict,
     project_from_dir_name, trim_runes, Antigravity, ArgoApps, Audio, ClaudeSessions, Containers,
-    CpuTicks, Host, K8s, Network, Ollama, PRRef, PRs, Processes, Session, Sessions, Snapshot,
+    CpuTicks, Host, K8s, Network, Ollama, Omlx, PRRef, PRs, Processes, Session, Sessions, Snapshot,
     Timestamp, Tool, Tools, VMs, PR, STATE_IDLE, STATE_WAITING_FOR_PERMISSION, STATE_WORKING,
 };
 
-use crate::http_util::{agent_log, CancelToken};
+use crate::http_util::{agent_log, read_client_response, CancelToken};
 use crate::notify::{Notification, Notifier};
 
 pub fn get_hostname() -> String {
@@ -59,9 +61,11 @@ pub const NOT_CONFIGURED_KUBE: &str = "not configured (--kube-context)";
 pub const DATA_VOLUME: &str = "/System/Volumes/Data";
 pub const SPEAKER_BINARY: &str =
     "/Applications/Vitruvian Speaker.app/Contents/MacOS/VitruvianSpeaker";
+pub const OMLX_APP_CLI_BINARY: &str = "/Applications/oMLX.app/Contents/MacOS/omlx-cli";
 
 pub const CMD_TIMEOUT: Duration = Duration::from_secs(10);
 pub const TOOL_TIMEOUT: Duration = Duration::from_secs(5);
+pub const OMLX_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub const MIN_SCREEN_WIDTH: i32 = 200;
 pub const MAX_SCREEN_WIDTH: i32 = 1600;
@@ -82,6 +86,7 @@ pub const KNOWN_TOOLS: &[&str] = &[
     "kubectl",
     "limactl",
     "ollama",
+    "omlx",
     "osascript",
     "podman",
     "shortcuts",
@@ -122,6 +127,7 @@ pub fn augmented_path() -> String {
         PathBuf::from("/usr/local/bin"),
         home_path.join(".local").join("bin"),
         home_path.join("bin"),
+        home_path.join(".omlx").join("bin"),
         home_path
             .join("Library")
             .join("Android")
@@ -447,8 +453,34 @@ pub fn tool_reason(name: &str, stderr: &str, err: &str) -> String {
     format!("{}: {}", name, err)
 }
 
+pub(crate) fn find_omlx_executable(path_var: &str, home: &Path, app_cli: &Path) -> Option<String> {
+    if let Some(p) = find_executable_in_dirs("omlx", path_var) {
+        return Some(p);
+    }
+    let home_bin = home.join(".omlx").join("bin").join("omlx");
+    if is_executable_file(&home_bin) {
+        return Some(home_bin.to_string_lossy().into_owned());
+    }
+    if is_executable_file(app_cli) {
+        return Some(app_cli.to_string_lossy().into_owned());
+    }
+    None
+}
+
+fn find_tool_executable(name: &str) -> Option<String> {
+    if name == "omlx" {
+        let home = std::env::var("HOME").unwrap_or_default();
+        return find_omlx_executable(
+            &augmented_path(),
+            Path::new(&home),
+            Path::new(OMLX_APP_CLI_BINARY),
+        );
+    }
+    find_executable_in_path(name)
+}
+
 pub fn tool_presence(names: &[&str]) -> Tools {
-    tool_presence_with(names, find_executable_in_path)
+    tool_presence_with(names, find_tool_executable)
 }
 
 pub(crate) fn tool_presence_with(
@@ -900,6 +932,7 @@ struct SamplerState {
     audio: Audio,
     sessions: Sessions,
     ollama: Ollama,
+    omlx: Omlx,
     tools: Tools,
     antigravity: Antigravity,
     claude: ClaudeSessions,
@@ -968,6 +1001,7 @@ impl Sampler {
                     sessions: Vec::new(),
                 },
                 ollama: Ollama::default(),
+                omlx: Omlx::default(),
                 tools: Tools::default(),
                 antigravity: Antigravity::default(),
                 claude: ClaudeSessions {
@@ -1028,6 +1062,14 @@ impl Sampler {
 
     pub fn ollama(&self) -> Ollama {
         self.state.read().unwrap().ollama.clone()
+    }
+
+    pub fn omlx(&self) -> Omlx {
+        self.state.read().unwrap().omlx.clone()
+    }
+
+    pub fn set_omlx(&self, o: Omlx) {
+        self.state.write().unwrap().omlx = o;
     }
 
     pub fn vms(&self) -> VMs {
@@ -1477,6 +1519,7 @@ impl Sampler {
         let k8s = self.read_k8s();
         let sessions = self.read_sessions();
         let ollama = self.read_ollama();
+        let omlx = self.read_omlx();
         let argo = self.read_argocd();
         let tools = tool_presence(KNOWN_TOOLS);
 
@@ -1494,6 +1537,7 @@ impl Sampler {
             st.k8s = k8s;
             st.sessions = sessions;
             st.ollama = ollama;
+            st.omlx = omlx;
             st.argo = argo;
         }
 
@@ -1683,6 +1727,19 @@ impl Sampler {
             models,
             running,
         }
+    }
+
+    fn read_omlx(&self) -> Omlx {
+        let Ok(home) = std::env::var("HOME") else {
+            return Omlx {
+                available: false,
+                reason: "HOME is not set".to_string(),
+                endpoint: String::new(),
+                models: Vec::new(),
+                stats: None,
+            };
+        };
+        probe_omlx(&PathBuf::from(home).join(".omlx"), OMLX_PROBE_TIMEOUT)
     }
 
     fn read_antigravity(&self) -> Antigravity {
@@ -1943,6 +2000,159 @@ impl Sampler {
     }
 }
 
+/// Probes a local oMLX instance configured under `omlx_dir` (`settings.json` + optional `stats.json`).
+///
+/// Only loopback hosts (`127.0.0.1` / `localhost` / `::1`) are probed, and connections always dial
+/// `127.0.0.1:<port>` directly with a bounded connect and read/write timeout to prevent SSRF or
+/// blocking the sampler.
+pub(crate) fn probe_omlx(omlx_dir: &Path, timeout: Duration) -> Omlx {
+    let settings_path = omlx_dir.join("settings.json");
+    let settings_raw = match fs::read_to_string(&settings_path) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Omlx {
+                available: false,
+                reason: "oMLX is not configured (~/.omlx/settings.json not found)".to_string(),
+                endpoint: String::new(),
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+        Err(e) => {
+            return Omlx {
+                available: false,
+                reason: format!("oMLX settings unreadable: {}", e),
+                endpoint: String::new(),
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+    };
+
+    let settings = match parse_omlx_settings(&settings_raw) {
+        Ok(s) => s,
+        Err(e) => {
+            return Omlx {
+                available: false,
+                reason: e,
+                endpoint: String::new(),
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+    };
+
+    if !is_loopback_omlx_host(&settings.host) {
+        return Omlx {
+            available: false,
+            reason: format!(
+                "oMLX host {:?} is not loopback; refusing to probe",
+                settings.host
+            ),
+            endpoint: format!("http://{}:{}", settings.host, settings.port),
+            models: Vec::new(),
+            stats: None,
+        };
+    }
+
+    let endpoint = format!("http://127.0.0.1:{}", settings.port);
+    if settings.api_key.contains('\r') || settings.api_key.contains('\n') {
+        return Omlx {
+            available: false,
+            reason: "oMLX auth.api_key contains invalid header characters".to_string(),
+            endpoint,
+            models: Vec::new(),
+            stats: None,
+        };
+    }
+
+    let addr = SocketAddr::from(([127, 0, 0, 1], settings.port));
+    let mut stream = match TcpStream::connect_timeout(&addr, timeout) {
+        Ok(s) => s,
+        Err(e) => {
+            return Omlx {
+                available: false,
+                reason: format!("oMLX unreachable at {}: {}", endpoint, e),
+                endpoint,
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+    };
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let mut req = format!(
+        "GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAccept: application/json\r\nConnection: close\r\n",
+        settings.port
+    );
+    if !settings.api_key.is_empty() {
+        req.push_str(&format!("Authorization: Bearer {}\r\n", settings.api_key));
+    }
+    req.push_str("\r\n");
+
+    if let Err(e) = stream
+        .write_all(req.as_bytes())
+        .and_then(|_| stream.flush())
+    {
+        return Omlx {
+            available: false,
+            reason: format!("oMLX request failed: {}", e),
+            endpoint,
+            models: Vec::new(),
+            stats: None,
+        };
+    }
+
+    let resp = match read_client_response(stream) {
+        Ok(r) => r,
+        Err(e) => {
+            return Omlx {
+                available: false,
+                reason: format!("oMLX response failed: {}", e),
+                endpoint,
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+    };
+
+    if resp.status != 200 {
+        return Omlx {
+            available: false,
+            reason: format!("oMLX /v1/models returned HTTP {}", resp.status),
+            endpoint,
+            models: Vec::new(),
+            stats: None,
+        };
+    }
+
+    let models = match parse_omlx_models(&resp.body_string()) {
+        Ok(m) => m,
+        Err(e) => {
+            return Omlx {
+                available: false,
+                reason: e,
+                endpoint,
+                models: Vec::new(),
+                stats: None,
+            };
+        }
+    };
+
+    let stats = fs::read_to_string(omlx_dir.join("stats.json"))
+        .ok()
+        .and_then(|raw| parse_omlx_stats(&raw).ok());
+
+    Omlx {
+        available: true,
+        reason: String::new(),
+        endpoint,
+        models,
+        stats,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2165,5 +2375,183 @@ PID    #PORTS
             next_port_alert(PortAlertLevel::Normal, WINDOWSERVER_PORT_WARN),
             (PortAlertLevel::Warn, Some(PortAlertLevel::Warn))
         );
+    }
+
+    #[test]
+    fn omlx_is_a_known_tool_and_resolves_path_home_or_app_cli() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+        assert!(KNOWN_TOOLS.contains(&"omlx"));
+
+        let root = std::env::temp_dir().join(format!(
+            "macagent-omlx-find-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let path_dir = root.join("pathbin");
+        let home_dir = root.join("home");
+        let app_dir = root.join("app");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&path_dir).unwrap();
+        fs::create_dir_all(home_dir.join(".omlx").join("bin")).unwrap();
+        fs::create_dir_all(&app_dir).unwrap();
+
+        let mk_exec = |p: &Path| {
+            fs::write(p, b"#!/bin/sh\nexit 0\n").unwrap();
+            let mut perms = fs::metadata(p).unwrap().permissions();
+            perms.set_mode(0o755);
+            fs::set_permissions(p, perms).unwrap();
+        };
+
+        let app_cli = app_dir.join("omlx-cli");
+        let path_str = path_dir.to_string_lossy().into_owned();
+
+        // None present -> None
+        assert_eq!(find_omlx_executable(&path_str, &home_dir, &app_cli), None);
+
+        // App bundle CLI fallback works
+        mk_exec(&app_cli);
+        assert_eq!(
+            find_omlx_executable(&path_str, &home_dir, &app_cli),
+            Some(app_cli.to_string_lossy().into_owned())
+        );
+
+        // ~/.omlx/bin/omlx beats app bundle CLI
+        let home_omlx = home_dir.join(".omlx").join("bin").join("omlx");
+        mk_exec(&home_omlx);
+        assert_eq!(
+            find_omlx_executable(&path_str, &home_dir, &app_cli),
+            Some(home_omlx.to_string_lossy().into_owned())
+        );
+
+        // PATH beats ~/.omlx/bin/omlx
+        let path_omlx = path_dir.join("omlx");
+        mk_exec(&path_omlx);
+        assert_eq!(
+            find_omlx_executable(&path_str, &home_dir, &app_cli),
+            Some(path_omlx.to_string_lossy().into_owned())
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn probe_omlx_handles_live_auth_stats_ssrf_and_errors() {
+        use crate::http_util::{HttpRequest, HttpResponse, TestServer};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "macagent-omlx-probe-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // 1. Missing settings.json
+        let missing = probe_omlx(&dir, Duration::from_millis(500));
+        assert!(!missing.available);
+        assert!(missing.reason.contains("settings.json"));
+        assert!(missing.models.is_empty());
+        assert!(missing.stats.is_none());
+
+        // 2. Non-loopback host is refused (SSRF safety)
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"server":{"host":"192.168.1.99","port":8000},"auth":{"api_key":"k"}}"#,
+        )
+        .unwrap();
+        let non_loopback = probe_omlx(&dir, Duration::from_millis(500));
+        assert!(!non_loopback.available);
+        assert!(non_loopback.reason.contains("not loopback"));
+
+        // 3. Live loopback server with Bearer auth + stats.json
+        let ts = TestServer::start(|req: &HttpRequest| {
+            if req.path != "/v1/models" {
+                return HttpResponse::new(404, b"not found");
+            }
+            if req.header("Authorization") != "Bearer test-secret" {
+                return HttpResponse::new(401, b"unauthorized");
+            }
+            HttpResponse::json_str(
+                200,
+                r#"{"object":"list","data":[{"id":"mlx-community--Qwen3-32B-4bit","model_type":"chat","max_model_len":65536},{"id":"mlx-community--parakeet-tdt-0.6b-v3","model_type":"audio_stt","max_model_len":131072}]}"#,
+            )
+        });
+        let port: u16 = ts.addr.rsplit(':').next().unwrap().parse().unwrap();
+
+        // Wrong key -> HTTP 401
+        fs::write(
+            dir.join("settings.json"),
+            format!(
+                r#"{{"server":{{"host":"localhost","port":{}}},"auth":{{"api_key":"wrong"}}}}"#,
+                port
+            ),
+        )
+        .unwrap();
+        let unauth = probe_omlx(&dir, Duration::from_secs(2));
+        assert!(!unauth.available);
+        assert!(unauth.reason.contains("401"));
+
+        // Valid key, no stats.json -> available with stats: None
+        fs::write(
+            dir.join("settings.json"),
+            format!(
+                r#"{{"server":{{"host":"127.0.0.1","port":{}}},"auth":{{"api_key":"test-secret"}}}}"#,
+                port
+            ),
+        )
+        .unwrap();
+        let ok_no_stats = probe_omlx(&dir, Duration::from_secs(2));
+        assert!(ok_no_stats.available, "reason: {}", ok_no_stats.reason);
+        assert_eq!(ok_no_stats.endpoint, format!("http://127.0.0.1:{}", port));
+        assert_eq!(ok_no_stats.models.len(), 2);
+        assert_eq!(ok_no_stats.models[0].id, "mlx-community--Qwen3-32B-4bit");
+        assert_eq!(ok_no_stats.models[0].model_type, "chat");
+        assert_eq!(ok_no_stats.models[0].max_model_len, 65536);
+        assert!(ok_no_stats.stats.is_none());
+
+        // Valid key + stats.json -> available with parsed stats
+        fs::write(
+            dir.join("stats.json"),
+            r#"{"total_requests":12,"total_prompt_tokens":2000,"total_completion_tokens":500,"total_cached_tokens":1500}"#,
+        )
+        .unwrap();
+        let ok_with_stats = probe_omlx(&dir, Duration::from_secs(2));
+        assert!(ok_with_stats.available);
+        let st = ok_with_stats.stats.expect("stats parsed");
+        assert_eq!(st.requests, 12);
+        assert_eq!(st.prompt_tokens, 2000);
+        assert_eq!(st.completion_tokens, 500);
+        assert!((st.cache_hit_rate - 0.75).abs() < 1e-9);
+
+        // 4. Unreachable loopback port -> available: false with honest reason.
+        // Bind and synchronously drop a listener on this thread rather than reusing
+        // `ts`'s port (TestServer's background accept thread drops its listener
+        // asynchronously after `drop(ts)`).
+        drop(ts);
+        let closed_port = {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+            l.local_addr().unwrap().port()
+        };
+        fs::write(
+            dir.join("settings.json"),
+            format!(
+                r#"{{"server":{{"host":"127.0.0.1","port":{}}},"auth":{{"api_key":"test-secret"}}}}"#,
+                closed_port
+            ),
+        )
+        .unwrap();
+        let down = probe_omlx(&dir, Duration::from_millis(500));
+        assert!(!down.available);
+        assert!(
+            down.reason.contains("unreachable"),
+            "unexpected reason: {}",
+            down.reason
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

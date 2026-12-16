@@ -767,6 +767,7 @@ pub fn tool_defs() -> Vec<ToolDef> {
                 "required": ["command"],
                 "additionalProperties": false
             }),
+            ..Default::default()
         },
         ToolDef {
             name: OUTPUT.into(),
@@ -789,6 +790,7 @@ pub fn tool_defs() -> Vec<ToolDef> {
                 "required": ["job_id"],
                 "additionalProperties": false
             }),
+            ..Default::default()
         },
         ToolDef {
             name: LIST.into(),
@@ -798,6 +800,7 @@ pub fn tool_defs() -> Vec<ToolDef> {
                 KEEP_FINISHED_SECS / 60
             ),
             input_schema: json!({"type": "object", "properties": {}, "additionalProperties": false}),
+            ..Default::default()
         },
         ToolDef {
             name: CANCEL.into(),
@@ -811,6 +814,7 @@ pub fn tool_defs() -> Vec<ToolDef> {
                 "required": ["job_id"],
                 "additionalProperties": false
             }),
+            ..Default::default()
         },
     ]
 }
@@ -858,6 +862,14 @@ impl<T: Tools> Tools for WithJobs<T> {
             }
             self.jobs.run(&tool, &args, deadline, wanted).await
         }
+    }
+
+    fn read_resource(
+        &self,
+        uri: &str,
+        deadline: Instant,
+    ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
+        self.inner.read_resource(uri, deadline)
     }
 }
 

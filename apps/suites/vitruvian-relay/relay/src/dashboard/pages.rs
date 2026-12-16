@@ -239,6 +239,7 @@ fn outcome_words(outcome: &str) -> (String, &'static str) {
         "duplicate" => ("Refused: the same request was already running", "warn"),
         "revoked" => ("Stopped: the computer was removed", "bad"),
         "unknown_request" => ("Asked about a request the relay did not know", "neutral"),
+        "bad_device" => ("Not run: no computer of yours matched", "warn"),
         other => return (other.to_string(), "neutral"),
     };
     (words.to_string(), tone)
@@ -726,6 +727,7 @@ mod tests {
             "duplicate",
             "revoked",
             "unknown_request",
+            "bad_device",
         ] {
             let (words, _) = outcome_words(o);
             assert_ne!(words, o, "{o} needs words");

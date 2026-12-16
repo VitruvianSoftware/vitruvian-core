@@ -49,6 +49,13 @@ pub const CHECKS_PER_MINUTE_PER_USER: u32 = 600;
 /// `check_request`s a person may make at once after being quiet.
 pub const CHECK_BURST: u32 = 30;
 
+/// The relay's other own tools, `list_devices` and `relay_help`, share a bucket
+/// of their own as well: they never reach a computer, but `list_devices` asks
+/// the database, so a loop must not hammer it. Same size as the call limit.
+pub const OWN_TOOLS_PER_MINUTE_PER_USER: u32 = 60;
+/// Those calls a person may make at once after being quiet.
+pub const OWN_TOOLS_BURST: u32 = 20;
+
 /// What a person is told when a call is refused. Plain words, and what to do.
 pub const RATE_LIMITED_MESSAGE: &str =
     "Too many requests from your account; wait a minute and try again.";

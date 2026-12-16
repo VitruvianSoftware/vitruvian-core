@@ -95,6 +95,17 @@ public object Format {
   /** Watts as the plates print them: `0 W`, `6.4 W`. */
   public fun watts(value: Double): String = "${decimal(value)} W"
 
+  /** Compact count for large integer metrics: `0`, `940`, `1.5k`, `131.1k`, `2.4M`, `1B`. */
+  public fun compactCount(count: Long): String {
+    val n = count.coerceAtLeast(0L)
+    return when {
+      n >= 1_000_000_000L -> "${decimal(n / 1_000_000_000.0)}B"
+      n >= 1_000_000L -> "${decimal(n / 1_000_000.0)}M"
+      n >= 1_000L -> "${decimal(n / 1_000.0)}k"
+      else -> n.toString()
+    }
+  }
+
   private fun unitFor(bytes: Long): String =
       when {
         bytes >= TB -> "TB"

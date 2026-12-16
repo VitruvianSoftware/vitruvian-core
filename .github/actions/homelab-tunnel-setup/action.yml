@@ -120,7 +120,7 @@ runs:
         # gitops/argocd/platform/headscale/policy.hujson, which allows tag:ci
         # to reach exactly these ports -- keep the two lists in step.
         # Order: nuc9i9 first, the node the workflows used before.
-        candidates="100.64.0.8 100.64.0.6 100.64.0.7"
+        candidates="100.64.0.128 100.64.0.129 100.64.0.7"
         for attempt in $(seq 1 10); do
           for ip in $candidates; do
             if [ "${GATEWAY_SCHEME}" = "http" ]; then

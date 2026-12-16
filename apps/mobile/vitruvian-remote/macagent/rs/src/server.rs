@@ -376,6 +376,9 @@ impl Server {
             "/v1/ollama" => self.get_only(req, |_| {
                 HttpResponse::json(200, &self.sampler.ollama().to_json())
             }),
+            "/v1/omlx" => self.get_only(req, |_| {
+                HttpResponse::json(200, &self.sampler.omlx().to_json())
+            }),
             "/v1/vms" => self.get_only(req, |_| {
                 HttpResponse::json(200, &self.sampler.vms().to_json())
             }),
@@ -3016,6 +3019,55 @@ mod tests {
             ts.url.clone()
         };
         let _ = srv_url;
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_v1_omlx_serves_state_and_rejects_post() {
+        use vitruvian_remote_macagent_metrics::{Omlx, OmlxModel, OmlxStats};
+
+        let (sampler, _, srv, dir) = new_test_agent("omlx-endpoint");
+
+        let post = srv.handle(&HttpRequest::new_test("POST", "/v1/omlx", "{}"));
+        assert_eq!(post.status, 405);
+
+        sampler.set_omlx(Omlx {
+            available: true,
+            reason: String::new(),
+            endpoint: "http://127.0.0.1:8000".to_string(),
+            models: vec![OmlxModel {
+                id: "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit".to_string(),
+                model_type: "audio_tts".to_string(),
+                max_model_len: 131072,
+            }],
+            stats: Some(OmlxStats {
+                requests: 7,
+                prompt_tokens: 1200,
+                completion_tokens: 300,
+                cache_hit_rate: 0.5,
+            }),
+        });
+
+        let get = srv.handle(&HttpRequest::new_test("GET", "/v1/omlx", ""));
+        assert_eq!(get.status, 200);
+        let j = get.json_value().expect("valid json");
+        assert!(j.get_bool("available"));
+        assert_eq!(j.get_str("reason"), "");
+        assert_eq!(j.get_str("endpoint"), "http://127.0.0.1:8000");
+        let models = j.get("models").unwrap().as_array().unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(
+            models[0].get_str("id"),
+            "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit"
+        );
+        assert_eq!(models[0].get_str("model_type"), "audio_tts");
+        assert_eq!(models[0].get_i64("max_model_len"), 131072);
+        let stats = j.get("stats").unwrap().as_object().unwrap();
+        assert_eq!(stats.get_i64("requests"), 7);
+        assert_eq!(stats.get_i64("prompt_tokens"), 1200);
+        assert_eq!(stats.get_i64("completion_tokens"), 300);
+        assert!((stats.get_f64("cache_hit_rate") - 0.5).abs() < 1e-9);
+
         let _ = fs::remove_dir_all(&dir);
     }
 }

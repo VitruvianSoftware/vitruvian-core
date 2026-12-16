@@ -565,6 +565,26 @@ public class MockHostWalkTest {
                 models = listOf(AgentOllamaModel("qwen2.5-coder:7b", 4_700_000_000L, "today")),
                 running = emptyList(),
             ),
+        omlx =
+            AgentOmlx(
+                available = true,
+                reason = "",
+                endpoint = "http://127.0.0.1:8000",
+                models =
+                    listOf(
+                        AgentOmlxModel(
+                            "mlx-community--parakeet-tdt-0.6b-v3",
+                            "audio_stt",
+                            131_072L,
+                        )),
+                stats =
+                    AgentOmlxStats(
+                        requests = 9L,
+                        promptTokens = 1_200L,
+                        completionTokens = 300L,
+                        cacheHitRate = 0.5,
+                    ),
+            ),
         antigravity =
             AgentAntigravity(
                 available = true,
@@ -1775,5 +1795,133 @@ public class MockHostWalkTest {
     currentStatus = ImeStatus(enabled = true, selected = true)
     state.refreshBridgePermissions()
     assertEquals(ImeStatus(enabled = true, selected = true), state.imeStatus)
+  }
+
+  @Test
+  public fun `oMLX dashboard and AgentClient render live models stats and honest unavailable states`() {
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/v1/omlx") { exchange ->
+      val body =
+          """
+          {
+            "available": true,
+            "reason": "",
+            "endpoint": "http://127.0.0.1:8000",
+            "models": [
+              {"id": "mlx-community--Qwen3-32B-4bit", "model_type": "chat", "max_model_len": 65536},
+              {"id": "mlx-community--Qwen3-TTS-12Hz-1.7B-Base-4bit", "model_type": "audio_tts", "max_model_len": 131072}
+            ],
+            "stats": {
+              "requests": 18,
+              "prompt_tokens": 4000,
+              "completion_tokens": 1200,
+              "cache_hit_rate": 0.65
+            }
+          }
+          """
+              .trimIndent()
+              .toByteArray()
+      exchange.sendResponseHeaders(200, body.size.toLong())
+      exchange.responseBody.use { it.write(body) }
+    }
+    server.start()
+    try {
+      val client = AgentClient("http://127.0.0.1:${server.address.port}", token = "tok")
+      val fetched = runBlocking { client.omlx() }
+      assertTrue(fetched.available)
+      assertEquals("http://127.0.0.1:8000", fetched.endpoint)
+      assertEquals(2, fetched.models.size)
+      assertEquals(18L, fetched.stats?.requests)
+
+      val state = newSavedMacState()
+      state.applyPollSuccess(
+          AgentHost(
+              hostname = "studio-mbp.local",
+              model = "MacBook Pro",
+              chip = "Apple M4 Max",
+              cores = 16,
+              memoryBytes = 64_000_000_000L,
+              osVersion = "15.4",
+              agentVersion = "1.31.0",
+              macAddress = "10:20:30:40:50:60",
+              wakeOnLan = true,
+          ),
+          AgentMetrics(
+              cpuReady = true,
+              cpuBusyPercent = 12.0,
+              load1 = 1.2,
+              memoryUsedBytes = 20_000_000_000L,
+              memoryTotalBytes = 64_000_000_000L,
+              memoryFreePercent = 68,
+              batteryPresent = true,
+              batteryPercent = 95,
+              onAc = true,
+              charging = false,
+              batteryTemperatureC = 31.0,
+              drawWatts = 0.0,
+              systemWatts = 12.0,
+              diskUsedPercent = 40.0,
+              diskUsedBytes = 400_000_000_000L,
+              diskAvailableBytes = 600_000_000_000L,
+              diskTotalBytes = 1_000_000_000_000L,
+              rxBytesPerSec = 100_000.0,
+              txBytesPerSec = 50_000.0,
+              throttled = false,
+              cpuSpeedLimitPercent = 100,
+              uptimeSeconds = 86_400L,
+              unavailable = emptySet(),
+              sampledAt = "2026-12-16T00:00:00Z",
+          ),
+      )
+      state.applyEndpointReadings(
+          omlx = fetched,
+          tools = AgentTools(mapOf("omlx" to AgentTool(true, "/Users/dev/.omlx/bin/omlx"))),
+      )
+      state.openModule("omlx")
+      val liveDash = state.currentModule
+      assertEquals("omlx", liveDash.id)
+      assertEquals("oMLX", liveDash.name)
+      assertEquals("http://127.0.0.1:8000", liveDash.meta)
+      assertEquals("2 models", liveDash.status)
+      assertEquals("2", liveDash.metrics[0].value)
+      assertEquals("1 chat · 1 audio", liveDash.metrics[0].sub)
+      assertEquals("18", liveDash.metrics[1].value)
+      assertEquals("5.2k tokens", liveDash.metrics[1].sub)
+      assertEquals("65%", liveDash.metrics[2].value)
+      assertEquals(2, liveDash.rows.size)
+      assertEquals("mlx-community--Qwen3-32B-4bit", liveDash.rows[0].title)
+      assertEquals("chat", liveDash.rows[0].trailing)
+      assertEquals("tts", liveDash.rows[1].trailing)
+      val runningRow = state.runningNow.firstOrNull { it.moduleId == "omlx" }
+      assertNotNull(runningRow)
+      assertEquals("oMLX", runningRow!!.title)
+      assertEquals("2 models", runningRow.tag)
+
+      // When stats.json is absent, stats tiles honestly report n/a.
+      state.applyEndpointReadings(omlx = fetched.copy(stats = null))
+      val noStatsDash = state.currentModule
+      assertEquals("2", noStatsDash.metrics[0].value)
+      assertEquals("n/a", noStatsDash.metrics[1].value)
+      assertEquals("stats unavailable", noStatsDash.metrics[1].sub)
+      assertEquals("n/a", noStatsDash.metrics[2].value)
+
+      // When oMLX is unreachable, dashboard shows no source and honest reason.
+      state.applyEndpointReadings(
+          omlx =
+              AgentOmlx(
+                  available = false,
+                  reason = "oMLX unreachable at http://127.0.0.1:8000",
+                  endpoint = "http://127.0.0.1:8000",
+                  models = emptyList(),
+                  stats = null,
+              ))
+      val downDash = state.currentModule
+      assertEquals("no source", downDash.status)
+      assertEquals("n/a", downDash.metrics[0].value)
+      assertTrue(downDash.lines.any { it.text.contains("oMLX unreachable") })
+      assertTrue(downDash.rows.isEmpty())
+    } finally {
+      server.stop(0)
+    }
   }
 }

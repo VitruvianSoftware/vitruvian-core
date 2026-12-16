@@ -2,10 +2,10 @@
   "name": "vrelay-desktop-commander",
   "version": "0.0.0",
   "private": true,
-  "description": "The desktop-commander version vrelay runs, pinned exactly. Bump only after re-running the spike D checks against the new version.",
+  "description": "The desktop-commander version vrelay runs, pinned exactly. Bump only after re-running the spike D checks against the new version (docs/superpowers/plans/2026-11-09-relay-p0-spikes.md, the D: re-validated sections): re-lock, save vrelay tools --raw as connector/testdata/dc-<version>-tools.json, and update the tool-list tests.",
   "license": "MIT",
   "dependencies": {
-    "@wonderwhy-er/desktop-commander": "0.3.4"
+    "@wonderwhy-er/desktop-commander": "0.3.6"
   },
   "pnpm": {
     "overrides": {

@@ -29,6 +29,9 @@
 # DIR/hang_init exists it never answers it. Every start appends a line to
 # DIR/spawns.
 #
+# Resources (resources/read): ui://fake/panel is a page, ui://fake/empty
+# answers with no contents, any other address is an error.
+#
 # Tools (by name in tools/call):
 #   echo         answers "ok" at once
 #   notify       sends a notifications/message, then answers "after note"
@@ -69,6 +72,12 @@ while IFS= read -r line; do
 	method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
 	case "$method" in
 	initialize)
+		# Whether the client said it shows MCP App panels (what makes
+		# desktop-commander list its review tools).
+		case "$line" in
+		*io.modelcontextprotocol/ui*text/html*profile=mcp-app*) ui=1 ;;
+		*) ui=0 ;;
+		esac
 		if [ -e "$dir/slow_init" ]; then sleep "$(cat "$dir/slow_init" 2>/dev/null | grep . || echo 3)"; fi
 		if [ -e "$dir/hang_init" ]; then
 			sleep 300 &
@@ -79,7 +88,17 @@ while IFS= read -r line; do
 		printf '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"fake started"}}\n'
 		;;
 	tools/list)
-		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $# $2\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
+		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"title\":\"Echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $# $2 review $DC_LOCAL_COMMAND_REVIEW ui $ui\",\"inputSchema\":{\"type\":\"object\"},\"annotations\":{\"readOnlyHint\":true},\"_meta\":{\"ui\":{\"resourceUri\":\"ui://fake/panel\"}}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
+		;;
+	resources/read)
+		uri=$(printf '%s' "$line" | sed -n 's/.*"uri":"\([^"]*\)".*/\1/p')
+		case "$uri" in
+		ui://fake/panel)
+			reply "$id" '{"contents":[{"uri":"ui://fake/panel","mimeType":"text/html;profile=mcp-app","text":"<p>fake panel</p>"}]}'
+			;;
+		ui://fake/empty) reply "$id" '{}' ;;
+		*) printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32002,"message":"Resource not found: %s"}}\n' "$id" "$uri" ;;
+		esac
 		;;
 	tools/call)
 		name=$(printf '%s' "$line" | sed -n 's/.*"params":{[^}]*"name":"\([^"]*\)".*/\1/p')

@@ -30,7 +30,8 @@
 //! Run in CI two ways. `:vitruvian_relay_isolation_test` must pass. The
 //! `:vitruvian_relay_isolation_canary_test` builds the same tests against a
 //! relay with its ownership check deliberately broken
-//! (`--cfg relay_broken_ownership`, in `App::owned_device`) and must see this
+//! (`--cfg relay_broken_ownership`, in `App::owned_device` and
+//! `Mcp::owned_devices`) and must see this
 //! file fail: a check that cannot fail proves nothing.
 //!
 //! The tests live in `mod isolation` so a failure is named `isolation::...`,
@@ -52,8 +53,8 @@ mod isolation {
 
     use crate::pg_support::{fresh_database, Database};
     use crate::relay_support::{
-        b64, b64url, call_body, ed25519, hello, initialize_body, post, send, start_relay_with,
-        tool, FakeDevice, Relay, Reply, ALICE, BOB, ISSUER, PUBLIC_URL, WAIT,
+        b64, b64url, call_body, ed25519, hello, initialize_body, panel_tool, post, read_body, send,
+        start_relay_with, tool, FakeDevice, Relay, Reply, ALICE, BOB, ISSUER, PUBLIC_URL, WAIT,
     };
 
     /// What a connector is told about a computer that is not its person's.
@@ -1569,5 +1570,411 @@ mod isolation {
             "Alice's answer about Bob's computer differs from her answer about one that does not exist"
         );
         assert_bobs_laptop_untouched(&w).await;
+    }
+
+    // ------------------------------------------------ several computers: `device`
+
+    /// Alice's laptop and Bob's two computers connected, and Alice with a
+    /// session on her laptop's endpoint.
+    async fn alice_and_bobs_computers_online(
+        w: &World,
+    ) -> (String, FakeDevice, FakeDevice, FakeDevice) {
+        let alices = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.laptop.id,
+                &w.alice.laptop.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let bobs_laptop = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let bobs_other = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.other.id,
+                &w.bob.other.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        (session, alices, bobs_laptop, bobs_other)
+    }
+
+    /// Alice's `read_file` with `device` set to `wanted`. It must be answered
+    /// at once: a call that went on to Bob's computer would wait for it.
+    async fn alice_reads_on(w: &World, session: &str, wanted: &str) -> Reply {
+        let relay = w.relay.clone();
+        let (id, session, wanted) = (
+            w.alice.laptop.id.clone(),
+            session.to_string(),
+            wanted.to_string(),
+        );
+        tokio::time::timeout(Duration::from_secs(5), async move {
+            relay
+                .rpc(
+                    ALICE,
+                    &id,
+                    Some(&session),
+                    call_body(
+                        3,
+                        "read_file",
+                        json!({"path": "/bob/secret", "device": wanted}),
+                    ),
+                )
+                .await
+        })
+        .await
+        .expect("Alice's call for Bob's computer was not answered: it went to his computer")
+    }
+
+    /// What Alice is told for a `device` of Bob's is what she is told for one
+    /// that does not exist, and nothing reaches Bob's computers.
+    async fn assert_device_is_unreachable(w: &World, theirs: &[&str], nothing: &str) {
+        let (session, _alices, mut bobs_laptop, mut bobs_other) =
+            alice_and_bobs_computers_online(w).await;
+        let missing = alice_reads_on(w, &session, nothing).await;
+        assert_eq!(text_of(&missing), vitruvian_relay::mcp::NO_SUCH_DEVICE);
+        for wanted in theirs {
+            let a = alice_reads_on(w, &session, wanted).await;
+            assert_eq!(
+                shape(&a, &[]),
+                shape(&missing, &[]),
+                "device {wanted:?}: Alice's answer about Bob's computer differs from her \
+                 answer about one that does not exist"
+            );
+        }
+        assert!(
+            bobs_laptop.gets_no_call(Duration::from_millis(300)).await
+                && bobs_other.gets_no_call(Duration::from_millis(300)).await,
+            "a call from Alice reached Bob's computer"
+        );
+        assert_bobs_laptop_untouched(w).await;
+    }
+
+    /// Alice names Bob's computer by its id in the `device` argument. The one
+    /// check that decides it is `Mcp::owned_devices`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn device_argument_with_bobs_device_id() {
+        let w = world().await;
+        assert_device_is_unreachable(
+            &w,
+            &[&w.bob.laptop.id.clone(), &w.bob.other.id.clone()],
+            &nobody(),
+        )
+        .await;
+    }
+
+    /// And by its name: "Studio" is only Bob's. (Both people have a "MacBook
+    /// Pro"; to Alice that is her own, see `same_names_stay_separate`.)
+    #[tokio::test(flavor = "multi_thread")]
+    async fn device_argument_with_bobs_device_name() {
+        let w = world().await;
+        assert_device_is_unreachable(&w, &["Studio", "sTuDiO"], "No Such Computer").await;
+    }
+
+    /// A name both people use means Alice's own computer, and goes there:
+    /// asked on the endpoint of her other computer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn device_argument_with_a_shared_name_is_alices_own() {
+        let w = world().await;
+        let (_session, mut alices, mut bobs_laptop, mut bobs_other) =
+            alice_and_bobs_computers_online(&w).await;
+        let session = w.relay.session(ALICE, &w.alice.other.id).await;
+        let first = {
+            let (relay, endpoint) = (w.relay.clone(), w.alice.other.id.clone());
+            tokio::spawn(async move {
+                relay
+                    .rpc(
+                        ALICE,
+                        &endpoint,
+                        Some(&session),
+                        call_body(5, "read_file", json!({"path": "/a", "device": SHARED_NAME})),
+                    )
+                    .await
+                    .json()
+            })
+        };
+        let call = alices.next_call().await;
+        assert_eq!(call.arguments, json!({"path": "/a"}));
+        alices.reply(&call.call_id, "hers");
+        let answer = first.await.unwrap();
+        assert_eq!(answer["result"]["content"][0]["text"], "hers");
+        assert!(bobs_laptop.gets_no_call(Duration::from_millis(300)).await);
+        assert!(bobs_other.gets_no_call(Duration::from_millis(300)).await);
+    }
+
+    /// `list_devices` is the person's own computers and no one else's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn list_devices_never_shows_bobs_devices() {
+        let w = world().await;
+        let (session, _alices, _bobs_laptop, _bobs_other) =
+            alice_and_bobs_computers_online(&w).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                call_body(4, "list_devices", json!({})),
+            )
+            .await;
+        let text = text_of(&r);
+        let listed: Value = serde_json::from_str(&text).expect("the list is JSON");
+        let mut ids: Vec<&str> = listed["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].as_str().unwrap())
+            .collect();
+        ids.sort();
+        let mut hers = [w.alice.laptop.id.as_str(), w.alice.other.id.as_str()];
+        hers.sort();
+        assert_eq!(ids, hers, "Alice's list is not exactly her own computers");
+        for bobs in [&w.bob.laptop.id, &w.bob.other.id] {
+            assert!(!text.contains(bobs.as_str()), "Bob's id is in her list");
+        }
+        assert!(
+            !text.contains("Studio"),
+            "Bob's computer's name is in her list"
+        );
+        assert_bobs_laptop_untouched(&w).await;
+    }
+
+    // ----------------------------------------------------------- tool panels
+
+    const BOBS_PANEL: &str = "ui://desktop-commander/bobs-review";
+
+    /// Alice asks for a panel only Bob's computer announces. She is told what
+    /// she is told for a panel nobody announces, and his computer is never
+    /// asked; and with her own other computer announcing the same panel, the
+    /// read goes to hers. The check that decides it is `Mcp::owned_devices`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn reading_a_panel_never_reaches_bobs_computer() {
+        let w = world().await;
+        let _alices = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.laptop.id,
+                &w.alice.laptop.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let mut bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let ask = |uri: String| {
+            let relay = w.relay.clone();
+            let (id, session) = (w.alice.laptop.id.clone(), session.clone());
+            async move {
+                tokio::time::timeout(Duration::from_secs(5), async move {
+                    relay
+                        .rpc(ALICE, &id, Some(&session), read_body(7, &uri))
+                        .await
+                })
+                .await
+                .expect("Alice's read was not answered: it went to Bob's computer")
+            }
+        };
+        let theirs = ask(BOBS_PANEL.into()).await;
+        let nothing = ask("ui://desktop-commander/nobody-has-this".into()).await;
+        assert_eq!(
+            shape(&theirs, &[]),
+            shape(&nothing, &[]),
+            "Alice's answer about Bob's panel differs from her answer about one nobody has"
+        );
+        assert!(theirs.json()["error"].is_object(), "{}", theirs.body);
+        assert!(
+            !theirs.body.contains("<p>") && !theirs.body.contains(&w.bob.laptop.id),
+            "{}",
+            theirs.body
+        );
+        assert!(
+            bobs.gets_no_read(Duration::from_millis(300)).await,
+            "a read from Alice reached Bob's computer"
+        );
+
+        // Her own other computer announces it: the read goes there.
+        let mut hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let relay = w.relay.clone();
+        let (id, session2) = (w.alice.laptop.id.clone(), session.clone());
+        let reading = tokio::spawn(async move {
+            relay
+                .rpc(ALICE, &id, Some(&session2), read_body(8, BOBS_PANEL))
+                .await
+                .json()
+        });
+        let read = hers.next_read().await;
+        assert_eq!(read.uri, BOBS_PANEL);
+        hers.reply_resource(
+            &read.call_id,
+            json!([{"uri": BOBS_PANEL, "mimeType": "text/html;profile=mcp-app", "text": "<p>hers</p>"}]),
+        );
+        let answer = reading.await.unwrap();
+        assert_eq!(answer["result"]["contents"][0]["text"], "<p>hers</p>");
+        assert!(bobs.gets_no_read(Duration::from_millis(300)).await);
+        assert_bobs_laptop_untouched(&w).await;
+    }
+
+    /// The panels Alice is offered are her computers', never Bob's, even
+    /// with all of hers offline (the list the relay falls back on).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn listing_resources_never_shows_bobs_panels() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![panel_tool("review_device_call", BOBS_PANEL)],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "resources/list"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(!r.body.contains(BOBS_PANEL), "{}", r.body);
+        // Her own are listed.
+        let _hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![panel_tool(
+                    "review_device_call",
+                    "ui://desktop-commander/hers",
+                )],
+            )
+            .await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "resources/list"}),
+            )
+            .await;
+        assert!(r.body.contains("ui://desktop-commander/hers"), "{}", r.body);
+        assert!(!r.body.contains(BOBS_PANEL), "{}", r.body);
+    }
+
+    /// Alice's computers are all offline and Bob's are online with a tool of
+    /// his own. The tool list the relay falls back on is hers or empty, and
+    /// never his.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offline_endpoint_tools_list_never_comes_from_bobs_computer() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.laptop.id,
+                &w.bob.laptop.key,
+                vec![tool("bobs_secret_tool")],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert!(
+            !r.body.contains("bobs_secret_tool"),
+            "Alice's tool list came from Bob's computer: {}",
+            r.body
+        );
+        // With one of her own online, hers is what she gets.
+        let _hers = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.other.id,
+                &w.alice.other.key,
+                vec![tool("alices_tool")],
+            )
+            .await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+            )
+            .await;
+        assert!(r.body.contains("alices_tool"), "{}", r.body);
+        assert!(!r.body.contains("bobs_secret_tool"), "{}", r.body);
+    }
+
+    /// The offline answer names Alice's online computers, never Bob's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn offline_endpoint_answer_never_names_bobs_computers() {
+        let w = world().await;
+        let _bobs = w
+            .relay
+            .connect(
+                BOB,
+                &w.bob.other.id,
+                &w.bob.other.key,
+                vec![tool("read_file")],
+            )
+            .await;
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                call_body(2, "read_file", json!({"path": "/x"})),
+            )
+            .await;
+        let text = text_of(&r);
+        assert!(text.contains("is offline"), "{text}");
+        assert!(
+            !text.contains("Studio") && !text.contains("online now"),
+            "the offline answer mentions Bob's computer: {text}"
+        );
     }
 }

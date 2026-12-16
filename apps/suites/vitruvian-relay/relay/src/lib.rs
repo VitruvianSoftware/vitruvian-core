@@ -25,6 +25,7 @@
 pub mod config;
 pub mod dashboard;
 pub mod devices;
+pub mod help;
 pub mod http;
 pub mod mcp;
 pub mod metrics;

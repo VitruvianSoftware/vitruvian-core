@@ -147,6 +147,13 @@ public object MockHost {
               "ollama",
               "ollama",
               autoShow = true),
+          GalleryEntry(
+              "omlx",
+              "oMLX",
+              "Apple Silicon MLX models and stats",
+              "omlx",
+              "omlx",
+              autoShow = true),
           // Read and driven through the agent, which shares the app's config
           // file: on / off, which speaker, how much of a reply, say this.
           GalleryEntry(
@@ -389,6 +396,52 @@ public object MockHost {
                           ModuleRow("default", "arm64 · 4 cpu · 8 GiB", "running", StatusTone.Ok),
                           ModuleRow("alpine-vm", "arm64 · 2 cpu · 4 GiB", "running", StatusTone.Ok),
                           ModuleRow("sandbox", "amd64 · 2 cpu · 4 GiB", "stopped", StatusTone.Warn),
+                      ),
+              ),
+          "omlx" to
+              ModuleDashboard(
+                  id = "omlx",
+                  name = "oMLX",
+                  meta = "omlx · demo · localhost:8000",
+                  status = "3 models",
+                  statusTone = StatusTone.Ok,
+                  metrics =
+                      listOf(
+                          ModuleMetric("Models", "3", "1 chat · 2 audio"),
+                          ModuleMetric("Requests", "142", "84.5k tokens"),
+                          ModuleMetric("Cache hit", "81.4%", "KV prompt cache"),
+                      ),
+                  streamLabel = "oMLX server",
+                  lines =
+                      listOf(
+                          TerminalLine("$", "omlx status --demo", TerminalTone.Text),
+                          TerminalLine(
+                              " ",
+                              "demo endpoint localhost:8000 · 3 MLX models ready",
+                              TerminalTone.Ok),
+                          TerminalLine(
+                              " ", "demo stats · 142 reqs · cache hit 81.4%", TerminalTone.Dim),
+                      ),
+                  cursor = false,
+                  prompts = false,
+                  listLabel = "Models",
+                  rows =
+                      listOf(
+                          ModuleRow(
+                              "demo-qwen3-32b-4bit",
+                              "Chat · demo ctx 131.1k",
+                              "chat",
+                              StatusTone.Ok),
+                          ModuleRow(
+                              "demo-qwen3-tts-1.7b",
+                              "Audio TTS · demo ctx 131.1k",
+                              "tts",
+                              StatusTone.Ok),
+                          ModuleRow(
+                              "demo-parakeet-tdt-0.6b",
+                              "Audio STT · demo ctx 131.1k",
+                              "stt",
+                              StatusTone.Ok),
                       ),
               ),
       )
