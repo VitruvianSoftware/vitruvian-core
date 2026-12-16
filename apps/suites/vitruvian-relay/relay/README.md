@@ -90,7 +90,13 @@ reach the computer the panel came from, so the relay remembers, for each
 person's session, which computer last ran a tool that names a panel, and sends
 a later call with no `device` there when the tool is **only for panels**
 (`_meta.ui.visibility` lists `app` and not `model`) and the panel's tool ran
-within the last 10 minutes. desktop-commander 0.3.6's follow-up tools carry no
+within the last 10 minutes (the 10 minutes start again when the panel's tool
+finishes without an error, and with each follow-up that is sent on, so a long
+review is not cut off; a panel call that is refused, limited, unroutable or
+ends in an error leaves nothing remembered). Whether a tool names a panel is
+read from the list of the computer it goes to. Each person keeps at most 64
+sessions, their oldest going first, so one person cannot push out another's.
+desktop-commander 0.3.6's follow-up tools carry no
 `resourceUri` (only that `visibility`), so the session's most recent panel is
 the only link there is. Not followed: a tool the model also calls, even one
 that names the same panel; a call that names its `device`; a computer that is

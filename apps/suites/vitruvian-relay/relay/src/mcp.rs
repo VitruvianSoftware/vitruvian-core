@@ -112,6 +112,9 @@ const RELAY_PANELS: &str = "ui://relay/";
 const PANEL_FOLLOW: Duration = Duration::from_secs(600);
 /// The most panel computers remembered at once, across all sessions.
 const MAX_PANEL_ROUTES: usize = 4096;
+/// The most one person has remembered at once (their oldest go first), so
+/// one person's sessions can never push out another's.
+const MAX_PANEL_ROUTES_PER_PERSON: usize = 64;
 /// What an AI app is told when the computer's connector is too old to serve
 /// panels.
 const OLD_CONNECTOR: &str =
@@ -468,9 +471,29 @@ pub struct Mcp {
     /// names a panel, and when: where the panel's own tools go next
     /// ([`Mcp::panel_computer`]). Keyed by the person as well as the
     /// session, so one person's session can never steer another's call.
-    panel_routes: Mutex<HashMap<(String, String), (String, Instant)>>,
+    panel_routes: Mutex<HashMap<(String, String), PanelRoute>>,
+    /// Numbers each memory made, so a call can take back its own.
+    panel_seq: std::sync::atomic::AtomicU64,
     /// How long a remembered panel computer is used ([`PANEL_FOLLOW`]).
     panel_follow: Duration,
+}
+
+/// The computer a session's panel came from, when that was last confirmed,
+/// and which memory it is.
+#[derive(Clone)]
+struct PanelRoute {
+    device: String,
+    at: Instant,
+    seq: u64,
+}
+
+/// A memory a call made, for it to take back if the call fails.
+struct PanelMemory {
+    subject: String,
+    session: String,
+    seq: u64,
+    /// What was remembered before, put back on a take-back.
+    before: Option<PanelRoute>,
 }
 
 /// Removes a call's entry when its request ends, however it ends.
@@ -702,6 +725,7 @@ impl Mcp {
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
             status: None,
             panel_routes: Mutex::new(HashMap::new()),
+            panel_seq: std::sync::atomic::AtomicU64::new(0),
             panel_follow: PANEL_FOLLOW,
         }
     }
@@ -1095,28 +1119,87 @@ impl Mcp {
         tools.into_iter().find(|t| t.name == tool)
     }
 
-    /// Remembers that `device` ran a panel's tool in this session.
-    fn remember_panel_computer(&self, subject: &str, session: &str, device: &str) {
+    /// Remembers that `device` ran a panel's tool in this session. `None`
+    /// when there is no room for it (the table is full of other people's
+    /// live entries and this person has none to give up).
+    fn remember_panel_computer(
+        &self,
+        subject: &str,
+        session: &str,
+        device: &str,
+    ) -> Option<PanelMemory> {
         let now = Instant::now();
+        let window = self.panel_follow;
+        let key = (subject.to_string(), session.to_string());
         let mut routes = self.panel_routes.lock().unwrap();
-        if routes.len() >= MAX_PANEL_ROUTES {
-            let window = self.panel_follow;
-            routes.retain(|_, (_, at)| now.duration_since(*at) < window);
+        let before = routes.get(&key).cloned();
+        // This person's own, oldest first out: one person cannot push out
+        // another's.
+        let oldest_of_theirs = |routes: &HashMap<(String, String), PanelRoute>| {
+            routes
+                .iter()
+                .filter(|((s, _), _)| s == subject)
+                .min_by_key(|(_, r)| r.at)
+                .map(|(k, _)| k.clone())
+        };
+        if before.is_none() {
+            let theirs = routes.keys().filter(|(s, _)| s == subject).count();
+            if theirs >= MAX_PANEL_ROUTES_PER_PERSON {
+                if let Some(k) = oldest_of_theirs(&routes) {
+                    routes.remove(&k);
+                }
+            }
             if routes.len() >= MAX_PANEL_ROUTES {
-                // Still full of live ones: make room by dropping the oldest.
-                if let Some(oldest) = routes
-                    .iter()
-                    .min_by_key(|(_, (_, at))| *at)
-                    .map(|(k, _)| k.clone())
-                {
-                    routes.remove(&oldest);
+                routes.retain(|_, r| now.duration_since(r.at) < window);
+            }
+            if routes.len() >= MAX_PANEL_ROUTES {
+                // Still full of live entries: only this person's own can go.
+                let k = oldest_of_theirs(&routes)?;
+                routes.remove(&k);
+            }
+        }
+        let seq = self
+            .panel_seq
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1;
+        routes.insert(
+            key,
+            PanelRoute {
+                device: device.to_string(),
+                at: now,
+                seq,
+            },
+        );
+        Some(PanelMemory {
+            subject: subject.to_string(),
+            session: session.to_string(),
+            seq,
+            before,
+        })
+    }
+
+    /// The call that made `memory` has finished: it worked, so its time is
+    /// stamped again (the panel's tool can take a while), or it did not, so
+    /// what it remembered is taken back (only if nothing newer has replaced
+    /// it).
+    fn settle_panel_memory(&self, memory: &PanelMemory, worked: bool) {
+        let key = (memory.subject.clone(), memory.session.clone());
+        let mut routes = self.panel_routes.lock().unwrap();
+        let Some(now) = routes.get_mut(&key).filter(|r| r.seq == memory.seq) else {
+            return;
+        };
+        if worked {
+            now.at = Instant::now();
+        } else {
+            match &memory.before {
+                Some(b) => {
+                    routes.insert(key, b.clone());
+                }
+                None => {
+                    routes.remove(&key);
                 }
             }
         }
-        routes.insert(
-            (subject.to_string(), session.to_string()),
-            (device.to_string(), now),
-        );
     }
 
     /// Where a call that names no computer goes when it is for a tool only a
@@ -1140,11 +1223,24 @@ impl Mcp {
         let session = session?;
         let device = {
             let routes = self.panel_routes.lock().unwrap();
-            let (device, at) = routes.get(&(caller.subject.clone(), session.to_string()))?;
-            (at.elapsed() < self.panel_follow).then(|| device.clone())?
+            let route = routes.get(&(caller.subject.clone(), session.to_string()))?;
+            (route.at.elapsed() < self.panel_follow).then(|| route.device.clone())?
         };
         match self.resolve_device(&caller.subject, &device).await {
-            Resolved::Found(d) if self.registry.tools(&d).is_some() => Some(d),
+            Resolved::Found(d) if self.registry.tools(&d).is_some() => {
+                // The panel is still in use: its window starts again.
+                if let Some(route) = self
+                    .panel_routes
+                    .lock()
+                    .unwrap()
+                    .get_mut(&(caller.subject.clone(), session.to_string()))
+                {
+                    if route.device == d {
+                        route.at = Instant::now();
+                    }
+                }
+                Some(d)
+            }
             _ => None,
         }
     }
@@ -1507,11 +1603,13 @@ impl Mcp {
                 }
             },
         };
-        if let (Some(d), Some(s)) = (&def, session) {
-            if announced_panel(d).is_some() && self.registry.tools(&target).is_some() {
-                self.remember_panel_computer(&caller.subject, s, &target);
-            }
-        }
+        // Whether this call names a panel is read from the list of the
+        // computer it goes to (its tools may differ from this connection's).
+        let names_a_panel = self.registry.tools(&target).is_some_and(|tools| {
+            tools
+                .iter()
+                .any(|t| t.name == tool && announced_panel(t).is_some())
+        });
         // From here the call is for `target`: its log row, its retry key, its
         // approval waiting text and its offline answer all say so.
         let device_id = target.as_str();
@@ -1571,6 +1669,13 @@ impl Mcp {
             // join: it did not start anything, so give the place back.
             self.limiter.refund(&caller.subject);
         }
+        // The call is accepted and on its way to the computer: only now is
+        // the panel's computer remembered (a refused, limited or unroutable
+        // call leaves nothing behind).
+        let panel_memory = match session {
+            Some(s) if names_a_panel => self.remember_panel_computer(&caller.subject, s, device_id),
+            _ => None,
+        };
         let mut waiting = Waiting {
             parked: &self.parked,
             id: joined.request_id.clone(),
@@ -1597,6 +1702,9 @@ impl Mcp {
         };
         match ended {
             Ended::Cancelled => {
+                if let Some(m) = &panel_memory {
+                    self.settle_panel_memory(m, false);
+                }
                 log.outcome = "cancelled";
                 waiting.cancel();
                 rpc_error(id, -32800, "Request cancelled")
@@ -1617,6 +1725,10 @@ impl Mcp {
                 )
             }
             Ended::Finished(outcome_) => {
+                if let Some(m) = &panel_memory {
+                    let worked = matches!(&outcome_, Ok(r) if !r.is_error);
+                    self.settle_panel_memory(m, worked);
+                }
                 *delivery = Some(waiting.deliver());
                 match outcome_ {
                     Ok(r) => {
@@ -3074,6 +3186,26 @@ mod tests {
             tool: &str,
             args: Value,
         ) -> &'static str {
+            let (got, answer) = self
+                .call_as(who, endpoint, session, id, tool, args, false)
+                .await;
+            assert_eq!(answer["result"]["isError"], false, "{answer}");
+            got
+        }
+
+        /// [`Panels::call`], answered as the computer chooses: an error
+        /// result (a refusal on the Mac, say) or not. Gives the answer too.
+        #[allow(clippy::too_many_arguments)]
+        async fn call_as(
+            &mut self,
+            who: Caller,
+            endpoint: &'static str,
+            session: &'static str,
+            id: u64,
+            tool: &str,
+            args: Value,
+            is_error: bool,
+        ) -> (&'static str, Value) {
             let m = self.m.clone();
             let body = tool_call(id, tool, args);
             let asking = tokio::spawn(async move {
@@ -3099,13 +3231,11 @@ mod tests {
                 CallResult {
                     call_id: call.call_id,
                     content: json!([{"type": "text", "text": got}]),
-                    is_error: false,
+                    is_error,
                     truncated: false,
                 },
             );
-            let answer = asking.await.unwrap();
-            assert_eq!(answer["result"]["isError"], false, "{answer}");
-            got
+            (got, asking.await.unwrap())
         }
     }
 
@@ -3346,7 +3476,7 @@ mod tests {
         );
         // A remembered computer that is not the person's own is never used,
         // even if it were put there.
-        p.m.remember_panel_computer("alice", "s9", "b1");
+        p.m.remember_panel_computer("alice", "s9", "b1").unwrap();
         assert_eq!(
             p.call(
                 caller(),
@@ -3446,5 +3576,278 @@ mod tests {
             asking.await.unwrap()["result"]["contents"][0]["text"],
             "<p>x</p>"
         );
+    }
+
+    fn remembered(m: &Mcp) -> Vec<(String, String, String)> {
+        let mut all: Vec<_> = m
+            .panel_routes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|((who, session), r)| (who.clone(), session.clone(), r.device.clone()))
+            .collect();
+        all.sort();
+        all
+    }
+
+    /// Each call that lands (a follow-up) and each panel tool that finishes
+    /// starts the 10 minutes again: a review can go on longer than the
+    /// window, one step after another.
+    #[tokio::test]
+    async fn the_window_starts_again_with_each_follow_up_and_when_the_panels_tool_finishes() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m.with_panel_follow(Duration::from_millis(400)), reg).await;
+        // Follow-ups: 250 ms apart, 500 ms in all (over the window).
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            1,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                2,
+                "approve_reviewed_call",
+                json!({"n": 1})
+            )
+            .await,
+            "d2"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s1",
+                3,
+                "approve_reviewed_call",
+                json!({"n": 2})
+            )
+            .await,
+            "d2"
+        );
+
+        // A panel's tool that takes a while: the window starts when it ends.
+        let m2 = p.m.clone();
+        let body = tool_call(
+            10,
+            "review_device_call",
+            json!({"device": "d2", "slow": true}),
+        );
+        let asking =
+            tokio::spawn(
+                async move { m2.handle(&body, "d1", &caller(), Some("s2")).await.unwrap() },
+            );
+        let call = loop {
+            if let Ok(ToConnector::Call(c)) = p.rx.get_mut("d2").unwrap().try_recv() {
+                break c;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        p.reg.complete(
+            "d2",
+            p.conn["d2"],
+            CallResult {
+                call_id: call.call_id,
+                content: json!([]),
+                is_error: false,
+                truncated: false,
+            },
+        );
+        asking.await.unwrap();
+        // 300 ms after it started it ended; 250 ms after that is 550 ms
+        // from the start, but only 250 ms from the end.
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert_eq!(
+            p.call(
+                caller(),
+                "d1",
+                "s2",
+                11,
+                "approve_reviewed_call",
+                json!({"n": 3})
+            )
+            .await,
+            "d2"
+        );
+    }
+
+    /// Only a call that was accepted and ran leaves a memory: a refusal, a
+    /// limit, an unknown computer or an error from the computer leaves none
+    /// (and an earlier memory is kept).
+    #[tokio::test]
+    async fn a_panel_call_that_does_not_run_leaves_no_memory() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m.with_rate_limit(RateLimit::new(1, 2)), reg).await;
+        // Unknown computer: refused before anything is sent.
+        let r = ask(
+            &p.m,
+            tool_call(1, "review_device_call", json!({"device": "nowhere"})),
+        )
+        .await;
+        assert_eq!(r["result"]["isError"], true);
+        assert!(remembered(&p.m).is_empty());
+        // The computer answers with an error (a refusal on the Mac).
+        let (on, _) = p
+            .call_as(
+                caller(),
+                "d1",
+                "s1",
+                2,
+                "review_device_call",
+                json!({"device": "d2"}),
+                true,
+            )
+            .await;
+        assert_eq!(on, "d2");
+        assert!(remembered(&p.m).is_empty(), "{:?}", remembered(&p.m));
+        // Over the call limit: refused by the relay (two places were
+        // spent above, since the unknown computer spends one as well).
+        let r = ask(
+            &p.m,
+            tool_call(3, "review_device_call", json!({"device": "d2", "n": 3})),
+        )
+        .await;
+        assert_eq!(r["result"]["content"][0]["text"], RATE_LIMITED_MESSAGE);
+        assert!(remembered(&p.m).is_empty());
+        assert!(p.rx.get_mut("d2").unwrap().try_recv().is_err());
+    }
+
+    /// An error from a later panel tool call does not wipe what an earlier
+    /// good one left.
+    #[tokio::test]
+    async fn a_failed_panel_call_gives_back_the_earlier_memory() {
+        let (m, reg) = mcp_with_devices().await;
+        let mut p = panels(m, reg).await;
+        p.call(
+            caller(),
+            "d1",
+            "s1",
+            1,
+            "review_device_call",
+            json!({"device": "d2"}),
+        )
+        .await;
+        p.call_as(
+            caller(),
+            "d1",
+            "s1",
+            2,
+            "review_device_call",
+            json!({"n": 2}),
+            true,
+        )
+        .await;
+        assert_eq!(
+            remembered(&p.m),
+            [("alice".into(), "s1".into(), "d2".into())]
+        );
+        assert_eq!(
+            p.call(caller(), "d1", "s1", 3, "approve_reviewed_call", json!({}))
+                .await,
+            "d2"
+        );
+    }
+
+    /// Whether a call names a panel is read from the computer it goes to.
+    #[tokio::test]
+    async fn the_target_computers_list_decides_whether_a_call_names_a_panel() {
+        let (m, reg) = mcp_with_devices().await;
+        let m = Arc::new(m);
+        let (tx1, _rx1) = mpsc::channel(8);
+        // d1 lists `review_device_call` with no panel; d2 lists it with one.
+        reg.connect(
+            "d1",
+            vec![ToolDef {
+                name: "review_device_call".into(),
+                description: "".into(),
+                input_schema: json!({"type": "object"}),
+                ..Default::default()
+            }],
+            tx1,
+        );
+        let (tx2, mut rx2) = mpsc::channel(8);
+        let c2 = reg.connect("d2", review_tools(), tx2);
+        let asking = {
+            let m = m.clone();
+            tokio::spawn(async move {
+                m.handle(
+                    &tool_call(1, "review_device_call", json!({"device": "d2"})),
+                    "d1",
+                    &caller(),
+                    Some("s1"),
+                )
+                .await
+                .unwrap()
+            })
+        };
+        let Some(ToConnector::Call(call)) = rx2.recv().await else {
+            panic!()
+        };
+        reg.complete(
+            "d2",
+            c2,
+            CallResult {
+                call_id: call.call_id,
+                content: json!([]),
+                is_error: false,
+                truncated: false,
+            },
+        );
+        asking.await.unwrap();
+        // This connection's own list names no panel; d2's does.
+        assert_eq!(remembered(&m), [("alice".into(), "s1".into(), "d2".into())]);
+    }
+
+    /// One person's sessions cannot push out another's: theirs are capped
+    /// (the oldest go first), and when the whole table is full only the
+    /// person making the new one gives something up.
+    #[tokio::test]
+    async fn one_persons_remembered_sessions_never_push_out_anothers() {
+        let (m, _) = mcp_with_devices().await;
+        m.remember_panel_computer("bob", "bs", "b1").unwrap();
+        for n in 0..(MAX_PANEL_ROUTES_PER_PERSON + 6) {
+            m.remember_panel_computer("alice", &format!("s{n}"), "d1")
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let all = remembered(&m);
+        let alices: Vec<_> = all.iter().filter(|(who, _, _)| who == "alice").collect();
+        assert_eq!(alices.len(), MAX_PANEL_ROUTES_PER_PERSON);
+        // Her oldest went; her newest stayed; Bob's is untouched.
+        assert!(!alices.iter().any(|(_, s, _)| s == "s0"));
+        assert!(alices
+            .iter()
+            .any(|(_, s, _)| s == &format!("s{}", MAX_PANEL_ROUTES_PER_PERSON + 5)));
+        assert!(all.contains(&("bob".into(), "bs".into(), "b1".into())));
+
+        // A full table: someone with none of their own to give up is not
+        // remembered, and nobody else's entry is dropped for them.
+        let (m, _) = mcp_with_devices().await;
+        for person in 0..(MAX_PANEL_ROUTES / MAX_PANEL_ROUTES_PER_PERSON) {
+            for n in 0..MAX_PANEL_ROUTES_PER_PERSON {
+                m.remember_panel_computer(&format!("p{person}"), &format!("s{n}"), "d")
+                    .unwrap();
+            }
+        }
+        assert_eq!(m.panel_routes.lock().unwrap().len(), MAX_PANEL_ROUTES);
+        assert!(m.remember_panel_computer("newcomer", "s", "d").is_none());
+        assert_eq!(m.panel_routes.lock().unwrap().len(), MAX_PANEL_ROUTES);
+        // One who has some gives up their own oldest.
+        m.remember_panel_computer("p0", "extra", "d").unwrap();
+        assert_eq!(m.panel_routes.lock().unwrap().len(), MAX_PANEL_ROUTES);
+        assert!(m
+            .panel_routes
+            .lock()
+            .unwrap()
+            .contains_key(&("p1".to_string(), "s0".to_string())));
     }
 }

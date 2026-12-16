@@ -748,11 +748,15 @@ async fn start_connector_as(
 /// the person's online computers' tools instead.)
 async fn until_online(mcp: &Mcp) {
     let end = Instant::now() + WAIT;
+    let mut asked: Option<Instant> = None;
     loop {
-        // `tools/list` has no limit of its own; `list_devices` has (60 a
-        // minute, a burst of 20), so it is asked only once there are tools,
-        // and not faster than that bucket refills a few times over.
-        if !mcp.tool_names().await.is_empty() {
+        // `tools/list` has no limit of its own, so it is polled quickly.
+        // `list_devices` is limited (60 a minute, a burst of 20), so once
+        // there are tools it is asked at most once a second.
+        if !mcp.tool_names().await.is_empty()
+            && asked.is_none_or(|at| at.elapsed() >= Duration::from_secs(1))
+        {
+            asked = Some(Instant::now());
             let (text, _) = mcp.call("list_devices", json!({})).await;
             let listed: Value = serde_json::from_str(&text).expect("list_devices answers JSON");
             let online = listed["devices"]
