@@ -27,7 +27,7 @@
 # The app verifies it with the same public key before it downloads anything.
 #
 # It also publishes the Vitruvian Userkit catalog (catalog/userkit/):
-# //catalog/userkit:publish writes its index.json and each item's code file
+# catalog/userkit/tools/publish.mjs writes its index.json and each item's code file
 # into apps/web/vitruviansoftware-dev/userkit/catalog/ (and removes items no
 # longer listed), and the same key signs that index.json. Userkit verifies the
 # index with the public key it is built with, then each file against the
@@ -49,6 +49,13 @@
 # commit it pushed, so the queue merges it once those checks pass
 # (//tools/ci:site_pr_automerge). Not when a person holds it with
 # do-not-automerge or needs-human, or leaves it a draft.
+#
+# No Bazel: the job builds the signer (catalog/src, std and vitruvian-pycompat
+# only) with the runner's rustc through rustc-build.sh, which
+# //packages/pycompat/vitruvian-pycompat:rustc_build_test proves on each PR;
+# runs the Userkit publish step with the runner's Node (node: built-ins only);
+# and builds site_pr_automerge with build-ci-tool, which
+# //tools/ci:build_ci_tool_test proves.
 name: catalog-publish
 
 on:
@@ -81,21 +88,36 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
+      # The crate must be named catalog (sign.rs calls catalog::sign::main),
+      # so rustc-build.sh writes $RUNNER_TEMP/catalog; rename it for clarity.
+      - name: Build the catalog signer
+        run: |
+          set -euo pipefail
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" catalog \
+            catalog/src/lib.rs catalog/src/bin/sign.rs -O
+          mv "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/catalog_sign"
+
+      - name: Build site_pr_automerge
+        id: site-pr-automerge-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: site_pr_automerge
 
       - name: Sign the catalog
         env:
           CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
         run: |
           set -euo pipefail
-          bazel run //catalog:sign -- --out apps/web/vitruviansoftware-dev/tools/catalog
-          # --catalog is read from where bazel run starts, so give it a full path.
-          bazel run //catalog:sign -- --catalog "$PWD/catalog/android/vitruvian-remote.json" \
+          sign="$RUNNER_TEMP/catalog_sign"
+          # Every --catalog named in full, so none depends on the signer's
+          # default or on where it starts.
+          "$sign" --catalog "$PWD/catalog/tools.json" \
+            --out apps/web/vitruviansoftware-dev/tools/catalog
+          "$sign" --catalog "$PWD/catalog/android/vitruvian-remote.json" \
             --out apps/web/vitruviansoftware-dev/updates/android
           # The Userkit catalog: its files first, then the signature of its index.
-          bazel run //catalog/userkit:publish -- --out apps/web/vitruviansoftware-dev/userkit/catalog
-          bazel run //catalog:sign -- --catalog "$PWD/catalog/userkit/index.json" \
+          node catalog/userkit/tools/publish.mjs --out apps/web/vitruviansoftware-dev/userkit/catalog
+          "$sign" --catalog "$PWD/catalog/userkit/index.json" \
             --out apps/web/vitruviansoftware-dev/userkit/catalog
 
       - name: Mint App token for PR operations
@@ -113,6 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
+          SITE_PR_AUTOMERGE: ${{ steps.site-pr-automerge-bin.outputs.path }}
         run: |
           set -euo pipefail
           site=apps/web/vitruviansoftware-dev/tools/catalog
@@ -136,7 +159,7 @@ jobs:
 
           # Off before the push: an arming made for an earlier commit must not
           # carry this one. It is armed again below, at this commit only.
-          bazel run //tools/ci:site_pr_automerge -- disarm --branch "$branch"
+          "$SITE_PR_AUTOMERGE" disarm --branch "$branch"
 
           git checkout -B "$branch"
           git commit -m "chore(site): publish the signed tool catalog"
@@ -154,4 +177,4 @@ jobs:
             gh pr create --title "chore(site): publish the signed tool catalog" --body "$body" --base main --head "$branch"
           fi
 
-          bazel run //tools/ci:site_pr_automerge -- arm --branch "$branch" --sha "$sha"
+          "$SITE_PR_AUTOMERGE" arm --branch "$branch" --sha "$sha"

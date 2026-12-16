@@ -79,8 +79,25 @@ jobs:
           # and every unit would report UNKNOWN.
           fetch-depth: 0
 
+      # Still needed: the detector runs bazel query/build/info for the units'
+      # metadata, and the engine runs target-determinator with bazel.
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
+
+      # Both tools built with the runner's rustc (//tools/ci:build_ci_tool_test
+      # proves this build), not `bazel run`: outside Bazel there are no
+      # runfiles, so the detector is handed the engine by DEPLOY_AFFECTED_BIN.
+      - name: Build deploy_affected
+        id: deploy-affected-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: deploy_affected
+
+      - name: Build delivery_drift
+        id: delivery-drift-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: delivery_drift
 
       - name: Check every delivery unit against main
         id: drift
@@ -88,11 +105,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}
+          DELIVERY_DRIFT_BIN: ${{ steps.delivery-drift-bin.outputs.path }}
         # set +e: a non-zero exit is the SIGNAL here, not a runner failure.
+        # DEPLOY_AFFECTED_BIN is spelled out on the command so the engine
+        # handoff is visible (and //tools/ci:build_ci_tool_test checks it is
+        # read); without it the detector exits 2, it never guesses.
         run: |
           set +e -u -o pipefail
-          DRIFT_RESULT_FILE="$GITHUB_OUTPUT" DRIFT_SUMMARY_FILE="$RUNNER_TEMP/drift-summary.md" \
-            bazel run //tools/ci:delivery_drift | tee "$RUNNER_TEMP/drift.out"
+          DEPLOY_AFFECTED_BIN="$DEPLOY_AFFECTED_BIN" \
+            DRIFT_RESULT_FILE="$GITHUB_OUTPUT" DRIFT_SUMMARY_FILE="$RUNNER_TEMP/drift-summary.md" \
+            "$DELIVERY_DRIFT_BIN" | tee "$RUNNER_TEMP/drift.out"
           echo "rc=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
 
       # Always, so a crash or a failed setup still leaves a verdict (failure),

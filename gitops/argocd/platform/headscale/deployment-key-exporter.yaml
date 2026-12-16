@@ -42,7 +42,7 @@ spec:
       annotations:
         # exporter.py is read once at start, and a ConfigMap edit alone does
         # not restart the pod. Bump this with every exporter.py change.
-        vitruvian.dev/key-exporter-code-version: "1"
+        vitruvian.dev/key-exporter-code-version: "2"
     spec:
       # Wired nodes only: Docker Hub pulls time out on the WiFi nodes (see
       # alertmanager-ntfy-bridge/deployment.yaml).
