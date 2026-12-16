@@ -141,8 +141,13 @@ jobs:
     concurrency:
       group: vitruvian-remote-publish-${{ inputs.tag || needs.release-please.outputs.tag_name }}
       cancel-in-progress: false
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    # No BUILDBUDDY_API_KEY here, and no remote cache. The publisher
+    # (tools/src/publish.rs) starts its own `bazel build`, `info` and
+    # `cquery` with fixed flags, so nothing this workflow passes reaches
+    # them, and it never read the key. The APK it signs is then built only
+    # from this checkout, never from results another run uploaded to the
+    # shared cache, and the job that holds the release key holds no other
+    # secret it does not use.
     steps:
       - name: Refuse anything but a Vitruvian Remote release tag
         env:
@@ -208,7 +213,20 @@ jobs:
           TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
           VERSION: ${{ needs.release-please.outputs.version || '' }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bazel run //apps/mobile/vitruvian-remote/macmenu:publish-tool
+        # publish-tool passes --config=macos-app (and, with the key,
+        # --config=remotecache-ci) to the builds it starts itself
+        # (scripts/src/publish_tool/lib.rs, build_bazel_flags). Building
+        # publish-tool with the same configs links it with Xcode's clang
+        # instead of the hermetic LLVM toolchain, so the Mac never downloads
+        # LLVM for one small Rust program, and it is the configuration
+        # bazel-repo-cache.yaml warms and verifies this target with.
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          if [[ -n "${BUILDBUDDY_API_KEY:-}" ]]; then
+            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run --config=macos-app ${cache_flags[@]+"${cache_flags[@]}"} //apps/mobile/vitruvian-remote/macmenu:publish-tool
 
   # The release's last word, and not the publishing scripts': ask GitHub what
   # the release holds. Vitruvian Speaker 1.12.0 and 1.13.0 were published with no
@@ -278,9 +296,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # For //tools/format and //tools/ci:site_pr_automerge.
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
+      # No Bazel on this job: site_pr_automerge is built with the runner's
+      # rustc, and the feed is laid out by prettier run with the runner's node
+      # (the step below), so the job does not wait on a Bazel setup to write
+      # one small file.
+      - name: Build //tools/ci:site_pr_automerge (no Bazel on this job)
+        id: site-pr-automerge-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: site_pr_automerge
 
       - name: Mint App token for PR operations
         id: app-token
@@ -325,7 +349,29 @@ jobs:
           fi
           cp "${feed}" "${current}"
           # prettier's layout, so the pull request passes the format check.
-          bazel run //tools/format -- "${current}"
+          # The same prettier //tools/format runs: the one version
+          # pnpm-lock.yaml pins, refused unless npm's tarball has the sha512
+          # the lock records, with the repo's config and ignore file. jq,
+          # JSON.stringify and json.dumps are not substitutes: they put a
+          # short "notes" array on four lines where prettier keeps it on one,
+          # and they cannot measure display width as prettier does.
+          pins="$(awk '/^  prettier@[0-9][^:]*:$/ { v = $1; sub(/^prettier@/, "", v); sub(/:$/, "", v); getline; if (match($0, /integrity: sha512-[^},]*/)) print v, substr($0, RSTART + 11, RLENGTH - 11) }' pnpm-lock.yaml)"
+          if [[ -z "${pins}" || "$(wc -l <<<"${pins}")" -ne 1 ]]; then
+            echo "::error::pnpm-lock.yaml should pin exactly one prettier with a sha512; found: ${pins:-none}"
+            exit 1
+          fi
+          read -r prettier_version prettier_sha512 <<<"${pins}"
+          prettier_dir="$(mktemp -d)"
+          (cd "${prettier_dir}" && npm pack --silent "prettier@${prettier_version}" >/dev/null)
+          tarball="${prettier_dir}/prettier-${prettier_version}.tgz"
+          got="sha512-$(openssl dgst -sha512 -binary "${tarball}" | openssl base64 -A)"
+          if [[ "${got}" != "${prettier_sha512}" ]]; then
+            echo "::error::npm served prettier ${prettier_version} as ${got}; pnpm-lock.yaml pins ${prettier_sha512}"
+            exit 1
+          fi
+          tar -xzf "${tarball}" -C "${prettier_dir}"
+          node "${prettier_dir}/package/bin/prettier.cjs" --config prettier.config.cjs \
+            --ignore-path .prettierignore --log-level=warn --write "${current}"
           echo "write=true" >> "${GITHUB_OUTPUT}"
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
@@ -337,6 +383,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERSION: ${{ steps.feed.outputs.version }}
+          SITE_PR_AUTOMERGE: ${{ steps.site-pr-automerge-bin.outputs.path }}
         run: |
           set -euo pipefail
           file=catalog/android/vitruvian-remote.json
@@ -349,7 +396,7 @@ jobs:
           git config user.name "vitruvian-wren-agent[bot]"
           git config user.email "314429222+vitruvian-wren-agent[bot]@users.noreply.github.com"
           gh auth setup-git
-          bazel run //tools/ci:site_pr_automerge -- disarm --branch "${branch}"
+          "${SITE_PR_AUTOMERGE}" disarm --branch "${branch}"
           git checkout -B "${branch}"
           git commit -m "chore(catalog): Vitruvian Remote ${VERSION} update feed"
           git push -f origin "${branch}"
@@ -365,4 +412,4 @@ jobs:
             gh pr create --title "chore(catalog): Vitruvian Remote ${VERSION} update feed" \
               --body "${body}" --base main --head "${branch}"
           fi
-          bazel run //tools/ci:site_pr_automerge -- arm --branch "${branch}" --sha "${sha}"
+          "${SITE_PR_AUTOMERGE}" arm --branch "${branch}" --sha "${sha}"
