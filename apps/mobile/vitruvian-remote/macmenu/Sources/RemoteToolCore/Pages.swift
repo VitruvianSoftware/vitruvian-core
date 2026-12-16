@@ -164,6 +164,8 @@ public enum RemotePages {
         public var ruleMirrorDraft: Bool
         public var rulePauseMediaDraft: Bool
         public var ruleMuteMacDraft: Bool
+        /// Whether a phone-mirroring window is open (docs/phone-mirror.md).
+        public var mirroring: Bool
 
         public init(
             profile: RemoteProfile,
@@ -218,7 +220,8 @@ public enum RemotePages {
             rulePackageDraft: String = "",
             ruleMirrorDraft: Bool = true,
             rulePauseMediaDraft: Bool = false,
-            ruleMuteMacDraft: Bool = false
+            ruleMuteMacDraft: Bool = false,
+            mirroring: Bool = false
         ) {
             self.profile = profile
             self.role = role
@@ -273,6 +276,7 @@ public enum RemotePages {
             self.ruleMirrorDraft = ruleMirrorDraft
             self.rulePauseMediaDraft = rulePauseMediaDraft
             self.ruleMuteMacDraft = ruleMuteMacDraft
+            self.mirroring = mirroring
         }
     }
 
@@ -303,6 +307,10 @@ public enum RemotePages {
         public static let islandDismissFindMac = "islandDismissFindMac"
         public static let islandPingPhone = "islandPingPhone"
         public static let islandRingPhone = "islandRingPhone"
+        public static let islandMirrorPhone = "islandMirrorPhone"
+        public static let islandShowPhoneApps = "islandShowPhoneApps"
+        public static let islandStopMirroring = "islandStopMirroring"
+        public static let islandMirrorPairField = "islandMirrorPairField"
         public static let islandShareFile = "islandShareFile"
         public static let islandShareFinderOrClipboard = "islandShareFinderOrClipboard"
         public static let islandOpenSMS = "islandOpenSMS"
@@ -608,6 +616,21 @@ public enum RemotePages {
                     )
                 }
                 blocks.append(divider())
+            }
+            blocks.append(button(Block.islandMirrorPhone, .plain(state.mirroring ? "Show Mirror Window" : "Mirror Phone")))
+            if state.mirroring {
+                blocks.append(button(Block.islandShowPhoneApps, .plain("Show Phone Apps")))
+                blocks.append(button(Block.islandStopMirroring, .plain("Stop Mirroring")))
+            } else {
+                blocks.append(
+                    field(
+                        Block.islandMirrorPairField,
+                        title: .plain("Pair for mirroring, once: on the phone, Wireless debugging → Pair device with pairing code"),
+                        placeholder: .plain("192.168.1.20:37123 123456"),
+                        submitTitle: state.offersComposer ? .plain("Pair") : nil,
+                        clearOnSubmit: state.offersComposer
+                    )
+                )
             }
             blocks.append(
                 button(

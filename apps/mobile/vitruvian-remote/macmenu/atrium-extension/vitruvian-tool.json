@@ -95,6 +95,16 @@
         ]
       },
       {
+        "id": "mirrorPhone",
+        "title": {
+          "en": "Mirror the phone on this Mac"
+        },
+        "icon": "iphone",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
         "id": "ringPhone",
         "title": {
           "en": "Ring paired phone"
