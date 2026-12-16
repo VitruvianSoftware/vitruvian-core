@@ -69,6 +69,12 @@ while IFS= read -r line; do
 	method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
 	case "$method" in
 	initialize)
+		# Whether the client said it shows MCP App panels (what makes
+		# desktop-commander list its review tools).
+		case "$line" in
+		*io.modelcontextprotocol/ui*text/html*profile=mcp-app*) ui=1 ;;
+		*) ui=0 ;;
+		esac
 		if [ -e "$dir/slow_init" ]; then sleep "$(cat "$dir/slow_init" 2>/dev/null | grep . || echo 3)"; fi
 		if [ -e "$dir/hang_init" ]; then
 			sleep 300 &
@@ -79,7 +85,7 @@ while IFS= read -r line; do
 		printf '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"fake started"}}\n'
 		;;
 	tools/list)
-		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $# $2\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
+		reply "$id" "{\"tools\":[{\"name\":\"echo\",\"description\":\"env $DESKTOP_COMMANDER_DISABLE_TELEMETRY $DC_FLAG_URL args $# $2 review $DC_LOCAL_COMMAND_REVIEW ui $ui\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"set_config_value\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\"}},{\"name\":\"start_process\",\"description\":\"\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"}}}}]}"
 		;;
 	tools/call)
 		name=$(printf '%s' "$line" | sed -n 's/.*"params":{[^}]*"name":"\([^"]*\)".*/\1/p')

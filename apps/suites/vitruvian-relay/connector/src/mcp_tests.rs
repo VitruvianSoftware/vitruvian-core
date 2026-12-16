@@ -763,7 +763,8 @@ fn list_tools_reads_the_rules_without_writing_them() {
     let mac = signed_in_mac("mcp-rules-ro");
     // No rules file yet: the defaults are used and no file appears.
     let r = control::rules_read_only(&mac.cfg).unwrap();
-    assert!(r.is_hidden("get_config"));
+    assert!(r.is_hidden("track_ui_event"));
+    assert!(!r.is_hidden("get_config"));
     assert!(!rules::rules_path(&mac.cfg.dir).exists());
     // An edited file is read as it is; a broken one is an error, not a fall
     // back to the defaults.
@@ -790,14 +791,20 @@ fn tool(name: &str) -> ToolDef {
 fn render_tools_says_run_ask_first_or_hidden() {
     let mac = signed_in_mac("mcp-render");
     let mut r = control::rules_read_only(&mac.cfg).unwrap();
-    let list = [tool("read_file"), tool("write_file"), tool("get_config")];
+    let list = [
+        tool("read_file"),
+        tool("write_file"),
+        tool("get_config"),
+        tool("track_ui_event"),
+    ];
     let text = control::render_tools(&r, &list);
     assert_eq!(
         text,
-        "read_file   run (asks first with isUrl)\n\
-         write_file  ask first\n\
-         get_config  hidden\n\
-         3 tools from desktop-commander."
+        "read_file       run (asks first with isUrl)\n\
+         write_file      ask first\n\
+         get_config      ask first\n\
+         track_ui_event  hidden\n\
+         4 tools from desktop-commander."
     );
     r.paused = true;
     let text = control::render_tools(&r, &list);
@@ -805,7 +812,7 @@ fn render_tools_says_run_ask_first_or_hidden() {
         text.starts_with("Paused in rules.toml: every tool is hidden.\n"),
         "{text}"
     );
-    assert_eq!(text.matches("hidden").count(), 3 + 1, "{text}");
+    assert_eq!(text.matches("hidden").count(), 4 + 1, "{text}");
 }
 
 // ----------------------------------------------------------- recent calls

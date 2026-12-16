@@ -123,6 +123,7 @@ pub fn launch(engine: &Path, token: &str) -> Launch {
         program: engine.to_path_buf(),
         args: vec!["mcp-stdio".into()],
         env: vec![(TOKEN_ENV.to_string(), token.to_string())],
+        mcp_apps: false,
     }
 }
 

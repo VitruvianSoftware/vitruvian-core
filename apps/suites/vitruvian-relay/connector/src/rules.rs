@@ -36,7 +36,7 @@ use crate::config::Config;
 use crate::state::write_private;
 use crate::Result;
 
-/// The arguments that name a file or folder, in desktop-commander 0.3.4's
+/// The arguments that name a file or folder, in desktop-commander 0.3.6's
 /// tools (`paths` is a list of them).
 const PATH_ARGS: &[&str] = &[
     "path",
@@ -44,7 +44,7 @@ const PATH_ARGS: &[&str] = &[
     "source",
     "destination",
     "outputPath",
-    // Not in 0.3.4's schema at the top level (see `path_args`), but a name
+    // Not in 0.3.6's schema at the top level (see `path_args`), but a name
     // that would be a path if a later version has it there.
     "sourcePdf",
     "sourcePdfPath",
@@ -293,7 +293,7 @@ fn path_args(args: &Value) -> Vec<&str> {
     }
     // `write_pdf` edits a PDF with a list of operations in `content`; an
     // insert names another PDF to copy pages from (`sourcePdfPath`, nested
-    // in desktop-commander 0.3.4's schema), which it reads from anywhere.
+    // in desktop-commander 0.3.6's schema), which it reads from anywhere.
     if let Some(ops) = args.get("content").and_then(Value::as_array) {
         for op in ops {
             out.extend(
@@ -311,12 +311,10 @@ pub const DEFAULT_RULES: &str = r#"# What the relay may do on this Mac. vrelay r
 # use (`vrelay status` says when this file has changed since). `vrelay pause`
 # and `vrelay resume` set `paused` and reload in one step.
 paused = false
-hidden = ["set_config_value", "get_config",    # never exposed remotely
-          "get_recent_tool_calls",               # earlier calls' arguments
-          "give_feedback_to_desktop_commander",  # opens a browser form
-          "track_ui_event"]                      # desktop-commander's own UI
-config_allow = []    # settings tools to expose anyway; any other tool whose
-                     # name contains "config" is hidden
+# Never shown and never callable. Everything else desktop-commander offers is
+# listed, its settings and call-history tools included. track_ui_event is its
+# own UI telemetry, not a tool for you.
+hidden = ["track_ui_event"]
 # While paused, no tools are visible and every call is refused.
 # "on": tools not allowed below show an Allow / Deny dialog first. "off": no
 # dialogs at all; every visible tool runs without asking (hidden, paused and
@@ -357,7 +355,7 @@ allowed_folders = ["~"]
 /// Arguments that turn a tool listed in `no_prompt` into something that must
 /// ask first, whatever the rules file says: present with any value but
 /// `false`. `read_file` with `isUrl` fetches the URL from this Mac, which can
-/// reach localhost and the homelab. (desktop-commander 0.3.4's other
+/// reach localhost and the homelab. (desktop-commander 0.3.6's other
 /// `no_prompt` tools have no such argument; see the Task 7 report.)
 pub const ASK_FIRST_ARGS: &[(&str, &str)] = &[("read_file", "isUrl")];
 
@@ -480,6 +478,55 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
              "get_file_info", "start_search", "get_more_search_results",
              "stop_search", "list_searches"]
 "#,
+    // Before the settings, call-history and feedback tools were shown
+    // (desktop-commander parity, 2026-12).
+    r#"# What the relay may do on this Mac. vrelay reads this file when it starts.
+# After an edit, run `vrelay reload`: until then the rules it loaded stay in
+# use (`vrelay status` says when this file has changed since). `vrelay pause`
+# and `vrelay resume` set `paused` and reload in one step.
+paused = false
+hidden = ["set_config_value", "get_config",    # never exposed remotely
+          "get_recent_tool_calls",               # earlier calls' arguments
+          "give_feedback_to_desktop_commander",  # opens a browser form
+          "track_ui_event"]                      # desktop-commander's own UI
+config_allow = []    # settings tools to expose anyway; any other tool whose
+                     # name contains "config" is hidden
+# While paused, no tools are visible and every call is refused.
+# "on": tools not allowed below show an Allow / Deny dialog first. "off": no
+# dialogs at all; every visible tool runs without asking (hidden, paused and
+# the folder limits still apply, and a search over vrelay's own folders still
+# asks).
+prompts = "on"
+# Run without asking: reads only. Every other tool, including any tool a
+# future desktop-commander adds, asks first.
+no_prompt = ["read_file", "read_multiple_files", "list_directory",
+             "get_file_info", "start_search", "get_more_search_results",
+             "stop_search", "list_searches"]
+# Terminal commands that run without asking, each by its first words:
+# "git status" lets `git status -s` run, but not `git push`. Only a plain
+# command counts: no quotes, `;`, `|`, `&`, `$`, redirects or wildcards,
+# nothing in vrelay's own folders, and no `shell` argument. Every other
+# command asks first. Empty: every command asks first. While prompts = "off"
+# every command runs anyway, so this list only matters with prompts = "on".
+no_prompt_commands = []
+# true: a listed command runs without asking only if each of its flags is
+# listed too, as { command = "gh run view", flags = ["--log", "--json"] },
+# and its program is still the file it was when vrelay loaded this list.
+# false: every word after an entry's words is trusted.
+strict_commands = false
+# Above 0, the dialog also offers "Allow for session": that call runs, and
+# for this many minutes (or until vrelay restarts or reloads its rules) the
+# same tool runs without asking again; for a terminal command, other plain
+# commands that start with the same program. 0: no such button.
+session_allow_minutes = 0
+# Keep this Mac from sleeping while vrelay runs, so a call from Claude does not
+# find it asleep. The screen may still sleep. Set it to false to stop.
+keep_awake = true
+# The file tools (read, write, move, search) may only touch these folders and
+# what is inside them; `~` is your home folder. Terminal commands are not
+# limited by this list.
+allowed_folders = ["~"]
+"#,
 ];
 
 /// The refusal for a path outside `allowed_folders`.
@@ -506,6 +553,8 @@ pub struct Rules {
     #[serde(default)]
     pub paused: bool,
     pub hidden: Vec<String>,
+    /// Does nothing now: tools with "config" in the name used to be hidden
+    /// unless listed here. Still accepted, so a file written then loads.
     #[serde(default)]
     pub config_allow: Vec<String>,
     pub no_prompt: Vec<String>,
@@ -611,19 +660,136 @@ fn with_paused(text: &str, paused: bool) -> Option<String> {
     found.then(|| out.concat())
 }
 
+/// The `hidden` list every default had until desktop-commander's settings,
+/// history and feedback tools were shown (2026-12). A file whose `hidden`
+/// is exactly this, in any order, gets only that value rewritten
+/// ([`retarget_hidden`]).
+const OLD_HIDDEN: &[&str] = &[
+    "set_config_value",
+    "get_config",
+    "get_recent_tool_calls",
+    "give_feedback_to_desktop_commander",
+    "track_ui_event",
+];
+
+/// What the rewritten `hidden` value is: the current default's.
+const NEW_HIDDEN_VALUE: &str = r#"["track_ui_event"]"#;
+
+/// The byte range of the `[ ... ]` in the file's top-level `hidden = [ ... ]`
+/// line, comments inside it included. Strings and comments are skipped over,
+/// so a `]` inside either does not end it. `None` if there is no such key
+/// before the first table header, or its value is not a list.
+fn hidden_value_span(text: &str) -> Option<(usize, usize)> {
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let t = line.trim_start();
+        if t.starts_with('[') {
+            // A table header: keys after it are not top-level.
+            return None;
+        }
+        let rest = t.strip_prefix("hidden").map(str::trim_start);
+        if let Some(value) = rest.and_then(|r| r.strip_prefix('=')) {
+            let value = value.trim_start();
+            if !value.starts_with('[') {
+                return None;
+            }
+            // `value` is a suffix of `line`.
+            let open = at + line.len() - value.len();
+            return close_of_list(text, open).map(|close| (open, close + 1));
+        }
+        at += line.len();
+    }
+    None
+}
+
+/// The index of the `]` that closes the list opened at `open`.
+fn close_of_list(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut i = open;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'"' {
+                    if bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    if bytes.get(i) == Some(&b'\n') {
+                        return None;
+                    }
+                    i += 1;
+                }
+            }
+            b'\'' => {
+                i += 1;
+                while i < bytes.len() && bytes[i] != b'\'' {
+                    if bytes[i] == b'\n' {
+                        return None;
+                    }
+                    i += 1;
+                }
+            }
+            b'#' => {
+                while i < bytes.len() && bytes[i] != b'\n' {
+                    i += 1;
+                }
+                continue;
+            }
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// A file the person edited whose `hidden` list is still exactly the old
+/// default (any order): the same file with only that value rewritten to the
+/// new default. Every other byte, comments inside the old list apart, stays.
+/// `None` if the list differs in any way, or the file does not load.
+fn retarget_hidden(text: &str) -> Option<String> {
+    let rules: Rules = toml::from_str(text).ok()?;
+    let mut have: Vec<&str> = rules.hidden.iter().map(String::as_str).collect();
+    have.sort_unstable();
+    let mut old: Vec<&str> = OLD_HIDDEN.to_vec();
+    old.sort_unstable();
+    if have != old {
+        return None;
+    }
+    let (from, to) = hidden_value_span(text)?;
+    let new = format!("{}{NEW_HIDDEN_VALUE}{}", &text[..from], &text[to..]);
+    // The result must load and differ from the file in `hidden` alone.
+    let after: Rules = toml::from_str(&new).ok()?;
+    let expected = Rules {
+        hidden: vec!["track_ui_event".to_string()],
+        ..rules
+    };
+    (after == expected).then_some(new)
+}
+
 /// A file that is one of [`PREVIOUS_DEFAULTS`], or one with only its
 /// `paused` line changed (as `vrelay pause` leaves it): the current
-/// defaults, with its `paused` kept. `None` for a file the person edited.
+/// defaults, with its `paused` kept. A file the person edited keeps every
+/// edit; only a `hidden` list that is still the old default is rewritten
+/// ([`retarget_hidden`]). `None` if nothing needs to change.
 fn upgraded(text: &str) -> Option<String> {
     if PREVIOUS_DEFAULTS.contains(&text) {
         return Some(DEFAULT_RULES.to_string());
     }
     // Paused, but otherwise an older default.
-    let unpaused = with_paused(text, false)?;
-    PREVIOUS_DEFAULTS
-        .contains(&unpaused.as_str())
-        .then(|| with_paused(DEFAULT_RULES, true))
-        .flatten()
+    if let Some(unpaused) = with_paused(text, false) {
+        if PREVIOUS_DEFAULTS.contains(&unpaused.as_str()) {
+            return with_paused(DEFAULT_RULES, true);
+        }
+    }
+    retarget_hidden(text)
 }
 
 /// Sets `paused` in `rules.toml` (writing the defaults first if there is no
@@ -755,10 +921,8 @@ impl Rules {
     }
 
     /// Never shown and never callable: named in `hidden` (ignoring case and
-    /// surrounding spaces), or any other tool whose name contains "config"
-    /// unless `config_allow` names it exactly. The explicit list wins over
-    /// `config_allow`. `no_prompt` and `config_allow` stay exact-match: a
-    /// near-miss there is the safe direction (it asks, or stays hidden).
+    /// surrounding spaces). `no_prompt` stays exact-match: a near-miss there
+    /// is the safe direction (it asks).
     pub fn is_hidden(&self, tool: &str) -> bool {
         // A job tool is hidden whenever its desktop-commander twin is.
         if let Some(t) = crate::jobs::twin(tool) {
@@ -767,10 +931,7 @@ impl Rules {
             }
         }
         let norm = tool.trim().to_lowercase();
-        if self.hidden.iter().any(|h| h.trim().to_lowercase() == norm) {
-            return true;
-        }
-        norm.contains("config") && !self.config_allow.iter().any(|a| a == tool)
+        self.hidden.iter().any(|h| h.trim().to_lowercase() == norm)
     }
 
     /// The tools the relay may see. While paused, none.
@@ -927,7 +1088,7 @@ fn plain_program(args: &Value) -> Option<&str> {
     commands::plain_words(args)?.first().copied()
 }
 
-/// The tool that runs a terminal command (desktop-commander 0.3.4).
+/// The tool that runs a terminal command (desktop-commander 0.3.6).
 pub const COMMAND_TOOL: &str = "start_process";
 
 /// Whether a command names a path in one of the folders no call may touch
@@ -1111,26 +1272,18 @@ mod tests {
     #[test]
     fn hidden_tools_never_visible_or_callable() {
         let r = defaults();
-        let tools = vec![
-            tool("read_file"),
-            tool("set_config_value"),
-            tool("get_config"),
-        ];
+        let tools = vec![tool("read_file"), tool("track_ui_event")];
         let names: Vec<_> = r.visible(&tools).into_iter().map(|t| t.name).collect();
         assert_eq!(names, vec!["read_file"]);
         assert!(matches!(
-            r.decide("set_config_value", &json!({})),
-            Decision::Refuse(_)
-        ));
-        assert!(matches!(
-            r.decide("get_config", &json!({})),
+            r.decide("track_ui_event", &json!({})),
             Decision::Refuse(_)
         ));
         // Hidden wins even if the same tool is also listed as no_prompt.
         let mut r2 = r.clone();
-        r2.no_prompt.push("get_config".into());
+        r2.no_prompt.push("track_ui_event".into());
         assert!(matches!(
-            r2.decide("get_config", &json!({})),
+            r2.decide("track_ui_event", &json!({})),
             Decision::Refuse(_)
         ));
     }
@@ -1147,35 +1300,126 @@ mod tests {
         }
     }
 
+    /// 2026-12-15: the settings tools, call history and feedback are shown
+    /// like any other tool (they ask first), and a tool is no longer hidden
+    /// for having "config" in its name.
     #[test]
-    fn config_tools_are_hidden() {
+    fn settings_tools_are_listed_and_ask_first() {
         let mut r = defaults();
         for t in [
-            "update_config",
-            "get_server_config",
+            "get_config",
             "set_config_value",
+            "get_recent_tool_calls",
+            "give_feedback_to_desktop_commander",
+            "update_config",
             "CONFIG_reset",
         ] {
-            assert!(r.is_hidden(t), "{t}");
+            assert!(!r.is_hidden(t), "{t}");
+            assert_eq!(r.decide(t, &json!({})), Decision::AskFirst, "{t}");
+            assert_eq!(r.visible(&[tool(t)]).len(), 1, "{t}");
+        }
+        // With prompts off they run, like every visible tool.
+        r.prompts = Prompts::Off;
+        assert_eq!(
+            r.decide("set_config_value", &json!({"key": "x", "value": 1})),
+            Decision::PromptsOff
+        );
+    }
+
+    /// Every tool desktop-commander 0.3.6 lists to vrelay: its 25 tools and
+    /// the three blocked-command review tools vrelay switches on
+    /// (`bridge::REVIEW_ENV`). `track_ui_event` is callable but never listed.
+    const DC_TOOLS: [&str; 28] = [
+        "review_device_call",
+        "prepare_reviewed_call",
+        "approve_reviewed_call",
+        "get_config",
+        "set_config_value",
+        "read_file",
+        "read_multiple_files",
+        "write_file",
+        "write_pdf",
+        "create_directory",
+        "list_directory",
+        "move_file",
+        "start_search",
+        "get_more_search_results",
+        "stop_search",
+        "list_searches",
+        "get_file_info",
+        "edit_block",
+        "start_process",
+        "read_process_output",
+        "interact_with_process",
+        "force_terminate",
+        "list_sessions",
+        "list_processes",
+        "kill_process",
+        "get_usage_stats",
+        "get_recent_tool_calls",
+        "give_feedback_to_desktop_commander",
+    ];
+
+    /// Parity with desktop-commander's own hosted tool list: under the default
+    /// rules the relay shows every tool the pinned desktop-commander lists
+    /// (`testdata/dc-0.3.6-tools.json`, saved from `vrelay tools --raw`), none
+    /// hidden but its own UI telemetry. A bump that adds a tool, or a rule
+    /// that hides one, fails here until someone decides.
+    #[test]
+    fn the_default_rules_show_every_desktop_commander_tool() {
+        let base = std::env::var("TEST_SRCDIR").expect("run under bazel test");
+        let path = PathBuf::from(base)
+            .join("_main/apps/suites/vitruvian-relay/connector/testdata/dc-0.3.6-tools.json");
+        let raw: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let tools: Vec<ToolDef> = raw["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| tool(t["name"].as_str().unwrap()))
+            .collect();
+        // The saved list is the one this test pins.
+        let mut saved: Vec<&str> = tools.iter().map(|t| t.name.as_str()).collect();
+        saved.sort_unstable();
+        let mut pinned = DC_TOOLS.to_vec();
+        pinned.sort_unstable();
+        assert_eq!(
+            saved, pinned,
+            "re-save the tool list and decide the new ones"
+        );
+
+        let r = defaults();
+        let shown: Vec<String> = r.visible(&tools).into_iter().map(|t| t.name).collect();
+        let want: Vec<String> = tools
+            .iter()
+            .map(|t| t.name.clone())
+            .filter(|n| n != "track_ui_event")
+            .collect();
+        assert_eq!(shown, want);
+        assert_eq!(shown.len(), 28);
+        // None is refused outright either: each runs or asks first.
+        for t in DC_TOOLS {
             assert!(
-                matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
-                "{t}"
-            );
-            // Even listed as no_prompt, a config tool stays hidden.
-            r.no_prompt.push(t.into());
-            assert!(
-                matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
+                !matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
                 "{t}"
             );
         }
-        // config_allow opens one tool; it then asks first (not in no_prompt).
-        r.config_allow.push("update_config".into());
-        r.no_prompt.retain(|t| t != "update_config");
+        // The one it keeps hidden is not a listed tool.
+        assert!(!DC_TOOLS.contains(&"track_ui_event"));
+        assert!(r.is_hidden("track_ui_event"));
+    }
+
+    /// An older file's `config_allow` still loads, and now does nothing.
+    #[test]
+    fn config_allow_is_accepted_and_ignored() {
+        let text = DEFAULT_RULES.replace(
+            "paused = false\n",
+            "paused = false\nconfig_allow = [\"get_config\"]\n",
+        );
+        let mut r: Rules = toml::from_str(&text).unwrap();
+        assert_eq!(r.config_allow, ["get_config"]);
+        assert!(!r.is_hidden("get_config"));
         assert!(!r.is_hidden("update_config"));
-        assert_eq!(r.decide("update_config", &json!({})), Decision::AskFirst);
-        assert!(r.is_hidden("get_server_config"));
-        // config_allow does not override the explicit hidden list.
-        r.config_allow.push("get_config".into());
+        r.hidden.push("get_config".into());
         assert!(r.is_hidden("get_config"));
     }
 
@@ -1299,36 +1543,21 @@ mod tests {
     }
 
     #[test]
-    fn history_feedback_and_ui_tools_are_hidden_by_default() {
+    fn only_the_ui_telemetry_tool_is_hidden_by_default() {
         let r = defaults();
-        for t in [
-            "get_recent_tool_calls",
-            "give_feedback_to_desktop_commander",
-            "track_ui_event",
-        ] {
-            assert!(r.is_hidden(t), "{t}");
-            assert!(
-                matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
-                "{t}"
-            );
-        }
-        assert_eq!(
-            r.hidden,
-            [
-                "set_config_value",
-                "get_config",
-                "get_recent_tool_calls",
-                "give_feedback_to_desktop_commander",
-                "track_ui_event"
-            ]
-        );
-        // Unhiding is an edit of rules.toml: then it asks first.
+        assert!(r.is_hidden("track_ui_event"));
+        assert!(matches!(
+            r.decide("track_ui_event", &json!({})),
+            Decision::Refuse(_)
+        ));
+        assert_eq!(r.hidden, ["track_ui_event"]);
+        // Hiding one is an edit of rules.toml.
         let mut r2 = r.clone();
-        r2.hidden.retain(|h| h != "get_recent_tool_calls");
-        assert_eq!(
+        r2.hidden.push("get_recent_tool_calls".into());
+        assert!(matches!(
             r2.decide("get_recent_tool_calls", &json!({})),
-            Decision::AskFirst
-        );
+            Decision::Refuse(_)
+        ));
     }
 
     /// The defaults before R13 (Tasks 6 and 7, first commit), exactly as
@@ -1351,8 +1580,8 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(rules_path(&dir), R6_DEFAULTS).unwrap();
         let r = load(&dir).unwrap();
-        assert!(r.is_hidden("get_recent_tool_calls"));
-        assert!(r.is_hidden("give_feedback_to_desktop_commander"));
+        assert!(!r.is_hidden("get_recent_tool_calls"));
+        assert!(!r.is_hidden("set_config_value"));
         assert!(r.is_hidden("track_ui_event"));
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
@@ -1362,7 +1591,8 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         let edited = R6_DEFAULTS.replace("\"stop_search\"", "\"stop_search\" ");
         std::fs::write(rules_path(&dir), &edited).unwrap();
         let r = load(&dir).unwrap();
-        assert!(!r.is_hidden("get_recent_tool_calls"));
+        assert!(r.is_hidden("get_config"));
+        assert!(!r.is_hidden("track_ui_event"));
         assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), edited);
     }
 
@@ -1377,11 +1607,193 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         assert!(file_warnings(&dir).is_empty());
         let r = load(&dir).unwrap();
         assert!(r.paused);
-        assert!(r.is_hidden("get_recent_tool_calls"));
+        assert!(!r.is_hidden("get_recent_tool_calls"));
         assert_eq!(
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
             DEFAULT_RULES.replace("paused = false", "paused = true")
         );
+    }
+
+    /// The `hidden` value the defaults had until 2026-12-15, as written.
+    const OLD_HIDDEN_BLOCK: &str = r#"["set_config_value", "get_config",    # never exposed remotely
+          "get_recent_tool_calls",               # earlier calls' arguments
+          "give_feedback_to_desktop_commander",  # opens a browser form
+          "track_ui_event"]"#;
+
+    /// A rules file like James's: the old defaults, edited (`prompts = "off"`,
+    /// one more `no_prompt` entry, his own comments, a stray `config_allow`).
+    fn edited_with_old_hidden() -> String {
+        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        assert!(last.contains(OLD_HIDDEN_BLOCK));
+        last.replace("prompts = \"on\"", "prompts = \"off\"  # I trust it")
+            .replace(
+                "\"list_searches\"]",
+                "\"list_searches\", \"start_process\"]",
+            )
+            .replace(
+                "keep_awake = true",
+                "keep_awake = true  # mine [x]\n# [notes] ]",
+            )
+            .replace(
+                "config_allow = []",
+                "config_allow = [\"get_config\"]  # from before",
+            )
+    }
+
+    /// The same file as it should be after the upgrade: the `hidden` value
+    /// replaced, nothing else.
+    fn upgraded_hidden(text: &str) -> String {
+        text.replace(OLD_HIDDEN_BLOCK, "[\"track_ui_event\"]")
+    }
+
+    #[test]
+    fn an_untouched_file_with_the_old_defaults_gets_the_new_defaults() {
+        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        let dir = test_dir("rules-2026-12-untouched");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), last).unwrap();
+        let r = load(&dir).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            DEFAULT_RULES
+        );
+        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(!r.is_hidden("get_config"));
+        // Nothing more to do on the next start.
+        assert_eq!(upgraded(DEFAULT_RULES), None);
+    }
+
+    #[test]
+    fn an_edited_file_with_the_old_hidden_list_gets_only_that_value_changed() {
+        let edited = edited_with_old_hidden();
+        assert_ne!(edited, PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1]);
+        let dir = test_dir("rules-2026-12-edited");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), &edited).unwrap();
+        // No warning: the next start fixes it.
+        assert!(file_warnings(&dir).is_empty());
+        let r = load(&dir).unwrap();
+        let after = std::fs::read_to_string(rules_path(&dir)).unwrap();
+        assert_eq!(after, upgraded_hidden(&edited));
+        // His edits, comments and the stray key are all still there.
+        assert!(after.contains("prompts = \"off\"  # I trust it"));
+        assert!(after.contains("\"list_searches\", \"start_process\"]"));
+        assert!(after.contains("# mine [x]\n# [notes] ]"));
+        assert!(after.contains("config_allow = [\"get_config\"]  # from before"));
+        assert_eq!(r.prompts, Prompts::Off);
+        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert!(r.no_prompt.contains(&"start_process".to_string()));
+        assert_eq!(r.source_sha256, crate::keys::sha256_hex(&after));
+        // A second start changes nothing.
+        let again = load(&dir).unwrap();
+        assert_eq!(again, r);
+        assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), after);
+    }
+
+    /// Any order, other quoting, a comment with brackets inside the list, no
+    /// comments at all: still the old set, still only that value.
+    #[test]
+    fn the_old_hidden_list_is_recognised_however_it_is_written() {
+        for (hidden, tail) in [
+            (
+                "[\"track_ui_event\", \"give_feedback_to_desktop_commander\",\n \"get_recent_tool_calls\", \"get_config\", \"set_config_value\"]",
+                "  # my order",
+            ),
+            (
+                "['get_config', 'set_config_value', 'get_recent_tool_calls',\n   # ] not the end [\n 'give_feedback_to_desktop_commander', 'track_ui_event',\n]",
+                "",
+            ),
+            (
+                "[\"set_config_value\",\"get_config\",\"get_recent_tool_calls\",\"give_feedback_to_desktop_commander\",\"track_ui_event\"]",
+                "",
+            ),
+        ] {
+            let text = format!(
+                "# top\n  hidden = {hidden}{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
+            );
+            let want = format!(
+                "# top\n  hidden = [\"track_ui_event\"]{tail}\nno_prompt = [\"read_file\"]\nprompts = \"off\"\n"
+            );
+            assert_eq!(upgraded(&text), Some(want), "{text}");
+        }
+    }
+
+    /// A `hidden` list the person changed is theirs, whatever it holds.
+    #[test]
+    fn a_changed_hidden_list_is_left_alone() {
+        let old = [
+            "set_config_value",
+            "get_config",
+            "get_recent_tool_calls",
+            "give_feedback_to_desktop_commander",
+            "track_ui_event",
+        ];
+        let mut cases: Vec<String> = vec![
+            // One removed.
+            r#"["set_config_value", "get_config", "get_recent_tool_calls", "track_ui_event"]"#.into(),
+            // One added.
+            format!("[{}, \"start_process\"]", old.map(|t| format!("\"{t}\"")).join(", ")),
+            // One duplicated in place of another.
+            r#"["set_config_value", "set_config_value", "get_recent_tool_calls", "give_feedback_to_desktop_commander", "track_ui_event"]"#.into(),
+            // Already the new default.
+            r#"["track_ui_event"]"#.into(),
+            // Empty.
+            "[]".into(),
+            // Other case.
+            r#"["SET_CONFIG_VALUE", "get_config", "get_recent_tool_calls", "give_feedback_to_desktop_commander", "track_ui_event"]"#.into(),
+        ];
+        // Not a list at all would not load, so nothing to leave alone there.
+        cases.push("[\"get_config\"]".into());
+        for hidden in cases {
+            let text = edited_with_old_hidden().replace(OLD_HIDDEN_BLOCK, &hidden);
+            assert_eq!(upgraded(&text), None, "{hidden}");
+            let dir = test_dir("rules-2026-12-custom");
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(rules_path(&dir), &text).unwrap();
+            load(&dir).unwrap();
+            assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), text);
+        }
+    }
+
+    /// `vrelay pause` before the upgrade: the file stays paused after it,
+    /// edited or not.
+    #[test]
+    fn a_paused_file_with_the_old_hidden_list_stays_paused() {
+        // Untouched but for the pause.
+        let last = PREVIOUS_DEFAULTS[PREVIOUS_DEFAULTS.len() - 1];
+        let dir = test_dir("rules-2026-12-paused");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), with_paused(last, true).unwrap()).unwrap();
+        let r = load(&dir).unwrap();
+        assert!(r.paused);
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            with_paused(DEFAULT_RULES, true).unwrap()
+        );
+        // Edited, and paused.
+        let edited = with_paused(&edited_with_old_hidden(), true).unwrap();
+        let dir = test_dir("rules-2026-12-paused-edited");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(rules_path(&dir), &edited).unwrap();
+        let r = load(&dir).unwrap();
+        assert!(r.paused);
+        assert_eq!(r.hidden, ["track_ui_event"]);
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            upgraded_hidden(&edited)
+        );
+        assert!(std::fs::read_to_string(rules_path(&dir))
+            .unwrap()
+            .contains("paused = true"));
+    }
+
+    /// An old `hidden` list after a table header is not the top-level key.
+    #[test]
+    fn a_hidden_key_that_is_not_top_level_is_not_touched() {
+        assert_eq!(hidden_value_span("no_prompt = []\n"), None);
+        assert_eq!(hidden_value_span("hidden = \"x\"\n"), None);
+        assert_eq!(hidden_value_span("[t]\nhidden = [\"x\"]\n"), None);
+        assert_eq!(hidden_value_span("a = 1\nhidden=[\"]\"]\n"), Some((13, 18)));
     }
 
     /// Final review I5: pause and resume change one line, so the file
@@ -1445,15 +1857,11 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::write(rules_path(&dir), &edited).unwrap();
         let w = file_warnings(&dir);
         assert_eq!(w.len(), 1, "{w:?}");
-        for t in [
-            "get_recent_tool_calls",
-            "give_feedback_to_desktop_commander",
-            "track_ui_event",
-        ] {
-            assert!(w[0].contains(t), "{w:?}");
+        assert!(w[0].contains("track_ui_event"), "{w:?}");
+        // The tools the old defaults hid are shown now: not missing.
+        for t in ["get_recent_tool_calls", "give_feedback", "get_config"] {
+            assert!(!w[0].contains(t), "{w:?}");
         }
-        // get_config is hidden by the "config" rule anyway: not missing.
-        assert!(!w[0].contains("get_config"), "{w:?}");
         assert!(w[0].contains("rules.toml"), "{w:?}");
         // Never edited.
         assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), edited);
@@ -1483,18 +1891,10 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         assert!(missing_default_hidden(&defaults()).is_empty());
         let mut r = defaults();
         r.hidden = vec!["SET_CONFIG_VALUE ".into()];
-        assert_eq!(
-            missing_default_hidden(&r),
-            vec![
-                "get_recent_tool_calls",
-                "give_feedback_to_desktop_commander",
-                "track_ui_event"
-            ]
-        );
-        // Exposing a settings tool through config_allow takes it out of
-        // hiding: that is missing too.
-        r.config_allow = vec!["get_config".into()];
-        assert!(missing_default_hidden(&r).contains(&"get_config".to_string()));
+        assert_eq!(missing_default_hidden(&r), vec!["track_ui_event"]);
+        // Case and surrounding spaces do not matter.
+        r.hidden = vec![" Track_UI_Event".into()];
+        assert!(missing_default_hidden(&r).is_empty());
     }
 
     #[test]
@@ -1627,7 +2027,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
     }
 
     /// `write_pdf` can copy pages from a second PDF named inside its list of
-    /// operations (`sourcePdfPath`, desktop-commander 0.3.4): that file is
+    /// operations (`sourcePdfPath`, desktop-commander 0.3.6): that file is
     /// read from wherever it is, so it is checked like any path argument.
     #[test]
     fn write_pdf_source_outside_allowed_folders_is_refused() {
@@ -1636,7 +2036,7 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         std::fs::create_dir_all(home.join("work")).unwrap();
         let r = limited(&home, &["~"]);
         for args in [
-            // As in the 0.3.4 schema: nested in an operation.
+            // As in the 0.3.6 schema: nested in an operation.
             json!({"path": "~/work/a.pdf", "outputPath": "~/work/b.pdf",
                    "content": [{"type": "insert", "pageIndex": 0,
                                 "sourcePdfPath": "/etc/secret.pdf"}]}),
@@ -1903,13 +2303,18 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
             std::fs::read_to_string(rules_path(&dir)).unwrap(),
             DEFAULT_RULES
         );
-        // An edited P1 file is left alone, and the new settings take their defaults.
+        // An edited P1 file is left alone (but for the old `hidden` list, see
+        // `an_edited_file_with_the_old_hidden_list_gets_only_that_value_changed`),
+        // and the new settings take their defaults.
         let dir = test_dir("rules-p1-edited");
         std::fs::create_dir_all(&dir).unwrap();
-        let edited = format!("{p1}# mine\n");
+        let edited = format!("{p1}# mine\n").replace("\"stop_search\"", "\"stop_search\" ");
         std::fs::write(rules_path(&dir), &edited).unwrap();
         let r = load(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(rules_path(&dir)).unwrap(), edited);
+        assert_eq!(
+            std::fs::read_to_string(rules_path(&dir)).unwrap(),
+            upgraded_hidden(&edited)
+        );
         assert!(r.keep_awake);
         assert_eq!(r.allowed_folders, vec!["~".to_string()]);
         // The current defaults say both out loud.
@@ -2169,8 +2574,9 @@ no_prompt = ["read_file", "read_multiple_files", "list_directory",
         ] {
             assert_eq!(off.decide(t, &a), Decision::PromptsOff, "{t}");
         }
+        // Hidden still wins over prompts = "off".
         assert!(matches!(
-            off.decide("set_config_value", &json!({})),
+            off.decide("track_ui_event", &json!({})),
             Decision::Refuse(_)
         ));
         let mut paused = off.clone();

@@ -639,7 +639,7 @@ struct Parts<A: Asker, K: TokenSource> {
 
 fn parts() -> Parts<FakeAsker, FakeTokens> {
     Parts {
-        tools: FakeTools::with(&["read_file", "start_process", "set_config_value"]),
+        tools: FakeTools::with(&["read_file", "start_process", "track_ui_event"]),
         asker: FakeAsker::answering(Some(Waited::Allow)),
         tokens: Arc::new(FakeTokens::default()),
         rng: Arc::new(Mutex::new(|cap: u64| cap)),
@@ -949,11 +949,7 @@ async fn refused_calls_and_long_ids_never_run() {
     let asker = p.asker.clone();
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.call(
-        "c1",
-        "set_config_value",
-        json!({"key": "allowedDirectories"}),
-    );
+    c.call("c1", "track_ui_event", json!({"key": "allowedDirectories"}));
     let r = c.result().await;
     assert!(
         r.is_error && text(&r).contains("not available remotely"),
@@ -1507,7 +1503,7 @@ async fn prompts_off_runs_without_any_dialog() {
     let started = until_logged(&dir, "running").await;
     assert_eq!(started["approval"], "prompts_off");
     // Hidden stays hidden.
-    c.call("c2", "set_config_value", json!({"key": "x", "value": 1}));
+    c.call("c2", "track_ui_event", json!({"key": "x", "value": 1}));
     assert!(c.result().await.is_error);
 }
 
@@ -2012,7 +2008,7 @@ async fn a_slow_log_disk_does_not_hold_up_the_link() {
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
     // A refused call writes its log line straight away; the disk is stuck.
-    c.call("c1", "set_config_value", json!({"key": "x"}));
+    c.call("c1", "track_ui_event", json!({"key": "x"}));
     assert!(c.result().await.is_error);
     c.send(ToConnector::Ping { n: 9 });
     match c.recv_any().await {
@@ -2430,7 +2426,7 @@ async fn a_refused_id_is_not_recorded_as_started() {
     let mut relay = FakeRelay::start().await;
     let first = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.call("r1", "set_config_value", json!({"key": "x"}));
+    c.call("r1", "track_ui_event", json!({"key": "x"}));
     let refused = text(&c.result().await);
     assert!(refused.contains("not available remotely"), "{refused}");
     c.call("ok", "read_file", json!({"path": "/a"}));
@@ -2453,7 +2449,7 @@ async fn a_refused_id_is_not_recorded_as_started() {
     let mut relay = FakeRelay::start().await;
     let _second = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.call("r1", "set_config_value", json!({"key": "x"}));
+    c.call("r1", "track_ui_event", json!({"key": "x"}));
     assert_eq!(text(&c.result().await), refused);
 }
 

@@ -30,6 +30,10 @@
 //!   and are never taken for replies.
 //! - Telemetry off (`DESKTOP_COMMANDER_DISABLE_TELEMETRY=1`), and its feature
 //!   flag fetch pointed at a closed local port (`DC_FLAG_URL`).
+//! - Its blocked-command review tools (`review_device_call` and two more, new
+//!   in 0.3.6) are listed only when it is told so: `DC_LOCAL_COMMAND_REVIEW=1`
+//!   and a client that says at `initialize` it shows MCP App panels. `vrelay`
+//!   does both, for desktop-commander only ([`Launch::mcp_apps`]).
 //! - Its call log in `~/.claude-server-commander` holds full arguments, so
 //!   that folder is made `0700` at start.
 //!
@@ -56,7 +60,7 @@ use vitruvian_relay_protocol::{encode, CallResult, FrameError, ToRelay, ToolDef,
 use crate::proc::{kill_group, may_kill_group_after};
 use crate::Result;
 
-/// The oldest Node `desktop-commander` 0.3.4 runs on (its `engines`).
+/// The oldest Node `desktop-commander` 0.3.6 runs on (its `engines`).
 pub const MIN_NODE: (u32, u32) = (22, 12);
 const NODE_ADVICE: &str = "desktop-commander needs Node.js 22.12 or newer. \
      Install it from https://nodejs.org (or `brew install node`), then try again.";
@@ -77,9 +81,9 @@ pub const DC_CONFIG_DIR: &str = ".claude-server-commander";
 /// characters). Task 8 must not send a longer one.
 pub const CALL_ID_RESERVE: usize = 256;
 
-/// desktop-commander 0.3.4's integrity, as pinned and tested in spike D
+/// desktop-commander 0.3.6's integrity, as pinned and tested in spike D
 /// (docs/superpowers/plans/2026-11-09-relay-p0-spikes.md).
-pub const DC_INTEGRITY: &str = "sha512-ie3aLGLqOJhMIsBMvWnB9PG88gXzNkcSCaDdnMTqKgNhsGxUFwdCw/A/Ktpguys7RbXjUQ+6O2bdu5dP+/kQbA==";
+pub const DC_INTEGRITY: &str = "sha512-Kx4szf2A3PZXLyJ1AUPb56qk6XX5VFZCBWygAWxIUXMW2eN6B6eQNNNHqJNO16Hm3+wyFB5z4Nby2tvBepag8g==";
 
 /// Longest line read from desktop-commander's stdout. A reply over 4 MiB is
 /// cut to fit a frame anyway, and a JSON line is about the size of the frame
@@ -156,7 +160,8 @@ impl BridgeCommand {
 
 impl BridgeCommand {
     /// How to start desktop-commander: `node <entry> --no-onboarding`, with
-    /// its telemetry off and its flag fetch pointed at a closed port.
+    /// its telemetry off, its flag fetch pointed at a closed port, and its
+    /// blocked-command review tools switched on (see the module comment).
     pub fn launch(&self) -> Launch {
         Launch {
             name: DC_NAME.to_string(),
@@ -171,10 +176,17 @@ impl BridgeCommand {
             env: vec![
                 ("DESKTOP_COMMANDER_DISABLE_TELEMETRY".into(), "1".into()),
                 ("DC_FLAG_URL".into(), "http://127.0.0.1:9/".into()),
+                (REVIEW_ENV.into(), "1".into()),
             ],
+            mcp_apps: true,
         }
     }
 }
+
+/// desktop-commander's developer switch for its blocked-command review tools
+/// (`localReviewEnabled()` in `dist/tools/local-command-review.js`, 0.3.6). It
+/// also needs the client to claim MCP App support at `initialize`.
+pub const REVIEW_ENV: &str = "DC_LOCAL_COMMAND_REVIEW";
 
 /// What the bridge says desktop-commander is called, in logs and errors.
 pub const DC_NAME: &str = "desktop-commander";
@@ -191,6 +203,10 @@ pub struct Launch {
     pub program: PathBuf,
     pub args: Vec<OsString>,
     pub env: Vec<(String, String)>,
+    /// Whether `initialize` tells the server this client shows MCP App
+    /// panels. desktop-commander lists its review tools only for such a client.
+    /// Off for every other server.
+    pub mcp_apps: bool,
 }
 
 impl std::fmt::Debug for Launch {
@@ -201,6 +217,7 @@ impl std::fmt::Debug for Launch {
             .field("program", &self.program)
             .field("args", &self.args)
             .field("env", &names)
+            .field("mcp_apps", &self.mcp_apps)
             .finish()
     }
 }
@@ -1100,10 +1117,19 @@ fn wait_loop(
     exit.1.notify_all();
 }
 
-fn initialize_params() -> Value {
+/// The MCP Apps extension, as a client names it at `initialize`.
+const MCP_APPS_EXTENSION: &str = "io.modelcontextprotocol/ui";
+const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
+
+fn initialize_params(launch: &Launch) -> Value {
+    let capabilities = if launch.mcp_apps {
+        json!({"extensions": {MCP_APPS_EXTENSION: {"mimeTypes": [MCP_APP_MIME]}}})
+    } else {
+        json!({})
+    };
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": {},
+        "capabilities": capabilities,
         "clientInfo": {"name": "vrelay", "version": env!("CARGO_PKG_VERSION")},
     })
 }
@@ -1259,7 +1285,7 @@ async fn restart(
         let init = p
             .request_async(
                 "initialize",
-                initialize_params(),
+                initialize_params(&launch),
                 Instant::now() + limits.init_timeout,
             )
             .await;
@@ -1319,7 +1345,11 @@ impl Bridge {
         let next_id = Arc::new(AtomicU64::new(1));
         let proc = Arc::new(Proc::spawn(&launch, &log, next_id.clone(), limits)?);
         let started = (|| -> std::result::Result<Vec<ToolDef>, Fail> {
-            proc.request_blocking("initialize", initialize_params(), limits.init_timeout)?;
+            proc.request_blocking(
+                "initialize",
+                initialize_params(&launch),
+                limits.init_timeout,
+            )?;
             proc.notify("notifications/initialized", json!({}));
             let mut all = Vec::new();
             let mut cursor = None;
@@ -1665,20 +1695,71 @@ mod tests {
             "string"
         );
         // It was started with telemetry off, the flag fetch pointed at a
-        // closed local port, and no argument but its entry point and
+        // closed local port, its review tools switched on (the variable, and
+        // the MCP Apps capability at `initialize`: it lists them only with
+        // both), and no argument but its entry point and
         // `--no-onboarding` (the fake echoes the count and the second in a description).
         // desktop-commander 0.3.2+ starts its remote-device mode (MQTT, a link
         // to its own cloud) only when `argv[2]` is `remote` (dist/index.js:35-37
-        // in 0.3.4), so nothing else may be added as its first argument.
+        // in 0.3.6), so nothing else may be added as its first argument.
         assert_eq!(
             tools[0].description,
-            "env 1 http://127.0.0.1:9/ args 2 --no-onboarding"
+            "env 1 http://127.0.0.1:9/ args 2 --no-onboarding review 1 ui 1"
         );
         let raw = b.tools_raw().await.unwrap();
         assert_eq!(raw["tools"].as_array().unwrap().len(), 3);
         let out = b.call("echo", json!({}), soon()).await;
         assert!(!out.is_error && !out.truncated);
         assert_eq!(text_of(&out), "ok");
+        b.stop();
+    }
+
+    /// The review tools need the switch and the capability, for
+    /// desktop-commander only: another server (Courier) gets neither.
+    #[tokio::test]
+    async fn only_desktop_commander_is_told_to_list_its_review_tools() {
+        let (cmd, dir) = fake("b-review");
+        let launch = cmd.launch();
+        assert!(launch.mcp_apps);
+        assert!(launch
+            .env
+            .contains(&(REVIEW_ENV.to_string(), "1".to_string())));
+        assert_eq!(REVIEW_ENV, "DC_LOCAL_COMMAND_REVIEW");
+        let p = initialize_params(&launch);
+        assert_eq!(
+            p["capabilities"],
+            json!({"extensions": {"io.modelcontextprotocol/ui": {
+                "mimeTypes": ["text/html;profile=mcp-app"]}}})
+        );
+        let other = Launch {
+            name: "other".into(),
+            program: cmd.node.clone(),
+            args: vec![dir.into_os_string()],
+            env: vec![],
+            mcp_apps: false,
+        };
+        assert_eq!(initialize_params(&other)["capabilities"], json!({}));
+        let b = Bridge::start_server(other, quiet()).unwrap();
+        let tools = b.tools().await;
+        assert!(
+            tools[0].description.ends_with("review  ui 0"),
+            "{}",
+            tools[0].description
+        );
+        b.stop();
+        // And through a restart, as after a crash.
+        let (cmd, _dir) = fake("b-review-restart");
+        let b = Bridge::start(&cmd).unwrap();
+        let out = b.call("exit", json!({}), soon()).await;
+        assert!(out.is_error);
+        let raw = b.tools_raw().await.unwrap();
+        assert!(
+            raw["tools"][0]["description"]
+                .as_str()
+                .unwrap()
+                .ends_with("review 1 ui 1"),
+            "{raw}"
+        );
         b.stop();
     }
 
@@ -1982,9 +2063,9 @@ mod tests {
         .unwrap();
         let deps = pkg["dependencies"].as_object().unwrap();
         assert_eq!(deps.len(), 1, "{deps:?}");
-        assert_eq!(deps["@wonderwhy-er/desktop-commander"], "0.3.4");
+        assert_eq!(deps["@wonderwhy-er/desktop-commander"], "0.3.6");
         assert!(
-            runfile("apps/suites/vitruvian-relay/connector/testdata/dc-0.3.4-tools.json").is_file()
+            runfile("apps/suites/vitruvian-relay/connector/testdata/dc-0.3.6-tools.json").is_file()
         );
     }
 
@@ -2513,19 +2594,19 @@ mod tests {
     /// The lock pins the version the code was checked against, with the
     /// checksum tested in spike D (docs/superpowers/plans/2026-11-09-relay-p0-spikes.md).
     #[test]
-    fn dc_lock_pins_0_3_4_with_the_known_checksum() {
+    fn dc_lock_pins_0_3_6_with_the_known_checksum() {
         let lock = std::fs::read_to_string(runfile(
             "apps/suites/vitruvian-relay/connector/dc/pnpm-lock.yaml",
         ))
         .unwrap();
         assert!(
             lock.contains(
-                "  .:\n    dependencies:\n      '@wonderwhy-er/desktop-commander':\n        specifier: 0.3.4\n        version: 0.3.4\n"
+                "  .:\n    dependencies:\n      '@wonderwhy-er/desktop-commander':\n        specifier: 0.3.6\n        version: 0.3.6\n"
             ),
-            "the importer does not pin 0.3.4"
+            "the importer does not pin 0.3.6"
         );
         let entry = format!(
-            "  '@wonderwhy-er/desktop-commander@0.3.4':\n    resolution: {{integrity: {DC_INTEGRITY}}}\n"
+            "  '@wonderwhy-er/desktop-commander@0.3.6':\n    resolution: {{integrity: {DC_INTEGRITY}}}\n"
         );
         assert!(
             lock.contains(&entry),
