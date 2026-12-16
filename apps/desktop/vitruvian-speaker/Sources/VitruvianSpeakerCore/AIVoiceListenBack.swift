@@ -212,7 +212,9 @@ public enum AIVoiceListenBack {
     public static func score(text: String, heard: [HeardWord], seconds: Double) -> Score {
         let expected = normalize(text: text)
         let got = normalize(heard: heard)
-        let ops = align(expected.map(\.word), got.map(\.word))
+        let expectedWords = expected.map(\.word)
+        let gotWords = got.map(\.word)
+        let ops = align(expectedWords, gotWords)
         // A comparison sign is not a word asked for: said or not, it is
         // never counted, as right or as wrong (`comparisons`).
         let asked = expected.filter { comparisons[$0.word] == nil }.count
@@ -239,27 +241,32 @@ public enum AIVoiceListenBack {
         var wrongInARow = 0
         var wrongSinceClean = false
         var tentative: (end: Double, words: Int, heard: Int)?
+        // Heard words `first...last`, right, for `words` words asked for.
+        func heardRight(_ first: Int, _ last: Int, words: Int) {
+            guard !stopped else { return }
+            let previous = tentative?.end ?? cleanSeconds
+            let pause = lastClean == nil && tentative == nil ? leadIn : ordinaryPause
+            if got[first].start - previous - pause > badGap {
+                stopped = true
+            } else if wrongSinceClean && tentative == nil {
+                tentative = (got[last].end, words, last)
+            } else {
+                if let held = tentative {
+                    cleanWords += held.words
+                    tentative = nil
+                }
+                cleanSeconds = max(cleanSeconds, got[last].end)
+                cleanWords += words
+                lastClean = last
+                wrongSinceClean = false
+                wrongInARow = 0
+            }
+        }
         for op in ops {
             switch op.kind {
             case .match:
-                if !stopped, let first = op.heard.first, let last = op.heard.last {
-                    let previous = tentative?.end ?? cleanSeconds
-                    let pause = lastClean == nil && tentative == nil ? leadIn : ordinaryPause
-                    if got[first].start - previous - pause > badGap {
-                        stopped = true
-                    } else if wrongSinceClean && tentative == nil {
-                        tentative = (got[last].end, op.expected.count, last)
-                    } else {
-                        if let held = tentative {
-                            cleanWords += held.words
-                            tentative = nil
-                        }
-                        cleanSeconds = max(cleanSeconds, got[last].end)
-                        cleanWords += op.expected.count
-                        lastClean = last
-                        wrongSinceClean = false
-                        wrongInARow = 0
-                    }
+                if let first = op.heard.first, let last = op.heard.last {
+                    heardRight(first, last, words: op.expected.count)
                 }
                 for j in op.heard { matchedTimes.append((got[j].start, got[j].end)) }
                 closeRun()
@@ -277,16 +284,21 @@ public enum AIVoiceListenBack {
             case .filler:
                 break
             case .sign:
-                // The words said for a comparison sign are the text's, so
-                // their time is accounted for; they are not words asked
-                // for, so they neither count nor end a run of misses. One
-                // of them misheard is a word extra.
-                for j in op.heard { matchedTimes.append((got[j].start, got[j].end)) }
+                // The words said right for a comparison sign are the
+                // text's, so their time is accounted for, and the words are
+                // right up to there; they are not words asked for, so they
+                // neither count nor end a run of misses. One of them
+                // misheard, or a sign heard that the text does not have,
+                // is a word extra.
+                let right = signWordsRight(op, expected: expectedWords, heard: gotWords)
+                for j in right { matchedTimes.append((got[j].start, got[j].end)) }
                 if op.wrong > 0 {
                     errors += op.wrong
                     wrongInARow += op.wrong
                     wrongSinceClean = true
                     tentative = nil
+                } else if let first = op.heard.first, let last = op.heard.last {
+                    heardRight(first, last, words: 0)
                 }
             }
             if wrongInARow > maximumMiss { stopped = true }
@@ -356,7 +368,7 @@ public enum AIVoiceListenBack {
     /// ("<3" may be a heart) and a sign with no space before it
     /// ("count<10"). The voice reads those aloud most of the time ("the
     /// error rate is less than 5% today", "use x less than or equal to 5",
-    /// measured 2026-12-16), and sometimes skips them ("latency is now 50
+    /// measured 2026-12-15), and sometimes skips them ("latency is now 50
     /// milliseconds"). Dropped as a mark, the sign left those words extra,
     /// so a short part said right failed the check. So the sign is a word
     /// that may be said, in one of these ways (words as `words` spells
@@ -592,12 +604,24 @@ public enum AIVoiceListenBack {
         return previous[b.count]
     }
 
+    /// The heard words of a `sign` step said right: those of the closest of
+    /// its ways, or the same sign heard. None for a sign heard that the
+    /// text does not have.
+    static func signWordsRight(_ step: Step, expected: [String], heard: [String]) -> [Int] {
+        guard let i = step.expected.first, let sign = comparisons[expected[i]] else { return [] }
+        if step.heard.count == 1, heard[step.heard[0]] == expected[i] { return step.heard }
+        let best = sign.said.filter { $0.count == step.heard.count }.map { said in
+            zip(said, step.heard).compactMap { same($0, heard[$1]) ? $1 : nil }
+        }.max { $0.count < $1.count }
+        return best ?? []
+    }
+
     /// The cheapest way to turn `expected` into `heard`: a word for a word
     /// (free when `same`), a word missing, a word extra (free for a filler),
     /// and, free, one word for two run together or apart ("worktrees" for
     /// "work trees"). A comparison sign in the text is free, said in one of
-    /// its ways or not said; one in what was heard is free too, and stands
-    /// for its words in the text when they are there.
+    /// its ways or not said. One in what was heard stands for its words in
+    /// the text, or for the same sign; otherwise it is a word extra.
     static func align(_ expected: [String], _ heard: [String]) -> [Step] {
         let n = expected.count
         let m = heard.count
@@ -640,7 +664,8 @@ public enum AIVoiceListenBack {
                         && zip(said, expected[i..<(i + said.count)]).allSatisfy({ same($0, $1) }) {
                         relax(i + said.count, j + 1, 0, .match)
                     }
-                    relax(i, j + 1, 0, .sign)
+                    // Not in the text, or not this one: a word extra.
+                    relax(i, j + 1, 1, .sign)
                 }
                 if !expectedSign, !heardSign {
                     if i < n, j < m {

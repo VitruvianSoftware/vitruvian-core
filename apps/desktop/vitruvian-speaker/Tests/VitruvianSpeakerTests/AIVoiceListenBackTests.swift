@@ -116,7 +116,7 @@ private func said(_ text: String, _ seconds: Double, _ heard: [AIVoiceListenBack
 /// Parts with a comparison sign the text's cleaning leaves as written,
 /// made by the production voice (Narrator Velvet, Qwen3-TTS 1.7B Base
 /// 4-bit, at the pinned revision) in a scratch folder and written down by
-/// Parakeet as Speaker's server loads it, 2026-12-16: what was heard, word
+/// Parakeet as Speaker's server loads it, 2026-12-15: what was heard, word
 /// by word. Of 59 such signs in 47 takes, the voice said 35 in words; it
 /// left most of the rest out.
 private enum SignHeard {
@@ -308,12 +308,45 @@ private enum SignHeard {
         let inWords = AIVoiceListenBack.score(text: "Coverage is greater than 90% now.",
                                               heard: heard(["Coverage", "is", "less", "than", "90%", "now."]), seconds: 2.4)
         #expect(inWords.errorRate == 1.0 / 7, "the same one word, of seven asked for")
-        // Said twice: the second is extra.
-        #expect(!score(["Coverage", "is", "greater", "than", "greater", "than", "90%", "now."]).passed)
+        // Said twice: the second is extra, two words of five.
+        let twice = score(["Coverage", "is", "greater", "than", "greater", "than", "90%", "now."])
+        #expect(!twice.passed && twice.errorRate == 2.0 / 5, "\(twice.errorRate)")
         // Said, but the number it is about left out: still missing.
-        #expect(!score(["Coverage", "is", "greater", "than", "now."]).passed)
+        let noNumber = score(["Coverage", "is", "greater", "than", "now."])
+        #expect(!noNumber.passed && noNumber.errorRate == 2.0 / 5 && noNumber.missed == "90 percent", "\(noNumber.errorRate)")
         // Other words where the sign is: extra, as anywhere.
         #expect(!score(["Coverage", "is", "glurb", "plash", "90%", "now."]).passed)
+        // A word of it misheard and drawn out is not the words: its time
+        // is not accounted for.
+        let drawnOut = AIVoiceListenBack.score(text: text, heard: [
+            w("Coverage", 0.3, 1.0), w("is", 1.0, 1.3), w("greater", 1.3, 1.8), w("plash", 1.8, 6.8),
+            w("90%", 6.8, 7.4), w("now.", 7.4, 7.8)], seconds: 8)
+        #expect(drawnOut.unexplainedSeconds == 3.5, "\(drawnOut.unexplainedSeconds)")
+        #expect(drawnOut.cleanSeconds == 1.3, "right until \"is\": \(drawnOut.cleanSeconds)")
+        // Said right but slowly, it is still the words: the take is right to
+        // its end, not cut before the sign's 3.6 s.
+        let slow = AIVoiceListenBack.score(text: "Use x<=5 now.", heard: [
+            w("Use", 0.3, 0.6), w("x", 0.6, 0.9), w("less", 1.0, 2.0), w("than", 2.0, 3.0), w("or", 3.0, 3.5),
+            w("equal", 3.5, 4.2), w("to", 4.2, 4.6), w("5", 4.6, 5.0), w("now.", 5.0, 5.4)], seconds: 5.6)
+        #expect(slow.passed && slow.cleanSeconds == 5.4 && slow.cleanWords == slow.words, "\(slow.cleanSeconds)")
+    }
+
+    /// A sign Parakeet writes as a sign (it wrote none in the takes
+    /// measured, but may): it stands for the same sign or its words, and is
+    /// a word extra anywhere else.
+    @Test func aComparisonSignHeardAsASignIsCheckedToo() {
+        func score(_ text: String, _ heard: [String]) -> AIVoiceListenBack.Score {
+            AIVoiceListenBack.score(text: text, heard: heard.enumerated().map { w($1, 0.3 + Double($0) * 0.3, 0.55 + Double($0) * 0.3) },
+                                    seconds: 0.6 + Double(heard.count) * 0.3)
+        }
+        #expect(score("Coverage is >90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 0)
+        #expect(score("Coverage is greater than 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 0)
+        #expect(score("Coverage is at least 90% now.", ["Coverage", "is", "≥90%", "now."]).errorRate == 0)
+        // The wrong sign, or one the text does not have: a word extra.
+        #expect(score("Coverage is >90% now.", ["Coverage", "is", "<90%", "now."]).errorRate == 1.0 / 5)
+        #expect(score("Coverage is 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 1.0 / 5)
+        // Not the sign's words in the text: the words are missing, the sign extra.
+        #expect(score("Coverage is less than 90% now.", ["Coverage", "is", ">90%", "now."]).errorRate == 3.0 / 7)
     }
 
     @Test func aComparisonSignBeforeANumberIsOneWord() {
