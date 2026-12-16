@@ -29,6 +29,7 @@ pub use vitruvian_pycompat::json;
 pub use vitruvian_pycompat::pyerr;
 pub use vitruvian_pycompat::pystr;
 pub mod pytime;
+pub mod release;
 pub mod stats;
 
 use std::io::Write;
@@ -164,11 +165,23 @@ fn call(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, Fail> {
+    call_as(api, tok, method, path, body, "application/vnd.github+json")
+}
+
+/// `call`, asking for the response in the media type `accept` names.
+fn call_as(
+    api: &str,
+    tok: &str,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    accept: &str,
+) -> Result<Value, Fail> {
     let url = format!("{}{}", api, path);
     let data = body.map(|b| json::dumps(b).into_bytes());
     let headers = [
         ("Authorization", format!("Bearer {}", tok)),
-        ("Accept", "application/vnd.github+json".to_string()),
+        ("Accept", accept.to_string()),
         ("X-GitHub-Api-Version", "2022-11-28".to_string()),
     ];
     let req = http::Request {
@@ -282,13 +295,29 @@ pub fn fetch_runs(
 /// One GET, tried twice: `--flow` makes well over a thousand requests, and
 /// one dropped connection should not cost the whole run.
 fn get(api: &str, tok: &str, path: &str) -> Result<Value, Fail> {
-    match call(api, tok, "GET", path, None) {
+    get_as(api, tok, path, "application/vnd.github+json")
+}
+
+fn get_as(api: &str, tok: &str, path: &str, accept: &str) -> Result<Value, Fail> {
+    match call_as(api, tok, "GET", path, None, accept) {
         Err(Fail::Caught(_)) => {
             std::thread::sleep(std::time::Duration::from_secs(2));
-            call(api, tok, "GET", path, None)
+            call_as(api, tok, "GET", path, None, accept)
         }
         other => other,
     }
+}
+
+/// A JSON file in the repository, as it is at `at` (a commit, or None for
+/// the default branch): the file itself, not GitHub's description of it.
+fn get_file(api: &str, tok: &str, repo: &str, path: &str, at: Option<&str>) -> Result<Value, Fail> {
+    let at = at.map_or(String::new(), |sha| format!("?ref={}", quote(sha)));
+    get_as(
+        api,
+        tok,
+        &format!("/repos/{}/contents/{}{}", repo, quote(path), at),
+        "application/vnd.github.raw+json",
+    )
 }
 
 /// Every page of a REST list. `key` names the array inside an object
@@ -327,7 +356,16 @@ pub fn fetch_pull_list(
     repo: &str,
     since: i64,
 ) -> Result<Vec<flow::Pull>, Fail> {
-    let mut out: Vec<flow::Pull> = Vec::new();
+    Ok(fetch_pull_values(api, tok, repo, since)?
+        .iter()
+        .filter_map(flow::parse_pull)
+        .collect())
+}
+
+/// `fetch_pull_list`, each pull request as GitHub describes it.
+fn fetch_pull_values(api: &str, tok: &str, repo: &str, since: i64) -> Result<Vec<Value>, Fail> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut page = 1;
     loop {
         let path = format!(
@@ -336,11 +374,14 @@ pub fn fetch_pull_list(
         );
         let items = pyerr::iterate(&get(api, tok, &path)?)?;
         let mut older = false;
-        for p in items.iter().filter_map(flow::parse_pull) {
+        for v in &items {
+            let Some(p) = flow::parse_pull(v) else {
+                continue;
+            };
             if p.updated < since {
                 older = true;
-            } else if !out.iter().any(|seen| seen.number == p.number) {
-                out.push(p);
+            } else if seen.insert(p.number) {
+                out.push(v.clone());
             }
         }
         if older || items.len() < 100 {
@@ -360,12 +401,34 @@ pub fn fetch_queue_runs(
     since: i64,
     until: i64,
 ) -> Result<Vec<flow::Run>, Fail> {
-    let mut out: Vec<flow::Run> = Vec::new();
+    let list = "actions/runs?event=merge_group";
+    let mut out: Vec<flow::Run> = fetch_run_values(api, tok, repo, list, since, until)?
+        .iter()
+        .filter_map(flow::parse_run)
+        .collect();
+    out.sort_by_key(|r| r.id);
+    out.dedup_by_key(|r| r.id);
+    Ok(out)
+}
+
+/// The workflow runs of `list` (a runs listing and its filter) created from
+/// `since` to `until`, both included, each as GitHub describes it. A span
+/// cut in two can give a run twice.
+fn fetch_run_values(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    list: &str,
+    since: i64,
+    until: i64,
+) -> Result<Vec<Value>, Fail> {
+    let mut out: Vec<Value> = Vec::new();
     let mut todo = vec![(since, until)];
     while let Some((a, b)) = todo.pop() {
         let base = format!(
-            "/repos/{}/actions/runs?event=merge_group&created={}",
+            "/repos/{}/{}&created={}",
             repo,
+            list,
             quote(&format!("{}..{}", stamp_secs(a), stamp_secs(b)))
         );
         let mut page = 1;
@@ -382,16 +445,15 @@ pub fn fetch_queue_runs(
         }
         loop {
             let items = pyerr::iterate(&pyerr::index(&data, "workflow_runs")?)?;
-            out.extend(items.iter().filter_map(flow::parse_run));
-            if items.len() < 100 {
+            let n = items.len();
+            out.extend(items);
+            if n < 100 {
                 break;
             }
             page += 1;
             data = get(api, tok, &format!("{}&per_page=100&page={}", base, page))?;
         }
     }
-    out.sort_by_key(|r| r.id);
-    out.dedup_by_key(|r| r.id);
     Ok(out)
 }
 
@@ -523,6 +585,99 @@ pub fn flow_report(
     }))
 }
 
+/// Releases published since `since`, newest first, each as GitHub describes
+/// it. GitHub lists them by the date of the commit they tag, which runs a
+/// little ahead of the date they were published, so reading stops at the
+/// first page that holds nothing published since `since`.
+fn fetch_release_values(api: &str, tok: &str, repo: &str, since: i64) -> Result<Vec<Value>, Fail> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut page = 1;
+    loop {
+        let path = format!("/repos/{}/releases?per_page=100&page={}", repo, page);
+        let items = pyerr::iterate(&get(api, tok, &path)?)?;
+        let n = items.len();
+        let published = |v: &Value| {
+            v.get("published_at")
+                .and_then(Value::as_str)
+                .and_then(flow::secs)
+        };
+        let fresh = items
+            .iter()
+            .any(|v| published(v).is_some_and(|at| at >= since));
+        out.extend(items);
+        if !fresh || n < 100 {
+            return Ok(out);
+        }
+        page += 1;
+    }
+}
+
+/// `--releases`: read GitHub and build the merge-to-installable report.
+pub fn releases_report(
+    api: &str,
+    tok: &str,
+    repo: &str,
+    since: Time,
+    until: Time,
+) -> Result<String, Fail> {
+    let (s, u) = (since.micros / 1_000_000, until.micros / 1_000_000);
+    let releases: Vec<release::Release> = fetch_release_values(api, tok, repo, s)?
+        .iter()
+        .filter_map(release::parse_release)
+        .filter(|r| s <= r.published && r.published < u)
+        .collect();
+    // A release published at the start of the window had its pull request
+    // merge just before it: read a day further back.
+    let mut pulls: Vec<release::Pull> = fetch_pull_values(api, tok, repo, s - 86400)?
+        .iter()
+        .filter_map(release::parse_pull)
+        .collect();
+    // A change can merge long before the release that carries it. One the
+    // list above does not hold is read by itself; a number that is not a
+    // pull request (the notes link issues the same way) is left unread.
+    let mut known: std::collections::HashSet<u64> = pulls.iter().map(|p| p.number).collect();
+    for n in releases.iter().flat_map(|r| r.changes.iter()) {
+        if !known.insert(*n) {
+            continue;
+        }
+        match get(api, tok, &format!("/repos/{}/pulls/{}", repo, n)) {
+            Ok(v) => pulls.extend(release::parse_pull(&v)),
+            Err(Fail::Caught(m)) if m.contains("404") => {}
+            Err(e) => return Err(e),
+        }
+    }
+    let sources = release::parse_sources(&get_file(api, tok, repo, release::SOURCES, None)?, repo);
+    let list = format!(
+        "actions/workflows/{}/runs?status=success",
+        release::EXPORT_WORKFLOW
+    );
+    let now = pytime::now() / 1_000_000;
+    let exports: Vec<release::Export> = fetch_run_values(api, tok, repo, &list, s, now.max(s))?
+        .iter()
+        .filter_map(release::parse_export)
+        .collect();
+    let mut read: std::collections::HashMap<
+        String,
+        std::collections::HashMap<String, release::Version>,
+    > = std::collections::HashMap::new();
+    let mut site = |sha: &str| -> Result<_, Fail> {
+        if let Some(seen) = read.get(sha) {
+            return Ok(seen.clone());
+        }
+        let catalog = get_file(api, tok, repo, release::SITE_CATALOG, Some(sha))?;
+        let versions = release::listed(&catalog);
+        read.insert(sha.to_string(), versions.clone());
+        Ok(versions)
+    };
+    let built = release::traces(&releases, &pulls, &sources, &exports, &mut site)?;
+    Ok(release::report(&release::Report {
+        repo,
+        since: s,
+        until: u,
+        built: &built,
+    }))
+}
+
 pub fn fetch_reverts(
     api: &str,
     tok: &str,
@@ -612,6 +767,17 @@ fn parser(prog: String) -> Parser {
                 ),
                 required: false,
             },
+            Opt {
+                strings: vec!["--releases"],
+                dest: "releases",
+                kind: Kind::Flag,
+                help: Some(
+                    "report how long a merged change takes to become installable, for each \
+                     product (REST only, about 120 requests for two weeks)"
+                        .into(),
+                ),
+                required: false,
+            },
         ],
     }
 }
@@ -670,8 +836,13 @@ pub fn run(argv: &[String]) -> i32 {
         eprintln!("merge-queue-stats: no token (GH_TOKEN, GITHUB_TOKEN or gh auth token)");
         return 2;
     }
-    if values.flag("flow") {
-        return match flow_report(&api, &tok, &repo, since, until) {
+    if values.flag("flow") || values.flag("releases") {
+        let made = if values.flag("flow") {
+            flow_report(&api, &tok, &repo, since, until)
+        } else {
+            releases_report(&api, &tok, &repo, since, until)
+        };
+        return match made {
             Ok(text) => {
                 print!("{}", text);
                 0

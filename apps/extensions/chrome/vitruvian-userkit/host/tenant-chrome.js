@@ -448,11 +448,57 @@
     });
   }
 
-  // ---- runtime and i18n ----------------------------------------------------
+  // ---- runtime, tabs and i18n ---------------------------------------------
+
+  /**
+   * Maps a tenant's own dashboard URL (e.g. /manage.html?search=x#y) into
+   * Userkit's unified dashboard (/userkit/shell.html?view=dashboard&tenant=…)
+   * so clicking Manage/Options inside either tenant keeps the user in Userkit.
+   */
+  function dashboardShellUrl(realRuntime, tenant, rawUrl) {
+    const dash = tenant.views && tenant.views.dashboard;
+    if (!dash || !rawUrl || typeof rawUrl !== "string") return null;
+    try {
+      const rootUrl = new URL(realRuntime.getURL("/"));
+      const parsed = new URL(rawUrl, rootUrl);
+      if (parsed.origin !== rootUrl.origin || parsed.pathname !== dash)
+        return null;
+      const shell = new URL(realRuntime.getURL("/userkit/shell.html"));
+      shell.searchParams.set("view", "dashboard");
+      shell.searchParams.set("tenant", tenant.id);
+      if (parsed.search) shell.searchParams.set("params", parsed.search);
+      shell.hash = parsed.hash;
+      return shell.href;
+    } catch {
+      return null;
+    }
+  }
+
+  function makeTabs(realTabs, realRuntime, tenant) {
+    if (!realTabs || !tenant.views || !tenant.views.dashboard) return realTabs;
+    const rewriteProps = (props) => {
+      if (!props || typeof props !== "object" || !props.url) return props;
+      const mapped = dashboardShellUrl(realRuntime, tenant, props.url);
+      return mapped ? { ...props, url: mapped } : props;
+    };
+    return extend(realTabs, {
+      create: (props, ...args) => realTabs.create(rewriteProps(props), ...args),
+      update: (...args) => {
+        // chrome.tabs.update([tabId,] updateProperties[, callback])
+        if (args[0] && typeof args[0] === "object") {
+          args[0] = rewriteProps(args[0]);
+        } else if (args[1] && typeof args[1] === "object") {
+          args[1] = rewriteProps(args[1]);
+        }
+        return realTabs.update(...args);
+      },
+    });
+  }
 
   /**
    * @param {object} real the browser's `chrome`
    * @param {{id: string, index: number, manifest: object, optionsUrl?: string,
+   *          views?: {popup?: string, dashboard?: string},
    *          ownsMessage: (msg: unknown) => boolean}} tenant
    * @param {{action?: object, offscreen?: object, menus?: object}} host
    *   shared services the service-worker host supplies; pages pass {}.
@@ -464,6 +510,11 @@
       !!msg && typeof msg === "object" && HOST_KEY in msg;
     const deliver = (msg) => !isHostMessage(msg) && tenant.ownsMessage(msg);
 
+    const optionsTarget =
+      tenant.views && tenant.views.dashboard
+        ? `/userkit/shell.html?view=dashboard&tenant=${encodeURIComponent(tenant.id)}`
+        : tenant.optionsUrl;
+
     const runtime = extend(real.runtime, {
       getManifest: () => JSON.parse(JSON.stringify(tenant.manifest)),
       onMessage: filteredEvent(
@@ -472,10 +523,10 @@
       ),
       onConnect: filteredEvent(real.runtime.onConnect, (port) => [port]),
       openOptionsPage: (...args) =>
-        tenant.optionsUrl
+        optionsTarget
           ? settle(
               real.tabs
-                .create({ url: real.runtime.getURL(tenant.optionsUrl) })
+                .create({ url: real.runtime.getURL(optionsTarget) })
                 .then(() => {}),
               args,
             )
@@ -503,6 +554,9 @@
       commands: makeCommands(real.commands, msgPrefix),
       contextMenus: makeContextMenus(real.contextMenus, prefix, menuRegistry),
     });
+    if (real.tabs && tenant.views && tenant.views.dashboard) {
+      tenantChrome.tabs = makeTabs(real.tabs, real.runtime, tenant);
+    }
     if (host.action)
       tenantChrome.action = ours(host.action(tenant, real.action));
     if (host.offscreen)
