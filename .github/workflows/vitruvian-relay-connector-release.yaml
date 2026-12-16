@@ -198,12 +198,23 @@ jobs:
 
       # REQUIRE_SIGNING: a connector signed ad hoc would be refused by every
       # Mac's updater, so missing signing secrets fail here rather than ship.
+      #
+      # Every Bazel command in this job carries --config=macos-app, so it uses
+      # Xcode's C/C++ toolchain and never the hermetic @llvm_toolchain. Without
+      # it this first command downloaded and extracted LLVM (about 3m49s cold)
+      # for a target that links nothing of LLVM's, and `package` and `publish`
+      # analysed with it too (bazel aquery: 11, 279 and 277 actions naming
+      # llvm_toolchain; 0 with the config). One set of flags across the job
+      # also keeps Bazel's analysis cache from being thrown away between
+      # commands. No llvm-cache-restore here: nothing in this workflow uses
+      # LLVM now (release-please and publish-mcp-registry run no Bazel). No
+      # remote cache flags in this step: it holds the signing secrets.
       - name: Import the signing identity
         env:
           SIGNING_CERT_P12: ${{ secrets.VITRUVIAN_SIGNING_CERT_P12 }}
           SIGNING_CERT_PASSWORD: ${{ secrets.VITRUVIAN_SIGNING_CERT_PASSWORD }}
           REQUIRE_SIGNING: "1"
-        run: bazel run //apps/desktop/vitruvian-atrium:ci_setup_signing
+        run: bazel run --config=macos-app //apps/desktop/vitruvian-atrium:ci_setup_signing
 
       # -c opt: the connector that ships is the optimised build. The setup
       # window (connector/setup) is a macOS-only app, so it is built here and
@@ -269,7 +280,7 @@ jobs:
           rm -rf "$setup_dir"
           ditto -x -k "$setup_zip" "$setup_dir"
           setup_app="$setup_dir/Vitruvian Desktop Relay Setup.app"
-          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:package ${cache[@]+"${cache[@]}"} -- \
+          bazel run -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/scripts:package ${cache[@]+"${cache[@]}"} -- \
             --out "$out" --sign --expect-version "$version" --setup-app "$setup_app"
           {
             echo "version=$version"
@@ -391,8 +402,8 @@ jobs:
       # version's, then asks GitHub what the release holds and fails unless all
       # three are there at the size uploaded.
       #
-      # -c opt, as `package` was built: `publish` links the same connector
-      # library and crates, so they are already built. At the default
+      # -c opt --config=macos-app, as `package` was built: `publish` links the
+      # same connector library and crates, so they are already built. At the default
       # (fastbuild) Bazel discarded the analysis cache and compiled all of them
       # again in debug, about 45 seconds (114 compiles in run 49700556205).
       - name: Attach the tarball, its checksum and the Desktop extension to the release
@@ -401,7 +412,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           OUT: ${{ steps.package.outputs.out }}
         run: |
-          bazel run -c opt //apps/suites/vitruvian-relay/connector/scripts:publish -- \
+          bazel run -c opt --config=macos-app //apps/suites/vitruvian-relay/connector/scripts:publish -- \
             --tag "$TAG" --dir "$OUT"
 
       # The tag stays `vitruvian-relay-connector-v<version>` (every installed Mac's
