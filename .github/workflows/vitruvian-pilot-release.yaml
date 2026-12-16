@@ -1,0 +1,58 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# release-please and asset publisher for Vitruvian Pilot (dev.vitruvian.pilot):
+# 1. Authors release PRs from conventional commits under apps/extensions/atrium/vitruvian-pilot/.
+# 2. When the release PR merges, cuts the GitHub Release (tag: vitruvian-pilot-vX.Y.Z).
+# 3. Builds the self-contained Protocol 2 extension folder (bin/tool + upstream/),
+#    zips it as VitruvianPilot-X.Y.Z-tool.zip with a SHA-256 sidecar, and attaches both
+#    to the release so catalog/tools.json and catalog-bump can pin and update it.
+name: vitruvian-pilot-release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "apps/extensions/atrium/vitruvian-pilot/**"
+      - ".github/workflows/vitruvian-pilot-release.yaml"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to package and upload (e.g. vitruvian-pilot-v0.1.0). Empty runs release-please."
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  # Shared Atrium extension release (_tool-release.yaml): release-please, then
+  # publish-tool uploads the zip and its .sha256, then check-release verifies them.
+  tool-release:
+    uses: ./.github/workflows/_tool-release.yaml
+    with:
+      code-path: apps/extensions/atrium/vitruvian-pilot
+      component: vitruvian-pilot
+      tool-dir: apps/extensions/atrium/vitruvian-pilot
+      display-name: Vitruvian Pilot
+      asset: VitruvianPilot-${version}-tool.zip
+      tag: ${{ inputs.tag }}
+    secrets: inherit

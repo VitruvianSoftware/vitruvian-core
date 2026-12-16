@@ -78,7 +78,7 @@ Task-oriented recipes for day-to-day work.
   sync runbooks, and release/catalog lifecycle for extensions wrapping upstream OSS projects.
 - [Repo-wide upstream sync registry & runbook](guides/upstream-sync.md) — central
   registry and weekly sync steps for all upstream-tracked components (`vitruvian-hub`,
-  `vitruvian-scribe`, `gods-eye-view`, `vitruvian-atrium`, `tinkerglass`).
+  `vitruvian-pilot`, `vitruvian-scribe`, `gods-eye-view`, `vitruvian-atrium`, `tinkerglass`).
 - [Speed up builds with caching](guides/build-cache.md) — local disk cache, shared
   cache, BuildBuddy.
 - [Read-only MCP servers for the homelab](guides/homelab-mcp-servers.md) — what each AI-assistant MCP server can see, why it can't write, and why Argo CD is read through the Kubernetes MCP.
