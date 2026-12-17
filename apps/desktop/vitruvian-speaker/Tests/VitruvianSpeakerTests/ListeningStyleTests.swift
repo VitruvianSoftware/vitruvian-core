@@ -531,13 +531,13 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(report.passes, "dropped \(report.dropped), invented \(report.invented)")
     }
 
-    /// Joined into one sentence, a short item is easy to lose without
+    /// Joined into one sentence, a one-word item is easy to lose without
     /// trace, so each one is a name the rewrite must say.
     @Test func aShortListItemLeftOutIsCaught() {
         let leftOut: [(item: String, said: String, instead: String)] = [
             ("Wand", "mac-tools, Wand and Code", "mac-tools and Code"),
             ("Atrium", "the Mac build, Atrium, the Courier", "the Mac build, the Courier"),
-            ("Courier app", "Atrium, the Courier app, mac-tools", "Atrium, mac-tools"),
+            ("Code", "Wand and Code.", "and Wand."),
             ("mac-tools", "app, mac-tools, Wand", "app, Wand"),
         ]
         for (item, said, instead) in leftOut {
@@ -553,6 +553,17 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check(reply, "To find it: sign in to Stripe, then open the CP 575 letter and copy the number.").passes)
         #expect(check(reply, "To find it: sign in to Stripe, then open the CP letter and copy the number.").dropped == ["575"],
                 "a number inside an item is still a fact")
+        #expect(!check(reply, "To find it: sign in to Stripe, open the CP 575 letter and copy the number. It takes 2 hours.").passes,
+                "a place explains a bare step number, not a measurement")
+    }
+
+    /// Scout's probes on #6817: a short item is a step or a sentence as often
+    /// as a name, and a rewrite that says it in its own words keeps it.
+    @Test func aShortItemSaidInOtherWordsIsKept() {
+        let steps = "Then:\n1. Open the Settings app\n2. Restart the Mac\n"
+        #expect(check(steps, "Then open Settings, and restart your Mac.").passes)
+        #expect(check(steps, "Then open Settings.").dropped == ["Restart"], "a step left out is still caught")
+        #expect(check("Results:\n- Every Linux job passed\n", "Results: all the Linux jobs passed.").passes)
     }
 
     @Test func aLongListItemIsNotItselfAName() {
@@ -563,8 +574,9 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
     }
 
     @Test func aListItemHoldingACodeNameIsCheckedByIt() {
-        // Seen in the style lab: "mlx-audio Qwen3-TTS models" with its code
-        // name taken out was looked for as "mlx-audio models", never said.
+        // Seen in the style lab with an earlier draft: "mlx-audio Qwen3-TTS
+        // models" with its code name taken out was looked for as "mlx-audio
+        // models", which no rewrite says.
         let reply = "Sources:\n- [mlx-audio Qwen3-TTS models](https://example.com/models)\n- [Qwen3-TTS (GitHub)](https://example.com/repo)\n"
         let report = check(reply, "Sources: the mlx-audio Qwen3-TTS models page, and Qwen3-TTS on GitHub.")
         #expect(report.passes, "dropped \(report.dropped)")

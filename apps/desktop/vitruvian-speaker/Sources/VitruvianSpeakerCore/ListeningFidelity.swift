@@ -72,7 +72,8 @@ public enum ListeningFidelity {
             report.dropped.append(n.text)
         }
         for n in r.numbers where !(o.numbers.contains(where: { $0.isSaid(by: n) }) || n.isOneAsAWord
-                                   || (n.isWhole && o.digitRuns.contains(n.digits)) || n.isShorthandExpanded(from: o)) {
+                                   || (n.isWhole && o.digitRuns.contains(n.digits)) || n.isShorthandExpanded(from: o)
+                                   || (n.isWhole && !n.roundable && o.listPlaces.contains(n.digits))) {
             report.invented.append(n.text)
         }
         for d in o.dates where !r.dates.contains(where: { d.matches($0) }) { report.dropped.append(d.text) }
@@ -124,6 +125,9 @@ public enum ListeningFidelity {
         let words: Set<String>
         /// Every run of digits anywhere in the text, inside names too.
         let digitRuns: Set<String>
+        /// A numbered list's places ("2." → 2): not facts, so never dropped,
+        /// and they explain a bare "step 2" in a rewrite, but not "2 hours".
+        let listPlaces: Set<String>
         var numbers: [Number] = []
         var dates: [DateFact] = []
         var names: [Name] = []
@@ -133,41 +137,40 @@ public enum ListeningFidelity {
             lowered = text.lowercased()
             squashed = Self.squash(text)
             words = Set(Self.wordList(text))
-            digitRuns = Set(Self.matches(text, "\\d+"))
             names += Self.shortListItems(in: text)
+            // A numbered list's "2." is the item's place, not a fact: said as
+            // "second", or joined into a sentence, it is not dropped.
+            let marker = "(?m)^[ \\t]*\\d{1,2}[.)][ \\t]+"
+            listPlaces = Set(Self.matches(text, marker).map { $0.filter(\.isNumber) })
+            text = text.replacingOccurrences(of: marker, with: "", options: .regularExpression)
+            digitRuns = Set(Self.matches(text, "\\d+"))
             names += Self.takeEmails(&text)
             names += Self.takePaths(&text)
             dates += Self.takeDates(&text)
             names += Self.takeCodeNames(&text)
-            // A numbered list's "2." is the item's place, not a fact: said as
-            // "second", or joined into a sentence, it is not dropped. It stays
-            // in `digitRuns`, so "Step 2" in a rewrite is not made up.
-            text = text.replacingOccurrences(of: "(?m)^[ \\t]*\\d{1,2}[.)][ \\t]+", with: "", options: .regularExpression)
             numbers = Self.numbers(in: Self.digitsForWords(text))
             names += Self.capitalisedNames(in: Self.withoutTableHeaders(text))
         }
 
-        /// A list item of a few words ("- Atrium", "- the Courier app",
-        /// "- mac-tools"): joined into one sentence it is easily left out
-        /// without trace, so it is a name the rewrite must say. A longer
-        /// item is a sentence, checked like any other, and an item holding a
-        /// number, path, address or code name is checked by those.
+        /// The name a short list item starts with: the whole of a one-word
+        /// item ("- Atrium", "- mac-tools"), or the capitalised first word of
+        /// an item of two or three words ("- Restart the Mac"). A line's first
+        /// word is never a name in `capitalisedNames`, so without this an
+        /// item lost from a list said as one sentence would go unnoticed.
+        /// The rest of an item is checked like any sentence.
         static func shortListItems(in text: String) -> [Name] {
-            let pattern = "(?m)^[ \\t]*(?:[-*+•]|\\d{1,2}[.)])[ \\t]+([^\\n]+?)[ \\t.;,]*$"
+            let pattern = "(?m)^[ \\t]*(?:[-+•]|\\d{1,2}[.)])[ \\t]+([^\\n]+?)[ \\t.;,]*$"
             guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
             let ns = text as NSString
             return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-                // Letters, spaces and hyphens only: a contraction, arrow or
-                // symbol is said in other words, so it cannot be looked for.
-                let item = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
-                guard item.count <= 40, item.range(of: "^[A-Za-z][A-Za-z -]*[A-Za-z]$", options: .regularExpression) != nil
-                else { return nil }
-                // "the Courier app" may be said as "Courier app".
-                let name = item.replacingOccurrences(of: "^(?i:the|a|an) ", with: "", options: .regularExpression)
-                let words = name.split(whereSeparator: { $0.isWhitespace })
-                guard (1...4).contains(words.count), !commonCapitalised.contains(squash(name)),
-                      !words.contains(where: { isCodeShaped(String($0)) }) else { return nil }
-                return Name(text: name, parts: Name.parts(of: name), isListItem: true)
+                let words = ns.substring(with: m.range(at: 1)).split(whereSeparator: { $0.isWhitespace }).map(String.init)
+                // A word of letters and hyphens: a number, path or code name
+                // is checked as one, and a contraction is said in other words.
+                guard let first = words.first, (1...3).contains(words.count),
+                      first.range(of: "^[A-Za-z]+(?:-[A-Za-z]+)*$", options: .regularExpression) != nil,
+                      words.count == 1 || first.first?.isUppercase == true,
+                      first.count >= 2, !commonCapitalised.contains(squash(first)), !isCodeShaped(first) else { return nil }
+                return Name(text: first, parts: Name.parts(of: first), isListItem: true)
             }
         }
 
@@ -500,7 +503,8 @@ public enum ListeningFidelity {
         /// Its words: "AnnouncementStylist" → announcement, stylist.
         let parts: [String]
         var isEmail = false
-        /// A short list item: said whole, never by half its words.
+        /// From a list item: one word, said whole ("mac-tools" is not said
+        /// by "Mac" alone).
         var isListItem = false
 
         static func parts(of token: String) -> [String] {
