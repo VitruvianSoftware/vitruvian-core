@@ -1294,7 +1294,10 @@ async fn unknown_session_gets_404() {
         [
             json!("check_request"),
             json!("list_devices"),
-            json!("relay_help")
+            json!("relay_help"),
+            json!("search_remote_support"),
+            json!("read_remote_support_article"),
+            json!("report_remote_support_outcome")
         ]
     );
     let r = h
@@ -1389,7 +1392,7 @@ async fn app_route_logs_each_request_by_kind_without_its_content() {
     assert_eq!(lines[0]["protocol"], "2025-06-18");
     assert_eq!(lines[0]["status"], 200);
     assert_eq!(lines[1]["method"], "tools/list");
-    assert_eq!(lines[1]["tools"], 3, "the relay's own tools: {logs}");
+    assert_eq!(lines[1]["tools"], 6, "the relay's own tools: {logs}");
     assert_eq!(lines[2]["method"], "other");
     assert_eq!(lines[2]["rpc_error"], -32601);
     assert_eq!(lines[3]["status"], 401);
@@ -1462,7 +1465,7 @@ async fn app_route_logs_refusals_and_the_stateless_protocol() {
     assert_eq!(lines[0]["http"], "GET");
     assert_eq!(lines[0]["status"], 405);
     assert_eq!(lines[1]["protocol"], "2026-07-28");
-    assert_eq!(lines[1]["tools"], 3);
+    assert_eq!(lines[1]["tools"], 6);
     assert_eq!(lines[2]["protocol"], "other");
     assert_eq!(lines[2]["status"], 400);
     assert_eq!(lines[3]["method"], "tools/list");
@@ -1618,7 +1621,10 @@ async fn tools_list_reflects_hello_tools() {
             "list_directory",
             "check_request",
             "list_devices",
-            "relay_help"
+            "relay_help",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
 
@@ -1629,7 +1635,15 @@ async fn tools_list_reflects_hello_tools() {
     within(async {
         loop {
             if names(h.rpc(&device, ALICE, Some(&s), list.clone()).await)
-                == vec!["write_file", "check_request", "list_devices", "relay_help"]
+                == vec![
+                    "write_file",
+                    "check_request",
+                    "list_devices",
+                    "relay_help",
+                    "search_remote_support",
+                    "read_remote_support_article",
+                    "report_remote_support_outcome",
+                ]
             {
                 break;
             }
@@ -3528,7 +3542,15 @@ async fn check_request_is_listed_and_replaces_a_device_tool_of_that_name() {
     // The device's own `check_request` is gone; the relay's is the only one.
     assert_eq!(
         names,
-        ["read_file", "check_request", "list_devices", "relay_help"]
+        [
+            "read_file",
+            "check_request",
+            "list_devices",
+            "relay_help",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
+        ]
     );
     let ours = &tools[1];
     assert_eq!(
@@ -6837,7 +6859,14 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
     let r = h.rpc(desk, ALICE, Some(&session), list.clone()).await;
     assert_eq!(
         listed_names(&r),
-        ["check_request", "list_devices", "relay_help"]
+        [
+            "check_request",
+            "list_devices",
+            "relay_help",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
+        ]
     );
     // The laptop connects, then the mini: the newest one's tools are listed,
     // each with the `device` argument.
@@ -6850,7 +6879,15 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
     let r = h.rpc(desk, ALICE, Some(&session), list.clone()).await;
     assert_eq!(
         listed_names(&r),
-        ["only_mini", "check_request", "list_devices", "relay_help"]
+        [
+            "only_mini",
+            "check_request",
+            "list_devices",
+            "relay_help",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
+        ]
     );
     assert_eq!(
         r.json()["result"]["tools"][0]["inputSchema"]["properties"]["device"]["type"],
@@ -6918,7 +6955,14 @@ async fn an_offline_endpoint_never_borrows_another_persons_computer() {
         .await;
     assert_eq!(
         listed_names(&r),
-        ["check_request", "list_devices", "relay_help"]
+        [
+            "check_request",
+            "list_devices",
+            "relay_help",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
+        ]
     );
     let r = h
         .rpc(

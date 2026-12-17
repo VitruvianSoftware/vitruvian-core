@@ -420,8 +420,19 @@ impl Mcp {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        let own = names.split_off(names.len().saturating_sub(3));
-        assert_eq!(own, ["check_request", "list_devices", "relay_help"], "{v}");
+        let own = names.split_off(names.len().saturating_sub(6));
+        assert_eq!(
+            own,
+            [
+                "check_request",
+                "list_devices",
+                "relay_help",
+                "search_remote_support",
+                "read_remote_support_article",
+                "report_remote_support_outcome"
+            ],
+            "{v}"
+        );
         names
     }
 
