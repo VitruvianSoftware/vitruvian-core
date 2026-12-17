@@ -283,6 +283,16 @@ fn the_phone_shows_only_the_end_of_a_reviewed_calls_code() {
         let sent = request_body(tool, &shown).unwrap().to_string();
         assert!(!sent.contains("Zg9"), "{sent}");
     }
+    // Every copy of it, whole, wherever it sits in the text.
+    assert_eq!(
+        phone_summary(
+            "run_reviewed_call",
+            &json!({"grant": code}),
+            &format!("a{code}b {code}")
+        )
+        .as_deref(),
+        Some("a\u{2026}wxyzb \u{2026}wxyz")
+    );
     // Every other question reaches the phone as the Mac shows it.
     let args = json!({"command": code});
     let summary = summarize("start_process", &args);
@@ -292,32 +302,53 @@ fn the_phone_shows_only_the_end_of_a_reviewed_calls_code() {
     );
 }
 
+/// Review of #6771: whenever the code cannot be masked for sure, the
+/// question stays on the Mac.
 #[test]
 fn a_code_that_cannot_be_masked_keeps_the_question_on_the_mac() {
-    let tool = "approve_reviewed_call";
+    let code = code();
+    let approve = "approve_reviewed_call";
     for odd in [
+        // Not plain text, or too short to be desktop-commander's.
         json!({"approval": 12_345_678_901_234_567_u64}),
-        json!({"approval": ["Zg9Zg9Zg9Zg9Zg9Zg9Zg9"]}),
+        json!({"approval": [code]}),
+        json!({"approval": null}),
         json!({"approval": "e"}),
         json!({"approval": "a".repeat(MIN_CODE - 1)}),
+        // Its dialog shows everything sent: the code under another name, or
+        // anything beside it, would reach the phone unmasked.
+        json!({}),
+        json!({"grant": code}),
+        json!({"code": code}),
+        json!({"approval": code, "note": code}),
+        json!({"approval": "e", "grant": code}),
+        json!({"approval": code, "pad": 1}),
+        json!(code),
+        json!([code]),
     ] {
+        let summary = summarize(approve, &odd);
+        assert_eq!(phone_summary(approve, &odd, &summary), None, "{odd}");
+    }
+    // A grant missing, or not text: run_reviewed_call is refused before any
+    // dialog, and never sent to the phone either.
+    for odd in [
+        json!({}),
+        json!({"grant": 7}),
+        json!({"arguments": {"grant": code}}),
+    ] {
+        let summary = summarize("run_reviewed_call", &odd);
         assert_eq!(
-            phone_summary(tool, &odd, &summarize(tool, &odd)),
+            phone_summary("run_reviewed_call", &odd, &summary),
             None,
             "{odd}"
         );
     }
-    // In the text, but not as it was sent (cut short, say).
-    let args = json!({"approval": code()});
-    assert_eq!(
-        phone_summary(tool, &args, "approve_reviewed_call: Zg9Zg9"),
-        None
-    );
-    // No code at all: nothing to hide.
-    assert_eq!(
-        phone_summary(tool, &json!({}), "approve_reviewed_call: {}").as_deref(),
-        Some("approve_reviewed_call: {}")
-    );
+    // A code long enough that the dialog cuts it short: not in the text as
+    // sent, so not maskable.
+    let long = json!({"approval": "Zg9".repeat(100)});
+    let summary = summarize(approve, &long);
+    assert!(!summary.contains(&"Zg9".repeat(100)), "{summary}");
+    assert_eq!(phone_summary(approve, &long, &summary), None);
 }
 
 #[test]
@@ -751,40 +782,71 @@ fn a_helper_that_is_not_running_changes_nothing() {
     assert_eq!(ask(&a, SUMMARY, &AtomicBool::new(false)), Waited::Deny);
 }
 
-/// Review of #6771: through `WithPhone`, `run_reviewed_call` reaches the
-/// phone with its grant masked, the Mac dialog shows it whole, and neither
-/// offers "Allow for session" (the link asks with `session` false for both
-/// reviewed-call tools; see `rules::session_key`).
+/// Review of #6771: through `WithPhone`, both reviewed-call tools reach the
+/// phone with the code masked, and the Mac dialog shows it whole and is
+/// asked exactly as the link asked (`session` false for both; see
+/// `rules::session_key` and link_tests' `reviewed_calls_never_offer_allow_for_session`).
 #[test]
 fn a_reviewed_call_reaches_the_phone_masked_and_the_mac_whole() {
-    let (addr, seen) = helper(Stand::Reply(
-        Duration::from_millis(50),
-        200,
-        r#"{"decision":"allow"}"#,
-    ));
-    let mac = FakeMac::new(None);
-    let (a, _) = with_phone(mac.clone(), addr);
     let code = code();
-    let args = json!({"grant": code});
-    let summary = summarize("run_reviewed_call", &args);
-    let got = a.ask_call(
-        "run_reviewed_call",
-        &args,
-        &summary,
-        false,
-        Duration::from_secs(8),
-        &AtomicBool::new(false),
-    );
-    assert_eq!(got, Waited::Allow);
-    let req = seen.recv_timeout(Duration::from_secs(5)).unwrap().request;
-    assert!(!req.contains("Zg9"), "the grant reached the phone: {req}");
-    let body: Value = serde_json::from_str(&req[req.find("\r\n\r\n").unwrap() + 4..]).unwrap();
-    assert_eq!(body["tool_name"], "run_reviewed_call");
-    assert_eq!(
-        body["tool_input"]["request"],
-        summary.replace(&code, "\u{2026}wxyz")
-    );
-    assert_eq!(mac.asked.lock().unwrap().as_slice(), [(summary, false)]);
+    for (tool, key) in [
+        ("run_reviewed_call", "grant"),
+        ("approve_reviewed_call", "approval"),
+    ] {
+        let (addr, seen) = helper(Stand::Reply(
+            Duration::from_millis(50),
+            200,
+            r#"{"decision":"allow"}"#,
+        ));
+        let mac = FakeMac::new(None);
+        let (a, _) = with_phone(mac.clone(), addr);
+        let mut args = json!({});
+        args[key] = json!(code);
+        let summary = summarize(tool, &args);
+        let got = a.ask_call(
+            tool,
+            &args,
+            &summary,
+            false,
+            Duration::from_secs(8),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(got, Waited::Allow, "{tool}");
+        let req = seen.recv_timeout(Duration::from_secs(5)).unwrap().request;
+        assert!(!req.contains("Zg9"), "the code reached the phone: {req}");
+        let body: Value = serde_json::from_str(&req[req.find("\r\n\r\n").unwrap() + 4..]).unwrap();
+        assert_eq!(body["tool_name"], tool);
+        assert_eq!(
+            body["tool_input"]["request"],
+            summary.replace(&code, "\u{2026}wxyz")
+        );
+        assert_eq!(mac.asked.lock().unwrap().as_slice(), [(summary, false)]);
+    }
+}
+
+/// The phone path passes "Allow for session" through to the Mac dialog as it
+/// was asked, so the link's choice (never for the reviewed-call tools) is
+/// what the person sees.
+#[test]
+fn the_mac_dialog_is_asked_with_the_links_session_choice() {
+    for session in [true, false] {
+        let (addr, _seen) = helper(Stand::Hold);
+        let mac = FakeMac::new(Some((Duration::from_millis(10), Waited::Allow)));
+        let (a, _) = with_phone(mac.clone(), addr);
+        let got = a.ask_call(
+            "start_process",
+            &json!({"command": "ls -la"}),
+            SUMMARY,
+            session,
+            Duration::from_secs(8),
+            &AtomicBool::new(false),
+        );
+        assert_eq!(got, Waited::Allow);
+        assert_eq!(
+            mac.asked.lock().unwrap().as_slice(),
+            [(SUMMARY.to_string(), session)]
+        );
+    }
 }
 
 #[test]
@@ -792,7 +854,8 @@ fn a_reviewed_call_whose_code_cannot_be_masked_is_not_sent() {
     let (addr, seen) = helper(Stand::Hold);
     let mac = FakeMac::new(Some((Duration::from_millis(10), Waited::Allow)));
     let (a, _) = with_phone(mac.clone(), addr);
-    let args = json!({"approval": "short"});
+    // The code under another name: its dialog would show it whole.
+    let args = json!({"grant": code()});
     let summary = summarize("approve_reviewed_call", &args);
     let got = a.ask_call(
         "approve_reviewed_call",

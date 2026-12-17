@@ -236,37 +236,36 @@ pub fn shell_words(s: &str) -> Option<Vec<String>> {
 /// to tell it from another, not enough to use it.
 pub const CODE_TAIL: usize = 4;
 
-/// The shortest one-time code the card masks. desktop-commander issues 43
-/// characters and `run_reviewed_call` takes 32 to 64; a shorter "code" is
-/// not one desktop-commander made, and masking it could hide other parts of
-/// the question, so that question stays on the Mac.
-pub const MIN_CODE: usize = 16;
-
-/// The argument holding the one-time code that runs a reviewed command
-/// (`grant` of `run_reviewed_call`, `approval` of `approve_reviewed_call`).
-fn code_key(tool: &str) -> Option<&'static str> {
-    match tool {
-        crate::panel_tools::RUN_REVIEWED => Some("grant"),
-        crate::panel_tools::APPROVE => Some("approval"),
-        _ => None,
-    }
-}
+/// The shortest one-time code the card masks: the schema's minimum for
+/// `approval`, and the shortest grant `run_reviewed_call` takes
+/// (desktop-commander issues 43). Anything shorter is not a code it made,
+/// so that question stays on the Mac.
+pub const MIN_CODE: usize = 32;
 
 /// The dialog's text as the phone may show it. A one-time code that runs a
-/// reviewed command is a credential until it is used or expires; the Mac
-/// dialog shows it whole, but the phone's card also shows on the lock screen
-/// and stays in the phone's history, so there it is cut to `…` and its last
-/// [`CODE_TAIL`] characters. `None`, so the question stays on the Mac, when
-/// the code cannot be masked for sure: not plain text, shorter than
-/// [`MIN_CODE`], or not in the text as it was sent.
+/// reviewed command (`grant` of `run_reviewed_call`, `approval` of
+/// `approve_reviewed_call`) is a credential until it is used or expires;
+/// the Mac dialog shows it whole, but the phone's card also shows on the
+/// lock screen and stays in the phone's history, so there every copy of it
+/// is cut to `…` and its last [`CODE_TAIL`] characters.
+///
+/// `None`, so the question stays on the Mac, whenever that cannot be done
+/// for sure: the code missing, not plain text, shorter than [`MIN_CODE`], or
+/// not in the text as it was sent (cut short, say). `approve_reviewed_call`'s
+/// dialog shows everything that was sent, so it goes to the phone only when
+/// the code is all that was sent: a copy under another name, or a part of
+/// one, would not be masked.
 pub fn phone_summary(tool: &str, args: &Value, summary: &str) -> Option<String> {
-    let Some(key) = code_key(tool) else {
-        return Some(summary.to_string());
+    let code = match tool {
+        crate::panel_tools::RUN_REVIEWED => args.get("grant"),
+        crate::panel_tools::APPROVE => match args.as_object() {
+            Some(o) if o.len() == 1 => o.get("approval"),
+            _ => None,
+        },
+        _ => return Some(summary.to_string()),
     };
-    let code = match args.get(key) {
-        None => return Some(summary.to_string()),
-        Some(Value::String(c)) => c,
-        Some(_) => return None,
+    let Some(Value::String(code)) = code else {
+        return None;
     };
     let n = code.chars().count();
     if n < MIN_CODE || !summary.contains(code.as_str()) {

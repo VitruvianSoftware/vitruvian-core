@@ -5703,7 +5703,9 @@ async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
 
 /// Review of #6771: with "Allow for session" switched on, neither tool that
 /// runs a reviewed command offers it, and a dialog that answers it anyway
-/// is only an Allow: the next call asks again.
+/// is only an Allow: the next call asks again. The dialog is the one
+/// `vrelay run` uses, the Mac's behind `phone::WithPhone` (Remote is off in
+/// this home, so the Mac alone answers).
 #[tokio::test(flavor = "multi_thread")]
 async fn reviewed_calls_never_offer_allow_for_session() {
     let mut relay = FakeRelay::start().await;
@@ -5713,7 +5715,25 @@ async fn reviewed_calls_never_offer_allow_for_session() {
     p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
     p.rules.session_allow_minutes = 10;
     let asker = FakeAsker::answering(Some(Waited::AllowForSession));
-    p.asker = asker.clone();
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let p = Parts {
+        asker: Arc::new(crate::phone::WithPhone::new(
+            asker.clone(),
+            home,
+            p.log.clone(),
+        )),
+        tools: p.tools,
+        tokens: p.tokens,
+        rng: p.rng,
+        timing: p.timing,
+        rules: p.rules,
+        awake: p.awake,
+        clock: p.clock,
+        hooks: p.hooks,
+        permissions: p.permissions,
+        log: p.log,
+    };
     let inner = p.tools.clone();
     let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
     let _run = start_with(&dir, &relay.url(), p, tools);
