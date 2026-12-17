@@ -533,21 +533,13 @@ mod tests {
         addr
     }
 
-    fn becomes_disconnected(ch: &LocalChannel, within: Duration) -> bool {
-        let deadline = Instant::now() + within;
-        while Instant::now() < deadline {
-            if !ch.is_connected() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        false
-    }
-
     #[test]
     fn a_reader_that_dies_marks_the_link_down() {
-        let addr = scripted_device(|sock| {
-            thread::sleep(Duration::from_millis(200));
+        // The device pushes its message only when the test says so, so the
+        // link is known to be up until then.
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let addr = scripted_device(move |sock| {
+            let _ = go_rx.recv_timeout(Duration::from_secs(30));
             let push = Message::new(
                 protocol::GENERAL_RESPONSE,
                 Some(br#"{"dps":{"121":5}}"#.to_vec()),
@@ -561,12 +553,10 @@ mod tests {
         let (hook, downs) = down_hook();
         ch.set_on_down(hook);
         assert!(ch.is_connected());
-        assert!(
-            becomes_disconnected(&ch, Duration::from_secs(3)),
-            "the link still looks alive"
-        );
-        // The owner hears about it exactly once.
+        go_tx.send(()).unwrap();
+        // The owner hears about it exactly once, and the link reads as down.
         fires_exactly_once(&downs);
+        assert!(!ch.is_connected(), "the link still looks alive");
     }
 
     /// A down hook that reports each call on a channel. The hook owns the
@@ -816,25 +806,30 @@ mod tests {
     fn a_framer_stuck_on_a_bogus_length_resets_the_link() {
         let addr = scripted_device(|sock| {
             // A plausible prefix for a frame that never completes, then a
-            // trickle of bytes: data keeps arriving, messages never do.
+            // trickle of bytes until the link is reset: data keeps arriving,
+            // messages never do. If it stopped early, a reader that counted
+            // bytes as liveness would time out soon after too, and telling
+            // the two apart would come down to timing.
             let _ = sock.write_all(&100_000u32.to_be_bytes());
-            for _ in 0..60 {
+            for _ in 0..1200 {
                 if sock.write_all(b"x").is_err() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
         });
-        let ch = LocalChannel::connect_with_liveness(
-            &addr,
-            KEY,
-            Arc::new(|_| {}),
-            Duration::from_secs(1),
-        )
-        .unwrap();
-        assert!(
-            becomes_disconnected(&ch, Duration::from_secs(4)),
-            "a stalled framer kept the link up"
-        );
+        // Liveness as long as connect's own wait for hello, so a busy
+        // machine answering hello late can't trip it before the link is up.
+        let ch =
+            LocalChannel::connect_with_liveness(&addr, KEY, Arc::new(|_| {}), TIMEOUT).unwrap();
+        let (hook, downs) = down_hook();
+        ch.set_on_down(hook);
+        // A working reader resets the link about TIMEOUT after hello; one
+        // that counts bytes never does while the trickle lasts (60 s). The
+        // bound only has to sit between the two.
+        downs
+            .recv_timeout(TIMEOUT + Duration::from_secs(30))
+            .expect("a stalled framer kept the link up");
+        assert!(!ch.is_connected());
     }
 }
