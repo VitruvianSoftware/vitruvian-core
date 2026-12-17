@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.89](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.88...vitruvian-remote-v0.1.89) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-remote,vitruvian-atrium,vitruvian-sdk:** clickable phone notifications open in the mirror ([#6721](https://github.com/VitruvianSoftware/vitruvian-core/issues/6721)) ([81be3ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/81be3ceaeb268cc5e20495941fa680fa42aa2ad8))
+* **vitruvian-remote:** add Mac remote keyboard UI, URL sharing UI, and multi-phone switcher ([#6755](https://github.com/VitruvianSoftware/vitruvian-core/issues/6755)) ([c89a429](https://github.com/VitruvianSoftware/vitruvian-core/commit/c89a429a851b2cbd76fef647fd225ff35b3e34ee))
+
 ## [0.1.88](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.87...vitruvian-remote-v0.1.88) (2026-12-16)
 
 
