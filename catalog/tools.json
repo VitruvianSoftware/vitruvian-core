@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-17T06:03:08Z",
+  "generated": "2026-12-17T08:21:56Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.87",
+      "version": "0.1.88",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87-tool.zip",
-        "sha256": "d6905dcf790f9289de3d9d6057614d23afc83f264acac023bdf117b0193a7732",
-        "size": 6912786
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.88/VitruvianRemote-0.1.88-tool.zip",
+        "sha256": "ea887eb161ca0cc9a96575bb9c02451414aa0a6996606e4e67f7d8aaa7c353ca",
+        "size": 6961595
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -257,6 +257,12 @@
           "id": "pingPhone",
           "title": {
             "en": "Ping paired phone"
+          }
+        },
+        {
+          "id": "mirrorPhone",
+          "title": {
+            "en": "Mirror the phone on this Mac"
           }
         },
         {
