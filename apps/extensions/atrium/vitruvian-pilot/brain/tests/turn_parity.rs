@@ -358,8 +358,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
                     loop {
                         match s.receive_text(&text) {
                             Ok(()) => break,
-                            Err(e) if format!("{e:?}").contains("already running")
-                                && tokio::time::Instant::now() < deadline =>
+                            Err(e)
+                                if format!("{e:?}").contains("already running")
+                                    && tokio::time::Instant::now() < deadline =>
                             {
                                 tokio::time::sleep(Duration::from_millis(10)).await;
                             }
