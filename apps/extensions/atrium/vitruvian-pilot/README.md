@@ -136,7 +136,17 @@ pixels|norm1000` overrides that. Gemma 4 is Pilot's addition: on a 640x400
 test screen, `gemma4:26b` answered with the OK button's centre on the grid
 every turn, which Freefall refuses as off screen.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-six
+**Safety checks on each line, as Freefall's gate makes them:** typed text that
+runs dangerous shell commands is refused; key combinations that delete,
+send, close or quit ask first; a line that starts another Freefall agent
+asks, and one that turns its checks off is refused; Space or Return into an
+unknown field asks. The gate remembers what was typed since the last Return
+across the session's tasks, so a command typed in pieces (`type "su"`,
+`type "do ls"`, `press return`) is refused when the Return would run it,
+and a line continued with a backslash is read joined, as the shell reads
+it.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-eight
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -144,7 +154,10 @@ runs may differ (ids, timestamps, measured times, when the frame arrived),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
 not Freefall). It replays the scripted sessions a second time with the
 replies streamed, a few characters at a time, from a model server over
-HTTP. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
+HTTP. `:pilot_brain_gate_parity_test` runs 42 sequences of lines (136
+lines, on macOS, Windows and Linux) through the gate one after another and
+requires Python's verdict, reason and risk for each, plus Python's deny and
+agent rules on 66 texts. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
 errors), the same request and the same text or error; plus Python's
 reading of provider specs, its base URL checks and its key scrubbing.
