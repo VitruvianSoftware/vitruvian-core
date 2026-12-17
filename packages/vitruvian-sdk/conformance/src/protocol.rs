@@ -82,6 +82,7 @@ pub const FEATURES: &[&str] = &[
     "ui.pinnedBars",
     "ui.messageMarkdown",
     "ui.imagePreview",
+    "notify.notice.tap",
 ];
 
 pub const STATES: &[&str] = &["none", "ok", "busy", "attention", "failure"];
@@ -334,6 +335,27 @@ pub fn is_message(value: &Value) -> bool {
         && value.get("markdown").map_or(true, is_flag)
         && value.get("image").map_or(true, is_text)
         && value.get("imageAlt").map_or(true, is_ui_text)
+}
+
+/// What a click on a notice's macOS notification taps: a required panel and
+/// block.
+pub fn is_notice_tap(value: &Value) -> bool {
+    value.is_dict()
+        && value.get("panel").is_some_and(is_text)
+        && value.get("block").is_some_and(is_text)
+}
+
+/// Says what in a `notify/notice`'s params this app does not have: `tap`,
+/// to an app whose hello does not name notify.notice.tap. That app posts
+/// the notification and tells the tool nothing on a click.
+pub fn notice_newer_than(params: &Value, features: Option<&[String]>) -> Option<String> {
+    let have: &[String] = features.unwrap_or(&[]);
+    if params.has("tap") && !have.iter().any(|f| f == "notify.notice.tap") {
+        return Some(
+            "notify/notice with tap to an app whose hello does not name notify.notice.tap. That app tells the tool nothing when its notification is clicked: ask supports first, and leave tap out there".to_string(),
+        );
+    }
+    None
 }
 
 /// A picture shown large, in a `ui/event` answer's `preview`: a required
@@ -654,7 +676,11 @@ fn required_params(method: &str) -> &'static [(&'static str, ParamCheck)] {
 
 fn optional_params(method: &str) -> &'static [(&'static str, ParamCheck)] {
     match method {
-        "notify/notice" => &[("detail", is_text), ("system", is_flag)],
+        "notify/notice" => &[
+            ("detail", is_text),
+            ("system", is_flag),
+            ("tap", is_notice_tap),
+        ],
         "ui/badge" => &[("count", is_count), ("dot", is_flag)],
         "ui/status" => &[
             ("text", is_ui_text),

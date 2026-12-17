@@ -2355,7 +2355,7 @@ fn suite_map(with_unit_packages: bool) -> RdepsMap {
 fn suite_plan(m: RdepsMap, file: &str) -> Vec<String> {
     let d = tmp(&format!("suite-{}", file.replace('/', "_")));
     write(&d, "suite/BUILD", SUITE_BUILD);
-    for pkg in ["suite/android", "suite/core", "suite/desktop"] {
+    for pkg in ["suite/android", "suite/core", "suite/desktop", "shared/kit"] {
         write(&d, &format!("{pkg}/BUILD"), "");
     }
     let failing = Mock::failing();
@@ -2395,6 +2395,38 @@ fn android_change_does_not_wake_the_mac_unit() {
     assert_eq!(
         suite_plan(suite_map(true), "suite/BUILD"),
         v(&["suite-android", "suite-macos"])
+    );
+}
+
+/// [`suite_map`] plus a library outside suite/ that the Mac app links. Its
+/// only test the map lists is its own: the Mac tests that use it are manual.
+fn suite_map_with_kit(with_unit_packages: bool) -> RdepsMap {
+    let mut m = suite_map(with_unit_packages);
+    m.packages.as_mut().unwrap().push("shared/kit".to_string());
+    m.tests
+        .as_mut()
+        .unwrap()
+        .insert("shared/kit".to_string(), v(&["//shared/kit:kit_test"]));
+    if let Some(up) = m.unit_packages.as_mut() {
+        up.get_mut("suite-macos")
+            .unwrap()
+            .push("shared/kit".to_string());
+    }
+    m
+}
+
+#[test]
+fn a_package_the_mac_units_targets_reach_outside_its_own_wakes_it() {
+    // The rule that goes by the unit's packages sleeps through this: no
+    // affected test is under suite/, and the Mac tests that would be are
+    // manual, so no map lists them.
+    assert!(suite_plan(suite_map_with_kit(false), "shared/kit/Kit.swift").is_empty());
+    // What the unit's own targets reach wakes it. So this rule is not the
+    // other one made narrower: each wakes the Mac unit where the other does
+    // not (the Android change above, this one here).
+    assert_eq!(
+        suite_plan(suite_map_with_kit(true), "shared/kit/Kit.swift"),
+        v(&["suite-macos"])
     );
 }
 

@@ -647,7 +647,39 @@ impl CommsState {
                     Err(resp) => resp,
                 }
             }
-            _ => HttpResponse::json_error(400, "action must be dismiss or reply"),
+            "open" => {
+                // Opens it the way tapping it does, on `display_id` when
+                // given: the hidden screen of the Mac's phone mirror
+                // (docs/phone-mirror.md).
+                let display = val.get_opt_i64("display_id");
+                if matches!(display, Some(d) if d < 0) {
+                    return HttpResponse::json_error(400, "display_id must be a display's id");
+                }
+                log_act("notif-open", &key);
+                let mut args = JsonObject::new();
+                args.push("key", JsonValue::Str(key.clone()));
+                if let Some(d) = display {
+                    args.push("display_id", JsonValue::Int(d));
+                }
+                match Self::dispatch_phone_json(
+                    phone,
+                    dev_ref,
+                    "notifications.open",
+                    args.into_value(),
+                    PHONE_TOOL_TIMEOUT,
+                    "notification open failed",
+                ) {
+                    Ok(_) => {
+                        let mut resp = JsonObject::new();
+                        resp.push("ok", JsonValue::Bool(true));
+                        resp.push("action", JsonValue::Str("open".to_string()));
+                        resp.push("key", JsonValue::Str(key));
+                        HttpResponse::json(200, &resp.into_value())
+                    }
+                    Err(resp) => resp,
+                }
+            }
+            _ => HttpResponse::json_error(400, "action must be dismiss, reply or open"),
         }
     }
 
@@ -1369,6 +1401,7 @@ mod tests {
                 ),
                 "notifications.reply" => (r#"{"replied":true}"#.to_string(), false),
                 "notifications.dismiss" => (r#"{"dismissed":"k1"}"#.to_string(), false),
+                "notifications.open" => (r#"{"opened":"k1","app":"com.example"}"#.to_string(), false),
                 "phone.telephony.action" => (r#"{"ok":true}"#.to_string(), false),
                 _ => ("{}".to_string(), false),
             }
@@ -1451,6 +1484,32 @@ mod tests {
             .status,
             200
         );
+        // open, on the phone mirror's hidden display.
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/notifications/action",
+                    r#"{"key":"k1","action":"open","display_id":16}"#
+                )
+                .with_header("Authorization", &auth)
+            )
+            .status,
+            200
+        );
+        // A negative display is no display.
+        assert_eq!(
+            srv.handle(
+                &HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/notifications/action",
+                    r#"{"key":"k1","action":"open","display_id":-1}"#
+                )
+                .with_header("Authorization", &auth)
+            )
+            .status,
+            400
+        );
         assert_eq!(
             srv.handle(
                 &HttpRequest::new_test(
@@ -1473,6 +1532,7 @@ mod tests {
             "contacts.list",
             "notifications.reply",
             "notifications.dismiss",
+            "notifications.open",
             "phone.telephony.action",
         ] {
             assert!(

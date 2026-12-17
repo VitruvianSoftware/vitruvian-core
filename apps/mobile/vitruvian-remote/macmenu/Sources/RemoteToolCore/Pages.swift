@@ -166,6 +166,8 @@ public enum RemotePages {
         public var ruleMuteMacDraft: Bool
         /// Whether a phone-mirroring window is open (docs/phone-mirror.md).
         public var mirroring: Bool
+        public var shareUrlDraft: String
+        public var phoneKeyboardDraft: String
 
         public init(
             profile: RemoteProfile,
@@ -221,7 +223,9 @@ public enum RemotePages {
             ruleMirrorDraft: Bool = true,
             rulePauseMediaDraft: Bool = false,
             ruleMuteMacDraft: Bool = false,
-            mirroring: Bool = false
+            mirroring: Bool = false,
+            shareUrlDraft: String = "",
+            phoneKeyboardDraft: String = ""
         ) {
             self.profile = profile
             self.role = role
@@ -277,6 +281,8 @@ public enum RemotePages {
             self.rulePauseMediaDraft = rulePauseMediaDraft
             self.ruleMuteMacDraft = ruleMuteMacDraft
             self.mirroring = mirroring
+            self.shareUrlDraft = shareUrlDraft
+            self.phoneKeyboardDraft = phoneKeyboardDraft
         }
     }
 
@@ -313,6 +319,15 @@ public enum RemotePages {
         public static let islandMirrorPairField = "islandMirrorPairField"
         public static let islandShareFile = "islandShareFile"
         public static let islandShareFinderOrClipboard = "islandShareFinderOrClipboard"
+        public static let islandShareUrlField = "islandShareUrlField"
+        public static let islandShareUrlSubmit = "islandShareUrlSubmit"
+        public static let islandSelectPhonePrefix = "islandSelectPhone_"
+        public static let islandPhoneKeyboardField = "islandPhoneKeyboardField"
+        public static let islandPhoneKeyboardSend = "islandPhoneKeyboardSend"
+        public static let islandPhoneKeyboardSendEnter = "islandPhoneKeyboardSendEnter"
+        public static let islandPhoneKeyboardEnter = "islandPhoneKeyboardEnter"
+        public static let islandPhoneKeyboardBackspace = "islandPhoneKeyboardBackspace"
+        public static let islandPhoneKeyboardClear = "islandPhoneKeyboardClear"
         public static let islandOpenSMS = "islandOpenSMS"
         public static let islandToggleClipboardSync = "islandToggleClipboardSync"
         public static let islandCallBanner = "islandCallBanner"
@@ -324,6 +339,10 @@ public enum RemotePages {
         public static let islandNotifRowPrefix = "islandNotifRow_"
         public static let islandNotifDismissPrefix = "islandNotifDismiss_"
         public static let islandNotifReplyPrefix = "islandNotifReply_"
+        public static let islandNotifOpenPrefix = "islandNotifOpen_"
+        /// The block a click on a phone notification's macOS banner taps
+        /// (`notify.notice.tap`), followed by the banner's number.
+        public static let phoneBannerPrefix = "phoneBanner_"
         public static let islandToggleKeepAwake = "islandToggleKeepAwake"
         public static let islandLockPhone = "islandLockPhone"
         public static let islandRefreshPhoneMedia = "islandRefreshPhoneMedia"
@@ -346,6 +365,7 @@ public enum RemotePages {
         public static let islandKdePingPrefix = "islandKdePing_"
         public static let islandKdeRingPrefix = "islandKdeRing_"
         public static let islandKdeShareFilePrefix = "islandKdeShareFile_"
+        public static let islandKdeShareUrlPrefix = "islandKdeShareUrl_"
         public static let islandKdePushClipboardPrefix = "islandKdePushClipboard_"
 
         // Phone Files (SAF) window panel
@@ -434,6 +454,7 @@ public enum RemotePages {
         public static let clearPrometheusToken = "clearPrometheusToken"
         public static let clipboardSyncToggle = "clipboardSyncToggle"
         public static let pauseOnCallToggle = "pauseOnCallToggle"
+        public static let phoneBannersToggle = "phoneBannersToggle"
         public static let callMuteMacToggle = "callMuteMacToggle"
         public static let rulePackageField = "rulePackageField"
         public static let ruleMirrorToggle = "ruleMirrorToggle"
@@ -617,6 +638,26 @@ public enum RemotePages {
                 }
                 blocks.append(divider())
             }
+            if let devices = state.snapshot.phone?.devices, devices.count > 1 {
+                blocks.append(heading(.plain("Active Phone")))
+                let activeId = state.snapshot.phone?.device?.id
+                for dev in devices {
+                    guard let devId = dev.id, !devId.isEmpty else { continue }
+                    let isSelected = activeId == devId
+                    let namePart = (dev.name?.isEmpty == false ? dev.name : nil)
+                        ?? (dev.model?.isEmpty == false ? dev.model : nil)
+                        ?? devId
+                    blocks.append(
+                        row(
+                            "\(Block.islandSelectPhonePrefix)\(devId)",
+                            .plain(isSelected ? "● \(namePart)" : namePart),
+                            subtitle: .plain(isSelected ? "Active primary device" : "Switch active phone"),
+                            icon: isSelected ? "iphone.radiowaves.left.and.right" : "iphone"
+                        )
+                    )
+                }
+                blocks.append(divider())
+            }
             blocks.append(button(Block.islandMirrorPhone, .plain(state.mirroring ? "Show Mirror Window" : "Mirror Phone")))
             if state.mirroring {
                 blocks.append(button(Block.islandShowPhoneApps, .plain("Show Phone Apps")))
@@ -657,6 +698,22 @@ public enum RemotePages {
                 )
             )
             blocks.append(
+                field(
+                    Block.islandShareUrlField,
+                    title: .plain("Open URL on Phone"),
+                    value: state.shareUrlDraft,
+                    placeholder: .plain("https://example.com"),
+                    submitTitle: state.offersComposer ? .plain("Open URL") : nil,
+                    clearOnSubmit: false
+                )
+            )
+            blocks.append(
+                button(
+                    Block.islandShareUrlSubmit,
+                    .plain("Open URL on Phone")
+                )
+            )
+            blocks.append(
                 button(
                     Block.islandOpenSMS,
                     .plain("Messages (SMS)…")
@@ -681,6 +738,23 @@ public enum RemotePages {
                     .plain("Lock Phone")
                 )
             )
+            blocks.append(divider())
+            blocks.append(heading(.plain("Type on Phone")))
+            blocks.append(
+                field(
+                    Block.islandPhoneKeyboardField,
+                    title: .plain("Remote Keyboard"),
+                    value: state.phoneKeyboardDraft,
+                    placeholder: .plain("Type text into the focused phone field…"),
+                    submitTitle: state.offersComposer ? .plain("Send") : nil,
+                    clearOnSubmit: false
+                )
+            )
+            blocks.append(button(Block.islandPhoneKeyboardSend, .plain("Send Text")))
+            blocks.append(button(Block.islandPhoneKeyboardSendEnter, .plain("Send Text + Enter"), style: .prominent))
+            blocks.append(button(Block.islandPhoneKeyboardEnter, .plain("Enter")))
+            blocks.append(button(Block.islandPhoneKeyboardBackspace, .plain("Backspace")))
+            blocks.append(button(Block.islandPhoneKeyboardClear, .plain("Clear Field")))
             blocks.append(divider())
             blocks.append(heading(.plain("Phone Media")))
             blocks.append(
@@ -786,6 +860,12 @@ public enum RemotePages {
                             .plain(headingText.isEmpty ? notif.package : headingText),
                             subtitle: notif.text.isEmpty ? nil : .plain(notif.text),
                             icon: "bell"
+                        )
+                    )
+                    blocks.append(
+                        button(
+                            "\(Block.islandNotifOpenPrefix)\(index)",
+                            .plain("Open on Mac")
                         )
                     )
                     blocks.append(
@@ -1082,6 +1162,9 @@ public enum RemotePages {
                 )
                 blocks.append(
                     button("\(Block.islandKdeShareFilePrefix)\(peer.deviceId)", .plain("Send File to \(peer.name)…"))
+                )
+                blocks.append(
+                    button("\(Block.islandKdeShareUrlPrefix)\(peer.deviceId)", .plain("Send Copied URL to \(peer.name)"))
                 )
                 blocks.append(
                     button("\(Block.islandKdePushClipboardPrefix)\(peer.deviceId)", .plain("Push Clipboard to \(peer.name)"))
@@ -1670,6 +1753,13 @@ public enum RemotePages {
                 Block.clipboardSyncToggle,
                 .plain("Auto-sync Mac clipboard to paired phone"),
                 isOn: state.settings.clipboardSyncEnabled
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.phoneBannersToggle,
+                .plain("Show phone notifications on this Mac; clicking one opens it in the phone mirror"),
+                isOn: state.settings.phoneBanners
             )
         )
         blocks.append(
