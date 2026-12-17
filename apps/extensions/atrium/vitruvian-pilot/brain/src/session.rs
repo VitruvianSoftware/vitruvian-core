@@ -58,12 +58,14 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
+use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
-use crate::safety::{Assessment, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
+use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
+use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 
 /// What `session.created` calls this brain.
 pub const BRAIN: &str = "vitruvian-pilot/rust";
@@ -75,7 +77,7 @@ const MUTATING: &[&str] = &[
 /// The verbs this brain runs. Others end the task (see the module doc).
 const SUPPORTED: &[&str] = &[
     "note", "task", "wait", "open", "inspect", "copy", "move", "click", "double", "drag", "scroll",
-    "type", "press", "hold", "release", "say", "done",
+    "type", "press", "hold", "release", "say", "done", "el_press", "el_type", "el_focus",
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -145,6 +147,11 @@ struct Inner {
     /// Typed since the last Return, across the session's tasks (gate.py
     /// `TypedLine`): the line a Return runs is checked whole.
     typed: TypedLine,
+    /// The one app this client captures and acts on (session.create
+    /// `target_app`): element tables are taken only from such a client.
+    target_app: Option<String>,
+    /// The client's accessibility element tables (`ax.elements`).
+    elements: ElementStore,
     /// The client's state as it sent it, keys in their order (`self.state`).
     state: Ordered,
     tasks: TaskStore,
@@ -260,6 +267,11 @@ struct RunState {
     recoveries: u32,
     /// A refused line ended the turn: the next one starts with a warning.
     interrupted: bool,
+    /// Where the brain plans keyboard focus to be (loop.py `_focus`): the
+    /// element a `#N` line or a click on a text field left it in.
+    focus: Option<Element>,
+    /// Where the planned lines leave the pointer (`_pointer_at`).
+    pointer_at: Option<(i64, i64)>,
 }
 
 /// What one turn did.
@@ -345,6 +357,8 @@ impl Session {
                 frames_received: 0,
                 held: vec![],
                 typed: TypedLine::default(),
+                target_app: None,
+                elements: ElementStore::default(),
                 state: Ordered::Object(vec![]),
                 tasks: TaskStore::default(),
                 current: None,
@@ -444,6 +458,26 @@ impl Session {
                 }
                 Ok(())
             }
+            ClientEvent::AxElements(table) => {
+                // Only from a client bound to one target app: its tables hold
+                // that app's elements and nothing else. A table refused here
+                // is a bad event, as Python's server answers it.
+                let accepted = {
+                    let mut s = self.inner.lock().unwrap();
+                    s.target_app.is_some()
+                        && match serde_json::to_value(&table) {
+                            Ok(Value::Object(m)) => s.elements.receive(&m).is_ok(),
+                            _ => false,
+                        }
+                };
+                if !accepted {
+                    self.emit(
+                        "error",
+                        json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
+                    );
+                }
+                Ok(())
+            }
             ClientEvent::InputNack(_) => {
                 // Any nack stops the task (Esc twice is the one a user presses).
                 self.stop();
@@ -506,6 +540,12 @@ impl Session {
             );
             return Err(Rejected::ends("refused a mode other than dry-run"));
         }
+        self.inner.lock().unwrap().target_app = data
+            .target_app
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(String::from);
         let session = {
             let mut s = self.inner.lock().unwrap();
             if s.created {
@@ -672,6 +712,28 @@ impl Session {
         self.label("Listening");
     }
 
+    /// `ElementStore.wait_for`: the newest table for this frame size,
+    /// waiting (up to 0.3 s) for one read at or after frame `seq` when the
+    /// newest is older. None without a target app.
+    async fn table_for(&self, seq: u64, width: u32, height: u32) -> Option<ElementTable> {
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(300);
+        loop {
+            {
+                let s = self.inner.lock().unwrap();
+                s.target_app.as_ref()?;
+                let newest = s.elements.latest.as_ref();
+                let fresh = newest.is_some_and(|t| t.frame_seq >= seq as i64);
+                if fresh || s.elements.received == 0 || tokio::time::Instant::now() >= deadline {
+                    return s
+                        .elements
+                        .for_frame(i64::from(width), i64::from(height))
+                        .cloned();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+
     async fn first_frame(&self) -> Option<Frame> {
         let deadline = tokio::time::Instant::now() + FIRST_FRAME_TIMEOUT;
         loop {
@@ -740,6 +802,8 @@ impl Session {
             extra_images: vec![],
             recoveries: 0,
             interrupted: false,
+            focus: None,
+            pointer_at: None,
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -805,6 +869,21 @@ impl Session {
     ) -> TurnOutcome {
         let space = self.planner.coordinate_space();
         let norm1000 = space == "norm1000";
+        // The element table read for this frame (the client sends it just
+        // after the frame); none without a target app, or when the newest
+        // table is for another frame size. An empty table counts as none.
+        let table = {
+            let (seq, w, h) = {
+                let s = self.inner.lock().unwrap();
+                let f = s.frames.last().expect("a frame before the first turn");
+                (f.seq, f.width, f.height)
+            };
+            self.table_for(seq, w, h).await.filter(|t| !t.is_empty())
+        };
+        let element_lines = table
+            .as_ref()
+            .map(|t| t.lines(space, MAX_ELEMENTS))
+            .unwrap_or_default();
         let (frame, platform, draw, draw_visible, held, tasks_summary, notes) = {
             let s = self.inner.lock().unwrap();
             // The active task's notes, unless it is done (Python: notes(a.id)).
@@ -849,6 +928,7 @@ impl Session {
             app_client: true,
             draw,
             draw_visible,
+            elements: table.is_some(),
         }
         .text();
         let user = Context {
@@ -863,6 +943,8 @@ impl Session {
             confirmed: &st.confirmed,
             feedback: &st.feedback,
             hints,
+            elements: &element_lines,
+            elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
             dry_run: true,
             turn,
             max_turns: MAX_TURNS,
@@ -912,7 +994,7 @@ impl Session {
             Some(frame.width.into()),
             Some(frame.height.into()),
             space,
-            None,
+            table.as_ref().map(parser_elements),
             windows_keys,
         )
         .expect("the frame size is known");
@@ -989,6 +1071,8 @@ impl Session {
                 }
             }
 
+            // Where the line lands (loop.py `_plan`), planned in command order.
+            let plan = plan_line(cmd, table.as_ref(), st);
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -1004,6 +1088,7 @@ impl Session {
                     outcome: "block",
                     risk: None,
                     reason: "repeated action".into(),
+                    fast: false,
                 }
             } else {
                 let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
@@ -1019,10 +1104,10 @@ impl Session {
                 let v = match tokio::runtime::Handle::current().runtime_flavor() {
                     tokio::runtime::RuntimeFlavor::MultiThread => {
                         tokio::task::block_in_place(|| {
-                            check(&mut st.rules, &mut typed, cmd, &held, &risk)
+                            check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan)
                         })
                     }
-                    _ => check(&mut st.rules, &mut typed, cmd, &held, &risk),
+                    _ => check(&mut st.rules, &mut typed, cmd, &held, &risk, &plan),
                 };
                 self.inner.lock().unwrap().typed = typed;
                 v
@@ -1044,6 +1129,10 @@ impl Session {
                 })
             };
             if verdict.denies() {
+                // loop.py `_not_run`: a line that did not run drops the focus it planned.
+                if moves_focus(cmd) {
+                    st.focus = None;
+                }
                 if preview {
                     self.emit(
                         "computer.safety.finished",
@@ -1115,6 +1204,16 @@ impl Session {
                     if let Some(t) = target {
                         item["target"] = t;
                     }
+                    if command_element(cmd).is_some() {
+                        // The client resolves #N in this table and re-reads
+                        // the element before acting.
+                        item["element"] =
+                            json!({ "table": cmd.args["table"], "n": cmd.args["el"] });
+                        if verdict.fast {
+                            // No click or keys at its centre if AX focus fails.
+                            item["ax_only"] = json!(true);
+                        }
+                    }
                     if let Some(i) = image {
                         item["image"] = i;
                     }
@@ -1160,6 +1259,9 @@ impl Session {
                     }
                 }
                 Err(error) => {
+                    if moves_focus(cmd) {
+                        st.focus = None;
+                    }
                     // The line did not run: the model hears why.
                     st.confirmed.push(format!("{written} (error: {error})"));
                     st.feedback.push(format!("{written} failed: {error}"));
@@ -1267,6 +1369,14 @@ fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<Run
 
 /// dispatch.py `target`: where a coordinate line points, on which display.
 fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
+    if let Some(el) = command_element(cmd) {
+        let at = |k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
+        return Some(json!({
+            "x": at("x") + at("w").div_euclid(2),
+            "y": at("y") + at("h").div_euclid(2),
+            "display": frame.display,
+        }));
+    }
     if !is_coord_verb(&cmd.verb) {
         return None;
     }
@@ -1282,6 +1392,140 @@ fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
         .cloned()
         .unwrap_or(Value::Null);
     Some(json!({ "x": x, "y": y, "display": frame.display }))
+}
+
+/// Roles that keep keyboard focus once clicked or pressed (loop.py `TEXT_ROLES`).
+const TEXT_ROLES: [&str; 6] = [
+    "AXTextField",
+    "AXTextArea",
+    "AXSearchField",
+    "AXComboBox",
+    "field",
+    "combobox",
+];
+const FOCUS_KEYS: [&str; 2] = ["return", "space"];
+const MODIFIER_KEYS: [&str; 5] = ["cmd", "control", "option", "shift", "fn"];
+
+fn arg_i64(cmd: &Command, k: &str) -> Option<i64> {
+    cmd.args.get(k).and_then(Value::as_i64)
+}
+
+fn keys(cmd: &Command) -> Vec<String> {
+    cmd.args
+        .get("keys")
+        .and_then(Value::as_array)
+        .map(|k| {
+            k.iter()
+                .filter_map(Value::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// `moves_focus`: after this line keyboard focus may be somewhere else.
+fn moves_focus(cmd: &Command) -> bool {
+    let key = cmd.args.get("key").and_then(Value::as_str);
+    match cmd.verb.as_str() {
+        "el_focus" | "el_type" | "el_press" | "click" | "double" | "drag" | "open" | "type" => true,
+        "hold" | "release" => {
+            key == Some("all") || !key.is_some_and(|k| MODIFIER_KEYS.contains(&k))
+        }
+        "press" => !keys(cmd)
+            .iter()
+            .all(|k| MODIFIER_KEYS.contains(&k.as_str())),
+        _ => false,
+    }
+}
+
+/// `_hit`: the smallest element of this turn's table under a point.
+fn hit(table: Option<&ElementTable>, x: i64, y: i64) -> Option<Element> {
+    let t = table?;
+    let at = |el: &Element, k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
+    t.elements
+        .iter()
+        .filter(|(_, el)| {
+            at(el, "x") <= x
+                && x < at(el, "x") + at(el, "w")
+                && at(el, "y") <= y
+                && y < at(el, "y") + at(el, "h")
+        })
+        .min_by_key(|(n, el)| (at(el, "w") * at(el, "h"), *n))
+        .map(|(_, el)| el.clone())
+}
+
+/// `_plan`: where a line lands, for the gate, and the planned pointer and
+/// focus after it. Called once per line, in command order. The client's own
+/// focus reports and the app keys go to are not read yet: without them,
+/// Space or Return into an unplanned focus asks, as it does in Python
+/// without a report.
+fn plan_line(cmd: &Command, table: Option<&ElementTable>, st: &mut RunState) -> Plan {
+    let v = cmd.verb.as_str();
+    let text = cmd.args.get("text").and_then(Value::as_str).unwrap_or("");
+    let key = cmd.args.get("key").and_then(Value::as_str);
+    let focus_key = (v == "press" && keys(cmd).iter().any(|k| FOCUS_KEYS.contains(&k.as_str())))
+        || (v == "hold" && key.is_some_and(|k| FOCUS_KEYS.contains(&k)));
+    let mouse_planned = st.rules.held.contains("mouse");
+    let mut targets: Vec<Option<Element>> = vec![];
+    if (v == "click" || v == "double") && cmd.args.contains_key("x") {
+        targets.push(hit(
+            table,
+            arg_i64(cmd, "x").unwrap_or(0),
+            arg_i64(cmd, "y").unwrap_or(0),
+        ));
+    } else if v == "drag" {
+        targets.push(hit(
+            table,
+            arg_i64(cmd, "x2").unwrap_or(0),
+            arg_i64(cmd, "y2").unwrap_or(0),
+        ));
+    } else if (v == "hold" || v == "release")
+        && (key == Some("mouse") || (key == Some("all") && mouse_planned))
+        && let Some((x, y)) = st.pointer_at
+    {
+        targets.push(hit(table, x, y));
+    } else if focus_key || (v == "type" && text.chars().any(|c| [' ', '\n', '\r'].contains(&c))) {
+        targets.push(st.focus.clone());
+    }
+    let targets: Vec<Element> = targets.into_iter().flatten().collect();
+    if ["move", "click", "double", "scroll"].contains(&v) && cmd.args.contains_key("x") {
+        st.pointer_at = Some((
+            arg_i64(cmd, "x").unwrap_or(0),
+            arg_i64(cmd, "y").unwrap_or(0),
+        ));
+    } else if v == "drag" {
+        st.pointer_at = Some((
+            arg_i64(cmd, "x2").unwrap_or(0),
+            arg_i64(cmd, "y2").unwrap_or(0),
+        ));
+    }
+    if moves_focus(cmd) {
+        let is_text = |el: &Element| {
+            el.get("role")
+                .and_then(Value::as_str)
+                .is_some_and(|r| TEXT_ROLES.contains(&r))
+        };
+        if (v == "el_type" || v == "type") && crate::element_gate::leaves_field(text) {
+            // A typed Tab or Escape can move focus where the brain cannot name it.
+            st.focus = None;
+        } else if v == "el_focus" || v == "el_type" {
+            st.focus = command_element(cmd).cloned();
+        } else if v == "type" {
+            // Typing stays in the focused element.
+        } else if v == "el_press" || v == "click" || v == "double" || focus_key {
+            // A text field keeps focus once clicked; a button may open a
+            // dialog whose default button takes it.
+            let el = if v == "el_press" {
+                command_element(cmd).cloned()
+            } else {
+                targets.first().cloned()
+            };
+            st.focus = el.filter(is_text);
+        } else {
+            st.focus = None;
+        }
+    }
+    Plan { targets, app: None }
 }
 
 #[cfg(test)]

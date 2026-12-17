@@ -95,6 +95,15 @@ fn matches(text: &str) -> bool {
     found(&RISKY_RE, text) || found(&RISKY_I18N_RE, text) || found(&RISKY_I18N_PLAIN_RE, text)
 }
 
+/// `readings`: the text the four ways `risky` reads it: normalized, without
+/// combining marks, and both with lookalike letters taken as Latin.
+pub fn readings(text: &str) -> [String; 4] {
+    let n = normalize(text);
+    let s = strip_marks(&n);
+    let (tn, ts) = (translate(&n), translate(&s));
+    [n, s, tn, ts]
+}
+
 /// `risky`: a risk word in the text, read four ways. An underscore reads as
 /// a space, so `send_button` (an icon button's only name) is found.
 pub fn risky(text: &str) -> bool {

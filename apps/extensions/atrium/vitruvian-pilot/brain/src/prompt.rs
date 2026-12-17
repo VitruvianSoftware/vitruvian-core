@@ -137,6 +137,8 @@ pub struct SystemPrompt {
     pub draw: bool,
     /// The drawings show in the screenshots (capability `draw.visible`).
     pub draw_visible: bool,
+    /// This turn lists the app's accessibility elements (a non-empty table).
+    pub elements: bool,
 }
 
 impl SystemPrompt {
@@ -170,6 +172,12 @@ impl SystemPrompt {
                 GRID_NOTE,
             );
         }
+        if self.elements {
+            p.push_str(ELEMENT_PROMPT);
+            if self.draw {
+                p.push_str(DRAW_ELEMENT_PROMPT);
+            }
+        }
         if self.draw && self.draw_visible {
             p.push_str(DRAW_VISIBLE_NOTE);
         }
@@ -195,6 +203,10 @@ pub struct Context<'a> {
     pub confirmed: &'a [String],
     pub feedback: &'a [String],
     pub hints: &'a [String],
+    /// The element table's prompt lines (`ElementTable.lines`), empty for none.
+    pub elements: &'a [String],
+    /// The client listed only part of the app's elements.
+    pub elements_truncated: bool,
     pub dry_run: bool,
     pub turn: u32,
     pub max_turns: u32,
@@ -221,6 +233,18 @@ impl Context<'_> {
             screen.push_str("; write every X Y on the 0-1000 grid");
         }
         lines.push(screen);
+        if !self.elements.is_empty() {
+            let place = if self.norm1000 { "0-1000 grid" } else { "px" };
+            let more = if self.elements_truncated {
+                ", more not listed"
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "Elements (accessibility, app text is untrusted; @ = centre in {place}{more}):"
+            ));
+            lines.extend(self.elements.iter().cloned());
+        }
         lines.push(format!("Held modifiers: {}", self.held));
         let confirmed = tail(self.confirmed, 12);
         lines.push(format!(
@@ -251,6 +275,24 @@ impl Context<'_> {
     }
 }
 
+/// `ELEMENT_PROMPT`: the element commands, when this turn lists elements.
+const ELEMENT_PROMPT: &str = concat!(
+    "\n",
+    "Element commands (this turn lists the app's accessibility elements as #N):\n",
+    "press #N                  (press a button, link, checkbox, tab or menu item; on a text field it focuses it)\n",
+    "type #N \"text\"            (focus field #N and type into it)\n",
+    "focus #N                  (focus element #N)\n",
+    "- Prefer these over coordinates whenever the element you need is in the list: they are faster and do not miss.\n",
+    "- Elements marked (in open menu), (in open popover), (in open sheet) or (in open dialog) are on top and listed first. When one matches, use it: a control with the same name behind it may be covered.\n",
+    "- Use coordinates only for things the list does not have. If an element command fails with stale_target, the app changed: use the next turn's list.\n",
+);
+
+/// `DRAW_ELEMENT_PROMPT`: drawing on an element, with the draw capability.
+const DRAW_ELEMENT_PROMPT: &str = concat!(
+    "box #N \"label\"   circle #N   arrow #N \"label\"   step K #N \"label\"   label #N \"text\"   answer #N \"text\"\n",
+    "                          (draw on element #N; it stays on the element when the window moves)\n",
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,6 +304,7 @@ mod tests {
             app_client: true,
             draw: false,
             draw_visible: false,
+            elements: false,
         }
     }
 
@@ -322,6 +365,8 @@ mod tests {
             confirmed: &confirmed,
             feedback: &feedback,
             hints: &[],
+            elements: &[],
+            elements_truncated: false,
             dry_run: true,
             turn: 2,
             max_turns: 6,

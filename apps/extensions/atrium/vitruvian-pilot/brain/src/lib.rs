@@ -30,6 +30,7 @@ pub mod acting;
 pub mod crop;
 pub mod decide;
 pub mod egress;
+pub mod element_gate;
 pub mod frame;
 pub mod planner;
 pub mod prompt;
