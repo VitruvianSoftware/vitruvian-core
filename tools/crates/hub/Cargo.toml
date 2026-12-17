@@ -16,7 +16,9 @@
 # Covered: apps/suites/vitruvian-relay (relay, protocol, connector,
 # connector/scripts), packages/mcp-auth, apps/mcp/vitruvian-roborock-mcp,
 # apps/mcp/vitruvian-pagerduty-mcp, apps/cli/ostation,
-# apps/cli/vitruvian-homelab/rs and apps/web/oauth-user-inspector/server.
+# apps/cli/vitruvian-homelab/rs and apps/web/oauth-user-inspector/server,
+# and the Rust crates apps/extensions/atrium/vitruvian-pilot vendors from
+# Freefall (upstream/clients/, versions from its clients/Cargo.toml).
 #
 # When one of those apps adds or changes a dependency: change its own
 # Cargo.toml (and re-lock it with --dir), then mirror the change here and run
@@ -46,6 +48,7 @@ base64 = "0.22"
 bytes = "1"
 crc32fast = "1"
 deadpool-postgres = { version = "0.14", default-features = false, features = ["rt_tokio_1"] }
+fancy-regex = { version = "0.21", default-features = false, features = ["perf", "std", "unicode"] }
 flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.2"
@@ -63,7 +66,9 @@ rustls = { version = "0.23", default-features = false, features = ["logging", "r
 rustls-native-certs = "0.8"
 sentry = { version = "0.35", default-features = false, features = ["backtrace", "contexts", "panic", "ureq"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: Pilot's vendored Freefall parity fixtures hold floats Python wrote, and
+# they must parse to the exact same doubles (upstream clients/brain/lines/Cargo.toml).
+serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-postgres = "0.7"
