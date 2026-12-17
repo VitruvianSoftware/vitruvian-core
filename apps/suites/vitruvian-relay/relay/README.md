@@ -46,11 +46,42 @@ reach a computer, so they work with every computer offline.
 |---|---|---|
 | `check_request` | The result of a request that was waiting for approval (any computer of the caller's) | its own (600/min) |
 | `list_devices` | The caller's computers: `id`, `name`, `online` (connected now), `last_seen` and `last_seen_ago`, `this_endpoint` (the one the address is for), and `platform` ("macOS 27.3, arm64") for a computer that is connected and said one; left out otherwise (the relay does not keep it) | 60/min, shared with `relay_help` |
-| `relay_help` | A short guide: what the relay is, tool groups, approvals and `check_request`, several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
+| `relay_help` | A short guide: what the relay is, tool groups, approvals and long calls (`get_tool_result`), several computers, jobs, where the docs are. Optional `topic` (`overview`, `tools`, `devices`, `approvals`, `jobs`, `docs`); anything else returns all of it | as `list_devices` |
+| `get_tool_result` | The status or result of a call that answered "still running" or "waiting for you to allow this", by its `call_id` (any computer of the caller's). Running: how long, and to ask again rather than resend; waiting: the approval text; finished: exactly what the call answered. Same lookup and rules as `check_request`, which keeps working as it was | the `check_request` one |
+| `list_remote_tool_calls` | The caller's calls the relay is holding past their request's wait: `call_id`, computer, tool, state (`running`, `waiting_for_approval`, `finished`, `finished_with_error`, or `no_longer_available` when the relay let go of the result to stay under its memory caps), seconds since it started, and `kept`. Newest first, at most 50. Never arguments or results. Optional `device` (id or exact name) for one computer | the `check_request` one |
+| `keep_tool_result` | Panels only (`_meta.ui.visibility: ["app"]`): keeps a held call's result for 30 minutes after it finished instead of 5, even once handed over, so `get_tool_result` can read it again. Works only while the relay still holds the call (within 5 minutes of it finishing). At most 10 kept results and 8 MiB per person and 32 MiB across the relay. A call still running counts as 64 KiB; when it finishes its real size is checked, and if that is over a cap it loses only its keep (it is held the usual 5 minutes). Past a cap a keep is refused in plain words, never by dropping someone else's | the `check_request` one |
+| `who_am_i` | The caller's account id (the relay is given no name or email), their computers and whether each is online, their tool calls to their computers in the last 30 days (not the relay's own tools, not calls that never reached a computer, and a retry that joined a call already running is not counted again; the activity list is kept 30 days, so it cannot count further), and the per-minute limits. There is no monthly quota, so no usage percentage | as `list_devices` |
 | `search_remote_support` | Ranks the help articles for a few words (`query`, and optionally `kind`: `question` or `problem`) and returns at most 4 with a link each, and a fresh `support_case_id` | its own (30/min, burst 10) |
 | `read_remote_support_article` | One help article in full (`article_id`), with its source link | as `search_remote_support` |
 | `report_remote_support_outcome` | Records how a case ended: `support_case_id`, `outcome` (`resolved`, `still_blocked`, `article_not_relevant`, `gave_up`) and a short `resolution` note. Changes nothing else; [what is recorded](#the-help-centre) | as `search_remote_support` |
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
+
+**Long calls.** For every AI app (Claude, Gemini, any other), a computer's
+call that has not finished after 12 seconds answers "still running" with its
+`call_id`, as text and in `_meta["io.vitruvian/call_id"]`, and is not an
+error. This matches Desktop Commander's hosted service, and comes before the
+~15 s after which Claude gives up and sends a call again. The app then calls
+`get_tool_result` with the id; it must not send the call again. The call goes
+on, parked: an identical retry joins it. Cancelling a request that joined a
+backgrounded call stops the call, unless a panel kept it (`keep_tool_result`):
+then the cancelled request only lets go and the call goes on. A dialog that
+opens before 12 s keeps its own earlier reply (at 10 s), which now names
+`get_tool_result` too. The relay's own tools are never answered this way.
+
+**What the relay holds, and for how long.** A finished result is held 5
+minutes (30 when kept), and goes within about a second of that: the sweeper
+wakes at the next expiry, and at least every second. Memory is capped. Each
+person may hold 16 MiB of ordinary results; past that their own oldest go,
+those already handed over first, never anyone else's. So, by design, a result
+already handed over can go before its 5 minutes are up when its person is at
+the cap, and reading it again then says it is no longer available. Across the relay the
+cap is 32 MiB of ordinary results and 32 MiB of kept ones, half the pod's
+128 MiB, the rest left for calls in flight. Past the relay-wide cap a newly
+finished result is not held. A request still waiting on it gets it as usual;
+a later `get_tool_result` says it is no longer available. A `get_tool_result`
+or `check_request` that finds a call still running or waiting for approval is
+not put in the activity list (an app polls every few seconds); the one that
+gets the result is.
 
 The three help tools are listed after `relay_help` on every path the relay
 serves (`/mcp/d/{device}` for Claude and `/mcp/app/{device}` for Gemini) and
@@ -184,9 +215,9 @@ approval" text use it, and approval stays with that computer's connector. A
 computer is looked up (so made-up names cannot hammer the database), and gives
 the place back if it joins a call that is already open. A call with an
 unknown `device` therefore still counts against the per-person call allowance.
-A `request_id` belongs
-to the person, so `check_request` finds it whichever computer it ran on, and
-never for anyone else.
+A `request_id` (the same id as a `call_id`) belongs
+to the person, so `check_request` and `get_tool_result` find it whichever
+computer it ran on, and never for anyone else.
 
 Settings come from the environment (`src/config.rs`): `PUBLIC_URL`,
 `ISSUER`, `PROJECT_ID`, `MCP_CLIENT_IDS`, `CONNECTOR_CLIENT_ID`,
@@ -332,8 +363,11 @@ One person must never reach another's computer or request.
 request is byte for byte what she is told about one that does not exist, and
 that Bob's side is untouched. There are two checks, and each is the only place
 its question is decided: `App::owned_device` for every route that names a
-computer, and `Mcp::owned_request` for every request id. Naming a computer in the `device`
-argument or listing computers goes through a third, `Mcp::owned_devices`.
+computer, and `Mcp::owned_request` for every request id (`check_request`,
+`get_tool_result`, `keep_tool_result`); `list_remote_tool_calls` lists through
+`Mcp::held_calls`, the same question for a list. Naming a computer in the `device`
+argument or listing computers (`list_devices`, `who_am_i`) goes through a third,
+`Mcp::owned_devices`.
 
 ```
 bazel test //apps/suites/vitruvian-relay/relay:vitruvian_relay_isolation_test
@@ -345,7 +379,7 @@ A check that cannot fail would prove nothing, so each check has a canary: the
 same tests built against a relay with that one check broken on purpose (the
 `relay_broken_ownership` cfg breaks `App::owned_device` and
 `Mcp::owned_devices`, and `relay_broken_request_ownership` breaks
-`Mcp::owned_request`), run by `tests/expect_failure.sh`. A canary passes only if
+`Mcp::owned_request` and `Mcp::held_calls`), run by `tests/expect_failure.sh`. A canary passes only if
 the tests named for its break all fail, and some other test still passes (so
 the failures are the break being noticed, not the database being down).
 
@@ -359,10 +393,13 @@ the failures are the break being noticed, not the database being down).
   `device_argument_with_bobs_device_name`,
   `device_argument_with_a_shared_name_is_alices_own`,
   `list_devices_never_shows_bobs_devices`,
-  `reading_a_panel_never_reaches_bobs_computer` and
-  `listing_resources_never_shows_bobs_panels`.
-- The request canary (`Mcp::owned_request`) must fail
-  `check_request_with_bobs_request_id`.
+  `reading_a_panel_never_reaches_bobs_computer`,
+  `listing_resources_never_shows_bobs_panels` and
+  `who_am_i_never_shows_bobs_computers_or_calls`.
+- The request canary (`Mcp::owned_request` and `Mcp::held_calls`) must fail
+  `check_request_with_bobs_request_id`, `get_tool_result_with_bobs_call_id`,
+  `keep_tool_result_with_bobs_call_id` and
+  `list_remote_tool_calls_never_shows_bobs_calls`.
 
 Other isolation tests are not protected by a canary, because something else
 holds even when those two checks are broken, and they pass in both canaries:

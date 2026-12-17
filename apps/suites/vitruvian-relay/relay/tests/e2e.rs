@@ -420,19 +420,20 @@ impl Mcp {
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        let own = names.split_off(names.len().saturating_sub(6));
-        assert_eq!(
-            own,
-            [
-                "check_request",
-                "list_devices",
-                "relay_help",
-                "search_remote_support",
-                "read_remote_support_article",
-                "report_remote_support_outcome"
-            ],
-            "{v}"
-        );
+        const RELAY_OWN: &[&str] = &[
+            "check_request",
+            "list_devices",
+            "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome",
+        ];
+        let own = names.split_off(names.len().saturating_sub(RELAY_OWN.len()));
+        assert_eq!(own, RELAY_OWN, "{v}");
         names
     }
 
@@ -1021,9 +1022,12 @@ async fn registering_again_kicks_the_old_link_and_the_new_key_takes_over() {
 /// limit, while another call waits at its dialog, must not drop the link.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_slow_large_result_during_a_dialog_keeps_the_link() {
-    // This is about the link, not the waiting reply: that comes much later.
+    // This is about the link, not the waiting reply or the "still running"
+    // one: both come much later. (At the default 12 s, a slow machine has
+    // the waiting call answer "still running" before it is allowed.)
     let relay = start_relay_with(RelayTiming {
         approval_reply: Duration::from_secs(120),
+        background_reply: Duration::from_secs(120),
         ..relay_timing()
     })
     .await;

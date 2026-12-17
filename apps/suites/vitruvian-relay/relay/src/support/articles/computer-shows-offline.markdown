@@ -6,7 +6,7 @@ tags: offline, not connected, troubleshooting, error, asleep, sleep, last seen, 
 ---
 The relay says a computer is offline when vrelay on that Mac is not connected to it. The reply looks like: "Your computer "<name>" is offline (last seen ...). It may be asleep, shut down or off the network."
 
-While a computer is offline, the relay's own tools still work: `list_devices`, `relay_help`, `check_request`, and the help tools. Any call that needs the Mac itself gets the offline answer until it is back.
+While a computer is offline, the relay's own tools still work: `list_devices`, `relay_help`, `check_request`, `get_tool_result`, `list_remote_tool_calls`, `who_am_i`, and the help tools. Any call that needs the Mac itself gets the offline answer until it is back.
 
 ## Check it
 

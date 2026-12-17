@@ -72,6 +72,7 @@ _LIB_SRCS = [
     "src/http_tests.rs",
     "src/lib.rs",
     "src/mcp.rs",
+    "src/mcp/background.rs",
     "src/metrics.rs",
     "src/oauth/clients.rs",
     "src/oauth/consent.rs",
@@ -121,7 +122,8 @@ rust_library(
     edition = "2021",
     proc_macro_deps = ["@crates//:async-trait"],
     # `relay_broken_ownership` (App::owned_device and Mcp::owned_devices) and
-    # `relay_broken_request_ownership` (Mcp::owned_request) are the canaries'
+    # `relay_broken_request_ownership` (Mcp::owned_request and
+    # Mcp::held_calls) are the canaries'
     # cfgs and are never set here; naming them keeps rustc from calling them
     # typos. Once any --check-cfg is given, rules_rust's build no longer knows
     # `test` on its own, so that is named too.
@@ -153,7 +155,8 @@ rust_library(
 )
 
 # And this one breaks the request check (`Mcp::owned_request` returns a
-# request whoever it belongs to). Same rules.
+# request whoever it belongs to, and `Mcp::held_calls` lists everyone's).
+# Same rules.
 rust_library(
     name = "vitruvian_relay_broken_request_ownership",
     testonly = True,
@@ -394,6 +397,8 @@ sh_test(
             # Tool panels: reading one, and listing them.
             "isolation::reading_a_panel_never_reaches_bobs_computer",
             "isolation::listing_resources_never_shows_bobs_panels",
+            # `who_am_i`'s computers (Mcp::owned_devices).
+            "isolation::who_am_i_never_shows_bobs_computers_or_calls",
         ]),
     },
     tags = ["manual"],
@@ -407,8 +412,14 @@ sh_test(
     env = {
         "EXPECT_FAILURE_BINARY": "$(rootpath :isolation_request_canary_itest_bin)",
         "EXPECT_FAILURE_PREFIX": "isolation::",
-        # The test that asks for someone else's request by id.
-        "EXPECT_FAILURE_REQUIRED": "isolation::check_request_with_bobs_request_id",
+        # The tests that ask for someone else's request by id, or list them
+        # (Mcp::owned_request, and Mcp::held_calls broken by the same cfg).
+        "EXPECT_FAILURE_REQUIRED": " ".join([
+            "isolation::check_request_with_bobs_request_id",
+            "isolation::get_tool_result_with_bobs_call_id",
+            "isolation::keep_tool_result_with_bobs_call_id",
+            "isolation::list_remote_tool_calls_never_shows_bobs_calls",
+        ]),
     },
     tags = ["manual"],
 )

@@ -288,11 +288,10 @@ mod tests {
 
     #[test]
     fn nothing_is_left_to_a_later_tool() {
-        // The three tools another change adds are left out until they exist.
+        // vrelay's `shutdown` is left out until a vrelay that has it is
+        // released.
         for a in all() {
-            for later in ["who_am_i", "get_tool_result", "shutdown"] {
-                assert!(!a.body.contains(later), "{} mentions {later}", a.id);
-            }
+            assert!(!a.body.contains("shutdown"), "{} mentions shutdown", a.id);
         }
     }
 }

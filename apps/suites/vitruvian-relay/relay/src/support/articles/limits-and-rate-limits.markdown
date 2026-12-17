@@ -14,6 +14,7 @@ The relay's own tools have separate allowances, so they do not use up your calls
 
 - `check_request` has its own allowance: 600 a minute, with a burst of 30.
 - `list_devices` and `relay_help` share an allowance: 60 a minute, with a burst of 20.
+- `get_tool_result`, `list_remote_tool_calls` and `keep_tool_result` count against `check_request`'s allowance, and `who_am_i` against the one `list_devices` and `relay_help` share.
 - The help tools (`search_remote_support`, `read_remote_support_article` and `report_remote_support_outcome`) share an allowance of their own: 30 a minute, with a burst of 10.
 
 ## Time per call

@@ -1295,6 +1295,10 @@ async fn unknown_session_gets_404() {
             json!("check_request"),
             json!("list_devices"),
             json!("relay_help"),
+            json!("get_tool_result"),
+            json!("list_remote_tool_calls"),
+            json!("keep_tool_result"),
+            json!("who_am_i"),
             json!("search_remote_support"),
             json!("read_remote_support_article"),
             json!("report_remote_support_outcome")
@@ -1392,7 +1396,7 @@ async fn app_route_logs_each_request_by_kind_without_its_content() {
     assert_eq!(lines[0]["protocol"], "2025-06-18");
     assert_eq!(lines[0]["status"], 200);
     assert_eq!(lines[1]["method"], "tools/list");
-    assert_eq!(lines[1]["tools"], 6, "the relay's own tools: {logs}");
+    assert_eq!(lines[1]["tools"], 10, "the relay's own tools: {logs}");
     assert_eq!(lines[2]["method"], "other");
     assert_eq!(lines[2]["rpc_error"], -32601);
     assert_eq!(lines[3]["status"], 401);
@@ -1403,6 +1407,93 @@ async fn app_route_logs_each_request_by_kind_without_its_content() {
     let before = logs.matches("app_mcp_request").count();
     h.session(&device, ALICE).await;
     assert_eq!(h.logs().matches("app_mcp_request").count(), before);
+}
+
+/// The production "still running" wait, 12 s, reaches the relay's MCP
+/// server through `Timing::default()`, and neither `Mcp::new` nor
+/// `with_parking` (which the app also applies) overrides it.
+#[tokio::test]
+async fn the_production_background_reply_reaches_mcp() {
+    let twelve = Duration::from_secs(12);
+    assert_eq!(crate::parked::BACKGROUND_REPLY_SECS, 12);
+    assert_eq!(Timing::default().background_reply, twelve);
+    let h = harness().await;
+    assert_eq!(h.app.mcp.background_reply(), twelve);
+    let log: crate::LogSink = Arc::new(|_| {});
+    let m = crate::mcp::Mcp::new(
+        crate::registry::Registry::new(),
+        Duration::from_secs(90),
+        log,
+        h.store.clone(),
+    );
+    assert_eq!(m.background_reply(), twelve);
+    let m = m.with_parking(
+        Duration::from_millis(1),
+        Duration::from_millis(1),
+        Duration::from_millis(1),
+    );
+    assert_eq!(m.background_reply(), twelve);
+}
+
+/// Both ways in list the relay's tools for long calls and `who_am_i` beside
+/// `check_request`: Claude's route (`/mcp/d/`) and the one for apps that
+/// register themselves (`/mcp/app/`, Gemini), with every computer offline.
+#[tokio::test]
+async fn both_routes_list_the_long_call_tools_and_who_am_i() {
+    let h = app_harness().await;
+    let (device, _) = h.new_device(ALICE).await;
+    for route in ["/mcp/d/", "/mcp/app/"] {
+        let r = h
+            .send(
+                "POST",
+                &format!("{route}{device}"),
+                &h.mcp_headers(ALICE, None),
+                &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                        "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}})
+                .to_string(),
+            )
+            .await;
+        assert_eq!(r.status, StatusCode::OK, "{route}: {}", r.body);
+        let tools = r.json()["result"]["tools"].as_array().unwrap().clone();
+        let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            [
+                "check_request",
+                "list_devices",
+                "relay_help",
+                "get_tool_result",
+                "list_remote_tool_calls",
+                "keep_tool_result",
+                "who_am_i",
+                "search_remote_support",
+                "read_remote_support_article",
+                "report_remote_support_outcome"
+            ],
+            "{route}"
+        );
+        assert_eq!(
+            tools[5]["_meta"]["ui"]["visibility"],
+            json!(["app"]),
+            "{route}: keep_tool_result is for panels"
+        );
+        // And who_am_i answers there with the computer offline.
+        let r = h
+            .send(
+                "POST",
+                &format!("{route}{device}"),
+                &h.mcp_headers(ALICE, None),
+                &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                        "params": {"name": "who_am_i", "arguments": {},
+                                   "_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}})
+                .to_string(),
+            )
+            .await;
+        let me: Value = serde_json::from_str(&text_of(&r)).expect("JSON");
+        assert_eq!(me["account"]["subject"], ALICE, "{route}");
+        assert_eq!(me["computers"][0]["id"], device.as_str(), "{route}");
+        assert_eq!(me["computers"][0]["online"], false, "{route}");
+    }
 }
 
 /// The other ways a request on the app route can go: each still leaves a line
@@ -1465,7 +1556,7 @@ async fn app_route_logs_refusals_and_the_stateless_protocol() {
     assert_eq!(lines[0]["http"], "GET");
     assert_eq!(lines[0]["status"], 405);
     assert_eq!(lines[1]["protocol"], "2026-07-28");
-    assert_eq!(lines[1]["tools"], 6);
+    assert_eq!(lines[1]["tools"], 10);
     assert_eq!(lines[2]["protocol"], "other");
     assert_eq!(lines[2]["status"], 400);
     assert_eq!(lines[3]["method"], "tools/list");
@@ -1622,6 +1713,10 @@ async fn tools_list_reflects_hello_tools() {
             "check_request",
             "list_devices",
             "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
             "search_remote_support",
             "read_remote_support_article",
             "report_remote_support_outcome"
@@ -1640,6 +1735,10 @@ async fn tools_list_reflects_hello_tools() {
                     "check_request",
                     "list_devices",
                     "relay_help",
+                    "get_tool_result",
+                    "list_remote_tool_calls",
+                    "keep_tool_result",
+                    "who_am_i",
                     "search_remote_support",
                     "read_remote_support_article",
                     "report_remote_support_outcome",
@@ -2939,11 +3038,16 @@ fn waiting_id_named(r: &Reply, name: &str) -> String {
     assert_eq!(
         text,
         format!(
-            "Waiting for you to allow this on \"{name}\". Call check_request with \
-             request_id \"{id}\" to get the result. The request is cancelled if nobody \
-             answers within 60 seconds."
+            "Waiting for you to allow this on \"{name}\". Call get_tool_result with \
+             call_id \"{id}\" to get the result (check_request with request_id \"{id}\" \
+             works too). The request is cancelled if nobody answers within 60 seconds."
         )
     );
+    // The first reply has the id in its `_meta` too, for an app that reads
+    // it there (a `check_request` answer is as it always was, without).
+    if let Some(meta) = v["result"].get("_meta") {
+        assert_eq!(meta["io.vitruvian/call_id"], id.as_str(), "{}", r.body);
+    }
     assert!(
         id.len() == 18
             && id.starts_with("r_")
@@ -3547,6 +3651,10 @@ async fn check_request_is_listed_and_replaces_a_device_tool_of_that_name() {
             "check_request",
             "list_devices",
             "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
             "search_remote_support",
             "read_remote_support_article",
             "report_remote_support_outcome"
@@ -6863,6 +6971,10 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
             "check_request",
             "list_devices",
             "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
             "search_remote_support",
             "read_remote_support_article",
             "report_remote_support_outcome"
@@ -6884,6 +6996,10 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
             "check_request",
             "list_devices",
             "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
             "search_remote_support",
             "read_remote_support_article",
             "report_remote_support_outcome"
@@ -6959,6 +7075,10 @@ async fn an_offline_endpoint_never_borrows_another_persons_computer() {
             "check_request",
             "list_devices",
             "relay_help",
+            "get_tool_result",
+            "list_remote_tool_calls",
+            "keep_tool_result",
+            "who_am_i",
             "search_remote_support",
             "read_remote_support_article",
             "report_remote_support_outcome"
