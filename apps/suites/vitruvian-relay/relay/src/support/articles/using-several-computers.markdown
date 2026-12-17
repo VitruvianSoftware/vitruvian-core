@@ -24,5 +24,5 @@ Ask the AI app to call `list_devices`. For each computer it shows the id, the na
 - If two of your computers have the same name, use the id.
 - An empty `device` is an error. Leave it out to use the default computer.
 - A call to an offline computer gets the offline answer, with the names of your other computers that are online.
-- The relay's own tools (`list_devices`, `relay_help`, `check_request` and the help tools) ignore `device`.
+- The relay's own tools (`list_devices`, `relay_help`, `check_request`, `get_tool_result`, `who_am_i` and the help tools) ignore `device`. `list_remote_tool_calls` takes an optional `device` to list one computer's calls.
 - Your rules and the Allow dialog on the computer you name decide the call, not the computer in the address.

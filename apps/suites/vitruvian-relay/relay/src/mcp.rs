@@ -2549,11 +2549,17 @@ mod tests {
         // Every tool the relay answers itself is left out of `who_am_i`'s
         // count of calls to computers. A new relay tool that is not added
         // there fails here.
+        // And every one is answered by the relay, never parked or sent to
+        // a computer: a relay tool missing from `relay_polled` fails here.
         let answered = background::relay_answered();
         for name in &listed {
             assert!(
                 answered.contains(&name.as_str()),
                 "{name} is answered by the relay but who_am_i would count it"
+            );
+            assert!(
+                relay_polled(name) || is_status_tool(name),
+                "{name} is listed as the relay's own but would be sent to a computer"
             );
         }
     }

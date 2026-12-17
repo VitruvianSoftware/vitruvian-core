@@ -10,7 +10,7 @@ For a long command, such as an update, a build or a download, the AI app should 
 
 ## Calls that take more than 12 seconds
 
-A call that has not finished after 12 seconds answers "still running" with a `call_id`. That is not an error: the call goes on. The AI app reads the result with `get_tool_result` and the `call_id`, and must not send the call again. `list_remote_tool_calls` lists the calls still held. The 90-second limit still applies to the call itself.
+A call that has not finished after 12 seconds answers "still running" with a `call_id`. That is not an error: the call goes on. A call waiting at an Allow dialog can answer sooner, at 10 seconds, saying it is waiting for you, with a `call_id` too. The AI app reads the result with `get_tool_result` and the `call_id`, and must not send the call again. `list_remote_tool_calls` lists the calls still held. The 90-second limit still applies to the call itself.
 
 ## How a job works
 
