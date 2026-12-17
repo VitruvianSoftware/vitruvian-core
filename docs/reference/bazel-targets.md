@@ -146,6 +146,7 @@ Additional tooling:
 |---|---|
 | `//tools/gitops:{apply,delete,diff,get,patch,status,helm,kubeseal}` | kubectl/helm/kubeseal passthroughs with the right kubeconfig baked in |
 | `//tools/gitops:{describe,logs,events,top,explain,api-resources}` | Read-only kubectl passthroughs (agent-guard sends raw `kubectl` reads here) |
+| `//tools/gitops:prom-query` | One PromQL instant query against the homelab Prometheus, read only, one series per line (`-- '<promql>'`; `--json` for the raw answer) |
 | `//gitops/argocd/platform/<component>:{apply,diff,delete}` | Per-component manifest ops (cert-manager, cilium, cnpg, prometheus, grafana, …) |
 | `//gitops/drills/cnpg-restore-zitadel:{apply,diff,delete}` | Restore drill: rebuild Zitadel's database from its MinIO backups into a scratch cluster and compare it with live ([runbook](../../gitops/drills/cnpg-restore-zitadel/README.md)) |
 | `//tools/gitops:sealed-secrets-{backup,restore,verify}` | Bitwarden-backed custody of the sealed-secrets controller keys — **losing these loses every sealed secret** |
