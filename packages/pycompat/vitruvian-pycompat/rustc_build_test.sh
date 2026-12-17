@@ -9,7 +9,8 @@
 # (agent-app-permissions), release-scope with its tests (the required
 # release-scope check), dupcheck with its tests (the required dupcheck
 # check), and license_verify with its tests (the required license-check
-# check, which builds both with plain rustc and sets up no Bazel). Their only CI is a schedule or a push to main, so
+# check, which builds both with plain rustc and sets up no Bazel), and
+# lint_naming's tests (the lint-naming check, likewise without Bazel). Their only CI is a schedule or a push to main, so
 # without this a missing link surfaces the next morning, not on the PR.
 #
 # The tools build concurrently, one job per output directory (a tool's binary
@@ -177,9 +178,22 @@ license_verify() {
 	echo "PASS license_verify and its tests build with plain rustc and run"
 }
 
+lint_naming() {
+	bash "$build" --test "$out/lint-naming" lint_naming tools/lint-naming/src/lib.rs
+	# Run from the repo root, as CI does: testdata_fixtures reads
+	# tools/lint-naming/testdata/... relative to the working directory.
+	"$out/lint-naming/lint_naming-test" >"$out/lint-naming/test.out" 2>&1 || {
+		cat "$out/lint-naming/test.out" >&2
+		return 1
+	}
+	grep -q 'test result: ok' "$out/lint-naming/test.out"
+	grep -q 'testdata_fixtures ... ok' "$out/lint-naming/test.out"
+	echo "PASS lint_naming's tests build with plain rustc and run"
+}
+
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
 	pipeline_status osv_scan catalog_bump catalog_check_downloads catalog_sign registry_trust dupcheck
-	license_verify)
+	license_verify lint_naming)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"
