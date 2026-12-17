@@ -2055,11 +2055,14 @@ extension ExternalToolStoreTests {
     static func sleepSuspendsNonExemptAndKeepsExemptAlive(_ suite: TestSuite) {
         let bench = Bench()
         defer { bench.close() }
-        let nonExempt = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.deploys", "activation": ["onLaunch"]}"#))
-        let exempt = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "dev.vitruvian.hub", "activation": ["onLaunch"]}"#))
+        let nonExempt = bench.folder("non-exempt",
+                                     manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.deploys", "activation": ["onLaunch"]}"#))
+        let exempt = bench.folder("exempt",
+                                  manifest: ExternalToolManifestTests.file(#"{"id": "dev.vitruvian.hub", "activation": ["onLaunch"]}"#))
         bench.add(nonExempt)
         bench.add(exempt)
         suite.expect(bench.runs.count == 2, "both onLaunch tools start")
+        guard bench.runs.count == 2 else { return }
         bench.runs[0].greets()
         bench.runs[1].greets()
 
@@ -2087,16 +2090,19 @@ extension ExternalToolStoreTests {
         bench.environmentWatcher?(false, nil, nil)
         suite.expect(bench.runs.count == 3 && bench.store.tool(nonExemptID)?.standing == .starting,
                      "display wake resumes non-exempt tool")
+        guard bench.runs.count == 3 else { return }
         bench.runs[2].greets()
 
         // Lazy onCommand tool tightens idleStop in Low Power Mode.
-        let lazy = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.lazy", "activation": ["onCommand"]}"#))
+        let lazy = bench.folder("lazy",
+                                manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.lazy", "activation": ["onCommand"]}"#))
         bench.add(lazy)
         let lazyID = ToolID("com.acme.lazy")!
         let lazyCmd = CommandID(tool: lazyID, name: "copyLatest")!
         suite.expect(bench.runs.count == 3, "onCommand tool rests at add")
         bench.host.run(lazyCmd)
         suite.expect(bench.runs.count == 4, "command starts lazy tool")
+        guard bench.runs.count == 4 else { return }
         bench.runs[3].greets()
         bench.environmentWatcher?(nil, nil, true)
         bench.clock.advance(by: ToolLimits.standard.lowPowerIdleStop + 0.1)
