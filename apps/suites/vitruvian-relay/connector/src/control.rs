@@ -39,6 +39,25 @@ use crate::{status, Result};
 /// Tells the running agent to re-read the rules, and waits for it to say
 /// it has. `what` is what the person just did, for the message.
 pub fn reload_agent(cfg: &Config, what: &str) -> Result<String> {
+    reload_agent_as(cfg, what, false)
+}
+
+/// [`reload_agent`]; with `resume`, the reload is the person's `vrelay
+/// resume`, which also lets go of a pause the agent holds in memory because
+/// a `shutdown` could not write rules.toml. The request is made before the
+/// signal and taken back if no agent took it.
+fn reload_agent_as(cfg: &Config, what: &str, resume: bool) -> Result<String> {
+    if resume {
+        status::request_resume(&cfg.dir, now_unix())?;
+    }
+    let out = reload_and_wait(cfg, what, resume);
+    if resume {
+        status::clear_resume_request(&cfg.dir);
+    }
+    out
+}
+
+fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     // Read first: the answer is the reload this signal causes, not one
     // before it.
     let before = status::reloads(&cfg.dir, now_unix());
@@ -48,6 +67,15 @@ pub fn reload_agent(cfg: &Config, what: &str) -> Result<String> {
         ));
     }
     match status::wait_for_reload(&cfg.dir, before, Duration::from_secs(5)) {
+        // The file says resumed and the agent has read it: if it still has
+        // access off, say so. (An agent from before this check ignores the
+        // request.)
+        Ok(true) if resume && status::loaded_paused(&cfg.dir, now_unix()) != Some(false) => Err(
+            "rules.toml says resumed, but the running vrelay still has remote access \
+                 off, so no tool can reach this Mac. Restart vrelay to apply the rules (quit \
+                 Vitruvian Desktop Relay and open it again, or log out and back in)."
+                .to_string(),
+        ),
         Ok(true) => Ok(format!("{what} The running vrelay is using the rules now.")),
         Ok(false) => Err(format!(
             "{what} The running vrelay did not confirm it reloaded the rules; \
@@ -69,7 +97,7 @@ pub fn set_paused(cfg: &Config, paused: bool) -> Result<String> {
     } else {
         "Resumed: the relay sees the tools the rules allow."
     };
-    reload_agent(cfg, what)
+    reload_agent_as(cfg, what, !paused)
 }
 
 /// The tools with what the rules decide for each (`run`, `ask first`,

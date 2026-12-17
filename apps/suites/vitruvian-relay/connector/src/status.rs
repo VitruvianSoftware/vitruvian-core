@@ -121,6 +121,50 @@ pub fn loaded_rules(dir: &Path, now: u64) -> Option<(String, u64, Option<String>
     ))
 }
 
+/// Whether the running agent has its rules paused, as of its last reload (or
+/// its last `shutdown`): `None` if no fresh status says.
+pub fn loaded_paused(dir: &Path, now: u64) -> Option<bool> {
+    fresh_status(dir, now)?
+        .get("rules")?
+        .get("paused")?
+        .as_bool()
+}
+
+/// The file `vrelay resume` leaves for the running agent, beside the
+/// `SIGHUP`: "this reload is the person's own `resume`". It holds the unix
+/// time it was written.
+pub const RESUME_REQUEST: &str = "resume-requested";
+
+/// A request older than this is not a request (a `resume` that never reached
+/// an agent must not release a later `shutdown`'s hold).
+const RESUME_REQUEST_SECS: u64 = 120;
+
+/// `vrelay resume`: asks the running agent to let go of a pause it holds in
+/// memory only (a `shutdown` that could not write rules.toml). Nothing else
+/// writes this file: a plain reload, an edit of the rules and a call through
+/// the relay never release that pause.
+pub fn request_resume(dir: &Path, now: u64) -> crate::Result<()> {
+    crate::state::write_private(&dir.join(RESUME_REQUEST), now.to_string().as_bytes())
+}
+
+/// Takes back a request that no agent answered.
+pub fn clear_resume_request(dir: &Path) {
+    let _ = std::fs::remove_file(dir.join(RESUME_REQUEST));
+}
+
+/// The agent, on a reload: whether `vrelay resume` asked for it. Consumes
+/// the request, so it applies to one reload only, and only if it is recent.
+pub fn take_resume_request(dir: &Path, now: u64) -> bool {
+    let path = dir.join(RESUME_REQUEST);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return false;
+    };
+    let _ = std::fs::remove_file(&path);
+    text.trim()
+        .parse::<u64>()
+        .is_ok_and(|t| t <= now.saturating_add(60) && now.saturating_sub(t) <= RESUME_REQUEST_SECS)
+}
+
 /// How many reloads the running agent has handled; read it before the
 /// `SIGHUP`, and pass it to [`wait_for_reload`].
 pub fn reloads(dir: &Path, now: u64) -> Option<u64> {
@@ -656,6 +700,34 @@ mod reload_tests {
             "rules": rules,
         });
         write_private(&status_path(dir), body.to_string().as_bytes()).unwrap();
+    }
+
+    /// `vrelay resume`'s request to the agent: taken once, only when recent,
+    /// and never from anything but its own file.
+    #[test]
+    fn a_resume_request_is_taken_once_and_only_when_recent() {
+        let dir = test_dir("status-resume-request");
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 10_000;
+        // None written: nothing to take.
+        assert!(!take_resume_request(&dir, now));
+        // Written, then taken once.
+        request_resume(&dir, now - 1).unwrap();
+        assert!(dir.join(RESUME_REQUEST).exists());
+        assert!(take_resume_request(&dir, now));
+        assert!(!dir.join(RESUME_REQUEST).exists());
+        assert!(!take_resume_request(&dir, now));
+        // Too old (a resume that no agent answered), from the future, or
+        // not a time: consumed, and not a request.
+        for text in ["1", "99999999", "now", ""] {
+            std::fs::write(dir.join(RESUME_REQUEST), text).unwrap();
+            assert!(!take_resume_request(&dir, now), "{text:?}");
+            assert!(!dir.join(RESUME_REQUEST).exists());
+        }
+        // Taken back by the one who wrote it.
+        request_resume(&dir, now).unwrap();
+        clear_resume_request(&dir);
+        assert!(!take_resume_request(&dir, now));
     }
 
     /// Re-review N1: right after the SIGHUP the file still holds the last

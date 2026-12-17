@@ -1043,10 +1043,12 @@ impl Rules {
             // The dialog shows the grant and nothing else (`prompt.rs`), and
             // the call is forwarded as the grant alone: one without a grant
             // is refused here, not asked about.
+            // "Has a grant" is what the dialog can show: one of only spaces
+            // or invisible characters would make it print the whole call.
             if !args
                 .get("grant")
                 .and_then(Value::as_str)
-                .is_some_and(|g| !g.is_empty())
+                .is_some_and(crate::prompt::shows)
             {
                 return Decision::Refuse("run_reviewed_call needs a grant");
             }
@@ -1147,7 +1149,12 @@ impl Rules {
         let tool = crate::jobs::twin(tool)
             .or_else(|| crate::panel_tools::alias_of(tool))
             .unwrap_or(tool);
+        // Not for a reviewed command's one-time grant: each grant names one
+        // command the person looked at, so a session of "yes" would run later
+        // ones unlooked-at (`approve_reviewed_call`, and `run_reviewed_call`
+        // which is decided as it).
         if self.session_allow_minutes == 0
+            || tool == crate::panel_tools::APPROVE
             || tool == "interact_with_process"
             || SEARCH_TOOLS.contains(&tool)
             || ASK_FIRST_ARGS.iter().any(|(t, _)| *t == tool)
@@ -1739,6 +1746,64 @@ mod tests {
         }
     }
 
+    /// A grant the dialog could not show (nothing visible once cleaned: spaces,
+    /// zero-width and other invisible characters) is no grant: the call is
+    /// refused before any dialog, so the dialog can never be the one that
+    /// prints the whole call, caller's `arguments` included.
+    #[test]
+    fn a_grant_the_dialog_cannot_show_is_refused() {
+        let r = defaults();
+        let fake = json!({"command": "git status"});
+        for grant in [
+            "   ",
+            "\t",
+            "\u{200b}",
+            "\u{200b}\u{200d}\u{feff}",
+            " \u{200b} ",
+            "\u{2060}",
+            "\u{202e}",
+        ] {
+            let args = json!({"grant": grant, "arguments": fake.clone()});
+            assert!(
+                matches!(r.decide("run_reviewed_call", &args), Decision::Refuse(_)),
+                "{grant:?}"
+            );
+            // With sessions on too: nothing to click Allow on.
+            let mut s = defaults();
+            s.session_allow_minutes = 5;
+            assert!(
+                matches!(
+                    s.decide_at("run_reviewed_call", &args, 0),
+                    Decision::Refuse(_)
+                ),
+                "{grant:?}"
+            );
+        }
+        // One visible character is enough for the dialog to show it.
+        assert_eq!(
+            r.decide("run_reviewed_call", &json!({"grant": "\u{200b}g"})),
+            Decision::AskFirst
+        );
+    }
+
+    /// A reviewed command's one-time grant names one command the person
+    /// looked at: "Allow for session" would let later grants run unlooked
+    /// at, so it is never offered for either name, whatever the setting.
+    /// (A terminal command and other tools still get it.)
+    #[test]
+    fn allow_for_session_is_never_offered_for_a_reviewed_commands_grant() {
+        let mut r = defaults();
+        r.session_allow_minutes = 5;
+        let grant = json!({"grant": "g", "approval": "g"});
+        for t in ["run_reviewed_call", "approve_reviewed_call"] {
+            assert_eq!(r.session_key(t, &grant), None, "{t}");
+            // Even with an entry recorded, nothing is let through.
+            r.allow_for_session(t, &grant, 100);
+            assert_eq!(r.decide_at(t, &grant, 101), Decision::AskFirst, "{t}");
+        }
+        assert!(r.session_key("write_file", &json!({})).is_some());
+    }
+
     /// The dialog for `run_reviewed_call` shows the grant and nothing a caller
     /// made up, so a call with no usable grant is refused before any dialog.
     #[test]
@@ -1809,14 +1874,11 @@ mod tests {
         let mut r = defaults();
         r.prompts = Prompts::Off;
         assert_eq!(r.decide("run_reviewed_call", &args), Decision::PromptsOff);
-        // One "Allow for session" covers both.
+        // No "Allow for session" for either (see the next test).
         let mut r = defaults();
         r.session_allow_minutes = 5;
-        assert_eq!(
-            r.session_key("run_reviewed_call", &args),
-            r.session_key("approve_reviewed_call", &args)
-        );
-        assert!(r.session_key("run_reviewed_call", &args).is_some());
+        assert_eq!(r.session_key("run_reviewed_call", &args), None);
+        assert_eq!(r.session_key("approve_reviewed_call", &args), None);
     }
 
     /// The defaults before R13 (Tasks 6 and 7, first commit), exactly as

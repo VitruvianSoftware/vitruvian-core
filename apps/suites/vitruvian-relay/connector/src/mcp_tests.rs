@@ -674,6 +674,94 @@ fn pause_changes_the_paused_line_and_nothing_else_and_only_the_terminal_undoes_i
     assert_eq!(std::fs::read_to_string(&path).unwrap(), RULES);
 }
 
+/// A pretend `vrelay run` for `vrelay resume` to signal: a child process
+/// whose pid is in `status.json` (a SIGHUP to it is harmless to the test, it
+/// only ends the child), and a thread that answers each "reload" by writing
+/// the next reload count into `status.json`, with `paused` as the agent
+/// holds it. Returns the child to clean up and the thread.
+fn pretend_agent(
+    dir: &std::path::Path,
+    paused_after_reload: bool,
+) -> (std::process::Child, std::thread::JoinHandle<()>) {
+    use crate::state::{now_unix, status_path, write_private};
+    let child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    let start = crate::proc::process_start(pid as i32).unwrap();
+    let write = {
+        let dir = dir.to_path_buf();
+        move |reloads: u64, paused: bool| {
+            let sha = rules::file_sha256(&dir).unwrap_or_default();
+            let body = json!({
+                "state": "connected", "updated_unix": now_unix(), "pid": pid,
+                "pid_start": start,
+                "rules": {"paused": paused, "sha256": sha, "reloads": reloads},
+            });
+            write_private(&status_path(&dir), body.to_string().as_bytes()).unwrap();
+        }
+    };
+    write(1, true);
+    let t = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        write(2, paused_after_reload);
+    });
+    (child, t)
+}
+
+/// `vrelay resume` leaves the agent a request beside its signal, which the
+/// agent takes (agent side: link tests). If the agent still has access off
+/// afterwards, resume says so plainly and fails, instead of "Resumed".
+#[test]
+fn resume_says_plainly_when_the_running_vrelay_still_has_access_off() {
+    let mac = signed_in_mac("mcp-resume-held");
+    let path = rules::rules_path(&mac.cfg.dir);
+    std::fs::write(&path, RULES.replace("paused = false", "paused = true")).unwrap();
+    let (mut child, t) = pretend_agent(&mac.cfg.dir, true);
+    let err = crate::control::set_paused(&mac.cfg, false).unwrap_err();
+    t.join().unwrap();
+    child.kill().ok();
+    child.wait().ok();
+    assert!(err.contains("still has remote access off"), "{err}");
+    assert!(err.contains("Restart vrelay"), "{err}");
+    // rules.toml was resumed, and the request is not left behind for a
+    // later reload to act on.
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), RULES);
+    assert!(!mac.cfg.dir.join(crate::status::RESUME_REQUEST).exists());
+}
+
+#[test]
+fn resume_is_resumed_when_the_running_vrelay_says_access_is_on() {
+    let mac = signed_in_mac("mcp-resume-on");
+    let path = rules::rules_path(&mac.cfg.dir);
+    std::fs::write(&path, RULES.replace("paused = false", "paused = true")).unwrap();
+    let (mut child, t) = pretend_agent(&mac.cfg.dir, false);
+    let said = crate::control::set_paused(&mac.cfg, false);
+    t.join().unwrap();
+    child.kill().ok();
+    child.wait().ok();
+    let said = said.unwrap();
+    assert!(said.starts_with("Resumed:"), "{said}");
+    assert!(!mac.cfg.dir.join(crate::status::RESUME_REQUEST).exists());
+}
+
+/// No agent running: nothing holds a pause, the rules apply when it starts,
+/// and no request is left to be taken by a later agent's first reload.
+/// `pause` and `reload` never write one.
+#[test]
+fn resume_with_no_agent_leaves_no_request_and_pause_never_writes_one() {
+    let mac = signed_in_mac("mcp-resume-none");
+    let req = mac.cfg.dir.join(crate::status::RESUME_REQUEST);
+    let said = crate::control::set_paused(&mac.cfg, false).unwrap();
+    assert!(said.contains("not running"), "{said}");
+    assert!(!req.exists());
+    crate::control::set_paused(&mac.cfg, true).unwrap();
+    assert!(!req.exists());
+    crate::control::reload_agent(&mac.cfg, "Reloaded.").unwrap();
+    assert!(!req.exists());
+}
+
 #[test]
 fn status_is_what_vrelay_status_prints() {
     let mac = signed_in_mac("mcp-status");

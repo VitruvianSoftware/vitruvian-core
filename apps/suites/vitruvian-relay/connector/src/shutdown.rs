@@ -31,14 +31,20 @@
 //! use. What must hold, and what makes it hold:
 //! - **Off in one step.** The rules in use are paused in memory before
 //!   anything slow (the file, a tool list), so no call slips through after
-//!   the answer is decided, and a reload that fails cannot undo it.
+//!   the answer is decided. The open dialogs close and `status.json` says
+//!   paused in the same step. A reload that fails cannot undo it, and one
+//!   that read the file before it cannot either: reloads and `shutdown` take
+//!   turns on the rules in use (`link.rs`, `rules_turn`).
 //! - **The answer gets out first.** The relay is told it now has no tools
 //!   only after the answer has been handed to the link, so it is never left
 //!   waiting on a call whose tools just vanished.
 //! - **It sticks, or says it does not.** The file is written, so a restart
 //!   comes up paused. If it cannot be written (someone is editing it), access
 //!   is still off in memory, and the answer says it lasts only until vrelay
-//!   restarts and how to make it permanent ([`answer`]).
+//!   restarts and how to make it permanent ([`answer`]). Only the person's
+//!   own `vrelay resume` lets go of that pause (it leaves the agent a request
+//!   with its reload, `status::request_resume`); a plain reload, an edit of
+//!   rules.toml and a call never do.
 //! - **It is always safe to ask.** Turning access off needs no dialog (the
 //!   rules never ask for it, `Rules::decide`), and doing it twice changes
 //!   nothing. A person may still hide it in `hidden`.
