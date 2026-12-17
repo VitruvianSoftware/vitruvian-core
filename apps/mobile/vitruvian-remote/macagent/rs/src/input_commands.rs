@@ -1519,8 +1519,10 @@ mod tests {
             r#"{"key":"f13"}"#,
             r#"{"clear":"yes"}"#,
         ] {
-            let r =
-                handle_phone_keyboard(&bridge, &HttpRequest::new_test("POST", "/v1/phone/keyboard", bad));
+            let r = handle_phone_keyboard(
+                &bridge,
+                &HttpRequest::new_test("POST", "/v1/phone/keyboard", bad),
+            );
             assert_eq!(r.status, 400, "bad payload {bad} gave {}", r.status);
         }
         let too_long = format!(r#"{{"text":"{}"}}"#, "a".repeat(MAX_INPUT_TEXT_BYTES + 1));
@@ -1536,7 +1538,11 @@ mod tests {
         // Disconnected phone returns 503.
         let disc = handle_phone_keyboard(
             &bridge,
-            &HttpRequest::new_test("POST", "/v1/phone/keyboard", r#"{"text":"hi","key":"Return"}"#),
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/keyboard",
+                r#"{"text":"hi","key":"Return"}"#,
+            ),
         );
         assert_eq!(disc.status, 503);
 
