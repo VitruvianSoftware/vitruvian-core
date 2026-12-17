@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use pilot_brain::planner::FakeDemo;
+use pilot_brain::planner::Scripted;
 use serde_json::{Value, json};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -37,7 +37,10 @@ async fn brain() -> String {
         addr.ip().is_loopback(),
         "the brain listens on loopback only"
     );
-    tokio::spawn(pilot_brain::server::serve(listener, Arc::new(FakeDemo)));
+    tokio::spawn(pilot_brain::server::serve(
+        listener,
+        Arc::new(Scripted::demo()),
+    ));
     format!("ws://{addr}")
 }
 

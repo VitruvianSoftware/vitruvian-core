@@ -42,9 +42,9 @@ port or decide.
    - **`src/freefall/`, `tests/`**: upstream's Python brain changed. Re-record the oracle the Rust brain is held to, and port the behaviour or record why not, in the PR description:
      ```sh
      uv venv /tmp/ff && uv pip install --python /tmp/ff/bin/python /tmp/freefall-at-new-base pillow
-     /tmp/ff/bin/python -I apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/record_dry_run_session.py \
-       /tmp/freefall-at-new-base/protocol/freefall-protocol.v1.json \
-       apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/dry_run_session.json
+     F=apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures
+     /tmp/ff/bin/python -I $F/record_scenarios.py \
+       /tmp/freefall-at-new-base/protocol/freefall-protocol.v1.json $F/scenarios.json $F/scenarios
      bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test
      ```
    - **`clients/brain/`, `clients/protocol/`**: vendored upstream Rust; the sync merges it. Run every `freefall_*_test` and `:pilot_brain_parity_test`. A new crate under `clients/brain/` ports more of the brain: vendor it (and drop Pilot's own copy of that logic) or record why not.

@@ -1,0 +1,187 @@
+[
+  {
+    "name": "demo",
+    "provider": "fake:demo",
+    "replies": [],
+    "text": "show me a dry run"
+  },
+  {
+    "name": "two_turns",
+    "provider": "fake:script",
+    "text": "find the search box",
+    "replies": ["move 10 10\nclick 10 10", "type \"jev\"\ndone \"typed jev\""]
+  },
+  {
+    "name": "rejected_line",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": [
+      "frobnicate 1 2\nclick 900 900\nclick 20 20",
+      "done \"clicked it\""
+    ]
+  },
+  {
+    "name": "asked",
+    "provider": "fake:script",
+    "text": "delete the file",
+    "replies": ["say \"Which file do you mean?\""]
+  },
+  {
+    "name": "repeats_until_stuck",
+    "provider": "fake:script",
+    "text": "click until it works",
+    "replies": ["click 30 30"]
+  },
+  {
+    "name": "max_turns",
+    "provider": "fake:script",
+    "text": "look around",
+    "replies": [
+      "move 1 1",
+      "move 2 2",
+      "move 3 3",
+      "move 4 4",
+      "move 5 5",
+      "move 6 6",
+      "move 7 7"
+    ]
+  },
+  {
+    "name": "denied",
+    "provider": "fake:script",
+    "text": "clean up",
+    "replies": ["type \"rm -rf /\"", "done \"cleaned\""]
+  },
+  {
+    "name": "prose_only",
+    "provider": "fake:script",
+    "text": "hello",
+    "replies": ["I would click the button.", "done \"hi\""]
+  },
+  {
+    "name": "escape",
+    "provider": "fake:script",
+    "text": "click two things",
+    "replies": ["click 10 10\nclick 20 20\ndone \"clicked both\""],
+    "escape_at": 2
+  },
+  {
+    "name": "feedback_once",
+    "provider": "fake:script",
+    "text": "move around",
+    "replies": ["click 900 900\nmove 1 1", "move 2 2", "done \"moved\""]
+  },
+  {
+    "name": "note_lines",
+    "provider": "fake:script",
+    "text": "remember the code",
+    "replies": [
+      "note \"the code is 42\"\nmove 5 5",
+      "note \"second note\"\ndone \"noted\""
+    ]
+  },
+  {
+    "name": "task_lines",
+    "provider": "fake:script",
+    "text": "plan the trip",
+    "replies": [
+      "task add \"book the hotel\"\ntask add \"book the train\"\nmove 5 5",
+      "task done 2\ntask activate 3\nmove 6 6",
+      "done \"planned\""
+    ]
+  },
+  {
+    "name": "wait_line",
+    "provider": "fake:script",
+    "text": "wait for it",
+    "replies": ["wait 300\nclick 10 10", "done \"waited\""]
+  },
+  {
+    "name": "open_line",
+    "provider": "fake:script",
+    "text": "go to safari",
+    "replies": [
+      "open \"Safari\"\nopen \"https://example.com\"",
+      "done \"opened\""
+    ]
+  },
+  {
+    "name": "note_on_other_task",
+    "provider": "fake:script",
+    "text": "sort the inbox",
+    "replies": [
+      "task add \"archive old mail\"\ntask activate 2\nnote \"started with 2019\"\ntask done 99\nmove 1 1",
+      "move 2 2",
+      "done \"sorted\""
+    ]
+  },
+  {
+    "name": "inspect_line",
+    "provider": "fake:script",
+    "text": "read the small print",
+    "replies": ["inspect 10 20 30 15", "done \"read it\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "inspect_outside",
+    "provider": "fake:script",
+    "text": "look off screen",
+    "replies": ["inspect 500 500 10 10\nmove 1 1", "done \"looked\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_line",
+    "provider": "fake:script",
+    "text": "copy the corner",
+    "replies": ["copy 0 0 20 20", "done \"copied\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_tiny",
+    "provider": "fake:script",
+    "text": "copy a dot",
+    "replies": ["copy 127 95 5 5", "done \"tried\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_edge",
+    "provider": "fake:script",
+    "text": "copy the edge",
+    "replies": ["copy 127 50 10 10", "done \"tried\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "fail_recoverable",
+    "provider": "fake:script",
+    "text": "help me with my notes",
+    "replies": ["open \"Notez\"\nmove 1 1", "open \"Notes\"\ndone \"opened\""],
+    "fail": {
+      "1": "open_not_found: no app named Notez"
+    }
+  },
+  {
+    "name": "fail_fatal",
+    "provider": "fake:script",
+    "text": "submit the form",
+    "replies": ["click 10 10\nmove 1 1", "done \"clicked\""],
+    "fail": {
+      "1": "posting_failed: the event tap refused"
+    }
+  },
+  {
+    "name": "fail_three_times",
+    "provider": "fake:script",
+    "text": "help me with my notes",
+    "replies": [
+      "open \"Notez\"",
+      "open \"Notess\"",
+      "open \"Note\"",
+      "done \"gave up\""
+    ],
+    "fail": {
+      "1": "open_not_found: a",
+      "2": "open_not_found: b",
+      "3": "open_not_found: c"
+    }
+  }
+]

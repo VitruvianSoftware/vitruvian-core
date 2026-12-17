@@ -24,7 +24,7 @@
 
 use std::sync::Arc;
 
-use pilot_brain::planner::FakeDemo;
+use pilot_brain::planner::Scripted;
 
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
@@ -51,7 +51,7 @@ async fn main() {
         "pilot-brain: listening on ws://{addr}{} (dry-run, fake:demo)",
         freefall_protocol::SESSION_PATH
     );
-    if let Err(e) = pilot_brain::server::serve(listener, Arc::new(FakeDemo)).await {
+    if let Err(e) = pilot_brain::server::serve(listener, Arc::new(Scripted::demo())).await {
         eprintln!("pilot-brain: {e}");
         std::process::exit(1);
     }

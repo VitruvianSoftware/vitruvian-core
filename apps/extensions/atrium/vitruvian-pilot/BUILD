@@ -366,8 +366,12 @@ PILOT_BRAIN_DEPS = [
     ":freefall_gate",
     ":freefall_lines",
     ":freefall_protocol",
+    ":freefall_pycompat",
+    "@crates//:serde",
     "@crates//:futures-util",
+    "@crates//:base64",
     "@crates//:getrandom",
+    "@crates//:image",
     "@crates//:serde_json",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
@@ -402,18 +406,20 @@ rust_binary(
     ],
 )
 
-# The Rust brain against a session recorded from the Python brain
-# (brain/tests/fixtures/record_dry_run_session.py writes the fixture).
+# The Rust brain against sessions recorded from the Python brain: the same
+# events and the same model calls (brain/tests/fixtures/record_scenarios.py
+# writes the fixtures).
 rust_test(
     name = "pilot_brain_parity_test",
     size = "small",
-    srcs = ["brain/tests/dry_run_parity.rs"],
-    data = ["brain/tests/fixtures/dry_run_session.json"],
+    srcs = ["brain/tests/turn_parity.rs"],
+    data = glob(["brain/tests/fixtures/scenarios/*.json"]),
     edition = FREEFALL_RUST_EDITION,
-    env = {"DRY_RUN_SESSION": "$(rootpath brain/tests/fixtures/dry_run_session.json)"},
+    env = {"SCENARIOS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/scenarios"},
     deps = [
         ":pilot_brain",
         "@crates//:base64",
+        "@crates//:image",
         "@crates//:serde_json",
         "@crates//:tokio",
     ],
@@ -448,7 +454,7 @@ upstream_tracking(
         "clients/brain/": "Upstream changed its Rust brain crates (vendored): run the freefall_*_test parity tests and :pilot_brain_parity_test; adopt a new crate if it ports more of the brain.",
         "clients/protocol/": "Upstream changed the Rust protocol crate (vendored): run :freefall_protocol_spec_test and :pilot_brain_parity_test.",
         "protocol/": "The client-brain wire contract changed: the Rust brain and PilotToolCore must speak the new version.",
-        "src/freefall/": "Upstream's Python brain changed behaviour: re-record brain/tests/fixtures/dry_run_session.json (record_dry_run_session.py), then port the change to the Rust brain or record why not.",
+        "src/freefall/": "Upstream's Python brain changed behaviour: re-record brain/tests/fixtures/scenarios/ (record_scenarios.py), then port the change to the Rust brain or record why not.",
         "tests/": "Upstream's brain tests changed: they are the parity oracle for the Rust brain.",
     },
 )
