@@ -222,8 +222,13 @@ mod tests {
         fs::metadata(path).unwrap().permissions().mode() & 0o777
     }
 
+    /// Waits for `predicate` to hold. Every state the tests wait for stays
+    /// put until the test itself changes something, so polling can't miss
+    /// it. The deadline only bounds a broken run: a working service gets
+    /// there in milliseconds, and 30 s leaves room for a machine so busy that
+    /// its threads wake seconds late, which a 3 s deadline did not.
     fn until<F: Fn() -> bool>(predicate: F) {
-        let deadline = Instant::now() + Duration::from_secs(3);
+        let deadline = Instant::now() + Duration::from_secs(30);
         while !predicate() {
             assert!(Instant::now() <= deadline, "condition not reached in time");
             thread::sleep(Duration::from_millis(5));

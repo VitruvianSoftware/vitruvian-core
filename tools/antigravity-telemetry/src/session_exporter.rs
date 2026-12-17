@@ -30,7 +30,7 @@
 //! structure: a malformed line is skipped, but whatever it incremented before
 //! the error stays incremented, exactly as in Python.
 
-use crate::http_client::send_exporter_payload;
+use crate::http_client::{send_exporter_payload, send_exporter_payload_result};
 use crate::json::{dumps, ValueExt, J};
 use crate::pyutil::{
     add_assign, as_number, get, get_or, gt_zero, index_mut, py_iter, py_len, py_str,
@@ -1233,6 +1233,256 @@ impl TranscriptScanner {
         }
         payloads
     }
+}
+
+/// Outcome of dispatching cumulative metrics across all observed services.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DispatchResult {
+    pub sent: usize,
+    pub failed: usize,
+    pub last_error: Option<String>,
+}
+
+/// Aggregated statistics for a single agent surface (`agy`, `antigravity`,
+/// `antigravity-ide`, `claude-code`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ServiceStats {
+    pub service: String,
+    pub sessions: u64,
+    pub active_sessions: u64,
+    pub turns: u64,
+    pub tool_calls: u64,
+    pub subagents: u64,
+    pub tokens_input: u64,
+    pub tokens_output: u64,
+    pub tokens_cached: u64,
+    pub tokens_thinking: u64,
+}
+
+impl ServiceStats {
+    pub fn total_tokens(&self) -> u64 {
+        self.tokens_input
+            .saturating_add(self.tokens_output)
+            .saturating_add(self.tokens_cached)
+            .saturating_add(self.tokens_thinking)
+    }
+}
+
+/// Point-in-time summary of everything the scanner currently tracks.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StatsSnapshot {
+    pub host: String,
+    pub endpoint: String,
+    pub total_sessions: u64,
+    pub active_sessions: u64,
+    pub total_turns: u64,
+    pub total_tool_calls: u64,
+    pub total_subagents: u64,
+    pub total_tokens: u64,
+    pub services: Vec<ServiceStats>,
+}
+
+/// Exponential backoff and deduplicated error logging for export retries so an
+/// unreachable collector cannot spam megabytes of repeated stderr lines.
+#[derive(Clone, Debug)]
+pub struct ExportBackoff {
+    base_secs: f64,
+    max_secs: f64,
+    pub consecutive_failures: u32,
+    pub last_error: Option<String>,
+    last_logged_at: Option<f64>,
+    suppressed_errors: u64,
+}
+
+impl ExportBackoff {
+    pub fn new(base_secs: f64, max_secs: f64) -> Self {
+        Self {
+            base_secs: base_secs.max(1.0),
+            max_secs: max_secs.max(base_secs.max(1.0)),
+            consecutive_failures: 0,
+            last_error: None,
+            last_logged_at: None,
+            suppressed_errors: 0,
+        }
+    }
+
+    /// How long to wait before the next heartbeat dispatch.
+    pub fn current_interval_secs(&self) -> f64 {
+        if self.consecutive_failures == 0 {
+            return self.base_secs;
+        }
+        let exp = self.consecutive_failures.min(10) as i32;
+        (self.base_secs * 2f64.powi(exp)).min(self.max_secs)
+    }
+
+    /// Record a successful dispatch. Returns a recovery message if recovering
+    /// from prior failures.
+    pub fn record_success(&mut self) -> Option<String> {
+        let prev = self.consecutive_failures;
+        let suppressed = self.suppressed_errors;
+        self.consecutive_failures = 0;
+        self.last_error = None;
+        self.last_logged_at = None;
+        self.suppressed_errors = 0;
+        if prev > 0 {
+            if suppressed > 0 {
+                Some(format!(
+                    "[session_exporter] Export recovered after {} consecutive failures ({} identical errors suppressed)",
+                    prev, suppressed
+                ))
+            } else {
+                Some(format!(
+                    "[session_exporter] Export recovered after {} consecutive failures",
+                    prev
+                ))
+            }
+        } else {
+            None
+        }
+    }
+
+    /// Record a failed dispatch. Returns a log line only on the first failure,
+    /// when the error message changes, or once every `max_secs` seconds.
+    pub fn record_failure(&mut self, endpoint: &str, err: &str, now_secs: f64) -> Option<String> {
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+        let same_err = self.last_error.as_deref() == Some(err);
+        let due_to_log = match self.last_logged_at {
+            None => true,
+            Some(prev) => !same_err || (now_secs - prev) >= self.max_secs,
+        };
+        self.last_error = Some(err.to_string());
+        if due_to_log {
+            let suppressed = self.suppressed_errors;
+            self.suppressed_errors = 0;
+            self.last_logged_at = Some(now_secs);
+            let next_secs = self.current_interval_secs() as u64;
+            if suppressed > 0 {
+                Some(format!(
+                    "[session_exporter] Export to {}/v1/metrics failed: {} ({} identical errors suppressed; next retry in {}s)",
+                    endpoint, err, suppressed, next_secs
+                ))
+            } else {
+                Some(format!(
+                    "[session_exporter] Export to {}/v1/metrics failed: {} (next retry in {}s)",
+                    endpoint, err, next_secs
+                ))
+            }
+        } else {
+            self.suppressed_errors = self.suppressed_errors.saturating_add(1);
+            None
+        }
+    }
+}
+
+fn j_as_u64(v: Option<&J>) -> u64 {
+    match v {
+        Some(j) => {
+            if let Some(n) = j.as_i128() {
+                if n > 0 {
+                    return n as u64;
+                }
+                return 0;
+            }
+            if let Some(f) = as_number(j) {
+                if f > 0.0 {
+                    return f as u64;
+                }
+            }
+            0
+        }
+        None => 0,
+    }
+}
+
+impl TranscriptScanner {
+    /// Compute a read-only summary of all tracked transcripts, grouped by
+    /// surface (`agy`, `antigravity`, `antigravity-ide`, `claude-code`).
+    pub fn snapshot(&self) -> StatsSnapshot {
+        let now = sys::now_secs();
+        let mut by_service: std::collections::BTreeMap<String, ServiceStats> =
+            std::collections::BTreeMap::new();
+
+        if let J::Obj(pairs) = &self.sessions {
+            for (path, st) in pairs {
+                let srv = if path.contains(".claude") {
+                    "claude-code".to_string()
+                } else {
+                    service_for_transcript(path).to_string()
+                };
+                let entry = by_service
+                    .entry(srv.clone())
+                    .or_insert_with(|| ServiceStats {
+                        service: srv,
+                        ..ServiceStats::default()
+                    });
+                entry.sessions = entry.sessions.saturating_add(1);
+                let mtime = st.get("mtime").and_then(as_number).unwrap_or(0.0);
+                if mtime > now - 900.0 {
+                    entry.active_sessions = entry.active_sessions.saturating_add(1);
+                }
+                entry.turns = entry.turns.saturating_add(j_as_u64(st.get("turns")));
+                entry.subagents = entry
+                    .subagents
+                    .saturating_add(j_as_u64(st.get("subagents")));
+                if let Some(J::Obj(tools)) = st.get("tools") {
+                    for (_, count) in tools {
+                        entry.tool_calls = entry.tool_calls.saturating_add(j_as_u64(Some(count)));
+                    }
+                }
+                if let Some(J::Obj(tokens)) = st.get("tokens") {
+                    for (ttype, count) in tokens {
+                        let c = j_as_u64(Some(count));
+                        match ttype.as_str() {
+                            "input" => entry.tokens_input = entry.tokens_input.saturating_add(c),
+                            "output" => entry.tokens_output = entry.tokens_output.saturating_add(c),
+                            "cached" => entry.tokens_cached = entry.tokens_cached.saturating_add(c),
+                            "thinking" => {
+                                entry.tokens_thinking = entry.tokens_thinking.saturating_add(c)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        let services: Vec<ServiceStats> = by_service.into_values().collect();
+        let total_sessions = services.iter().map(|s| s.sessions).sum();
+        let active_sessions = services.iter().map(|s| s.active_sessions).sum();
+        let total_turns = services.iter().map(|s| s.turns).sum();
+        let total_tool_calls = services.iter().map(|s| s.tool_calls).sum();
+        let total_subagents = services.iter().map(|s| s.subagents).sum();
+        let total_tokens = services.iter().map(|s| s.total_tokens()).sum();
+
+        StatsSnapshot {
+            host: self.host.clone(),
+            endpoint: self.endpoint.clone(),
+            total_sessions,
+            active_sessions,
+            total_turns,
+            total_tool_calls,
+            total_subagents,
+            total_tokens,
+            services,
+        }
+    }
+
+    /// Post cumulative metrics for every service and return the aggregate
+    /// result without spamming stderr on repeated failures.
+    pub fn dispatch_cumulative_state_checked(&mut self) -> DispatchResult {
+        let mut res = DispatchResult::default();
+        let url = format!("{}/v1/metrics", self.endpoint);
+        for (_, payload) in self.build_cumulative_payloads() {
+            match send_exporter_payload_result(&url, &payload) {
+                Ok(()) => res.sent += 1,
+                Err(err) => {
+                    res.failed += 1;
+                    res.last_error = Some(err);
+                }
+            }
+        }
+        res
+    }
 
     /// Post the cumulative metrics for every service.
     pub fn dispatch_cumulative_state(&mut self) {
@@ -1310,7 +1560,9 @@ impl TranscriptScanner {
 }
 
 /// The persistent loop: a full backfill, then incremental scans every
-/// `interval` seconds, posting state on new events or every 10 s.
+/// `interval` seconds, posting state on new events or on the heartbeat
+/// cadence (backing off exponentially up to 5 minutes when the collector is
+/// unreachable, with deduplicated error logging).
 pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
     let mut scanner = TranscriptScanner::new(None, None, None, endpoint, host);
     println!(
@@ -1320,14 +1572,33 @@ pub fn run_daemon(interval: f64, endpoint: &str, host: Option<&str>) -> ! {
     use std::io::Write;
     let _ = std::io::stdout().flush();
 
-    scanner.scan_once(true);
-    let mut last_heartbeat = sys::now_secs();
+    let mut backoff = ExportBackoff::new(10.0, 300.0);
+    scanner.scan_antigravity(true);
+    scanner.scan_claude(true);
+    let initial = scanner.dispatch_cumulative_state_checked();
+    let now = sys::now_secs();
+    if let Some(err) = initial.last_error {
+        if let Some(line) = backoff.record_failure(&scanner.endpoint, &err, now) {
+            eprintln!("{}", line);
+        }
+    }
+    scanner.save_state();
+
+    let mut last_heartbeat = now;
     loop {
         let mut new_events = scanner.scan_antigravity(false);
         new_events += scanner.scan_claude(false);
         let now = sys::now_secs();
-        if new_events > 0 || now - last_heartbeat >= 10.0 {
-            scanner.dispatch_cumulative_state();
+        let heartbeat_due = now - last_heartbeat >= backoff.current_interval_secs();
+        if new_events > 0 || heartbeat_due {
+            let res = scanner.dispatch_cumulative_state_checked();
+            if let Some(err) = res.last_error {
+                if let Some(line) = backoff.record_failure(&scanner.endpoint, &err, now) {
+                    eprintln!("{}", line);
+                }
+            } else if let Some(line) = backoff.record_success() {
+                eprintln!("{}", line);
+            }
             scanner.save_state();
             last_heartbeat = now;
         }
@@ -1554,6 +1825,79 @@ mod tests {
         let payloads = s.build_cumulative_payloads();
         let services: Vec<&str> = payloads.iter().map(|(s, _)| s.as_str()).collect();
         assert_eq!(services, vec!["antigravity", "claude-code"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn export_backoff_doubles_caps_suppresses_and_recovers() {
+        let mut b = ExportBackoff::new(10.0, 300.0);
+        assert_eq!(b.current_interval_secs(), 10.0);
+        assert!(b.record_success().is_none());
+
+        // First failure logs immediately and backs off to 20s.
+        let first = b.record_failure("https://otel.test", "timed out", 100.0);
+        assert!(first.as_deref().unwrap().contains("timed out"));
+        assert!(first.as_deref().unwrap().contains("next retry in 20s"));
+        assert_eq!(b.current_interval_secs(), 20.0);
+
+        // Identical error inside 300s is suppressed, interval doubles to 40s.
+        assert!(b
+            .record_failure("https://otel.test", "timed out", 120.0)
+            .is_none());
+        assert_eq!(b.current_interval_secs(), 40.0);
+
+        // After 300s, logs again with suppression count.
+        let again = b.record_failure("https://otel.test", "timed out", 401.0);
+        assert!(again
+            .as_deref()
+            .unwrap()
+            .contains("1 identical errors suppressed"));
+        assert_eq!(b.current_interval_secs(), 80.0);
+
+        // Caps at max_secs (300s).
+        for i in 0..8 {
+            b.record_failure("https://otel.test", "timed out", 410.0 + i as f64);
+        }
+        assert_eq!(b.current_interval_secs(), 300.0);
+
+        // Recovery emits a message and resets interval.
+        let rec = b.record_success().unwrap();
+        assert!(rec.contains("Export recovered"));
+        assert_eq!(b.current_interval_secs(), 10.0);
+        assert!(b.record_success().is_none());
+    }
+
+    #[test]
+    fn snapshot_aggregates_services_and_tokens() {
+        let root = tmpdir("snap");
+        let brain = format!("{}/antigravity-cli/brain", root);
+        let logs = format!("{}/convo-1/.system_generated/logs", brain);
+        std::fs::create_dir_all(&logs).unwrap();
+        let path = format!("{}/transcript.jsonl", logs);
+        std::fs::write(
+            &path,
+            "{\"type\": \"PLANNER_RESPONSE\", \"tool_calls\": [{\"name\": \"run_command\"}, {\"name\": \"invoke_subagent\"}]}\n",
+        )
+        .unwrap();
+        let state = format!("{}/state.json", root);
+        let mut s = TranscriptScanner::new(
+            Some(vec![brain]),
+            Some(&format!("{}/claude", root)),
+            Some(&state),
+            "http://127.0.0.1:9",
+            Some("h"),
+        );
+        s.scan_antigravity(true);
+        let snap = s.snapshot();
+        assert_eq!(snap.host, "h");
+        assert_eq!(snap.total_sessions, 1);
+        assert_eq!(snap.active_sessions, 1);
+        assert_eq!(snap.total_turns, 1);
+        assert_eq!(snap.total_tool_calls, 2);
+        assert_eq!(snap.total_subagents, 1);
+        assert_eq!(snap.total_tokens, 4500 + 350 + 32000);
+        assert_eq!(snap.services.len(), 1);
+        assert_eq!(snap.services[0].service, "agy");
         let _ = std::fs::remove_dir_all(root);
     }
 }

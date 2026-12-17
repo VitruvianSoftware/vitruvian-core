@@ -62,6 +62,7 @@ package_group(
         "//apps/extensions/atrium/vitruvian-hub",
         "//apps/extensions/atrium/vitruvian-pilot",
         "//apps/extensions/atrium/vitruvian-scribe",
+        "//apps/extensions/atrium/vitruvian-telemetry",
         "//apps/extensions/atrium/vitruvian-tv",
         "//apps/mcp/vitruvian-pagerduty-mcp/atrium-extension",
         "//apps/mcp/vitruvian-tesla-mcp/atrium-extension",

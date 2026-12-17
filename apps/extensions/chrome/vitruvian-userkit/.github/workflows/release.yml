@@ -103,20 +103,20 @@ jobs:
           { echo "ASSET=$asset"; echo "SOURCE=$source"; echo "DIST=$dist"; } >> "$GITHUB_ENV"
           cat "$dist"/*.sha256
 
-      - name: Install Chromium for the test
-        # Playwright's Chromium: branded Chrome does not reliably expose
-        # chrome://extensions' API to a test, and the test needs it to turn on
-        # "Allow User Scripts" the way a person does. Download + unzip directly
-        # because `playwright@1.57.0 install` hangs extracting chromium-linux.zip
-        # under Node 26.
+      - name: Install Chrome for Testing
+        # Chrome for Testing 159: supports Extensions.loadUnpacked over
+        # --remote-debugging-port with --enable-unsafe-extension-debugging AND
+        # chrome://extensions developerPrivate (needed to toggle Allow User
+        # Scripts and assert zero manifest warnings). Playwright's rev 1200
+        # (Chromium 143) rejected Extensions.loadUnpacked over WebSocket.
         run: |
           DEBIAN_FRONTEND=noninteractive npx --yes playwright@1.57.0 install-deps chromium
           mkdir -p "$RUNNER_TEMP/chromium"
-          curl -fsSL "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1200/chromium-linux.zip" -o "$RUNNER_TEMP/chromium.zip"
+          curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.107/linux64/chrome-linux64.zip" -o "$RUNNER_TEMP/chromium.zip"
           unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP/chromium"
           rm -f "$RUNNER_TEMP/chromium.zip"
-          chrome="$(find "$RUNNER_TEMP/chromium" -name chrome -type f | head -n 1)"
-          test -x "$chrome" || { echo "::error::Playwright's Chromium was not found"; exit 1; }
+          chrome="$RUNNER_TEMP/chromium/chrome-linux64/chrome"
+          test -x "$chrome" || { echo "::error::Chrome for Testing was not found"; exit 1; }
           echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
 
       - name: End-to-end test in Chrome

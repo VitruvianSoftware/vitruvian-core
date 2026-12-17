@@ -587,15 +587,14 @@ fn lists(workflow: &str, header: &str, want: &[&str]) {
 /// reads it, so a PR changing only it must still run the check.
 #[test]
 fn pr_skip_filters_list_every_input_their_checks_read() {
-    // lint-naming's unit test runs under every rc file .bazelrc imports.
+    // lint-naming's unit test is built with plain rustc (rustc-build.sh), which
+    // links the pycompat crate; it sets up no Bazel.
     lists(
         ".github/workflows/ci.yaml",
         "            lintnaming:",
         &[
             "tools/lint-naming/**",
-            ".bazelrc",
-            "tools/*.bazelrc",
-            "MODULE.bazel",
+            "packages/pycompat/vitruvian-pycompat/**",
         ],
     );
     // //tools/ci:go_test_lanes links //tools/shell-compat:shell_compat.
