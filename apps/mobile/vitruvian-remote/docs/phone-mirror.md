@@ -77,6 +77,33 @@ is pinned in two places that a test keeps equal: the jar's checksum in
 Home opens Remote's app grid rather than Android's home, which on the hidden
 screen is bare wallpaper.
 
+### Opening apps on the hidden screen
+
+Every launch on the hidden screen (the grid, Home, a notification's app) goes
+through `PhoneMirrorPlan.launchOnHiddenScreen`: it runs `am start --display`,
+then checks that the app really is on top of the hidden screen, and tries up
+to three times. A refusal or a misplaced app becomes a message in the window
+and a line in the mirror's log, instead of a black screen.
+
+- **The grid never stays on the phone's own screen.** When a session ends,
+  Android hands the hidden screen's apps to the phone's screen, the grid
+  included, and a later session's grid could then come up there behind the
+  lock. The window removes the grid's task before it closes, and every grid
+  launch first removes any grid left on the phone's screen. The grid cannot
+  do this itself: Android freezes its app once it is in the background, so
+  its own "screen removed" listener never runs.
+- **A grid tile that fails says so** (a message on the hidden screen) instead
+  of doing nothing.
+- **`Permission Denial … with launchDisplayId`.** This was reported from a
+  scrcpy session on 2026-12-16 (Calculator refused where Settings opened).
+  It did not reproduce later that evening: eight fresh sessions, from this
+  window and from scrcpy's own client, opened the grid, Calculator and Chrome
+  on the hidden screen every time, with no refusals. The hidden screen is
+  created trusted (`FLAG_TRUSTED`, checked with `dumpsys display`). If it
+  happens again, the window's log has Android's exact reason. The grid also
+  declares `allowEmbedded`, which is what Android requires of an activity
+  launched on a screen it does not count as trusted.
+
 ## Dragging files out of the phone
 
 This is the iPhone Mirroring feature scrcpy's own window could not do: there,

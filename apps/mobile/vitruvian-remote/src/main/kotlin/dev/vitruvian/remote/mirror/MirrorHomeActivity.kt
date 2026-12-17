@@ -27,8 +27,12 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.hardware.display.DisplayManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -81,9 +85,13 @@ import kotlinx.coroutines.withContext
  * instead of appearing on the locked phone.
  */
 public class MirrorHomeActivity : ComponentActivity() {
+  private var displayListener: DisplayManager.DisplayListener? = null
+
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
+    if (leaveThePhonesScreen()) return
+    watchHiddenScreen()
     setContent {
       VitruvianTheme(dark = isSystemInDarkTheme()) {
         MirrorHome(load = ::loadApps, icon = ::iconFor, open = ::open)
@@ -129,6 +137,54 @@ public class MirrorHomeActivity : ComponentActivity() {
       display?.let { options.setLaunchDisplayId(it.displayId) }
     }
     runCatching { startActivity(intent, options.toBundle()) }
+        .onFailure {
+          Toast.makeText(this, MirrorApps.launchFailure(app.label, it), Toast.LENGTH_LONG).show()
+        }
+  }
+
+  override fun onResume() {
+    super.onResume()
+    leaveThePhonesScreen()
+  }
+
+  override fun onDestroy() {
+    displayListener?.let {
+      getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(it)
+    }
+    super.onDestroy()
+  }
+
+  private fun currentDisplayId(): Int? =
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId
+      else @Suppress("DEPRECATION") windowManager.defaultDisplay.displayId
+
+  /** Closes the grid when it is on the phone's own screen. True when it did. */
+  private fun leaveThePhonesScreen(): Boolean {
+    if (!MirrorApps.leavesScreen(currentDisplayId())) return false
+    finishAndRemoveTask()
+    return true
+  }
+
+  /**
+   * When a session ends Android moves the hidden screen's apps to the phone's own screen. The grid
+   * is stopped there (behind the lock, same size, so no resume or configuration change), so it
+   * watches for its screen going away and closes then.
+   */
+  private fun watchHiddenScreen() {
+    val dm = getSystemService(DisplayManager::class.java) ?: return
+    val home = currentDisplayId() ?: return
+    val listener =
+        object : DisplayManager.DisplayListener {
+          override fun onDisplayAdded(displayId: Int) {}
+
+          override fun onDisplayChanged(displayId: Int) {}
+
+          override fun onDisplayRemoved(displayId: Int) {
+            if (displayId == home) finishAndRemoveTask()
+          }
+        }
+    dm.registerDisplayListener(listener, Handler(Looper.getMainLooper()))
+    displayListener = listener
   }
 
   public companion object {

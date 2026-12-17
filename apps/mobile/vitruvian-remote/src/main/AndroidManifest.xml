@@ -223,9 +223,13 @@
           exported="true" because ADB's shell user can only start exported
           activities; it only lists and opens launchable apps. No LAUNCHER
           entry: it is not an app of its own on the phone.
+          allowEmbedded lets it start on a screen Android does not count as
+          trusted; the grid closes itself if it ever lands on the phone's own
+          screen (docs/phone-mirror.md).
         -->
         <activity
             android:name=".mirror.MirrorHomeActivity"
+            android:allowEmbedded="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"

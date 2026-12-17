@@ -124,6 +124,12 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationWillTerminate(_ notification: Notification) {
+        // Before the hidden screen goes and Android hands its apps to the
+        // phone's own screen: the grid has no business there.
+        if let id = displayID {
+            let adb = self.adb
+            PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: id) { adb.run($0, timeout: 5).output }
+        }
         bridge.stop()
         session.stop()
         audio.stop()
@@ -277,12 +283,13 @@ final class MirrorWindowController: NSObject, NSApplicationDelegate, NSWindowDel
         guard let id = displayID else { return pressKey(KeyMapping.home) }
         let adb = self.adb, package = options.phonePackage
         DispatchQueue.global().async { [weak self] in
-            let args = PhoneMirrorPlan.startOnDisplayArguments(serial: adb.serial, displayID: id,
-                                                                component: PhoneMirrorPlan.gridComponent(package: package))
-            let res = adb.run(args, timeout: 10)
-            if !res.ok || !PhoneMirrorPlan.showAppsSucceeded(res.output) {
-                self?.pressKey(KeyMapping.home)
-            }
+            PhoneMirrorPlan.clearGrids(serial: adb.serial, displayID: PhoneMirrorPlan.phoneDisplay) { adb.run($0, timeout: 10).output }
+            let launch = PhoneMirrorPlan.launchOnHiddenScreen(
+                serial: adb.serial, displayID: id, component: PhoneMirrorPlan.gridComponent(package: package),
+                run: { adb.run($0, timeout: 10).output }, pause: { usleep(250_000) })
+            guard let why = PhoneMirrorPlan.gridFailure(launch) else { return }
+            Self.log("[mirror] app grid: \(launch)")
+            DispatchQueue.main.async { self?.view.showToast(why, seconds: 6) }
         }
     }
 

@@ -205,6 +205,114 @@ public enum PhoneMirrorPlan {
         ["-s", serial, "shell", "am", "start", "--display", String(displayID), "-n", component]
     }
 
+    /// Why `am start` refused, from its output: Android's `Permission Denial`
+    /// (a `SecurityException`) or `Error:` line. Nil when it started (a
+    /// `Warning:` that the intent went to a running instance is not a refusal).
+    public static func launchRefusal(_ output: String) -> String? {
+        let lines = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+        if let denial = lines.first(where: { $0.contains("Permission Denial") }) {
+            if let range = denial.range(of: "Permission Denial") { return String(denial[range.lowerBound...]) }
+            return denial
+        }
+        if let error = lines.first(where: { $0.hasPrefix("Error:") }) { return error }
+        return lines.first(where: { $0.contains("Exception") || $0.hasPrefix("Error") })
+    }
+
+    public enum Launch: Equatable {
+        /// The app is on top of the hidden screen.
+        case landed
+        /// Android refused to start it there; its reason.
+        case refused(String)
+        /// It started, but something else is on top of the hidden screen
+        /// (it may have opened on the phone's own screen).
+        case notOnTop(String?)
+    }
+
+    /// Opens `component` on the hidden screen and checks it really is on top
+    /// there, retrying: Android on a Pixel 11 Pro Fold refused or misplaced
+    /// some of these launches (docs/phone-mirror.md). `run` runs adb with the
+    /// arguments and returns its output; `pause` waits a quarter second.
+    public static func launchOnHiddenScreen(serial: String, displayID: Int, component: String, attempts: Int = 3,
+                                            run: ([String]) -> String, pause: () -> Void) -> Launch {
+        let package = component.split(separator: "/").first.map(String.init) ?? component
+        var outcome = Launch.notOnTop(nil)
+        for _ in 0..<attempts {
+            let output = run(startOnDisplayArguments(serial: serial, displayID: displayID, component: component))
+            if let refusal = launchRefusal(output) {
+                outcome = .refused(refusal)
+                // A missing activity will not appear by trying again.
+                if refusal.contains("does not exist") { return outcome }
+                pause()
+                continue
+            }
+            var top: String?
+            for _ in 0..<8 {
+                top = topPackage(onDisplay: displayID,
+                                 inActivities: run(["-s", serial, "shell", "dumpsys", "activity", "activities"]))
+                if top == package { return .landed }
+                pause()
+            }
+            outcome = .notOnTop(top)
+        }
+        return outcome
+    }
+
+    /// The phone's own screen.
+    public static let phoneDisplay = 0
+
+    /// The app grid's task affinity (`MirrorHomeActivity`'s in the manifest).
+    public static let gridAffinity = "dev.vitruvian.remote.mirror"
+
+    /// The ids of the app grid's tasks on display `displayID`, from
+    /// `dumpsys activity activities` (`* Task{… #5347 … A=10545:dev.vitruvian.remote.mirror …}`).
+    public static func gridTasks(onDisplay displayID: Int, inActivities output: String) -> [Int] {
+        var inSection = false
+        var ids: [Int] = []
+        for raw in output.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Display #") {
+                inSection = line.hasPrefix("Display #\(displayID) ")
+                continue
+            }
+            guard inSection, line.hasPrefix("* Task{"), line.contains(":\(gridAffinity) ") else { continue }
+            guard let hash = line.range(of: " #") else { continue }
+            let digits = line[hash.upperBound...].prefix { $0.isNumber }
+            if let id = Int(digits) { ids.append(id) }
+        }
+        return ids
+    }
+
+    public static func removeTaskArguments(serial: String, taskID: Int) -> [String] {
+        ["-s", serial, "shell", "am", "stack", "remove", String(taskID)]
+    }
+
+    /// Removes the app grid from display `displayID`. When a session ends
+    /// Android hands the hidden screen's apps to the phone's own screen (0);
+    /// the grid is never wanted there, and a later session's grid could open
+    /// there instead of on its hidden screen. The grid cannot close itself:
+    /// Android freezes its app once it is in the background. Returns the
+    /// tasks removed.
+    @discardableResult
+    public static func clearGrids(serial: String, displayID: Int, run: ([String]) -> String) -> [Int] {
+        let tasks = gridTasks(onDisplay: displayID, inActivities: run(["-s", serial, "shell", "dumpsys", "activity", "activities"]))
+        for id in tasks { _ = run(removeTaskArguments(serial: serial, taskID: id)) }
+        return tasks
+    }
+
+    /// What a failed grid launch tells the user.
+    public static func gridFailure(_ launch: Launch) -> String? {
+        switch launch {
+        case .landed:
+            return nil
+        case .refused(let why) where why.contains("does not exist"):
+            return "The phone's app grid needs the latest Vitruvian Remote on the phone; update it there."
+        case .refused(let why):
+            return "Android wouldn't open the phone's apps on the mirror screen (\(why))."
+        case .notOnTop:
+            return "The phone's app grid didn't appear on the mirror screen. Try Show Phone Apps again."
+        }
+    }
+
     /// "192.168.1.5:37123 123456" (the phone's *Pair device with pairing code*
     /// screen shows both) into the address and the code.
     public static func parsePairing(_ text: String) -> (hostPort: String, code: String)? {
@@ -372,13 +480,16 @@ public final class PhoneMirror: @unchecked Sendable {
         let adb = adbURL, serial = serial
         lock.unlock()
         guard let adb, let serial else { return .failed("Phone mirroring isn't open.") }
-        let res = Runner.runSync(adb, PhoneMirrorPlan.startOnDisplayArguments(
+        PhoneMirrorPlan.clearGrids(serial: serial, displayID: PhoneMirrorPlan.phoneDisplay) { Runner.runSync(adb, $0).output }
+        let launch = PhoneMirrorPlan.launchOnHiddenScreen(
             serial: serial, displayID: displayID,
-            component: PhoneMirrorPlan.gridComponent(package: PhoneMirrorPlan.phonePackage(env: env))))
-        if res.succeeded, PhoneMirrorPlan.showAppsSucceeded(res.output) {
-            return .started("Showing the phone's apps.")
+            component: PhoneMirrorPlan.gridComponent(package: PhoneMirrorPlan.phonePackage(env: env)),
+            run: { Runner.runSync(adb, $0).output }, pause: { usleep(250_000) })
+        if let why = PhoneMirrorPlan.gridFailure(launch) {
+            appendLog("[mirror] app grid: \(launch)")
+            return .failed(why)
         }
-        return .failed("The phone's app grid needs the latest Vitruvian Remote on the phone; update it there.")
+        return .started("Showing the phone's apps.")
     }
 
     public func stop() {
@@ -420,11 +531,17 @@ public final class PhoneMirror: @unchecked Sendable {
         guard let component = PhoneMirrorPlan.launcherComponent(fromResolve: resolved.output) else {
             return .failed("\(name) has no screen to open on the phone mirror.")
         }
-        let started = Runner.runSync(adb, PhoneMirrorPlan.startOnDisplayArguments(serial: serial, displayID: id, component: component))
-        guard started.succeeded, PhoneMirrorPlan.showAppsSucceeded(started.output) else {
+        switch PhoneMirrorPlan.launchOnHiddenScreen(serial: serial, displayID: id, component: component,
+                                                     run: { Runner.runSync(adb, $0).output }, pause: { usleep(250_000) }) {
+        case .landed:
+            return .started("Opened \(name) on the phone mirror.")
+        case .refused(let why):
+            appendLog("[mirror] open \(package): refused: \(why)")
+            return .failed("Android wouldn't open \(name) on the phone mirror (\(why)).")
+        case .notOnTop(let top):
+            appendLog("[mirror] open \(package): on top instead: \(top ?? "nothing")")
             return .failed("Couldn't open \(name) on the phone mirror.")
         }
-        return .started("Opened \(name) on the phone mirror.")
     }
 
     /// Pair this Mac's ADB with the phone, once (Wireless debugging → Pair
@@ -484,6 +601,14 @@ public final class PhoneMirror: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         process = nil
         displayID = nil
+    }
+
+    /// A line in the mirror's log, beside the window's own output.
+    private func appendLog(_ line: String) {
+        guard let h = try? FileHandle(forWritingTo: logURL) else { return }
+        _ = try? h.seekToEnd()
+        h.write(Data((line + "\n").utf8))
+        try? h.close()
     }
 
     private func openLog() -> FileHandle? {

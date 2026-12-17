@@ -33,6 +33,9 @@ import MirrorKit
 import RemoteMenuCore
 
 setvbuf(stdout, nil, _IOLBF, 0)
+// If whoever started us goes away, writing our log to its closed pipe must
+// not kill us before the session is torn down (tunnels removed, server ended).
+signal(SIGPIPE, SIG_IGN)
 
 func argument(_ name: String) -> String? {
     let args = CommandLine.arguments
