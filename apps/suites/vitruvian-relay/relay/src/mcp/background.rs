@@ -1474,4 +1474,70 @@ mod tests {
             "{rows:?}"
         );
     }
+
+    /// Round 4: a retry that joined a running call sends nothing of its own,
+    /// however it ends: cancelled, or handed the call's (error) result. Each
+    /// is a `rejoined` row and none is counted: two calls, two retries,
+    /// `who_am_i` says 2.
+    #[tokio::test]
+    async fn a_joined_retry_is_never_counted_however_it_ends() {
+        let w = world().await;
+        let (conn, mut rx) = w.online("d1");
+        // A: backgrounded, a retry joins it and is cancelled.
+        let a = w.ask(ALICE, "d1", call(1, "run", json!({"n": "a"})));
+        next_call(&mut rx).await;
+        a.await.unwrap();
+        let retry = w.ask(ALICE, "d1", call(2, "run", json!({"n": "a"})));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        w.m.handle(
+            &json!({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                    "params": {"requestId": 2}}),
+            "d1",
+            &caller(ALICE),
+            Some("s1"),
+        )
+        .await;
+        let r = tokio::time::timeout(PATIENCE, retry)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["error"]["code"], -32800, "{r}");
+        // B: backgrounded, a retry joins it and gets its error result.
+        let b = w.ask(ALICE, "d1", call(3, "run", json!({"n": "b"})));
+        let cb = next_call(&mut rx).await;
+        b.await.unwrap();
+        let retry = w.ask(ALICE, "d1", call(4, "run", json!({"n": "b"})));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(w.reg.complete(
+            "d1",
+            conn,
+            CallResult {
+                call_id: cb.call_id,
+                content: json!([{"type": "text", "text": "failed"}]),
+                is_error: true,
+                truncated: false,
+            },
+        ));
+        let r = tokio::time::timeout(PATIENCE, retry)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(r["result"]["isError"], true, "{r}");
+
+        let rows = rows_of(&w, ALICE, 4).await;
+        let mut outcomes: Vec<&str> = rows.iter().map(|r| r.outcome.as_str()).collect();
+        outcomes.sort();
+        assert_eq!(
+            outcomes,
+            [
+                "rejoined",
+                "rejoined",
+                "running_in_background",
+                "running_in_background"
+            ],
+            "{rows:?}"
+        );
+        let r = w.answer(ALICE, "d1", call(5, WHO_AM_I, json!({}))).await;
+        assert_eq!(count_of(&r), 2, "{r}");
+    }
 }

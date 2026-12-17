@@ -68,7 +68,9 @@ opens before 12 s keeps its own earlier reply (at 10 s), which now names
 minutes (30 when kept), and goes within about a second of that: the sweeper
 wakes at the next expiry, and at least every second. Memory is capped. Each
 person may hold 16 MiB of ordinary results; past that their own oldest go,
-those already handed over first, never anyone else's. Across the relay the
+those already handed over first, never anyone else's. So, by design, a result
+already handed over can go before its 5 minutes are up when its person is at
+the cap, and reading it again then says it is no longer available. Across the relay the
 cap is 32 MiB of ordinary results and 32 MiB of kept ones, half the pod's
 128 MiB, the rest left for calls in flight. Past the relay-wide cap a newly
 finished result is not held. A request still waiting on it gets it as usual;

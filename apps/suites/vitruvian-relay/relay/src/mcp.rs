@@ -1801,7 +1801,14 @@ impl Mcp {
                 if let Some(m) = &panel_memory {
                     self.settle_panel_memory(m, false);
                 }
-                log.outcome = "cancelled";
+                // A request that joined another's call sent nothing of its
+                // own: it is a join however it ends (so `who_am_i` never
+                // counts it), as on every other path below.
+                log.outcome = if joined.rejoined {
+                    "rejoined"
+                } else {
+                    "cancelled"
+                };
                 waiting.cancel();
                 rpc_error(id, -32800, "Request cancelled")
             }
