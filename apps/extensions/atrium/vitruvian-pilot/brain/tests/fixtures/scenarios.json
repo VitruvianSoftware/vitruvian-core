@@ -992,5 +992,261 @@
     ],
     "replies": ["press #1\nclick 12 7\npress #3\ndone \"ok\""],
     "text": "tidy the notes window"
+  },
+  {
+    "name": "focus_report_return",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextField",
+        "title": "To"
+      },
+      "frontmost_bundle": "com.apple.mail"
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_editor",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Note body"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["press return\npress cmd+return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_code_editor",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Source Editor"
+      },
+      "frontmost_bundle": "com.apple.dt.Xcode"
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_stale_in_turn",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXButton",
+        "title": "Delete selected"
+      }
+    },
+    "replies": ["press space\nclick 64 48\npress return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_future_cmd",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextField",
+        "title": "To",
+        "after_cmd": "c_999999999999"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_dialog",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXButton",
+        "title": "OK",
+        "context": "Delete 3 files? This cannot be undone."
+      }
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_bundle_only",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_app_lost",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Note body"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": [
+      "scroll 64 48 0 -3\npress return\nopen \"Mail\"\npress return\ndone \"ok\""
+    ],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_no_target_app",
+    "provider": "fake:script",
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Note body"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_next_turn",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Note body"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["click 64 48", "press return\ndone \"ok\""],
+    "text": "tidy the window"
+  },
+  {
+    "name": "focus_report_scroll_on_element",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "state": {
+      "ax_focus": {
+        "role": "AXTextArea",
+        "title": "Note body"
+      },
+      "frontmost_bundle": "com.apple.notes"
+    },
+    "replies": ["scroll 62 50 0 -3\npress return\ndone \"ok\""],
+    "text": "tidy the window"
   }
 ]

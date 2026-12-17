@@ -186,7 +186,13 @@ async def record(sc):
         scale=2.0,
         changed_rect=[],
     )
-    await say("client.state", held=[], frontmost_app=None, pointer={"x": 10, "y": 10})
+    await say(
+        "client.state",
+        **(
+            {"held": [], "frontmost_app": None, "pointer": {"x": 10, "y": 10}}
+            | sc.get("state", {})
+        ),
+    )
     for table in sc.get("elements", []):
         await say("ax.elements", **table)
     await say("input.text.append", text=sc["text"])
