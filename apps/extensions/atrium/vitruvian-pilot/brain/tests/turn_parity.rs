@@ -312,11 +312,17 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         .expect("a recorded task");
     let mut before: Vec<(&Value, &Value)> = vec![];
     let mut answers: Vec<(Vec<(&Value, &Value)>, &Value)> = vec![];
+    // Newer recordings say when each later event was sent (`after_brain`:
+    // the brain events sent by then); they are sent at that point.
+    let mut timed: Vec<(u64, &Value, &Value)> = vec![];
     for (i, (c, d)) in client.iter().zip(data).enumerate() {
         if c["type"] == "computer.command.results" {
             answers.push((std::mem::take(&mut before), c));
         } else if i > task_at && !reactive(c) {
-            before.push((c, d));
+            match c["after_brain"].as_u64() {
+                Some(n) => timed.push((n, c, d)),
+                None => before.push((c, d)),
+            }
         }
     }
     let send = |c: &Value, d: &Value| {
@@ -340,6 +346,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
 
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
+        for (_, c, d) in timed.iter().filter(|(n, _, _)| *n == i as u64) {
+            send(c, d);
+        }
         let ev = next(&mut rx, name).await;
         if ev["type"] == "session.created" {
             assert_eq!(

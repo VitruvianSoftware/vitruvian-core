@@ -40,6 +40,10 @@
 //! hints (see drawing.rs). `point` with an instruction has no pointer lane
 //! here, as Python without one. A line this brain cannot run yet ends the
 //! task with an error, rather than running it differently from Python.
+//! A task whose text is an instant command (instant.rs: "scroll down",
+//! "next tab", "again") runs its lines without a model, through the same
+//! gate and client (`run_lines`), and ends with Python's message when one
+//! is refused or fails.
 //! A command the client refuses stops the task, unless it is a refusal the
 //! planner can work around (twice in a row at most), as in Python.
 //!
@@ -66,6 +70,7 @@ use crate::decide::Decider;
 use crate::drawing::{self, StrokeLimit};
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
+use crate::instant::{self, Intent};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
@@ -86,6 +91,23 @@ const SUPPORTED: &[&str] = &[
     "note", "task", "wait", "open", "inspect", "copy", "move", "click", "double", "drag", "scroll",
     "type", "press", "hold", "release", "say", "done", "el_press", "el_type", "el_focus",
     "point_at", "el_point", "point",
+];
+/// What an instant command's error code means to the user
+/// (session.py `INSTANT_ERRORS`).
+const INSTANT_ERRORS: &[(&str, &str)] = &[
+    (
+        "open_scheme_refused",
+        "only HTTP, HTTPS and mailto drafts are supported",
+    ),
+    ("open_invalid_url", "check the link or mail address"),
+    ("open_not_found", "no app or folder by that name"),
+    ("off_target_app", "this session only acts in its target app"),
+    ("stale_target", "the screen changed; try again"),
+    ("mode_unavailable", "that mode is not available"),
+    (
+        "guide_mode",
+        "Guide mode never acts; switch to Background or Drive to run it",
+    ),
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -189,6 +211,9 @@ struct Inner {
     draw_feedback: Vec<String>,
     /// What the running task may still draw (`draw_budget`).
     draw_budget: DrawBudget,
+    /// The last scroll the client ran (`last_scroll`: brain clock, dx, dy):
+    /// "again" and "a little more" repeat it.
+    last_scroll: Option<(f64, i64, i64)>,
     job: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -309,6 +334,43 @@ struct RunState {
     strokes: StrokeLimit,
 }
 
+impl RunState {
+    /// A new brain's state (one per task).
+    fn new(platform: Platform) -> RunState {
+        RunState {
+            confirmed: vec![],
+            feedback: vec![],
+            said: vec![],
+            prev_actions: vec![],
+            repeat_streak: 0,
+            extra_images: vec![],
+            recoveries: 0,
+            interrupted: false,
+            focus: None,
+            pointer_at: None,
+            client_stale: false,
+            client_focus: None,
+            plan_app: None,
+            strokes: StrokeLimit::default(),
+            rules: Rules::new(match platform {
+                Platform::Macos => GatePlatform::Macos,
+                Platform::Windows => GatePlatform::Windows,
+                Platform::Linux => GatePlatform::Linux,
+            }),
+        }
+    }
+}
+
+/// When a turn's model call and its reply happened (session clock), for
+/// each line's `clock.report`.
+#[derive(Clone, Copy)]
+struct LineTimes {
+    request_t: f64,
+    headers_t: f64,
+    line_start_t: f64,
+    line_done_t: f64,
+}
+
 /// What one turn did.
 #[derive(Default)]
 struct TurnOutcome {
@@ -318,6 +380,9 @@ struct TurnOutcome {
     done: Option<String>,
     /// The run ends now (a denied line, an error).
     end: Option<RunResult>,
+    /// The first line that failed: the client's error, or "" when the gate
+    /// denied it (an instant command's message reads it).
+    failure: Option<String>,
 }
 
 pub struct Session {
@@ -410,6 +475,7 @@ impl Session {
                 draw_notes: vec![],
                 draw_feedback: vec![],
                 draw_budget: DrawBudget::default(),
+                last_scroll: None,
                 job: None,
             }),
             out,
@@ -651,7 +717,11 @@ impl Session {
             id
         };
         let me = Arc::clone(self);
-        let job = tokio::spawn(async move { me.plan(task, text).await });
+        // Instant commands ("scroll down", "next tab") run without a model.
+        let job = match self.instant_intent(&text) {
+            Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
+            None => tokio::spawn(async move { me.plan(task, text).await }),
+        };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
     }
@@ -924,27 +994,7 @@ impl Session {
             hints
         };
         let platform = self.inner.lock().unwrap().platform;
-        let mut st = RunState {
-            confirmed: vec![],
-            feedback: vec![],
-            said: vec![],
-            prev_actions: vec![],
-            repeat_streak: 0,
-            extra_images: vec![],
-            recoveries: 0,
-            interrupted: false,
-            focus: None,
-            pointer_at: None,
-            client_stale: false,
-            client_focus: None,
-            plan_app: None,
-            strokes: StrokeLimit::default(),
-            rules: Rules::new(match platform {
-                Platform::Macos => GatePlatform::Macos,
-                Platform::Windows => GatePlatform::Windows,
-                Platform::Linux => GatePlatform::Linux,
-            }),
-        };
+        let mut st = RunState::new(platform);
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
@@ -1170,7 +1220,50 @@ impl Session {
             let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
             format!("Task: {title}\nRecent: {}", recent.join("; "))
         };
-        for cmd in &lines {
+        let times = LineTimes {
+            request_t,
+            headers_t,
+            line_start_t,
+            line_done_t,
+        };
+        self.run_lines(
+            &lines,
+            &frame,
+            table.as_ref(),
+            draw,
+            &context,
+            times,
+            st,
+            &mut out,
+        )
+        .await;
+        out
+    }
+
+    /// Each line in order (`_dispatch`), for a model's turn and for an
+    /// instant command alike: the drawing and stroke limits, a command id,
+    /// the safety gate, the client and its answer. Stops at a denied or
+    /// failed line (`out.end`), or after a refusal the planner may work
+    /// around (`st.interrupted`).
+    #[allow(clippy::too_many_arguments)]
+    async fn run_lines(
+        &self,
+        lines: &[Command],
+        frame: &Frame,
+        table: Option<&ElementTable>,
+        draw: bool,
+        context: &str,
+        times: LineTimes,
+        st: &mut RunState,
+        out: &mut TurnOutcome,
+    ) {
+        let LineTimes {
+            request_t,
+            headers_t,
+            line_start_t,
+            line_done_t,
+        } = times;
+        for cmd in lines {
             out.verbs.insert(cmd.verb.clone());
             let drawing = draw_lines::is_any_draw_verb(&cmd.verb);
             if !SUPPORTED.contains(&cmd.verb.as_str()) && !drawing {
@@ -1180,7 +1273,7 @@ impl Session {
                     cmd.verb
                 );
                 out.end = Some(r);
-                return out;
+                return;
             }
             if cmd.verb == "point" {
                 // `_point`: an instruction for the pointer lane, which this
@@ -1238,7 +1331,7 @@ impl Session {
                 s.serial += 1;
                 format!("c_{:012}", s.serial)
             };
-            let target = target(cmd, &frame);
+            let target = target(cmd, frame);
             let preview =
                 MUTATING.contains(&cmd.verb.as_str()) && cmd.verb != "copy" && target.is_some();
             let mut started = Map::new();
@@ -1260,7 +1353,7 @@ impl Session {
             }
             if cmd.verb == "inspect" {
                 let int = |k: &str| cmd.args.get(k).and_then(Value::as_i64).unwrap_or(0);
-                match inspect(&frame, int("x"), int("y"), int("w"), int("h")) {
+                match inspect(frame, int("x"), int("y"), int("w"), int("h")) {
                     Ok(zoom) => st.extra_images.push(zoom),
                     Err(why) => st.feedback.push(format!("inspect failed: {why}")),
                 }
@@ -1271,7 +1364,7 @@ impl Session {
                 let held = self.inner.lock().unwrap().held.clone();
                 st.rules.held_keys(&held)
             };
-            let plan = plan_line(cmd, table.as_ref(), &planned_held, st);
+            let plan = plan_line(cmd, table, &planned_held, st);
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
             if MUTATING.contains(&cmd.verb.as_str()) {
@@ -1293,8 +1386,8 @@ impl Session {
                 let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
                 let risk = RiskCheck {
                     decider: Some(self.decider.clone()),
-                    context: &context,
-                    frame: Some(&frame),
+                    context,
+                    frame: Some(frame),
                     timeout: RISK_TIMEOUT,
                     threshold: RISK_THRESHOLD,
                 };
@@ -1335,6 +1428,9 @@ impl Session {
                     .draw_budget
                     .release(&cmd.verb, &cmd.args);
             }
+            if verdict.denies() && !blocked {
+                out.failure.get_or_insert_with(String::new);
+            }
             if verdict.denies() {
                 // loop.py `_not_run`: a line that did not run drops the focus it planned.
                 if moves_focus(cmd) {
@@ -1360,7 +1456,7 @@ impl Session {
                 let mut r = RunResult::new("stopped");
                 r.summary = "command failed or denied".into();
                 out.end = Some(r);
-                return out;
+                return;
             }
             if cmd.verb == "say" {
                 let text = text_arg(cmd);
@@ -1387,7 +1483,7 @@ impl Session {
             let mut image = None;
             let mut refused = None;
             if cmd.verb == "copy" {
-                match crop_png(&frame, int("x"), int("y"), int("w"), int("h")) {
+                match crop_png(frame, int("x"), int("y"), int("w"), int("h")) {
                     Some(p) => {
                         image =
                             Some(json!({ "png": p.base64, "width": p.width, "height": p.height }))
@@ -1439,7 +1535,7 @@ impl Session {
                             let mut r = RunResult::new("error");
                             r.error = format!("no acknowledgement for {written}");
                             out.end = Some(r);
-                            return out;
+                            return;
                         }
                     }
                 }
@@ -1462,6 +1558,15 @@ impl Session {
                         "ok"
                     };
                     st.confirmed.push(format!("{written} ({status})"));
+                    if cmd.verb == "scroll" {
+                        // "again" / "a little more" repeat it (instant.py).
+                        let now = self.now();
+                        let (dx, dy) = (
+                            arg_i64(cmd, "dx").unwrap_or(0),
+                            arg_i64(cmd, "dy").unwrap_or(0),
+                        );
+                        self.inner.lock().unwrap().last_scroll = Some((now, dx, dy));
+                    }
                     if cmd.verb == "note" {
                         self.inner
                             .lock()
@@ -1479,6 +1584,7 @@ impl Session {
                         st.focus = None;
                     }
                     // The line did not run: the model hears why.
+                    out.failure.get_or_insert_with(|| error.clone());
                     st.confirmed.push(format!("{written} (error: {error})"));
                     st.feedback.push(format!("{written} failed: {error}"));
                     if drawing {
@@ -1503,12 +1609,12 @@ impl Session {
                         st.feedback
                             .push(format!("{} did not run ({code}): {hint}", cmd.raw));
                         st.interrupted = true;
-                        return out;
+                        return;
                     }
                     let mut r = RunResult::new("stopped");
                     r.summary = "command failed or denied".into();
                     out.end = Some(r);
-                    return out;
+                    return;
                 }
             }
             if cmd.verb == "done" {
@@ -1516,7 +1622,141 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
-        out
+    }
+
+    /// `instant.match` for a new task's text, in this session: browser
+    /// shortcuts need the app input goes to (the target, else the app the
+    /// client reports in front), "again" the last scroll.
+    fn instant_intent(&self, text: &str) -> Option<Intent> {
+        let now = self.now();
+        let s = self.inner.lock().unwrap();
+        let front = s
+            .state
+            .get("frontmost_app")
+            .and_then(Ordered::as_str)
+            .map(str::to_string);
+        let app = s.target_app.clone().or(front);
+        instant::match_intent(
+            text,
+            &instant::Context {
+                last_scroll: s.last_scroll,
+                now: Some(now),
+                platform: s.platform,
+                app: app.as_deref(),
+            },
+        )
+    }
+
+    /// `run_instant`: an instant command's lines go through the same safety
+    /// gate and client as a model's; no model is called. Typed text carries
+    /// no pointer (the pointer comes with speech, which Pilot has not yet),
+    /// so a scroll lands at the frame centre and "click" asks to point.
+    async fn instant(self: Arc<Self>, task: i64, title: String, intent: Intent) {
+        let failed = match self.instant_lines(&intent).await {
+            Err(message) => {
+                self.emit("error", json!({ "code": "instant", "message": message }));
+                Some(message)
+            }
+            Ok((confirmed, failure)) => {
+                let note = format!("instant: {}", confirmed.join("; "));
+                self.inner.lock().unwrap().tasks.note_for(Some(task), &note);
+                failure.map(|why| {
+                    let why = if why.is_empty() {
+                        "blocked by the safety gate".to_string()
+                    } else {
+                        why
+                    };
+                    let code = why.split(':').next().unwrap_or("");
+                    let why = INSTANT_ERRORS
+                        .iter()
+                        .find(|(c, _)| *c == code)
+                        .map_or(why.clone(), |(_, m)| m.to_string());
+                    let title: String = title.chars().take(80).collect();
+                    let message: String = format!("“{title}” did not run: {why}")
+                        .chars()
+                        .take(300)
+                        .collect();
+                    self.emit("error", json!({ "code": "instant", "message": message }));
+                    String::new()
+                })
+            }
+        };
+        {
+            let mut s = self.inner.lock().unwrap();
+            if let Some(note) = failed {
+                if !note.is_empty() {
+                    s.tasks.note_for(Some(task), &note);
+                }
+                s.stopped.insert(task);
+            }
+            s.tasks.done(task);
+            s.current = None;
+        }
+        self.publish_tasks();
+        self.label("Listening");
+    }
+
+    /// The newest frame, the planned lines run in order. Ok: what was
+    /// confirmed and the first failure; Err: the user's message (nothing ran).
+    async fn instant_lines(
+        &self,
+        intent: &Intent,
+    ) -> Result<(Vec<String>, Option<String>), String> {
+        let frame = self
+            .first_frame()
+            .await
+            .ok_or("No screen frame yet: Freefall needs Screen Recording to act.")?;
+        let lines = instant::plan(intent, frame.width.into(), frame.height.into(), None)?;
+        self.publish_tasks();
+        let table = self
+            .table_for(frame.seq, frame.width, frame.height)
+            .await
+            .filter(|t| !t.is_empty());
+        let platform = self.inner.lock().unwrap().platform;
+        let mut parser = LineParser::new(
+            Some(frame.width.into()),
+            Some(frame.height.into()),
+            "pixels",
+            table.as_ref().map(parser_elements),
+            platform == Platform::Windows,
+        )
+        .expect("the frame size is known");
+        let mut commands = vec![];
+        for line in &lines {
+            match parser.feed(&format!("{line}\n")).into_iter().next() {
+                Some(Parsed::Command(c)) => commands.push(c),
+                // instant.plan writes only lines that parse.
+                other => return Err(format!("invalid command batch: {other:?}")),
+            }
+        }
+        let mut st = RunState::new(platform);
+        st.client_focus = self.client_focus();
+        let draw = {
+            let s = self.inner.lock().unwrap();
+            s.capabilities.iter().any(|c| c == "draw")
+        };
+        let now = self.now();
+        let times = LineTimes {
+            request_t: now,
+            headers_t: now,
+            line_start_t: now,
+            line_done_t: now,
+        };
+        let mut out = TurnOutcome::default();
+        // `raw` sets the brain's task to this, for the risk check's context.
+        let context = "Task: Direct commands\nRecent: ";
+        self.run_lines(
+            &commands,
+            &frame,
+            table.as_ref(),
+            draw,
+            context,
+            times,
+            &mut st,
+            &mut out,
+        )
+        .await;
+        Ok((st.confirmed, out.failure))
     }
 
     /// Draw reports for the running task join its feedback, each once

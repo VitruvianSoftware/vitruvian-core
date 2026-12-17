@@ -1657,5 +1657,122 @@
         }
       ]
     }
+  },
+  {
+    "name": "instant_scroll",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "scroll down"
+  },
+  {
+    "name": "instant_scroll_again",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "scroll down 2",
+    "then": ["again", "a little more", "another page", "scroll up a lot"]
+  },
+  {
+    "name": "instant_pages",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "page down",
+    "then": ["scroll up half a page", "scroll down 3 pages", "another page"]
+  },
+  {
+    "name": "instant_click",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "click",
+    "then": ["double click", "right click"]
+  },
+  {
+    "name": "instant_open",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "open amazon.com",
+    "then": [
+      "open Notes.",
+      "open the Notes app",
+      "open Amazon.com.",
+      "open mailto:anna@example.com"
+    ]
+  },
+  {
+    "name": "instant_open_refused",
+    "provider": "fake:script",
+    "replies": ["done \"the model took it\""],
+    "text": "open javascript:alert(1)",
+    "then": ["open ftp://files.example.com", "open http://x y"]
+  },
+  {
+    "name": "instant_browser_safari",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "go back",
+    "then": ["reload", "find", "new tab", "undo", "next tab", "zoom in"],
+    "state": {
+      "frontmost_app": "Safari"
+    }
+  },
+  {
+    "name": "instant_not_a_browser",
+    "provider": "fake:script",
+    "replies": ["done \"asked the model\""],
+    "text": "go back",
+    "then": ["undo"],
+    "state": {
+      "frontmost_app": "Notes"
+    }
+  },
+  {
+    "name": "instant_type",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "type \"hello world\"",
+    "then": ["type hello", "press cmd+shift+t", "press the escape key"]
+  },
+  {
+    "name": "instant_denied",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "type \"sudo rm -rf /\"",
+    "then": ["press return"]
+  },
+  {
+    "name": "instant_client_error",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "scroll down",
+    "then": ["open Notes"],
+    "fail": {
+      "1": "off_target_app: not that app",
+      "2": "open_not_found: no Notes"
+    }
+  },
+  {
+    "name": "instant_windows",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "zoom in",
+    "then": ["go back", "reload", "press ctrl+alt+delete"],
+    "create": {
+      "platform": "windows"
+    },
+    "state": {
+      "frontmost_app": "chrome.exe"
+    }
+  },
+  {
+    "name": "instant_target_app",
+    "provider": "fake:script",
+    "replies": ["done \"the model took it\""],
+    "text": "reload",
+    "then": ["go forward"],
+    "create": {
+      "target_app": "com.apple.Safari"
+    },
+    "state": {
+      "frontmost_app": "Notes"
+    }
   }
 ]

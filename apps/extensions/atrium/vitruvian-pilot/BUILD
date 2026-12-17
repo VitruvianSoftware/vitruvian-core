@@ -465,6 +465,19 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_instant_parity_test",
+    size = "small",
+    srcs = ["brain/tests/instant_parity.rs"],
+    data = ["brain/tests/fixtures/instant.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"INSTANT": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/instant.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_element_gate_parity_test",
     size = "small",
     srcs = ["brain/tests/element_gate_parity.rs"],

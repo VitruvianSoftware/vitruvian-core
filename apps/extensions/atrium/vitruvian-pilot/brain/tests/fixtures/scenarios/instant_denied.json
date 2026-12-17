@@ -1,0 +1,303 @@
+{
+  "scenario": {
+    "name": "instant_denied",
+    "provider": "fake:script",
+    "replies": [],
+    "text": "type \"sudo rm -rf /\"",
+    "then": ["press return"]
+  },
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.2",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run"],
+        "mode": "dry-run",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.1,
+      "data": {
+        "text": "type \"sudo rm -rf /\""
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c5",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.1,
+      "data": {
+        "text": "press return"
+      },
+      "after_brain": 8
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 13
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_36e31b4fe1c44d6b8af40d58c919faba",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.00023020801017992198,
+      "data": {
+        "session": "s_6db488b232974f1dba56a51f0525fa8b",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "voice_local": false
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_4514f58467534d868ff4a537725d3d41",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.0002584580215625465,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_e6dde5acf1384b57a404759c9f69b6bd",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.0008936250233091414,
+      "data": {
+        "task_id": 1,
+        "title": "type \"sudo rm -rf /\"",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_14d6b5f67a9d47d1b2ca1f5ae4f43afb",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.0010033330181613564,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_2a4907bc05fd4425aec5709c784ce47b",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.001132250006776303,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "block",
+        "risk": null,
+        "reason": "dangerous shell text"
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_d640265333c34f15ba81d2ffa0fbfe97",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.0011653750261757523,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 0.5,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.2,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "error",
+      "id": "evt_760ce43c77bf42a491695a02caf7b0a0",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.001227083004778251,
+      "data": {
+        "code": "instant",
+        "message": "“type \"sudo rm -rf /\"” did not run: blocked by the safety gate"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_34518734c6fb4e85886b9b37b925829e",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.0012880830036010593,
+      "data": {
+        "task_id": 1,
+        "title": "type \"sudo rm -rf /\"",
+        "state": "stopped",
+        "notes": [
+          "instant: type \"sudo rm -rf /\" (denied: dangerous shell text)"
+        ],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_b53e90dc95b84c9e8c3904c023821d07",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.30268575000809506,
+      "data": {
+        "task_id": 2,
+        "title": "press return",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_c70edc20c9a84bafb193eceb932a688d",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.30273329102783464,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_4b259df40e52489ab964e9c466faa5ea",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.3028311660164036,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "confirm",
+        "risk": 0.0,
+        "reason": "the focused element is unknown"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_ead1edc0e2314f2cafab07475906dd5f",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.30285208302666433,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_cbcf104a1032450eab601a508a3bfb04",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.3028607910091523,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "press return",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "dry-run"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_259dc044b7324dcb8c013606c51391a9",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.30294345802394673,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 302.2,
+        "net": 0.0,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 0.2,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_df075e72cd8248ae9a73ba7fd429c3d7",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.3029948330076877,
+      "data": {
+        "task_id": 2,
+        "title": "press return",
+        "state": "done",
+        "notes": ["instant: press return (ok, would ask user)"],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_5021e7de589640dab096ef8b3e43795d",
+      "session": "s_6db488b232974f1dba56a51f0525fa8b",
+      "ts": 0.3030062500038184,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": []
+}

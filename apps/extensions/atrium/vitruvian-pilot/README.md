@@ -204,6 +204,20 @@ element (`box #3 "Delete it"`, which follows the element), and points
 Pilot does not have: as Freefall without one, the model is told to use
 click, move and scroll lines instead.
 
+**Instant commands:** short requests run at once, without a model call, as
+in Freefall: "scroll down", "scroll up 5", "page down", "scroll down two
+pages", "next tab", "zoom in", "press cmd+shift+t", `type "hello"`, "open
+Notes", "open amazon.com" (a real domain becomes an https link), and, right
+after a scroll, "again" or "a little more". "go back", "reload", "find" and
+"new tab" run only when the app in front is a known browser, since those keys
+mean something else elsewhere (cmd+r is Run in Xcode); "undo" runs anywhere.
+Some Spanish works too ("atrás", "recargar", "deshacer"). Anything longer,
+or that reads like a task ("open the settings and turn on dark mode"), goes
+to the model. The lines go through the safety gate and the client like a
+model's, and a refused or failed one ends the task with a short message.
+Typed text carries no pointer, so "click" asks you to point and say it
+(speech is not ported yet) and a scroll lands at the middle of the screen.
+
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
 action, the task, the last four confirmed lines and the screenshot. At 0.6
@@ -239,7 +253,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 64
+**How it is held to Python:** `:pilot_brain_parity_test` replays 81
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -254,7 +268,10 @@ agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
 Python's in 45 decider cases, with the requests the JSON and Decisions
-deciders send. `:pilot_brain_element_gate_parity_test` holds the element checks to
+deciders send. `:pilot_brain_instant_parity_test` holds the instant commands to Python's on
+1,278 cases (phrases in six contexts: platform, the app in front, a recent scroll),
+the lines planned for every match on several frames, links, browser names and
+pointer positions. `:pilot_brain_element_gate_parity_test` holds the element checks to
 Python's on 407 lines against one element table. `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
@@ -276,8 +293,7 @@ answers.
   whole before its lines run, where Python runs each line as it arrives; a
   reply that breaks off part way runs none of its lines. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: instant commands ("scroll down" without a model), Freefall's
-  pointer model (`point` with an instruction), voice, Live mode, routines, a
+- Not yet: Freefall's pointer model (`point` with an instruction), voice, Live mode, routines, a
   real done check (a decider looking at the screen).
 
 ```sh
