@@ -37,36 +37,19 @@ use crate::http::Body;
 /// so a browser or a proxy may keep them for a few minutes.
 const CACHE: &str = "public, max-age=300";
 
-/// True for the requests this module answers.
+/// True for the requests this module answers: GET, and HEAD (the same answer
+/// without a body).
 pub fn wants(method: &Method, path: &str) -> bool {
-    method == Method::GET && (path == "/help" || path.starts_with("/help/"))
+    (method == Method::GET || method == Method::HEAD)
+        && (path == "/help" || path.starts_with("/help/"))
 }
 
-/// The answer for `path` (one `wants` accepted).
-pub fn handle(path: &str) -> Response<Body> {
-    let id = path.strip_prefix("/help").unwrap_or("").trim_matches('/');
-    if id.is_empty() {
-        return page(StatusCode::OK, index_html(articles::all()));
-    }
-    match articles::find(id) {
-        Some(article) => page(StatusCode::OK, article_html(article)),
-        None => page(
-            StatusCode::NOT_FOUND,
-            message_page(
-                Ctx {
-                    csrf: None,
-                    now: UNIX_EPOCH,
-                },
-                "We could not find that help article",
-                "The link may be wrong. All the help articles are listed on the help page.",
-                ("/help", "All help articles"),
-            ),
-        ),
-    }
-}
-
-fn page(status: StatusCode, body: String) -> Response<Body> {
-    Response::builder()
+/// The answer for `path` (one `wants` accepted). To a HEAD request it is the
+/// same status and headers, with the `Content-Length` a GET would have, and
+/// no body.
+pub fn handle(method: &Method, path: &str) -> Response<Body> {
+    let (status, html) = render(path);
+    let mut builder = Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(
@@ -79,9 +62,39 @@ fn page(status: StatusCode, body: String) -> Response<Body> {
         )
         .header(header::CONTENT_SECURITY_POLICY, crate::dashboard::CSP)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
-        .header(header::REFERRER_POLICY, "same-origin")
+        .header(header::REFERRER_POLICY, "same-origin");
+    let body = if method == Method::HEAD {
+        builder = builder.header(header::CONTENT_LENGTH, html.len());
+        String::new()
+    } else {
+        html
+    };
+    builder
         .body(Body::new(body))
         .expect("static response parts are valid")
+}
+
+/// The status and page for `path`.
+fn render(path: &str) -> (StatusCode, String) {
+    let id = path.strip_prefix("/help").unwrap_or("").trim_matches('/');
+    if id.is_empty() {
+        return (StatusCode::OK, index_html(articles::all()));
+    }
+    match articles::find(id) {
+        Some(article) => (StatusCode::OK, article_html(article)),
+        None => (
+            StatusCode::NOT_FOUND,
+            message_page(
+                Ctx {
+                    csrf: None,
+                    now: UNIX_EPOCH,
+                },
+                "We could not find that help article",
+                "The link may be wrong. All the help articles are listed on the help page.",
+                ("/help", "All help articles"),
+            ),
+        ),
+    }
 }
 
 /// The index: one card per article.
@@ -142,6 +155,7 @@ mod tests {
     #[test]
     fn only_get_help_paths_are_ours() {
         assert!(wants(&Method::GET, "/help"));
+        assert!(wants(&Method::HEAD, "/help/update-vrelay"));
         assert!(wants(&Method::GET, "/help/computer-shows-offline"));
         assert!(!wants(&Method::POST, "/help"));
         assert!(!wants(&Method::GET, "/helpful"));
@@ -182,9 +196,9 @@ mod tests {
 
     #[test]
     fn a_trailing_slash_is_the_index_and_junk_is_a_404() {
-        assert_eq!(handle("/help/").status(), StatusCode::OK);
+        assert_eq!(handle(&Method::GET, "/help/").status(), StatusCode::OK);
         for junk in ["/help/nope", "/help/../x", "/help/A_B", "/help/a/b"] {
-            let r = handle(junk);
+            let r = handle(&Method::GET, junk);
             assert_eq!(r.status(), StatusCode::NOT_FOUND, "{junk}");
             assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store", "{junk}");
         }

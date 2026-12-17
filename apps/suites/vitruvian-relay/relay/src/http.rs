@@ -882,7 +882,7 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
         return oauth::handle(app, req).await;
     }
     if support::pages::wants(&method, &path) {
-        return support::pages::handle(&path);
+        return support::pages::handle(&method, &path);
     }
     if dashboard::wants(&method, &path) {
         return dashboard::handle(app, req).await;

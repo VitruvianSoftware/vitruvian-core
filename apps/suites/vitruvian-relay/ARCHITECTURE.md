@@ -247,7 +247,7 @@ flowchart LR
 
 ## Help centre
 
-The relay carries its own help articles ([`relay/help/`](./relay/help)). Anyone
+The relay carries its own help articles ([`relay/src/support/articles/`](./relay/src/support/articles)). Anyone
 can read them at `/help` on the relay, and an AI app can search and read them
 with three tools of the relay's own (`search_remote_support`,
 `read_remote_support_article`, `report_remote_support_outcome`). They never

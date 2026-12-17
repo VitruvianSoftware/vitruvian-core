@@ -12,8 +12,9 @@ If you go over, the relay says: "Too many requests from your account; wait a min
 
 The relay's own tools have separate allowances, so they do not use up your calls:
 
-- `check_request` has its own allowance of 600 a minute.
-- `list_devices`, `relay_help` and the help tools share an allowance of 60 a minute, with a burst of 20.
+- `check_request` has its own allowance: 600 a minute, with a burst of 30.
+- `list_devices` and `relay_help` share an allowance: 60 a minute, with a burst of 20.
+- The help tools (`search_remote_support`, `read_remote_support_article` and `report_remote_support_outcome`) share an allowance of their own: 30 a minute, with a burst of 10.
 
 ## Time per call
 

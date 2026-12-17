@@ -65,7 +65,7 @@ relay `device` argument is added to it; see below).
 
 Help articles about the relay (connecting a computer, a computer showing
 offline, adding it to Claude or Gemini, approvals, `rules.toml`, pausing,
-updating, limits, privacy), kept as Markdown in `relay/help/` with a short
+updating, limits, privacy), kept as Markdown in `relay/src/support/articles/` (`*.markdown`) with a short
 front matter (`id`, `title`, `summary`, `tags`) and compiled into the binary
 (`src/support/`). The same files serve two readers:
 

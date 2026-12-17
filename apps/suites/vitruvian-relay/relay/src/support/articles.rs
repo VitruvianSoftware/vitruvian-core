@@ -18,10 +18,15 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! The help articles: Markdown files in `relay/help/`, each with a short
+//! The help articles: Markdown files in `articles/` (`*.markdown`), each with a short
 //! front matter (`id`, `title`, `summary`, `tags`), compiled into the binary.
 //! They are the one source for the public `/help` pages and for the three
 //! help tools, so a person and an AI app read the same words.
+//!
+//! The files sit under `relay/src/` and end in `.markdown`, not `.md`, on
+//! purpose: the image build's Docker context only lets `relay/src` through,
+//! and the image workflow rebuilds on `relay/src/**` but ignores `*.md`, so an
+//! edit to an article here changes the image and reaches the server.
 
 use std::sync::LazyLock;
 
@@ -43,56 +48,59 @@ pub struct Article {
 const FILES: &[(&str, &str)] = &[
     (
         "what-is-vitruvian-desktop-relay",
-        include_str!("../../help/what-is-vitruvian-desktop-relay.md"),
+        include_str!("articles/what-is-vitruvian-desktop-relay.markdown"),
     ),
     (
         "install-vrelay-on-a-mac",
-        include_str!("../../help/install-vrelay-on-a-mac.md"),
+        include_str!("articles/install-vrelay-on-a-mac.markdown"),
     ),
     (
         "sign-in-and-connect-a-computer",
-        include_str!("../../help/sign-in-and-connect-a-computer.md"),
+        include_str!("articles/sign-in-and-connect-a-computer.markdown"),
     ),
     (
         "computer-shows-offline",
-        include_str!("../../help/computer-shows-offline.md"),
+        include_str!("articles/computer-shows-offline.markdown"),
     ),
     (
         "add-the-relay-to-claude",
-        include_str!("../../help/add-the-relay-to-claude.md"),
+        include_str!("articles/add-the-relay-to-claude.markdown"),
     ),
     (
         "add-the-relay-to-gemini",
-        include_str!("../../help/add-the-relay-to-gemini.md"),
+        include_str!("articles/add-the-relay-to-gemini.markdown"),
     ),
     (
         "approvals-allow-and-deny",
-        include_str!("../../help/approvals-allow-and-deny.md"),
+        include_str!("articles/approvals-allow-and-deny.markdown"),
     ),
     (
         "rules-toml-hide-tools-and-ask-less-often",
-        include_str!("../../help/rules-toml-hide-tools-and-ask-less-often.md"),
+        include_str!("articles/rules-toml-hide-tools-and-ask-less-often.markdown"),
     ),
     (
         "pause-and-resume-remote-access",
-        include_str!("../../help/pause-and-resume-remote-access.md"),
+        include_str!("articles/pause-and-resume-remote-access.markdown"),
     ),
-    ("update-vrelay", include_str!("../../help/update-vrelay.md")),
+    (
+        "update-vrelay",
+        include_str!("articles/update-vrelay.markdown"),
+    ),
     (
         "long-running-commands-and-background-jobs",
-        include_str!("../../help/long-running-commands-and-background-jobs.md"),
+        include_str!("articles/long-running-commands-and-background-jobs.markdown"),
     ),
     (
         "using-several-computers",
-        include_str!("../../help/using-several-computers.md"),
+        include_str!("articles/using-several-computers.markdown"),
     ),
     (
         "privacy-what-the-relay-keeps",
-        include_str!("../../help/privacy-what-the-relay-keeps.md"),
+        include_str!("articles/privacy-what-the-relay-keeps.markdown"),
     ),
     (
         "limits-and-rate-limits",
-        include_str!("../../help/limits-and-rate-limits.md"),
+        include_str!("articles/limits-and-rate-limits.markdown"),
     ),
 ];
 

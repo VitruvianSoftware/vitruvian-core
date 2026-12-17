@@ -775,3 +775,67 @@ async fn an_unknown_help_page_is_a_404_and_other_methods_do_not_reach_it() {
     assert_eq!(r.status, StatusCode::NOT_FOUND);
     assert_eq!(r.body, "not found");
 }
+
+// ------------------------------------------------ the limits article
+
+/// The limits article quotes numbers that live in code. Each one is built from
+/// its constant here, so changing a limit without the article (or the other
+/// way round) fails this test.
+#[test]
+fn the_limits_article_quotes_the_limits_the_code_enforces() {
+    use crate::ratelimit::{
+        CALLS_PER_MINUTE_PER_USER, CHECKS_PER_MINUTE_PER_USER, CHECK_BURST, OWN_TOOLS_BURST,
+        OWN_TOOLS_PER_MINUTE_PER_USER, RATE_BURST,
+    };
+    use crate::store::MAX_DEVICES_PER_USER;
+    use vitruvian_relay_protocol::CALL_BUDGET_SECS;
+    let body = &articles::find("limits-and-rate-limits").unwrap().body;
+    for sentence in [
+        format!("make about {CALLS_PER_MINUTE_PER_USER} tool calls a minute, with a burst of {RATE_BURST}"),
+        format!("`check_request` has its own allowance: {CHECKS_PER_MINUTE_PER_USER} a minute, with a burst of {CHECK_BURST}."),
+        format!("`list_devices` and `relay_help` share an allowance: {OWN_TOOLS_PER_MINUTE_PER_USER} a minute, with a burst of {OWN_TOOLS_BURST}."),
+        format!("share an allowance of their own: {PER_MINUTE} a minute, with a burst of {BURST}."),
+        format!("A call has {CALL_BUDGET_SECS} seconds to finish."),
+        format!("up to {MAX_DEVICES_PER_USER} computers"),
+    ] {
+        assert!(body.contains(&sentence), "the article lacks: {sentence}");
+    }
+    // The help tools are not in the shared `list_devices` bucket.
+    assert!(!body.contains("`relay_help` and the help tools"));
+}
+
+/// HEAD asks for what GET would say, without the body: the same status and
+/// headers (and the length GET would send), and nothing for the dashboard
+/// router to answer instead.
+#[tokio::test]
+async fn head_on_a_help_page_answers_like_get_without_a_body() {
+    let h = harness().await;
+    for path in ["/help", "/help/computer-shows-offline", "/help/nope"] {
+        let get = h.get(path).await;
+        let head = h.send("HEAD", path, &[], "").await;
+        assert_eq!(head.status, get.status, "{path}");
+        assert!(head.body.is_empty(), "{path}: {}", head.body);
+        for name in [
+            "content-type",
+            "cache-control",
+            "content-security-policy",
+            "x-content-type-options",
+            "referrer-policy",
+        ] {
+            assert_eq!(head.header(name), get.header(name), "{path} {name}");
+        }
+        assert_eq!(
+            head.header("content-length"),
+            Some(get.body.len().to_string()),
+            "{path}"
+        );
+    }
+    assert_eq!(
+        h.send("HEAD", "/help", &[], "").await.status,
+        StatusCode::OK
+    );
+    assert_eq!(
+        h.send("HEAD", "/help/nope", &[], "").await.status,
+        StatusCode::NOT_FOUND
+    );
+}

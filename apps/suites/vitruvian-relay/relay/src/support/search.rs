@@ -48,6 +48,8 @@ const STOP_WORDS: &[&str] = &[
     "a", "an", "and", "are", "as", "at", "be", "can", "do", "does", "for", "from", "get", "how",
     "i", "if", "in", "is", "it", "my", "of", "on", "or", "so", "the", "to", "what", "when", "why",
     "with", "you", "your", "me", "not", "that", "this", "have", "has", "will", "cant", "wont",
+    // What is left of a contraction once the apostrophe splits it: can't, isn't, it's.
+    "t", "s", "isn", "aren", "don", "doesn", "didn", "wasn", "won", "couldn", "wouldn",
 ];
 
 /// The product's own name is in nearly every article, so it ranks none of
@@ -254,6 +256,19 @@ mod tests {
         ] {
             assert_eq!(top(query), id, "{query:?}");
         }
+    }
+
+    #[test]
+    fn the_ends_of_contractions_are_not_search_words() {
+        assert_eq!(
+            query_stems("my computer isn't connecting, it's offline"),
+            ["computer", "connect", "offlin"]
+        );
+        assert_eq!(query_stems("can't connect"), ["connect"]);
+        assert_eq!(
+            top("my computer isn't connecting, it's offline"),
+            "computer-shows-offline"
+        );
     }
 
     #[test]
