@@ -34,11 +34,99 @@ pub mod record_acp_fixture;
 pub(crate) mod test_dirs {
     use std::path::PathBuf;
 
-    /// A path no other process or test shares: `<system temp>/<name>_<pid>`. It
-    /// does not read `TEST_TMPDIR`, which some tests change. Not created; the
-    /// caller makes it.
+    /// A path no other process or test shares: `<system temp>/<name>_<pid>`.
+    /// Not created; the caller makes it.
     pub(crate) fn unique_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!("{name}_{}", std::process::id()))
+    }
+}
+
+// --- The environment a script reads --------------------------------------------
+
+/// The environment variables and working directory a script reads, and hands
+/// to the tools it starts.
+///
+/// The programs use [`ScriptEnv::process`]: this process's own, exactly as if
+/// the scripts read them directly. The unit tests use [`ScriptEnv::given`]
+/// instead, because Rust runs a crate's tests as threads of one process, and
+/// the environment and working directory belong to the whole process: a test
+/// that changed them (to put fake tools first on PATH, say) changed them under
+/// every other test running at the same time.
+#[derive(Debug, Clone)]
+pub struct ScriptEnv {
+    /// `None`: this process's own environment and working directory.
+    given: Option<GivenEnv>,
+}
+
+#[derive(Debug, Clone)]
+struct GivenEnv {
+    vars: std::collections::HashMap<String, std::ffi::OsString>,
+    cwd: std::path::PathBuf,
+}
+
+impl ScriptEnv {
+    /// This process's environment and working directory.
+    pub fn process() -> Self {
+        ScriptEnv { given: None }
+    }
+
+    /// Exactly these variables (nothing from this process) and this working
+    /// directory. Tools started through [`ScriptEnv::command`] get the same.
+    /// The working directory is where a script looks for the files it finds by
+    /// a relative path of its own (its resources, the notices); paths it is
+    /// handed as arguments are used as given, so the tests pass absolute ones.
+    pub fn given<K, V>(
+        vars: impl IntoIterator<Item = (K, V)>,
+        cwd: impl Into<std::path::PathBuf>,
+    ) -> Self
+    where
+        K: Into<String>,
+        V: Into<std::ffi::OsString>,
+    {
+        ScriptEnv {
+            given: Some(GivenEnv {
+                vars: vars
+                    .into_iter()
+                    .map(|(k, v)| (k.into(), v.into()))
+                    .collect(),
+                cwd: cwd.into(),
+            }),
+        }
+    }
+
+    /// The variable `key`, as `std::env::var_os` gives it.
+    pub fn var_os(&self, key: &str) -> Option<std::ffi::OsString> {
+        match &self.given {
+            None => std::env::var_os(key),
+            Some(g) => g.vars.get(key).cloned(),
+        }
+    }
+
+    /// The variable `key` when it is set and valid Unicode, as
+    /// `std::env::var(key).ok()` gives it.
+    pub fn var(&self, key: &str) -> Option<String> {
+        self.var_os(key).and_then(|v| v.into_string().ok())
+    }
+
+    /// `path`, with a relative one taken from the working directory. For this
+    /// process it is `path` unchanged: the system does that already.
+    pub fn path(&self, path: impl AsRef<std::path::Path>) -> std::path::PathBuf {
+        match &self.given {
+            None => path.as_ref().to_path_buf(),
+            Some(g) => g.cwd.join(path),
+        }
+    }
+
+    /// A command to start `program`. A given environment is the child's whole
+    /// environment and its working directory, and its PATH is where a bare
+    /// program name is looked up; for this process the child inherits them as
+    /// any `Command` does.
+    pub fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> std::process::Command {
+        let mut cmd = std::process::Command::new(program);
+        if let Some(g) = &self.given {
+            cmd.env_clear().envs(&g.vars).current_dir(&g.cwd);
+        }
+        cmd
     }
 }
 
@@ -147,6 +235,35 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
 
+    /// The environment a test hands a script in place of this process's: the
+    /// real PATH with `fake_bin`'s fake tools first (the fakes are shell
+    /// scripts, which need the real `dirname` and `cat`), the variables in
+    /// `extra`, and `cwd` as the working directory. Nothing about this process
+    /// changes, so the tests can run side by side.
+    fn test_env(
+        fake_bin: Option<&std::path::Path>,
+        cwd: &std::path::Path,
+        extra: &[(&str, &std::path::Path)],
+    ) -> ScriptEnv {
+        let mut path = std::ffi::OsString::new();
+        if let Some(bin) = fake_bin {
+            path.push(bin);
+            path.push(":");
+        }
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let mut vars: Vec<(String, std::ffi::OsString)> = vec![("PATH".into(), path)];
+        for (k, v) in extra {
+            vars.push((k.to_string(), v.as_os_str().to_owned()));
+        }
+        ScriptEnv::given(vars, cwd)
+    }
+
+    /// The test's own working directory, the runfiles tree, where `bundle`
+    /// finds the checked-in `Resources`.
+    fn runfiles_dir() -> PathBuf {
+        std::env::current_dir().unwrap()
+    }
+
     // --- SHA-256 -----------------------------------------------------------------
 
     #[test]
@@ -249,7 +366,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        let _env_guard = TestTmpdirGuard::set(&tmpdir);
+        let env = test_env(None, &dir, &[("TEST_TMPDIR", &tmpdir)]);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -258,7 +375,7 @@ mod tests {
             script_src.to_str().unwrap().into(),
             licence_src.to_str().unwrap().into(),
         ];
-        let rc = bazel_app_holds_mermaid::run(&args);
+        let rc = bazel_app_holds_mermaid::run_with_env(&args, &env);
         assert_eq!(rc, 0, "expected success for matching files");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -291,7 +408,7 @@ mod tests {
 
         let tmpdir = dir.join("tmp");
         fs::create_dir_all(&tmpdir).unwrap();
-        let _env_guard = TestTmpdirGuard::set(&tmpdir);
+        let env = test_env(None, &dir, &[("TEST_TMPDIR", &tmpdir)]);
 
         let args: Vec<String> = vec![
             "bazel-app-holds-mermaid".into(),
@@ -300,42 +417,12 @@ mod tests {
             script_src.to_str().unwrap().into(),
             licence_src.to_str().unwrap().into(),
         ];
-        let rc = bazel_app_holds_mermaid::run(&args);
+        let rc = bazel_app_holds_mermaid::run_with_env(&args, &env);
         assert_ne!(rc, 0, "expected failure for mismatched content");
         let _ = fs::remove_dir_all(&dir);
     }
 
     // --- bundle ------------------------------------------------------------------
-
-    /// Tests that put fake tools first on PATH run one at a time: PATH is the
-    /// process's, and another test's restore would hand this one the real tools.
-    static PATH_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    /// Points `TEST_TMPDIR` somewhere for one test, under `PATH_LOCK` like the other
-    /// tests that change the process's environment, and puts the old value back
-    /// when dropped (even on a panic).
-    struct TestTmpdirGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        orig: Option<std::ffi::OsString>,
-    }
-
-    impl TestTmpdirGuard {
-        fn set(dir: &std::path::Path) -> Self {
-            let lock = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let orig = std::env::var_os("TEST_TMPDIR");
-            std::env::set_var("TEST_TMPDIR", dir);
-            TestTmpdirGuard { _lock: lock, orig }
-        }
-    }
-
-    impl Drop for TestTmpdirGuard {
-        fn drop(&mut self) {
-            match &self.orig {
-                Some(v) => std::env::set_var("TEST_TMPDIR", v),
-                None => std::env::remove_var("TEST_TMPDIR"),
-            }
-        }
-    }
 
     fn make_fake_tool(dir: &std::path::Path, name: &str, script: &str) {
         let p = dir.join(name);
@@ -378,19 +465,14 @@ mod tests {
         let output = dir.join("output");
         fs::create_dir_all(&output).unwrap();
 
-        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
-
+        let env = test_env(Some(&fake_bin), &runfiles_dir(), &[]);
         let args: Vec<String> = vec![
             "bundle-app".into(),
             exe.to_str().unwrap().into(),
             "1.2.3".into(),
             output.to_str().unwrap().into(),
         ];
-        let rc = bundle::run(&args);
-
-        std::env::set_var("PATH", &orig_path);
+        let rc = bundle::run_with_env(&args, &env);
 
         assert_eq!(rc, 0, "bundle should succeed");
         let app = output.join("Vitruvian Code.app");
@@ -423,9 +505,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    /// The checked-in Info.plist, read by absolute path. Other tests here
-    /// change the working directory while these run in parallel, so a
-    /// relative path only works some of the time.
+    /// The checked-in Info.plist, read by absolute path from the runfiles
+    /// under Bazel, by a relative one otherwise.
     fn source_info_plist() -> String {
         const REL: &str = "apps/desktop/vitruvian-code/macos/Resources/Info.plist";
         if let (Ok(srcdir), Ok(workspace)) = (
@@ -504,18 +585,20 @@ mod tests {
         fs::create_dir_all(&res).unwrap();
         fs::write(res.join("node.entitlements"), b"<plist/>").unwrap();
 
-        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
-        std::env::set_var("BUNDLE_RESOURCES_DIR", &res);
-        let rc = bundle::run(&[
-            "bundle-app".into(),
-            exe.to_str().unwrap().into(),
-            "1.2.3".into(),
-            output.to_str().unwrap().into(),
-        ]);
-        std::env::remove_var("BUNDLE_RESOURCES_DIR");
-        std::env::set_var("PATH", &orig_path);
+        let env = test_env(
+            Some(&fake_bin),
+            &runfiles_dir(),
+            &[("BUNDLE_RESOURCES_DIR", &res)],
+        );
+        let rc = bundle::run_with_env(
+            &[
+                "bundle-app".into(),
+                exe.to_str().unwrap().into(),
+                "1.2.3".into(),
+                output.to_str().unwrap().into(),
+            ],
+            &env,
+        );
         assert_eq!(rc, 1, "bundling must fail when Info.plist is missing");
         let _ = fs::remove_dir_all(&dir);
     }
@@ -561,17 +644,16 @@ mod tests {
         exe: &std::path::Path,
         output: &std::path::Path,
     ) -> i32 {
-        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
-        let rc = bundle::run(&[
-            "bundle-app".into(),
-            exe.to_str().unwrap().into(),
-            "1.2.3".into(),
-            output.to_str().unwrap().into(),
-        ]);
-        std::env::set_var("PATH", &orig_path);
-        rc
+        let env = test_env(Some(fake_bin), &runfiles_dir(), &[]);
+        bundle::run_with_env(
+            &[
+                "bundle-app".into(),
+                exe.to_str().unwrap().into(),
+                "1.2.3".into(),
+                output.to_str().unwrap().into(),
+            ],
+            &env,
+        )
     }
 
     #[test]
@@ -728,22 +810,21 @@ mod tests {
             fs::write(self.fake_bin.join(name), b"").unwrap();
         }
 
-        /// Runs check-packaged-app on the app, with the fakes first on PATH.
+        /// The environment the checks run in: the fakes first on PATH, and the
+        /// fixture's folder (which holds THIRD_PARTY_NOTICES.md) as the working
+        /// directory.
+        fn env(&self) -> ScriptEnv {
+            test_env(Some(&self.fake_bin), &self.dir, &[])
+        }
+
+        /// Runs check-packaged-app on the app, in `env()`.
         fn check(&self, archs: &[&str]) -> i32 {
-            let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let orig_path = std::env::var("PATH").unwrap_or_default();
-            let orig_cwd = std::env::current_dir().unwrap();
-            std::env::set_var("PATH", format!("{}:{}", self.fake_bin.display(), orig_path));
-            std::env::set_current_dir(&self.dir).unwrap();
             let mut args: Vec<String> = vec![
                 "check-packaged-app".into(),
                 self.app.to_str().unwrap().into(),
             ];
             args.extend(archs.iter().map(|a| a.to_string()));
-            let rc = check_packaged_app::run(&args);
-            std::env::set_current_dir(&orig_cwd).unwrap();
-            std::env::set_var("PATH", &orig_path);
-            rc
+            check_packaged_app::run_with_env(&args, &self.env())
         }
     }
 
@@ -861,21 +942,16 @@ mod tests {
         make_fake_tool(&fx.fake_bin, "spctl", "#!/bin/sh\nexit 1\n");
 
         let run = |fx: &AppFixture| {
-            let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let orig_path = std::env::var("PATH").unwrap_or_default();
-            let orig_cwd = std::env::current_dir().unwrap();
-            std::env::set_var("PATH", format!("{}:{}", fx.fake_bin.display(), orig_path));
-            std::env::set_current_dir(&fx.dir).unwrap();
-            let rc = check_packaged_app::run(&[
-                "check-packaged-app".into(),
-                "--notarized".into(),
-                fx.app.to_str().unwrap().into(),
-                "arm64".into(),
-                "x86_64".into(),
-            ]);
-            std::env::set_current_dir(&orig_cwd).unwrap();
-            std::env::set_var("PATH", &orig_path);
-            rc
+            check_packaged_app::run_with_env(
+                &[
+                    "check-packaged-app".into(),
+                    "--notarized".into(),
+                    fx.app.to_str().unwrap().into(),
+                    "arm64".into(),
+                    "x86_64".into(),
+                ],
+                &fx.env(),
+            )
         };
         let rejected = run(&fx);
         make_fake_tool(&fx.fake_bin, "spctl", "#!/bin/sh\nexit 0\n");
@@ -891,14 +967,8 @@ mod tests {
         // The Bazel app's program may be one architecture; its helpers are
         // universal all the same.
         fx.set_archs("VitruvianCode", "arm64");
-        let verify = |fx: &AppFixture| {
-            let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let orig_path = std::env::var("PATH").unwrap_or_default();
-            std::env::set_var("PATH", format!("{}:{}", fx.fake_bin.display(), orig_path));
-            let r = bazel_app_holds_bot::verify_unpacked_app(&fx.app, &fx.dir);
-            std::env::set_var("PATH", &orig_path);
-            r
-        };
+        let verify =
+            |fx: &AppFixture| bazel_app_holds_bot::verify_unpacked_app(&fx.app, &fx.dir, &fx.env());
 
         // 1. A thin bot-engine missing for one architecture.
         fx.remove("Contents/Helpers/bot-engine-x86_64");
@@ -1143,9 +1213,7 @@ mod tests {
         let node = folder.join("bin/node");
         let helper = folder.join("bin/claude-helper/claude-helper.mjs");
 
-        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
+        let env = test_env(Some(&fake_bin), &dir, &[]);
 
         let args: Vec<String> = vec![
             "check-packaged-app".into(),
@@ -1156,26 +1224,26 @@ mod tests {
         ];
 
         // 1. No node, no helper -> fails.
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
 
         // 2. Node present, helper missing -> fails.
         fs::write(&node, b"fake-node").unwrap();
         fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
 
         // 3. Helper empty -> fails.
         fs::write(&helper, b"").unwrap();
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
 
         // 4. Helper there, node not executable -> fails.
         fs::write(&helper, b"export {};\n").unwrap();
         fs::set_permissions(&node, fs::Permissions::from_mode(0o644)).unwrap();
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
         fs::set_permissions(&node, fs::Permissions::from_mode(0o755)).unwrap();
 
         // 5. Node thin (arm64 only) -> fails.
         make_fake_tool(&fake_bin, "lipo", "#!/bin/sh\necho \"arm64\"\n");
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
         make_fake_tool(&fake_bin, "lipo", "#!/bin/sh\necho \"arm64 x86_64\"\n");
 
         // 6. Only one of the two entitlements -> fails.
@@ -1184,15 +1252,15 @@ mod tests {
             "codesign",
             "#!/bin/sh\nif [ \"$1\" = \"-d\" ]; then echo '<plist><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>'; fi\nexit 0\n",
         );
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
 
         // 7. Signature that does not verify -> fails.
         make_fake_tool(&fake_bin, "codesign", "#!/bin/sh\nexit 1\n");
-        assert_eq!(check_packaged_app::run(&args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 1);
         make_fake_tool(&fake_bin, "codesign", full_codesign);
 
         // 8. Everything in place -> passes.
-        assert_eq!(check_packaged_app::run(&args), 0);
+        assert_eq!(check_packaged_app::run_with_env(&args, &env), 0);
 
         // The architectures asked for are the ones checked: a universal ask of a
         // node with two slices passes, an arm64 ask of the same node fails.
@@ -1202,15 +1270,17 @@ mod tests {
             folder.to_str().unwrap().into(),
             "arm64".into(),
         ];
-        assert_eq!(check_packaged_app::run(&arm_only), 1);
+        assert_eq!(check_packaged_app::run_with_env(&arm_only, &env), 1);
 
         // No folder named is a usage error, not a pass.
         assert_eq!(
-            check_packaged_app::run(&["check-packaged-app".into(), "--tool-folder".into()]),
+            check_packaged_app::run_with_env(
+                &["check-packaged-app".into(), "--tool-folder".into()],
+                &env
+            ),
             2
         );
 
-        std::env::set_var("PATH", &orig_path);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1240,9 +1310,7 @@ mod tests {
         )
         .unwrap();
 
-        let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", fake_bin.display(), orig_path));
+        let env = test_env(Some(&fake_bin), &dir, &[]);
 
         let both_args: Vec<String> = vec![
             "check-packaged-app".into(),
@@ -1261,24 +1329,23 @@ mod tests {
         // 1. node = arm64 x86_64, tool = arm64, expected arm64 x86_64 -> rejected.
         fs::write(archs_dir.join("node"), "arm64 x86_64\n").unwrap();
         fs::write(archs_dir.join("tool"), "arm64\n").unwrap();
-        assert_eq!(check_packaged_app::run(&both_args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&both_args, &env), 1);
 
         // 2. node = arm64, tool = arm64 x86_64, expected arm64 -> rejected.
         fs::write(archs_dir.join("node"), "arm64\n").unwrap();
         fs::write(archs_dir.join("tool"), "arm64 x86_64\n").unwrap();
-        assert_eq!(check_packaged_app::run(&arm_args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&arm_args, &env), 1);
 
         // 3. node = arm64, tool = x86_64, expected arm64 -> rejected.
         fs::write(archs_dir.join("node"), "arm64\n").unwrap();
         fs::write(archs_dir.join("tool"), "x86_64\n").unwrap();
-        assert_eq!(check_packaged_app::run(&arm_args), 1);
+        assert_eq!(check_packaged_app::run_with_env(&arm_args, &env), 1);
 
         // 4. node = arm64, tool = arm64, expected arm64 -> accepted.
         fs::write(archs_dir.join("node"), "arm64\n").unwrap();
         fs::write(archs_dir.join("tool"), "arm64\n").unwrap();
-        assert_eq!(check_packaged_app::run(&arm_args), 0);
+        assert_eq!(check_packaged_app::run_with_env(&arm_args, &env), 0);
 
-        std::env::set_var("PATH", &orig_path);
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -1290,17 +1357,13 @@ mod tests {
         let expected_helper = fx.dir.join("expected.mjs");
         fs::write(&expected_helper, b"expected-bundle-bytes").unwrap();
         let verify = |fx: &AppFixture| {
-            let _path_guard = PATH_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let orig_path = std::env::var("PATH").unwrap_or_default();
-            std::env::set_var("PATH", format!("{}:{}", fx.fake_bin.display(), orig_path));
-            let r = bazel_app_holds_node::verify_unpacked_app(
+            bazel_app_holds_node::verify_unpacked_app(
                 &fx.app,
                 &nvmrc,
                 &expected_helper,
                 &fx.dir,
-            );
-            std::env::set_var("PATH", &orig_path);
-            r
+                &fx.env(),
+            )
         };
 
         // 1. A thin Node missing.

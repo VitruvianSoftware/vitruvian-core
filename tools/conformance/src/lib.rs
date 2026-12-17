@@ -360,6 +360,7 @@ impl Context {
             ("GITLEAKS", "Secret-scan allowlist (every .gitleaks.toml path exemption still matches a file)"),
             ("GUARDREVIEW", "agent-guard review paths (every path that needs James's approval still names a file)"),
             ("SWIFTPREFS", "Swift test preferences (tests save under TEST_TMPDIR, never in ~/Library/Preferences)"),
+            ("RUSTTESTENV", "Rust tests and the process environment (no test calls set_var/remove_var: tests run as threads of one process)"),
             ("RUSTTESTTMP", "Rust test scratch folders (no test joins a fixed name onto the system temp dir: copies that run at once share it)"),
             ("DISPATCHGATE", "Dispatch gate (a hand-started run of a branch never reaches a GitHub Environment: those jobs require main)"),
             ("RELEASETAGS", "Release-tag exemptions (no rolling tag starts with a release-please release tag prefix)"),

@@ -38,12 +38,10 @@
 
 use std::fs;
 
+use super::rust_test_env::{is_test_file, NOT_BUILT};
 use crate::Context;
 
 const GROUP: &str = "RUSTTESTTMP";
-
-/// Copies of other repositories and text that is not built.
-const NOT_BUILT: &[&str] = &["docs/", "third_party/", "tools/pipeline/unitfile/testdata/"];
 
 pub fn check_test_temp_dirs(ctx: &Context) {
     let mut failed = false;
@@ -80,12 +78,6 @@ pub fn check_test_temp_dirs(ctx: &Context) {
             "",
         );
     }
-}
-
-fn is_test_file(rel: &str, text: &str) -> bool {
-    rel.contains("/tests/")
-        || rel.starts_with("tests/")
-        || (rel.ends_with("_test.rs") && text.contains("#[test]"))
 }
 
 /// Whether a bare `temp_dir()` in this file is `std::env::temp_dir`: imported
