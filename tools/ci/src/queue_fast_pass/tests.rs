@@ -801,11 +801,21 @@ fn ci_yaml_skips_only_on_an_explicit_hit() {
 #[test]
 fn presubmit_skips_only_on_an_explicit_hit() {
     let p = std::fs::read_to_string(".github/workflows/presubmit.yaml").unwrap();
-    let bad = verdict_fail_open(&p, "queued", "hit");
-    assert!(bad.is_empty(), "presubmit.yaml:\n{}", bad.join("\n"));
+    for step in ["queued", "fastpass"] {
+        let bad = verdict_fail_open(&p, step, "hit");
+        assert!(
+            bad.is_empty(),
+            "presubmit.yaml ({step}):\n{}",
+            bad.join("\n")
+        );
+    }
     assert!(
         p.contains("if [ \"$QUEUED\" = \"hit\" ]; then"),
-        "the planner no longer plans nothing for an explicit hit"
+        "the planner no longer plans nothing for an explicit queued hit"
+    );
+    assert!(
+        p.contains("if [ \"$FASTPASS\" = \"hit\" ]; then"),
+        "the planner no longer plans nothing for an explicit fastpass hit"
     );
 }
 

@@ -50,12 +50,16 @@ const MIT_LICENSE_HEADER: &str = r#"# Copyright (c) 2026 VitruvianSoftware
 # OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 # SOFTWARE."#;
 
+/// The condition on steps that decide whether planning runs (fastpass lookup).
+const LOOKUP_NEEDED: &str =
+    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'";
+
 /// The condition on every step that only feeds the planner.
 #[cfg(test)]
 pub(crate) const PLAN_GATE_FOR_TEST: &str = PLAN_NEEDED;
 
 const PLAN_NEEDED: &str =
-    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'";
+    "steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'";
 
 /// Why rendering stopped: a DAG error is reported, an action-pin problem is
 /// what the Go tool panicked with.
@@ -244,16 +248,18 @@ pub fn render_presubmit_workflow(
         "            echo \"- why: $(sed -n 's/^reason=//p' \"$RUNNER_TEMP/queued.out\")\"\n",
     );
     b.push_str("          } >> \"$GITHUB_STEP_SUMMARY\"\n\n");
-    // LOG ONLY (#2841). In the merge queue, ask whether a pull-request run
-    // already passed this workflow on these exact files, and say so in the
-    // job summary. Nothing reads the verdict yet: every unit still runs. On a
-    // pull request it only reports the tree hash, which the gate uses to
-    // name its "passed" marker. continue-on-error: a broken lookup must
-    // never cost a plan.
-    b.push_str("      - name: Has this exact code already passed? (log only)\n");
+    // In the merge queue (#2841), ask whether a same-repo pull-request run
+    // already passed this workflow on these exact files (git tree hash). On
+    // a hit, skip Bazel setup/planning and emit units=[] so every unit skips
+    // and gate/all-required-passed reports green. Any miss, lookup error, or
+    // empty verdict falls through to normal planning (fail closed). On a pull
+    // request or push it only reports the tree hash, which the gate uses to
+    // name its "passed" marker. continue-on-error: a broken lookup must never
+    // cost a plan.
+    b.push_str("      - name: Has this exact code already passed?\n");
     b.push_str("        id: fastpass\n");
     b.push_str("        if: ");
-    b.push_str(PLAN_NEEDED);
+    b.push_str(LOOKUP_NEEDED);
     b.push('\n');
     b.push_str("        continue-on-error: true\n");
     b.push_str("        env:\n");
@@ -270,7 +276,7 @@ pub fn render_presubmit_workflow(
         "          \"$QUEUE_FAST_PASS_BIN\" lookup presubmit | tee \"$RUNNER_TEMP/fastpass.out\"\n",
     );
     b.push_str("          {\n");
-    b.push_str("            echo \"### Already tested? (log only, nothing is skipped)\"\n");
+    b.push_str("            echo \"### Already passed on a pull request?\"\n");
     b.push_str("            echo \"\"\n");
     b.push_str("            echo \"- verdict: $(sed -n 's/^verdict=//p' \"$RUNNER_TEMP/fastpass.out\")\"\n");
     b.push_str(
@@ -366,6 +372,8 @@ pub fn render_presubmit_workflow(
     b.push_str("          RELEASE_SKIP: ${{ steps.release.outputs.skip }}\n");
     b.push_str("          QUEUED: ${{ steps.queued.outputs.verdict }}\n");
     b.push_str("          QUEUED_RUN: ${{ steps.queued.outputs.run }}\n");
+    b.push_str("          FASTPASS: ${{ steps.fastpass.outputs.verdict }}\n");
+    b.push_str("          FASTPASS_RUN: ${{ steps.fastpass.outputs.run }}\n");
     b.push_str(&format!("          ALL_UNITS: '{all_names_json}'\n"));
     b.push_str("        run: |\n");
     // `set +e` is load-bearing and easy to lose. GitHub runs `run:` steps as
@@ -387,6 +395,13 @@ pub fn render_presubmit_workflow(
     b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
     b.push_str("            printf '### Affected units\\n\\nNone on main: merge queue run %s already passed this exact code.\\n' \"$QUEUED_RUN\" >> \"$GITHUB_STEP_SUMMARY\"\n");
+    b.push_str("            exit 0\n");
+    b.push_str("          fi\n");
+    b.push_str("          if [ \"$FASTPASS\" = \"hit\" ]; then\n");
+    b.push_str("            echo \"Pull request run $FASTPASS_RUN already passed Presubmit on this exact tree; skipping units.\"\n");
+    b.push_str("            echo \"units=[]\" >> \"$GITHUB_OUTPUT\"\n");
+    b.push_str("            echo \"degraded=false\" >> \"$GITHUB_OUTPUT\"\n");
+    b.push_str("            printf '### Affected units\\n\\nNone: pull request run %s already passed Presubmit on this exact tree.\\n' \"$FASTPASS_RUN\" >> \"$GITHUB_STEP_SUMMARY\"\n");
     b.push_str("            exit 0\n");
     b.push_str("          fi\n");
     b.push_str("          case \"$EVENT_NAME\" in\n");

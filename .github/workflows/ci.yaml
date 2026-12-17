@@ -70,7 +70,9 @@ jobs:
   # pushes to main. Main stays hosted because only GitHub-hosted jobs on main
   # save the shared Actions caches (setup-bazel). Still hosted everywhere: the
   # setup-go jobs (their cache saves would upload from the homelab, too slow),
-  # validate-butane (Docker), and the PR-only and main-only jobs.
+  # Bazel-free small checks (license-check, lint-naming, gitops-validate,
+  # migration-safety, actionlint, osv-scan), validate-butane (Docker), and the
+  # PR-only and main-only jobs.
   # //tools/ci:queue_runner_routing_test holds each rule's text exact.
   #
   # Push to main only (#3418): did the merge queue already pass this workflow
@@ -724,9 +726,12 @@ jobs:
     # On a PR this job does not start at all when the `changes` job finds that
     # every changed file is one neither tool reads (`license-check` there says
     # which). The merge queue and main still run it as before.
+    # Hosted Linux, not vitruvian-queue: no Bazel (addlicense + std-only rustc
+    # in a few seconds), so it does not use the vitruvian-queue-cache PVC and
+    # should not contend for the 8 Bazel merge-queue runner slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.license-check != 'false') }}
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -827,9 +832,12 @@ jobs:
     # On a PR each step runs only when `changes` saw a file it reads, and the
     # job does not start when neither does. The merge queue and main still run
     # both, as before.
+    # Hosted Linux, not vitruvian-queue: no Bazel (plain rustc unit test +
+    # go_test_lanes), so it does not use the vitruvian-queue-cache PVC and
+    # should not contend for the 8 Bazel merge-queue runner slots.
     needs: [queued, changes]
     if: ${{ !cancelled() && needs.queued.outputs.hit != 'true' && (needs.changes.result != 'success' || needs.changes.outputs.lint-naming-unit != 'false' || needs.changes.outputs.go-test-lanes != 'false') }}
-    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

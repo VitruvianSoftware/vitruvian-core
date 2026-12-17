@@ -38,7 +38,7 @@ permissions:
 jobs:
   plan:
     name: plan/affected-units
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 35
     outputs:
       units: ${{ steps.plan.outputs.units }}
@@ -54,6 +54,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
 
       - name: Is this a release-bot pull request?
         id: release
@@ -87,7 +88,7 @@ jobs:
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/queued.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Has this exact code already passed? (log only)
+      - name: Has this exact code already passed?
         id: fastpass
         if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
         continue-on-error: true
@@ -103,30 +104,30 @@ jobs:
           fi
           "$QUEUE_FAST_PASS_BIN" lookup presubmit | tee "$RUNNER_TEMP/fastpass.out"
           {
-            echo "### Already tested? (log only, nothing is skipped)"
+            echo "### Already passed on a pull request?"
             echo ""
             echo "- verdict: $(sed -n 's/^verdict=//p' "$RUNNER_TEMP/fastpass.out")"
             echo "- why: $(sed -n 's/^reason=//p' "$RUNNER_TEMP/fastpass.out")"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Free up runner disk space
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/free-disk-space
 
       - name: Set up Bazel
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/setup-bazel
 
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
 
       - name: Fetch the dependency map kept under a git ref
         id: mapref
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         continue-on-error: true
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
@@ -143,7 +144,7 @@ jobs:
 
       - name: List recent ancestors of the diff base
         id: mapkeys
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -158,7 +159,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Restore the dependency map for the diff base
-        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
+        if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit' && steps.fastpass.outputs.verdict != 'hit' && steps.mapref.outputs.commit == ''
         continue-on-error: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
@@ -176,7 +177,9 @@ jobs:
           RELEASE_SKIP: ${{ steps.release.outputs.skip }}
           QUEUED: ${{ steps.queued.outputs.verdict }}
           QUEUED_RUN: ${{ steps.queued.outputs.run }}
-          ALL_UNITS: '["backstage-backend","design-system","backstage-app","devx-cli","homelab","vitruvian-slack-mcp-service","vitruvian-code-src","vitruvian-code-macos","oauth-user-inspector","pulumi-repo-config","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web"]'
+          FASTPASS: ${{ steps.fastpass.outputs.verdict }}
+          FASTPASS_RUN: ${{ steps.fastpass.outputs.run }}
+          ALL_UNITS: '["backstage-backend","design-system","backstage-app","devx-cli","homelab","oauth-user-inspector","pulumi-repo-config","vitruvian-code-src","vitruvian-code-macos","vitruvian-slack-mcp-service","vitruvian-tabs-shared","vitruvian-tabs-api","vitruvian-tabs-cli","vitruvian-tabs-extension","vitruvian-tabs-web"]'
         run: |
           set +e -u -o pipefail
           if [ "$RELEASE_SKIP" = "true" ]; then
@@ -191,6 +194,13 @@ jobs:
             echo "units=[]" >> "$GITHUB_OUTPUT"
             echo "degraded=false" >> "$GITHUB_OUTPUT"
             printf '### Affected units\n\nNone on main: merge queue run %s already passed this exact code.\n' "$QUEUED_RUN" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$FASTPASS" = "hit" ]; then
+            echo "Pull request run $FASTPASS_RUN already passed Presubmit on this exact tree; skipping units."
+            echo "units=[]" >> "$GITHUB_OUTPUT"
+            echo "degraded=false" >> "$GITHUB_OUTPUT"
+            printf '### Affected units\n\nNone: pull request run %s already passed Presubmit on this exact tree.\n' "$FASTPASS_RUN" >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           case "$EVENT_NAME" in
@@ -252,7 +262,7 @@ jobs:
 
   unit-backstage-backend:
     name: backstage-backend
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'backstage-backend')) }}
@@ -262,7 +272,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -295,7 +304,7 @@ jobs:
 
   unit-design-system:
     name: design-system
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'design-system')) }}
@@ -305,7 +314,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -338,7 +346,7 @@ jobs:
 
   unit-backstage-app:
     name: backstage-app
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     needs: [plan, unit-design-system]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'backstage-app')) }}
@@ -348,7 +356,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -381,7 +388,7 @@ jobs:
 
   unit-devx-cli:
     name: devx-cli
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'devx-cli')) }}
@@ -391,7 +398,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -424,7 +430,7 @@ jobs:
 
   unit-homelab:
     name: homelab
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'homelab')) }}
@@ -434,7 +440,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -465,19 +470,18 @@ jobs:
           pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
           pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
-  unit-vitruvian-slack-mcp-service:
-    name: vitruvian-slack-mcp-service
-    runs-on: ubuntu-26.04
+  unit-oauth-user-inspector:
+    name: oauth-user-inspector
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-slack-mcp-service')) }}
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'oauth-user-inspector')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -489,7 +493,7 @@ jobs:
         id: llvm-contents
         uses: ./.github/actions/llvm-cache-restore
 
-      - name: Build & Test Unit vitruvian-slack-mcp-service
+      - name: Build & Test Unit oauth-user-inspector
         run: |
           set -euo pipefail
           cache_flags=()
@@ -497,7 +501,49 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests; else exit $rc; fi; }
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests; else exit $rc; fi; }
+
+      - name: LLVM cache tripwire
+        if: always()
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
+
+  unit-pulumi-repo-config:
+    name: pulumi-repo-config
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
+    timeout-minutes: 20
+    needs: [plan]
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'pulumi-repo-config')) }}
+    env:
+      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Free up runner disk space
+        uses: ./.github/actions/free-disk-space
+
+      - name: Set up Bazel
+        uses: ./.github/actions/setup-bazel
+
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        uses: ./.github/actions/llvm-cache-restore
+
+      - name: Build & Test Unit pulumi-repo-config
+        run: |
+          set -euo pipefail
+          cache_flags=()
+          extra_flags=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -510,7 +556,7 @@ jobs:
 
   unit-vitruvian-code-src:
     name: vitruvian-code-src
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-code-src')) }}
@@ -520,7 +566,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -563,7 +608,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Select the pinned Xcode
         uses: ./.github/actions/select-xcode
@@ -582,19 +626,18 @@ jobs:
           fi
           bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/desktop/vitruvian-code/macos:VitruvianCodeTests; else exit $rc; fi; }
 
-  unit-oauth-user-inspector:
-    name: oauth-user-inspector
-    runs-on: ubuntu-26.04
+  unit-vitruvian-slack-mcp-service:
+    name: vitruvian-slack-mcp-service
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'oauth-user-inspector')) }}
+    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-slack-mcp-service')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -606,7 +649,7 @@ jobs:
         id: llvm-contents
         uses: ./.github/actions/llvm-cache-restore
 
-      - name: Build & Test Unit oauth-user-inspector
+      - name: Build & Test Unit vitruvian-slack-mcp-service
         run: |
           set -euo pipefail
           cache_flags=()
@@ -614,50 +657,7 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //apps/web/oauth-user-inspector:unit_tests; else exit $rc; fi; }
-
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  unit-pulumi-repo-config:
-    name: pulumi-repo-config
-    runs-on: ubuntu-26.04
-    timeout-minutes: 20
-    needs: [plan]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'pulumi-repo-config')) }}
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - name: Free up runner disk space
-        uses: ./.github/actions/free-disk-space
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-
-      - name: Build & Test Unit pulumi-repo-config
-        run: |
-          set -euo pipefail
-          cache_flags=()
-          extra_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remote "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //infrastructure/pulumi/platform/repo-config:test; else exit $rc; fi; }
+          bazel test "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests || { rc=$?; if [ $rc -eq 4 ]; then bazel build "${extra_flags[@]}" "${cache_flags[@]}" //vitruvian-slack-mcp:unit_tests; else exit $rc; fi; }
 
       - name: LLVM cache tripwire
         if: always()
@@ -670,7 +670,7 @@ jobs:
 
   unit-vitruvian-tabs-shared:
     name: vitruvian-tabs-shared
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-tabs-shared')) }}
@@ -680,7 +680,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -713,7 +712,7 @@ jobs:
 
   unit-vitruvian-tabs-api:
     name: vitruvian-tabs-api
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 20
     needs: [plan, unit-vitruvian-tabs-shared]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-tabs-api')) }}
@@ -723,7 +722,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -756,7 +754,7 @@ jobs:
 
   unit-vitruvian-tabs-cli:
     name: vitruvian-tabs-cli
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan, unit-vitruvian-tabs-shared]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-tabs-cli')) }}
@@ -766,7 +764,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -799,7 +796,7 @@ jobs:
 
   unit-vitruvian-tabs-extension:
     name: vitruvian-tabs-extension
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan, unit-vitruvian-tabs-shared]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-tabs-extension')) }}
@@ -809,7 +806,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -842,7 +838,7 @@ jobs:
 
   unit-vitruvian-tabs-web:
     name: vitruvian-tabs-web
-    runs-on: ubuntu-26.04
+    runs-on: ${{ github.event_name == 'merge_group' && vars.QUEUE_RUNNER == 'on' && vars.QUEUE_RUNNER_FALLBACK != 'on' && 'vitruvian-queue' || 'ubuntu-26.04' }}
     timeout-minutes: 15
     needs: [plan, unit-design-system, unit-vitruvian-tabs-shared]
     if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-tabs-web')) }}
@@ -852,7 +848,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Free up runner disk space
         uses: ./.github/actions/free-disk-space
@@ -937,7 +932,7 @@ jobs:
 
   gate:
     name: gate/all-required-passed
-    needs: [plan, unit-backstage-backend, unit-design-system, unit-backstage-app, unit-devx-cli, unit-homelab, unit-vitruvian-slack-mcp-service, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-oauth-user-inspector, unit-pulumi-repo-config, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web]
+    needs: [plan, unit-backstage-backend, unit-design-system, unit-backstage-app, unit-devx-cli, unit-homelab, unit-oauth-user-inspector, unit-pulumi-repo-config, unit-vitruvian-code-src, unit-vitruvian-code-macos, unit-vitruvian-slack-mcp-service, unit-vitruvian-tabs-shared, unit-vitruvian-tabs-api, unit-vitruvian-tabs-cli, unit-vitruvian-tabs-extension, unit-vitruvian-tabs-web]
     if: always()
     runs-on: ubuntu-26.04
     timeout-minutes: 5

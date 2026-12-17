@@ -251,6 +251,9 @@ fn non_bazel_gate_and_lint_workflows_stay_on_hosted_runners() {
         "detect-macos:",
         "build-macos:",
         "changes:",
+        // Bazel-free checks that must stay on hosted runners.
+        "license-check:",
+        "lint-naming:",
         // The lint checks that moved here from their own workflows.
         "gitops-validate:",
         "migration-safety:",
