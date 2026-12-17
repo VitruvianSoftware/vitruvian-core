@@ -309,6 +309,63 @@ fn char_matches(pat: char, ch: char) -> bool {
     pat == '.' || pat == ch
 }
 
+/// The alerting rule named `alert`, from any group of `alerting_rules.yml`.
+pub fn alert_rule(v: &Value, alert: &str) -> Option<Value> {
+    v.pointer("/serverFiles/alerting_rules.yml/groups")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("rules").and_then(Value::as_array))
+        .flatten()
+        .find(|r| r.get("alert").and_then(Value::as_str) == Some(alert))
+        .cloned()
+}
+
+/// The `"hosts"` block of a Headscale HuJSON policy, as name → address with
+/// any `/32` suffix removed. A line-level read: it takes `"name": "addr"`
+/// pairs up to the block's closing brace and ignores `//` comments.
+pub fn policy_hosts(hujson: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut lines = hujson
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with("\"hosts\""));
+    if lines.next().is_none() {
+        return out;
+    }
+    for line in lines {
+        let line = line.split("//").next().unwrap_or("").trim();
+        if line.starts_with('}') {
+            break;
+        }
+        let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        if let [name, addr] = quoted[..] {
+            let addr = addr.strip_suffix("/32").unwrap_or(addr);
+            out.insert(name.to_string(), addr.to_string());
+        }
+    }
+    out
+}
+
+/// The tailnet IPs HeadscalePinnedNodeOffline watches, read two ways from
+/// its expr: the `ip=~"a|b|c"` alternatives of the offline check, and the
+/// `ip="x"` of each absent() check. Both must name every pinned node.
+pub fn pinned_node_alert_ips(expr: &str) -> (Vec<String>, Vec<String>) {
+    let mut regex_ips = Vec::new();
+    let mut absent_ips = Vec::new();
+    for (i, _) in expr.match_indices("ip=~\"") {
+        let rest = &expr[i + 5..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        regex_ips.extend(rest[..end].split('|').map(str::to_string));
+    }
+    for (i, _) in expr.match_indices("absent(headscale_node_online{ip=\"") {
+        let rest = &expr[i + "absent(headscale_node_online{ip=\"".len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        absent_ips.push(rest[..end].to_string());
+    }
+    regex_ips.sort();
+    absent_ips.sort();
+    (regex_ips, absent_ips)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -551,6 +608,81 @@ mod tests {
             assert!(
                 !expr.contains("node_namespace_pod_container"),
                 "rule {rec} references node_namespace_pod_container"
+            );
+        }
+    }
+
+    // ── HeadscalePinnedNodeOffline vs the policy's pinned hosts ──
+    // (the cross-check against the real policy.hujson is
+    // pinned_node_ips_test, which reads the source tree; see the BUILD)
+
+    #[test]
+    fn test_policy_hosts_reads_the_hosts_block_only() {
+        let policy = r#"{
+  "groups": { "group:x": ["a@"] },
+  "hosts": {
+    // a comment with "quoted": "words"
+    "fedora": "100.64.0.7/32",
+    "nuc9i5": "100.64.0.129/32" // trailing
+  },
+  "tagOwners": { "tag:y": ["b@"] }
+}"#;
+        let hosts = policy_hosts(policy);
+        assert_eq!(
+            hosts.into_iter().collect::<Vec<_>>(),
+            vec![
+                ("fedora".to_string(), "100.64.0.7".to_string()),
+                ("nuc9i5".to_string(), "100.64.0.129".to_string()),
+            ]
+        );
+        assert!(policy_hosts("{}").is_empty());
+    }
+
+    #[test]
+    fn test_pinned_node_alert_ips_reads_both_checks() {
+        let expr = r#"max by (ip) (headscale_node_online{ip=~"10.0.0.1|10.0.0.2"}) == 0
+  or (absent(headscale_node_online{ip="10.0.0.2"}) and on() (max(headscale_key_exporter_up) == 1))
+  or (absent(headscale_node_online{ip="10.0.0.1"}) and on() (max(headscale_key_exporter_up) == 1))"#;
+        let (regex_ips, absent_ips) = pinned_node_alert_ips(expr);
+        assert_eq!(regex_ips, vec!["10.0.0.1", "10.0.0.2"]);
+        assert_eq!(absent_ips, vec!["10.0.0.1", "10.0.0.2"]);
+    }
+
+    #[test]
+    fn test_pinned_node_alert_matches_by_ip_not_name() {
+        // A re-registered node comes back under a suffixed name while its
+        // stale entry keeps the bare one, so matching by name pages for a
+        // healthy node. The tailnet IP is what stays pinned.
+        let rule = alert_rule(&load_values(), "HeadscalePinnedNodeOffline")
+            .expect("missing HeadscalePinnedNodeOffline rule");
+        let expr = rule.get("expr").and_then(Value::as_str).unwrap_or("");
+        assert!(
+            !expr.contains("name="),
+            "expr still matches by name:\n{expr}"
+        );
+        assert!(
+            !expr.contains("by (name)"),
+            "expr still groups by name:\n{expr}"
+        );
+        let (regex_ips, absent_ips) = pinned_node_alert_ips(expr);
+        assert_eq!(
+            regex_ips.len(),
+            3,
+            "expected 3 pinned IPs in ip=~: {regex_ips:?}"
+        );
+        assert_eq!(regex_ips, absent_ips, "offline and absent checks disagree");
+        for field in ["summary", "description"] {
+            let text = rule
+                .pointer(&format!("/annotations/{field}"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            assert!(
+                text.contains("$labels.ip"),
+                "{field} should name $labels.ip"
+            );
+            assert!(
+                !text.contains("$labels.name"),
+                "{field} uses $labels.name, which the expr drops"
             );
         }
     }

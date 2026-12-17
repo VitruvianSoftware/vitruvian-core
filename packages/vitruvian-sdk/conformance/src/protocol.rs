@@ -32,6 +32,29 @@ pub const FIRST_ANSWER_SECONDS: u64 = 10;
 pub const ANSWER_SECONDS: u64 = 2;
 pub const EXIT_SECONDS: u64 = 2;
 
+/// The three limits above are the app's own, timed on a person's Mac. A test
+/// on a machine shared with builds and other tests can stretch every one of
+/// them by a whole number in this variable, from 1 to `MAX_TIME_SCALE`: the
+/// script then waits that many times as long, and says how long it waited
+/// when a tool misses. A tool that never answers is still caught, only
+/// later. Unset, or anything else, and the script holds the app's limits.
+pub const TIME_SCALE_ENV: &str = "VITRUVIAN_CONFORMANCE_TIME_SCALE";
+pub const MAX_TIME_SCALE: u64 = 10;
+
+/// `raw`, the value of `TIME_SCALE_ENV`, as a stretch of the limits.
+pub fn time_scale_from(raw: Option<&str>) -> u64 {
+    raw.and_then(|r| r.trim().parse::<u64>().ok())
+        .filter(|n| (1..=MAX_TIME_SCALE).contains(n))
+        .unwrap_or(1)
+}
+
+/// The stretch this process was started with. It is read once: nothing
+/// changes it while checks run.
+pub fn time_scale() -> u64 {
+    static SCALE: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *SCALE.get_or_init(|| time_scale_from(std::env::var(TIME_SCALE_ENV).ok().as_deref()))
+}
+
 pub const MAX_TREE_BYTES: usize = 262_144;
 pub const MAX_BLOCKS: usize = 200;
 pub const NEEDS_ID: &[&str] = &[

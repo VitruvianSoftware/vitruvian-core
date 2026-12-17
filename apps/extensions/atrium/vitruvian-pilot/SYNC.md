@@ -1,10 +1,11 @@
 # Syncing Upstream Freefall
 
 Vitruvian Pilot tracks `walidboulanouar/freefall` (`upstream/`) via
-`//packages/upstream-track`. Only Freefall's Swift client
+`//packages/upstream-track`. Vendored: Freefall's Swift client
 (`app/Sources/FreefallCore/`, `app/Sources/FreefallClient/`), its protocol
-(`protocol/`) and `LICENSE` are vendored; everything else is a `deleted` row in
-`local-changes.tsv`. Always follow [`AGENTS.md`](../../../../AGENTS.md) and the
+(`protocol/`), its Rust brain crates (`clients/protocol/`,
+`clients/brain/{pycompat,gate,lines}/`) and `LICENSE`; everything else is a
+`deleted` row in `local-changes.tsv`. Always follow [`AGENTS.md`](../../../../AGENTS.md) and the
 umbrella weekly sync entrypoint [`apps/extensions/atrium/SYNC.md`](../SYNC.md).
 
 Upstream changes far more often in the parts Pilot does **not** vendor (the
@@ -38,7 +39,15 @@ port or decide.
 5. Act on the report's hints:
    - **`app/Package.swift`**: upstream changed how its client builds (a new framework, a language mode, the macOS floor). Mirror it in `BUILD`'s `:FreefallCore` / `:FreefallClient` and re-run `:minos_test`.
    - **`protocol/`**: the wire contract changed. Pilot's Rust brain and `PilotToolCore` must speak the new version.
-   - **`src/freefall/`, `tests/`, `clients/brain/`**: upstream's brain changed. Port the behaviour to Pilot's Rust brain, or record why not, in the PR description.
+   - **`src/freefall/`, `tests/`**: upstream's Python brain changed. Re-record the oracle the Rust brain is held to, and port the behaviour or record why not, in the PR description:
+     ```sh
+     uv venv /tmp/ff && uv pip install --python /tmp/ff/bin/python /tmp/freefall-at-new-base pillow
+     /tmp/ff/bin/python -I apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/record_dry_run_session.py \
+       /tmp/freefall-at-new-base/protocol/freefall-protocol.v1.json \
+       apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/dry_run_session.json
+     bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test
+     ```
+   - **`clients/brain/`, `clients/protocol/`**: vendored upstream Rust; the sync merges it. Run every `freefall_*_test` and `:pilot_brain_parity_test`. A new crate under `clients/brain/` ports more of the brain: vendor it (and drop Pilot's own copy of that logic) or record why not.
    - **New top-level upstream path**: decide whether to vendor it or add a `deleted` row; never leave a path unlisted.
 6. Check that no Freefall brand asset entered `upstream/`: no images, icons, `assets/` or `app/Resources/` (`:upstream_test` fails if those rows go missing).
 7. If upstream added user-visible text that names Freefall in a file Pilot shows, see `UPSTREAM.md` → Branding.
@@ -49,10 +58,7 @@ Run all Linux-safe checks locally (including in Ubuntu cloud routine sessions) b
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:track_upstream -- check
-bazel test \
-  //apps/extensions/atrium/vitruvian-pilot:version_test \
-  //apps/extensions/atrium/vitruvian-pilot:publish_tool_lib_test \
-  //apps/extensions/atrium/vitruvian-pilot:upstream_test
+bazel test //apps/extensions/atrium/vitruvian-pilot/...
 bazel run //tools/license:check
 bazel run //tools/license:verify
 bazel run //tools/dupcheck -- --diff origin/main...HEAD --strict

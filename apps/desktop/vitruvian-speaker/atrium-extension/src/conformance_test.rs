@@ -592,12 +592,11 @@ fn end_to_end(
     let secrets = data.join("secrets.json");
     let started_in = TempDir::new("vitruvian-e2e-").map_err(|e| E2EFailure(e.to_string()))?;
 
-    for (key, value) in env {
-        std::env::set_var(key, value);
-    }
+    // The tool gets `env`; this process's own environment is left alone, so
+    // nothing here races the other tests in this binary.
     let command = vec![program.to_string_lossy().to_string()];
-    let link =
-        Link::spawn(&command, started_in.path()).map_err(|e| wrap(Failure::new(e.to_string())))?;
+    let link = Link::spawn_with_env(&command, started_in.path(), env)
+        .map_err(|e| wrap(Failure::new(e.to_string())))?;
     let mut said = Vec::new();
 
     // Modern app
@@ -768,8 +767,8 @@ fn end_to_end(
     }
 
     // An older app (features=None): the typed quiet hour field and Section picker list
-    let link2 =
-        Link::spawn(&command, started_in.path()).map_err(|e| wrap(Failure::new(e.to_string())))?;
+    let link2 = Link::spawn_with_env(&command, started_in.path(), env)
+        .map_err(|e| wrap(Failure::new(e.to_string())))?;
     let mut run2 = Run::new(
         link2,
         &manifest,
@@ -1268,6 +1267,7 @@ fn run_with_monitor(
     errors: &Path,
     status: &Path,
     name: &str,
+    env: &HashMap<String, String>,
     until_fn: &dyn Fn() -> bool,
     never_fn: &dyn Fn() -> String,
 ) -> Result<Vec<String>, E2EFailure> {
@@ -1281,7 +1281,7 @@ fn run_with_monitor(
         program.to_string(),
         errors.to_string_lossy().to_string(),
     ];
-    let link = Link::spawn(&shell_cmd, started_in.path())
+    let link = Link::spawn_with_env(&shell_cmd, started_in.path(), env)
         .map_err(|e| E2EFailure(format!("{}: cannot start: {}", name, e)))?;
     let mut run = Run::new(
         link,
@@ -1445,10 +1445,6 @@ fn monitor_starts(folder: &Path, scratch: &Path) -> Result<Vec<String>, E2EFailu
     let errors = base.join("stderr.txt");
     let mut said = Vec::new();
 
-    for (key, value) in &env {
-        std::env::set_var(key, value);
-    }
-
     // With the stand-in Beeper running
     said.extend(run_with_monitor(
         &manifest,
@@ -1456,6 +1452,7 @@ fn monitor_starts(folder: &Path, scratch: &Path) -> Result<Vec<String>, E2EFailu
         &errors,
         &status,
         "with the stand-in Beeper",
+        &env,
         &|| beeper.polls().len() >= 2,
         &|| {
             format!(
@@ -1557,6 +1554,7 @@ fn monitor_starts(folder: &Path, scratch: &Path) -> Result<Vec<String>, E2EFailu
         &errors,
         &status,
         "with Beeper not running",
+        &env,
         &says_not_running,
         &|| {
             format!(
@@ -1768,6 +1766,20 @@ fn conformance_test() {
 }
 
 // ── Unit tests for helpers ──────────────────────────────────────────────
+
+/// Guards against the race fixed here: tests run as threads of one process,
+/// so changing the process environment races every other test. Hand the
+/// tool its environment with `Link::spawn_with_env` or `Command::envs`.
+#[test]
+fn test_nothing_here_changes_the_process_environment() {
+    let source = include_str!("conformance_test.rs");
+    for call in [["set", "_var("].concat(), ["remove", "_var("].concat()] {
+        assert!(
+            !source.contains(&call),
+            "conformance_test.rs calls `{call}`; pass the environment to the tool instead"
+        );
+    }
+}
 
 #[test]
 fn test_add_offset_to_iso() {

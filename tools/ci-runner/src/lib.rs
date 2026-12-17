@@ -267,6 +267,20 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     #[test]
     fn android_sdk_unset_is_a_problem() {
         assert_eq!(android_sdk_problems(""), vec!["ANDROID_HOME is not set"]);
@@ -274,7 +288,7 @@ mod tests {
 
     #[test]
     fn android_sdk_missing_pieces_are_named() {
-        let dir = std::env::temp_dir().join("parity_test_sdk_partial");
+        let dir = scratch_dir("parity_test_sdk_partial");
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(dir.join("platforms/android-37.2")).unwrap();
         fs::write(dir.join("platforms/android-37.2/android.jar"), "").unwrap();
@@ -289,7 +303,7 @@ mod tests {
 
     #[test]
     fn android_sdk_complete_has_no_problems() {
-        let dir = std::env::temp_dir().join("parity_test_sdk_full");
+        let dir = scratch_dir("parity_test_sdk_full");
         let _ = fs::remove_dir_all(&dir);
         for f in [
             "platforms/android-37.2/android.jar",
@@ -319,7 +333,7 @@ mod tests {
 
     #[test]
     fn test_read_version_id_standard() {
-        let dir = std::env::temp_dir().join("parity_test_vid");
+        let dir = scratch_dir("parity_test_vid");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("os-release");
         let mut f = fs::File::create(&path).unwrap();
@@ -333,7 +347,7 @@ mod tests {
 
     #[test]
     fn test_read_version_id_unquoted() {
-        let dir = std::env::temp_dir().join("parity_test_vid_unq");
+        let dir = scratch_dir("parity_test_vid_unq");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("os-release");
         let mut f = fs::File::create(&path).unwrap();
@@ -350,7 +364,7 @@ mod tests {
 
     #[test]
     fn test_read_version_id_no_field() {
-        let dir = std::env::temp_dir().join("parity_test_vid_nof");
+        let dir = scratch_dir("parity_test_vid_nof");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("os-release");
         let mut f = fs::File::create(&path).unwrap();
@@ -373,7 +387,7 @@ mod tests {
 
     #[test]
     fn test_is_executable_true() {
-        let dir = std::env::temp_dir().join("parity_test_exec");
+        let dir = scratch_dir("parity_test_exec");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("mybin");
         fs::write(&path, "#!/bin/sh\n").unwrap();
@@ -384,7 +398,7 @@ mod tests {
 
     #[test]
     fn test_is_executable_false_no_x() {
-        let dir = std::env::temp_dir().join("parity_test_noexec");
+        let dir = scratch_dir("parity_test_noexec");
         let _ = fs::create_dir_all(&dir);
         let path = dir.join("mybin");
         fs::write(&path, "data\n").unwrap();

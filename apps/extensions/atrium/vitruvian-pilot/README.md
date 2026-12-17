@@ -89,11 +89,53 @@ bazel run --config=macos-app //packages/vitruvian-sdk:vitruvian-tool -- \
 
 Upstream sync: [`SYNC.md`](./SYNC.md).
 
+## The Rust brain (`brain/`, in progress)
+
+`pilot-brain` serves Freefall's protocol on `ws://127.0.0.1:8765/v1/session`
+(loopback only) and plans tasks the way Freefall's Python brain does. It is
+built from upstream's own Rust crates (the protocol types, the command line
+grammar and the safety gate's rules, `upstream/clients/`) plus Pilot's session
+code (`brain/src/`).
+
+**What it does today:** a dry-run session with Freefall's scripted demo model
+(`fake:demo`): the handshake, screen frames, a typed task, one planner turn
+(parse, safety verdict, command, wait for the client's result, timing report),
+the done check, the task list and the label. Esc twice stops the task.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays a session
+recorded from the Python brain (`brain/tests/fixtures/dry_run_session.json`)
+and requires the same 28 events, in order, field for field. Only what differs
+between two Python runs may differ (ids, timestamps, measured times) and the
+brain's name. Upstream's crates carry their own parity tests against the
+Python brain's answers.
+
+**Not yet ported, so refused or not done:**
+
+- Any mode but dry-run. A client asking for background, drive or guide gets
+  `dry_run_only` and the connection ends. Only part of the Python safety gate
+  is ported (rules, the risk-check verbs and the unknown-focus confirmation),
+  so nothing this brain plans may reach an app yet.
+- Real models (OpenAI, Anthropic, Gemini, local) and real deciders: only
+  `fake:demo` and the fake decider.
+- More than one planner turn, inspect and zoom, accessibility elements,
+  instant commands ("scroll down" without a model), voice, Live mode,
+  routines, drawing.
+
+```sh
+bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765
+bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
+  //apps/extensions/atrium/vitruvian-pilot:pilot_brain_server_test \
+  //apps/extensions/atrium/vitruvian-pilot:freefall_gate_parity_test \
+  //apps/extensions/atrium/vitruvian-pilot:freefall_lines_parity_test
+```
+
 ## Roadmap
 
 1. **This preview:** prove capture and overlay work inside Atrium.
-2. **Rust brain, part 1:** the protocol and planning loop in Rust, checked
-   against Freefall's scripted fake model and its brain tests.
+2. **Rust brain, part 1 (started):** upstream's Rust crates vendored and
+   tested; a dry-run session with the scripted demo model, matching the
+   Python brain event for event. Next: more planner turns and the rest of
+   the session's events.
 3. **Rust brain, part 2:** model adapters and the safety gate.
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and

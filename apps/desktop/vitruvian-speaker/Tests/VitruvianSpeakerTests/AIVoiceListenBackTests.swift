@@ -286,6 +286,38 @@ private enum SignHeard {
         }
     }
 
+    /// Since 2026-12-16 the cleaning says these signs in words, so what the
+    /// voice is given holds no sign: said, the words match as any words do;
+    /// skipped, they are missing, as any words are. Before, "<50ms" stayed
+    /// a sign, and "Latency 50 milliseconds", which says the opposite,
+    /// passed with nothing missing.
+    @Test func aSignTheCleaningSaysInWordsIsCheckedAsWords() {
+        let text = GoogleHomeClient.cleanForSpeech("Latency <50ms.", length: .full)
+        #expect(text == "Latency less than 50 milliseconds.")
+        #expect(!AIVoiceListenBack.normalize(text: text).contains { AIVoiceListenBack.comparisons[$0.word] != nil },
+                "no sign is left for the check to excuse")
+        func heard(_ words: [String]) -> [AIVoiceListenBack.HeardWord] {
+            words.enumerated().map { w($1, 0.3 + Double($0) * 0.3, 0.55 + Double($0) * 0.3) }
+        }
+        func score(_ words: [String]) -> AIVoiceListenBack.Score {
+            AIVoiceListenBack.score(text: text, heard: heard(words), seconds: 0.6 + Double(words.count) * 0.3)
+        }
+        let said = score(["Latency", "less", "than", "50", "milliseconds."])
+        #expect(said.passed && said.errorRate == 0 && said.words == 5, "\(said.heard)")
+        // Once, not twice: the words are not also a sign's.
+        #expect(!score(["Latency", "less", "than", "less", "than", "50", "milliseconds."]).passed)
+        let skipped = score(["Latency", "50", "milliseconds."])
+        #expect(!skipped.passed && skipped.errorRate == 2.0 / 5, "\(skipped.errorRate)")
+        // The other forms, the same way.
+        for (written, words) in [("Retry while count<10.", ["Retry", "while", "count", "less", "than", "10."]),
+                                 ("Use x<=5 and y>=3.", ["Use", "x", "at", "most", "5", "and", "y", "at", "least", "3."]),
+                                 ("Errors are <5%.", ["Errors", "are", "less", "than", "5", "percent."])] {
+            let cleaned = GoogleHomeClient.cleanForSpeech(written, length: .full)
+            let result = AIVoiceListenBack.score(text: cleaned, heard: heard(words), seconds: 0.6 + Double(words.count) * 0.3)
+            #expect(result.passed && result.errorRate == 0, "\(cleaned): \(result.heard)")
+        }
+    }
+
     /// The sign is never a way for babble, or the wrong words, to pass.
     @Test func aComparisonSignExcusesNothingElse() {
         // Real babble on a part with a sign ("we need P0 Bort Point zero
