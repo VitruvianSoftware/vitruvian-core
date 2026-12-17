@@ -2,14 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.88",
-  "versionCode": 188,
+  "version": "0.1.89",
+  "versionCode": 189,
   "minSdk": 26,
-  "published": "2026-12-16",
+  "published": "2026-12-17",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.88/VitruvianRemote-0.1.88.apk",
-    "size": 17192833,
-    "sha256": "ec1f2bec73941462e9596c0d8d9d49facce4ddf6af7fa907c4dfbaf6eb64c060"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.89/VitruvianRemote-0.1.89.apk",
+    "size": 17196929,
+    "sha256": "69d030bcfb54278001155447b2e8d0ae00ed7e5a1225595af1a96c9116f0297c"
   },
-  "notes": ["mirror the phone on the Mac while it stays locked"]
+  "notes": [
+    "clickable phone notifications open in the mirror",
+    "add Mac remote keyboard UI, URL sharing UI, and multi-phone switcher"
+  ]
 }
