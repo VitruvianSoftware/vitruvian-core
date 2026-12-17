@@ -85,6 +85,8 @@ pub const SESSION: &str = "vitruvian-desktop-relay";
 /// (API.md v1.6, `detail`). A question longer than this, as the card shows
 /// it, stays on the Mac.
 pub const MAX_CARD: usize = 3800;
+/// The longest tool name sent as it is ([`phone_tool`]).
+pub const MAX_TOOL: usize = 60;
 const PATH: &str = "/v1/claude/permission/ask";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(1);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(1);
@@ -93,13 +95,20 @@ const TICK: Duration = Duration::from_millis(20);
 /// A reply bigger than this is not a decision.
 const MAX_REPLY: u64 = 64 * 1024;
 
-/// The folders Remote keeps its `hook-token` in: Vitruvian Atrium's (where
-/// Atrium installs Remote) and Remote's own default.
-pub fn remote_config_dirs(home: &Path) -> [PathBuf; 2] {
+/// The folders Remote keeps its `hook-token` in: Vitruvian Atrium's, under
+/// each name Atrium's data folder has had (where Atrium installs Remote;
+/// the same list Vitruvian Hub reads Remote's token from), then Remote's
+/// own default.
+pub fn remote_config_dirs(home: &Path) -> [PathBuf; 4] {
+    let atrium = |app: &str| {
+        home.join("Library/Application Support")
+            .join(app)
+            .join("ToolData/dev.vitruvian.remote/config")
+    };
     [
-        home.join(
-            "Library/Application Support/com.vitruviansoftware.vitruvian/ToolData/dev.vitruvian.remote/config",
-        ),
+        atrium("com.vitruviansoftware.vitruvian"),
+        atrium("Vitruvian Atrium"),
+        atrium("Vitruvian"),
         home.join(".config/vitruvian-remote-agent"),
     ]
 }
@@ -114,7 +123,7 @@ pub fn find_token(home: &Path) -> Option<String> {
     let command = remote_hook_command(&settings)?;
     let words = shell_words(&command)?;
     let known = remote_config_dirs(home);
-    let mut config_dir = known[1].clone();
+    let mut config_dir = known[3].clone();
     let mut i = 2;
     while i < words.len() {
         let w = &words[i];
@@ -232,14 +241,33 @@ pub fn phone_text(summary: &str) -> &str {
     }
 }
 
+/// The tool's name as the card's title shows it. The AI app chooses it, so
+/// only a plain name is sent as it is: anything else (hidden characters, a
+/// name long enough to push the question out of the notification) is sent
+/// as `a tool`; the question's text still names it, cleaned.
+pub fn phone_tool(tool: &str) -> &str {
+    let plain = !tool.is_empty()
+        && tool.len() <= MAX_TOOL
+        && tool
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    if plain {
+        tool
+    } else {
+        "a tool"
+    }
+}
+
 /// The request body: a Claude Code `PermissionRequest` hook input, which is
 /// what the endpoint reads, carrying the Mac dialog's text. `None` when the
 /// card could not show it whole ([`MAX_CARD`]).
 pub fn request_body(tool: &str, summary: &str) -> Option<Value> {
+    let tool = phone_tool(tool);
     let input = json!({ "request": phone_text(summary) });
-    // Remote's card shows the input as indented JSON (escapes included).
+    // Remote's card shows the input as indented JSON (escapes included),
+    // under the tool's name.
     let shown = serde_json::to_string_pretty(&input).ok()?;
-    if shown.len() > MAX_CARD {
+    if shown.len() + tool.len() > MAX_CARD {
         return None;
     }
     Some(json!({
@@ -424,7 +452,7 @@ impl Asker for WithPhone {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn race(
     mac: &dyn Asker,
-    send: impl FnOnce() -> Option<PhoneQuestion>,
+    send: impl FnOnce() -> Option<PhoneQuestion> + Send + 'static,
     tool: &str,
     summary: &str,
     session: bool,
@@ -437,8 +465,19 @@ pub(crate) fn race(
     std::thread::scope(|s| {
         // The dialog first: nothing the phone does can hold it up.
         let dialog = s.spawn(|| mac.ask(tool, summary, session, timeout, &close_dialog));
-        let mut phone = send();
+        // Reaching the helper can take a moment; the loop keeps watching the
+        // dialog and the cancel flag meanwhile, and never waits for it. A
+        // question that gets through after the answer is dropped (closed) as
+        // it arrives.
+        let (sent_tx, sent) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sent_tx.send(send());
+        });
+        let mut phone: Option<PhoneQuestion> = None;
         loop {
+            if let Ok(q) = sent.try_recv() {
+                phone = q;
+            }
             // A cancel first: one that races an answer is never an answer.
             if dismiss.load(Ordering::SeqCst) {
                 close_dialog.store(true, Ordering::SeqCst);
@@ -459,12 +498,14 @@ pub(crate) fn race(
                     if dismiss.load(Ordering::SeqCst) {
                         return Waited::Dismissed;
                     }
-                    // A click on the Mac in the same instant is the answer.
-                    if matches!(
-                        on_mac,
-                        Waited::Allow | Waited::AllowForSession | Waited::Deny
-                    ) {
-                        return on_mac;
+                    // A click on the Mac in the same instant is the answer,
+                    // unless the two disagree: then it is Deny.
+                    match on_mac {
+                        Waited::Deny => return Waited::Deny,
+                        Waited::Allow | Waited::AllowForSession => {
+                            return if allow { on_mac } else { Waited::Deny };
+                        }
+                        _ => {}
                     }
                     log(&format!(
                         "{tool}: {} on the phone",

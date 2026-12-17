@@ -736,8 +736,8 @@ watch) as a card with **Approve** and **Deny**, under the caption
   never the raw call. A question too long for the phone's card to show in
   full stays on the Mac only.
 - **Only Approve on the phone allows.** Deny, a timeout or anything unclear
-  is not an Allow, and a click on the Mac at the same moment wins. The phone
-  has no **Allow for session** button.
+  is not an Allow. If the Mac and the phone answer at the same moment and
+  disagree, it is Deny. The phone has no **Allow for session** button.
 - vrelay reaches Remote's helper only at `127.0.0.1:7411`, with the token
   from Remote's own folder, as Remote's Claude Code hook does. A hook entry
   that names any other folder or address is not followed. vrelay's log notes

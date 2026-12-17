@@ -111,7 +111,7 @@ fn finds_the_token_from_remotes_hook_entry() {
     assert_eq!(find_token(&home).as_deref(), Some("tok-1"));
     // Remote's own default folder, named or not.
     let home = scratch("default");
-    let config = remote_config_dirs(&home)[1].clone();
+    let config = remote_config_dirs(&home)[3].clone();
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(config.join("hook-token"), "tok-d").unwrap();
     settings(
@@ -153,8 +153,18 @@ fn no_token_from_anywhere_but_remotes_own_folders() {
     std::fs::write(other.join("hook-token"), "planted").unwrap();
     settings(&home, &[remote_command(&other, "")]);
     assert_eq!(find_token(&home), None);
-    // Or a relative one.
+    // Or a relative one, or one that only climbs back into Remote's.
     settings(&home, &[remote_command(Path::new("elsewhere"), "")]);
+    assert_eq!(find_token(&home), None);
+    let climb = remote_config_dirs(&home)[0].join("../config");
+    settings(&home, &[remote_command(&climb, "")]);
+    assert_eq!(find_token(&home), None);
+    // The `--config-dir=` form is read the same way.
+    let cmd = format!(
+        "/b/vitruvian-remote-agent permission-hook --config-dir={}",
+        other.display()
+    );
+    settings(&home, &[cmd]);
     assert_eq!(find_token(&home), None);
     // Or a helper at another address, even on this Mac.
     let (home, config) = home_with_remote(Some("real"));
@@ -164,6 +174,24 @@ fn no_token_from_anywhere_but_remotes_own_folders() {
             &[remote_command(&config, &format!(" --agent-url {url}"))],
         );
         assert_eq!(find_token(&home), None, "{url}");
+    }
+}
+
+#[test]
+fn every_folder_atrium_has_used_and_a_trailing_slash() {
+    let home = scratch("atrium");
+    for dir in remote_config_dirs(&home) {
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hook-token"), "tok-a").unwrap();
+        let slashed = PathBuf::from(format!("{}/", dir.display()));
+        settings(&home, &[remote_command(&slashed, "")]);
+        assert_eq!(
+            find_token(&home).as_deref(),
+            Some("tok-a"),
+            "{}",
+            dir.display()
+        );
+        std::fs::remove_file(dir.join("hook-token")).unwrap();
     }
 }
 
@@ -195,6 +223,22 @@ fn the_phone_gets_the_dialogs_text_not_the_raw_call() {
         .as_str()
         .unwrap()
         .ends_with("/Vitruvian Desktop Relay"));
+}
+
+#[test]
+fn only_a_plain_tool_name_reaches_the_card_title() {
+    assert_eq!(phone_tool("start_process"), "start_process");
+    assert_eq!(phone_tool("mcp.read-file_2"), "mcp.read-file_2");
+    for odd in [
+        "",
+        "evil\u{202e}gnp",
+        "two words",
+        &"a".repeat(MAX_TOOL + 1),
+    ] {
+        assert_eq!(phone_tool(odd), "a tool", "{odd:?}");
+    }
+    let b = request_body("x\u{200b}y", "x: a=1").unwrap();
+    assert_eq!(b["tool_name"], "a tool");
 }
 
 #[test]
@@ -521,6 +565,58 @@ fn a_slow_phone_never_holds_the_mac_dialog_up() {
         opened.duration_since(start) < Duration::from_millis(300),
         "the dialog waited for the phone"
     );
+    // Nor does the answer wait for it.
+    assert!(
+        start.elapsed() < Duration::from_millis(600),
+        "the answer waited for the phone"
+    );
+}
+
+#[test]
+fn a_cancel_beats_an_allow_that_is_already_there() {
+    let (addr, _seen) = helper(Stand::Reply(
+        Duration::from_millis(0),
+        200,
+        r#"{"decision":"allow"}"#,
+    ));
+    let mac = FakeMac::new(None);
+    let log: crate::bridge::Log = Arc::new(|_: &str| {});
+    let dismiss = Arc::new(AtomicBool::new(false));
+    let d = dismiss.clone();
+    // By the time the loop first sees the question, its Allow has arrived
+    // and the cancel has landed: the cancel must win.
+    let w = race(
+        &*mac,
+        move || {
+            let body = request_body("start_process", SUMMARY).unwrap();
+            let q = PhoneQuestion::send(addr, "tok", &body)?;
+            // The stand-in replies at once; give its Allow time to arrive.
+            std::thread::sleep(Duration::from_millis(300));
+            d.store(true, Ordering::SeqCst);
+            Some(q)
+        },
+        "start_process",
+        SUMMARY,
+        false,
+        Duration::from_secs(8),
+        &dismiss,
+        &log,
+    );
+    assert_eq!(w, Waited::Dismissed);
+}
+
+#[test]
+fn when_the_phone_and_the_mac_disagree_it_is_deny() {
+    // The phone denies; as the dialog closes, Allow turns out to be clicked.
+    let (addr, _seen) = helper(Stand::Reply(
+        Duration::from_millis(50),
+        200,
+        r#"{"decision":"deny"}"#,
+    ));
+    let mut mac = FakeMac::new(None);
+    Arc::get_mut(&mut mac).unwrap().on_close = Waited::Allow;
+    let (a, _) = with_phone(mac, addr);
+    assert_eq!(ask(&a, SUMMARY, &AtomicBool::new(false)), Waited::Deny);
 }
 
 #[test]
