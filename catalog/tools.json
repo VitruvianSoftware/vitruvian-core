@@ -20,9 +20,7 @@
         "sha256": "5e067d38391a5d87dc17bf507844322b43c5a4e9fc8e47cd6b76196e12283c95",
         "size": 2213
       },
-      "uses": [
-        "notify"
-      ],
+      "uses": ["notify"],
       "commands": [
         {
           "id": "hello",
@@ -51,9 +49,7 @@
         "sha256": "052339041d1c7ebefa0243e3fb03afaee0ea6f7285e4ebb8ecbaca1742be1f72",
         "size": 2763
       },
-      "uses": [
-        "notify"
-      ],
+      "uses": ["notify"],
       "commands": [
         {
           "id": "hello",
@@ -62,9 +58,7 @@
           }
         }
       ],
-      "panels": [
-        "island"
-      ]
+      "panels": ["island"]
     },
     {
       "id": "dev.vitruvian.github",
@@ -98,12 +92,7 @@
         "sha256": "0d0082321f4352a0e2c795c5648a96fee50709692e16874dfc687b45ade1bf4b",
         "size": 1414612
       },
-      "uses": [
-        "clipboard.write",
-        "notify",
-        "open",
-        "storage"
-      ],
+      "uses": ["clipboard.write", "notify", "open", "storage"],
       "commands": [
         {
           "id": "refresh",
@@ -146,16 +135,11 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.speaker",
-      "replaces": [
-        "dev.vitruvian.homespeaker"
-      ],
+      "replaces": ["dev.vitruvian.homespeaker"],
       "name": {
         "en": "Vitruvian Speaker"
       },
@@ -172,11 +156,7 @@
         "sha256": "d9e48325917933b9b7fe2b215406f8b7efc9079abeb6d83262707ad1a18fb05f",
         "size": 8470830
       },
-      "uses": [
-        "notify",
-        "clipboard.read",
-        "open"
-      ],
+      "uses": ["notify", "clipboard.read", "open"],
       "commands": [
         {
           "id": "sayClipboard",
@@ -215,10 +195,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.remote",
@@ -238,11 +215,7 @@
         "sha256": "d6905dcf790f9289de3d9d6057614d23afc83f264acac023bdf117b0193a7732",
         "size": 6912786
       },
-      "uses": [
-        "notify",
-        "clipboard.write",
-        "open"
-      ],
+      "uses": ["notify", "clipboard.write", "open"],
       "commands": [
         {
           "id": "pairWithQR",
@@ -329,17 +302,11 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "window",
-        "settings"
-      ]
+      "panels": ["island", "window", "settings"]
     },
     {
       "id": "dev.vitruvian.code",
-      "replaces": [
-        "dev.vitruvian.nexus-agent"
-      ],
+      "replaces": ["dev.vitruvian.nexus-agent"],
       "name": {
         "en": "Vitruvian Code"
       },
@@ -382,10 +349,7 @@
           "size": 47554631
         }
       },
-      "uses": [
-        "notify",
-        "storage"
-      ],
+      "uses": ["notify", "storage"],
       "commands": [
         {
           "id": "quickPrompt",
@@ -468,10 +432,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.tv",
@@ -491,11 +452,7 @@
         "sha256": "41b26c0f4dbf4658f82561221a69b9dc3d246bd94fa146de5a8b98db505bc40f",
         "size": 4202623
       },
-      "uses": [
-        "notify",
-        "clipboard.read",
-        "storage"
-      ],
+      "uses": ["notify", "clipboard.read", "storage"],
       "commands": [
         {
           "id": "togglePower",
@@ -534,10 +491,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.hub",
@@ -557,11 +511,7 @@
         "sha256": "0d920ccad6973b8ee65f569adaa3d32a3deba329873f233d8b39f5e6fdefb064",
         "size": 8565923
       },
-      "uses": [
-        "notify",
-        "open",
-        "storage"
-      ],
+      "uses": ["notify", "open", "storage"],
       "commands": [
         {
           "id": "openEditor",
@@ -594,10 +544,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     },
     {
       "id": "dev.vitruvian.scribe",
@@ -617,13 +564,7 @@
         "sha256": "21eb8925a8f6e72aa5e6d948661dbcd33e4c09a4225ffcc274d830fe9bc432e9",
         "size": 3069363
       },
-      "uses": [
-        "clipboard.write",
-        "keystrokes",
-        "notify",
-        "open",
-        "storage"
-      ],
+      "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
         {
           "id": "toggleDictation",
@@ -662,11 +603,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings",
-        "window"
-      ]
+      "panels": ["island", "settings", "window"]
     },
     {
       "id": "dev.vitruvian.pilot",
@@ -686,10 +623,7 @@
         "sha256": "012ef48f1cd750e77b4708cb3c949685580b0e8599eab20df4cc52a77bd91850",
         "size": 2424334
       },
-      "uses": [
-        "notify",
-        "open"
-      ],
+      "uses": ["notify", "open"],
       "commands": [
         {
           "id": "checkScreen",
@@ -704,9 +638,7 @@
           }
         }
       ],
-      "panels": [
-        "island"
-      ]
+      "panels": ["island"]
     },
     {
       "id": "dev.vitruvian.courier",
@@ -726,10 +658,7 @@
         "sha256": "ca4a1455bdd4c6ceb7d26672b3629061af250c7cdd80e3b75255220d338a7763",
         "size": 5275548
       },
-      "uses": [
-        "notify",
-        "storage"
-      ],
+      "uses": ["notify", "storage"],
       "commands": [
         {
           "id": "openCourier",
@@ -744,11 +673,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "window",
-        "settings"
-      ]
+      "panels": ["island", "window", "settings"]
     },
     {
       "id": "dev.vitruvian.pagerduty",
@@ -768,9 +693,7 @@
         "sha256": "9e4318d7f19aa6f15d612e1a757b07b683f18bb4fdd9551dbf5cf3b18ba3810e",
         "size": 780067
       },
-      "uses": [
-        "notify"
-      ],
+      "uses": ["notify"],
       "commands": [
         {
           "id": "refreshIncidents",
@@ -797,10 +720,7 @@
           }
         }
       ],
-      "panels": [
-        "island",
-        "settings"
-      ]
+      "panels": ["island", "settings"]
     }
   ]
 }
