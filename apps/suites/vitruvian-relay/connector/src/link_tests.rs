@@ -5737,7 +5737,7 @@ async fn resume_after_a_failed_shutdown_write_turns_access_on() {
     // A request from long ago (a resume no agent answered): not a request.
     std::fs::write(
         dir.join(crate::status::RESUME_REQUEST),
-        (now_unix() - 1000).to_string(),
+        (crate::status::now_millis() - 1_000_000).to_string(),
     )
     .unwrap();
     reloaded(&run, &dir).await;
@@ -5748,7 +5748,7 @@ async fn resume_after_a_failed_shutdown_write_turns_access_on() {
     assert_eq!(inner.count(), 0);
 
     // `vrelay resume`: the file says not paused and the request is there.
-    crate::status::request_resume(&dir, now_unix()).unwrap();
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
     reloaded(&run, &dir).await;
     assert!(!dir.join(crate::status::RESUME_REQUEST).exists());
     match c.recv().await {
@@ -5975,7 +5975,7 @@ async fn a_leftover_resume_request_cannot_undo_a_failed_shutdown() {
     let run = start_with(&dir, &relay.url(), p, tools);
     let (mut c, _) = relay.welcome().await;
     // A fresh request, made after the agent started and never answered.
-    crate::status::request_resume(&dir, now_unix()).unwrap();
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
     c.call("s1", "shutdown", json!({}));
     assert!(text(&c.result().await).contains("only until vrelay restarts"));
     match c.recv().await {
@@ -5997,7 +5997,7 @@ async fn a_leftover_resume_request_cannot_undo_a_failed_shutdown() {
 async fn a_resume_request_from_before_the_agent_started_is_ignored() {
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-resume-before-start");
-    crate::status::request_resume(&dir, now_unix()).unwrap();
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
     assert!(dir.join(crate::status::RESUME_REQUEST).exists());
     let _run = start(&dir, &relay.url(), parts());
     let (_c, _) = relay.welcome().await;
@@ -6032,7 +6032,7 @@ async fn a_held_pause_is_in_status_json_and_vrelay_status() {
     assert!(shown.contains(crate::status::HELD_NOTE), "{shown}");
     // `vrelay resume`: gone from both.
     std::fs::write(crate::rules::rules_path(&dir), crate::rules::DEFAULT_RULES).unwrap();
-    crate::status::request_resume(&dir, now_unix()).unwrap();
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
     reloaded(&run, &dir).await;
     until("status.json to drop held", || {
         !crate::status::held(&dir, now_unix())
@@ -6162,4 +6162,61 @@ async fn a_grant_outside_desktop_commanders_format_never_reaches_a_dialog() {
     assert!(!c.result().await.is_error);
     assert_eq!(asker.opened.load(Ordering::SeqCst), 1);
     assert!(asker.summaries.lock().unwrap()[0].contains(&ok));
+}
+
+/// Review 1 (round 5): whether a request counts is decided by its time and
+/// the agent's memory, not by the file being removed. In a folder where the
+/// file cannot be removed (read-only, which is also when the rules.toml write
+/// fails), a request made before the shutdown stays on disk, is read by the
+/// reload after the answer and by every later one, and never releases the
+/// hold; a genuine `vrelay resume` made after the shutdown still does.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_request_that_cannot_be_removed_still_does_not_count() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-readonly");
+    crate::rules::load(&dir).unwrap();
+    crate::status::FAIL_REMOVE_IN
+        .lock()
+        .unwrap()
+        .push(dir.clone());
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    p.hooks.fail_rules_write = Some(Arc::new(AtomicBool::new(true)));
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(inner.clone()));
+    let run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    // A request made after the agent started, never answered.
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    c.call("s1", "shutdown", json!({}));
+    assert!(text(&c.result().await).contains("only until vrelay restarts"));
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    // The file is still there (it cannot be removed), and is read again by
+    // every reload: access stays off.
+    assert!(dir.join(crate::status::RESUME_REQUEST).exists());
+    reloaded(&run, &dir).await;
+    reloaded(&run, &dir).await;
+    c.quiet_for(Duration::from_millis(200)).await;
+    assert!(dir.join(crate::status::RESUME_REQUEST).exists());
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    assert_eq!(inner.count(), 0);
+    // A genuine `vrelay resume`, made after the shutdown: releases it.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
+    reloaded(&run, &dir).await;
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(!tools.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    c.call("s3", "read_file", json!({"path": "/a"}));
+    assert!(!c.result().await.is_error);
+    crate::status::FAIL_REMOVE_IN
+        .lock()
+        .unwrap()
+        .retain(|d| d != &dir);
 }

@@ -48,11 +48,13 @@ pub fn reload_agent(cfg: &Config, what: &str) -> Result<String> {
 /// signal and taken back if no agent took it.
 fn reload_agent_as(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     if resume {
-        status::request_resume(&cfg.dir, now_unix())?;
+        status::request_resume(&cfg.dir, status::now_millis())?;
     }
     let out = reload_and_wait(cfg, what, resume);
     if resume {
-        status::clear_resume_request(&cfg.dir);
+        // Taking back a request nobody answered: tidying, so a failure only
+        // matters to the agent's own clock check, never as a release.
+        let _ = status::clear_resume_request(&cfg.dir);
     }
     out
 }

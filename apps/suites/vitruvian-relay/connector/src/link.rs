@@ -1235,6 +1235,13 @@ struct Shared<T, A> {
     /// `vrelay resume` (a request the reload takes, `status::request_resume`),
     /// or vrelay restarts. A plain reload, an edit and a call never release it.
     hold_pause: AtomicBool,
+    /// Milliseconds ([`crate::status::now_millis`]): a `vrelay resume` request
+    /// counts only if it was made strictly after this. Set when the agent
+    /// starts and at every `shutdown` (under the rules turn), and moved up to
+    /// a request when one is honoured. In memory, so a request file that
+    /// could not be removed (a read-only state folder is exactly when the
+    /// write fails) cannot count twice or count when it is old.
+    resume_not_before: AtomicU64,
     /// Nudged by a reload (`SIGHUP`, as `vrelay reload`, `pause`, `resume`
     /// and `logout` send): rewrite the status at once and check that the
     /// sign-in is still there.
@@ -2268,8 +2275,14 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         }
         let turn = self.rules_turn.lock().await;
         // A `vrelay resume` request from before this shutdown (one that was
-        // never answered) must not undo it: only one made after counts.
-        crate::status::clear_resume_request(&self.dir);
+        // never answered) must not undo it: only one made after counts. That
+        // is decided by this stamp, not by the file being gone (deleting is
+        // tidying, and fails on a read-only folder).
+        self.resume_not_before
+            .fetch_max(crate::status::now_millis(), Ordering::SeqCst);
+        if let Err(e) = crate::status::clear_resume_request(&self.dir) {
+            (self.log)(&format!("shutdown: {e}"));
+        }
         *answering = Some(Answering::begin(&self.answering));
         self.rules.lock().unwrap().paused = true;
         #[cfg(test)]
@@ -2523,7 +2536,18 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         // step that no `shutdown` can come between.
         let _turn = self.rules_turn.lock().await;
         // `vrelay resume` asks for its own reload; no other reload does.
-        let resume = crate::status::take_resume_request(&self.dir, (self.clock)());
+        let (resumed_at, tidy) = crate::status::take_resume_request(
+            &self.dir,
+            crate::status::now_millis(),
+            self.resume_not_before.load(Ordering::SeqCst),
+        );
+        if let Some(e) = tidy {
+            (self.log)(&format!("reload: {e}"));
+        }
+        if let Some(t) = resumed_at {
+            self.resume_not_before.fetch_max(t, Ordering::SeqCst);
+        }
+        let resume = resumed_at.is_some();
         let current = self.rules.lock().unwrap().clone();
         let n = self.reloads.fetch_add(1, Ordering::SeqCst) + 1;
         let loaded = rules::reload(&self.dir, &current, &tools);
@@ -2929,8 +2953,12 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
     pub async fn run(self, mut reload: mpsc::Receiver<()>, mut shutdown: watch::Receiver<bool>) {
         let now_unix = (self.clock)();
         // A `vrelay resume` request left from before this start was meant for
-        // an agent that is gone: it must not release a later pause.
-        crate::status::clear_resume_request(&self.dir);
+        // an agent that is gone: it must not release a later pause. (The
+        // stamp `resume_not_before` was set when this was built; deleting is
+        // tidying.)
+        if let Err(e) = crate::status::clear_resume_request(&self.dir) {
+            (self.log)(&e);
+        }
         let window = self.timing.dedupe_window;
         let path = self.dir.join(SEEN_CALLS);
         let mut calls = Calls::default();
@@ -3014,6 +3042,7 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             answering: Arc::new(AtomicUsize::new(0)),
             rules_turn: tokio::sync::Mutex::new(()),
             hold_pause: AtomicBool::new(false),
+            resume_not_before: AtomicU64::new(crate::status::now_millis()),
             check_now: Arc::new(tokio::sync::Notify::new()),
             rewrite_status: Arc::new(tokio::sync::Notify::new()),
             permissions: permissions.clone(),
