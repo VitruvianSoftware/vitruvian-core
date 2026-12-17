@@ -708,6 +708,27 @@ try {
     await extensions.evaluate(`chrome.developerPrivate.getExtensionsInfo()
     .then(list => list.find(e => e.id === ${JSON.stringify(chrome.id)}).runtimeErrors.map(e => e.message + ' @ ' + e.source))`);
   check("Chrome recorded no runtime errors", errors.length === 0, errors);
+
+  // Turn on Developer mode + error collection and reload so Chrome evaluates
+  // manifest.json the same way it does on an unpacked Developer-mode install
+  // (catches MV2-only permissions like webRequestBlocking).
+  await extensions.evaluate(
+    `chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: true})`,
+  );
+  await extensions.evaluate(
+    `chrome.developerPrivate.updateExtensionConfiguration({extensionId: ${JSON.stringify(chrome.id)}, errorCollection: true})`,
+  );
+  await extensions.evaluate(
+    `chrome.developerPrivate.reload(${JSON.stringify(chrome.id)}, {failQuietly: true})`,
+  );
+  const manifestErrors =
+    await extensions.evaluate(`chrome.developerPrivate.getExtensionsInfo()
+    .then(list => list.find(e => e.id === ${JSON.stringify(chrome.id)}).manifestErrors.map(e => e.message))`);
+  check(
+    "Chrome recorded no manifest warnings or errors",
+    manifestErrors.length === 0,
+    manifestErrors,
+  );
 } catch (err) {
   check("the run finished", false, String(err.stack || err));
 } finally {
