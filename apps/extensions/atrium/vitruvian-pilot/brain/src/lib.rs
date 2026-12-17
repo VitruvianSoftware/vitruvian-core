@@ -36,6 +36,7 @@ pub mod element_gate;
 pub mod frame;
 pub mod instant;
 pub mod planner;
+pub mod point;
 pub mod prompt;
 pub mod providers;
 pub mod pyjson;

@@ -250,6 +250,19 @@ acting, hands the task to the model with what already ran; a step the gate
 denies or the client fails stops it. History replays never run or record
 routines. As in Freefall.
 
+**Pointer lane, part 1:** Freefall can hand a `point "Click Apply"` line to
+a fast pointing model, a dexter-server, that watches the app's frames and
+answers with mouse rows. Ported so far, with no server needed: the dexter
+wire format (protocol 106, msgpack over a WebSocket; Pilot has its own small
+msgpack, held byte for byte to Python's), mouse rows to ordinary lines
+(`move`, `click`, `double`, `click X Y right`, `scroll`, and a hold sent only
+as one `drag` when released), and choosing and checking the server: a
+`dexter` spec, `FREEFALL_DEXTER_URL`, a ws:// URL to another host refused
+unless `FREEFALL_DEXTER_ALLOW_CLEARTEXT` is set, no user or password in the
+URL, and the optional guard box. Not yet: the client that streams frames to
+the server, and the session's point lane, so `point` lines still get "no
+pointer lane".
+
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
 action, the task, the last four confirmed lines and the screenshot. At 0.6
@@ -308,7 +321,10 @@ Python's on 407 lines against one element table. `:pilot_brain_app_notes_parity_
 to Python's: 28 notes files read, 64 changes with the file's exact bytes after each, 31 runs of the
 `notes` command (text and JSON), name matching and the cleaning of 47 notes.
 `:pilot_brain_routines_parity_test` holds routines to Python's: reading 27 steps, 14 routines and 18
-catalogs, 17 "run" matches, 22 steps resolved on an element table, 18 recorded tasks and the handoff hint. `:pilot_brain_egress_parity_test` holds the allow-list to
+catalogs, 17 "run" matches, 22 steps resolved on an element table, 18 recorded tasks and the handoff hint.
+`:pilot_brain_pointer_parity_test` holds the pointer pieces to Python's: 29 client messages and 54
+msgpack values byte for byte, 81 server messages decoded or refused with Python's message, 26
+gestures, 11 lanes, 48 URLs, 18 hosts and 26 pointer settings. `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in

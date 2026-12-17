@@ -475,6 +475,22 @@ rust_test(
     ],
 )
 
+# The pointer pieces against the Python answers: wire bytes, decoding,
+# gestures, lanes, URL checks (brain/tests/fixtures/record_pointer.py).
+rust_test(
+    name = "pilot_brain_pointer_parity_test",
+    size = "small",
+    srcs = ["brain/tests/pointer_parity.rs"],
+    data = ["brain/tests/fixtures/pointer.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"POINTER": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/pointer.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+    ],
+)
+
 # Routines against the Python answers: reading, matching, recording,
 # resolving (brain/tests/fixtures/record_routines.py writes the fixture).
 rust_test(
