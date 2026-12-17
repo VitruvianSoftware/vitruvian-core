@@ -21,20 +21,54 @@
 import AppKit
 import Foundation
 
-/// The pure parts of phone mirroring: where the tools are, what ADB and scrcpy
+/// The pure parts of phone mirroring: where the tools are, what ADB and the mirror server
 /// print, and the arguments we run them with. Kept free of processes so the
 /// tests pin them (docs/phone-mirror.md explains the feature).
 public enum PhoneMirrorPlan {
+    /// The phone app's id. A side-by-side development build of the phone app
+    /// (`:app_dev`, docs/phone-mirror.md) is reached by setting
+    /// `VITRUVIAN_REMOTE_PHONE_PACKAGE`.
+    public static let defaultPhonePackage = "dev.vitruvian.remote"
+
+    public static func phonePackage(env: [String: String]) -> String {
+        let configured = env["VITRUVIAN_REMOTE_PHONE_PACKAGE"]?.trimmingCharacters(in: .whitespaces) ?? ""
+        return configured.isEmpty ? defaultPhonePackage : configured
+    }
+
     /// The phone app's mirror home screen, started on the hidden display.
     /// Must match `MirrorHomeActivity.COMPONENT` in the Android app.
     public static let gridComponent = "dev.vitruvian.remote/.mirror.MirrorHomeActivity"
 
-    /// `--new-display`, `--no-vd-destroy-content` and friends arrived in scrcpy 3.0.
-    public static let minimumScrcpy = ScrcpyVersion(major: 3, minor: 0)
+    /// The grid in the phone app `package` (its classes keep their names in
+    /// a development build with another id).
+    public static func gridComponent(package: String) -> String {
+        package == defaultPhonePackage ? gridComponent : "\(package)/dev.vitruvian.remote.mirror.MirrorHomeActivity"
+    }
 
-    public static let installCommand = "brew install scrcpy && brew install --cask android-platform-tools"
+    /// Remote's own mirror window, which replaced scrcpy's (docs/phone-mirror.md).
+    public static let windowProgram = "vitruvian-phone-mirror"
 
-    /// Where scrcpy and adb usually live. A GUI app doesn't get the shell's
+    public static let installCommand = "brew install --cask android-platform-tools"
+
+    /// Where the window program sits: beside the running program (the
+    /// extension's `bin/`), in the app bundle's `Contents/Helpers`, or where
+    /// `VITRUVIAN_PHONE_MIRROR` says (a development run).
+    public static func windowCandidates(executableDirectory: URL?, bundleURL: URL?, env: [String: String]) -> [URL] {
+        var out: [URL] = []
+        if let configured = env["VITRUVIAN_PHONE_MIRROR"], !configured.isEmpty {
+            out.append(URL(fileURLWithPath: configured))
+        }
+        if let dir = executableDirectory { out.append(dir.appendingPathComponent(windowProgram)) }
+        if let bundle = bundleURL { out.append(bundle.appendingPathComponent("Contents/Helpers/\(windowProgram)")) }
+        return out
+    }
+
+    /// The window's arguments.
+    public static func windowArguments(adb: String, serial: String, title: String, package: String) -> [String] {
+        ["--adb", adb, "--serial", serial, "--title", title, "--package", package]
+    }
+
+    /// Where adb usually lives. A GUI app doesn't get the shell's
     /// PATH, so we look in the known places instead of relying on it.
     public static func candidates(tool: String, home: String, env: [String: String]) -> [String] {
         var dirs = ["/opt/homebrew/bin", "/usr/local/bin", "\(home)/.local/bin"]
@@ -105,25 +139,7 @@ public enum PhoneMirrorPlan {
         model.replacingOccurrences(of: "_", with: " ")
     }
 
-    /// scrcpy's arguments. `--new-display` runs the phone's apps on a hidden
-    /// second screen so the phone itself stays locked; without system
-    /// decorations Android 17 opens apps there full screen rather than as
-    /// desktop windows (our app grid stands in for the launcher it drops);
-    /// `--no-power-on` keeps the phone's screen dark; `--no-vd-destroy-content`
-    /// hands open apps back to the phone's own screen when the window closes
-    /// instead of killing them.
-    public static func scrcpyArguments(serial: String, title: String) -> [String] {
-        [
-            "--serial=\(serial)",
-            "--new-display",
-            "--no-vd-system-decorations",
-            "--no-power-on",
-            "--no-vd-destroy-content",
-            "--window-title=\(title)",
-        ]
-    }
-
-    /// The hidden display's id from scrcpy's log line
+    /// The hidden display's id from the mirror server's log line
     /// `[server] INFO: New display: 1080x2342/390 (id=12)`.
     public static func displayID(inLog line: String) -> Int? {
         guard let range = line.range(of: "New display:") else { return nil }
@@ -212,33 +228,9 @@ public struct AdbDevice: Equatable, Sendable {
     }
 }
 
-public struct ScrcpyVersion: Comparable, Sendable, CustomStringConvertible {
-    public var major: Int
-    public var minor: Int
-
-    public init(major: Int, minor: Int) {
-        self.major = major
-        self.minor = minor
-    }
-
-    /// From `scrcpy --version`'s first line, `scrcpy 5.1 <https://…>`.
-    public static func parse(_ output: String) -> ScrcpyVersion? {
-        guard let line = output.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix("scrcpy ") }) else { return nil }
-        let token = line.dropFirst("scrcpy ".count).prefix { $0 != " " }
-        let nums = token.split(separator: ".").map { Int($0.prefix { $0.isNumber }) }
-        guard let major = nums.first ?? nil else { return nil }
-        return ScrcpyVersion(major: major, minor: (nums.count > 1 ? nums[1] : 0) ?? 0)
-    }
-
-    public static func < (a: ScrcpyVersion, b: ScrcpyVersion) -> Bool {
-        (a.major, a.minor) < (b.major, b.minor)
-    }
-
-    public var description: String { "\(major).\(minor)" }
-}
-
-/// Runs one phone-mirroring session at a time: finds the tools and the phone,
-/// starts scrcpy, and opens the phone app's grid on the hidden screen.
+/// Runs one phone-mirroring session at a time: finds adb and the phone,
+/// starts Remote's mirror window, and opens the phone app's grid on the
+/// hidden screen.
 ///
 /// Every call blocks (each ADB step is bounded by `Runner.runSync`), so the
 /// menu app calls it off the main thread; the extension's loop calls it directly.
@@ -268,8 +260,8 @@ public final class PhoneMirror: @unchecked Sendable {
     private var lastLogLines: [String] = []
     private let findTool: (@Sendable (String) -> URL?)?
 
-    /// `findTool` replaces the search for scrcpy and adb; tests pass one that
-    /// finds nothing, so nothing they press reaches a real phone.
+    /// `findTool` replaces the search for adb and the mirror window; tests
+    /// pass one that finds nothing, so nothing they press reaches a real phone.
     public init(logURL: URL, home: String = NSHomeDirectory(), env: [String: String] = ProcessInfo.processInfo.environment,
                 findTool: (@Sendable (String) -> URL?)? = nil) {
         self.logURL = logURL
@@ -285,6 +277,12 @@ public final class PhoneMirror: @unchecked Sendable {
 
     private func tool(_ name: String) -> URL? {
         if let findTool { return findTool(name) }
+        if name == PhoneMirrorPlan.windowProgram {
+            return PhoneMirrorPlan.windowCandidates(
+                executableDirectory: Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent(),
+                bundleURL: Bundle.main.bundleURL, env: env
+            ).first { FileManager.default.isExecutableFile(atPath: $0.path) }
+        }
         return PhoneMirrorPlan.locate(tool: name, home: home, env: env) { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
@@ -294,12 +292,11 @@ public final class PhoneMirror: @unchecked Sendable {
             NSRunningApplication(processIdentifier: pid)?.activate()
             return .alreadyRunning
         }
-        guard let scrcpy = tool("scrcpy"), let adb = tool("adb") else {
-            return .failed("Phone mirroring needs scrcpy and adb. Install them in Terminal: \(PhoneMirrorPlan.installCommand)")
+        guard let adb = tool("adb") else {
+            return .failed("Phone mirroring needs adb. Install it in Terminal: \(PhoneMirrorPlan.installCommand)")
         }
-        let versionRun = Runner.runSync(scrcpy, ["--version"])
-        if let version = ScrcpyVersion.parse(versionRun.output), version < PhoneMirrorPlan.minimumScrcpy {
-            return .failed("scrcpy \(version) is too old; mirroring needs \(PhoneMirrorPlan.minimumScrcpy) or later. Run in Terminal: brew upgrade scrcpy")
+        guard let window = tool(PhoneMirrorPlan.windowProgram) else {
+            return .failed("This copy of Vitruvian Remote is missing its phone mirror window. Reinstall it to mirror the phone.")
         }
 
         let device: AdbDevice
@@ -313,12 +310,10 @@ public final class PhoneMirror: @unchecked Sendable {
 
         let title = device.model.map(PhoneMirrorPlan.displayModel) ?? "Phone"
         let p = Process()
-        p.executableURL = scrcpy
-        p.arguments = PhoneMirrorPlan.scrcpyArguments(serial: device.serial, title: title)
-        var childEnv = env
-        childEnv["ADB"] = adb.path
-        childEnv["PATH"] = ([adb.deletingLastPathComponent().path, scrcpy.deletingLastPathComponent().path] + [env["PATH"] ?? "/usr/bin:/bin"]).joined(separator: ":")
-        p.environment = childEnv
+        p.executableURL = window
+        p.arguments = PhoneMirrorPlan.windowArguments(adb: adb.path, serial: device.serial, title: title,
+                                                      package: PhoneMirrorPlan.phonePackage(env: env))
+        p.environment = env
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
@@ -343,12 +338,12 @@ public final class PhoneMirror: @unchecked Sendable {
         do {
             try p.run()
         } catch {
-            return .failed("Could not start scrcpy: \(error.localizedDescription)")
+            return .failed("Could not open the mirror window: \(error.localizedDescription)")
         }
         lock.lock(); process = p; lock.unlock()
 
         // Wait for the hidden screen (or an early exit) so the result is honest.
-        let deadline = Date().addingTimeInterval(12)
+        let deadline = Date().addingTimeInterval(20)
         while Date() < deadline {
             if let id = currentDisplayID() {
                 switch showApps(displayID: id) {
@@ -360,7 +355,7 @@ public final class PhoneMirror: @unchecked Sendable {
             usleep(100_000)
         }
         if !p.isRunning {
-            return .failed("scrcpy stopped: \(lastError() ?? "see \(logURL.path)")")
+            return .failed("The mirror window closed: \(lastError() ?? "see \(logURL.path)")")
         }
         return .started("Mirroring \(title).")
     }
@@ -377,7 +372,9 @@ public final class PhoneMirror: @unchecked Sendable {
         let adb = adbURL, serial = serial
         lock.unlock()
         guard let adb, let serial else { return .failed("Phone mirroring isn't open.") }
-        let res = Runner.runSync(adb, PhoneMirrorPlan.showAppsArguments(serial: serial, displayID: displayID))
+        let res = Runner.runSync(adb, PhoneMirrorPlan.startOnDisplayArguments(
+            serial: serial, displayID: displayID,
+            component: PhoneMirrorPlan.gridComponent(package: PhoneMirrorPlan.phonePackage(env: env))))
         if res.succeeded, PhoneMirrorPlan.showAppsSucceeded(res.output) {
             return .started("Showing the phone's apps.")
         }

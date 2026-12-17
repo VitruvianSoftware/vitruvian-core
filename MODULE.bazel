@@ -1335,6 +1335,16 @@ claude_cli(name = "claude_cli")
 
 http_file = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_file")
 
+# Phone mirroring's phone half (apps/mobile/vitruvian-remote/docs/phone-mirror.md):
+# scrcpy's server, Apache 2.0. Remote's Swift client speaks exactly this
+# version's protocol; MirrorServer.version and .jarSHA256 must move with it.
+http_file(
+    name = "scrcpy_server",
+    downloaded_file_path = "scrcpy-server",
+    sha256 = "7adb82c9634e015df3b34d7eef44a2a0fde4cd2a5d302a886e438e47f15c1739",
+    url = "https://github.com/Genymobile/scrcpy/releases/download/v5.1/scrcpy-server-v5.1",
+)
+
 http_file(
     name = "com_github_pinterest_ktlint",
     executable = True,

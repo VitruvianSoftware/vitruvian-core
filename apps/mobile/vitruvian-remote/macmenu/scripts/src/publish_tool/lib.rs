@@ -29,7 +29,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PKG: &str = "apps/mobile/vitruvian-remote/macmenu";
 pub const DEFAULT_REPO: &str = "VitruvianSoftware/vitruvian-core";
-pub const PROGRAMS: [&str; 2] = ["tool", "vitruvian-remote-agent"];
+pub const PROGRAMS: [&str; 3] = ["tool", "vitruvian-remote-agent", "vitruvian-phone-mirror"];
+/// Architecture-free files of the extension, packaged under `share/`.
+pub const SHARE_FILES: [&str; 2] = ["scrcpy-server", "scrcpy-LICENSE"];
 pub const ARCHS: [&str; 2] = ["arm64", "x86_64"];
 
 pub fn parse_args(args: &[String]) -> Result<bool, String> {
@@ -128,6 +130,16 @@ pub fn select_cquery_output(outputs: &str, program: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// A `share/` file in `bazel cquery --output=files` output.
+pub fn select_share_output(outputs: &str, name: &str) -> Option<String> {
+    let suffix = format!("/built/remote/share/{name}");
+    outputs
+        .lines()
+        .map(str::trim)
+        .find(|l| l.ends_with(&suffix))
+        .map(str::to_string)
 }
 
 pub fn asset_name(version: &str) -> String {
@@ -233,7 +245,7 @@ pub fn run(args: &[String]) -> i32 {
         });
     let work = work_base.join("remote-tool-dist");
     let _ = fs::remove_dir_all(&work);
-    for sub in ["arm64", "x86_64", "universal", "dist"] {
+    for sub in ["arm64", "x86_64", "universal", "dist", "share"] {
         if let Err(e) = fs::create_dir_all(work.join(sub)) {
             eprintln!("error: failed to create {}: {e}", work.join(sub).display());
             return 1;
@@ -272,6 +284,17 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
         };
+
+        for name in SHARE_FILES {
+            let Some(rel) = select_share_output(&cquery_out, name) else {
+                eprintln!("error: bazel left no share/{name} for {arch}");
+                return 1;
+            };
+            if let Err(e) = fs::copy(root.join(&rel), work.join("share").join(name)) {
+                eprintln!("error: failed to copy share/{name}: {e}");
+                return 1;
+            }
+        }
 
         for program in PROGRAMS {
             let rel = match select_cquery_output(&cquery_out, program) {
@@ -349,6 +372,11 @@ pub fn run(args: &[String]) -> i32 {
     let zip_opts = zip_tool_lib::Options {
         tool: work.join("universal/tool"),
         agent: work.join("universal/vitruvian-remote-agent"),
+        mirror: Some(work.join("universal/vitruvian-phone-mirror")),
+        share: SHARE_FILES
+            .iter()
+            .map(|n| work.join("share").join(n))
+            .collect(),
         version: version.clone(),
         dist: work.join("dist"),
         manifest: manifest_path.clone(),
@@ -525,5 +553,22 @@ bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote
             Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-remote-agent")
         );
         assert!(select_cquery_output(outputs, "missing").is_none());
+    }
+
+    #[test]
+    fn select_share_output_finds_the_mirror_jar() {
+        let outputs = "\
+bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-phone-mirror
+bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/share/scrcpy-server
+";
+        assert_eq!(
+            select_share_output(outputs, "scrcpy-server").as_deref(),
+            Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/share/scrcpy-server")
+        );
+        assert!(select_share_output(outputs, "scrcpy-LICENSE").is_none());
+        assert_eq!(
+            select_cquery_output(outputs, "vitruvian-phone-mirror").as_deref(),
+            Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-phone-mirror")
+        );
     }
 }

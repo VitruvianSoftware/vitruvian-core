@@ -71,16 +71,35 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertEqual(PhoneMirrorPlan.parseConnectTargets(out), ["192.168.86.40:34963"])
     }
 
-    func testScrcpyArgumentsKeepThePhoneLocked() {
-        let args = PhoneMirrorPlan.scrcpyArguments(serial: "100.64.0.1:34963", title: "Pixel 11 Pro Fold")
-        XCTAssertEqual(args, [
-            "--serial=100.64.0.1:34963",
-            "--new-display",
-            "--no-vd-system-decorations",
-            "--no-power-on",
-            "--no-vd-destroy-content",
-            "--window-title=Pixel 11 Pro Fold",
+    func testStartsRemotesOwnWindowForThePhone() {
+        XCTAssertEqual(
+            PhoneMirrorPlan.windowArguments(adb: "/opt/homebrew/bin/adb", serial: "100.64.0.1:34963",
+                                            title: "Pixel 11 Pro Fold", package: "dev.vitruvian.remote"),
+            ["--adb", "/opt/homebrew/bin/adb", "--serial", "100.64.0.1:34963", "--title", "Pixel 11 Pro Fold",
+             "--package", "dev.vitruvian.remote"]
+        )
+    }
+
+    func testFindsTheWindowBesideTheProgramOrInTheAppBundle() {
+        let found = PhoneMirrorPlan.windowCandidates(
+            executableDirectory: URL(fileURLWithPath: "/ext/bin"),
+            bundleURL: URL(fileURLWithPath: "/Applications/VitruvianRemote.app"),
+            env: ["VITRUVIAN_PHONE_MIRROR": "/dev/build/vitruvian-phone-mirror"]
+        ).map(\.path)
+        XCTAssertEqual(found, [
+            "/dev/build/vitruvian-phone-mirror",
+            "/ext/bin/vitruvian-phone-mirror",
+            "/Applications/VitruvianRemote.app/Contents/Helpers/vitruvian-phone-mirror",
         ])
+    }
+
+    func testADevelopmentPhoneAppIsReachedByItsOwnID() {
+        XCTAssertEqual(PhoneMirrorPlan.phonePackage(env: [:]), "dev.vitruvian.remote")
+        XCTAssertEqual(PhoneMirrorPlan.phonePackage(env: ["VITRUVIAN_REMOTE_PHONE_PACKAGE": "dev.vitruvian.remote.dev"]),
+                       "dev.vitruvian.remote.dev")
+        XCTAssertEqual(PhoneMirrorPlan.gridComponent(package: "dev.vitruvian.remote"), PhoneMirrorPlan.gridComponent)
+        XCTAssertEqual(PhoneMirrorPlan.gridComponent(package: "dev.vitruvian.remote.dev"),
+                       "dev.vitruvian.remote.dev/dev.vitruvian.remote.mirror.MirrorHomeActivity")
     }
 
     func testReadsTheHiddenDisplayID() {
@@ -104,14 +123,6 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertTrue(kotlin.contains("COMPONENT: String = \"\(PhoneMirrorPlan.gridComponent)\""))
     }
 
-    func testParsesScrcpyVersions() {
-        XCTAssertEqual(ScrcpyVersion.parse("scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n\nDependencies"), ScrcpyVersion(major: 5, minor: 1))
-        XCTAssertEqual(ScrcpyVersion.parse("scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>"), ScrcpyVersion(major: 5, minor: 0))
-        XCTAssertNil(ScrcpyVersion.parse("command not found"))
-        XCTAssertTrue(ScrcpyVersion(major: 2, minor: 7) < PhoneMirrorPlan.minimumScrcpy)
-        XCTAssertFalse(ScrcpyVersion(major: 3, minor: 0) < PhoneMirrorPlan.minimumScrcpy)
-    }
-
     func testParsesThePairingScreen() {
         let p = PhoneMirrorPlan.parsePairing("192.168.86.40:41001 482913")
         XCTAssertEqual(p?.hostPort, "192.168.86.40:41001")
@@ -129,7 +140,7 @@ final class PhoneMirrorTests: XCTestCase {
         )
         let found = PhoneMirrorPlan.locate(tool: "adb", home: "/Users/x", env: env) { $0 == "/sdk/platform-tools/adb" }
         XCTAssertEqual(found?.path, "/sdk/platform-tools/adb")
-        XCTAssertNil(PhoneMirrorPlan.locate(tool: "scrcpy", home: "/Users/x", env: env) { _ in false })
+        XCTAssertNil(PhoneMirrorPlan.locate(tool: "adb", home: "/Users/x", env: env) { _ in false })
     }
 
     /// `adb shell dumpsys activity activities` on the Fold with Settings on
