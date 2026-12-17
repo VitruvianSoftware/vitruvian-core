@@ -6220,3 +6220,107 @@ async fn a_request_that_cannot_be_removed_still_does_not_count() {
         .unwrap()
         .retain(|d| d != &dir);
 }
+
+/// Round 5 re-review, note 1: a request is honoured once and its file is left
+/// on disk (it cannot be removed). A second shutdown whose write fails then
+/// holds the pause again, and the leftover file, read by every reload, does
+/// not release that second hold.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_honoured_request_left_on_disk_does_not_release_a_later_hold() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-honoured-left");
+    crate::rules::load(&dir).unwrap();
+    crate::status::FAIL_REMOVE_IN
+        .lock()
+        .unwrap()
+        .push(dir.clone());
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    p.hooks.fail_rules_write = Some(Arc::new(AtomicBool::new(true)));
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(inner.clone()));
+    let run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    // First shutdown: the write fails, the pause is held.
+    c.call("s1", "shutdown", json!({}));
+    assert!(text(&c.result().await).contains("only until vrelay restarts"));
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    // A genuine resume releases it; its file cannot be removed and stays.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
+    reloaded(&run, &dir).await;
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(!tools.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    assert!(dir.join(crate::status::RESUME_REQUEST).exists());
+    c.call("r1", "read_file", json!({"path": "/a"}));
+    assert!(!c.result().await.is_error);
+    // Second shutdown, write fails again: held again.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    c.call("s2", "shutdown", json!({}));
+    assert!(text(&c.result().await).contains("only until vrelay restarts"));
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    // The old file is still there, and read by every reload: still off.
+    assert!(dir.join(crate::status::RESUME_REQUEST).exists());
+    reloaded(&run, &dir).await;
+    reloaded(&run, &dir).await;
+    c.quiet_for(Duration::from_millis(200)).await;
+    c.call("r2", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    crate::status::FAIL_REMOVE_IN
+        .lock()
+        .unwrap()
+        .retain(|d| d != &dir);
+}
+
+/// Round 5 re-review, note 3: a `vrelay resume` whose request is not after
+/// the shutdown (here dated before it; the same millisecond is refused the
+/// same way, `a_resume_request_counts_only_when_after_not_before...`) is
+/// refused, and running `vrelay resume` again, which stamps a new time,
+/// works.
+#[tokio::test(flavor = "multi_thread")]
+async fn running_resume_again_after_a_refused_request_works() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-resume-again");
+    crate::rules::load(&dir).unwrap();
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    p.hooks.fail_rules_write = Some(Arc::new(AtomicBool::new(true)));
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(p.tools.clone()));
+    let run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let before_shutdown = crate::status::now_millis();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    c.call("s1", "shutdown", json!({}));
+    assert!(text(&c.result().await).contains("only until vrelay restarts"));
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    // A resume stamped before the shutdown (a clock set back, say): refused,
+    // and the agent still says access is off.
+    crate::status::request_resume(&dir, before_shutdown).unwrap();
+    reloaded(&run, &dir).await;
+    c.quiet_for(Duration::from_millis(200)).await;
+    assert_eq!(crate::status::loaded_paused(&dir, now_unix()), Some(true));
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    // Run again: a new stamp, after the shutdown.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    crate::status::request_resume(&dir, crate::status::now_millis()).unwrap();
+    reloaded(&run, &dir).await;
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(!tools.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(crate::status::loaded_paused(&dir, now_unix()), Some(false));
+    c.call("s3", "read_file", json!({"path": "/a"}));
+    assert!(!c.result().await.is_error);
+}

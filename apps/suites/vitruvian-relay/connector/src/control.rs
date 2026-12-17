@@ -59,6 +59,16 @@ fn reload_agent_as(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     out
 }
 
+/// What `vrelay resume` says when the running vrelay read the rules and still
+/// has access off. The agent only honours a request made after its latest
+/// `shutdown` (and after it started), so the usual causes are a request that
+/// is not after it, and a clock that went backwards.
+pub const RESUME_REFUSED: &str = "rules.toml says resumed, but the running vrelay still has \
+    remote access off, so no tool can reach this Mac. Likely causes: this resume was dated \
+    before (or in the same instant as) the last remote shutdown it is meant to undo, or the \
+    Mac's clock was set back since. Run `vrelay resume` again; if that still does not work, \
+    restart vrelay (quit Vitruvian Desktop Relay and open it again, or log out and back in).";
+
 fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     // Read first: the answer is the reload this signal causes, not one
     // before it.
@@ -70,14 +80,11 @@ fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     }
     match status::wait_for_reload(&cfg.dir, before, Duration::from_secs(5)) {
         // The file says resumed and the agent has read it: if it still has
-        // access off, say so. (An agent from before this check ignores the
-        // request.)
-        Ok(true) if resume && status::loaded_paused(&cfg.dir, now_unix()) != Some(false) => Err(
-            "rules.toml says resumed, but the running vrelay still has remote access \
-                 off, so no tool can reach this Mac. Restart vrelay to apply the rules (quit \
-                 Vitruvian Desktop Relay and open it again, or log out and back in)."
-                .to_string(),
-        ),
+        // access off, say so, with the likely causes and what to do. (An
+        // agent from before this check ignores the request.)
+        Ok(true) if resume && status::loaded_paused(&cfg.dir, now_unix()) != Some(false) => {
+            Err(RESUME_REFUSED.to_string())
+        }
         // A held pause is not "using the rules": say what is going on.
         Ok(true) if status::held(&cfg.dir, now_unix()) => Ok(format!(
             "{what} The running vrelay is using the rules now, but remote access is still off: {}.",

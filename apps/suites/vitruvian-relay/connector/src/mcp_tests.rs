@@ -729,7 +729,16 @@ fn resume_says_plainly_when_the_running_vrelay_still_has_access_off() {
     child.kill().ok();
     child.wait().ok();
     assert!(err.contains("still has remote access off"), "{err}");
-    assert!(err.contains("Restart vrelay"), "{err}");
+    assert_eq!(err, crate::control::RESUME_REFUSED);
+    for want in [
+        "still has remote access off",
+        "before (or in the same instant as) the last remote shutdown",
+        "clock was set back",
+        "Run `vrelay resume` again",
+        "restart vrelay",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
     // rules.toml was resumed, and the request is not left behind for a
     // later reload to act on.
     assert_eq!(std::fs::read_to_string(&path).unwrap(), RULES);
