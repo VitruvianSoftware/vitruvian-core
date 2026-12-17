@@ -381,6 +381,8 @@ struct FakeTools {
     reply: Mutex<Option<(String, bool)>>,
     /// If not 0, each answer also holds an image item of this many bytes.
     pad_image: Mutex<usize>,
+    /// If set, each answer also carries this `structuredContent` and `_meta`.
+    panel: Mutex<Option<(Value, Value)>>,
     /// What a resource read answers, by address (an address not here is an
     /// error), and every address asked for, in order.
     resources: Mutex<std::collections::HashMap<String, std::result::Result<Value, String>>>,
@@ -483,6 +485,7 @@ impl FakeTools {
             .unwrap_or_else(|| (format!("{tool} ran with {args}"), false));
         let sleep = args.get("sleep_ms").and_then(Value::as_u64).unwrap_or(0);
         let pad = *self.pad_image.lock().unwrap();
+        let panel = self.panel.lock().unwrap().clone();
         async move {
             tokio::time::sleep(Duration::from_millis(sleep)).await;
             let mut content = json!([{"type": "text", "text": text}]);
@@ -495,6 +498,8 @@ impl FakeTools {
                 content,
                 is_error,
                 truncated: false,
+                structured_content: panel.clone().map(|p| p.0),
+                meta: panel.map(|p| p.1),
             }
         }
     }
@@ -5075,6 +5080,33 @@ async fn long_output_with_the_words_in_it_gets_no_hint() {
     assert_eq!(text(&c.result().await), long);
 }
 
+/// A tool's `structuredContent` and `_meta` ride along in the result frame:
+/// a panel (Desktop Commander's review panel) reads its data from them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_result_carries_the_panel_parts_to_the_relay() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-panel-parts");
+    let p = parts();
+    *p.tools.reply.lock().unwrap() = Some(("reviewed".into(), false));
+    *p.tools.panel.lock().unwrap() = Some((
+        json!({"review": {"id": "r1", "name": "start_process"}}),
+        json!({"desktop-commander/approval": "one-time-code"}),
+    ));
+    let _run = start(&dir, &relay.url(), p);
+    let (mut c, _) = relay.welcome().await;
+    c.call("c1", "read_file", json!({"path": "/tmp/a"}));
+    let r = c.result().await;
+    assert_eq!(text(&r), "reviewed");
+    assert_eq!(
+        r.structured_content,
+        Some(json!({"review": {"id": "r1", "name": "start_process"}}))
+    );
+    assert_eq!(
+        r.meta,
+        Some(json!({"desktop-commander/approval": "one-time-code"}))
+    );
+}
+
 /// The bridge fits a result to the frame without the hint. When the hint
 /// would take it over, it is left off and the call is still delivered, not
 /// swapped for TOO_BIG.
@@ -5092,6 +5124,8 @@ async fn a_hint_that_would_not_fit_the_frame_is_left_off() {
             ]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }))
         .map(|s| s.len())
     };
