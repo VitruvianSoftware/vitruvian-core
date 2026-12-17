@@ -244,6 +244,16 @@ jobs:
         run: "$DEPLOY_AFFECTED_BIN"
       - if: steps.fast_charts.outputs.affected != 'false'
         uses: ./.github/actions/setup-bazel
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save, so reading the entry here adds nothing to the Actions
+      # cache budget. See the llvm-cache-restore composite for the rationale.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        if: steps.fast_charts.outputs.affected != 'false'
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
       - name: Compute the delivery manifest
         id: manifest
         if: steps.fast_charts.outputs.affected != 'false'
@@ -276,6 +286,15 @@ jobs:
           # legacy workflows actually did, which is how each phase is
           # signed off before the legacy path is deleted.
           retention-days: 30
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always() && (steps.fast_charts.outputs.affected != 'false')
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
 
   # ======== unit: charts → publish ========
   # Declared in tools/charts/BUILD; break-glass target: //tools/charts:publish

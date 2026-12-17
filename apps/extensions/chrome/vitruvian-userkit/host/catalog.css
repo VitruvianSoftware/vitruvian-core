@@ -32,6 +32,31 @@ body {
   font-size: 13px;
   line-height: 1.45;
 }
+.intro {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+.intro[hidden] {
+  display: none;
+}
+.intro-copy {
+  margin: 0;
+  flex: 1;
+}
+.intro-copy strong {
+  color: var(--color-text);
+  font-weight: 500;
+}
+.dismiss-intro {
+  min-width: 24px;
+  padding-inline: 6px;
+}
 .tools {
   position: sticky;
   top: 0;
@@ -56,20 +81,44 @@ body.popup .refresh {
   margin-left: auto;
 }
 .kinds .seg-opt {
-  padding: 6px var(--space-3);
+  padding: 6px var(--space-2);
   font-size: 10px;
+}
+body.dashboard .kinds .seg-opt {
+  padding: 6px var(--space-3);
+}
+.updates-filter[aria-pressed="true"] {
+  color: var(--color-accent-text);
+  border-color: var(--color-accent);
+  background: var(--color-accent-quiet);
 }
 .seg-opt:has(input:focus-visible) {
   outline: 2px solid var(--color-accent-text);
   outline-offset: -2px;
 }
+.tags-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4) var(--space-2);
+}
 .tags {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
-  padding: 0 var(--space-4) var(--space-2);
+}
+/* In the narrow popup, keep tags to a single scrollable row so cards start
+   immediately without being pushed below the fold. */
+body.popup .tags {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  padding-bottom: 2px;
 }
 .tag-filter {
+  flex: none;
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.08em;
@@ -79,11 +128,15 @@ body.popup .refresh {
   background: transparent;
   border: 1px solid var(--color-line);
   cursor: pointer;
+  white-space: nowrap;
 }
 .tag-filter[aria-pressed="true"] {
   color: var(--color-text);
   border-color: var(--color-accent);
   background: var(--color-accent-quiet);
+}
+.clear-tags[hidden] {
+  display: none;
 }
 .status {
   margin: 0;
@@ -148,7 +201,7 @@ body.dashboard .list {
 .card .description {
   margin: 0;
 }
-.labels {
+.card-tags {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-1);
@@ -156,7 +209,10 @@ body.dashboard .list {
   padding: 0;
   list-style: none;
 }
-.labels li {
+.card-tags[hidden] {
+  display: none;
+}
+.card-tags li {
   font-family: var(--font-mono);
   font-size: 10px;
   letter-spacing: 0.06em;
@@ -164,24 +220,59 @@ body.dashboard .list {
   border: 1px solid var(--color-line);
   color: var(--color-text-dim);
 }
-.labels li.review {
-  border-color: var(--color-warn);
+.permissions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-line);
+}
+.permissions[hidden] {
+  display: none;
+}
+.perm-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-warn);
+}
+.perm-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.perm-list li {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border: 1px solid var(--color-warn);
   color: var(--color-text);
+  cursor: help;
 }
 .card footer {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin-top: auto;
 }
 .card .meta {
   flex: 1;
+  min-width: 0;
   font-size: 11px;
   color: var(--color-text-dim);
 }
 .card .try {
   font-size: 12px;
   color: var(--color-accent-text);
+}
+.card .manage[hidden] {
+  display: none;
 }
 .install.installed {
   color: var(--color-ok);
@@ -190,5 +281,74 @@ body.dashboard .list {
 }
 .empty {
   grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
   color: var(--color-text-dim);
+}
+.empty p {
+  margin: 0;
+}
+
+/* ── Install handoff page (install.html) ─────────────────────────────────── */
+body.install-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  box-sizing: border-box;
+}
+.install-card {
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-divider);
+}
+.install-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.install-brand img {
+  display: block;
+  width: 20px;
+  height: 20px;
+}
+.install-title {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--color-text-dim);
+}
+.install-page .status {
+  padding: 0;
+  font-size: 14px;
+  color: var(--color-text);
+}
+.install-page .status.error {
+  color: var(--color-sanguine-text);
+}
+.install-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-dim);
+}
+.install-hint[hidden] {
+  display: none;
+}
+.install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.install-actions[hidden] {
+  display: none;
 }

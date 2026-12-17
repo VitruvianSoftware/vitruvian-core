@@ -125,10 +125,23 @@ pub fn read_env_file(path: &Path) -> Result<HashMap<String, String>, String> {
     Ok(map)
 }
 
-pub fn read_from_env(keys: &[&str]) -> HashMap<String, String> {
+/// Looks up one environment variable by name.
+///
+/// The code never reads the process environment directly: [`run`] passes
+/// [`process_env`], and tests pass their own map. Rust runs a crate's tests
+/// as threads of one process, so tests that set real environment variables
+/// overwrite each other's values mid-run.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The real process environment, for [`run`].
+pub fn process_env(key: &str) -> Option<String> {
+    std::env::var(key).ok()
+}
+
+pub fn read_from_env(keys: &[&str], env: EnvLookup) -> HashMap<String, String> {
     let mut map = HashMap::new();
     for &key in keys {
-        if let Ok(val) = std::env::var(key) {
+        if let Some(val) = env(key) {
             map.insert(key.to_string(), val);
         }
     }
@@ -204,11 +217,11 @@ pub fn render_swift(values: &HashMap<String, String>) -> String {
     out
 }
 
-fn resolve_out_path(config: &Config) -> Result<String, String> {
+fn resolve_out_path(config: &Config, env: EnvLookup) -> Result<String, String> {
     if let Some(ref p) = config.out_path {
         return Ok(p.clone());
     }
-    let ws = std::env::var("BUILD_WORKSPACE_DIRECTORY").map_err(|_| {
+    let ws = env("BUILD_WORKSPACE_DIRECTORY").ok_or_else(|| {
         "error: BUILD_WORKSPACE_DIRECTORY not set and --out not provided".to_string()
     })?;
     Ok(format!(
@@ -217,6 +230,12 @@ fn resolve_out_path(config: &Config) -> Result<String, String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &process_env)
+}
+
+/// [`run`], reading environment variables through `env` instead of the
+/// process environment.
+pub fn run_with_env(args: &[String], env: EnvLookup) -> i32 {
     let config = match parse_args(args) {
         Ok(c) => c,
         Err(e) if e == "__HELP__" => {
@@ -229,7 +248,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    let out_path = match resolve_out_path(&config) {
+    let out_path = match resolve_out_path(&config, env) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
@@ -244,7 +263,7 @@ pub fn run(args: &[String]) -> i32 {
         .collect();
 
     let (values, source_label) = match &config.source {
-        Source::Env => (read_from_env(&all_keys), "environment".to_string()),
+        Source::Env => (read_from_env(&all_keys, env), "environment".to_string()),
         Source::EnvFile(path) => {
             let p = Path::new(path);
             match read_env_file(p) {
@@ -323,22 +342,34 @@ mod tests {
         p
     }
 
+    /// A stand-in environment holding exactly `pairs`, so a test never
+    /// reads or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
+
     #[test]
     fn from_env() {
         let dir = temp_dir("from_env");
         let out = dir.join("GeneratedSecrets.swift");
-        std::env::set_var("GOOGLE_OAUTH_CLIENT_ID", "cid-test");
-        std::env::set_var("GOOGLE_OAUTH_CLIENT_SECRET", "csec-test");
-        std::env::set_var("CAST_CERT_P12_BASE64", "p12-test");
-        std::env::set_var("CAST_CERT_PASSWORD", "pw-test");
-        std::env::set_var("GOOGLE_ENTERPRISE_PROJECT_ID", "proj-test");
+        let env = fake_env(&[
+            ("GOOGLE_OAUTH_CLIENT_ID", "cid-test"),
+            ("GOOGLE_OAUTH_CLIENT_SECRET", "csec-test"),
+            ("CAST_CERT_P12_BASE64", "p12-test"),
+            ("CAST_CERT_PASSWORD", "pw-test"),
+            ("GOOGLE_ENTERPRISE_PROJECT_ID", "proj-test"),
+        ]);
         let args: Vec<String> = vec![
             "prog".into(),
             "--from-env".into(),
             "--out".into(),
             out.to_str().unwrap().into(),
         ];
-        let rc = run(&args);
+        let rc = run_with_env(&args, &env);
         assert_eq!(rc, 0, "run should succeed");
         assert!(out.exists(), "output file should exist");
         let content = fs::read_to_string(&out).unwrap();
@@ -368,18 +399,19 @@ mod tests {
     fn optional_key_omission() {
         let dir = temp_dir("opt_omit");
         let out = dir.join("GeneratedSecrets.swift");
-        std::env::set_var("GOOGLE_OAUTH_CLIENT_ID", "cid2");
-        std::env::set_var("GOOGLE_OAUTH_CLIENT_SECRET", "csec2");
-        std::env::set_var("CAST_CERT_P12_BASE64", "p122");
-        std::env::set_var("CAST_CERT_PASSWORD", "pw2");
-        std::env::remove_var("GOOGLE_ENTERPRISE_PROJECT_ID");
+        let env = fake_env(&[
+            ("GOOGLE_OAUTH_CLIENT_ID", "cid2"),
+            ("GOOGLE_OAUTH_CLIENT_SECRET", "csec2"),
+            ("CAST_CERT_P12_BASE64", "p122"),
+            ("CAST_CERT_PASSWORD", "pw2"),
+        ]);
         let args: Vec<String> = vec![
             "prog".into(),
             "--from-env".into(),
             "--out".into(),
             out.to_str().unwrap().into(),
         ];
-        let rc = run(&args);
+        let rc = run_with_env(&args, &env);
         assert_eq!(rc, 0);
         let content = fs::read_to_string(&out).unwrap();
         assert!(
@@ -544,5 +576,33 @@ GOOGLE_ENTERPRISE_PROJECT_ID='proj-val'
             "got:\n{out}"
         );
         assert!(out.ends_with("}\n"));
+    }
+
+    #[test]
+    fn default_out_path_comes_from_workspace_env() {
+        let config = Config {
+            out_path: None,
+            source: Source::Env,
+        };
+        let env = fake_env(&[("BUILD_WORKSPACE_DIRECTORY", "/ws")]);
+        assert_eq!(
+            resolve_out_path(&config, &env).unwrap(),
+            "/ws/apps/desktop/vitruvian-speaker/Sources/VitruvianSpeakerCore/GeneratedSecrets.swift"
+        );
+        assert!(resolve_out_path(&config, &fake_env(&[])).is_err());
+    }
+
+    /// Guards the flake fixed here: tests run as threads of one process, so
+    /// any test that changes the real environment races every other test.
+    /// Pass a `fake_env` to `run_with_env` instead.
+    #[test]
+    fn nothing_here_changes_the_process_environment() {
+        let source = include_str!("lib.rs");
+        for call in [["set", "_var("].concat(), ["remove", "_var("].concat()] {
+            assert!(
+                !source.contains(&call),
+                "lib.rs calls `{call}`; inject the environment instead"
+            );
+        }
     }
 }

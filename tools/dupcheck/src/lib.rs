@@ -208,33 +208,27 @@ pub fn run(repo_root: &Path, args: &[String], out: &mut dyn Write, err: &mut dyn
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
-    use std::sync::RwLock;
 
-    static GIT_ENV_LOCK: RwLock<()> = RwLock::new(());
+    /// Gives every git that dupcheck starts on this test's thread the
+    /// variables in `vars`, until dropped. The process environment is
+    /// shared by all tests running at once, so it is never touched.
+    struct GitEnvGuard;
 
-    struct EnvGuard {
-        saved: Vec<(&'static str, Option<String>)>,
-    }
-
-    impl EnvGuard {
-        fn set(vars: &[(&'static str, &'static str)]) -> Self {
-            let mut saved = Vec::with_capacity(vars.len());
-            for &(k, v) in vars {
-                saved.push((k, std::env::var(k).ok()));
-                std::env::set_var(k, v);
-            }
-            Self { saved }
+    impl GitEnvGuard {
+        fn set(vars: &[(&str, &str)]) -> Self {
+            crate::git::TEST_GIT_ENV.with(|e| {
+                *e.borrow_mut() = vars
+                    .iter()
+                    .map(|(k, v)| (k.to_string(), v.to_string()))
+                    .collect();
+            });
+            Self
         }
     }
 
-    impl Drop for EnvGuard {
+    impl Drop for GitEnvGuard {
         fn drop(&mut self) {
-            for (k, prev) in self.saved.iter().rev() {
-                match prev {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
+            crate::git::TEST_GIT_ENV.with(|e| e.borrow_mut().clear());
         }
     }
 
@@ -305,11 +299,6 @@ mod tests {
         }
 
         fn run_cli(&self, args: &[&str]) -> (i32, String, String) {
-            let _guard = GIT_ENV_LOCK.read().unwrap_or_else(|e| e.into_inner());
-            self.run_cli_unlocked(args)
-        }
-
-        fn run_cli_unlocked(&self, args: &[&str]) -> (i32, String, String) {
             let argv: Vec<String> = args.iter().map(|s| (*s).to_string()).collect();
             let mut out = Vec::new();
             let mut err = Vec::new();
@@ -537,14 +526,13 @@ pub fn unique_to_app2() {}
         let head = repo.commit_all("add copies");
 
         let range = format!("{base}...{head}");
-        let _lock = GIT_ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
-        let _env = EnvGuard::set(&[
+        let _env = GitEnvGuard::set(&[
             ("GIT_CONFIG_COUNT", "1"),
             ("GIT_CONFIG_KEY_0", "color.ui"),
             ("GIT_CONFIG_VALUE_0", "always"),
         ]);
 
-        let (code, stdout, stderr) = repo.run_cli_unlocked(&["--diff", &range, "--strict"]);
+        let (code, stdout, stderr) = repo.run_cli(&["--diff", &range, "--strict"]);
         assert_eq!(code, 1, "stderr: {stderr}; stdout: {stdout}");
         assert!(stdout.contains("apps/demo/src/modfile.rs:4-18"), "{stdout}");
         assert!(stdout.contains("apps/demo/src/newfile.rs:1-15"), "{stdout}");

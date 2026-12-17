@@ -65,6 +65,200 @@ pub fn resource_job(v: &Value) -> Value {
     matches[0].clone()
 }
 
+/// The `extraScrapeConfigs` job named `name`.
+pub fn scrape_job(v: &Value, name: &str) -> Value {
+    let raw = v
+        .get("extraScrapeConfigs")
+        .and_then(Value::as_str)
+        .expect("missing extraScrapeConfigs string");
+    let jobs = yaml::parse_doc(raw).expect("failed to parse extraScrapeConfigs YAML");
+    let matches: Vec<&Value> = jobs
+        .as_array()
+        .expect("expected extraScrapeConfigs to be a YAML list")
+        .iter()
+        .filter(|j| j.get("job_name").and_then(Value::as_str) == Some(name))
+        .collect();
+    assert_eq!(matches.len(), 1, "expected exactly 1 {name} job");
+    matches[0].clone()
+}
+
+/// Every `static_configs` target of a scrape job, with that group's labels.
+pub fn static_targets(job: &Value) -> Vec<(String, Value)> {
+    let mut out = Vec::new();
+    for sc in job
+        .get("static_configs")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let labels = sc.get("labels").cloned().unwrap_or(Value::Null);
+        for t in sc
+            .get("targets")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            out.push((t.to_string(), labels.clone()));
+        }
+    }
+    out
+}
+
+/// The host of a probe URL: `https://k8s-api.lab.ipv1337.dev:6443/livez`
+/// gives `k8s-api.lab.ipv1337.dev`.
+pub fn url_host(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    authority.split(':').next().unwrap_or(authority)
+}
+
+/// True if this YAML text defines an HTTPRoute, directly (`kind: HTTPRoute`)
+/// or through a chart's values (`httpRoute:` / `httproute:`), not merely
+/// mentions one in a comment.
+pub fn defines_http_route(text: &str) -> bool {
+    text.lines().any(|l| {
+        let t = l.trim_start();
+        !t.starts_with('#')
+            && (t.trim_end() == "kind: HTTPRoute"
+                || t.starts_with("httpRoute:")
+                || t.starts_with("httproute:"))
+    })
+}
+
+/// Every hostname in every `hostnames:` list in this YAML text, at any depth
+/// (so a route inside a Helm values string counts too). A Go-template
+/// hostname (`{{ ... }}`) is skipped: it is not a name anyone can probe.
+pub fn route_hostnames(text: &str) -> Vec<String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let t = line.trim_start();
+        i += 1;
+        if t.starts_with('#') || t.trim_end() != "hostnames:" {
+            continue;
+        }
+        let key_indent = line.len() - t.len();
+        while i < lines.len() {
+            let l = lines[i];
+            let lt = l.trim_start();
+            if lt.is_empty() || lt.starts_with('#') {
+                i += 1;
+                continue;
+            }
+            let indent = l.len() - lt.len();
+            let Some(item) = lt.strip_prefix("- ") else {
+                break;
+            };
+            if indent < key_indent {
+                break;
+            }
+            let host = item
+                .split(" #")
+                .next()
+                .unwrap_or(item)
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'');
+            if !host.contains("{{") && !host.is_empty() {
+                out.push(host.to_string());
+            }
+            i += 1;
+        }
+    }
+    out
+}
+
+/// The hosts a probe job's targets point at.
+pub fn probed_hosts(v: &Value, job: &str) -> std::collections::HashSet<String> {
+    static_targets(&scrape_job(v, job))
+        .into_iter()
+        .map(|(t, _)| url_host(&t).to_string())
+        .collect()
+}
+
+/// (host, file) for every hostname of every HTTPRoute-defining YAML file
+/// under `dir`. Parked components (`*.disabled`) are not deployed, so they
+/// are not read.
+pub fn route_hosts_under(dir: &std::path::Path) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for f in files_under(dir) {
+        let is_yaml = f
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e == "yaml" || e == "yml");
+        if !is_yaml {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        if !defines_http_route(&text) {
+            continue;
+        }
+        for h in route_hostnames(&text) {
+            out.push((h, f.display().to_string()));
+        }
+    }
+    out
+}
+
+/// Route hostnames no probe job covers, as "host (file): why" lines. A
+/// *.lab.ipv1337.dev name is tailnet-only, so it must be a blackbox-tailnet
+/// target; any other name must be a blackbox-http target.
+pub fn uncovered(
+    routes: &[(String, String)],
+    public: &std::collections::HashSet<String>,
+    tailnet: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    routes
+        .iter()
+        .filter_map(|(h, f)| {
+            if h.ends_with(".lab.ipv1337.dev") {
+                (!tailnet.contains(h)).then(|| format!("{h} ({f}): not a blackbox-tailnet target"))
+            } else {
+                (!public.contains(h)).then(|| format!("{h} ({f}): not a blackbox-http target"))
+            }
+        })
+        .collect()
+}
+
+/// The source tree's root, found through this package's applicationset.yaml:
+/// under Bazel that is a runfiles symlink to the real file. None when the
+/// file is a copy (remote execution), so there is no tree to walk.
+pub fn source_root() -> Option<std::path::PathBuf> {
+    let p = yaml::resolve_data_path(PKG_DIR, "applicationset.yaml");
+    let real = std::fs::canonicalize(p).ok()?;
+    let pkg = real.parent()?;
+    pkg.ends_with(PKG_DIR)
+        .then(|| pkg.ancestors().nth(PKG_DIR.split('/').count()))
+        .flatten()
+        .map(std::path::Path::to_path_buf)
+}
+
+/// Every file under `dir` (recursively), sorted. Follows symlinks, as Bazel
+/// runfiles are symlinks to the source files.
+pub fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p.is_file() {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// Evaluate a Prometheus anchored regex (`fullmatch`) supporting `.`, `.*`, `.+`, and literals.
 pub fn prometheus_regex_fullmatch(pattern: &str, text: &str) -> bool {
     let p_chars: Vec<char> = pattern
@@ -113,6 +307,63 @@ fn match_here(p: &[char], pi: usize, t: &[char], ti: usize) -> bool {
 
 fn char_matches(pat: char, ch: char) -> bool {
     pat == '.' || pat == ch
+}
+
+/// The alerting rule named `alert`, from any group of `alerting_rules.yml`.
+pub fn alert_rule(v: &Value, alert: &str) -> Option<Value> {
+    v.pointer("/serverFiles/alerting_rules.yml/groups")?
+        .as_array()?
+        .iter()
+        .filter_map(|g| g.get("rules").and_then(Value::as_array))
+        .flatten()
+        .find(|r| r.get("alert").and_then(Value::as_str) == Some(alert))
+        .cloned()
+}
+
+/// The `"hosts"` block of a Headscale HuJSON policy, as name → address with
+/// any `/32` suffix removed. A line-level read: it takes `"name": "addr"`
+/// pairs up to the block's closing brace and ignores `//` comments.
+pub fn policy_hosts(hujson: &str) -> std::collections::BTreeMap<String, String> {
+    let mut out = std::collections::BTreeMap::new();
+    let mut lines = hujson
+        .lines()
+        .skip_while(|l| !l.trim_start().starts_with("\"hosts\""));
+    if lines.next().is_none() {
+        return out;
+    }
+    for line in lines {
+        let line = line.split("//").next().unwrap_or("").trim();
+        if line.starts_with('}') {
+            break;
+        }
+        let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+        if let [name, addr] = quoted[..] {
+            let addr = addr.strip_suffix("/32").unwrap_or(addr);
+            out.insert(name.to_string(), addr.to_string());
+        }
+    }
+    out
+}
+
+/// The tailnet IPs HeadscalePinnedNodeOffline watches, read two ways from
+/// its expr: the `ip=~"a|b|c"` alternatives of the offline check, and the
+/// `ip="x"` of each absent() check. Both must name every pinned node.
+pub fn pinned_node_alert_ips(expr: &str) -> (Vec<String>, Vec<String>) {
+    let mut regex_ips = Vec::new();
+    let mut absent_ips = Vec::new();
+    for (i, _) in expr.match_indices("ip=~\"") {
+        let rest = &expr[i + 5..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        regex_ips.extend(rest[..end].split('|').map(str::to_string));
+    }
+    for (i, _) in expr.match_indices("absent(headscale_node_online{ip=\"") {
+        let rest = &expr[i + "absent(headscale_node_online{ip=\"".len()..];
+        let end = rest.find('"').unwrap_or(rest.len());
+        absent_ips.push(rest[..end].to_string());
+    }
+    regex_ips.sort();
+    absent_ips.sort();
+    (regex_ips, absent_ips)
 }
 
 #[cfg(test)]
@@ -359,5 +610,242 @@ mod tests {
                 "rule {rec} references node_namespace_pod_container"
             );
         }
+    }
+
+    // ── HeadscalePinnedNodeOffline vs the policy's pinned hosts ──
+    // (the cross-check against the real policy.hujson is
+    // pinned_node_ips_test, which reads the source tree; see the BUILD)
+
+    #[test]
+    fn test_policy_hosts_reads_the_hosts_block_only() {
+        let policy = r#"{
+  "groups": { "group:x": ["a@"] },
+  "hosts": {
+    // a comment with "quoted": "words"
+    "fedora": "100.64.0.7/32",
+    "nuc9i5": "100.64.0.129/32" // trailing
+  },
+  "tagOwners": { "tag:y": ["b@"] }
+}"#;
+        let hosts = policy_hosts(policy);
+        assert_eq!(
+            hosts.into_iter().collect::<Vec<_>>(),
+            vec![
+                ("fedora".to_string(), "100.64.0.7".to_string()),
+                ("nuc9i5".to_string(), "100.64.0.129".to_string()),
+            ]
+        );
+        assert!(policy_hosts("{}").is_empty());
+    }
+
+    #[test]
+    fn test_pinned_node_alert_ips_reads_both_checks() {
+        let expr = r#"max by (ip) (headscale_node_online{ip=~"10.0.0.1|10.0.0.2"}) == 0
+  or (absent(headscale_node_online{ip="10.0.0.2"}) and on() (max(headscale_key_exporter_up) == 1))
+  or (absent(headscale_node_online{ip="10.0.0.1"}) and on() (max(headscale_key_exporter_up) == 1))"#;
+        let (regex_ips, absent_ips) = pinned_node_alert_ips(expr);
+        assert_eq!(regex_ips, vec!["10.0.0.1", "10.0.0.2"]);
+        assert_eq!(absent_ips, vec!["10.0.0.1", "10.0.0.2"]);
+    }
+
+    #[test]
+    fn test_pinned_node_alert_matches_by_ip_not_name() {
+        // A re-registered node comes back under a suffixed name while its
+        // stale entry keeps the bare one, so matching by name pages for a
+        // healthy node. The tailnet IP is what stays pinned.
+        let rule = alert_rule(&load_values(), "HeadscalePinnedNodeOffline")
+            .expect("missing HeadscalePinnedNodeOffline rule");
+        let expr = rule.get("expr").and_then(Value::as_str).unwrap_or("");
+        assert!(
+            !expr.contains("name="),
+            "expr still matches by name:\n{expr}"
+        );
+        assert!(
+            !expr.contains("by (name)"),
+            "expr still groups by name:\n{expr}"
+        );
+        let (regex_ips, absent_ips) = pinned_node_alert_ips(expr);
+        assert_eq!(
+            regex_ips.len(),
+            3,
+            "expected 3 pinned IPs in ip=~: {regex_ips:?}"
+        );
+        assert_eq!(regex_ips, absent_ips, "offline and absent checks disagree");
+        for field in ["summary", "description"] {
+            let text = rule
+                .pointer(&format!("/annotations/{field}"))
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            assert!(
+                text.contains("$labels.ip"),
+                "{field} should name $labels.ip"
+            );
+            assert!(
+                !text.contains("$labels.name"),
+                "{field} uses $labels.name, which the expr drops"
+            );
+        }
+    }
+
+    // ── Endpoint coverage helpers (the walk is http_route_coverage_test) ──
+
+    #[test]
+    fn test_uncovered_reports_a_missing_host_in_the_right_job() {
+        let routes = vec![
+            ("a.ipv1337.dev".to_string(), "x.yaml".to_string()),
+            ("b.lab.ipv1337.dev".to_string(), "y.yaml".to_string()),
+            ("c.lab.ipv1337.dev".to_string(), "y.yaml".to_string()),
+        ];
+        // b is probed, but publicly: a tailnet-only name needs the tailnet job.
+        let public: HashSet<String> = ["a.ipv1337.dev", "b.lab.ipv1337.dev"]
+            .map(String::from)
+            .into();
+        let tailnet: HashSet<String> = ["c.lab.ipv1337.dev"].map(String::from).into();
+        assert_eq!(
+            uncovered(&routes, &public, &tailnet),
+            vec!["b.lab.ipv1337.dev (y.yaml): not a blackbox-tailnet target".to_string()]
+        );
+        assert!(uncovered(&routes, &public, &public.union(&tailnet).cloned().collect()).is_empty());
+    }
+
+    #[test]
+    fn test_route_hostnames_reads_plain_and_nested_routes() {
+        let text = r#"
+kind: HTTPRoute
+spec:
+  # hostnames: commented.example
+  hostnames:
+    - one.ipv1337.dev
+    - "two.ipv1337.dev"  # a comment
+  rules: []
+---
+values: |
+  httpRoute:
+    hostnames:
+    - three.vitruviansoftware.dev
+    - '{{ .Values.hostname }}'
+    parentRefs: []
+"#;
+        assert!(defines_http_route(text));
+        assert_eq!(
+            route_hostnames(text),
+            vec![
+                "one.ipv1337.dev",
+                "two.ipv1337.dev",
+                "three.vitruviansoftware.dev"
+            ]
+        );
+        assert!(!defines_http_route("# kind: HTTPRoute\nkind: Service\n"));
+    }
+
+    #[test]
+    fn test_url_host() {
+        assert_eq!(
+            url_host("https://k8s-api.lab.ipv1337.dev:6443/livez"),
+            "k8s-api.lab.ipv1337.dev"
+        );
+        assert_eq!(url_host("https://a.example/"), "a.example");
+        assert_eq!(url_host("https://a.example"), "a.example");
+        assert_eq!(url_host("https://a.example?x=1"), "a.example");
+    }
+
+    // ── Probe targets: module, namespace and PagerDuty service ────────────
+
+    fn blackbox_modules(module_yaml: &Value) -> HashMap<String, Value> {
+        module_yaml
+            .get("modules")
+            .and_then(Value::as_object)
+            .expect("missing modules")
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    }
+
+    fn public_blackbox_modules() -> HashMap<String, Value> {
+        let path = yaml::resolve_data_path(
+            "gitops/argocd/platform/blackbox-exporter",
+            "applicationset.yaml",
+        );
+        let docs = yaml::parse_all(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let values = docs[0]
+            .pointer("/spec/template/spec/source/helm/values")
+            .and_then(Value::as_str)
+            .expect("missing blackbox helm values");
+        let v = yaml::parse_doc(values).unwrap();
+        blackbox_modules(v.get("config").expect("missing config"))
+    }
+
+    fn tailnet_blackbox_modules() -> HashMap<String, Value> {
+        let path = yaml::resolve_data_path(
+            "gitops/argocd/platform/blackbox-exporter/tailnet",
+            "configmap.yaml",
+        );
+        let docs = yaml::parse_all(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let cfg = docs[0]
+            .pointer("/data/blackbox.yml")
+            .and_then(Value::as_str)
+            .expect("missing data.blackbox.yml");
+        blackbox_modules(&yaml::parse_doc(cfg).unwrap())
+    }
+
+    fn assert_targets_labelled(job: &str, modules: &HashMap<String, Value>) {
+        let v = load_values();
+        let targets = static_targets(&scrape_job(&v, job));
+        assert!(!targets.is_empty(), "{job} has no targets");
+        for (t, labels) in targets {
+            let module = labels.get("__param_module").and_then(Value::as_str);
+            assert!(
+                module.is_some_and(|m| modules.contains_key(m)),
+                "{job} target {t}: __param_module {module:?} is not a module its exporter defines ({:?})",
+                modules.keys().collect::<Vec<_>>()
+            );
+            for key in ["namespace", "pagerduty_service"] {
+                assert!(
+                    labels
+                        .get(key)
+                        .and_then(Value::as_str)
+                        .is_some_and(|s| !s.is_empty()),
+                    "{job} target {t} has no {key} label"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_public_probe_targets_are_labelled() {
+        assert_targets_labelled("blackbox-http", &public_blackbox_modules());
+    }
+
+    #[test]
+    fn test_tailnet_probe_targets_are_labelled() {
+        assert_targets_labelled("blackbox-tailnet", &tailnet_blackbox_modules());
+    }
+
+    #[test]
+    fn test_tailnet_probes_go_through_the_tailscale_proxy() {
+        // A module without the proxy would probe from the cluster network,
+        // which is exactly the view the public prober already has.
+        for (name, m) in tailnet_blackbox_modules() {
+            assert_eq!(
+                m.pointer("/http/proxy_url").and_then(Value::as_str),
+                Some("http://127.0.0.1:1056"),
+                "tailnet module {name} does not use the sidecar's HTTP proxy"
+            );
+        }
+        let v = load_values();
+        let job = scrape_job(&v, "blackbox-tailnet");
+        let addr = job
+            .get("relabel_configs")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .find(|r| r.get("target_label").and_then(Value::as_str) == Some("__address__"))
+            .and_then(|r| r.get("replacement"))
+            .and_then(Value::as_str);
+        assert_eq!(
+            addr,
+            Some("blackbox-exporter-tailnet.headscale.svc.cluster.local:9115")
+        );
+        assert!(probed_hosts(&v, "blackbox-tailnet").contains("k8s-api.lab.ipv1337.dev"));
     }
 }

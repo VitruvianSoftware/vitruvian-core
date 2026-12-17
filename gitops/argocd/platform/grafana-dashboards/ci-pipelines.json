@@ -25,6 +25,950 @@
       }
     },
     {
+      "id": 18,
+      "type": "row",
+      "title": "Queue targets",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 3
+      }
+    },
+    {
+      "id": 19,
+      "type": "text",
+      "title": "About the queue targets",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 4
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "**What this is.** The merge queue's targets from section 5 of `docs/engineering/ci-cd-approach.md`, as far as GitHub's run and job events can show them. A red line is the target for the end of phase 1. The `//tools/merge-queue-stats` reports decide whether a target is met; this row is the trend between two readings. Its data starts on 17 December 2026 (UTC).\n\n**Not here.** The **ejection rate**: when the targets were set, 47 of the 104 ejections had no run at all (GitHub could not build the merge commit) and 40 were a Mac job that no runner took, which ends as cancelled. Failed runs, as in *Failure rate per stage* in the row below, show only the rest. **Cost per developer merge**: these events cannot tell a developer's pull request from a release or dependency bot's. Read both with the reports.\n\n**Counted a little differently from the reports.** Pull requests are counted as they close, merged or not (24 of 991 closed without merging between 2 and 16 December 2026). Queue run time is one workflow's, where the target is for the whole entry. A job's type of runner comes from its `runs-on` labels."
+      }
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Runner wait in the queue, Linux, p90 (previous 24h)",
+      "description": "How long a merge-queue job waited for a Linux runner, from GitHub creating the job to a runner starting it: the wait that 9 in 10 jobs stayed under, over the 24 hours before each point. Jobs no runner took (skipped, or cancelled while waiting) are left out. Target after phase 1: 5 minutes for all Linux jobs together (the red line); it was 6.3 minutes when the targets were set.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 360.0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "All Linux (the target)"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "All Linux (the target)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Linux (homelab)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Linux"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.9, sum by (le) (max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"}[1d]) - (cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"} offset 1d or max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"}[1d]) * 0)))",
+          "legendFormat": "All Linux (the target)",
+          "refId": "A"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.9, sum by (le, ci_runner) (max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"}[1d]) - (cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"} offset 1d or max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"linux_.*\"}[1d]) * 0)))",
+          "legendFormat": "{{ci_runner}}",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "Runner wait in the queue, Mac, p90 (previous 24h)",
+      "description": "How long a merge-queue job waited for a Mac runner: the wait that 9 in 10 jobs stayed under, over the 24 hours before each point. Jobs no runner took are left out, so Mac jobs cancelled while still waiting do not show here; the runners report counts those. Target after phase 1: 15 minutes (the red line); it was 21.4 minutes when the targets were set.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 900
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 1080.0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Linux (homelab)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Linux"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "histogram_quantile(0.9, sum by (le, ci_runner) (max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"mac_.*\"}[1d]) - (cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"mac_.*\"} offset 1d or max_over_time(cicd_pool_duration_seconds_bucket{ci_span_type=\"queue\", ci_trigger=\"merge_queue\", ci_runner=~\"mac_.*\"}[1d]) * 0)))",
+          "legendFormat": "{{ci_runner}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 22,
+      "type": "timeseries",
+      "title": "Slowest merge-queue workflow, p90 run time (previous 24h)",
+      "description": "Of the workflows that ran in the merge queue and passed, the run time of the slowest one at p90, over the 24 hours before each point. The target is for a whole queue entry, from its first run starting to its last one ending: 5 minutes after phase 1 (the red line), 30.9 when the targets were set. An entry takes at least as long as its slowest workflow, so this line has to come under the target first. *Merge-queue run time by workflow* in the Speed row names the workflows.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 11
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 300
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 360.0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "slowest workflow"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Slowest workflow"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "max(histogram_quantile(0.9, sum by (le, cicd_pipeline_name) (max_over_time(cicd_duration_seconds_bucket{ci_span_type=\"run\", ci_trigger=\"merge_queue\", status_code=\"STATUS_CODE_OK\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\"}[1d]) - (cicd_duration_seconds_bucket{ci_span_type=\"run\", ci_trigger=\"merge_queue\", status_code=\"STATUS_CODE_OK\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\"} offset 1d or max_over_time(cicd_duration_seconds_bucket{ci_span_type=\"run\", ci_trigger=\"merge_queue\", status_code=\"STATUS_CODE_OK\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\"}[1d]) * 0))))",
+          "legendFormat": "slowest workflow",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 23,
+      "type": "timeseries",
+      "title": "Workflow runs per closed pull request (previous 7 days)",
+      "description": "Every workflow run that finished in the 7 days before each point, whatever started it and however it ended, divided by the pull requests closed in the same days. Target after phase 1: 40 per landed pull request (the red line); it was 76 when the targets were set, 35 of them runs that ended as skipped.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 19
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 40
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 48.0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "runs per pull request"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Runs per pull request"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "text"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum(max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow!~\"cicd-telemetry smoke.*\"}[7d]) - (cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow!~\"cicd-telemetry smoke.*\"} offset 7d or max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow!~\"cicd-telemetry smoke.*\"}[7d]) * 0)) / clamp_min(sum(max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"}[7d]) - (cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"} offset 7d or max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"}[7d]) * 0)), 1)",
+          "legendFormat": "runs per pull request",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 24,
+      "type": "timeseries",
+      "title": "Jobs that took a runner, per queue entry (previous 7 days)",
+      "description": "Jobs a runner picked up for merge-queue runs in the 7 days before each point, by type of runner, divided by the queue entries built in the same days (one CI run each). Skipped jobs take no runner and are left out. Target after phase 1: 3 on Linux (the red line, for the two Linux bands together), plus Mac jobs only when a Mac is needed. When the targets were set an entry took 28 on average: 10.3 on our own Linux runners, 16.8 on GitHub's, 1.3 on a Mac.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 19
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "min": 0,
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "transparent",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 3
+              }
+            ]
+          },
+          "custom": {
+            "thresholdsStyle": {
+              "mode": "line"
+            },
+            "axisSoftMax": 3.6,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "fillOpacity": 60,
+            "lineWidth": 1
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Linux (homelab)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Linux"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "sum by (ci_runner) (max_over_time(cicd_pool_calls_total{ci_span_type=\"job\", ci_trigger=\"merge_queue\", ci_runner!=\"none\"}[7d]) - (cicd_pool_calls_total{ci_span_type=\"job\", ci_trigger=\"merge_queue\", ci_runner!=\"none\"} offset 7d or max_over_time(cicd_pool_calls_total{ci_span_type=\"job\", ci_trigger=\"merge_queue\", ci_runner!=\"none\"}[7d]) * 0)) / on() group_left() clamp_min(sum(max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"CI\", ci_trigger=\"merge_queue\", ci_retry=\"false\"}[7d]) - (cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"CI\", ci_trigger=\"merge_queue\", ci_retry=\"false\"} offset 7d or max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"CI\", ci_trigger=\"merge_queue\", ci_retry=\"false\"}[7d]) * 0)), 1)",
+          "legendFormat": "{{ci_runner}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 25,
+      "type": "timeseries",
+      "title": "Runner minutes per closed pull request (previous 7 days)",
+      "description": "Minutes jobs spent on a runner, from the runner starting a job to the job ending, in the 7 days before each point, by type of runner, divided by the pull requests closed in the same days. Every run counts, whatever started it. It was about 190 minutes per landed pull request when the targets were set. The target (325 minutes after phase 1) is per developer merge, which these events cannot count, so there is no line: read it with the runners report.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "interval": "30m",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 19
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "m",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "fillOpacity": 60,
+            "lineWidth": 1
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Linux (homelab)"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "linux_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Linux"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#00a888"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mac_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Mac"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#d28e05"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "GitHub-hosted Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e24d8b"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "windows_self_hosted"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Our own Windows"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": ["lastNotNull"]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "editorMode": "code",
+          "expr": "(sum by (ci_runner) (max_over_time(cicd_pool_duration_seconds_sum{ci_span_type=\"job\", ci_runner!=\"none\"}[7d]) - (cicd_pool_duration_seconds_sum{ci_span_type=\"job\", ci_runner!=\"none\"} offset 7d or max_over_time(cicd_pool_duration_seconds_sum{ci_span_type=\"job\", ci_runner!=\"none\"}[7d]) * 0)) - sum by (ci_runner) (max_over_time(cicd_pool_duration_seconds_sum{ci_span_type=\"queue\", ci_runner!=\"none\"}[7d]) - (cicd_pool_duration_seconds_sum{ci_span_type=\"queue\", ci_runner!=\"none\"} offset 7d or max_over_time(cicd_pool_duration_seconds_sum{ci_span_type=\"queue\", ci_runner!=\"none\"}[7d]) * 0))) / 60 / on() group_left() clamp_min(sum(max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"}[7d]) - (cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"} offset 7d or max_over_time(cicd_pool_calls_total{ci_span_type=\"run\", ci_workflow=\"prune-pr-caches\", ci_trigger=\"branch\"}[7d]) * 0)), 1)",
+          "legendFormat": "{{ci_runner}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
       "id": 13,
       "type": "row",
       "title": "CI stage split (PR / merge queue / main)",
@@ -33,7 +977,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 3
+        "y": 27
       },
       "panels": [
         {
@@ -44,7 +988,7 @@
             "h": 7,
             "w": 24,
             "x": 0,
-            "y": 4
+            "y": 28
           },
           "options": {
             "mode": "markdown",
@@ -65,7 +1009,7 @@
             "h": 8,
             "w": 8,
             "x": 0,
-            "y": 11
+            "y": 35
           },
           "fieldConfig": {
             "defaults": {
@@ -162,7 +1106,7 @@
             "h": 8,
             "w": 8,
             "x": 8,
-            "y": 11
+            "y": 35
           },
           "fieldConfig": {
             "defaults": {
@@ -260,7 +1204,7 @@
             "h": 8,
             "w": 8,
             "x": 16,
-            "y": 11
+            "y": 35
           },
           "fieldConfig": {
             "defaults": {
@@ -372,7 +1316,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 4
+        "y": 28
       },
       "panels": []
     },
@@ -389,7 +1333,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 5
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -429,7 +1373,7 @@
       "id": 4,
       "type": "timeseries",
       "title": "Runner wait p95 vs job time p95",
-      "description": "Time jobs spend waiting for a runner, next to the time they spend running. Each point covers the previous $window (dropdown), because CI runs are sparse. All workflows: GitHub's job events don't carry the workflow name, so the Workflow filter doesn't apply here.",
+      "description": "Time jobs spend waiting for a runner, next to their whole time from created to finished, the wait included. Jobs no runner took (skipped, or cancelled while waiting) are counted too, so the wait here is not the wait of the jobs that ran: the Queue targets row leaves those out and splits the wait by type of runner. Each point covers the previous $window (dropdown), because CI runs are sparse. All workflows: GitHub's job events don't carry the workflow name, so the Workflow filter doesn't apply here.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -438,7 +1382,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 5
+        "y": 29
       },
       "fieldConfig": {
         "defaults": {
@@ -467,7 +1411,7 @@
           },
           "editorMode": "code",
           "expr": "histogram_quantile(0.95, sum by (le) (max_over_time(cicd_duration_seconds_bucket{ci_span_type=\"job\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\", ci_trigger=~\"$trigger\"}[$window]) - (cicd_duration_seconds_bucket{ci_span_type=\"job\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\", ci_trigger=~\"$trigger\"} offset $window or max_over_time(cicd_duration_seconds_bucket{ci_span_type=\"job\", cicd_pipeline_name!~\"cicd-telemetry smoke.*\", ci_trigger=~\"$trigger\"}[$window]) * 0)))",
-          "legendFormat": "running",
+          "legendFormat": "created to finished",
           "range": true,
           "instant": false,
           "refId": "B"
@@ -487,7 +1431,7 @@
         "h": 9,
         "w": 8,
         "x": 0,
-        "y": 13
+        "y": 37
       },
       "fieldConfig": {
         "defaults": {
@@ -531,7 +1475,7 @@
         "h": 9,
         "w": 8,
         "x": 8,
-        "y": 13
+        "y": 37
       },
       "fieldConfig": {
         "defaults": {
@@ -575,7 +1519,7 @@
         "h": 9,
         "w": 8,
         "x": 16,
-        "y": 13
+        "y": 37
       },
       "fieldConfig": {
         "defaults": {
@@ -615,7 +1559,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 46
       },
       "panels": []
     },
@@ -632,7 +1576,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 23
+        "y": 47
       },
       "fieldConfig": {
         "defaults": {
@@ -669,7 +1613,7 @@
         "h": 8,
         "w": 6,
         "x": 12,
-        "y": 23
+        "y": 47
       },
       "fieldConfig": {
         "defaults": {
@@ -714,7 +1658,7 @@
         "h": 8,
         "w": 6,
         "x": 18,
-        "y": 23
+        "y": 47
       },
       "fieldConfig": {
         "defaults": {
@@ -758,7 +1702,7 @@
         "h": 9,
         "w": 24,
         "x": 0,
-        "y": 31
+        "y": 55
       },
       "options": {},
       "fieldConfig": {

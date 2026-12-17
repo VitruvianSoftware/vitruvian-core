@@ -182,12 +182,21 @@ fn capture_stdout(cmd: &str, args: &[&str], stderr: Stdio) -> String {
     }
 }
 
-fn qualify_stack_args(args: &mut Vec<String>) {
-    let org = match std::env::var("PULUMI_ORG") {
-        Ok(o) if !o.is_empty() => o,
+/// Reads one environment variable. [`qualify_stack_args`] takes one so its
+/// tests can pass their own values: Rust runs a crate's tests as threads of
+/// one process, which share a single environment.
+type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn process_env(name: &str) -> Option<String> {
+    std::env::var(name).ok()
+}
+
+fn qualify_stack_args(args: &mut Vec<String>, env: EnvLookup) {
+    let org = match env("PULUMI_ORG") {
+        Some(o) if !o.is_empty() => o,
         _ => return,
     };
-    let backend = std::env::var("PULUMI_BACKEND_URL").unwrap_or_default();
+    let backend = env("PULUMI_BACKEND_URL").unwrap_or_default();
     if !(backend.starts_with("https://") || backend.starts_with("http://")) {
         return;
     }
@@ -304,7 +313,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // --- PULUMI_ORG stack qualification ---
-    qualify_stack_args(&mut extra_args);
+    qualify_stack_args(&mut extra_args, &process_env);
 
     // --- Non-interactive injection ---
     // Only the exact token counts (as in the shell): `--non-interactive=false`
@@ -349,9 +358,12 @@ mod tests {
 
     #[test]
     fn qualify_stack_noop_without_org() {
-        std::env::remove_var("PULUMI_ORG");
+        // A backend that would qualify, but no PULUMI_ORG.
+        let env = |name: &str| {
+            (name == "PULUMI_BACKEND_URL").then(|| "https://api.pulumi.com".to_string())
+        };
         let mut args: Vec<String> = vec!["--stack".into(), "dev".into()];
-        qualify_stack_args(&mut args);
+        qualify_stack_args(&mut args, &env);
         assert_eq!(args, vec!["--stack", "dev"]);
     }
 }

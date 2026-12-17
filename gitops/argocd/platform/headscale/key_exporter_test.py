@@ -402,5 +402,78 @@ class Refresh(unittest.TestCase):
         self.assertFalse(s.up)
 
 
+class NodeMetrics(unittest.TestCase):
+    def setUp(self):
+        self.m = _load()
+
+    def _node(self, name, ip, online, avail=(), approved=(), tags=()):
+        return {
+            "givenName": name,
+            "ipAddresses": [ip, "fd7a:115c:a1e0::1"],
+            "online": online,
+            "availableRoutes": list(avail),
+            "approvedRoutes": list(approved),
+            "forcedTags": list(tags),
+        }
+
+    def test_healthy_route_is_one(self):
+        out = self.m.node_metrics(
+            [self._node("r", "100.64.0.2", True, ["10.44.86.0/24"], ["10.44.86.0/24"])]
+        )
+        self.assertIn('headscale_subnet_route_serving{cidr="10.44.86.0/24"} 1\n', out)
+        self.assertIn('headscale_subnet_route_serving{cidr="192.168.86.0/24"} 0\n', out)
+
+    def test_unapproved_route_is_zero(self):
+        out = self.m.node_metrics(
+            [self._node("r", "100.64.0.2", True, ["10.44.86.0/24"], [])]
+        )
+        self.assertIn('headscale_subnet_route_serving{cidr="10.44.86.0/24"} 0\n', out)
+
+    def test_offline_router_is_zero(self):
+        out = self.m.node_metrics(
+            [self._node("r", "100.64.0.2", False, ["10.44.86.0/24"], ["10.44.86.0/24"])]
+        )
+        self.assertIn('headscale_subnet_route_serving{cidr="10.44.86.0/24"} 0\n', out)
+
+    def test_extra_cidr_is_emitted(self):
+        out = self.m.node_metrics(
+            [self._node("r", "100.64.0.2", True, ["172.16.0.0/16"], ["172.16.0.0/16"])]
+        )
+        self.assertIn('headscale_subnet_route_serving{cidr="172.16.0.0/16"} 1\n', out)
+
+    def test_node_online_skips_ephemeral_ci(self):
+        out = self.m.node_metrics(
+            [
+                self._node("laptop", "100.64.0.1", True),
+                self._node("old", "100.64.0.3", False),
+                self._node("runner", "100.64.0.9", True, tags=["tag:ci"]),
+            ]
+        )
+        self.assertIn('headscale_node_online{name="laptop",ip="100.64.0.1"} 1\n', out)
+        self.assertIn('headscale_node_online{name="old",ip="100.64.0.3"} 0\n', out)
+        self.assertNotIn("runner", out)
+
+    def test_refresh_serves_node_metrics(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        kf = pathlib.Path(tmp.name) / "api-key"
+        kf.write_text("k")
+        self.m.API_KEY_FILE = str(kf)
+        api = dict(API)
+        api["/api/v1/node"] = {
+            "nodes": [
+                self._node(
+                    "r", "100.64.0.2", True, ["10.44.86.0/24"], ["10.44.86.0/24"]
+                )
+            ]
+        }
+        self.m.get = lambda p, k: api[p]
+        s = self.m.State()
+        s.refresh(now=NOW)
+        self.assertIn(
+            'headscale_subnet_route_serving{cidr="10.44.86.0/24"} 1', s.metrics()
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

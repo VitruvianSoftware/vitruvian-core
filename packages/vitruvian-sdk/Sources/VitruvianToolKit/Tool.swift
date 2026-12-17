@@ -463,9 +463,15 @@ public struct App {
     /// Needs `notify` in the manifest's `uses`. To an app that does not
     /// have `notify.notice` it is sent as `showMessage(title, icon:)`
     /// instead, so the person still reads the title.
-    public func showNotice(_ title: String, detail: String? = nil, icon: String, system: Bool = false) throws {
+    ///
+    /// `tap` names the block a click on the macOS notification taps: the
+    /// app sends `ui/event` with it. It is sent only to an app that has
+    /// `notify.notice.tap`; elsewhere the notification just has no click.
+    public func showNotice(_ title: String, detail: String? = nil, icon: String, system: Bool = false,
+                           tap: NoticeTap? = nil) throws {
         guard supports(.notice) else { return try showMessage(title, icon: icon) }
-        try send(NotifyNoticeParams(icon: icon, title: title, detail: detail, system: system ? true : nil))
+        try send(NotifyNoticeParams(icon: icon, title: title, detail: detail, system: system ? true : nil,
+                                    tap: supports(.noticeTap) ? tap : nil))
     }
 
     /// Asks the app to show the slot it keeps for the tool: `ui/dock`. The

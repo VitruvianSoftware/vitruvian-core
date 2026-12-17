@@ -24,8 +24,12 @@ rust_library(
     edition = "2021",
     rustc_flags = ["-Copt-level=3"],
     # The overlap report sorts pull requests by who opened them with the
-    # same branch-name rule as --flow.
-    visibility = ["//tools/pipeline/replay:__pkg__"],
+    # same branch-name rule as --flow. The CI collector's test checks its
+    # runner types against the --runners pool rule.
+    visibility = [
+        "//gitops/argocd/platform/cicd-telemetry:__pkg__",
+        "//tools/pipeline/replay:__pkg__",
+    ],
     deps = [
         "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
     ],

@@ -258,8 +258,14 @@ pub fn is_valid_code(code: &str) -> bool {
 /// name, created exclusively (an existing file or symlink at the path is
 /// never written through), mode 0600.
 pub fn create_html_file(content: &str) -> std::io::Result<String> {
-    use std::os::unix::fs::OpenOptionsExt;
     let dir = crate::tools::env_nonempty("TMPDIR").unwrap_or_else(|| "/tmp".to_string());
+    create_html_file_in(&dir, content)
+}
+
+/// [`create_html_file`] in `dir` rather than $TMPDIR, so tests can name a
+/// directory without setting TMPDIR for every test thread in the process.
+fn create_html_file_in(dir: &str, content: &str) -> std::io::Result<String> {
+    use std::os::unix::fs::OpenOptionsExt;
     let dir = dir.trim_end_matches('/');
     let mut last_err = None;
     for _ in 0..100 {
@@ -680,9 +686,8 @@ mod tests {
         let dir = format!("{}/create-app-excl-{}", dir, std::process::id());
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::env::set_var("TMPDIR", &dir);
-        let a = create_html_file("<a>").unwrap();
-        let b = create_html_file("<b>").unwrap();
+        let a = create_html_file_in(&dir, "<a>").unwrap();
+        let b = create_html_file_in(&dir, "<b>").unwrap();
         assert_ne!(a, b);
         assert_eq!(std::fs::read_to_string(&a).unwrap(), "<a>");
         use std::os::unix::fs::PermissionsExt;

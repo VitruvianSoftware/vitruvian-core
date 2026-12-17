@@ -1005,6 +1005,20 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     // Helper: load real files from runfiles for integration tests.
     fn load_real_files() -> (PathBuf, JsonValue, String, String, String, String) {
         let pkg_dir = find_pkg_dir().expect("find_pkg_dir should locate design-system");
@@ -1095,7 +1109,7 @@ mod tests {
             url("./fonts/real-11.woff2") url("./fonts/real-12.woff2")
             url("./fonts/nonexistent-font.woff2")
         "#;
-        let tmp = std::env::temp_dir().join("ds-test-missing-font");
+        let tmp = scratch_dir("ds-test-missing-font");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("fonts")).unwrap();
         fs::write(tmp.join("fonts").join("OFL.txt"), "license").unwrap();
@@ -1116,7 +1130,7 @@ mod tests {
             url("./fonts/i.woff2") url("./fonts/j.woff2")
             url("./fonts/k.woff2") url("./fonts/l.woff2")
         "#;
-        let tmp = std::env::temp_dir().join("ds-test-missing-ofl");
+        let tmp = scratch_dir("ds-test-missing-ofl");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("fonts")).unwrap();
         for name in &[
@@ -1330,7 +1344,7 @@ mod tests {
     #[test]
     fn test_reject_missing_export() {
         let index = "export { Button } from './Button.js';";
-        let tmp = std::env::temp_dir().join("ds-test-missing-export");
+        let tmp = scratch_dir("ds-test-missing-export");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("brand")).unwrap();
         fs::write(tmp.join("brand").join("vitruvian-medallion.png"), b"png").unwrap();
@@ -1344,7 +1358,7 @@ mod tests {
     #[test]
     fn test_reject_missing_brand_assets() {
         let (_, _, _, _, idx, _) = load_real_files();
-        let tmp = std::env::temp_dir().join("ds-test-missing-brand");
+        let tmp = scratch_dir("ds-test-missing-brand");
         let _ = fs::remove_dir_all(&tmp);
         fs::create_dir_all(tmp.join("brand")).unwrap();
         // No medallion or mark files
@@ -1542,7 +1556,7 @@ mod tests {
         );
 
         // Create a broken temp dir: tokens.json missing accent.300
-        let tmp = std::env::temp_dir().join("ds-parity-test");
+        let tmp = scratch_dir("ds-parity-test");
         let _ = fs::remove_dir_all(&tmp);
         let tmp_src = tmp.join("src");
         fs::create_dir_all(&tmp_src).unwrap();

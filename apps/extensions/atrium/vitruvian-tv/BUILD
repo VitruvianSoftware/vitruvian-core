@@ -143,12 +143,10 @@ rust_test(
     srcs = ["scripts/src/minos_test.rs"],
     data = [
         "built/vitruvian-tv/bin/tool",
-        "//catalog:app_info_plist",
     ],
     edition = "2021",
     env = {
         "TOOL_PATH": "$(rootpath built/vitruvian-tv/bin/tool)",
-        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
     },
     target_compatible_with = ["@platforms//os:macos"],
     deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],

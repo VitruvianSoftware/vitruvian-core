@@ -34,11 +34,27 @@
   const core = globalThis.__userkitCatalog;
   const { config } = globalThis.__userkit;
   const status = document.querySelector(".status");
+  const hint = document.querySelector(".install-hint");
+  const actions = document.querySelector(".install-actions");
   const say = (text, error = false) => {
     status.textContent = text;
     status.classList.toggle("error", error);
+    if (hint) hint.hidden = error;
+    if (actions) actions.hidden = !error;
     document.documentElement.dataset.installState = error ? "error" : "working";
   };
+
+  document.querySelector(".retry-install")?.addEventListener("click", () => {
+    location.reload();
+  });
+  document.querySelector(".back-to-catalog")?.addEventListener("click", () => {
+    location.replace(
+      chrome.runtime.getURL(
+        "/userkit/shell.html?view=dashboard&tenant=catalog",
+      ),
+    );
+  });
+
   try {
     const id = new URLSearchParams(location.search).get("id");
     const catalog = await core.loadCatalog({

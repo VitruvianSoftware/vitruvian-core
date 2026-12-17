@@ -2,14 +2,14 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.87",
-  "versionCode": 187,
+  "version": "0.1.88",
+  "versionCode": 188,
   "minSdk": 26,
   "published": "2026-12-16",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87.apk",
-    "size": 17180545,
-    "sha256": "55ae6e44fba9b01c4e3fbb64f0b9cb99b204fb181d683c9fed04505774ed70d2"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.88/VitruvianRemote-0.1.88.apk",
+    "size": 17192833,
+    "sha256": "ec1f2bec73941462e9596c0d8d9d49facce4ddf6af7fa907c4dfbaf6eb64c060"
   },
-  "notes": ["add oMLX server monitoring to macagent and Android app"]
+  "notes": ["mirror the phone on the Mac while it stays locked"]
 }

@@ -826,6 +826,219 @@ mod isolation {
         assert_bob_still_gets_his_result(&w, &bobs_computer, &call, &id, &bob_session).await;
     }
 
+    fn call_id_body(rpc_id: u64, tool: &str, call_id: &str) -> Value {
+        call_body(rpc_id, tool, json!({"call_id": call_id}))
+    }
+
+    /// Alice reads Bob's call by its call_id with `get_tool_result`, on her
+    /// own computer's endpoint: the request ownership check
+    /// (`Mcp::owned_request`) alone decides this.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn get_tool_result_with_bobs_call_id() {
+        let w = world_with(approval_timing()).await;
+        let (bobs_computer, call, id, bob_session) = bobs_request_waiting(&w).await;
+        let alice_session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let ask = |call_id: &str, n: u64| {
+            w.relay.rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&alice_session),
+                call_id_body(n, "get_tool_result", call_id),
+            )
+        };
+        let theirs = ask(&id, 2).await;
+        let nothing = ask("r_0123456789abcdef", 2).await;
+        assert_eq!(text_of(&theirs), UNKNOWN_REQUEST);
+        assert_eq!(shape(&theirs, &[]), shape(&nothing, &[]));
+        // Bob finishes it: Alice still cannot read the result.
+        bobs_computer.reply(&call.call_id, "bob's listing");
+        let after = ask(&id, 3).await;
+        assert_eq!(text_of(&after), UNKNOWN_REQUEST);
+        assert!(!after.body.contains("bob's listing"));
+        // And Bob still gets it, with the new tool as with the old.
+        let r = w
+            .relay
+            .rpc(
+                BOB,
+                &w.bob.laptop.id,
+                Some(&bob_session),
+                call_id_body(9, "get_tool_result", &id),
+            )
+            .await;
+        assert_eq!(text_of(&r), "bob's listing");
+    }
+
+    /// Alice asks the relay to keep Bob's call's result: refused like an id
+    /// that never was, and Bob's result is not kept for longer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn keep_tool_result_with_bobs_call_id() {
+        let w = world_with(approval_timing()).await;
+        let (bobs_computer, call, id, bob_session) = bobs_request_waiting(&w).await;
+        let alice_session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let ask = |call_id: &str, n: u64| {
+            w.relay.rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&alice_session),
+                call_id_body(n, "keep_tool_result", call_id),
+            )
+        };
+        let theirs = ask(&id, 2).await;
+        let nothing = ask("r_0123456789abcdef", 2).await;
+        assert_eq!(text_of(&theirs), UNKNOWN_REQUEST);
+        assert_eq!(shape(&theirs, &[]), shape(&nothing, &[]));
+        // Bob's own list says his call is not kept.
+        let r = w
+            .relay
+            .rpc(
+                BOB,
+                &w.bob.laptop.id,
+                Some(&bob_session),
+                call_body(4, "list_remote_tool_calls", json!({})),
+            )
+            .await;
+        let listed: Value = serde_json::from_str(&text_of(&r)).expect("JSON");
+        assert_eq!(listed["calls"][0]["call_id"], id.as_str());
+        assert_eq!(listed["calls"][0]["kept"], false, "Alice kept Bob's result");
+
+        assert_bob_still_gets_his_result(&w, &bobs_computer, &call, &id, &bob_session).await;
+    }
+
+    /// `list_remote_tool_calls` is the person's own held calls: Alice sees
+    /// hers and nothing of Bob's, though his is waiting on his computer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn list_remote_tool_calls_never_shows_bobs_calls() {
+        let w = world_with(approval_timing()).await;
+        let (bobs_computer, call, bobs_id, bob_session) = bobs_request_waiting(&w).await;
+        // Alice has a call of her own waiting on hers.
+        let mut alices_computer = w
+            .relay
+            .connect(
+                ALICE,
+                &w.alice.laptop.id,
+                &w.alice.laptop.key,
+                vec![tool("start_process")],
+            )
+            .await;
+        let alice_session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let first = {
+            let (relay, dev, sess) = (
+                w.relay.clone(),
+                w.alice.laptop.id.clone(),
+                alice_session.clone(),
+            );
+            tokio::spawn(async move {
+                relay
+                    .rpc(
+                        ALICE,
+                        &dev,
+                        Some(&sess),
+                        call_body(1, "start_process", json!({"command": "pwd"})),
+                    )
+                    .await
+            })
+        };
+        let hers = alices_computer.next_call().await;
+        alices_computer.pending(&hers.call_id);
+        let her_id = waiting_id(&first.await.unwrap());
+
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&alice_session),
+                call_body(2, "list_remote_tool_calls", json!({})),
+            )
+            .await;
+        let text = text_of(&r);
+        let listed: Value = serde_json::from_str(&text).expect("JSON");
+        let ids: Vec<&str> = listed["calls"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["call_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            ids,
+            [her_id.as_str()],
+            "Alice's list is not exactly her own calls"
+        );
+        assert!(!text.contains(&bobs_id), "Bob's call is in her list");
+        assert!(
+            !text.contains(&w.bob.laptop.id),
+            "Bob's computer is in her list"
+        );
+
+        alices_computer.reply(&hers.call_id, "done");
+        assert_bob_still_gets_his_result(&w, &bobs_computer, &call, &bobs_id, &bob_session).await;
+    }
+
+    /// `who_am_i` is the person's own computers and their own count: none of
+    /// Bob's computers, none of his calls.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn who_am_i_never_shows_bobs_computers_or_calls() {
+        let w = world().await;
+        let now = std::time::SystemTime::now();
+        let row = |owner: &str, device: &str| ActivityRow {
+            at: now,
+            owner_sub: owner.into(),
+            device_id: device.into(),
+            client_id: "claude".into(),
+            tool: "read_file".into(),
+            arg_bytes: Some(1),
+            result_bytes: Some(1),
+            duration_ms: Some(1),
+            outcome: "ok".into(),
+        };
+        for _ in 0..2 {
+            w.store
+                .record_activity(&row(ALICE, &w.alice.laptop.id))
+                .await
+                .unwrap();
+        }
+        for _ in 0..5 {
+            w.store
+                .record_activity(&row(BOB, &w.bob.laptop.id))
+                .await
+                .unwrap();
+        }
+        let session = w.relay.session(ALICE, &w.alice.laptop.id).await;
+        let r = w
+            .relay
+            .rpc(
+                ALICE,
+                &w.alice.laptop.id,
+                Some(&session),
+                call_body(1, "who_am_i", json!({})),
+            )
+            .await;
+        let text = text_of(&r);
+        let me: Value = serde_json::from_str(&text).expect("JSON");
+        assert_eq!(me["account"]["subject"], ALICE);
+        let mut ids: Vec<&str> = me["computers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["id"].as_str().unwrap())
+            .collect();
+        ids.sort();
+        let mut hers = [w.alice.laptop.id.as_str(), w.alice.other.id.as_str()];
+        hers.sort();
+        assert_eq!(
+            ids, hers,
+            "Alice's who_am_i is not exactly her own computers"
+        );
+        for bobs in [&w.bob.laptop.id, &w.bob.other.id] {
+            assert!(!text.contains(bobs.as_str()), "Bob's id is in her answer");
+        }
+        assert!(
+            !text.contains("Studio"),
+            "Bob's computer's name is in her answer"
+        );
+        assert_eq!(me["calls_last_30_days"], 2, "Bob's calls were counted");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn rejoin_never_crosses_people() {
         let w = world_with(approval_timing()).await;
