@@ -44,10 +44,17 @@ pub struct ModelCall {
 
 /// Writes the command lines for a turn.
 pub trait Planner: Send + Sync {
-    /// The provider string the session reports in `session.created`.
+    /// The provider string the session reports in `session.created`, and
+    /// names in "Model call failed (...)".
     fn provider(&self) -> &str;
-    /// The planner's whole reply for one turn.
-    fn plan(&self, call: &ModelCall) -> String;
+    /// How the model writes X Y (`commands.coordinate_space`): "pixels" in
+    /// the screenshot, or "norm1000" on a 0-1000 grid over it.
+    fn coordinate_space(&self) -> &str {
+        "pixels"
+    }
+    /// The planner's whole reply for one turn, or why the model call failed:
+    /// one line, safe to show (no key in it), as Python's `error_text`.
+    fn plan(&self, call: &ModelCall) -> Result<String, String>;
 }
 
 /// Freefall's scripted provider (`freefall/providers/fake.py`): turn N gets
@@ -57,6 +64,9 @@ pub struct Scripted {
     provider: String,
     replies: Vec<String>,
     calls: Mutex<Vec<ModelCall>>,
+    /// Model call number (from 1) -> the error that call fails with.
+    failures: Vec<(usize, String)>,
+    space: &'static str,
 }
 
 impl Scripted {
@@ -71,6 +81,8 @@ impl Scripted {
             provider: "fake:script".into(),
             replies,
             calls: Mutex::new(vec![]),
+            failures: vec![],
+            space: "pixels",
         }
     }
 
@@ -80,7 +92,22 @@ impl Scripted {
             provider: "fake:demo".into(),
             replies: vec![demo_script(None)],
             calls: Mutex::new(vec![]),
+            failures: vec![],
+            space: "pixels",
         }
+    }
+
+    /// Call `n` (from 1) fails with `error`, as a provider raising
+    /// `ProviderError` would; the call is still kept.
+    pub fn failing_at(mut self, n: usize, error: &str) -> Scripted {
+        self.failures.push((n, error.into()));
+        self
+    }
+
+    /// The model writes coordinates on the 0-1000 grid.
+    pub fn norm1000(mut self) -> Scripted {
+        self.space = "norm1000";
+        self
     }
 
     pub fn calls(&self) -> Vec<ModelCall> {
@@ -93,21 +120,28 @@ impl Planner for Scripted {
         &self.provider
     }
 
-    fn plan(&self, call: &ModelCall) -> String {
+    fn coordinate_space(&self) -> &str {
+        self.space
+    }
+
+    fn plan(&self, call: &ModelCall) -> Result<String, String> {
         let n = {
             let mut calls = self.calls.lock().unwrap();
             calls.push(call.clone());
             calls.len()
         };
+        if let Some((_, error)) = self.failures.iter().find(|(at, _)| *at == n) {
+            return Err(error.clone());
+        }
         let reply = &self.replies[(n - 1).min(self.replies.len() - 1)];
         // The demo aims at the last image sent when its own point does not fit.
         if self.provider == "fake:demo"
             && *reply == demo_script(None)
             && let Some(f) = call.images.last()
         {
-            return demo_script(Some(f));
+            return Ok(demo_script(Some(f)));
         }
-        reply.clone()
+        Ok(reply.clone())
     }
 }
 
@@ -158,6 +192,7 @@ mod tests {
         assert!(
             Scripted::demo()
                 .plan(&call(frame(1280, 800)))
+                .unwrap()
                 .contains("click 640 360\n")
         );
     }
@@ -168,11 +203,13 @@ mod tests {
         assert!(
             Scripted::demo()
                 .plan(&call(frame(128, 96)))
+                .unwrap()
                 .contains("move 64 48\nclick 64 48\n")
         );
         assert!(
             Scripted::demo()
                 .plan(&call(frame(2000, 300)))
+                .unwrap()
                 .contains("click 1000 150\n")
         );
     }
@@ -180,7 +217,9 @@ mod tests {
     #[test]
     fn a_script_plays_one_reply_per_turn_then_repeats_the_last() {
         let s = Scripted::new(&["move 1 1", "move 2 2\n"]);
-        let replies: Vec<String> = (0..3).map(|_| s.plan(&call(frame(10, 10)))).collect();
+        let replies: Vec<String> = (0..3)
+            .map(|_| s.plan(&call(frame(10, 10))).unwrap())
+            .collect();
         assert_eq!(replies, ["move 1 1\n", "move 2 2\n", "move 2 2\n"]);
         assert_eq!(s.calls().len(), 3);
     }

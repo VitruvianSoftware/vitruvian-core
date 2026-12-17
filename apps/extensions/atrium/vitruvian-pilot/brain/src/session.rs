@@ -37,6 +37,10 @@
 //! the task with an error, rather than running it differently from Python.
 //! A command the client refuses stops the task, unless it is a refusal the
 //! planner can work around (twice in a row at most), as in Python.
+//!
+//! The planner is a scripted model or a real one (`providers`): its call
+//! runs off the event loop, in the coordinates it writes (pixels or the
+//! 0-1000 grid), and a failed call ends the task as "Model call failed".
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -190,6 +194,8 @@ pub struct RunResult {
     pub summary: String,
     pub error: String,
     pub turns: u32,
+    /// The provider whose call failed, for "Model call failed (...)".
+    pub failed_model: String,
 }
 
 impl RunResult {
@@ -199,6 +205,7 @@ impl RunResult {
             summary: String::new(),
             error: String::new(),
             turns: 0,
+            failed_model: String::new(),
         }
     }
 }
@@ -214,6 +221,10 @@ pub fn failure_message(r: &RunResult) -> String {
         }
     };
     let text = match r.status {
+        "error" if !r.failed_model.is_empty() => with(&format!(
+            "Model call failed ({})",
+            r.failed_model.chars().take(80).collect::<String>()
+        )),
         "error" => with("Task failed"),
         "max_turns" => format!(
             "Stopped after {} {} without finishing",
@@ -727,6 +738,8 @@ impl Session {
         hints: &[String],
         st: &mut RunState,
     ) -> TurnOutcome {
+        let space = self.planner.coordinate_space();
+        let norm1000 = space == "norm1000";
         let (frame, platform, draw, draw_visible, held, tasks_summary, notes) = {
             let s = self.inner.lock().unwrap();
             // The active task's notes, unless it is done (Python: notes(a.id)).
@@ -767,7 +780,7 @@ impl Session {
         }
         let system = SystemPrompt {
             platform,
-            norm1000: false,
+            norm1000,
             app_client: true,
             draw,
             draw_visible,
@@ -780,7 +793,7 @@ impl Session {
             frame_width: frame.width,
             frame_height: frame.height,
             frame_t: frame.t,
-            norm1000: false,
+            norm1000,
             held: &held,
             confirmed: &st.confirmed,
             feedback: &st.feedback,
@@ -808,18 +821,36 @@ impl Session {
                 .collect(),
         };
         let request_t = self.now();
-        let reply = self.planner.plan(&call);
+        // A model call can take seconds: it runs off the event loop, so the
+        // session keeps reading the client (and Esc can end the task).
+        let planner = self.planner.clone();
+        let reply = tokio::task::spawn_blocking(move || planner.plan(&call))
+            .await
+            .unwrap_or_else(|e| Err(format!("the model call stopped: {e}")));
         let headers_t = self.now();
+        let reply = match reply {
+            Ok(reply) => reply,
+            Err(error) => {
+                // loop.py: status error, failed_model = provider.name.
+                let mut r = RunResult::new("error");
+                r.error = error;
+                r.failed_model = self.planner.provider().to_string();
+                return TurnOutcome {
+                    end: Some(r),
+                    ..TurnOutcome::default()
+                };
+            }
+        };
 
         let windows_keys = platform == Platform::Windows;
         let mut parser = LineParser::new(
             Some(frame.width.into()),
             Some(frame.height.into()),
-            "pixels",
+            space,
             None,
             windows_keys,
         )
-        .expect("pixels needs no frame size");
+        .expect("the frame size is known");
         let mut lines: Vec<Command> = vec![];
         for parsed in parser.feed(&reply).into_iter().chain(parser.flush()) {
             if lines.last().is_some_and(|c| c.verb == "done") {
@@ -839,7 +870,7 @@ impl Session {
                 "Your last reply had no valid command lines. Reply with commands only.".into(),
             );
         }
-        // The fake model's reply arrives in one go: every line starts and ends then.
+        // The reply is read whole: every line starts and ends then.
         let (line_start_t, line_done_t) = (headers_t, headers_t);
         for cmd in &lines {
             out.verbs.insert(cmd.verb.clone());
@@ -1172,6 +1203,7 @@ mod tests {
             summary: String::new(),
             error: String::new(),
             turns,
+            failed_model: String::new(),
         }
     }
 

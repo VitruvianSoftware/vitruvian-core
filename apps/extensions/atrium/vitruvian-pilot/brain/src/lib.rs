@@ -30,6 +30,7 @@ pub mod crop;
 pub mod frame;
 pub mod planner;
 pub mod prompt;
+pub mod providers;
 pub mod pyjson;
 pub mod safety;
 pub mod server;

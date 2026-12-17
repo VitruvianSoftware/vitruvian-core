@@ -97,8 +97,8 @@ built from upstream's own Rust crates (the protocol types, the command line
 grammar and the safety gate's rules, `upstream/clients/`) plus Pilot's session
 code (`brain/src/`).
 
-**What it does today:** dry-run sessions with Freefall's scripted models
-(`fake:demo` and `fake:script`, one reply per turn): the handshake, screen
+**What it does today:** dry-run sessions planned by a real model or by
+Freefall's scripted ones (`fake:demo`, the default, and `fake:script`): the handshake, screen
 frames, client state, and a typed task planned over up to six turns. Each
 turn builds Freefall's prompt (the system prompt and the turn's context:
 task, task list, notes, screenshot, confirmed commands, feedback, client
@@ -112,16 +112,44 @@ task, unless it is a refusal the model can work around (an unknown app
 name, for one): then the model is told why, twice in a row at most. A task ends done,
 asked (the model asked the user something), after six turns, stuck
 (repeating itself), stopped (a denied line, or Esc twice), on its time limit
-or on an error, with Python's messages.
+or on an error, with Python's messages ("Model call failed (...)" when the
+model's server refuses or breaks off).
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-three
+**Models:** `--provider VENDOR:MODEL` plans with a real model, through
+Freefall's adapters ported to Rust (`brain/src/providers/`):
+
+| Spec | Model API | Key from |
+|---|---|---|
+| `openai:<model>` | OpenAI Responses | `OPENAI_API_KEY` |
+| `anthropic:<model>` (or `claude:`) | Anthropic Messages | `ANTHROPIC_API_KEY`, `CLAUDE_API_KEY` |
+| `gemini:<model>` (or `google:`) | Gemini | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `openrouter:<vendor>/<model>` | OpenRouter | `OPENROUTER_API_KEY` |
+| `deepseek:<model>` | DeepSeek | `DEEPSEEK_API_KEY` |
+| `ollama:`, `lmstudio:`, `vllm:`, `openai-compatible:<model>` | a Chat Completions server on this Mac | `OPENAI_COMPATIBLE_API_KEY`, if it needs one |
+
+Base URLs come from `FREEFALL_<VENDOR>_BASE_URL`, as in Freefall, with its
+refusal of a URL that would send a key or a screenshot unencrypted (plain
+`http://` to another machine) or that holds a password. Errors are scrubbed
+of keys before anyone sees them. Gemini, Qwen3-VL and Gemma 4 models write
+coordinates on a 0-1000 grid and the rest in pixels; `--coordinates
+pixels|norm1000` overrides that. Gemma 4 is Pilot's addition: on a 640x400
+test screen, `gemma4:26b` answered with the OK button's centre on the grid
+every turn, which Freefall refuses as off screen.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-six
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
 runs may differ (ids, timestamps, measured times, when the frame arrived),
 plus the brain's name and the agent's name in the prompt (Vitruvian Pilot,
-not Freefall). Upstream's crates carry their own parity tests against the
-Python brain's answers.
+not Freefall). It replays the scripted sessions a second time with the
+replies streamed, a few characters at a time, from a model server over
+HTTP. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
+for 32 recorded calls (replies, refusals, broken streams, keys echoed in
+errors), the same request and the same text or error; plus Python's
+reading of provider specs, its base URL checks and its key scrubbing.
+Upstream's crates carry their own parity tests against the Python brain's
+answers.
 
 **Not yet ported, so refused or not done:**
 
@@ -129,8 +157,12 @@ Python brain's answers.
   `dry_run_only` and the connection ends. Only part of the Python safety gate
   is ported (rules, the risk-check verbs and the unknown-focus confirmation),
   so nothing this brain plans may reach an app yet.
-- Real models (OpenAI, Anthropic, Gemini, local) and real deciders: only
-  `fake:demo` and the fake decider.
+- Some of Freefall's models: realtime and live voice (`openai-realtime`,
+  `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
+  sign-in (`codex`); asked for, they are refused by name. A reply is read
+  whole before its lines run, where Python runs each line as it arrives; a
+  reply that breaks off part way runs none of its lines. No proxy is used.
+  Real deciders (only the fake one).
 - Lines not ported yet end the task with an error rather than run
   differently from Python: point, focus, and element and drawing lines. Also not yet: accessibility
   elements, instant commands ("scroll down" without a model), voice, Live
@@ -138,7 +170,9 @@ Python brain's answers.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765
+bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --provider ollama:gemma4:26b
 bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
+  //apps/extensions/atrium/vitruvian-pilot:pilot_brain_provider_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:pilot_brain_server_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_gate_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_lines_parity_test
@@ -150,9 +184,10 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
 2. **Rust brain, part 1 (in progress):** upstream's Rust crates vendored and
    tested; dry-run sessions over up to six turns with Freefall's prompt,
    matching the Python brain event for event and prompt for prompt, with
-   notes, the task list, inspect, copy and refused commands. Next: the
-   model adapters.
-3. **Rust brain, part 2:** model adapters and the safety gate.
+   notes, the task list, inspect, copy and refused commands, planned by real
+   models through Freefall's adapters ported to Rust.
+3. **Rust brain, part 2:** the rest of the safety gate, then the lines still
+   refused (point, focus, elements, drawing).
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
    speech-to-text from Vitruvian Scribe's engine.
