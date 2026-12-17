@@ -114,5 +114,74 @@
       "move 2 2",
       "done \"sorted\""
     ]
+  },
+  {
+    "name": "inspect_line",
+    "provider": "fake:script",
+    "text": "read the small print",
+    "replies": ["inspect 10 20 30 15", "done \"read it\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "inspect_outside",
+    "provider": "fake:script",
+    "text": "look off screen",
+    "replies": ["inspect 500 500 10 10\nmove 1 1", "done \"looked\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_line",
+    "provider": "fake:script",
+    "text": "copy the corner",
+    "replies": ["copy 0 0 20 20", "done \"copied\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_tiny",
+    "provider": "fake:script",
+    "text": "copy a dot",
+    "replies": ["copy 127 95 5 5", "done \"tried\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "copy_edge",
+    "provider": "fake:script",
+    "text": "copy the edge",
+    "replies": ["copy 127 50 10 10", "done \"tried\""],
+    "frame": "pattern"
+  },
+  {
+    "name": "fail_recoverable",
+    "provider": "fake:script",
+    "text": "help me with my notes",
+    "replies": ["open \"Notez\"\nmove 1 1", "open \"Notes\"\ndone \"opened\""],
+    "fail": {
+      "1": "open_not_found: no app named Notez"
+    }
+  },
+  {
+    "name": "fail_fatal",
+    "provider": "fake:script",
+    "text": "submit the form",
+    "replies": ["click 10 10\nmove 1 1", "done \"clicked\""],
+    "fail": {
+      "1": "posting_failed: the event tap refused"
+    }
+  },
+  {
+    "name": "fail_three_times",
+    "provider": "fake:script",
+    "text": "help me with my notes",
+    "replies": [
+      "open \"Notez\"",
+      "open \"Notess\"",
+      "open \"Note\"",
+      "done \"gave up\""
+    ],
+    "fail": {
+      "1": "open_not_found: a",
+      "2": "open_not_found: b",
+      "3": "open_not_found: c"
+    }
   }
 ]

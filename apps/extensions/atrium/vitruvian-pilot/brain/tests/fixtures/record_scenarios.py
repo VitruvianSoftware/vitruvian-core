@@ -29,7 +29,9 @@ same events and the same model calls.
     /tmp/ff/bin/python -I record_scenarios.py <checkout>/protocol/freefall-protocol.v1.json scenarios.json out_dir/
 
 scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
-                  "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead)}]
+                  "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead),
+                  "frame": "pattern" (optional: a coloured screen instead of a white one),
+                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error)}]
 """
 
 import asyncio
@@ -61,6 +63,11 @@ def recording_stream(self, messages, *, images=(), **kw):
             "messages": [{"role": m.role, "content": m.content} for m in messages],
             "images": [
                 {"seq": f.seq, "width": f.width, "height": f.height, "label": f.label}
+                | (
+                    {"jpeg_base64": base64.b64encode(f.jpeg).decode()}
+                    if f.label
+                    else {}
+                )
                 for f in images
             ],
         }
@@ -83,9 +90,19 @@ class FakeWS:
             await self.queue.put(ev)
 
 
-def jpeg(w=128, h=96):
+def jpeg(w=128, h=96, pattern=False):
+    """The screen: plain white, or a smooth colour pattern where crops differ."""
+    img = Image.new("RGB", (w, h), "white")
+    if pattern:
+        img.putdata(
+            [
+                ((x * 2) % 256, (y * 2) % 256, (x + y) % 256)
+                for y in range(h)
+                for x in range(w)
+            ]
+        )
     b = BytesIO()
-    Image.new("RGB", (w, h), "white").save(b, "JPEG")
+    img.save(b, "JPEG")
     return b.getvalue()
 
 
@@ -116,7 +133,7 @@ async def record(sc):
     create = SPEC["$defs"]["SessionCreate"]["examples"][0]
     sent.append({"type": "session.create", "data": create})
     await s.create(create)
-    frame = jpeg()
+    frame = jpeg(pattern=sc.get("frame") == "pattern")
     sent.append(
         {
             "binary": {
@@ -146,6 +163,15 @@ async def record(sc):
             d = ev["data"]
             if ev["type"] == "computer.commands":
                 commands_seen += 1
+                if (error := sc.get("fail", {}).get(str(commands_seen))) is not None:
+                    await say(
+                        "computer.command.results",
+                        results=[
+                            dict(cmd_id=c["cmd_id"], ok=False, at=1.0, error=error)
+                            for c in d["cmds"]
+                        ],
+                    )
+                    continue
                 if sc.get("escape_at") == commands_seen:
                     await say(
                         "computer.input.nack", scope="escape", cmd_ids=[], released=[]
@@ -167,8 +193,8 @@ async def record(sc):
                 await say("confirm.reply", confirm_id=d["confirm_id"], approved=False)
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
-            # The run ends when the user's task (the first one) is done or
-            # stopped; tasks the model adds come and go meanwhile.
+            # The run ends when the user's task (the first one) leaves active;
+            # tasks the model adds come and go meanwhile.
             if (
                 ev["type"] == "task.updated"
                 and d["task_id"] == 1

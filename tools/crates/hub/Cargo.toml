@@ -58,6 +58,8 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
+# Vitruvian Pilot's brain crops the screenshot for inspect (JPEG) and copy (PNG).
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 md-5 = "0.10"
 png = "0.17"
 regex = "1"

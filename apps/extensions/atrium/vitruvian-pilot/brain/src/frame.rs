@@ -116,6 +116,9 @@ pub struct Frame {
     /// The display it shows: the session's display until `media.frame.meta` says otherwise.
     pub display: u32,
     pub jpeg: Vec<u8>,
+    /// What the model is told this image is: empty for the screen, the
+    /// bounds for an `inspect` zoom ("inspect (10, 20, 40, 35)").
+    pub label: String,
 }
 
 #[cfg(test)]

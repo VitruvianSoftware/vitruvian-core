@@ -105,12 +105,16 @@ task, task list, notes, screenshot, confirmed commands, feedback, client
 state), parses the reply, feeds rejected lines back, checks each line (the
 safety verdict and the repeat guard), sends it and waits for its result. The
 model can keep notes on the active task and manage a task list (`task add`,
-`task activate`, `task done`), as in Freefall. A task ends done,
+`task activate`, `task done`), zoom into part of the screen (`inspect`: the
+crop comes back as an extra image next turn) and copy part of it as a
+picture (`copy`), as in Freefall. A command the client refuses stops the
+task, unless it is a refusal the model can work around (an unknown app
+name, for one): then the model is told why, twice in a row at most. A task ends done,
 asked (the model asked the user something), after six turns, stuck
 (repeating itself), stopped (a denied line, or Esc twice), on its time limit
 or on an error, with Python's messages.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays fifteen
+**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-three
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -128,8 +132,7 @@ Python brain's answers.
 - Real models (OpenAI, Anthropic, Gemini, local) and real deciders: only
   `fake:demo` and the fake decider.
 - Lines not ported yet end the task with an error rather than run
-  differently from Python: inspect and copy (they crop the screenshot, which
-  needs a JPEG decoder), point, focus, and element and drawing lines. Also not yet: accessibility
+  differently from Python: point, focus, and element and drawing lines. Also not yet: accessibility
   elements, instant commands ("scroll down" without a model), voice, Live
   mode, routines, a real done check (a decider looking at the screen).
 
@@ -147,8 +150,8 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
 2. **Rust brain, part 1 (in progress):** upstream's Rust crates vendored and
    tested; dry-run sessions over up to six turns with Freefall's prompt,
    matching the Python brain event for event and prompt for prompt, with
-   notes and the task list. Next: inspect and copy (the screenshot crop),
-   then the model adapters.
+   notes, the task list, inspect, copy and refused commands. Next: the
+   model adapters.
 3. **Rust brain, part 2:** model adapters and the safety gate.
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and

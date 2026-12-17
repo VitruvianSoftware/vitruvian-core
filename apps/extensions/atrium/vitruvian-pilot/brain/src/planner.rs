@@ -142,6 +142,7 @@ mod tests {
             height,
             display: 1,
             jpeg: vec![],
+            label: String::new(),
         }
     }
 

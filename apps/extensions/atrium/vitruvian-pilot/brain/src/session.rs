@@ -31,10 +31,12 @@
 //! turns, stuck, stopped, timeout, error) and Esc. Dry-run only: a client
 //! that asks for another mode is refused with `dry_run_only` (see safety.rs).
 //! Lines: pointer, keys, typing, say, done, note (to the active task), task
-//! (add, activate, done) and wait and open (the client runs them). A line
-//! this brain cannot run yet (inspect, copy, point, focus, element and
-//! drawing lines) ends the task with an error, rather than running it
-//! differently from Python.
+//! (add, activate, done), wait and open (the client runs them), inspect (a
+//! zoom for the next turn) and copy (a picture for the clipboard). A line
+//! this brain cannot run yet (point, focus, element and drawing lines) ends
+//! the task with an error, rather than running it differently from Python.
+//! A command the client refuses stops the task, unless it is a refusal the
+//! planner can work around (twice in a row at most), as in Python.
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
@@ -50,6 +52,7 @@ use freefall_pycompat::text::repr;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::crop::{crop_png, inspect};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
@@ -66,8 +69,8 @@ const MUTATING: &[&str] = &[
 ];
 /// The verbs this brain runs. Others end the task (see the module doc).
 const SUPPORTED: &[&str] = &[
-    "note", "task", "wait", "open", "move", "click", "double", "drag", "scroll", "type", "press",
-    "hold", "release", "say", "done",
+    "note", "task", "wait", "open", "inspect", "copy", "move", "click", "double", "drag", "scroll",
+    "type", "press", "hold", "release", "say", "done",
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -75,6 +78,43 @@ const RING: usize = 8;
 const ACK_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a task waits for the first frame (`ring.wait_first(timeout=5.0)`).
 const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+/// Client refusals the planner may work around (dispatch.py `RECOVERY_HINTS`),
+/// at most `MAX_RECOVERIES` in a row before the task stops.
+const RECOVERY_HINTS: &[(&str, &str)] = &[
+    (
+        "no_target_app",
+        "no app is receiving input yet. Write open \"App name\" for the app you need, or click inside one of its windows first; system-wide shortcuts such as Spotlight do not work here.",
+    ),
+    (
+        "open_not_found",
+        "no app or folder has that name on this computer. Use the exact app name, or do the job in an app that is already open.",
+    ),
+    (
+        "off_target_app",
+        "this session is limited to one app, so another app or a folder cannot be opened. Do the task inside the shared app, or tell the user with say what you need them to share.",
+    ),
+    (
+        "element_disabled",
+        "that element is disabled right now. Look at the screenshot for what must happen first.",
+    ),
+    (
+        "off_target_element",
+        "that element is not in the app you are working in. Use the elements listed this turn.",
+    ),
+    (
+        "background_focus",
+        "focusing that element would bring its app to the front, which Background mode never does. Click it by its position, or type into it with type #N; if it really needs focus, say so with say and ask the user to switch to Drive mode.",
+    ),
+];
+const MAX_RECOVERIES: u32 = 2;
+
+fn recovery_hint(code: &str) -> Option<&'static str> {
+    RECOVERY_HINTS
+        .iter()
+        .find(|(c, _)| *c == code)
+        .map(|(_, h)| *h)
+}
+
 /// `DEFAULT_MAX_TURNS` outside Drive (config.py).
 pub const MAX_TURNS: u32 = 6;
 /// `max_seconds`: a task's time limit.
@@ -199,6 +239,12 @@ struct RunState {
     prev_actions: Vec<String>,
     repeat_streak: u32,
     rules: Rules,
+    /// `inspect` zooms for the next turn's model call.
+    extra_images: Vec<Frame>,
+    /// Client refusals the planner was told about, in a row (at most two).
+    recoveries: u32,
+    /// A refused line ended the turn: the next one starts with a warning.
+    interrupted: bool,
 }
 
 /// What one turn did.
@@ -388,6 +434,7 @@ impl Session {
                 height,
                 display: s.display,
                 jpeg: payload.to_vec(),
+                label: String::new(),
             };
             s.frames.push(frame);
             s.frames_received += 1;
@@ -614,6 +661,9 @@ impl Session {
             said: vec![],
             prev_actions: vec![],
             repeat_streak: 0,
+            extra_images: vec![],
+            recoveries: 0,
+            interrupted: false,
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -627,6 +677,11 @@ impl Session {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
                 break;
+            }
+            if st.interrupted {
+                st.feedback
+                    .push("The user interrupted; re-check the screen before acting.".into());
+                st.interrupted = false;
             }
             turn += 1;
             let frames_before = self.inner.lock().unwrap().frames_received;
@@ -696,6 +751,20 @@ impl Session {
                 notes,
             )
         };
+        if !st.extra_images.is_empty() {
+            // The number of full screenshots (one) is only known on this turn.
+            let zooms: Vec<String> = st
+                .extra_images
+                .iter()
+                .enumerate()
+                .map(|(i, z)| format!("Image {} shows {}", i + 2, z.label))
+                .collect();
+            st.feedback.push(format!(
+                "Use image 1 for screen coordinates. Zooms from the previous turn use pixel bounds \
+                 (left, top, right, bottom). {}.",
+                zooms.join(". ")
+            ));
+        }
         let system = SystemPrompt {
             platform,
             norm1000: false,
@@ -734,7 +803,9 @@ impl Session {
                     content: user,
                 },
             ],
-            images: vec![frame.clone()],
+            images: std::iter::once(frame.clone())
+                .chain(std::mem::take(&mut st.extra_images))
+                .collect(),
         };
         let request_t = self.now();
         let reply = self.planner.plan(&call);
@@ -806,6 +877,13 @@ impl Session {
                 let feedback = self.task_line(cmd);
                 st.feedback.push(feedback);
             }
+            if cmd.verb == "inspect" {
+                let int = |k: &str| cmd.args.get(k).and_then(Value::as_i64).unwrap_or(0);
+                match inspect(&frame, int("x"), int("y"), int("w"), int("h")) {
+                    Ok(zoom) => st.extra_images.push(zoom),
+                    Err(why) => st.feedback.push(format!("inspect failed: {why}")),
+                }
+            }
 
             // The repeat guard: a third attempt at the same actions is skipped.
             let mut blocked = false;
@@ -873,29 +951,73 @@ impl Session {
             if cmd.verb == "task" {
                 self.publish_tasks();
             }
-            self.label("Working");
-            let mut item = json!({
-                "cmd_id": cmd_id,
-                "line": cmd.raw,
-                "seq": frame.seq,
-                "frame_seq": frame.seq,
-                "mode": "dry-run",
-            });
-            if let Some(t) = target {
-                item["target"] = t;
+            let int = |k: &str| cmd.args.get(k).and_then(Value::as_i64).unwrap_or(0);
+            if cmd.verb == "inspect" {
+                // The region flashes on screen while the model looks at it.
+                self.emit(
+                    "ink.draw",
+                    json!({
+                        "shape": "rect",
+                        "params": { "x": int("x"), "y": int("y"), "w": int("w"), "h": int("h") },
+                        "color": "#4285ff",
+                        "ttl_ms": 1200,
+                    }),
+                );
             }
-            let (tx, rx) = oneshot::channel();
-            self.inner
-                .lock()
-                .unwrap()
-                .pending
-                .insert(cmd_id.clone(), tx);
-            self.emit("computer.commands", json!({ "cmds": [item] }));
-            let result = tokio::time::timeout(ACK_TIMEOUT, rx).await;
-            let posted_t = self.now();
-            match result {
-                Ok(Ok(r)) if r.ok => {
-                    self.emit("clock.report", clock(posted_t));
+            // `copy` carries its picture, cut from the frame the model saw.
+            let mut image = None;
+            let mut refused = None;
+            if cmd.verb == "copy" {
+                match crop_png(&frame, int("x"), int("y"), int("w"), int("h")) {
+                    Some(p) => {
+                        image =
+                            Some(json!({ "png": p.base64, "width": p.width, "height": p.height }))
+                    }
+                    None => {
+                        refused = Some("bad_command: nothing to copy in that region".to_string())
+                    }
+                }
+            }
+            let outcome = match refused {
+                Some(error) => Err(error),
+                None => {
+                    self.label("Working");
+                    let mut item = json!({
+                        "cmd_id": cmd_id,
+                        "line": cmd.raw,
+                        "seq": frame.seq,
+                        "frame_seq": frame.seq,
+                        "mode": "dry-run",
+                    });
+                    if let Some(t) = target {
+                        item["target"] = t;
+                    }
+                    if let Some(i) = image {
+                        item["image"] = i;
+                    }
+                    let (tx, rx) = oneshot::channel();
+                    self.inner
+                        .lock()
+                        .unwrap()
+                        .pending
+                        .insert(cmd_id.clone(), tx);
+                    self.emit("computer.commands", json!({ "cmds": [item] }));
+                    match tokio::time::timeout(ACK_TIMEOUT, rx).await {
+                        Ok(Ok(r)) if r.ok => Ok(()),
+                        Ok(Ok(r)) => Err(r.error.unwrap_or_else(|| "failed".into())),
+                        _ => {
+                            self.inner.lock().unwrap().pending.remove(&cmd_id);
+                            let mut r = RunResult::new("error");
+                            r.error = format!("no acknowledgement for {written}");
+                            out.end = Some(r);
+                            return out;
+                        }
+                    }
+                }
+            };
+            self.emit("clock.report", clock(self.now()));
+            match outcome {
+                Ok(()) => {
                     let status = if verdict.outcome == "confirm" {
                         "ok, would ask user"
                     } else {
@@ -911,18 +1033,31 @@ impl Session {
                             .note_for(note_task, &text_arg(cmd));
                         self.publish_tasks();
                     }
+                    if MUTATING.contains(&cmd.verb.as_str()) {
+                        st.recoveries = 0;
+                    }
                 }
-                Ok(Ok(r)) => {
-                    // The client ran it and it failed: the model hears why.
-                    let error = r.error.unwrap_or_else(|| "failed".into());
-                    self.emit("clock.report", clock(posted_t));
+                Err(error) => {
+                    // The line did not run: the model hears why.
                     st.confirmed.push(format!("{written} (error: {error})"));
                     st.feedback.push(format!("{written} failed: {error}"));
-                }
-                _ => {
-                    self.inner.lock().unwrap().pending.remove(&cmd_id);
-                    let mut r = RunResult::new("error");
-                    r.error = format!("no acknowledgement for {written}");
+                    if cmd.verb == "inspect" {
+                        continue; // a failed zoom acted on nothing: the run goes on
+                    }
+                    let code = error.split(':').next().unwrap_or("").trim().to_string();
+                    if let Some(hint) = recovery_hint(&code)
+                        && st.recoveries < MAX_RECOVERIES
+                    {
+                        // A refusal the planner can work around: the rest of
+                        // this turn is dropped and the next turn is warned.
+                        st.recoveries += 1;
+                        st.feedback
+                            .push(format!("{} did not run ({code}): {hint}", cmd.raw));
+                        st.interrupted = true;
+                        return out;
+                    }
+                    let mut r = RunResult::new("stopped");
+                    r.summary = "command failed or denied".into();
                     out.end = Some(r);
                     return out;
                 }

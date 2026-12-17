@@ -102,6 +102,33 @@ fn scenarios() -> Vec<(String, Value)> {
 }
 
 /// What two runs of the Python brain share.
+/// How far apart two pictures of the same crop may be: the mean difference
+/// per colour channel, 0-255. Pillow and the `image` crate decode JPEG the
+/// same here, but scale (bicubic) and re-encode a zoom a little differently.
+/// Measured on the recorded scenarios: copy 0.00 (1.14 when cut one pixel
+/// off); zoom 0.72 (1.51 when cut one pixel off). Each tolerance sits between.
+const COPY_TOLERANCE: f64 = 0.5;
+const ZOOM_TOLERANCE: f64 = 1.1;
+
+/// The mean per-channel difference of two encoded pictures of the same size.
+fn pixel_distance(what: &str, a: &str, b: &str) -> f64 {
+    let decode = |s: &str| {
+        let bytes = base64::engine::general_purpose::STANDARD.decode(s).unwrap();
+        image::load_from_memory(&bytes).unwrap().to_rgb8()
+    };
+    let (a, b) = (decode(a), decode(b));
+    assert_eq!(a.dimensions(), b.dimensions(), "{what}: sizes differ");
+    let total: u64 = a
+        .as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(x, y)| u64::from(x.abs_diff(*y)))
+        .sum();
+    let d = total as f64 / a.as_raw().len() as f64;
+    eprintln!("{what}: mean pixel difference {d:.2}");
+    d
+}
+
 fn normalize(mut ev: Value) -> Value {
     let obj = ev.as_object_mut().unwrap();
     obj.remove("id");
@@ -112,6 +139,9 @@ fn normalize(mut ev: Value) -> Value {
     if kind == "session.created" {
         data["session"] = json!("<session>");
         data["brain"] = json!("<brain>");
+    }
+    if kind == "computer.commands" && data["cmds"][0].get("image").is_some() {
+        data["cmds"][0]["image"]["png"] = json!("<png>"); // compared pixel by pixel
     }
     if kind == "clock.report" {
         for k in ["obs", "net", "inf", "line", "disp"] {
@@ -177,7 +207,13 @@ fn rust_calls(planner: &Scripted) -> Vec<Value> {
             let images: Vec<Value> = c
                 .images
                 .iter()
-                .map(|f| json!({ "seq": f.seq, "width": f.width, "height": f.height, "label": "" }))
+                .map(|f| {
+                    let mut i = json!({ "seq": f.seq, "width": f.width, "height": f.height, "label": f.label });
+                    if !f.label.is_empty() {
+                        i["jpeg_base64"] = json!(base64::engine::general_purpose::STANDARD.encode(&f.jpeg));
+                    }
+                    i
+                })
                 .collect();
             json!({ "messages": messages, "images": images })
         })
@@ -231,13 +267,8 @@ fn planner_for(f: &Value) -> Scripted {
 
 async fn replay(name: &str, f: &Value) {
     let client = f["client"].as_array().unwrap();
-    let python: Vec<Value> = f["brain"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .cloned()
-        .map(normalize)
-        .collect();
+    let python_raw = f["brain"].as_array().unwrap();
+    let python: Vec<Value> = python_raw.iter().cloned().map(normalize).collect();
     let escape_at = f["scenario"]["escape_at"].as_u64();
 
     let planner = Arc::new(planner_for(f));
@@ -295,6 +326,16 @@ async fn replay(name: &str, f: &Value) {
                 .unwrap();
             }
         }
+        if let Some(png) = ev["data"]["cmds"][0]["image"]["png"].as_str() {
+            let theirs = python_raw[i]["data"]["cmds"][0]["image"]["png"]
+                .as_str()
+                .expect("Python copied a picture too");
+            let d = pixel_distance(&format!("{name}: event {i} copy"), png, theirs);
+            assert!(
+                d <= COPY_TOLERANCE,
+                "{name}: event {i}: the copied picture differs ({d:.2})"
+            );
+        }
         let ev = normalize(ev);
         assert_eq!(
             &ev, expected,
@@ -330,6 +371,27 @@ async fn replay(name: &str, f: &Value) {
                 rm["content"].as_str().unwrap(),
                 pm["content"].as_str().unwrap()
             );
+        }
+        let (mut r, mut p) = (r.clone(), p.clone());
+        let (ri, pi) = (
+            r["images"].as_array_mut().unwrap(),
+            p["images"].as_array_mut().unwrap(),
+        );
+        assert_eq!(
+            ri.len(),
+            pi.len(),
+            "{name}: turn {} sends {} images in Python",
+            turn + 1,
+            pi.len()
+        );
+        for (k, (a, b)) in ri.iter_mut().zip(pi.iter_mut()).enumerate() {
+            if let (Some(x), Some(y)) = (a.get("jpeg_base64"), b.get("jpeg_base64")) {
+                let what = format!("{name}: turn {} image {}", turn + 1, k + 1);
+                let d = pixel_distance(&what, x.as_str().unwrap(), y.as_str().unwrap());
+                assert!(d <= ZOOM_TOLERANCE, "{what}: the zoom differs ({d:.2})");
+            }
+            a.as_object_mut().unwrap().remove("jpeg_base64");
+            b.as_object_mut().unwrap().remove("jpeg_base64");
         }
         assert_eq!(r, p, "{name}: turn {} images differ", turn + 1);
     }

@@ -371,7 +371,9 @@ PILOT_BRAIN_DEPS = [
     ":freefall_pycompat",
     "@crates//:serde",
     "@crates//:futures-util",
+    "@crates//:base64",
     "@crates//:getrandom",
+    "@crates//:image",
     "@crates//:serde_json",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
@@ -419,6 +421,7 @@ rust_test(
     deps = [
         ":pilot_brain",
         "@crates//:base64",
+        "@crates//:image",
         "@crates//:serde_json",
         "@crates//:tokio",
     ],
