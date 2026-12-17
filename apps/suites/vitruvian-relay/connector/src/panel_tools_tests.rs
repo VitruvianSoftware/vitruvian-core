@@ -200,6 +200,43 @@ fn run_reviewed_call_goes_to_desktop_commander_as_approve_reviewed_call() {
     );
 }
 
+/// desktop-commander issues grants as `randomBytes(32).toString('base64url')`
+/// and takes 32 to 64 characters: nothing else is forwarded.
+#[test]
+fn only_a_grant_in_desktop_commanders_format_is_forwarded() {
+    for ok in ["A".repeat(32), "A".repeat(43), "a-_Z9".repeat(12) + "ab"] {
+        assert!(is_issued_grant(&ok), "{ok}");
+    }
+    let (w, inner) = with(&[APPROVE]);
+    for bad in [
+        "\u{2065}".repeat(40),
+        "\u{fff0}".repeat(40),
+        "A".repeat(31),
+        "A".repeat(65),
+        format!("{}\u{200b}", "A".repeat(42)),
+        format!("{}=", "A".repeat(42)),
+        "g".to_string(),
+    ] {
+        assert!(!is_issued_grant(&bad), "{bad:?}");
+        let out = call(&w, RUN_REVIEWED, json!({"grant": bad.clone()})).unwrap();
+        assert!(out.is_error, "{bad:?}");
+        assert!(text(&out).contains("grant"), "{}", text(&out));
+    }
+    assert!(inner.calls.lock().unwrap().is_empty());
+    // The schema says the same.
+    let (w, _) = with(&[APPROVE]);
+    let t = rt()
+        .block_on(w.list())
+        .into_iter()
+        .find(|t| t.name == RUN_REVIEWED)
+        .unwrap();
+    let g = &t.input_schema["properties"]["grant"];
+    assert_eq!(
+        (g["minLength"].as_u64(), g["maxLength"].as_u64()),
+        (Some(32), Some(64))
+    );
+}
+
 #[test]
 fn run_reviewed_call_without_a_grant_is_an_error_and_sends_nothing() {
     let (w, inner) = with(&[APPROVE]);
@@ -220,7 +257,7 @@ fn run_reviewed_call_without_a_grant_is_an_error_and_sends_nothing() {
 #[test]
 fn run_reviewed_call_is_refused_when_desktop_commander_has_no_review() {
     let (w, inner) = with(&["read_file"]);
-    let out = call(&w, RUN_REVIEWED, json!({"grant": "g"})).unwrap();
+    let out = call(&w, RUN_REVIEWED, json!({"grant": "g".repeat(43)})).unwrap();
     assert!(out.is_error);
     assert!(text(&out).contains("not available"), "{}", text(&out));
     assert!(inner.calls.lock().unwrap().is_empty());

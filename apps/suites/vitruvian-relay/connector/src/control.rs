@@ -76,6 +76,11 @@ fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
                  Vitruvian Desktop Relay and open it again, or log out and back in)."
                 .to_string(),
         ),
+        // A held pause is not "using the rules": say what is going on.
+        Ok(true) if status::held(&cfg.dir, now_unix()) => Ok(format!(
+            "{what} The running vrelay is using the rules now, but remote access is still off: {}.",
+            status::HELD_NOTE
+        )),
         Ok(true) => Ok(format!("{what} The running vrelay is using the rules now.")),
         Ok(false) => Err(format!(
             "{what} The running vrelay did not confirm it reloaded the rules; \

@@ -324,6 +324,20 @@ fn permissions_text(dir: &Path, now: u64) -> String {
     }
 }
 
+/// What to tell the person while a remote `shutdown` could not write
+/// rules.toml and the running vrelay keeps access off in memory only.
+pub const HELD_NOTE: &str = "remote access was turned off by a remote shutdown that could not \
+    write rules.toml, so it stays off only until vrelay restarts: `vrelay pause` makes it \
+    permanent, `vrelay resume` turns it back on";
+
+/// Whether the running agent holds a pause in memory only (see
+/// [`HELD_NOTE`]), from a fresh `status.json`.
+pub fn held(dir: &Path, now: u64) -> bool {
+    fresh_status(dir, now)
+        .and_then(|v| v.get("rules")?.get("held")?.as_bool())
+        .unwrap_or(false)
+}
+
 /// What to say about the rules: paused or not (as loaded, or as the file
 /// says when nothing is running), and whether the file changed since.
 fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
@@ -333,6 +347,9 @@ fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
         Some(r) => {
             if r.get("paused").and_then(Value::as_bool) == Some(true) {
                 out.push("paused: no tools are visible and every call is refused".into());
+            }
+            if r.get("held").and_then(Value::as_bool) == Some(true) {
+                out.push(HELD_NOTE.into());
             }
             let loaded = r.get("sha256").and_then(Value::as_str);
             if let (Some(l), Some(now_sha)) = (loaded, crate::rules::file_sha256(dir)) {
@@ -700,6 +717,36 @@ mod reload_tests {
             "rules": rules,
         });
         write_private(&status_path(dir), body.to_string().as_bytes()).unwrap();
+    }
+
+    /// `vrelay status` tells the person when the running agent holds a pause
+    /// in memory only, and how to make it permanent or turn it back on.
+    #[test]
+    fn status_says_when_a_pause_is_held_in_memory_only() {
+        let dir = test_dir("status-held");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |held: bool| {
+            let mut rules = serde_json::json!({"paused": true, "sha256": "", "reloads": 1});
+            if held {
+                rules["held"] = serde_json::json!(true);
+            }
+            let body = serde_json::json!({
+                "state": "connected", "updated_unix": now_unix(), "pid": 99999,
+                "rules": rules,
+            });
+            write_private(&status_path(&dir), body.to_string().as_bytes()).unwrap();
+        };
+        write(false);
+        assert!(!held(&dir, now_unix()));
+        let out = render(&dir, now_unix());
+        assert!(out.contains("Rules:    paused:"), "{out}");
+        assert!(!out.contains("`vrelay resume`"), "{out}");
+        write(true);
+        assert!(held(&dir, now_unix()));
+        let out = render(&dir, now_unix());
+        assert!(out.contains(HELD_NOTE), "{out}");
+        assert!(out.contains("`vrelay pause` makes it permanent"), "{out}");
+        assert!(out.contains("`vrelay resume` turns it back on"), "{out}");
     }
 
     /// `vrelay resume`'s request to the agent: taken once, only when recent,

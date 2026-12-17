@@ -1043,12 +1043,14 @@ impl Rules {
             // The dialog shows the grant and nothing else (`prompt.rs`), and
             // the call is forwarded as the grant alone: one without a grant
             // is refused here, not asked about.
-            // "Has a grant" is what the dialog can show: one of only spaces
-            // or invisible characters would make it print the whole call.
+            // "Has a grant" is: in the format desktop-commander issues them
+            // in (so no invisible or look-alike character can be in it), and
+            // something the dialog can show (a second line, for anything
+            // shown).
             if !args
                 .get("grant")
                 .and_then(Value::as_str)
-                .is_some_and(crate::prompt::shows)
+                .is_some_and(|g| crate::panel_tools::is_issued_grant(g) && crate::prompt::shows(g))
             {
                 return Decision::Refuse("run_reviewed_call needs a grant");
             }
@@ -1142,7 +1144,9 @@ impl Rules {
     /// since those ask for a reason of their own; a terminal command that
     /// is not plain or names vrelay's folders. A plain command is grouped
     /// by its program (`git status` and `git push` both by `git`); any
-    /// other tool by its name.
+    /// other tool by its name. Never for a reviewed command's one-time
+    /// grant (`approve_reviewed_call` and its alias `run_reviewed_call`):
+    /// each grant names one command the person looked at.
     pub fn session_key(&self, tool: &str, args: &Value) -> Option<String> {
         // A job tool shares its twin's key: one "Allow for session" covers
         // `git` run either way, as one decision does.
@@ -1326,6 +1330,9 @@ mod tests {
     fn defaults() -> Rules {
         toml::from_str(DEFAULT_RULES).unwrap()
     }
+
+    /// A grant in the format desktop-commander issues (43 base64url characters).
+    const GRANT: &str = "Zg9-_Zg9-_Zg9-_Zg9-_Zg9-_Zg9-_Zg9-_Zg9-_abc";
 
     #[test]
     fn first_run_writes_the_default_file_privately() {
@@ -1524,7 +1531,7 @@ mod tests {
         // review's run needs the grant it is called with).
         for t in &shown {
             assert!(
-                !matches!(r.decide(t, &json!({"grant": "g"})), Decision::Refuse(_)),
+                !matches!(r.decide(t, &json!({"grant": GRANT})), Decision::Refuse(_)),
                 "{t}"
             );
         }
@@ -1779,11 +1786,63 @@ mod tests {
                 "{grant:?}"
             );
         }
-        // One visible character is enough for the dialog to show it.
-        assert_eq!(
+        // One visible character is not a grant: it must be in the format
+        // desktop-commander issues (`a_grant_must_be_in_the_format...`).
+        assert!(matches!(
             r.decide("run_reviewed_call", &json!({"grant": "\u{200b}g"})),
+            Decision::Refuse(_)
+        ));
+    }
+
+    /// The grant is checked against the format desktop-commander issues them
+    /// in (43 base64url characters; the schema allows 32 to 64), not only
+    /// against a list of invisible characters, which cannot be complete: no
+    /// code point the list misses (U+2065, U+FFF0..U+FFF8), look-alike or
+    /// out-of-range grant gets to a dialog.
+    #[test]
+    fn a_grant_must_be_in_the_format_desktop_commander_issues() {
+        let r = defaults();
+        let ok = "Zg9-_".repeat(8) + "abc"; // 43
+        assert_eq!(
+            r.decide("run_reviewed_call", &json!({"grant": ok})),
             Decision::AskFirst
         );
+        for len in [32, 43, 64] {
+            assert_eq!(
+                r.decide("run_reviewed_call", &json!({"grant": "A".repeat(len)})),
+                Decision::AskFirst,
+                "{len}"
+            );
+        }
+        let bad = [
+            "\u{2065}".repeat(40),
+            "\u{fff0}".repeat(40),
+            "\u{fff8}".repeat(40),
+            "A".repeat(31),
+            "A".repeat(65),
+            format!("{}\u{0430}", "a".repeat(42)),
+            format!("{}\u{200b}", "A".repeat(42)),
+            format!("{}=", "A".repeat(42)),
+            format!("{}+{}", "A".repeat(20), "B".repeat(20)),
+            format!("{}/{}", "A".repeat(20), "B".repeat(20)),
+            format!("{} {}", "A".repeat(20), "B".repeat(20)),
+            "\u{ff21}".repeat(40),
+            String::new(),
+        ];
+        for g in bad {
+            assert!(
+                matches!(
+                    r.decide("run_reviewed_call", &json!({"grant": g.clone()})),
+                    Decision::Refuse(_)
+                ),
+                "{g:?}"
+            );
+        }
+        // Not a valid grant even where an older test used a short one.
+        assert!(matches!(
+            r.decide("run_reviewed_call", &json!({"grant": "g"})),
+            Decision::Refuse(_)
+        ));
     }
 
     /// A reviewed command's one-time grant names one command the person
@@ -1794,7 +1853,7 @@ mod tests {
     fn allow_for_session_is_never_offered_for_a_reviewed_commands_grant() {
         let mut r = defaults();
         r.session_allow_minutes = 5;
-        let grant = json!({"grant": "g", "approval": "g"});
+        let grant = json!({"grant": GRANT, "approval": GRANT});
         for t in ["run_reviewed_call", "approve_reviewed_call"] {
             assert_eq!(r.session_key(t, &grant), None, "{t}");
             // Even with an entry recorded, nothing is let through.
@@ -1823,7 +1882,7 @@ mod tests {
             );
         }
         assert_eq!(
-            r.decide("run_reviewed_call", &json!({"grant": "g"})),
+            r.decide("run_reviewed_call", &json!({"grant": GRANT})),
             Decision::AskFirst
         );
         // approve_reviewed_call itself is unchanged.
@@ -1837,7 +1896,7 @@ mod tests {
     /// whatever the rules say about either, and hidden when it is.
     #[test]
     fn run_reviewed_call_is_decided_as_approve_reviewed_call() {
-        let args = json!({"grant": "x"});
+        let args = json!({"grant": GRANT});
         let mut r = defaults();
         // Today: not in no_prompt, so it asks first.
         assert_eq!(r.decide("approve_reviewed_call", &args), Decision::AskFirst);

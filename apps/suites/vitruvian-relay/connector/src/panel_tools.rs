@@ -88,6 +88,9 @@ fn run_reviewed_def() -> ToolDef {
             "properties": {
                 "grant": {
                     "type": "string",
+                    "minLength": 32,
+                    "maxLength": 64,
+                    "pattern": "^[A-Za-z0-9_-]+$",
                     "description": "The one-time code for the reviewed command."
                 },
                 "arguments": {
@@ -163,12 +166,31 @@ pub fn extend(tools: Vec<ToolDef>) -> Vec<ToolDef> {
     all
 }
 
+/// The grants desktop-commander 0.3.6 issues: `prepare_reviewed_call` makes
+/// one with `randomBytes(32).toString('base64url')` (43 characters of
+/// `A-Z a-z 0-9 - _`), and `approve_reviewed_call` takes 32 to 64 characters
+/// (`ApproveArgsSchema`, `dist/tools/local-command-review.js`). Nothing else
+/// can be a grant, so nothing else (an invisible or look-alike character
+/// included) is forwarded, asked about, or shown in a dialog.
+pub const GRANT_LEN: std::ops::RangeInclusive<usize> = 32..=64;
+
+/// Whether `g` is in the format desktop-commander issues grants in.
+pub fn is_issued_grant(g: &str) -> bool {
+    GRANT_LEN.contains(&g.len())
+        && g.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// What `run_reviewed_call` sends on: `approve_reviewed_call` with only the
 /// grant as `approval`.
 fn approval_args(args: &Value) -> std::result::Result<Value, String> {
     match args.get("grant").and_then(Value::as_str) {
-        Some(g) if !g.is_empty() => Ok(json!({"approval": g})),
-        _ => Err("grant is required: the one-time code the review panel was given".to_string()),
+        Some(g) if is_issued_grant(g) => Ok(json!({"approval": g})),
+        Some(_) => Err(
+            "grant is not a one-time code desktop-commander issues (32 to 64 letters, digits, - or _)"
+                .to_string(),
+        ),
+        None => Err("grant is required: the one-time code the review panel was given".to_string()),
     }
 }
 
