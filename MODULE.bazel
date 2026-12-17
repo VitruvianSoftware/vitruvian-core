@@ -210,15 +210,17 @@ go_deps.module_override(
 
 # go.mau.fi/mautrix-discord (Vitruvian Courier's Discord bridge): pinned commit 6c79932f943e (Sep 2026)
 # identifies as a stale Feb 2026 build (497254) without calling LoadMainPage, ignores READY's rotated
-# auth_token despite advertising AUTH_TOKEN_REFRESH, and can leave a session open across Disconnect during
-# reconnects (fixed upstream in mautrix/discord#316, #319, #275). Upstream megadiscord HEAD moved to
-# mautrix v0.33.x, so backport the three fixes on top of the pinned module until all bridges move together.
+# auth_token despite advertising AUTH_TOKEN_REFRESH, can leave a session open across Disconnect during
+# reconnects (fixed upstream in mautrix/discord#316, #319, #275), and calls syncRemoteProfile
+# concurrently from beginFullSync and READY. Upstream megadiscord HEAD moved to mautrix v0.33.x, so
+# backport/patch these fixes on top of the pinned module until all bridges move together.
 go_deps.module_override(
     patch_strip = 1,
     patches = [
         "//tools/go_deps:mautrix-discord-current-web-build.patch",
         "//tools/go_deps:mautrix-discord-save-refreshed-token.patch",
         "//tools/go_deps:mautrix-discord-disconnect-race.patch",
+        "//tools/go_deps:mautrix-discord-sync-profile-lock.patch",
     ],
     path = "go.mau.fi/mautrix-discord",
 )
