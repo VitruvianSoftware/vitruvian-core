@@ -23,7 +23,7 @@
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -140,6 +140,20 @@ pub fn select_share_output(outputs: &str, name: &str) -> Option<String> {
         .map(str::trim)
         .find(|l| l.ends_with(&suffix))
         .map(str::to_string)
+}
+
+/// Copies `from` to `to`, replacing a file already at `to`.
+///
+/// The share files are copied once per architecture, and Bazel's outputs are
+/// read-only. `fs::copy` keeps that mode, so the second pass cannot open the
+/// first pass's copy for writing. Remove it first.
+pub fn copy_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::remove_file(to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    fs::copy(from, to).map(|_| ())
 }
 
 pub fn asset_name(version: &str) -> String {
@@ -290,7 +304,7 @@ pub fn run(args: &[String]) -> i32 {
                 eprintln!("error: bazel left no share/{name} for {arch}");
                 return 1;
             };
-            if let Err(e) = fs::copy(root.join(&rel), work.join("share").join(name)) {
+            if let Err(e) = copy_replacing(&root.join(&rel), &work.join("share").join(name)) {
                 eprintln!("error: failed to copy share/{name}: {e}");
                 return 1;
             }
@@ -570,5 +584,27 @@ bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote
             select_cquery_output(outputs, "vitruvian-phone-mirror").as_deref(),
             Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-phone-mirror")
         );
+    }
+
+    #[test]
+    fn copy_replacing_overwrites_a_read_only_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::var_os("TEST_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("copy-replacing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let src = base.join("scrcpy-server");
+        let dst = base.join("out");
+        fs::write(&src, b"first").unwrap();
+        // Bazel outputs are read-only; the copy keeps that mode.
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o444)).unwrap();
+        copy_replacing(&src, &dst).unwrap();
+        // The second architecture's pass copies over the first pass's copy.
+        copy_replacing(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"first");
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = fs::remove_dir_all(&base);
     }
 }
