@@ -24,10 +24,11 @@
 //!   1. every first-party app ships an MIT LICENSE naming VitruvianSoftware;
 //!   2. every tracked file of the types in [`PATHSPECS`] (those addlicense
 //!      writes headers into and this repo uses) that carries a license
-//!      header carries a COMPLETE one naming VitruvianSoftware: either the full MIT text, every sentence
-//!      present and in order ([`MIT_TEXT`]), or the short SPDX form
-//!      (`Copyright (c) <year> VitruvianSoftware` + `SPDX-License-Identifier: MIT`,
-//!      the tag just before or after the holder line).
+//!      header carries a COMPLETE one naming VitruvianSoftware: either the
+//!      full MIT text, every sentence present and in order ([`MIT_TEXT`]),
+//!      or the short SPDX form (`Copyright (c) <year> VitruvianSoftware` +
+//!      `SPDX-License-Identifier: MIT`, the tag just before or after the
+//!      holder line), and no other licence named in the same comment block.
 //!      A header cut short fails and names the first missing words.
 //!      Header-less files are addlicense's business, so they are skipped.
 //!
@@ -256,6 +257,58 @@ fn is_spdx_mit(line: &str) -> bool {
     }
 }
 
+/// Phrases, lower-cased, that name a licence other than MIT.
+const OTHER_LICENSES: &[&str] = &[
+    "licensed under",
+    "apache license",
+    "general public license",
+    "mozilla public license",
+];
+
+/// The first mention of a licence other than MIT in `lines`: a non-MIT
+/// SPDX tag, or one of [`OTHER_LICENSES`].
+fn other_license<'a>(lines: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    for raw in lines {
+        let l = strip_comment(raw);
+        let lower = l.to_ascii_lowercase();
+        if lower.contains("spdx-license-identifier") && !is_spdx_mit(l) {
+            return Some(l.to_string());
+        }
+        if let Some(p) = OTHER_LICENSES.iter().find(|p| lower.contains(*p)) {
+            return Some(p.to_string());
+        }
+    }
+    None
+}
+
+/// The comment block holding the header: the lines of `text` from `start`
+/// on while they are comment lines (or inside a `/* */` or `<!-- -->`
+/// block), up to the first blank or code line.
+fn header_block(text: &str, start: usize) -> Vec<&str> {
+    const LINE_MARKERS: &[&str] = &["//", "#", "--", ";", "*", "/*", "<!--"];
+    let mut in_block = false;
+    let mut block = Vec::new();
+    for (i, raw) in text.lines().enumerate() {
+        let t = raw.trim();
+        let member = in_block || LINE_MARKERS.iter().any(|m| t.starts_with(m));
+        if i >= start {
+            if !member {
+                break;
+            }
+            block.push(t);
+        }
+        for (open, close) in [("/*", "*/"), ("<!--", "-->")] {
+            match (t.rfind(open), t.rfind(close)) {
+                (Some(o), Some(c)) => in_block = c < o,
+                (Some(_), None) => in_block = true,
+                (None, Some(_)) => in_block = false,
+                (None, None) => {}
+            }
+        }
+    }
+    block
+}
+
 /// Checks the license header at the top of a file. `head` is its first
 /// [`HEADER_LINES`] lines; `text` is its first [`TEXT_LINES`] lines, so a full
 /// MIT text that starts near the end of `head` is still read whole.
@@ -271,6 +324,9 @@ fn is_spdx_mit(line: &str) -> bool {
 ///     before or after the holder, or after the holder on the same line. An
 ///     MIT text right after the holder (or the tag) must be complete too.
 ///
+/// And the comment block holding it ([`header_block`]) must not name another
+/// licence as well ([`other_license`]).
+///
 /// Only the lines right after the holder count, so MIT text that appears
 /// further down (a string the code writes into other files, say) is not
 /// mistaken for the header. Returns the failure message on anything else.
@@ -285,37 +341,54 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
     // `head` is the first HEADER_LINES lines of `text`, so the holder is
     // looked for there; the lines are read lazily and only as far as needed.
     let text = String::from_utf8_lossy(text);
-    let mut lines = text.lines().map(strip_comment);
+    let mut lines = text.lines().map(strip_comment).enumerate();
     // `before` is the last non-blank line ahead of the holder: the SPDX tag
     // may sit there (the REUSE order) instead of after it.
-    let mut before: Option<&str> = None;
+    let mut before: Option<(usize, &str)> = None;
     let mut holder = None;
-    for l in lines.by_ref().take(HEADER_LINES) {
+    for (i, l) in lines.by_ref().take(HEADER_LINES) {
         if has_holder(l.as_bytes()) {
-            holder = Some(l);
+            holder = Some((i, l));
             break;
         }
         if !l.is_empty() {
-            before = Some(l);
+            before = Some((i, l));
         }
     }
-    let holder = match holder {
-        Some(l) => l,
+    let (at, holder) = match holder {
+        Some(h) => h,
         None => {
             // Not our holder: say so when the header is otherwise MIT, and
             // that it is not MIT at all when it carries no MIT text or tag.
-            let mit = has_mit_grant(head)
-                || String::from_utf8_lossy(head)
-                    .lines()
-                    .any(|l| is_spdx_mit(strip_comment(l)));
+            // The grant is looked for in the normalised text, so a line
+            // break inside it does not matter.
+            let head = String::from_utf8_lossy(head);
+            let stripped: Vec<&str> = head.lines().map(strip_comment).collect();
+            let words: Vec<&str> = stripped.iter().flat_map(|l| l.split_whitespace()).collect();
+            let mit = has_mit_grant(words.join(" ").as_bytes())
+                || stripped.iter().any(|l| is_spdx_mit(l));
             return Err(if mit { HOLDER } else { NON_MIT }.to_string());
         }
     };
+    // The header is right; it must not name another licence too.
+    let alone = |start: usize| match other_license(header_block(&text, start)) {
+        None => Ok(()),
+        Some(other) => Err(format!(
+            "license header names another licence as well as MIT: '{other}'"
+        )),
+    };
     if is_spdx_mit(holder) {
-        return Ok(());
+        return alone(at);
     }
-    let mut lines = lines.skip_while(|l| l.is_empty()).peekable();
-    let mut spdx = before.is_some_and(is_spdx_mit);
+    let start = match before {
+        Some((i, l)) if is_spdx_mit(l) => i,
+        _ => at,
+    };
+    let mut lines = lines
+        .map(|(_, l)| l)
+        .skip_while(|l| l.is_empty())
+        .peekable();
+    let mut spdx = start < at;
     if lines.peek().is_some_and(|l| is_spdx_mit(l)) {
         spdx = true;
         lines.next();
@@ -327,7 +400,7 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
     // Fast path: the usual single-spaced text, compared as one string.
     if let Some(after) = rest.strip_prefix(MIT_TEXT) {
         if after.is_empty() || after.starts_with(' ') {
-            return Ok(());
+            return alone(start);
         }
     }
     let rest: Vec<&str> = rest.split_whitespace().take(want.len()).collect();
@@ -337,21 +410,14 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
             let missing = missing.trim_end_matches([',', ';', ':']);
             return Err(format!("license header is incomplete: missing '{missing}'"));
         }
-        return Ok(());
+        return alone(start);
     }
     if spdx {
-        return Ok(());
+        return alone(start);
     }
-    // Another licence named (a non-MIT SPDX tag, or "licensed under ..."):
-    // not MIT. Otherwise the MIT header is just incomplete, or its tag is not
-    // next to the holder.
-    let head = String::from_utf8_lossy(head);
-    let other_license = head
-        .lines()
-        .map(strip_comment)
-        .any(|l| l.to_ascii_lowercase().contains("spdx-license-identifier") && !is_spdx_mit(l))
-        || head.to_ascii_lowercase().contains("licensed under");
-    if other_license {
+    // Another licence named: not MIT. Otherwise the MIT header is just
+    // incomplete, or its tag is not next to the holder.
+    if other_license(String::from_utf8_lossy(head).lines()).is_some() {
         return Err(NON_MIT.to_string());
     }
     Err(format!(
@@ -1165,5 +1231,92 @@ mod tests {
         assert_ne!(rc, 0);
         assert!(out.contains("b.go: has a non-MIT license header"), "{out}");
         assert!(!out.contains("b.go: license header holder"), "{out}");
+    }
+
+    // ---- Second review follow-ups. ----
+
+    #[test]
+    fn another_licence_in_the_header_block_fails() {
+        let spdx = "// Copyright (c) 2026 VitruvianSoftware\n// SPDX-License-Identifier: MIT\n";
+        for (name, content, other) in [
+            (
+                "a.go",
+                format!("{spdx}// Licensed under the Apache License, Version 2.0\n\npackage main\n"),
+                "licensed under",
+            ),
+            (
+                "b.go",
+                format!("{spdx}// SPDX-License-Identifier: Apache-2.0\n\npackage main\n"),
+                "SPDX-License-Identifier: Apache-2.0",
+            ),
+            (
+                "c.py",
+                format!("{}#\n# GNU General Public License v3 applies too.\n\nprint()\n", header(HASHES, &[])),
+                "general public license",
+            ),
+            (
+                "d.html",
+                "<!-- Copyright (c) 2026 VitruvianSoftware / SPDX-License-Identifier: MIT -->\n<!-- Mozilla Public License 2.0 -->\n<p></p>\n".to_string(),
+                "mozilla public license",
+            ),
+            (
+                "e.ts",
+                format!("{}/** Apache License 2.0 */\nexport {{}};\n", header(BLOCK, &[])),
+                "apache license",
+            ),
+            (
+                "f.go",
+                "// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 VitruvianSoftware\n// Licensed under MPL-2.0\n\npackage main\n".to_string(),
+                "licensed under",
+            ),
+        ] {
+            let (rc, out) = run_one(name, &content);
+            assert_ne!(rc, 0, "{name}: {out}");
+            assert!(
+                out.contains(&format!("{name}: license header names another licence as well as MIT: '{other}'")),
+                "{name}: {out}"
+            );
+        }
+        // Outside the header's comment block, the words are just words.
+        for (name, content) in [
+            (
+                "g.go",
+                format!("{spdx}\n// Converts Apache License headers.\npackage main\n"),
+            ),
+            (
+                "h.go",
+                format!("{}const A = \"Apache License\"\n", header(SLASHES, &[])),
+            ),
+            (
+                "i.xml",
+                format!(
+                    "{}<a>GNU General Public License</a>\n",
+                    header(("<!--", " ", "-->"), &[])
+                ),
+            ),
+            (
+                "j.ts",
+                format!(
+                    "{}export const a = \"licensed under\";\n",
+                    header(BLOCK, &[])
+                ),
+            ),
+        ] {
+            let (rc, out) = run_one(name, &content);
+            assert_eq!(rc, 0, "{name}: {out}");
+        }
+    }
+
+    #[test]
+    fn wrapped_grant_under_another_holder_names_the_holder() {
+        // "free of / charge" broken across lines is still the MIT grant.
+        let wrapped = "// Copyright (c) 2026 Somebody Else\n//\n// Permission is hereby granted, free of\n// charge, to any person obtaining a copy of this software.\n\npackage main\n";
+        let (rc, out) = run_one("a.go", wrapped);
+        assert_ne!(rc, 0);
+        assert!(
+            out.contains("a.go: license header holder is not 'VitruvianSoftware'"),
+            "{out}"
+        );
+        assert!(!out.contains("non-MIT"), "{out}");
     }
 }

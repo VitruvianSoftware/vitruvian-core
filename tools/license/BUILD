@@ -60,8 +60,9 @@ exports_files(["ignore-globs.txt"])
 #      after the `Copyright (c) <year> VitruvianSoftware` line (comment style
 #      and line wrapping ignored), or the short form, that line plus
 #      `SPDX-License-Identifier: MIT` just before or after it. A cut-short
-#      header fails and names the first missing words. Header-less files are
-#      left to :check.
+#      header fails and names the first missing words. The header's comment
+#      block must not name another licence too. Header-less files are left
+#      to :check.
 #
 # The library's unit tests are the gate's tests; CI's license-check job also
 # builds and runs them with plain rustc (see rust_sources below).

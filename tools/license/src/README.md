@@ -16,7 +16,10 @@ Component package providing implementation for `tools/license/src`: the
    - the short form: that line plus `SPDX-License-Identifier: MIT` on the
      line just before or after it (or after it on the same line).
 
-   Rust `//!` and `///` doc comments are read like `//`.
+   Rust `//!` and `///` doc comments are read like `//`. The comment block
+   holding the header must not also name another licence (a non-MIT SPDX
+   id, "licensed under", "Apache License", "General Public License",
+   "Mozilla Public License").
 
    A cut-short header fails and names the first missing words, for example
    `license header is incomplete: missing 'SOFTWARE.'`. Files with no header
