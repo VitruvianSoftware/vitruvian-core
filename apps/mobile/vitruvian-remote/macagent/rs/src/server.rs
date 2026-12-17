@@ -46,7 +46,7 @@ use crate::hub::{
     extract_cookie, is_hub_proxy_path, HubProxy, HUB_COOKIE_NAME, HUB_SESSION_QUERY_KEY,
 };
 use crate::hubpair::{handle_pair_ask, handle_pair_cancel, handle_pair_status, PairRegistry};
-use crate::input_commands::InputAndCommandsState;
+use crate::input_commands::{handle_phone_keyboard, InputAndCommandsState};
 use crate::kdeconnect_lan::{KdeConnectLanService, KdeLanBridgeDeps};
 use crate::mcp::{handle_mcp_phone, is_loopback_host};
 use crate::media::MediaAndAudioState;
@@ -457,6 +457,9 @@ impl Server {
                 self.post_only(req, |r| self.act(r, |r2| self.phone.handle_result(r2)))
             }
             "/v1/phone" => self.get_only(req, |_| self.phone.handle_status()),
+            "/v1/phone/primary" => {
+                self.post_only(req, |r| self.act(r, |r2| self.phone.handle_set_primary(r2)))
+            }
             "/v1/phone/cast" => self.post_only(req, |r| self.act(r, |r2| self.phone_cast(r2))),
 
             // --- Vitruvian Hub (DashHub) ---
@@ -801,6 +804,9 @@ impl Server {
             "/v1/commands" => self.get_only(req, |_| self.input_commands.handle_commands_get()),
             "/v1/commands/run" => self.post_only(req, |r| {
                 self.act(r, |r2| self.input_commands.handle_commands_run(r2))
+            }),
+            "/v1/phone/keyboard" => self.post_only(req, |r| {
+                self.act(r, |r2| handle_phone_keyboard(&self.phone, r2))
             }),
             "/v1/phone/commands" => self.get_only(req, |r| {
                 self.act(r, |r2| handle_phone_commands_get(&self.phone, r2))
@@ -3067,6 +3073,43 @@ mod tests {
         assert_eq!(stats.get_i64("prompt_tokens"), 1200);
         assert_eq!(stats.get_i64("completion_tokens"), 300);
         assert!((stats.get_f64("cache_hit_rate") - 0.5).abs() < 1e-9);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn test_phone_primary_and_keyboard_routes_require_act_auth() {
+        let (_, store, srv, dir) = new_test_agent("phone-primary-keyboard");
+        let tok = paired_token(&store);
+
+        let get_primary = srv.handle(&HttpRequest::new_test("GET", "/v1/phone/primary", ""));
+        assert_eq!(get_primary.status, 405);
+
+        let unauth_primary = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/primary",
+            r#"{"device_id":"p1"}"#,
+        ));
+        assert_eq!(unauth_primary.status, 401);
+
+        let auth_primary = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/phone/primary", r#"{"device_id":"missing"}"#)
+                .with_header("Authorization", &format!("Bearer {tok}")),
+        );
+        assert_eq!(auth_primary.status, 404);
+
+        let unauth_kbd = srv.handle(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/keyboard",
+            r#"{"text":"hi"}"#,
+        ));
+        assert_eq!(unauth_kbd.status, 401);
+
+        let disc_kbd = srv.handle(
+            &HttpRequest::new_test("POST", "/v1/phone/keyboard", r#"{"text":"hi"}"#)
+                .with_header("Authorization", &format!("Bearer {tok}")),
+        );
+        assert_eq!(disc_kbd.status, 503);
 
         let _ = fs::remove_dir_all(&dir);
     }

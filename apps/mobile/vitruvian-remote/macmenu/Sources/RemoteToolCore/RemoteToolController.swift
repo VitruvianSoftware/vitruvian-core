@@ -45,6 +45,7 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let mirrorPhone = "mirrorPhone"
         public static let shareFileToPhone = "shareFileToPhone"
         public static let shareFinderSelection = "shareFinderSelection"
+        public static let shareUrlToPhone = "shareUrlToPhone"
         public static let toggleClipboardSync = "toggleClipboardSync"
         public static let silenceIncomingCall = "silenceIncomingCall"
         public static let togglePauseOnCall = "togglePauseOnCall"
@@ -62,6 +63,7 @@ public final class RemoteToolController: @unchecked Sendable {
             mirrorPhone,
             shareFileToPhone,
             shareFinderSelection,
+            shareUrlToPhone,
             toggleClipboardSync,
             silenceIncomingCall,
             togglePauseOnCall,
@@ -83,6 +85,7 @@ public final class RemoteToolController: @unchecked Sendable {
     private var presenterOverlay: PresenterOverlayWindow?
     private let pickShareFile: @Sendable () -> URL?
     private let resolveFinderOrClipboardFiles: @Sendable () -> [URL]
+    private let readClipboardString: @Sendable () -> String?
     private let saveDownloadedFile: @Sendable (String, Data) -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
@@ -146,6 +149,8 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var ruleMirrorDraft: Bool = true
     public private(set) var rulePauseMediaDraft: Bool = false
     public private(set) var ruleMuteMacDraft: Bool = false
+    public private(set) var shareUrlDraft: String = ""
+    public private(set) var phoneKeyboardDraft: String = ""
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -160,6 +165,7 @@ public final class RemoteToolController: @unchecked Sendable {
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
         resolveFinderOrClipboardFiles: (@Sendable () -> [URL])? = nil,
+        readClipboardString: (@Sendable () -> String?)? = nil,
         saveDownloadedFile: (@Sendable (String, Data) -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
@@ -186,6 +192,7 @@ public final class RemoteToolController: @unchecked Sendable {
         self.macEventsSubscriber = MacEventsSubscriber(baseURL: resolvedContinuity.baseURL, tokenURL: profile.tokenURL)
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
         self.resolveFinderOrClipboardFiles = resolveFinderOrClipboardFiles ?? RemoteToolController.defaultResolveFinderOrClipboardFiles
+        self.readClipboardString = readClipboardString ?? { NSPasteboard.general.string(forType: .string) }
         self.saveDownloadedFile = saveDownloadedFile ?? RemoteToolController.defaultSaveDownloadedFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
@@ -586,7 +593,9 @@ public final class RemoteToolController: @unchecked Sendable {
             ruleMirrorDraft: ruleMirrorDraft,
             rulePauseMediaDraft: rulePauseMediaDraft,
             ruleMuteMacDraft: ruleMuteMacDraft,
-            mirroring: mirror.isRunning
+            mirroring: mirror.isRunning,
+            shareUrlDraft: shareUrlDraft,
+            phoneKeyboardDraft: phoneKeyboardDraft
         )
     }
 
@@ -1021,6 +1030,26 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = err.userMessage
             }
 
+        case let b where b.hasPrefix(RemotePages.Block.islandSelectPhonePrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandSelectPhonePrefix.count))
+            switch continuityClient.setPrimaryPhone(deviceId: deviceId) {
+            case .success(let updated):
+                lastSnapshot = StatusSnapshot(
+                    state: lastSnapshot.state,
+                    health: lastSnapshot.health,
+                    phone: updated,
+                    tailnetReachable: lastSnapshot.tailnetReachable,
+                    latestPhoneApp: lastSnapshot.latestPhoneApp,
+                    findMac: lastSnapshot.findMac,
+                    pauseMusic: lastSnapshot.pauseMusic,
+                    inhibit: lastSnapshot.inhibit
+                )
+                let name = updated.device?.name ?? updated.device?.model ?? deviceId
+                notice = "Switched active phone to \(name)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         case RemotePages.Block.islandShareFile:
             if let fileURL = pickShareFile() {
                 switch continuityClient.shareFileToPhone(path: fileURL.path) {
@@ -1040,6 +1069,62 @@ public final class RemoteToolController: @unchecked Sendable {
             case .failure(let err):
                 notice = err.userMessage
             }
+
+        case RemotePages.Block.islandShareUrlField:
+            if let text = event.text {
+                shareUrlDraft = text
+            }
+            if event.kind == .submit {
+                submitShareURLToPhone()
+            }
+
+        case RemotePages.Block.islandShareUrlSubmit:
+            submitShareURLToPhone()
+
+        case RemotePages.Block.islandPhoneKeyboardField:
+            if let text = event.text {
+                phoneKeyboardDraft = text
+            }
+            if event.kind == .submit {
+                guard !phoneKeyboardDraft.isEmpty else {
+                    notice = "Type text to send to your phone first."
+                    break
+                }
+                sendPhoneKeyboardInput(
+                    text: phoneKeyboardDraft,
+                    clearDraftOnSuccess: true,
+                    successNotice: "Sent text to phone."
+                )
+            }
+
+        case RemotePages.Block.islandPhoneKeyboardSend:
+            guard !phoneKeyboardDraft.isEmpty else {
+                notice = "Type text to send to your phone first."
+                break
+            }
+            sendPhoneKeyboardInput(
+                text: phoneKeyboardDraft,
+                clearDraftOnSuccess: true,
+                successNotice: "Sent text to phone."
+            )
+
+        case RemotePages.Block.islandPhoneKeyboardSendEnter:
+            let draft = phoneKeyboardDraft.isEmpty ? nil : phoneKeyboardDraft
+            sendPhoneKeyboardInput(
+                text: draft,
+                key: "enter",
+                clearDraftOnSuccess: true,
+                successNotice: draft == nil ? "Sent Enter key to phone." : "Sent text + Enter to phone."
+            )
+
+        case RemotePages.Block.islandPhoneKeyboardEnter:
+            sendPhoneKeyboardInput(key: "enter", successNotice: "Sent Enter key to phone.")
+
+        case RemotePages.Block.islandPhoneKeyboardBackspace:
+            sendPhoneKeyboardInput(key: "backspace", successNotice: "Sent Backspace key to phone.")
+
+        case RemotePages.Block.islandPhoneKeyboardClear:
+            sendPhoneKeyboardInput(clear: true, clearDraftOnSuccess: true, successNotice: "Cleared phone field.")
 
         case RemotePages.Block.islandToggleClipboardSync, RemotePages.Block.clipboardSyncToggle:
             if let on = event.isOn {
@@ -1320,9 +1405,23 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = err.userMessage
             }
 
+        case let b where b.hasPrefix(RemotePages.Block.islandKdeShareUrlPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeShareUrlPrefix.count))
+            let rawClip = readClipboardString() ?? ""
+            guard let validURL = ContinuityClient.extractHTTPURL(from: rawClip) else {
+                notice = "Copy an http:// or https:// URL to your clipboard first."
+                break
+            }
+            switch slice4Client.shareUrlToKdePeer(deviceId: deviceId, url: validURL) {
+            case .success:
+                notice = "Sent \(validURL) to \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         case let b where b.hasPrefix(RemotePages.Block.islandKdePushClipboardPrefix):
             let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePushClipboardPrefix.count))
-            let clipText = NSPasteboard.general.string(forType: .string) ?? ""
+            let clipText = readClipboardString() ?? ""
             let params: [String: Any] = clipText.isEmpty ? [:] : ["content": clipText]
             switch slice4Client.sendKdeAction(deviceId: deviceId, action: "clipboard", params: params) {
             case .success:
@@ -1716,6 +1815,17 @@ public final class RemoteToolController: @unchecked Sendable {
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
             }
+        case Command.shareUrlToPhone:
+            let copied = readClipboardString() ?? ""
+            guard let validURL = ContinuityClient.extractHTTPURL(from: copied) else {
+                throw CommandRefused("Copy an http:// or https:// URL to your clipboard first.")
+            }
+            switch continuityClient.shareURLToPhone(url: validURL) {
+            case .success:
+                try? app.showMessage("Opened \(validURL) on paired phone", icon: "link")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
         case Command.toggleClipboardSync:
             let next = !settingsStore.load().clipboardSyncEnabled
             setClipboardSyncEnabled(next)
@@ -2103,6 +2213,41 @@ public final class RemoteToolController: @unchecked Sendable {
             return .success("Sent \(first) to paired phone.")
         }
         return .success("Sent \(sentNames.count) files to paired phone (\(sentNames.joined(separator: ", "))).")
+    }
+
+    private func submitShareURLToPhone() {
+        let candidate = shareUrlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (readClipboardString() ?? "")
+            : shareUrlDraft
+        guard let validURL = ContinuityClient.extractHTTPURL(from: candidate) else {
+            notice = "Enter or copy an http:// or https:// URL first."
+            return
+        }
+        switch continuityClient.shareURLToPhone(url: validURL) {
+        case .success:
+            shareUrlDraft = ""
+            notice = "Opened \(validURL) on paired phone."
+        case .failure(let err):
+            notice = err.userMessage
+        }
+    }
+
+    private func sendPhoneKeyboardInput(
+        text: String? = nil,
+        key: String? = nil,
+        clear: Bool = false,
+        clearDraftOnSuccess: Bool = false,
+        successNotice: String
+    ) {
+        switch continuityClient.sendPhoneKeyboard(text: text, key: key, clear: clear) {
+        case .success:
+            if clearDraftOnSuccess {
+                phoneKeyboardDraft = ""
+            }
+            notice = successNotice
+        case .failure(let err):
+            notice = err.userMessage
+        }
     }
 
     public static func prepareSmsImageAttachment(url: URL) -> Result<RemotePages.SmsComposerAttachment, ContinuityClient.ContinuityError> {

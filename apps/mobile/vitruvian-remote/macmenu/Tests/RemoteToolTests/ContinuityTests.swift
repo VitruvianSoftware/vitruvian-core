@@ -292,4 +292,116 @@ final class ContinuityTests: XCTestCase {
         XCTAssertTrue(paths.contains("/v1/clipboard/sync"))
         XCTAssertTrue(controller.settingsStore.load().clipboardSyncEnabled)
     }
+
+    func testKeyboardURLSharingAndMultiPhoneSwitcher() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("remote-kbd-url-multi-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir.appendingPathComponent("config"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        let profile = RemoteProfile.extension(dataFolder: dataDir, toolFolder: toolDir, home: tmp)
+        try Data("test-bearer-token\n".utf8).write(to: profile.tokenURL)
+
+        let recorded = RecordedPosts()
+        let phone1 = PhoneLink.Device(id: "uuid-1", name: "Pixel Fold", model: "Pixel Fold", android: "16")
+        let phone2 = PhoneLink.Device(id: "uuid-2", name: "Pixel 9", model: "Pixel 9", android: "16")
+
+        let continuityClient = ContinuityClient(tokenURL: profile.tokenURL) { _, url, _, body in
+            let obj = (body.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+            recorded.append(path: url.path, body: obj)
+            if url.path == "/v1/phone/primary" {
+                let targetId = obj["device_id"] as? String
+                let active = targetId == "uuid-1" ? phone1 : phone2
+                let resp = #"{"connected":true,"device":{"id":"\#(active.id!)","name":"\#(active.name!)","model":"\#(active.model!)","android":"16"},"devices":[{"id":"uuid-1","name":"Pixel Fold","model":"Pixel Fold"},{"id":"uuid-2","name":"Pixel 9","model":"Pixel 9"}]}"#
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(resp.utf8)))
+            }
+            if url.path == "/v1/phone/keyboard" {
+                return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"ok":true,"mode":"ime_input_connection","bytes":5}"#.utf8)))
+            }
+            return .success(ContinuityClient.HTTPResponse(status: 200, body: Data(#"{"ok":true}"#.utf8)))
+        }
+
+        // URL validation helper check.
+        XCTAssertEqual(ContinuityClient.extractHTTPURL(from: "  https://vitruviansoftware.dev/docs  "), "https://vitruviansoftware.dev/docs")
+        XCTAssertNil(ContinuityClient.extractHTTPURL(from: "not a url"))
+        XCTAssertNil(ContinuityClient.extractHTTPURL(from: "file:///etc/passwd"))
+
+        // Single phone must not render the Active Phone switcher.
+        let singleState = RemotePages.State(
+            profile: profile,
+            snapshot: StatusSnapshot(
+                state: .running(version: "0.1.88"),
+                health: AgentHealth(ok: true, agentVersion: "0.1.88", paired: true),
+                phone: PhoneLink(connected: true, device: phone1, devices: [phone1])
+            )
+        )
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let singleEncoded = String(data: try encoder.encode(RemotePages.islandPage(singleState)), encoding: .utf8) ?? ""
+        XCTAssertFalse(singleEncoded.contains(RemotePages.Block.islandSelectPhonePrefix))
+
+        // Multi-phone snapshot renders switcher, URL field, and Remote Keyboard controls.
+        let multiSnapshot = StatusSnapshot(
+            state: .running(version: "0.1.88"),
+            health: AgentHealth(ok: true, agentVersion: "0.1.88", paired: true),
+            phone: PhoneLink(connected: true, device: phone2, devices: [phone1, phone2])
+        )
+        let controller = RemoteToolController(
+            profile: profile,
+            home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            continuityClient: continuityClient,
+            slice4Client: Slice4Client(continuityClient: continuityClient),
+            readClipboardString: { "https://example.org/copied" },
+            pollSnapshot: { multiSnapshot },
+            checkStandaloneInstalled: { false }
+        )
+        defer { controller.stop() }
+
+        let island = controller.islandPage()
+        let encoded = String(data: try encoder.encode(island), encoding: .utf8) ?? ""
+        XCTAssertTrue(encoded.contains("\(RemotePages.Block.islandSelectPhonePrefix)uuid-1"))
+        XCTAssertTrue(encoded.contains("\(RemotePages.Block.islandSelectPhonePrefix)uuid-2"))
+        XCTAssertTrue(encoded.contains(RemotePages.Block.islandShareUrlField))
+        XCTAssertTrue(encoded.contains(RemotePages.Block.islandShareUrlSubmit))
+        XCTAssertTrue(encoded.contains(RemotePages.Block.islandPhoneKeyboardField))
+        XCTAssertTrue(encoded.contains(RemotePages.Block.islandPhoneKeyboardSendEnter))
+
+        // Switch primary phone.
+        _ = controller.handleIslandEvent(PanelEvent(block: "\(RemotePages.Block.islandSelectPhonePrefix)uuid-1", kind: .tap))
+        let primaryPost = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/primary" })
+        XCTAssertEqual(primaryPost.body["device_id"] as? String, "uuid-1")
+        XCTAssertEqual(controller.lastSnapshot.phone?.device?.id, "uuid-1")
+
+        // Send typed URL from field.
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandShareUrlField, kind: .change, value: .string("https://vitruviansoftware.dev")))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandShareUrlSubmit, kind: .tap))
+        let urlPost = try XCTUnwrap(recorded.all().first { $0.path == "/v1/phone/share" })
+        XCTAssertEqual(urlPost.body["kind"] as? String, "url")
+        XCTAssertEqual(urlPost.body["url"] as? String, "https://vitruviansoftware.dev")
+        XCTAssertEqual(controller.shareUrlDraft, "")
+
+        // Type on phone + Enter & Backspace.
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneKeyboardField, kind: .change, value: .string("hello")))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneKeyboardSendEnter, kind: .tap))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneKeyboardBackspace, kind: .tap))
+        _ = controller.handleIslandEvent(PanelEvent(block: RemotePages.Block.islandPhoneKeyboardClear, kind: .tap))
+        let kbdPosts = recorded.all().filter { $0.path == "/v1/phone/keyboard" }
+        XCTAssertEqual(kbdPosts.count, 3)
+        XCTAssertEqual(kbdPosts[0].body["text"] as? String, "hello")
+        XCTAssertEqual(kbdPosts[0].body["key"] as? String, "enter")
+        XCTAssertEqual(kbdPosts[1].body["key"] as? String, "backspace")
+        XCTAssertEqual(kbdPosts[2].body["clear"] as? Bool, true)
+        XCTAssertEqual(controller.phoneKeyboardDraft, "")
+
+        // KDE Connect LAN Send Copied URL button -> /v1/kdeconnect/share.
+        _ = controller.handleIslandEvent(PanelEvent(block: "\(RemotePages.Block.islandKdeShareUrlPrefix)fedora_1", kind: .tap))
+        let kdeSharePost = try XCTUnwrap(recorded.all().first { $0.path == "/v1/kdeconnect/share" })
+        XCTAssertEqual(kdeSharePost.body["device_id"] as? String, "fedora_1")
+        XCTAssertEqual(kdeSharePost.body["url"] as? String, "https://example.org/copied")
+    }
 }

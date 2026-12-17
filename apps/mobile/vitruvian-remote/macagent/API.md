@@ -1126,9 +1126,13 @@ and passes it through into `vitruvian-remote://pair?...&lan=...` when LAN mode i
   empty, the agent synthesizes `legacy:<model>`. Opening a link only replaces an existing link with
   the same `device.id`, allowing multiple phones (e.g. a daily phone and a desk display) to stay
   connected simultaneously.
-- `GET /v1/phone` preserves all top-level fields (reflecting the primary / most recently connected
+- `GET /v1/phone` preserves all top-level fields (reflecting the active primary
   device) and adds `"devices"`:
   `[{ id, name, model, android, app_version, connected, since, trust_until, tools, capabilities, hub_active }]`.
+- `POST /v1/phone/primary` (act tier — Bearer token): body
+  `{ "device_id": "<id>" }`. Promotes an already-connected phone to be the active
+  primary target (`400` if `device_id` missing/empty, `404` if not connected) and
+  returns the updated `GET /v1/phone` payload.
 - `POST /v1/phone/cast` (act tier — Bearer token): body
   `{ "device_id": "<id>", "action": "open" | "close", "show": "<optional profile:/pages:>", "title": "<optional display title>" }`.
   Validates `action`, dispatches `hub.open` or `hub.close` to `device_id`, updates `hub_active`, and
@@ -1297,6 +1301,7 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 - `POST /v1/commands/run` (act) — Body: `{"id":string}`. Looks up `id` strictly in `commands.json` (`404` if unknown) and runs it via the agent's exec machinery; never accepts arbitrary shell strings.
 - `GET /v1/phone/commands` (act) — Query `?device_id=…`. Invokes `phone.commands.list` over Phone Bridge to discover allow-listed phone shortcuts.
 - `POST /v1/phone/commands/run` (act) — Body: `{"device_id"?:string,"id":string,"params"?:object}`. Invokes `phone.command.run` over Phone Bridge.
+- `POST /v1/phone/keyboard` (act) — Body: `{"device_id"?:string,"text"?:string,"key"?:"enter"|"backspace"|"forward_delete"|"tab"|"space"|"escape"|"up"|"down"|"left"|"right"|"home"|"end","clear"?:bool}` (`text` ≤ 4096 UTF-8 bytes; aliases `"return"`, `"del"`, `"delete"`, `"esc"` normalized). Invokes `phone.keyboard.input` over Phone Bridge (`503` if phone disconnected).
 
 ## SAF-Scoped Phone File Browser (`sftp`-equivalent)
 
