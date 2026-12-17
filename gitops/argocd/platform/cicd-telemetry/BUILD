@@ -36,4 +36,7 @@ rust_test(
     crate = ":collector_config_lib",
     data = DATA_FILES,
     edition = "2021",
+    # The collector's runner types are checked against the pool rule of the
+    # `merge-queue-stats --runners` report.
+    deps = ["//tools/merge-queue-stats:merge_queue_stats_lib"],
 )

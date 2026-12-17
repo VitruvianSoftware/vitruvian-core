@@ -19,7 +19,7 @@
 # SOFTWARE.
 # The CI collector: GitHub Actions webhook -> traces (Tempo) + metrics (Prometheus).
 # Spec: docs/superpowers/specs/2026-09-28-cicd-telemetry-design.md
-# Invariants are pinned by collector_config_test.py in this directory.
+# Invariants are pinned by :collector_config_test (src/lib.rs) in this directory.
 apiVersion: opentelemetry.io/v1beta1
 kind: OpenTelemetryCollector
 metadata:
@@ -119,11 +119,33 @@ spec:
               # The run span is named after the workflow; keep it in step with
               # the collapsed name, since span_name is a metric label too.
               - set(span.name, resource.attributes["cicd.pipeline.name"]) where span.kind == SPAN_KIND_SERVER
+              # The workflow's (collapsed) name, on the run span only. On a job
+              # event cicd.pipeline.name is the job's name, far too many values
+              # for the small metric set below, which counts runs by ci.workflow.
+              - set(span.attributes["ci.workflow"], resource.attributes["cicd.pipeline.name"]) where span.kind == SPAN_KIND_SERVER
               - set(span.attributes["ci.trigger"], "branch")
               - set(span.attributes["ci.trigger"], "main") where resource.attributes["vcs.ref.head"] == "main"
               - set(span.attributes["ci.trigger"], "merge_queue") where IsMatch(resource.attributes["vcs.ref.head"], "^gh-readonly-queue/")
               - set(span.attributes["ci.retry"], "false")
               - set(span.attributes["ci.retry"], "true") where resource.attributes["cicd.pipeline.run.previous_attempt.url.full"] != nil
+              # ci.runner: the kind of runner a job asked for, from its runs-on
+              # labels, by the rule pool() uses in //tools/merge-queue-stats
+              # (the report the queue targets are read with, section 5 of
+              # docs/engineering/ci-cd-approach.md). GitHub's hosted images are
+              # named ubuntu-*, macos-*, xcode-* and windows-*; anything else
+              # is a runner of our own. Job, step and runner-wait spans get
+              # it; a run has no labels and gets none. The labels are a list,
+              # which IsMatch reads as JSON: \" is where one label starts.
+              - set(span.cache["os"], "linux") where resource.attributes["cicd.pipeline.worker.labels"] != nil
+              - set(span.cache["os"], "windows") where IsMatch(resource.attributes["cicd.pipeline.worker.labels"], "windows")
+              - set(span.cache["os"], "mac") where IsMatch(resource.attributes["cicd.pipeline.worker.labels"], "mac|xcode")
+              - set(span.cache["whose"], "self_hosted") where resource.attributes["cicd.pipeline.worker.labels"] != nil
+              - set(span.cache["whose"], "hosted") where IsMatch(resource.attributes["cicd.pipeline.worker.labels"], "\"(ubuntu|macos|xcode|windows)") and not IsMatch(resource.attributes["cicd.pipeline.worker.labels"], "\"self-hosted\"")
+              - set(span.attributes["ci.runner"], Concat([span.cache["os"], span.cache["whose"]], "_")) where span.cache["os"] != nil
+              # No runner ever took the job: it was skipped, or cancelled while
+              # it waited. Its "wait" is not a wait for a runner, so it gets a
+              # value of its own that the wait panels leave out.
+              - set(span.attributes["ci.runner"], "none") where span.cache["os"] != nil and resource.attributes["cicd.pipeline.worker.name"] == ""
       batch: {}
       # Metrics keep only service.name on their resource: every event carries
       # its own run id / branch / sha / login, which would otherwise split the
@@ -156,6 +178,30 @@ spec:
           - name: ci.span.type
           - name: ci.trigger
           - name: ci.retry
+      # The same spans a second time, by kind of runner, without the labels
+      # that vary most: no job or step name, no status, and a workflow name
+      # only on runs. Its size follows the number of workflows, not the number
+      # of job and step names, so a week of it is cheap to read. The
+      # queue-target panels read these (section 5 of
+      # docs/engineering/ci-cd-approach.md). ci.runner and ci.workflow stay out
+      # of the connector above, so none of its series change. A smoke run lands
+      # here too, under its own ci.workflow ("cicd-telemetry smoke <id>"); the
+      # panels leave it out by that label.
+      span_metrics/pools:
+        namespace: cicd_pool
+        resource_metrics_key_attributes: [service.name]
+        metrics_expiration: 168h
+        histogram:
+          unit: s
+          explicit:
+            buckets: [5s, 15s, 30s, 1m, 90s, 2m, 3m, 4m, 5m, 7m, 10m, 13m, 17m, 22m, 30m, 40m, 60m, 120m]
+        exclude_dimensions: [span.name, span.kind, status.code]
+        dimensions:
+          - name: ci.span.type
+          - name: ci.trigger
+          - name: ci.retry
+          - name: ci.runner
+          - name: ci.workflow
     exporters:
       otlp_grpc/tempo:
         endpoint: tempo.opentelemetry.svc.cluster.local:4317
@@ -174,8 +220,8 @@ spec:
         traces:
           receivers: [github]
           processors: [memory_limiter, resource/drop-identity, transform/ci-labels, batch]
-          exporters: [otlp_grpc/tempo, span_metrics]
+          exporters: [otlp_grpc/tempo, span_metrics, span_metrics/pools]
         metrics:
-          receivers: [span_metrics]
+          receivers: [span_metrics, span_metrics/pools]
           processors: [memory_limiter, transform/metrics-resource, batch]
           exporters: [prometheus_remote_write/replica0, prometheus_remote_write/replica1]

@@ -110,6 +110,8 @@ bazel run //tools/merge-queue-stats -- --since 2026-12-02 --until 2026-12-16 --r
 
 `--runners` counts workflow runs exactly, and reads runner waits and runner time from a sample, each with the range it is likely to sit in. As written above it reads 100 merge groups and about 500 runs, in about 2,200 requests to GitHub.
 
+Between two readings, the **Queue targets** row of the *CI pipelines* Grafana dashboard draws the trend, from the events GitHub sends for every run and job, with the phase 1 target as a red line. It shows runner wait in the queue for Linux and for Mac, workflow runs per closed pull request, and jobs per queue entry by type of runner. It also shows two near relatives of a measure, which are not the measure: the run time of the slowest workflow in the queue (an entry takes at least that long), and runner minutes per closed pull request (every pull request, not only a developer's). It cannot show the ejection rate or cost per developer merge. The reports are the reading that decides whether a target is met.
+
 The figures in this section were read with `--groups 2000 --sample 2000 --requests 12000` added. That reads every merge group of the window, so the queue figures are the window's own and not an estimate, and it puts runner time within about 7%. It also makes about 11,000 requests, most of what GitHub allows one token in an hour, so run it when nothing else needs that token. [The tool's README](../../tools/merge-queue-stats/README.md) says how each report decides what it counts.
 
 ### What the baseline shows
