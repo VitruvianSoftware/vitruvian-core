@@ -67,7 +67,9 @@ pub const RESUME_REFUSED: &str = "rules.toml says resumed, but the running vrela
     remote access off, so no tool can reach this Mac. Likely causes: this resume was dated \
     before (or in the same instant as) the last remote shutdown it is meant to undo, or the \
     Mac's clock was set back since. Run `vrelay resume` again; if that still does not work, \
-    restart vrelay (quit Vitruvian Desktop Relay and open it again, or log out and back in).";
+    restart vrelay (quit Vitruvian Desktop Relay and open it again, or log out and back in). \
+    If the clock was set back, a second resume is refused too until the clock passes the \
+    shutdown's time, so restart vrelay instead.";
 
 fn reload_and_wait(cfg: &Config, what: &str, resume: bool) -> Result<String> {
     // Read first: the answer is the reload this signal causes, not one
