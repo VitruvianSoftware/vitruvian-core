@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-17T08:21:50Z",
+  "generated": "2026-12-17T17:36:08Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -206,14 +206,14 @@
       "summary": {
         "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
       },
-      "version": "0.1.87",
+      "version": "0.1.89",
       "protocol": "2",
       "minimumAppVersion": "3.48.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/mobile/vitruvian-remote",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87-tool.zip",
-        "sha256": "d6905dcf790f9289de3d9d6057614d23afc83f264acac023bdf117b0193a7732",
-        "size": 6912786
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.89/VitruvianRemote-0.1.89-tool.zip",
+        "sha256": "941867bace0f33af321da2e0389d3529a310212683c5bdb88945840c80861f62",
+        "size": 7049532
       },
       "uses": ["notify", "clipboard.write", "open"],
       "commands": [
@@ -260,6 +260,12 @@
           }
         },
         {
+          "id": "mirrorPhone",
+          "title": {
+            "en": "Mirror the phone on this Mac"
+          }
+        },
+        {
           "id": "ringPhone",
           "title": {
             "en": "Ring paired phone"
@@ -275,6 +281,12 @@
           "id": "shareFinderSelection",
           "title": {
             "en": "Send Finder selection or copied file to paired phone"
+          }
+        },
+        {
+          "id": "shareUrlToPhone",
+          "title": {
+            "en": "Open copied URL on paired phone"
           }
         },
         {
