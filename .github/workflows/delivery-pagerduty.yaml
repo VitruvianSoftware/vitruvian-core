@@ -188,12 +188,12 @@ jobs:
           # Path-only units diff tree paths with --no-renames, so historical
           # blobs are never needed unless a unit falls through to Bazel.
           filter: blob:none
-      - name: Build resolve_deploy_base (no Bazel on fast path)
+      - name: Build resolve_deploy_base (rustc, no Bazel)
         id: resolve-deploy-base-bin
         uses: ./.github/actions/build-ci-tool
         with:
           tool: resolve_deploy_base
-      - name: Build resolve_unit_bases (no Bazel on fast path)
+      - name: Build resolve_unit_bases (rustc, no Bazel)
         id: resolve-unit-bases-bin
         uses: ./.github/actions/build-ci-tool
         with:

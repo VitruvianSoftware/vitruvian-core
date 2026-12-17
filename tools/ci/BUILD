@@ -78,6 +78,7 @@ _BUILD_CI_TOOLS = [
     "queue_fast_pass",
     "queue_requeue",
     "queue_runner_watch",
+    "rdeps_map_ref",
     "release_beta_gate",
     "release_hold",
     "release_pr_dequeue",
