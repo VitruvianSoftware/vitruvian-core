@@ -165,6 +165,22 @@ task too, so in a task like "send the report" every click asks. A decider that
 answers nonsense (a score out of range, a string) gives no score, and the
 line asks.
 
+**One agent at a time, and only the models you chose:** two parts of
+Freefall's safety are ported ahead of the modes that need them:
+
+- *The acting lock:* a run that posts real input holds an exclusive lock on
+  `~/.freefall/acting.lock`, Freefall's own file, so Pilot and a Freefall
+  install on one Mac exclude each other. Another run that would act
+  meanwhile refuses ("Another agent (Vitruvian Pilot or Freefall) is acting
+  on this computer ..."). Dry-run never posts input, so today no run takes
+  it; it switches on with the first mode that does.
+- *The provider allow-list:* a caller that names a model (an MCP client, the
+  client's Live mode) gets only what the user chose, what their
+  `allowed_providers` / `allowed_deciders` list, or a model that stays on
+  this computer (the offline deciders, the scripted model, a self-hosted
+  server at a loopback address). Pilot has no such caller yet; this is
+  ready for the first.
+
 **How it is held to Python:** `:pilot_brain_parity_test` replays thirty
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
@@ -180,7 +196,9 @@ agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
 Python's in 45 decider cases, with the requests the JSON and Decisions
-deciders send. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
+deciders send. `:pilot_brain_egress_parity_test` holds the allow-list to
+Python's on 258 checks and the acting lock to Python's file, permissions
+and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
 errors), the same request and the same text or error; plus Python's
 reading of provider specs, its base URL checks and its key scrubbing.
