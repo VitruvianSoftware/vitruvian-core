@@ -470,17 +470,20 @@ COMPONENTS = [
         "standalone_rev_id": "NEXUS_AGENT_REV_ID",
         "standalone_only": ["package-lock.json", ".github/workflows/sync-to-monorepo.yaml"],
         "is_one_way": True,
-        # The syntax highlighter, the test helpers and the permissions package
-        # live outside the subtree (Vitruvian Courier uses them too), so the
-        # mirror gets its own copy of each at syntax-highlight/,
-        # macos-test-support/ and macos-permissions/, beside macos/, and
-        # macos/Package.swift's paths to them are rewritten to match.
+        # The syntax highlighter, the test helpers, the permissions package and
+        # the scripts' environment type live outside the subtree (Vitruvian
+        # Courier uses them too), so the mirror gets its own copy of each at
+        # syntax-highlight/, macos-test-support/, macos-permissions/ and
+        # script-env/, beside macos/. macos/Package.swift's paths to the Swift
+        # ones are rewritten to match; release.yml compiles script-env/ with
+        # rustc before the scripts that use it.
         # macos/scripts/src/mirror_build_test.rs lays the files out the same
         # way before it runs `swift build`.
         "extra_exports": {
             "packages/syntax-highlight": "syntax-highlight",
             "packages/macos-test-support": "macos-test-support",
             "packages/macos-permissions": "macos-permissions",
+            "packages/script-env": "script-env",
         },
         "export_transformations": [
             core.replace(
@@ -834,6 +837,7 @@ COMPONENTS = [
             "packages/syntax-highlight": "syntax-highlight",
             "packages/macos-test-support": "macos-test-support",
             "packages/macos-permissions": "macos-permissions",
+            "packages/script-env": "script-env",
         },
         "export_transformations": [
             core.replace(

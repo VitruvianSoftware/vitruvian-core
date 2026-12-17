@@ -589,6 +589,7 @@ rust_library(
     ),
     crate_name = "vitruvian_code_scripts_lib",
     edition = "2021",
+    deps = ["//packages/script-env:script_env"],
 )
 
 rust_test(
