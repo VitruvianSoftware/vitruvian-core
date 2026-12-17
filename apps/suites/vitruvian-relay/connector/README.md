@@ -697,13 +697,25 @@ desktop-commander (or Courier, for a tool of its own that names one).
   (`approve_reviewed_call` and the like) through the AI app, and those are
   ordinary calls: they go through the same rules and Allow dialogs as any
   other call.
+- **A result carries what the page reads.** The page does not read the tool's
+  text. It reads two other parts of the result, `structuredContent` and
+  `_meta`, and vrelay now sends both to the relay with the text, and the relay
+  passes them to the AI app. That is how the review page shows the command, gets
+  its one-time code and confirms that it ran. Without them it said "The app did
+  not pass the command review details. Nothing ran." Each is sent only when
+  desktop-commander sent a JSON object there. They are never written to
+  `calls.log`: `_meta` can hold a one-time approval code, which is a credential
+  until it is used. If a result is too big for one frame they are dropped
+  first, so the text survives.
 - **The log.** Each read is a line in `calls.log` with the tool name
   `resources/read`, what happened (`ok`, `refused`, `error`, `timed_out`,
   `too_big`) and the address. It holds no page content and no arguments.
 - **Older relays and older vrelay.** A relay from before panels never asks. A
   vrelay from before panels is never asked either: it says what it can do in
   its `hello` (`features`), and the relay asks only one that says it can read
-  pages.
+  pages. Results work the same way: a relay or vrelay from before these parts
+  still works with a new one, only without the pages that need them (the
+  review page then shows its "did not pass the details" notice).
 
 vrelay also says what Mac it runs on (for example "macOS 27.3, arm64") so the
 relay's `list_devices` can show it. That is the system name, version and chip

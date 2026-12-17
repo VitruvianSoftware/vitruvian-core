@@ -360,6 +360,12 @@ pub struct BridgeOutput {
     pub is_error: bool,
     /// Cut to fit a 4 MiB frame (the text says how much was dropped).
     pub truncated: bool,
+    /// The server's `structuredContent`, when it is a JSON object. Tool
+    /// panels read their data from here. Never logged.
+    pub structured_content: Option<Value>,
+    /// The server's `_meta`, when it is a JSON object. Can hold a one-time
+    /// approval code, so it is never logged.
+    pub meta: Option<Value>,
 }
 
 impl BridgeOutput {
@@ -368,6 +374,8 @@ impl BridgeOutput {
             content: json!([{"type": "text", "text": msg.into()}]),
             is_error: true,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }
     }
 
@@ -382,8 +390,17 @@ impl BridgeOutput {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             truncated: false,
+            structured_content: take_object(&mut result, "structuredContent"),
+            meta: take_object(&mut result, "_meta"),
         }
     }
+}
+
+/// Moves `key` out of `result` when it is a JSON object; anything else
+/// (missing, null, a string, an array) is `None`.
+fn take_object(result: &mut Value, key: &str) -> Option<Value> {
+    let v = result.get_mut(key)?;
+    v.is_object().then(|| v.take())
 }
 
 /// The encoded size of the `result` frame for `out`, measured with
@@ -395,6 +412,8 @@ fn frame_len(out: &mut BridgeOutput) -> usize {
         content: out.content.take(),
         is_error: out.is_error,
         truncated: out.truncated,
+        structured_content: out.structured_content.take(),
+        meta: out.meta.take(),
     });
     let n = match encode(&frame) {
         Ok(s) => s.len(),
@@ -404,6 +423,8 @@ fn frame_len(out: &mut BridgeOutput) -> usize {
     };
     if let ToRelay::Result(r) = frame {
         out.content = r.content;
+        out.structured_content = r.structured_content;
+        out.meta = r.meta;
     }
     n
 }
@@ -484,13 +505,25 @@ fn cut_text(text: &mut String, need: usize) -> usize {
 /// from the biggest item down, each text cut by exactly what it must give up
 /// (escaping counted), ending with a note of how many bytes were dropped; an
 /// item that is not text (an image) is replaced by a note. One encode per
-/// pass; the second pass is a check.
+/// pass; the second pass is a check. When the frame is too big, the panel
+/// parts (`structured_content`, `meta`) are dropped first, then the content
+/// is cut as above.
 pub fn fit_to_frame(mut out: BridgeOutput) -> BridgeOutput {
-    let total = frame_len(&mut out);
+    let mut total = frame_len(&mut out);
     if total <= MAX_FRAME_BYTES {
         return out;
     }
     out.truncated = true;
+    // The panel parts go first: a panel without its data is better than a
+    // call that lost its text, and they are small in every real case.
+    if out.structured_content.is_some() || out.meta.is_some() {
+        out.structured_content = None;
+        out.meta = None;
+        total = frame_len(&mut out);
+        if total <= MAX_FRAME_BYTES {
+            return out;
+        }
+    }
     if !out.content.is_array() {
         out.content = json!([out.content.take()]);
     }
@@ -1572,6 +1605,8 @@ impl Bridge {
             Ok(result) => fit_to_frame(BridgeOutput::from_result(result)),
             Err(e @ Fail::TooBig(..)) => BridgeOutput {
                 truncated: true,
+                structured_content: None,
+                meta: None,
                 ..BridgeOutput::error(e.to_string())
             },
             Err(e) => fit_to_frame(BridgeOutput::error(e.to_string())),
@@ -2006,6 +2041,37 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_reply_keeps_its_structured_content_and_meta() {
+        let (cmd, _dir) = fake("b-panel");
+        let b = Bridge::start(&cmd).unwrap();
+        let out = b.call("panel", json!({}), soon()).await;
+        assert!(!out.is_error, "{out:?}");
+        assert_eq!(text_of(&out), "reviewed");
+        assert_eq!(
+            out.structured_content,
+            Some(json!({"review": {"id": "r1", "name": "start_process"}}))
+        );
+        assert_eq!(
+            out.meta,
+            Some(json!({"desktop-commander/approval": "one-time-code"}))
+        );
+        // A reply without them leaves both empty.
+        let out = b.call("echo", json!({}), soon()).await;
+        assert_eq!((out.structured_content, out.meta), (None, None));
+        b.stop();
+    }
+
+    #[tokio::test]
+    async fn structured_content_and_meta_that_are_not_objects_are_left_out() {
+        let (cmd, _dir) = fake("b-panel-junk");
+        let b = Bridge::start(&cmd).unwrap();
+        let out = b.call("panel_junk", json!({}), soon()).await;
+        assert_eq!(text_of(&out), "junk");
+        assert_eq!((out.structured_content, out.meta), (None, None));
+        b.stop();
+    }
+
+    #[tokio::test]
     async fn oversized_result_is_truncated_with_note() {
         let (cmd, _dir) = fake("b-big");
         let b = Bridge::start(&cmd).unwrap();
@@ -2034,6 +2100,8 @@ mod tests {
             content: out.content.clone(),
             is_error: out.is_error,
             truncated: out.truncated,
+            structured_content: out.structured_content.clone(),
+            meta: out.meta.clone(),
         });
         let encoded = encode(&frame).expect("frame fits");
         assert!(encoded.len() <= MAX_FRAME_BYTES);
@@ -2046,6 +2114,8 @@ mod tests {
             content: json!([{"type": "text", "text": "hi"}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         };
         assert_eq!(fit_to_frame(small.clone()), small);
         // An image too big for a frame is replaced by a note.
@@ -2056,6 +2126,8 @@ mod tests {
             ]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         };
         let out = fit_to_frame(img);
         assert!(out.truncated);
@@ -2063,6 +2135,71 @@ mod tests {
         assert!(s.len() < MAX_FRAME_BYTES);
         assert!(s.contains("[output truncated by vrelay: "), "{s}");
         assert_eq!(out.content[0]["text"], "a picture");
+    }
+
+    fn with_panel(content: Value, sc: Value, meta: Value) -> BridgeOutput {
+        BridgeOutput {
+            content,
+            is_error: false,
+            truncated: false,
+            structured_content: Some(sc),
+            meta: Some(meta),
+        }
+    }
+
+    #[test]
+    fn fit_keeps_small_panel_parts_untouched() {
+        let out = with_panel(
+            json!([{"type": "text", "text": "hi"}]),
+            json!({"review": {"id": "r1"}}),
+            json!({"desktop-commander/approval": "x"}),
+        );
+        assert_eq!(fit_to_frame(out.clone()), out);
+    }
+
+    #[test]
+    fn fit_drops_huge_panel_parts_before_cutting_the_text() {
+        let out = fit_to_frame(with_panel(
+            json!([{"type": "text", "text": "the answer"}]),
+            json!({"review": {"arguments": "z".repeat(MAX_FRAME_BYTES)}}),
+            json!({"k": "v"}),
+        ));
+        assert!(out.truncated);
+        assert_eq!((&out.structured_content, &out.meta), (&None, &None));
+        // The text was not touched: no note, nothing cut.
+        assert_eq!(out.content, json!([{"type": "text", "text": "the answer"}]));
+        assert!(frame_len(&mut out.clone()) <= MAX_FRAME_BYTES);
+    }
+
+    #[test]
+    fn fit_drops_the_panel_parts_then_still_cuts_content_that_is_too_big() {
+        let out = fit_to_frame(with_panel(
+            json!([{"type": "text", "text": "q".repeat(MAX_FRAME_BYTES + 10)}]),
+            json!({"a": 1}),
+            json!({"b": 2}),
+        ));
+        assert!(out.truncated);
+        assert_eq!((&out.structured_content, &out.meta), (&None, &None));
+        let t = out.content[0]["text"].as_str().unwrap();
+        assert!(t.contains("[output truncated by vrelay: "), "{}", t.len());
+        assert!(frame_len(&mut out.clone()) <= MAX_FRAME_BYTES);
+    }
+
+    #[test]
+    fn the_frame_size_counts_the_panel_parts() {
+        let mut plain = BridgeOutput {
+            content: json!([]),
+            is_error: false,
+            truncated: false,
+            structured_content: None,
+            meta: None,
+        };
+        let mut with = plain.clone();
+        with.structured_content = Some(json!({"k": "x".repeat(1000)}));
+        with.meta = Some(json!({"k": "y".repeat(1000)}));
+        assert!(frame_len(&mut with) >= frame_len(&mut plain) + 2000);
+        // The parts are put back after measuring.
+        assert!(with.structured_content.is_some() && with.meta.is_some());
     }
 
     #[test]
@@ -2579,6 +2716,8 @@ mod tests {
             content: Value::Array(content),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         });
         assert!(out.truncated);
         let items = out.content.as_array().unwrap();
@@ -2588,6 +2727,8 @@ mod tests {
             content: out.content.clone(),
             is_error: false,
             truncated: true,
+            structured_content: None,
+            meta: None,
         });
         let n = encode(&frame).expect("fits").len();
         assert!(n > MAX_FRAME_BYTES - 64 * 1024, "kept only {n} bytes");
@@ -2602,6 +2743,8 @@ mod tests {
             content: json!([{"type": "text", "text": text}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         });
         let t = out.content[0]["text"].as_str().unwrap();
         let (kept, note) = t.rsplit_once('\n').unwrap();
@@ -2620,6 +2763,8 @@ mod tests {
             content: json!("z".repeat(MAX_FRAME_BYTES + 10)),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         });
         assert!(out.truncated);
         let items = out.content.as_array().expect("a list");

@@ -38,12 +38,13 @@ use vitruvian_relay_protocol::PARKED_RESULT_SECS;
 
 use super::{
     ago, outcome, rpc_error, rpc_result, still_working_text, take_device_argument, text_result,
-    waiting_text, BadDevice, CallLog, Mcp, Resolved, AMBIGUOUS_DEVICE, BAD_ARGUMENTS_OUTCOME,
-    BAD_DEVICE_ARG, BAD_DEVICE_OUTCOME, DEVICE_ARG, DEVICE_LOOKUP_LIMIT, DUPLICATE_ID_OUTCOME,
-    EMPTY_DEVICE_ARG, NO_ANSWER_OUTCOME, NO_SUCH_DEVICE, UNKNOWN_REQUEST_OUTCOME,
+    tool_result, waiting_text, BadDevice, CallLog, Mcp, Resolved, AMBIGUOUS_DEVICE,
+    BAD_ARGUMENTS_OUTCOME, BAD_DEVICE_ARG, BAD_DEVICE_OUTCOME, DEVICE_ARG, DEVICE_LOOKUP_LIMIT,
+    DUPLICATE_ID_OUTCOME, EMPTY_DEVICE_ARG, NO_ANSWER_OUTCOME, NO_SUCH_DEVICE,
+    UNKNOWN_REQUEST_OUTCOME,
 };
 use crate::parked::{
-    Delivery, Fetch, Held, KeepRefused, ParkedCalls, RequestId, KEPT_RESULT_SECS,
+    result_bytes, Delivery, Fetch, Held, KeepRefused, ParkedCalls, RequestId, KEPT_RESULT_SECS,
     NO_LONGER_AVAILABLE, UNKNOWN_REQUEST,
 };
 use crate::ratelimit::{RATE_LIMITED_MESSAGE, RATE_LIMITED_OUTCOME};
@@ -178,8 +179,16 @@ fn running_text(place: &str, id: &RequestId, secs: u64) -> String {
 }
 
 /// `result` with the call's id in its `_meta` ([`CALL_ID_META`]).
+///
+/// A `_meta` the result already carries (a tool panel's data) is kept: the
+/// call id is added to it, and if the tool used the same key, ours wins.
 pub(super) fn with_call_id(mut result: Value, id: &RequestId) -> Value {
-    result["_meta"] = json!({ CALL_ID_META: id.as_str() });
+    match result.get_mut("_meta").and_then(Value::as_object_mut) {
+        Some(meta) => {
+            meta.insert(CALL_ID_META.into(), json!(id.as_str()));
+        }
+        None => result["_meta"] = json!({ CALL_ID_META: id.as_str() }),
+    }
     result
 }
 
@@ -273,9 +282,9 @@ impl Mcp {
                 match done {
                     // Exactly what the original call would have answered.
                     Ok(r) => {
-                        log.result_bytes = r.content.to_string().len();
+                        log.result_bytes = result_bytes(&r);
                         log.outcome = if r.is_error { "tool_error" } else { "ok" };
-                        rpc_result(id, json!({"content": r.content, "isError": r.is_error}))
+                        rpc_result(id, tool_result(r))
                     }
                     Err(e) => {
                         log.outcome = outcome(e);
@@ -652,6 +661,8 @@ mod tests {
                     content: json!([{"type": "text", "text": text}]),
                     is_error: false,
                     truncated: false,
+                    structured_content: None,
+                    meta: None,
                 },
             ));
         }
@@ -747,6 +758,85 @@ mod tests {
         // Asked again, it is still there until the parked time is up.
         let r = w.answer(ALICE, "d1", get(4, &id)).await;
         assert_eq!(text(&r), "built");
+    }
+
+    /// A held call's result keeps the parts a tool panel reads: both when
+    /// the call itself finishes late (`get_tool_result`) and when asked
+    /// again, and the older `check_request` gives the same.
+    #[tokio::test]
+    async fn a_held_result_keeps_its_structured_content_and_meta() {
+        let w = world().await;
+        let (conn, mut rx) = w.online("d1");
+        let first = w.ask(ALICE, "d1", call(1, "run", json!({"command": "make"})));
+        let sent = next_call(&mut rx).await;
+        let r = tokio::time::timeout(PATIENCE, first)
+            .await
+            .unwrap()
+            .unwrap();
+        let id = call_id_of(&r);
+        assert!(w.reg.complete(
+            "d1",
+            conn,
+            CallResult {
+                call_id: sent.call_id,
+                content: json!([{"type": "text", "text": "reviewed"}]),
+                is_error: false,
+                truncated: false,
+                structured_content: Some(json!({"review": {"id": "r1"}})),
+                meta: Some(json!({"desktop-commander/approval": "x"})),
+            },
+        ));
+        for (n, r) in [
+            w.answer(ALICE, "d1", get(2, &id)).await,
+            w.answer(ALICE, "d1", get(3, &id)).await,
+            w.answer(
+                ALICE,
+                "d1",
+                call(4, super::super::CHECK_REQUEST, json!({"request_id": id})),
+            )
+            .await,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(text(&r), "reviewed", "ask {n}: {r}");
+            assert_eq!(
+                r["result"]["structuredContent"],
+                json!({"review": {"id": "r1"}}),
+                "ask {n}: {r}"
+            );
+            assert_eq!(
+                r["result"]["_meta"],
+                json!({"desktop-commander/approval": "x"}),
+                "ask {n}: {r}"
+            );
+        }
+    }
+
+    /// The call id goes into a result's `_meta` beside what is there, and
+    /// does not replace it; the relay's own key wins a clash.
+    #[test]
+    fn the_call_id_is_added_to_a_meta_already_there() {
+        let id = RequestId::parse("req_1");
+        let r = with_call_id(
+            json!({"content": [], "isError": false,
+                   "_meta": {"desktop-commander/approval": "x", CALL_ID_META: "theirs"}}),
+            &id,
+        );
+        assert_eq!(
+            r["_meta"],
+            json!({"desktop-commander/approval": "x", CALL_ID_META: "req_1"})
+        );
+        // No `_meta`, or one that is not an object: just the id.
+        for before in [
+            json!({"content": []}),
+            json!({"content": [], "_meta": "no"}),
+        ] {
+            assert_eq!(
+                with_call_id(before, &id)["_meta"],
+                json!({ CALL_ID_META: "req_1" })
+            );
+        }
     }
 
     /// An approval dialog that opens before the background time keeps its
@@ -1517,6 +1607,8 @@ mod tests {
                 content: json!([{"type": "text", "text": "failed"}]),
                 is_error: true,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
         ));
         let r = tokio::time::timeout(PATIENCE, retry)

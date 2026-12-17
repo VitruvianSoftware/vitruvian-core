@@ -920,9 +920,10 @@ struct Calls {
 }
 
 fn result_bytes(r: &CallResult) -> usize {
-    serde_json::to_string(&r.content)
-        .map(|s| s.len())
-        .unwrap_or(0)
+    let len = |v: &Value| serde_json::to_string(v).map(|s| s.len()).unwrap_or(0);
+    len(&r.content)
+        + r.structured_content.as_ref().map_or(0, len)
+        + r.meta.as_ref().map_or(0, len)
         + r.call_id.len()
 }
 
@@ -1192,6 +1193,8 @@ fn error_result(call_id: &str, text: &str) -> CallResult {
         content: json!([{"type": "text", "text": text}]),
         is_error: true,
         truncated: false,
+        structured_content: None,
+        meta: None,
     }
 }
 
@@ -2222,6 +2225,8 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             content: output.content,
             is_error: output.is_error,
             truncated: output.truncated,
+            structured_content: output.structured_content,
+            meta: output.meta,
         };
         self.explain_blocked(&tool, &args, &mut r);
         let was_shutdown = tool == crate::shutdown::TOOL;
