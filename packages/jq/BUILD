@@ -51,5 +51,6 @@ filegroup(
     visibility = [
         "//packages/pycompat/vitruvian-pycompat:__pkg__",
         "//tools/ci:__pkg__",
+        "//tools/preview:__pkg__",
     ],
 )
