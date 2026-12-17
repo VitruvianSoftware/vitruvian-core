@@ -32,9 +32,14 @@
 //! that asks for another mode is refused with `dry_run_only` (see safety.rs).
 //! Lines: pointer, keys, typing, say, done, note (to the active task), task
 //! (add, activate, done), wait and open (the client runs them), inspect (a
-//! zoom for the next turn) and copy (a picture for the clipboard). A line
-//! this brain cannot run yet (point, focus, element and drawing lines) ends
-//! the task with an error, rather than running it differently from Python.
+//! zoom for the next turn), copy (a picture for the clipboard), element
+//! lines (`#N`), drawings on the client's overlay and point. Drawings are
+//! checked against the client's capability and the drawing budget before
+//! they get a command id, mouse drawing against the per-turn stroke limit,
+//! and the client's `draw.event` reports become feedback or the next task's
+//! hints (see drawing.rs). `point` with an instruction has no pointer lane
+//! here, as Python without one. A line this brain cannot run yet ends the
+//! task with an error, rather than running it differently from Python.
 //! A command the client refuses stops the task, unless it is a refusal the
 //! planner can work around (twice in a row at most), as in Python.
 //!
@@ -58,6 +63,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
+use crate::drawing::{self, StrokeLimit};
 use crate::element_gate::{Element, command_element, parser_elements};
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::planner::{Message, ModelCall, Planner};
@@ -65,6 +71,7 @@ use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
+use freefall_lines::draw::{self as draw_lines, DrawBudget};
 use freefall_lines::elements::{ElementStore, ElementTable, MAX_ELEMENTS};
 
 /// What `session.created` calls this brain.
@@ -78,6 +85,7 @@ const MUTATING: &[&str] = &[
 const SUPPORTED: &[&str] = &[
     "note", "task", "wait", "open", "inspect", "copy", "move", "click", "double", "drag", "scroll",
     "type", "press", "hold", "release", "say", "done", "el_press", "el_type", "el_focus",
+    "point_at", "el_point", "point",
 ];
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
@@ -171,6 +179,16 @@ struct Inner {
     last_note_id: i64,
     serial: u64,
     pending: HashMap<String, oneshot::Sender<CommandResult>>,
+    /// A task is planning (session.py `planning`): draw reports are its
+    /// feedback, not the next task's hints.
+    planning: bool,
+    /// Draw reports that arrived between tasks (`draw_notes`, at most four):
+    /// the next task's hints.
+    draw_notes: Vec<String>,
+    /// Draw reports for the running task, not yet in its feedback.
+    draw_feedback: Vec<String>,
+    /// What the running task may still draw (`draw_budget`).
+    draw_budget: DrawBudget,
     job: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -287,6 +305,8 @@ struct RunState {
     /// The bundle id of the app keys go to, until a planned line may have
     /// sent them elsewhere (`_plan_app`; None: unknown).
     plan_app: Option<String>,
+    /// This turn's mouse-drawing limits (`_stroke_limit`).
+    strokes: StrokeLimit,
 }
 
 /// What one turn did.
@@ -386,6 +406,10 @@ impl Session {
                 last_note_id: 0,
                 serial: 0,
                 pending: HashMap::new(),
+                planning: false,
+                draw_notes: vec![],
+                draw_feedback: vec![],
+                draw_budget: DrawBudget::default(),
                 job: None,
             }),
             out,
@@ -440,8 +464,23 @@ impl Session {
 
     /// One text frame from the client.
     pub fn receive_text(self: &Arc<Self>, text: &str) -> Result<(), Rejected> {
-        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
         let created = self.inner.lock().unwrap().created;
+        // A draw report is checked as Python checks it (session.py
+        // `draw_event`), on its data as sent, and a bad one is answered.
+        if created
+            && let Ok(env) = serde_json::from_str::<Value>(text)
+            && env.get("type").and_then(Value::as_str) == Some("draw.event")
+        {
+            let data = env.get("data").cloned().unwrap_or(Value::Null);
+            if self.draw_event(&data).is_err() {
+                self.emit(
+                    "error",
+                    json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
+                );
+            }
+            return Ok(());
+        }
+        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
         match incoming.event {
             ClientEvent::SessionCreate(data) => self.create(data),
             _ if !created => Err(Rejected::ends("the first event must be session.create")),
@@ -852,6 +891,8 @@ impl Session {
             Ok(r) => r,
             Err(_) => RunResult::new("timeout"),
         };
+        // Draw reports from now on are the next task's hints.
+        self.inner.lock().unwrap().planning = false;
         self.finish(task, &result);
     }
 
@@ -864,17 +905,23 @@ impl Session {
         }
         // Built once, when the task starts, as Python's brain hints are.
         let hints = {
-            let s = self.inner.lock().unwrap();
+            let mut s = self.inner.lock().unwrap();
+            // The task's brain starts: draw reports from between tasks are
+            // its hints, and later ones its feedback.
+            let mut hints = std::mem::take(&mut s.draw_notes);
+            s.planning = true;
+            s.draw_feedback.clear();
+            s.draw_budget = DrawBudget::default();
             let state = s.state.without(&["ax_focus", "drive_consent"]);
-            match &state {
-                Ordered::Object(items) if !items.is_empty() => {
-                    vec![format!(
-                        "Client state (untrusted): {}",
-                        dumps(&state).chars().take(1024).collect::<String>()
-                    )]
-                }
-                _ => vec![],
+            if let Ordered::Object(items) = &state
+                && !items.is_empty()
+            {
+                hints.push(format!(
+                    "Client state (untrusted): {}",
+                    dumps(&state).chars().take(1024).collect::<String>()
+                ));
             }
+            hints
         };
         let platform = self.inner.lock().unwrap().platform;
         let mut st = RunState {
@@ -891,6 +938,7 @@ impl Session {
             client_stale: false,
             client_focus: None,
             plan_app: None,
+            strokes: StrokeLimit::default(),
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -956,6 +1004,9 @@ impl Session {
     ) -> TurnOutcome {
         let space = self.planner.coordinate_space();
         let norm1000 = space == "norm1000";
+        // A new turn's drawing limits (`draw_budget.new_turn`, `_turn_strokes`).
+        self.inner.lock().unwrap().draw_budget.new_turn();
+        st.strokes.new_turn();
         // The element table read for this frame (the client sends it just
         // after the frame); none without a target app, or when the newest
         // table is for another frame size. An empty table counts as none.
@@ -999,6 +1050,7 @@ impl Session {
                 notes,
             )
         };
+        self.take_draw_feedback(st);
         if !st.extra_images.is_empty() {
             // The number of full screenshots (one) is only known on this turn.
             let zooms: Vec<String> = st
@@ -1120,7 +1172,8 @@ impl Session {
         };
         for cmd in &lines {
             out.verbs.insert(cmd.verb.clone());
-            if !SUPPORTED.contains(&cmd.verb.as_str()) {
+            let drawing = draw_lines::is_any_draw_verb(&cmd.verb);
+            if !SUPPORTED.contains(&cmd.verb.as_str()) && !drawing {
                 let mut r = RunResult::new("error");
                 r.error = format!(
                     "Vitruvian Pilot's Rust brain cannot run {} lines yet",
@@ -1128,6 +1181,57 @@ impl Session {
                 );
                 out.end = Some(r);
                 return out;
+            }
+            if cmd.verb == "point" {
+                // `_point`: an instruction for the pointer lane, which this
+                // brain has none of. No command id; the run goes on.
+                st.confirmed
+                    .push(format!("{} (error: no pointer lane)", cmd.raw));
+                st.feedback.push(drawing::NO_POINTER.into());
+                continue;
+            }
+            if drawing {
+                // `refuses_draw`: the client's capability, then the budget.
+                let why = if !draw && !drawing::is_legacy(cmd) {
+                    Some(drawing::CANNOT_DRAW.to_string())
+                } else {
+                    let now = self.now();
+                    self.inner
+                        .lock()
+                        .unwrap()
+                        .draw_budget
+                        .check(&cmd.verb, &cmd.args, now)
+                };
+                if let Some(why) = why {
+                    let written = cmd.as_written();
+                    st.confirmed.push(format!("{written} (not drawn: {why})"));
+                    st.feedback.push(format!("{written} not drawn: {why}"));
+                    continue;
+                }
+            }
+            // `skips_past_stroke_limit`: a mouse drawing is bounded per turn.
+            let mouse_held = {
+                let held = self.inner.lock().unwrap().held.clone();
+                st.rules.mouse_held(&held)
+            };
+            if let Some(why) = st.strokes.check(cmd, mouse_held) {
+                let first = !st.strokes.capped;
+                st.strokes.capped = true;
+                if moves_focus(cmd) {
+                    st.focus = None;
+                }
+                let written = cmd.as_written();
+                st.confirmed.push(format!("{written} (skipped: {why})"));
+                if first {
+                    st.feedback.push(format!(
+                        "{written} and the rest of that turn were skipped: {why}. One turn draws at most \
+                         {} strokes and {} move points in one stroke; look at the new screenshot and draw \
+                         the rest now.",
+                        drawing::MAX_STROKES_PER_TURN,
+                        drawing::MAX_STROKE_POINTS
+                    ));
+                }
+                continue;
             }
             let cmd_id = {
                 let mut s = self.inner.lock().unwrap();
@@ -1223,6 +1327,14 @@ impl Session {
                     "fb": null,
                 })
             };
+            if verdict.denies() && drawing {
+                // Not on screen: its kept slot is free (`draw_budget.release`).
+                self.inner
+                    .lock()
+                    .unwrap()
+                    .draw_budget
+                    .release(&cmd.verb, &cmd.args);
+            }
             if verdict.denies() {
                 // loop.py `_not_run`: a line that did not run drops the focus it planned.
                 if moves_focus(cmd) {
@@ -1299,7 +1411,7 @@ impl Session {
                     if let Some(t) = target {
                         item["target"] = t;
                     }
-                    if command_element(cmd).is_some() {
+                    if ref_element(cmd).is_some() {
                         // The client resolves #N in this table and re-reads
                         // the element before acting.
                         item["element"] =
@@ -1332,6 +1444,9 @@ impl Session {
                     }
                 }
             };
+            // Draw reports that came while the line ran are already in
+            // Python's feedback, before what the line itself adds.
+            self.take_draw_feedback(st);
             self.emit("clock.report", clock(self.now()));
             if moves_focus(cmd) {
                 // loop.py `_note_focus_moved`: older focus reports no longer count.
@@ -1366,8 +1481,17 @@ impl Session {
                     // The line did not run: the model hears why.
                     st.confirmed.push(format!("{written} (error: {error})"));
                     st.feedback.push(format!("{written} failed: {error}"));
-                    if cmd.verb == "inspect" {
-                        continue; // a failed zoom acted on nothing: the run goes on
+                    if drawing {
+                        self.inner
+                            .lock()
+                            .unwrap()
+                            .draw_budget
+                            .release(&cmd.verb, &cmd.args);
+                    }
+                    if cmd.verb == "inspect" || drawing {
+                        // A failed zoom, or a drawing the client could not
+                        // show, acted on nothing: the run goes on.
+                        continue;
                     }
                     let code = error.split(':').next().unwrap_or("").trim().to_string();
                     if let Some(hint) = recovery_hint(&code)
@@ -1393,6 +1517,39 @@ impl Session {
             }
         }
         out
+    }
+
+    /// Draw reports for the running task join its feedback, each once
+    /// (`Brain.draw_event`: the same news twice tells the model nothing).
+    fn take_draw_feedback(&self, st: &mut RunState) {
+        for line in std::mem::take(&mut self.inner.lock().unwrap().draw_feedback) {
+            if !st.feedback.contains(&line) {
+                st.feedback.push(line);
+            }
+        }
+    }
+
+    /// `draw_event`: the client reports the user cleared or dismissed
+    /// drawings, one moved, or drawing was paused. One feedback line for the
+    /// running task's planner, or a hint for the next task (the last four).
+    fn draw_event(&self, data: &Value) -> Result<(), &'static str> {
+        let ev = drawing::read_event(data)?;
+        let line = drawing::feedback_line(&ev);
+        let mut s = self.inner.lock().unwrap();
+        if s.planning {
+            match ev.kind.as_str() {
+                "cleared" => s.draw_budget.cleared(),
+                "dismissed" => s.draw_budget.dismissed(&ev.ids),
+                _ => {}
+            }
+            // Once per line: take_draw_feedback skips what feedback has.
+            s.draw_feedback.push(line);
+        } else if !s.draw_notes.contains(&line) {
+            s.draw_notes.push(line);
+            let extra = s.draw_notes.len().saturating_sub(4);
+            s.draw_notes.drain(..extra);
+        }
+        Ok(())
     }
 
     /// `_task_cmd`: a `task add|activate|done` line changes the task list;
@@ -1469,8 +1626,20 @@ fn after_repeat(st: &mut RunState, out: &TurnOutcome, moved: bool) -> Option<Run
 }
 
 /// dispatch.py `target`: where a coordinate line points, on which display.
+/// `ELEMENT_REF_VERBS`: lines on an element of the turn's table, sent with
+/// it and aimed at its centre. The acting verbs, `point #N` and the drawings
+/// on an element; the gate reads only the acting ones (`command_element`).
+fn ref_element(cmd: &Command) -> Option<&Map<String, Value>> {
+    let shows = cmd.verb == "el_point"
+        || (cmd.verb.starts_with("el_") && draw_lines::is_any_draw_verb(&cmd.verb));
+    if command_element(cmd).is_none() && !shows {
+        return None;
+    }
+    cmd.args.get("element").and_then(Value::as_object)
+}
+
 fn target(cmd: &Command, frame: &Frame) -> Option<Value> {
-    if let Some(el) = command_element(cmd) {
+    if let Some(el) = ref_element(cmd) {
         let at = |k: &str| el.get(k).and_then(Value::as_i64).unwrap_or(0);
         return Some(json!({
             "x": at("x") + at("w").div_euclid(2),

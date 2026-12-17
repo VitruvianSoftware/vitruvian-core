@@ -1248,5 +1248,414 @@
     },
     "replies": ["scroll 62 50 0 -3\npress return\ndone \"ok\""],
     "text": "tidy the window"
+  },
+  {
+    "name": "draw_shapes",
+    "provider": "fake:script",
+    "replies": [
+      "box 10 10 30 20 \"Save\" @save keep color=red\ncircle 60 40 12 \"here\"\narrow 5 90 50 50 \"this one\" straight\nstep 1 20 70 \"first\" icon=star.fill\ncard 70 10 \"Two lines\\nsecond\"\nlabel 40 80 \"tag\"\nellipse 80 60 30 20\nline 0 0 127 95 width=3",
+      "done \"shown\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_ink",
+    "provider": "fake:script",
+    "replies": [
+      "ink box 10 10 20 20\npen 10 10 5 0 0 5 -5 0 speed=slow\nmarker 20 20 30 0 color=yellow width=12\nstroke 10 10 20 30 40 20 60 40\ntext 30 30 \"plain\"\nerase @nothing\nerase 0 0 64 48\nclear",
+      "done \"inked\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_no_capability",
+    "provider": "fake:script",
+    "replies": [
+      "box 10 10 30 20 \"Save\"\ncircle 60 40 12\narrow 5 90 50 50\nhighlight 10 10 20 20\nhighlight 10 10 20 20 \"named\"\nclear",
+      "done \"ok\""
+    ],
+    "text": "show me"
+  },
+  {
+    "name": "draw_turn_limit",
+    "provider": "fake:script",
+    "replies": [
+      "box 0 10 6 6\nbox 8 10 6 6\nbox 16 10 6 6\nbox 24 10 6 6\nbox 32 10 6 6\nbox 40 10 6 6\nbox 48 10 6 6\nbox 56 10 6 6\nbox 64 10 6 6\nbox 72 10 6 6\nbox 80 10 6 6\nbox 88 10 6 6\nbox 96 10 6 6\nbox 104 10 6 6",
+      "done \"many\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_kept_limit",
+    "provider": "fake:script",
+    "replies": [
+      "box 0 10 6 6 @k0 keep\nbox 8 10 6 6 @k1 keep\nbox 16 10 6 6 @k2 keep\nbox 24 10 6 6 @k3 keep\nbox 32 10 6 6 @k4 keep\nbox 40 10 6 6 @k5 keep\nbox 48 10 6 6 @k6 keep\nbox 56 10 6 6 @k7 keep\nbox 64 10 6 6 @k8 keep\nbox 72 10 6 6 @k9 keep\nerase @k0\nbox 1 1 5 5 @again keep",
+      "done \"kept\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_answers",
+    "provider": "fake:script",
+    "replies": [
+      "answer \"**First**\"\nanswer \"Second\\n- a\\n- b\"\nanswer \"Third\"",
+      "done \"answered\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_elements",
+    "provider": "fake:script",
+    "replies": [
+      "box #3 \"Delete it\"\narrow #5 \"type here\"\nstep 2 #1 \"then this\"\ncard #4 \"your note\"\nanswer #2 \"search here\"\npoint #2 \"search\"",
+      "done \"pointed\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"],
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "state": {
+      "frontmost_bundle": "com.apple.notes"
+    }
+  },
+  {
+    "name": "draw_point",
+    "provider": "fake:script",
+    "replies": [
+      "point 40 40 \"here\"\npoint 120 90\npoint click the save button",
+      "done \"pointed\""
+    ],
+    "text": "show me"
+  },
+  {
+    "name": "draw_events_during",
+    "provider": "fake:script",
+    "replies": [
+      "box 10 10 30 20 @a keep\ncircle 60 40 12 @b keep\nwait 0.1",
+      "done \"seen\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "draw_events": {
+      "1": [
+        {
+          "kind": "cleared",
+          "by": "user"
+        }
+      ],
+      "2": [
+        {
+          "kind": "dismissed",
+          "ids": ["b"],
+          "by": "user"
+        },
+        {
+          "kind": "dismissed",
+          "ids": ["b"],
+          "by": "user"
+        },
+        {
+          "kind": "moved",
+          "ids": ["a"],
+          "by": "client"
+        }
+      ]
+    }
+  },
+  {
+    "name": "draw_events_before",
+    "provider": "fake:script",
+    "replies": ["done \"noted\""],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "draw_before": [
+      {
+        "kind": "paused",
+        "by": "user"
+      },
+      {
+        "kind": "resumed",
+        "by": "user"
+      },
+      {
+        "kind": "dismissed",
+        "by": "client"
+      },
+      {
+        "kind": "paused",
+        "by": "user"
+      },
+      {
+        "kind": "dismissed",
+        "ids": ["x", "y"],
+        "by": "client"
+      }
+    ]
+  },
+  {
+    "name": "draw_events_bad",
+    "provider": "fake:script",
+    "replies": ["done \"ok\""],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "draw_before": [
+      {
+        "kind": "exploded",
+        "by": "user"
+      },
+      {
+        "kind": "cleared",
+        "by": "robot"
+      },
+      {
+        "kind": "dismissed",
+        "ids": ["bad id!"],
+        "by": "user"
+      },
+      {
+        "kind": "dismissed",
+        "ids": "a",
+        "by": "user"
+      },
+      {
+        "kind": "cleared",
+        "by": "user"
+      }
+    ]
+  },
+  {
+    "name": "draw_client_error",
+    "provider": "fake:script",
+    "replies": ["box 10 10 30 20 \"Save\"\ncircle 60 40 12", "done \"after\""],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "fail": {
+      "1": "draw_refused: over a secure field"
+    }
+  },
+  {
+    "name": "draw_stroke_limit",
+    "provider": "fake:script",
+    "replies": [
+      "drag 0 10 5 20\ndrag 10 10 15 20\ndrag 20 10 25 20\ndrag 30 10 35 20\ndrag 40 10 45 20\ndrag 50 10 55 20\ndrag 60 10 65 20\nclick 5 5",
+      "hold mouse left\nmove 10 10\nmove 11 11\nmove 12 12\nmove 13 13\nmove 14 14\nmove 15 10\nmove 16 11\nmove 17 12\nmove 18 13\nmove 19 14\nmove 20 10\nmove 21 11\nmove 22 12\nmove 23 13\nmove 24 14\nmove 25 10\nmove 26 11\nmove 27 12\nmove 28 13\nmove 29 14\nmove 30 10\nmove 31 11\nmove 32 12\nmove 33 13\nmove 34 14\nmove 35 10\nmove 36 11\nmove 37 12\nmove 38 13\nmove 39 14\nmove 40 10\nmove 41 11\nmove 42 12\nmove 43 13\nmove 44 14\nmove 45 10\nmove 46 11\nmove 47 12\nmove 48 13\nmove 49 14\nmove 50 10\nmove 51 11\nrelease mouse\nclick 5 5",
+      "done \"drawn\""
+    ],
+    "text": "draw a picture in the paint app"
+  },
+  {
+    "name": "draw_norm1000",
+    "provider": "fake:script",
+    "replies": [
+      "box 100 100 300 200 \"grid\"\ncircle 500 500 100\npen 100 100 50 0 0 50\nstroke 0 0 500 500 999 999",
+      "done \"grid\""
+    ],
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "space": "norm1000"
+  },
+  {
+    "name": "draw_budget_per_turn",
+    "provider": "fake:script",
+    "text": "show me",
+    "replies": [
+      "box 0 10 6 6\nbox 8 10 6 6\nbox 16 10 6 6\nbox 24 10 6 6\nbox 32 10 6 6\nbox 40 10 6 6\nbox 48 10 6 6\nbox 56 10 6 6\nbox 64 10 6 6\nbox 72 10 6 6",
+      "circle 10 50 3\ncircle 18 50 3\ncircle 26 50 3\ncircle 34 50 3\ncircle 42 50 3\ncircle 50 50 3\ncircle 58 50 3\ncircle 66 50 3\ncircle 74 50 3\ncircle 82 50 3",
+      "done \"two turns\""
+    ],
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    }
+  },
+  {
+    "name": "draw_notes_cap",
+    "provider": "fake:script",
+    "text": "show me",
+    "replies": ["done \"noted\""],
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "draw_before": [
+      {
+        "kind": "paused",
+        "by": "user"
+      },
+      {
+        "kind": "resumed",
+        "by": "user"
+      },
+      {
+        "kind": "cleared",
+        "by": "client"
+      },
+      {
+        "kind": "dismissed",
+        "by": "client"
+      },
+      {
+        "kind": "dismissed",
+        "ids": ["x"],
+        "by": "user"
+      },
+      {
+        "kind": "moved",
+        "ids": ["a"],
+        "by": "client"
+      }
+    ]
+  },
+  {
+    "name": "draw_cleared_frees_kept",
+    "provider": "fake:script",
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "replies": [
+      "box 0 10 6 6 @k0 keep\nbox 8 10 6 6 @k1 keep\nbox 16 10 6 6 @k2 keep\nbox 24 10 6 6 @k3 keep\nbox 32 10 6 6 @k4 keep\nbox 40 10 6 6 @k5 keep\nbox 48 10 6 6 @k6 keep\nbox 56 10 6 6 @k7 keep",
+      "box 0 40 6 6 @n0 keep\nbox 8 40 6 6 @n1 keep\nbox 16 40 6 6 @n2 keep",
+      "done \"redrawn\""
+    ],
+    "draw_events": {
+      "8": [
+        {
+          "kind": "cleared",
+          "by": "user"
+        }
+      ]
+    }
+  },
+  {
+    "name": "draw_dismissed_frees_one",
+    "provider": "fake:script",
+    "text": "show me",
+    "create": {
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "replies": [
+      "box 0 10 6 6 @k0 keep\nbox 8 10 6 6 @k1 keep\nbox 16 10 6 6 @k2 keep\nbox 24 10 6 6 @k3 keep\nbox 32 10 6 6 @k4 keep\nbox 40 10 6 6 @k5 keep\nbox 48 10 6 6 @k6 keep\nbox 56 10 6 6 @k7 keep",
+      "box 0 40 6 6 @n0 keep\nbox 8 40 6 6 @n1 keep",
+      "done \"one more\""
+    ],
+    "draw_events": {
+      "8": [
+        {
+          "kind": "dismissed",
+          "ids": ["k3"],
+          "by": "user"
+        }
+      ]
+    }
   }
 ]
