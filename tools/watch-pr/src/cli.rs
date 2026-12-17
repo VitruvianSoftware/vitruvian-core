@@ -29,8 +29,8 @@ use crate::post_merge::{
 };
 use crate::queue::{self, Verdict};
 use crate::sh::{
-    self, capture, capture_merged, capture_or_echo, die, env_or, info, now, ok, on_path, prefix,
-    read_fields, run_ids, test_cmp, warn,
+    self, capture, capture_merged, capture_or_echo, die, env_or, info, job_id, now, ok, on_path,
+    prefix, read_fields, run_ids, test_cmp, warn,
 };
 use std::collections::HashMap;
 
@@ -549,7 +549,24 @@ pub fn run(script: &str, args: &[String]) -> i32 {
                 let (workflow, link) = (&item[1], &item[2]);
                 die(&format!("  - {name} ({workflow}): {link}"));
                 let run_id = run_ids(link);
-                if !run_id.is_empty() {
+                let job = job_id(link);
+                if !job.is_empty() {
+                    // The failed job's own log, from the API: `gh run view`
+                    // refuses every log of a run (even a finished job's)
+                    // while any other job in it is still running.
+                    info(&format!("Fetching failure logs for job {job}:"));
+                    // Job logs hold the build's colour codes: gh refuses to
+                    // print them without the flag, and they are stripped here.
+                    let got = sh::capture_merged(
+                        "gh",
+                        &[
+                            "api",
+                            "--allow-escape-sequences",
+                            &format!("repos/{repo}/actions/jobs/{job}/logs"),
+                        ],
+                    );
+                    sh::out_text(&sh::failure_lines(&sh::strip_escapes(&got.out), 40));
+                } else if !run_id.is_empty() {
                     info(&format!("Fetching failure logs for run {run_id}:"));
                     sh::run_tail(
                         "gh",

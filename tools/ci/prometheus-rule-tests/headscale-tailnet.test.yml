@@ -6,7 +6,9 @@
 # Both page the tailnet PagerDuty service: a homelab subnet route not served
 # for 2m, and a control-plane node (fedora, nuc9i5, nuc9i9) offline or
 # missing from Headscale for 5m. A missing node only counts while the
-# exporter is reading Headscale; other routes and nodes never page.
+# exporter is reading Headscale; other routes and nodes never page. Nodes
+# are matched by their pinned tailnet IP, not their name, so a stale entry
+# left behind by a re-registration cannot page.
 rule_files:
   - rules.yml
 
@@ -43,7 +45,7 @@ tests:
         values: '1x12'
       - series: 'headscale_node_online{name="nuc9i5",ip="100.64.0.129"}'
         values: '1x2 0x10'
-      # nuc9i9 is not listed at all.
+      # nuc9i9 (100.64.0.128) is not listed at all.
       # A laptop going offline is normal and must not page.
       - series: 'headscale_node_online{name="james-mbp",ip="100.64.0.10"}'
         values: '0x12'
@@ -51,15 +53,36 @@ tests:
       - expr: ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing"}
         eval_time: 6m
         exp_samples:
-          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", name="nuc9i9", pagerduty_service="tailnet", severity="page"}'
+          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", ip="100.64.0.128", pagerduty_service="tailnet", severity="page"}'
             value: 1
       - expr: ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing"}
         eval_time: 9m
         exp_samples:
-          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", name="nuc9i5", pagerduty_service="tailnet", severity="page"}'
+          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", ip="100.64.0.129", pagerduty_service="tailnet", severity="page"}'
             value: 1
-          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", name="nuc9i9", pagerduty_service="tailnet", severity="page"}'
+          - labels: 'ALERTS{alertname="HeadscalePinnedNodeOffline", alertstate="firing", ip="100.64.0.128", pagerduty_service="tailnet", severity="page"}'
             value: 1
+
+  - interval: 1m
+    name: HeadscalePinnedNodeOffline ignores a stale entry left by a re-registration
+    input_series:
+      - series: 'headscale_key_exporter_up'
+        values: '1x12'
+      - series: 'headscale_node_online{name="fedora",ip="100.64.0.7"}'
+        values: '1x12'
+      # nuc9i5 re-registered: Headscale keeps the old, offline entry under
+      # the bare name with its old IP, and the live node comes back under a
+      # suffixed name holding the pinned IP. Nothing is wrong, so no page.
+      - series: 'headscale_node_online{name="nuc9i5",ip="100.64.0.6"}'
+        values: '0x12'
+      - series: 'headscale_node_online{name="nuc9i5-lrwdubvx",ip="100.64.0.129"}'
+        values: '1x12'
+      - series: 'headscale_node_online{name="nuc9i9",ip="100.64.0.128"}'
+        values: '1x12'
+    promql_expr_test:
+      - expr: ALERTS{alertname="HeadscalePinnedNodeOffline"}
+        eval_time: 10m
+        exp_samples: []
 
   - interval: 1m
     name: HeadscalePinnedNodeOffline stays quiet when the exporter is down

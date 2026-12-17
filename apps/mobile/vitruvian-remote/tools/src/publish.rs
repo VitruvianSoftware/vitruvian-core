@@ -651,6 +651,20 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     #[test]
     fn a_signed_release_builds_opt_and_the_debug_path_does_not() {
         assert_eq!(
@@ -682,7 +696,7 @@ mod tests {
 
     #[test]
     fn manifest_parsing() {
-        let p = env::temp_dir().join("publish_test_manifest");
+        let p = scratch_dir("publish_test_manifest");
         let _ = fs::create_dir_all(&p);
         let dir = TempDir(p);
         let manifest = dir.path().join("manifest.json");
@@ -699,7 +713,7 @@ mod tests {
 
     #[test]
     fn manifest_missing_key() {
-        let dir = env::temp_dir().join("publish_test_manifest_miss");
+        let dir = scratch_dir("publish_test_manifest_miss");
         let _ = fs::create_dir_all(&dir);
         let manifest = dir.join("manifest.json");
         fs::write(&manifest, r#"{"other": "1.0.0"}"#).unwrap();
@@ -721,7 +735,7 @@ mod tests {
 
     #[test]
     fn build_file_version_parsing() {
-        let dir = env::temp_dir().join("publish_test_build");
+        let dir = scratch_dir("publish_test_build");
         let _ = fs::create_dir_all(&dir);
         let build = dir.join("BUILD");
         fs::write(
@@ -741,7 +755,7 @@ mod tests {
 
     #[test]
     fn resolve_version_from_tag() {
-        let dir = env::temp_dir().join("publish_test_resolve_tag");
+        let dir = scratch_dir("publish_test_resolve_tag");
         let _ = fs::create_dir_all(&dir);
         assert_eq!(resolve_version("vitruvian-remote-v4.0.0", &dir), "4.0.0");
         let _ = fs::remove_dir_all(&dir);
@@ -749,7 +763,7 @@ mod tests {
 
     #[test]
     fn resolve_version_from_v_tag() {
-        let dir = env::temp_dir().join("publish_test_resolve_vtag");
+        let dir = scratch_dir("publish_test_resolve_vtag");
         let _ = fs::create_dir_all(&dir);
         assert_eq!(resolve_version("v5.1.0", &dir), "5.1.0");
         let _ = fs::remove_dir_all(&dir);
@@ -757,7 +771,7 @@ mod tests {
 
     #[test]
     fn resolve_version_fallback_default() {
-        let dir = env::temp_dir().join("publish_test_resolve_default");
+        let dir = scratch_dir("publish_test_resolve_default");
         let _ = fs::create_dir_all(&dir);
         assert_eq!(resolve_version("", &dir), "0.1.0");
         let _ = fs::remove_dir_all(&dir);
@@ -765,7 +779,7 @@ mod tests {
 
     #[test]
     fn resolve_version_from_manifest_file() {
-        let dir = env::temp_dir().join("publish_test_resolve_manifest");
+        let dir = scratch_dir("publish_test_resolve_manifest");
         let _ = fs::create_dir_all(&dir);
         let manifest = dir.join(".release-please-manifest.json");
         fs::write(&manifest, r#"{"apps/mobile/vitruvian-remote": "7.8.9"}"#).unwrap();
@@ -785,7 +799,7 @@ mod tests {
 
     #[test]
     fn min_sdk_is_read_from_build() {
-        let dir = env::temp_dir().join("publish_test_min_sdk");
+        let dir = scratch_dir("publish_test_min_sdk");
         let _ = fs::create_dir_all(&dir);
         let build = dir.join("BUILD");
         fs::write(&build, "_M = {\n    \"minSdkVersion\": \"26\",\n}").unwrap();
