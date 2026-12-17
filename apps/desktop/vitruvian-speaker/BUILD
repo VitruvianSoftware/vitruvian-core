@@ -257,10 +257,6 @@ rust_test(
         "MANIFEST_PATH": "$(rootpath built/vitruvian-speaker/vitruvian-tool.json)",
         "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
         "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
-        # The app's time limits, five times over: beside builds and other
-        # tests, Remote's tool missed two seconds in 16 runs of 20. A tool
-        # that never answers still fails. See packages/vitruvian-sdk/README.md.
-        "VITRUVIAN_CONFORMANCE_TIME_SCALE": "5",
     },
     tags = [
         "block-network",
