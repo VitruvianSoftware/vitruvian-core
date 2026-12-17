@@ -669,6 +669,7 @@ pipeline_unit(
         ":format_test",
         ":hid_codes_test",
         ":lib",
+        ":mirror_apps_test",
         ":mock_host_walk_test",
         ":tuning_test",
         ":update_feed_test",
