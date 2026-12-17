@@ -477,6 +477,22 @@ rust_test(
     ],
 )
 
+# Per-app notes against the Python store, plain_note and `freefall notes`
+# (brain/tests/fixtures/record_app_notes.py writes the fixture).
+rust_test(
+    name = "pilot_brain_app_notes_parity_test",
+    size = "small",
+    srcs = ["brain/tests/app_notes_parity.rs"],
+    data = ["brain/tests/fixtures/app_notes.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"APP_NOTES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/app_notes.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
+        "@crates//:serde_json",
+    ],
+)
+
 rust_test(
     name = "pilot_brain_element_gate_parity_test",
     size = "small",

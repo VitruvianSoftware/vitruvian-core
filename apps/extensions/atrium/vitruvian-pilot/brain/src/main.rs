@@ -30,13 +30,20 @@
 //! `structured:<provider>`, `fake`; see `decide`): by default Freefall's
 //! own, OpenAI's Decisions API, with a real model (with no OpenAI key every
 //! call falls back to the offline check), and the fake one with the demo.
+//!
+//! The model also gets the user's per-app notes for the app in front, kept
+//! in Freefall's own file (`~/.freefall/app-notes.json`, or under
+//! `FREEFALL_DATA_DIR`), unless `FREEFALL_APP_NOTES` turns them off.
+//! `pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]`
+//! lists and changes them, as `freefall notes` does.
 
 use std::sync::Arc;
 
+use pilot_brain::app_notes::{self, AppNotes};
 use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::providers::{Env, Model};
 
-const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]";
+const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]\n       pilot-brain notes [--json] [list | add APP TEXT | remove APP | clear]";
 
 /// The value after `flag`, if the flag is given; exits when it has none.
 fn value_of(args: &[String], flag: &str) -> Option<String> {
@@ -53,6 +60,24 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
 #[tokio::main(flavor = "multi_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().collect();
+    let data_dir = match app_notes::data_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("pilot-brain: {e}");
+            std::process::exit(2);
+        }
+    };
+    if args.get(1).map(String::as_str) == Some("notes") {
+        let out = app_notes::notes_command(
+            &args[2..],
+            &AppNotes::in_data_dir(&data_dir),
+            app_notes::enabled(),
+            app_notes::running_apps,
+        );
+        print!("{}", out.stdout);
+        eprint!("{}", out.stderr);
+        std::process::exit(out.code);
+    }
     if args.iter().any(|a| a == "--help" || a == "-h") {
         println!("{USAGE}");
         return;
@@ -104,7 +129,10 @@ async fn main() {
         freefall_protocol::SESSION_PATH,
         planner.provider()
     );
-    if let Err(e) = pilot_brain::server::serve_with(listener, planner, decider, &decider_spec).await
+    let notes = app_notes::enabled().then(|| AppNotes::in_data_dir(&data_dir));
+    if let Err(e) =
+        pilot_brain::server::serve_with_notes(listener, planner, decider, &decider_spec, notes)
+            .await
     {
         eprintln!("pilot-brain: {e}");
         std::process::exit(1);

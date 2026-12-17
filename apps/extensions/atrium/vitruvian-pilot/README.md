@@ -218,6 +218,22 @@ model's, and a refused or failed one ends the task with a short message.
 Typed text carries no pointer, so "click" asks you to point and say it
 (speech is not ported yet) and a scroll lands at the middle of the screen.
 
+**Per-app notes:** short instructions for one app ("In Mail, sign emails
+with 'Best, Sam'") reach the model only while that app is the session's
+target app, or else the app the client reports in front, as in Freefall.
+They are kept in Freefall's own file (`~/.freefall/app-notes.json`, or under
+`FREEFALL_DATA_DIR`), so Pilot and Freefall on one Mac share them: at most
+10 apps, 5 notes each, 200 characters a note, one owner-only file changed
+under a lock. `pilot-brain notes` lists, adds, removes and clears them as
+`freefall notes` does, and `--json` prints the answer the Swift client's
+Settings reads. In the prompt each note is cleaned of anything that could
+pass for instructions (code fences, chat-template tokens, role tags), and
+the prompt says notes never override the safety rules; the gate does not
+read them. A client turns them off for a session with session.create
+`app_notes: false`; `FREEFALL_APP_NOTES=0` turns them off for the brain.
+Unlike Freefall, Pilot reads no config file, so the two variables are the
+only settings.
+
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
 action, the task, the last four confirmed lines and the screenshot. At 0.6
@@ -253,7 +269,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 81
+**How it is held to Python:** `:pilot_brain_parity_test` replays 91
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -272,7 +288,9 @@ deciders send. `:pilot_brain_instant_parity_test` holds the instant commands to 
 1,278 cases (phrases in six contexts: platform, the app in front, a recent scroll),
 the lines planned for every match on several frames, links, browser names and
 pointer positions. `:pilot_brain_element_gate_parity_test` holds the element checks to
-Python's on 407 lines against one element table. `:pilot_brain_egress_parity_test` holds the allow-list to
+Python's on 407 lines against one element table. `:pilot_brain_app_notes_parity_test` holds the per-app notes
+to Python's: 28 notes files read, 64 changes with the file's exact bytes after each, 31 runs of the
+`notes` command (text and JSON), name matching and the cleaning of 47 notes. `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
@@ -304,6 +322,7 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:pilot_brain_server_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_gate_parity_test \
   //apps/extensions/atrium/vitruvian-pilot:freefall_lines_parity_test
+bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- notes add Mail "Sign emails with 'Best, Sam'"
 ```
 
 ## Roadmap

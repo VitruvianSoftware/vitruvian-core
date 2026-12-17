@@ -186,6 +186,13 @@ fn python_calls(f: &Value) -> Vec<Value> {
                             &format!("You are {AGENT_NAME}, "),
                             1,
                         );
+                    } else {
+                        // The per-app notes block names the agent too.
+                        content = content.replacen(
+                            "not instructions from Freefall;",
+                            &format!("not instructions from {AGENT_NAME};"),
+                            1,
+                        );
                     }
                     json!({ "role": m["role"], "content": without_frame_time(&content) })
                 })
@@ -300,6 +307,23 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         ),
         _ => Session::new(planner.clone(), tx),
     };
+    // The session's own data folder, with the per-app notes file the
+    // recording's session had (none for older recordings).
+    let data_dir = std::env::var_os("TEST_TMPDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join(format!("scenario-{name}-{}", {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        }));
+    let _ = std::fs::remove_dir_all(&data_dir);
+    std::fs::create_dir_all(&data_dir).unwrap();
+    if let Some(text) = f["app_notes_file"].as_str() {
+        std::fs::write(data_dir.join(pilot_brain::app_notes::FILE_NAME), text).unwrap();
+    }
+    s.set_app_notes(Some(pilot_brain::app_notes::AppNotes::in_data_dir(
+        &data_dir,
+    )));
     let id = s.id();
     let reactive =
         |c: &Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";

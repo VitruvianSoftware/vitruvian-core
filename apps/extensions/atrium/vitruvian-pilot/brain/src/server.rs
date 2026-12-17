@@ -32,6 +32,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 
+use crate::app_notes::AppNotes;
 use crate::planner::Planner;
 use crate::session::Session;
 
@@ -52,20 +53,32 @@ pub async fn serve(listener: TcpListener, planner: Arc<dyn Planner>) -> std::io:
 }
 
 /// Serves sessions until the listener fails; each session's safety gate
-/// scores risk with `decider` (made from `spec`).
+/// scores risk with `decider` (made from `spec`). No per-app notes are sent.
 pub async fn serve_with(
     listener: TcpListener,
     planner: Arc<dyn Planner>,
     decider: Arc<dyn crate::decide::Decider>,
     spec: &str,
 ) -> std::io::Result<()> {
+    serve_with_notes(listener, planner, decider, spec, None).await
+}
+
+/// `serve_with`, sending the user's per-app notes from `notes` (None: none).
+pub async fn serve_with_notes(
+    listener: TcpListener,
+    planner: Arc<dyn Planner>,
+    decider: Arc<dyn crate::decide::Decider>,
+    spec: &str,
+    notes: Option<AppNotes>,
+) -> std::io::Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         let planner = Arc::clone(&planner);
         let decider = Arc::clone(&decider);
         let spec = spec.to_string();
+        let notes = notes.clone();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, planner, decider, &spec).await {
+            if let Err(e) = connection(stream, planner, decider, &spec, notes).await {
                 eprintln!("pilot-brain: session ended: {e}");
             }
         });
@@ -77,6 +90,7 @@ async fn connection(
     planner: Arc<dyn Planner>,
     decider: Arc<dyn crate::decide::Decider>,
     spec: &str,
+    notes: Option<AppNotes>,
 ) -> Result<(), String> {
     let only_session_path = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         if req.uri().path() == freefall_protocol::SESSION_PATH {
@@ -94,6 +108,7 @@ async fn connection(
     let (mut sink, mut source) = ws.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let session = Session::with_decider(planner, decider, spec, tx);
+    session.set_app_notes(notes);
     // Sends what the session says, in order. When the session is gone (every
     // sender dropped), what it said last (a refusal) is still sent, then a close.
     let writer = tokio::spawn(async move {

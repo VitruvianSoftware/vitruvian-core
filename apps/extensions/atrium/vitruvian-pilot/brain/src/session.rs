@@ -65,6 +65,7 @@ use freefall_pycompat::text::repr;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
+use crate::app_notes::AppNotes;
 use crate::crop::{crop_png, inspect};
 use crate::decide::Decider;
 use crate::drawing::{self, StrokeLimit};
@@ -215,6 +216,10 @@ struct Inner {
     /// "again" and "a little more" repeat it.
     last_scroll: Option<(f64, i64, i64)>,
     job: Option<tokio::task::JoinHandle<()>>,
+    /// The user's per-app notes (`app_notes.json`), None when they are not
+    /// sent: none given to the session, or the client turned them off
+    /// (session.create `app_notes: false`).
+    app_notes: Option<AppNotes>,
 }
 
 /// Why a client message was not taken.
@@ -477,6 +482,7 @@ impl Session {
                 draw_budget: DrawBudget::default(),
                 last_scroll: None,
                 job: None,
+                app_notes: None,
             }),
             out,
             decider,
@@ -485,6 +491,12 @@ impl Session {
             planner,
             frame_arrived: Notify::new(),
         })
+    }
+
+    /// Sends the user's per-app notes to the model with `store`: the notes
+    /// for the target app, else the app the client reports in front.
+    pub fn set_app_notes(&self, store: Option<AppNotes>) {
+        self.inner.lock().unwrap().app_notes = store;
     }
 
     pub fn id(&self) -> String {
@@ -688,6 +700,9 @@ impl Session {
                 Some(WirePlatform::Macos) | None => Platform::Macos,
             };
             s.capabilities = data.capabilities.clone().unwrap_or_default();
+            if data.app_notes == Some(false) {
+                s.app_notes = None;
+            }
             s.id.clone()
         };
         self.emit(
@@ -1100,6 +1115,19 @@ impl Session {
                 notes,
             )
         };
+        // The user's notes for the app this turn is in (`notes_app`: the
+        // target app, else the app the client reports in front), read now.
+        let app_notes = {
+            let s = self.inner.lock().unwrap();
+            let app = s.target_app.clone().or_else(|| {
+                s.state
+                    .get("frontmost_app")
+                    .and_then(Ordered::as_str)
+                    .map(str::to_string)
+            });
+            s.app_notes.clone().map(|store| (store, app))
+        }
+        .and_then(|(store, app)| store.for_app(app.as_deref()));
         self.take_draw_feedback(st);
         if !st.extra_images.is_empty() {
             // The number of full screenshots (one) is only known on this turn.
@@ -1141,6 +1169,9 @@ impl Session {
             dry_run: true,
             turn,
             max_turns: MAX_TURNS,
+            app_notes: app_notes
+                .as_ref()
+                .map(|(app, lines)| (app.as_str(), lines.as_slice())),
         }
         .text();
         // Feedback is said once: what this turn adds is for the next one.

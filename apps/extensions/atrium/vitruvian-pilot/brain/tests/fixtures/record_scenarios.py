@@ -141,12 +141,22 @@ async def record(sc):
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
     space = sc.get("space", "auto")
     decider = sc.get("decider", "fake")
+    # Each session's own data folder: the per-app notes file the scenario
+    # gives (`app_notes`: app -> lines, written as Freefall writes it), or none.
+    data_dir = tempfile.mkdtemp(prefix="ff-scenario.")
+    notes_file = None
+    if "app_notes" in sc:
+        notes_file = json.dumps(
+            {"version": 1, "apps": sc["app_notes"]}, ensure_ascii=False, indent=2
+        )
+        (Path(data_dir) / "app-notes.json").write_text(notes_file, encoding="utf-8")
     s = Session(
         Config(
             provider=sc["provider"],
             decider=decider,
             stt="fake:search",
             coordinate_space=space,
+            data_dir=data_dir,
         ),
         ws,
     )
@@ -222,6 +232,9 @@ async def record(sc):
                 commands_seen += 1
                 for de in sc.get("draw_events", {}).get(str(commands_seen), []):
                     await say("draw.event", **de)
+                # Other client events while a line runs (a new client.state).
+                for ce in sc.get("client_events", {}).get(str(commands_seen), []):
+                    await say(ce["type"], **ce["data"])
                 if (error := sc.get("fail", {}).get(str(commands_seen))) is not None:
                     await say(
                         "computer.command.results",
@@ -272,7 +285,13 @@ async def record(sc):
     while not ws.queue.empty():
         ws.queue.get_nowait()
     await s.close()
-    out = {"scenario": sc, "client": sent, "brain": ws.text, "model_calls": list(CALLS)}
+    out = {
+        "scenario": sc,
+        "app_notes_file": notes_file,
+        "client": sent,
+        "brain": ws.text,
+        "model_calls": list(CALLS),
+    }
     (OUT / f"{sc['name']}.json").write_text(
         json.dumps(out, indent=1, ensure_ascii=False) + "\n"
     )
