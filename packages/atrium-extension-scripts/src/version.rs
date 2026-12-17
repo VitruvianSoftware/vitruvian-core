@@ -233,12 +233,18 @@ pub fn problems(
     Ok(problems)
 }
 
-fn env_path(var: &str) -> PathBuf {
-    PathBuf::from(std::env::var(var).unwrap_or_else(|_| panic!("{var} must be set")))
+/// Looks up one environment variable by name. [`assert_lockstep_from_env`]
+/// passes the real process environment; tests pass their own values, because
+/// Rust runs a crate's tests as threads of one process and setting a real
+/// variable would change it for every other test running at the same time.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+fn env_path(var: &str, env: EnvLookup) -> PathBuf {
+    PathBuf::from(env(var).unwrap_or_else(|| panic!("{var} must be set")))
 }
 
-fn read(var: &str) -> String {
-    let path = env_path(var);
+fn read(var: &str, env: EnvLookup) -> String {
+    let path = env_path(var, env);
     fs::read_to_string(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()))
 }
 
@@ -246,13 +252,19 @@ fn read(var: &str) -> String {
 /// `RP_CONFIG_PATH` and each [`VersionLine::path_env`], prints every problem,
 /// and panics if there is any.
 pub fn assert_lockstep_from_env(spec: &Lockstep) {
-    let manifest = read("MANIFEST_PATH");
-    let rp_manifest = read("RP_MANIFEST_PATH");
-    let rp_config = read("RP_CONFIG_PATH");
+    assert_lockstep_with_env(spec, &|key| std::env::var(key).ok())
+}
+
+/// [`assert_lockstep_from_env`], reading the paths through `env` instead of
+/// the process environment.
+pub fn assert_lockstep_with_env(spec: &Lockstep, env: EnvLookup) {
+    let manifest = read("MANIFEST_PATH", env);
+    let rp_manifest = read("RP_MANIFEST_PATH", env);
+    let rp_config = read("RP_CONFIG_PATH", env);
     let lines: Vec<String> = spec
         .version_lines
         .iter()
-        .map(|l| read(l.path_env))
+        .map(|l| read(l.path_env, env))
         .collect();
     let problems = problems(spec, &manifest, &rp_manifest, &rp_config, &lines)
         .unwrap_or_else(|e| panic!("{e}"));
@@ -508,11 +520,18 @@ mod tests {
         ] {
             fs::write(dir.join(name), body).unwrap();
         }
-        // Only this test sets these variables, so the process-wide change is safe.
-        std::env::set_var("MANIFEST_PATH", dir.join("m.json"));
-        std::env::set_var("RP_MANIFEST_PATH", dir.join("rp.json"));
-        std::env::set_var("RP_CONFIG_PATH", dir.join("c.json"));
-        assert_lockstep_from_env(&Lockstep::DEFAULT);
+        // A stand-in environment, so the test never touches the process
+        // environment the other tests share.
+        let paths: std::collections::HashMap<&str, String> = [
+            ("MANIFEST_PATH", "m.json"),
+            ("RP_MANIFEST_PATH", "rp.json"),
+            ("RP_CONFIG_PATH", "c.json"),
+        ]
+        .into_iter()
+        .map(|(var, name)| (var, dir.join(name).to_str().unwrap().to_string()))
+        .collect();
+        let env = |key: &str| paths.get(key).cloned();
+        assert_lockstep_with_env(&Lockstep::DEFAULT, &env);
         let result = std::panic::catch_unwind(|| {
             const MISSING: Lockstep = Lockstep {
                 manifest_path_in_package: "vitruvian-tool.json",
@@ -522,7 +541,7 @@ mod tests {
                     template: "{version}",
                 }],
             };
-            assert_lockstep_from_env(&MISSING);
+            assert_lockstep_with_env(&MISSING, &env);
         });
         assert!(result.is_err());
     }

@@ -119,23 +119,41 @@ pub fn param(args: &[Vec<u8>], n: usize, line: u32, msg: &str) -> Res<Vec<u8>> {
     }
 }
 
+/// Looks up one environment variable by name.
+///
+/// The real programs pass [`process_env`]; tests pass their own map. Rust
+/// runs a crate's tests as threads of one process, so a test that changed
+/// the real environment would change it under every other test running at
+/// the same time.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+
+/// The real process environment, for [`EnvLookup`].
+pub fn process_env(name: &str) -> Option<Vec<u8>> {
+    sc::env(name)
+}
+
 /// `: "${KUBECONFIG:=$HOME/.kube/cluster.yaml}"; export KUBECONFIG`.
 pub fn default_kubeconfig(line: u32) -> Res<()> {
-    if sc::env_set_nonempty("KUBECONFIG") {
-        return Ok(());
+    if let Some(path) = kubeconfig_default(line, &process_env)? {
+        std::env::set_var("KUBECONFIG", sc::os(&path));
     }
-    let home = match sc::env("HOME") {
-        Some(h) => h,
+    Ok(())
+}
+
+/// What [`default_kubeconfig`] decides, without changing anything: None
+/// when $KUBECONFIG is already set, else the path it must be set to. With
+/// $HOME unset too, bash's `HOME: unbound variable` and exit 1.
+pub fn kubeconfig_default(line: u32, env: EnvLookup) -> Res<Option<Vec<u8>>> {
+    if env("KUBECONFIG").is_some_and(|v| !v.is_empty()) {
+        return Ok(None);
+    }
+    match env("HOME") {
+        Some(home) => Ok(Some(sc::cat(&[&home, b"/.kube/cluster.yaml"]))),
         None => {
             diag(line, b"HOME: unbound variable");
-            return Err(1);
+            Err(1)
         }
-    };
-    std::env::set_var(
-        "KUBECONFIG",
-        sc::os(&sc::cat(&[&home, b"/.kube/cluster.yaml"])),
-    );
-    Ok(())
+    }
 }
 
 /// The context every tool talks to: `$KUBE_CONTEXT` when set, else k3s's
@@ -144,17 +162,23 @@ pub fn default_kubeconfig(line: u32) -> Res<()> {
 /// `default` still pin `default`, so kubectl refuses as before rather than
 /// guessing, but the warning names the contexts to choose from.
 pub fn kctx() -> Vec<u8> {
-    if sc::env_set_nonempty("KUBE_CONTEXT") {
-        return sc::env_or_empty("KUBE_CONTEXT");
+    kctx_with(&process_env, &|| Command::new("kubectl"))
+}
+
+/// [`kctx`], reading variables through `env` and asking the kubectl that
+/// `kubectl` starts (plain `kubectl` from PATH in the real programs).
+pub fn kctx_with(env: EnvLookup, kubectl: &dyn Fn() -> Command) -> Vec<u8> {
+    if let Some(ctx) = env("KUBE_CONTEXT").filter(|v| !v.is_empty()) {
+        return ctx;
     }
     // Read the file default_kubeconfig points at, even for a tool that calls
     // this first (or never calls it), so the choice cannot come from another
     // kubeconfig than the one kubectl then uses.
-    let cfg = match sc::env("KUBECONFIG") {
+    let cfg = match env("KUBECONFIG") {
         Some(v) if !v.is_empty() => v,
-        _ => sc::cat(&[&sc::env_or_empty("HOME"), b"/.kube/cluster.yaml"]),
+        _ => sc::cat(&[&env("HOME").unwrap_or_default(), b"/.kube/cluster.yaml"]),
     };
-    let mut c = Command::new("kubectl");
+    let mut c = kubectl();
     c.args(["config", "get-contexts", "-o", "name", "--kubeconfig"])
         .arg(sc::os(&cfg))
         .stdin(Stdio::null())
@@ -201,6 +225,28 @@ fn choose_context(names: &[Vec<u8>]) -> (Vec<u8>, Option<Vec<u8>>) {
 /// `command -v NAME >/dev/null 2>&1`.
 pub fn have(name: &str) -> bool {
     sc::which(name.as_bytes()).is_some()
+}
+
+/// [`have`], searching the PATH that `env` gives instead of the process's.
+/// Same rules as `sc::which`: a name with a `/` is checked as it stands, an
+/// empty PATH entry is the current directory, and only an executable regular
+/// file counts.
+pub fn have_with(name: &str, env: EnvLookup) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    let executable = |p: &std::path::Path| {
+        fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if name.is_empty() {
+        return false;
+    }
+    if name.contains('/') {
+        return executable(std::path::Path::new(name));
+    }
+    let path = env("PATH").unwrap_or_default();
+    path.split(|&c| c == b':').any(|dir| {
+        let dir = if dir.is_empty() { b"." as &[u8] } else { dir };
+        executable(&sc::path(dir).join(name))
+    })
 }
 
 /// `for c in ...; do command -v "$c" ... || { echo "ERROR: $c not found on

@@ -226,14 +226,26 @@ fn getenv(name: &str) -> Vec<u8> {
         .unwrap_or_default()
 }
 
+/// Reads one environment variable as bytes, empty when unset (Go's
+/// os.Getenv). The sync logic reads variables only through one of these:
+/// [`run`] passes [`process_env`], and tests pass their own, because Rust
+/// runs a crate's tests as threads of one process, which share a single
+/// environment.
+pub type Getenv<'a> = &'a dyn Fn(&str) -> Vec<u8>;
+
+/// The real process environment, for [`run`].
+pub fn process_env(name: &str) -> Vec<u8> {
+    getenv(name)
+}
+
 fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
 /// os.Getwd: $PWD when it names the current directory, else getcwd(3).
-fn getwd() -> Option<Vec<u8>> {
-    let pwd = getenv("PWD");
+fn getwd(env: Getenv) -> Option<Vec<u8>> {
+    let pwd = env("PWD");
     if pwd.first() == Some(&b'/') {
         let dot = std::fs::metadata(".").ok()?;
         if let Ok(d) = std::fs::metadata(OsStr::from_bytes(&pwd)) {
@@ -250,15 +262,19 @@ fn getwd() -> Option<Vec<u8>> {
 /// BUILD_WORKSPACE_DIRECTORY (set by `bazel run`), then GITHUB_WORKSPACE,
 /// then the current directory ("." if that cannot be read).
 pub fn resolve_workspace() -> Vec<u8> {
-    let v = getenv("BUILD_WORKSPACE_DIRECTORY");
+    resolve_workspace_with(&process_env)
+}
+
+fn resolve_workspace_with(env: Getenv) -> Vec<u8> {
+    let v = env("BUILD_WORKSPACE_DIRECTORY");
     if !v.is_empty() {
         return v;
     }
-    let v = getenv("GITHUB_WORKSPACE");
+    let v = env("GITHUB_WORKSPACE");
     if !v.is_empty() {
         return v;
     }
-    getwd().unwrap_or_else(|| b".".to_vec())
+    getwd(env).unwrap_or_else(|| b".".to_vec())
 }
 
 fn cat(parts: &[&[u8]]) -> Vec<u8> {
@@ -295,6 +311,19 @@ pub fn run(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    run_with_env(args, r, sleeper, out, err, &process_env)
+}
+
+/// [`run`], reading environment variables through `env` instead of the
+/// process environment.
+pub fn run_with_env(
+    args: &[Vec<u8>],
+    r: &mut dyn Runner,
+    sleeper: &mut dyn FnMut(i32),
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    env: Getenv,
+) -> i32 {
     if args.len() < 2 {
         put(
             err,
@@ -310,7 +339,7 @@ pub fn run(
     let component = &args[1][..];
 
     if direction == b"import_pr" {
-        return run_import_pr(args, component, r, out, err);
+        return run_import_pr_with_env(args, component, r, out, err, env);
     }
 
     let options = parse_options(args, 2);
@@ -324,8 +353,8 @@ pub fn run(
     }
 
     let wf = workflow_name(direction, component);
-    let workspace = resolve_workspace();
-    let home = getenv("HOME");
+    let workspace = resolve_workspace_with(env);
+    let home = env("HOME");
 
     let docker_args = sync_docker_args(&workspace, &home, &wf, &options);
 
@@ -518,8 +547,8 @@ fn next_random(state: &mut u64) -> u32 {
 
 /// os.CreateTemp("", "copy.bara.*.sky") with `data` written to it: the path,
 /// or Go's error text.
-fn create_temp(data: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
-    let mut dir = getenv("TMPDIR");
+fn create_temp(data: &[u8], env: Getenv) -> Result<Vec<u8>, Vec<u8>> {
+    let mut dir = env("TMPDIR");
     if dir.is_empty() {
         dir = b"/tmp".to_vec();
     }
@@ -587,10 +616,18 @@ fn replace_all(s: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// number; the caller removes it. Err is the text main.go prints after
 /// "import_pr: ".
 pub fn resolve_import_pr_config(workspace: &[u8], pr_number: &[u8]) -> Result<Vec<u8>, Vec<u8>> {
+    resolve_import_pr_config_with(workspace, pr_number, &process_env)
+}
+
+fn resolve_import_pr_config_with(
+    workspace: &[u8],
+    pr_number: &[u8],
+    env: Getenv,
+) -> Result<Vec<u8>, Vec<u8>> {
     let src = gostr::join(&[workspace, b"tools", b"copybara", b"copy.bara.sky"]);
     let data = read_file(&src).map_err(|e| cat(&[b"read ", &src, b": ", &e]))?;
     let resolved = replace_all(&data, b"@@PR_NUMBER@@", pr_number);
-    create_temp(&resolved)
+    create_temp(&resolved, env)
 }
 
 /// The one-way PR import: args = [import_pr, component, pr-number,
@@ -602,6 +639,17 @@ pub fn run_import_pr(
     r: &mut dyn Runner,
     out: &mut dyn Write,
     err: &mut dyn Write,
+) -> i32 {
+    run_import_pr_with_env(args, component, r, out, err, &process_env)
+}
+
+fn run_import_pr_with_env(
+    args: &[Vec<u8>],
+    component: &[u8],
+    r: &mut dyn Runner,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    env: Getenv,
 ) -> i32 {
     if args.len() < 3 {
         put(
@@ -625,8 +673,8 @@ pub fn run_import_pr(
 
     let options = parse_options(args, 3);
 
-    let workspace = resolve_workspace();
-    let cfg_path = match resolve_import_pr_config(&workspace, pr_number) {
+    let workspace = resolve_workspace_with(env);
+    let cfg_path = match resolve_import_pr_config_with(&workspace, pr_number, env) {
         Ok(p) => p,
         Err(e) => {
             put(err, &[b"import_pr: ", &e, b"\n"]);
@@ -634,7 +682,7 @@ pub fn run_import_pr(
         }
     };
 
-    let home = getenv("HOME");
+    let home = env("HOME");
     let wf = workflow_name(b"import_pr", component);
     let docker_args: Vec<Vec<u8>> = vec![
         b"--rm".to_vec(),

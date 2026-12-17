@@ -24,7 +24,12 @@
 //! catalog-bump reads each program's oldest macOS (`LC_BUILD_VERSION` minos)
 //! and refuses a release whose program needs a newer macOS than the app's
 //! `LSMinimumSystemVersion`. This runs the same reader (`//catalog`) on the
-//! same file before a release is cut, so the refusal shows up in a test.
+//! program before a release is cut, so the refusal shows up in a test.
+//!
+//! The app's oldest macOS comes from `catalog::bump::APP_OLDEST_MACOS`, not
+//! from the app's Info.plist: `//catalog:catalog_test` holds the two equal,
+//! and the test then does not depend on the app's package. If it did, every
+//! change to the app would wake the Mac unit that runs this test.
 
 use std::path::PathBuf;
 
@@ -32,11 +37,6 @@ use catalog::macho::{self, Slice, Version};
 
 fn runfile(var: &str) -> PathBuf {
     PathBuf::from(std::env::var(var).unwrap_or_else(|_| panic!("{var} must be set")))
-}
-
-/// The repository root a runfiles path to the app's Info.plist sits under.
-pub fn root_of_app_info(info_path: &str) -> Option<&str> {
-    info_path.strip_suffix(catalog::bump::APP_INFO)
 }
 
 /// One line per architecture that needs a newer macOS than `oldest`, or
@@ -61,13 +61,9 @@ pub fn minos_problems(slices: &[Slice], oldest: Version) -> Vec<String> {
 }
 
 /// The whole `:minos_test`: reads `TOOL_PATH` (the built `bin/tool`) and
-/// `APP_INFO_PATH` (`//catalog:app_info_plist`), and panics on any problem.
+/// panics if it needs a newer macOS than `catalog::bump::APP_OLDEST_MACOS`.
 pub fn assert_runs_on_apps_oldest_macos_from_env() {
-    let info = runfile("APP_INFO_PATH");
-    let root = root_of_app_info(info.to_str().expect("utf-8 path"))
-        .expect("APP_INFO_PATH ends in the app's Info.plist path")
-        .to_string();
-    let oldest = catalog::bump::app_oldest_macos(&root).expect("read LSMinimumSystemVersion");
+    let oldest = catalog::bump::APP_OLDEST_MACOS;
 
     let tool = runfile("TOOL_PATH");
     let data = std::fs::read(&tool).expect("read bin/tool");
@@ -81,13 +77,6 @@ pub fn assert_runs_on_apps_oldest_macos_from_env() {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn root_of_app_info_strips_the_app_path() {
-        let path = format!("/run/_main/{}", catalog::bump::APP_INFO);
-        assert_eq!(root_of_app_info(&path), Some("/run/_main/"));
-        assert_eq!(root_of_app_info("/run/_main/Info.plist"), None);
-    }
 
     #[test]
     fn older_or_equal_minimums_pass() {

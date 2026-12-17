@@ -377,7 +377,7 @@ func TestCommittedProductionConfig(t *testing.T) {
 	// Alertmanager routes to cluster, data and apps by the pagerduty_service
 	// rule label, and notify-ci-issues sends to ci through repo-config's
 	// PAGERDUTY_CI_ROUTING_KEY; dropping one here silently strands those alerts.
-	if got, want := strings.Join(keys, ","), "sentry,cluster,data,apps,ci"; got != want {
+	if got, want := strings.Join(keys, ","), "sentry,cluster,data,apps,ci,tailnet,ingress,grafana,argocd,umami,k8s-api,backstage,relay,zitadel"; got != want {
 		t.Fatalf("production services = %q, want %q", got, want)
 	}
 }

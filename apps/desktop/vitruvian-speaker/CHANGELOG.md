@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.56.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.56.0...vitruvian-speaker-v1.56.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **vitruvian-speaker:** say tight and bare comparison signs in words ([#6722](https://github.com/VitruvianSoftware/vitruvian-core/issues/6722)) ([6bfe7c5](https://github.com/VitruvianSoftware/vitruvian-core/commit/6bfe7c586ab5d58590273f7ea2efa8db8dd31caf))
+
+## [1.56.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.3...vitruvian-speaker-v1.56.0) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-speaker:** add local oMLX style model for announcement rewriting ([#6672](https://github.com/VitruvianSoftware/vitruvian-core/issues/6672)) ([d61587c](https://github.com/VitruvianSoftware/vitruvian-core/commit/d61587c39e7fe72ed382671646901c21c03589f5))
+
 ## [1.55.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-speaker-v1.55.2...vitruvian-speaker-v1.55.3) (2026-12-16)
 
 
