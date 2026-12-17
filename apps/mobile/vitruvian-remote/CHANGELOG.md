@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.90](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.89...vitruvian-remote-v0.1.90) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-remote:** name the app that asks on its Allow card ([#6810](https://github.com/VitruvianSoftware/vitruvian-core/issues/6810)) ([2709f5a](https://github.com/VitruvianSoftware/vitruvian-core/commit/2709f5a4576a8cffd73c0556bd33a9fc1c7d107b))
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** use mock host ops in kdeconnect_lan tests ([#6811](https://github.com/VitruvianSoftware/vitruvian-core/issues/6811)) ([3970a15](https://github.com/VitruvianSoftware/vitruvian-core/commit/3970a15d70f4ef857941abe3bfdf3b4bd1e30a64))
+
 ## [0.1.89](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.88...vitruvian-remote-v0.1.89) (2026-12-17)
 
 
