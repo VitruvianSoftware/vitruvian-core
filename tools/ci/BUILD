@@ -1411,9 +1411,14 @@ rust_binary(
 
 # Black-box: runs the REAL binary as CI does, with fake gh/gcloud/curl on
 # PATH and throwaway git repos. Ported case for case from the shell suite.
+# Medium: each case builds its own git repos, and the binary runs git and the
+# fakes against them, so a run starts a great many processes. About 13 s on an
+# idle Mac, but past small's 60 s on a busy one (it timed out 6 of 10 runs at
+# a load of 155); no case waits on a clock, so more time only lets a slow
+# machine finish.
 rust_test(
     name = "dependabot_lock_rebase_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/dependabot_lock_rebase/tests.rs"],
     data = [":dependabot_lock_rebase"],
     edition = "2021",
@@ -1784,9 +1789,12 @@ rust_binary(
 # ignore sets read straight out of ci.yaml, tidy-check.yaml and
 # conformance-check.yaml. Ported case for case from the former
 # relevant-paths_test.sh (and the relevant-paths-test workflow that ran it).
+# Medium: 65 cases, each a fresh git repo and two commits, about 600 processes
+# a run. About 12 s on an idle Mac, but past small's 60 s on a busy one (it
+# timed out 10 of 10 runs at a load of 155); nothing in it waits on a clock.
 rust_test(
     name = "relevant_paths_test",
-    size = "small",
+    size = "medium",
     srcs = ["src/relevant_paths/tests.rs"],
     data = [
         ":relevant_paths",
