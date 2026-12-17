@@ -595,6 +595,24 @@ crate.from_cargo(
 )
 use_repo(crate, "crates")
 
+# The regex engines are built optimized in every configuration, as Freefall's
+# clients/Cargo.toml does for its dev and test builds ([profile.dev.package.*]
+# opt-level = 3). Vitruvian Pilot's vendored safety gate holds its deny
+# patterns to time limits (some inputs must finish in under 500 ms, as they do
+# in Python), and unoptimized regex code misses them on a loaded machine.
+[
+    crate.annotation(
+        crate = name,
+        repositories = ["crates"],
+        rustc_flags = ["-Copt-level=3"],
+    )
+    for name in [
+        "fancy-regex",
+        "regex-automata",
+        "regex-syntax",
+    ]
+]
+
 # @crates also serves the apps that keep a standalone Cargo workspace for cargo
 # builds outside Bazel: the Vitruvian Relay (and packages/mcp-auth), Roborock MCP,
 # PagerDuty MCP, Ostation and Homelab CLIs and the OAuth User Inspector server.

@@ -25,7 +25,8 @@ Pilot keeps the macOS client and replaces the rest:
 | `app/Sources/FreefallApp/` (menu-bar shell, onboarding, Keychain, updater) | Excluded: Atrium's island, settings and extension catalog do this |
 | `src/freefall/` (Python brain) | Excluded: being replaced by a Rust brain behind the same protocol |
 | `tests/` (Python brain tests) | Excluded, but watched: the parity reference for the Rust brain |
-| `clients/` (Rust Windows/Linux clients, early Rust brain crates) | Excluded for now, watched: adopt upstream's Rust brain crates where they fit |
+| `clients/protocol/`, `clients/brain/{pycompat,gate,lines}/` (upstream's own start on a Rust brain) | **Vendored and built as is** (`BUILD`: `:freefall_protocol`, `:freefall_pycompat`, `:freefall_lines`, `:freefall_gate`), with their parity tests against the Python brain's answers |
+| `clients/core/`, `clients/windows/`, `clients/linux/` (Rust Windows/Linux clients) | Excluded: Pilot is an Atrium (macOS) extension |
 | `assets/`, `app/Resources/` (logos, icons, GIFs) | Strictly excluded (brand) |
 
 ### Vendored Tree (`upstream/`)
@@ -34,6 +35,14 @@ Pilot keeps the macOS client and replaces the rest:
 - `upstream/app/Sources/FreefallCore/**` — protocol types, parser, mapping, safety
 - `upstream/app/Sources/FreefallClient/**` — capture, accessibility, input, overlay
 - `upstream/protocol/**` — the client-brain wire contract (JSON Schema) and its README
+- `upstream/clients/protocol/**` — the wire contract as Rust types
+- `upstream/clients/brain/pycompat/**` — Python's text and regex semantics in Rust
+- `upstream/clients/brain/lines/**` — the command line grammar, with its parity fixture (6.3 MB)
+- `upstream/clients/brain/gate/**` — the safety gate's rules, with its parity fixtures (6.3 MB)
+
+The two large fixtures are the Python brain's recorded answers to every input
+its test suite feeds the parser and the gate. They are the reference the Rust
+code is held to, so they are vendored, not fetched.
 
 Every other upstream path is excluded and recorded in `local-changes.tsv`.
 

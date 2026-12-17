@@ -27,7 +27,7 @@ use std::time::{Duration, Instant};
 
 use vitruvian_remote_macagent_metrics::{JsonMap, JsonValue, Timestamp};
 
-use crate::http_util::{agent_log, CancelToken, HttpRequest, HttpResponse, SseSink};
+use crate::http_util::{agent_log, log_act, CancelToken, HttpRequest, HttpResponse, SseSink};
 
 pub const TIER_READ: &str = "read";
 pub const TIER_ACT: &str = "act";
@@ -945,6 +945,23 @@ impl PhoneBridge {
         }
     }
 
+    pub fn set_primary(&self, device_id: &str) -> Result<PhoneStatus, String> {
+        let clean = device_id.trim();
+        if clean.is_empty() {
+            return Err("device_id is required".to_string());
+        }
+        {
+            let Ok(mut g) = self.inner.lock() else {
+                return Err("phone not connected".to_string());
+            };
+            if !g.links.contains_key(clean) {
+                return Err(format!("unknown or disconnected phone device_id {clean:?}"));
+            }
+            g.primary_id = Some(clean.to_string());
+        }
+        Ok(self.status())
+    }
+
     pub fn call(
         &self,
         tool: &str,
@@ -1475,6 +1492,30 @@ impl PhoneBridge {
     pub fn handle_status(&self) -> HttpResponse {
         HttpResponse::json(200, &self.status().to_json_value())
     }
+
+    pub fn handle_set_primary(&self, req: &HttpRequest) -> HttpResponse {
+        let val = match req.json() {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::json_error(400, &e),
+        };
+        let Some(obj) = val.as_object() else {
+            return HttpResponse::json_error(400, "invalid JSON object");
+        };
+        let device_id = obj
+            .get_opt_str("device_id")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let Some(device_id) = device_id else {
+            return HttpResponse::json_error(400, "device_id is required");
+        };
+        match self.set_primary(&device_id) {
+            Ok(status) => {
+                log_act("phone-primary", &device_id);
+                HttpResponse::json(200, &status.to_json_value())
+            }
+            Err(msg) => HttpResponse::json_error(404, &msg),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1828,5 +1869,109 @@ mod tests {
         // Legacy device without id synthesizes legacy:<model>.
         let legacy = PhoneDevice::from_json(&JsonValue::parse(r#"{"model":"Pixel 7"}"#).unwrap());
         assert_eq!(legacy.id, "legacy:Pixel 7");
+    }
+
+    #[test]
+    fn test_set_primary_switches_active_device_and_routes_calls() {
+        let bridge = Arc::new(PhoneBridge::new());
+        let (_id1, _dev1, rx1) = bridge.install(
+            PhoneDevice {
+                id: "uuid-1".to_string(),
+                name: "Pixel Fold".to_string(),
+                model: "Pixel Fold".to_string(),
+                android: "16".to_string(),
+                app_version: "0.1.88".to_string(),
+            },
+            vec![PhoneTool {
+                name: "phone.ping".to_string(),
+                description: "ping".to_string(),
+                input_schema: JsonValue::Null,
+                tier: TIER_ACT.to_string(),
+            }],
+            vec![],
+            CancelToken::new(),
+        );
+        let (_id2, _dev2, rx2) = bridge.install(
+            PhoneDevice {
+                id: "uuid-2".to_string(),
+                name: "Pixel 9".to_string(),
+                model: "Pixel 9".to_string(),
+                android: "16".to_string(),
+                app_version: "0.1.88".to_string(),
+            },
+            vec![PhoneTool {
+                name: "phone.ping".to_string(),
+                description: "ping".to_string(),
+                input_schema: JsonValue::Null,
+                tier: TIER_ACT.to_string(),
+            }],
+            vec![],
+            CancelToken::new(),
+        );
+
+        assert_eq!(bridge.primary_device_id().as_deref(), Some("uuid-2"));
+
+        // Validation errors: missing/empty -> 400; disconnected -> 404.
+        assert_eq!(
+            bridge
+                .handle_set_primary(&HttpRequest::new_test("POST", "/v1/phone/primary", "{}"))
+                .status,
+            400
+        );
+        assert_eq!(
+            bridge
+                .handle_set_primary(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/primary",
+                    r#"{"device_id":"   "}"#,
+                ))
+                .status,
+            400
+        );
+        assert_eq!(
+            bridge
+                .handle_set_primary(&HttpRequest::new_test(
+                    "POST",
+                    "/v1/phone/primary",
+                    r#"{"device_id":"missing-id"}"#,
+                ))
+                .status,
+            404
+        );
+
+        // Switch primary back to uuid-1 and verify status + routing.
+        let resp = bridge.handle_set_primary(&HttpRequest::new_test(
+            "POST",
+            "/v1/phone/primary",
+            r#"{"device_id":"uuid-1"}"#,
+        ));
+        assert_eq!(resp.status, 200);
+        assert_eq!(bridge.primary_device_id().as_deref(), Some("uuid-1"));
+        let st = bridge.status();
+        assert_eq!(st.device.as_ref().unwrap().id, "uuid-1");
+
+        let b_clone = Arc::clone(&bridge);
+        let h = std::thread::spawn(move || {
+            let call = rx1.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert_eq!(call.tool, "phone.ping");
+            b_clone.deliver(PhoneResult {
+                id: call.id,
+                content: vec![PhoneContentBlock {
+                    kind: "text".to_string(),
+                    text: r#"{"ok":true}"#.to_string(),
+                }],
+                is_error: false,
+                trust_until: None,
+            });
+        });
+        let res = bridge
+            .call("phone.ping", JsonValue::Null, Duration::from_secs(2))
+            .unwrap();
+        assert!(!res.is_error);
+        h.join().unwrap();
+        assert!(
+            rx2.try_recv().is_err(),
+            "uuid-2 must not receive primary call after switching to uuid-1"
+        );
     }
 }

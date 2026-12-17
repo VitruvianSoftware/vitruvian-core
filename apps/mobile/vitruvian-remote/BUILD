@@ -150,7 +150,7 @@ _MANIFEST_BASE = {
     # exactly as ANDROID.md prescribes.
     "minSdkVersion": "26",
     "targetSdkVersion": "35",
-    "versionName": "0.1.87",  # x-release-please-version
+    "versionName": "0.1.88",  # x-release-please-version
 }
 
 _VERSION_PARTS = [int(p) for p in _MANIFEST_BASE["versionName"].split(".")]
@@ -713,6 +713,7 @@ pipeline_unit(
         ":format_test",
         ":hid_codes_test",
         ":lib",
+        ":mirror_apps_test",
         ":mock_host_walk_test",
         ":tuning_test",
         ":update_feed_test",

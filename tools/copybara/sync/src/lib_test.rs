@@ -21,11 +21,19 @@
 //! The Go tool's main_test.go, ported, plus the exact output of each path.
 
 use super::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
-/// Tests that read or set the environment take this lock.
-static ENV: Mutex<()> = Mutex::new(());
+/// A stand-in environment holding exactly `pairs`. The sync logic reads
+/// variables through it, so a test never reads or writes the process
+/// environment, which every test thread in this binary shares.
+fn fake_env(pairs: &[(&str, &[u8])]) -> impl Fn(&str) -> Vec<u8> {
+    let map: HashMap<String, Vec<u8>> = pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_vec()))
+        .collect();
+    move |name| map.get(name).cloned().unwrap_or_default()
+}
 
 struct FakeRunner {
     codes: Vec<i32>,
@@ -82,10 +90,16 @@ fn v(args: &[&str]) -> Vec<Vec<u8>> {
     args.iter().map(|a| a.as_bytes().to_vec()).collect()
 }
 
-fn go(args: &[&str], r: &mut dyn Runner, sleeps: &mut Vec<i32>) -> (i32, String, String) {
+/// `run` with `env` as its environment.
+fn go_env(
+    env: Getenv,
+    args: &[&str],
+    r: &mut dyn Runner,
+    sleeps: &mut Vec<i32>,
+) -> (i32, String, String) {
     let (mut o, mut e) = (Vec::new(), Vec::new());
     let mut sleeper = |s: i32| sleeps.push(s);
-    let code = run(&v(args), r, &mut sleeper, &mut o, &mut e);
+    let code = run_with_env(&v(args), r, &mut sleeper, &mut o, &mut e, env);
     (
         code,
         String::from_utf8(o).unwrap(),
@@ -93,11 +107,34 @@ fn go(args: &[&str], r: &mut dyn Runner, sleeps: &mut Vec<i32>) -> (i32, String,
     )
 }
 
+/// `run` with an empty environment.
+fn go(args: &[&str], r: &mut dyn Runner, sleeps: &mut Vec<i32>) -> (i32, String, String) {
+    go_env(&fake_env(&[]), args, r, sleeps)
+}
+
 fn go1(args: &[&str], r: &mut dyn Runner) -> (i32, String, String) {
     go(args, r, &mut vec![])
 }
 
+fn go1_env(env: Getenv, args: &[&str], r: &mut dyn Runner) -> (i32, String, String) {
+    go_env(env, args, r, &mut vec![])
+}
+
 struct Workspace(PathBuf);
+
+impl Workspace {
+    /// An environment that selects this workspace through GITHUB_WORKSPACE,
+    /// as CI does, and keeps temporary files inside it.
+    fn env(&self) -> impl Fn(&str) -> Vec<u8> {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = self.0.as_os_str().as_bytes();
+        fake_env(&[
+            ("BUILD_WORKSPACE_DIRECTORY", b""),
+            ("GITHUB_WORKSPACE", dir),
+            ("TMPDIR", dir),
+        ])
+    }
+}
 
 impl Drop for Workspace {
     fn drop(&mut self) {
@@ -106,7 +143,7 @@ impl Drop for Workspace {
 }
 
 /// A temp workspace holding tools/copybara/copy.bara.sky with the
-/// placeholder, selected through GITHUB_WORKSPACE.
+/// placeholder; [`Workspace::env`] selects it.
 fn setup_workspace() -> Workspace {
     use std::sync::atomic::{AtomicUsize, Ordering};
     static N: AtomicUsize = AtomicUsize::new(0);
@@ -124,8 +161,6 @@ fn setup_workspace() -> Workspace {
         "x = \"import-pr-@@PR_NUMBER@@\"\n",
     )
     .unwrap();
-    std::env::set_var("BUILD_WORKSPACE_DIRECTORY", "");
-    std::env::set_var("GITHUB_WORKSPACE", &dir);
     Workspace(dir)
 }
 
@@ -145,7 +180,6 @@ fn workflow_names() {
 
 #[test]
 fn exit_0_and_4_are_success() {
-    let _g = ENV.lock().unwrap();
     let mut fr = FakeRunner::new(&[0]);
     let (code, out, _) = go1(&["export", "devx"], &mut fr);
     assert_eq!((code, fr.calls), (0, 1));
@@ -157,7 +191,6 @@ fn exit_0_and_4_are_success() {
 
 #[test]
 fn export_failure_does_not_retry() {
-    let _g = ENV.lock().unwrap();
     let mut fr = FakeRunner::new(&[1]);
     let (code, _, err) = go1(&["export", "devx"], &mut fr);
     assert_eq!((code, fr.calls), (1, 1));
@@ -166,7 +199,6 @@ fn export_failure_does_not_retry() {
 
 #[test]
 fn import_retries_three_times_with_backoff() {
-    let _g = ENV.lock().unwrap();
     let mut fr = FakeRunner::new(&[1, 1, 1]);
     let mut sleeps = vec![];
     let (code, out, err) = go(&["import", "devx"], &mut fr, &mut sleeps);
@@ -182,7 +214,6 @@ fn import_retries_three_times_with_backoff() {
 
 #[test]
 fn import_succeeds_on_retry() {
-    let _g = ENV.lock().unwrap();
     let mut fr = FakeRunner::new(&[1, 0]);
     assert_eq!(go1(&["import", "devx"], &mut fr).0, 0);
     assert_eq!(fr.calls, 2);
@@ -208,11 +239,9 @@ fn too_few_args() {
 
 #[test]
 fn docker_args_and_options() {
-    let _g = ENV.lock().unwrap();
-    std::env::set_var("BUILD_WORKSPACE_DIRECTORY", "/ws");
-    std::env::set_var("HOME", "/home/u");
+    let env = fake_env(&[("BUILD_WORKSPACE_DIRECTORY", b"/ws"), ("HOME", b"/home/u")]);
     let mut fr = FakeRunner::new(&[0]);
-    go1(&["export", "devx"], &mut fr);
+    go1_env(&env, &["export", "devx"], &mut fr);
     assert_eq!(
         fr.args(0),
         [
@@ -238,7 +267,8 @@ fn docker_args_and_options() {
         ]
     );
     let mut fr = FakeRunner::new(&[0]);
-    go1(
+    go1_env(
+        &env,
         &["export", "devx", "--options", "--force --ignore-noop"],
         &mut fr,
     );
@@ -247,7 +277,8 @@ fn docker_args_and_options() {
         .contains(&"COPYBARA_OPTIONS=--force --ignore-noop".to_string()));
     // A trailing --options without a value is ignored; the last one wins.
     let mut fr = FakeRunner::new(&[0]);
-    go1(
+    go1_env(
+        &env,
         &[
             "export",
             "devx",
@@ -260,12 +291,10 @@ fn docker_args_and_options() {
         &mut fr,
     );
     assert!(fr.args(0).contains(&"COPYBARA_OPTIONS=b".to_string()));
-    std::env::remove_var("BUILD_WORKSPACE_DIRECTORY");
 }
 
 #[test]
 fn docker_error_is_exit_1() {
-    let _g = ENV.lock().unwrap();
     let (code, _, err) = go1(&["export", "devx"], &mut ErrRunner);
     assert_eq!(code, 1);
     assert_eq!(
@@ -290,10 +319,9 @@ fn import_pr_missing_or_bad_pr_number() {
 
 #[test]
 fn import_pr_success_docker_args() {
-    let _g = ENV.lock().unwrap();
-    let _ws = setup_workspace();
+    let ws = setup_workspace();
     let mut fr = FakeRunner::new(&[0]);
-    let (code, out, _) = go1(&["import_pr", "mcp-slack", "123"], &mut fr);
+    let (code, out, _) = go1_env(&ws.env(), &["import_pr", "mcp-slack", "123"], &mut fr);
     assert_eq!((code, fr.calls), (0, 1));
     assert_eq!(
         out,
@@ -315,33 +343,30 @@ fn import_pr_success_docker_args() {
 
 #[test]
 fn import_pr_failure_and_noop() {
-    let _g = ENV.lock().unwrap();
-    let _ws = setup_workspace();
+    let ws = setup_workspace();
+    let env = ws.env();
     let mut fr = FakeRunner::new(&[1]);
-    let (code, _, err) = go1(&["import_pr", "devx", "5"], &mut fr);
+    let (code, _, err) = go1_env(&env, &["import_pr", "devx", "5"], &mut fr);
     assert_eq!((code, fr.calls), (1, 1));
     assert_eq!(err, "Copybara import_pr failed (exit 1) for devx PR #5\n");
     let mut fr = FakeRunner::new(&[4]);
-    assert_eq!(go1(&["import_pr", "devx", "5"], &mut fr).0, 0);
+    assert_eq!(go1_env(&env, &["import_pr", "devx", "5"], &mut fr).0, 0);
 }
 
 #[test]
 fn import_pr_missing_config() {
-    let _g = ENV.lock().unwrap();
-    std::env::set_var("BUILD_WORKSPACE_DIRECTORY", "/nonexistent/ws/");
+    let env = fake_env(&[("BUILD_WORKSPACE_DIRECTORY", b"/nonexistent/ws/")]);
     let mut fr = FakeRunner::new(&[0]);
-    let (code, _, err) = go1(&["import_pr", "devx", "5"], &mut fr);
+    let (code, _, err) = go1_env(&env, &["import_pr", "devx", "5"], &mut fr);
     assert_eq!((code, fr.calls), (1, 0));
     assert_eq!(
         err,
         "import_pr: read /nonexistent/ws/tools/copybara/copy.bara.sky: open /nonexistent/ws/tools/copybara/copy.bara.sky: no such file or directory\n"
     );
-    std::env::remove_var("BUILD_WORKSPACE_DIRECTORY");
 }
 
 #[test]
 fn resolve_import_pr_config_rewrites_placeholder() {
-    let _g = ENV.lock().unwrap();
     let ws = setup_workspace();
     use std::os::unix::ffi::OsStrExt;
     let path = resolve_import_pr_config(ws.0.as_os_str().as_bytes(), b"77").unwrap();
@@ -451,11 +476,11 @@ fn seed_options_add_only_what_is_missing() {
 
 #[test]
 fn first_export_of_a_new_mirror_seeds_itself() {
-    let _g = ENV.lock().unwrap();
-    let _ws = sky_workspace();
+    let ws = sky_workspace();
     let mut fr = FakeRunner::new(&[2, 0]);
     fr.mirror = Some(vec![b"Initial commit".to_vec()]);
-    let (code, out, err) = go1(
+    let (code, out, err) = go1_env(
+        &ws.env(),
         &["export", "mcp-slack", "--options", "--force --ignore-noop"],
         &mut fr,
     );
@@ -477,11 +502,10 @@ fn first_export_of_a_new_mirror_seeds_itself() {
 
 #[test]
 fn a_failed_seed_reports_its_own_exit_code() {
-    let _g = ENV.lock().unwrap();
-    let _ws = sky_workspace();
+    let ws = sky_workspace();
     let mut fr = FakeRunner::new(&[2, 3]);
     fr.mirror = Some(vec![b"Initial commit".to_vec()]);
-    let (code, _, err) = go1(&["export", "mcp-slack"], &mut fr);
+    let (code, _, err) = go1_env(&ws.env(), &["export", "mcp-slack"], &mut fr);
     assert_eq!(code, 3);
     assert_eq!(fr.calls, 2);
     assert_eq!(err, "Copybara failed (exit 3) seeding a new mirror\n");
@@ -489,8 +513,8 @@ fn a_failed_seed_reports_its_own_exit_code() {
 
 #[test]
 fn a_mirror_with_history_is_never_seeded() {
-    let _g = ENV.lock().unwrap();
-    let _ws = sky_workspace();
+    let ws = sky_workspace();
+    let env = ws.env();
     for mirror in [
         Some(vec![b"x\n\nMONOREPO_REV_ID: 1".to_vec()]),
         Some(vec![b"b".to_vec(), b"a".to_vec()]),
@@ -498,7 +522,7 @@ fn a_mirror_with_history_is_never_seeded() {
     ] {
         let mut fr = FakeRunner::new(&[2]);
         fr.mirror = mirror;
-        let (code, _, err) = go1(&["export", "mcp-slack"], &mut fr);
+        let (code, _, err) = go1_env(&env, &["export", "mcp-slack"], &mut fr);
         assert_eq!((code, fr.calls), (2, 1));
         assert_eq!(err, "Copybara failed (exit 2)\n");
     }
@@ -506,24 +530,24 @@ fn a_mirror_with_history_is_never_seeded() {
 
 #[test]
 fn seed_is_not_tried_when_options_pick_a_baseline_or_for_imports() {
-    let _g = ENV.lock().unwrap();
-    let _ws = sky_workspace();
+    let ws = sky_workspace();
+    let env = ws.env();
     for opts in ["--init-history --force", "--last-rev=abc"] {
         let mut fr = FakeRunner::new(&[2]);
         fr.mirror = Some(vec![b"Initial commit".to_vec()]);
-        go1(&["export", "mcp-slack", "--options", opts], &mut fr);
+        go1_env(&env, &["export", "mcp-slack", "--options", opts], &mut fr);
         assert!(fr.probed.is_empty(), "{opts}");
         assert_eq!(fr.calls, 1);
     }
     // Unknown component: nothing to probe.
     let mut fr = FakeRunner::new(&[2]);
     fr.mirror = Some(vec![b"Initial commit".to_vec()]);
-    assert_eq!(go1(&["export", "nope"], &mut fr).0, 2);
+    assert_eq!(go1_env(&env, &["export", "nope"], &mut fr).0, 2);
     assert!(fr.probed.is_empty());
     // Import keeps its own retry loop and never seeds.
     let mut fr = FakeRunner::new(&[2]);
     fr.mirror = Some(vec![b"Initial commit".to_vec()]);
-    go(&["import", "mcp-slack"], &mut fr, &mut vec![]);
+    go_env(&env, &["import", "mcp-slack"], &mut fr, &mut vec![]);
     assert!(fr.probed.is_empty());
     assert_eq!(fr.calls, MAX_ATTEMPTS as usize);
 }
@@ -532,7 +556,6 @@ fn seed_is_not_tried_when_options_pick_a_baseline_or_for_imports() {
 /// mirror (git clones a path as it does an SSH URL).
 #[test]
 fn docker_runner_reads_the_mirror_commits() {
-    let _g = ENV.lock().unwrap();
     let ws = setup_workspace();
     let repo = ws.0.join("mirror");
     let git = |args: &[&str]| {

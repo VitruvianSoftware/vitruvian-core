@@ -38,6 +38,7 @@ pub mod keys;
 pub mod link;
 pub mod mcp;
 pub mod permissions;
+pub mod phone;
 pub mod privacy;
 pub mod proc;
 pub mod prompt;
@@ -62,6 +63,8 @@ mod jsonc_tests;
 mod mcp_tests;
 #[cfg(test)]
 mod permissions_tests;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod privacy_tests;
 #[cfg(test)]

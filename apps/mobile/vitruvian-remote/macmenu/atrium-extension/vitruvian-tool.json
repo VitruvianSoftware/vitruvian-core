@@ -6,7 +6,7 @@
   "description": {
     "en": "Pairs your Android phone with this Mac's Vitruvian Remote helper over Tailscale, manages push notifications and Claude Code permission prompts, and exposes the phone's MCP bridge."
   },
-  "version": "0.1.87",
+  "version": "0.1.88",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",
@@ -130,6 +130,16 @@
           "en": "Send Finder selection or copied file to paired phone"
         },
         "icon": "doc.badge.arrow.up",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "shareUrlToPhone",
+        "title": {
+          "en": "Open copied URL on paired phone"
+        },
+        "icon": "link",
         "surfaces": [
           "commandBar"
         ]
