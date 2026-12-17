@@ -146,7 +146,26 @@ across the session's tasks, so a command typed in pieces (`type "su"`,
 and a line continued with a backslash is read joined, as the shell reads
 it.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays twenty-eight
+**Risk scores:** every line that could change something (a click, a key,
+typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
+action, the task, the last four confirmed lines and the screenshot. At 0.6
+of the scale or above, the line asks first. `--decider` picks it, as in
+Freefall:
+
+| Spec | Decider |
+|---|---|
+| `openai` (Freefall's default with a real model) | OpenAI's Decisions API, key from `OPENAI_API_KEY` |
+| `structured:<provider spec>` | any model `--provider` takes, answering in JSON (`structured:ollama:gemma4:26b` keeps it on this Mac) |
+| `local` | the offline keyword check |
+| `fake` (the default with the demo) | every score 0 |
+
+A decider that fails, or takes longer than 2.5 seconds, is replaced by the
+offline keyword check. The check is deliberately cautious: it reads the
+task too, so in a task like "send the report" every click asks. A decider that
+answers nonsense (a score out of range, a string) gives no score, and the
+line asks.
+
+**How it is held to Python:** `:pilot_brain_parity_test` replays thirty
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -157,7 +176,11 @@ replies streamed, a few characters at a time, from a model server over
 HTTP. `:pilot_brain_gate_parity_test` runs 42 sequences of lines (136
 lines, on macOS, Windows and Linux) through the gate one after another and
 requires Python's verdict, reason and risk for each, plus Python's deny and
-agent rules on 66 texts. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
+agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
+check to Python's on 86 texts (eight languages, fullwidth and lookalike
+letters, invisible characters, accents) and the gate's risk verdicts to
+Python's in 45 decider cases, with the requests the JSON and Decisions
+deciders send. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
 errors), the same request and the same text or error; plus Python's
 reading of provider specs, its base URL checks and its key scrubbing.
@@ -175,7 +198,7 @@ answers.
   sign-in (`codex`); asked for, they are refused by name. A reply is read
   whole before its lines run, where Python runs each line as it arrives; a
   reply that breaks off part way runs none of its lines. No proxy is used.
-  Real deciders (only the fake one).
+  The TypeSafe Jev and Nemotron deciders (refused by name).
 - Lines not ported yet end the task with an error rather than run
   differently from Python: point, focus, and element and drawing lines. Also not yet: accessibility
   elements, instant commands ("scroll down" without a model), voice, Live

@@ -57,11 +57,12 @@ use serde_json::{Map, Value, json};
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use crate::crop::{crop_png, inspect};
+use crate::decide::Decider;
 use crate::frame::{Frame, KIND_FRAME, jpeg_size, parse_header};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
-use crate::safety::{Assessment, TypedLine, check};
+use crate::safety::{Assessment, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
 
 /// What `session.created` calls this brain.
@@ -277,6 +278,10 @@ pub struct Session {
     out: mpsc::UnboundedSender<String>,
     clock: Instant,
     planner: Arc<dyn Planner>,
+    /// Scores each line's risk for the safety gate, and the spec it was
+    /// made from (`session.created` reports it).
+    decider: Arc<dyn Decider>,
+    decider_spec: String,
     frame_arrived: Notify,
 }
 
@@ -301,8 +306,24 @@ fn text_arg(cmd: &Command) -> String {
 }
 
 impl Session {
-    /// A session whose brain events go to `out` as JSON text frames.
+    /// A session whose brain events go to `out` as JSON text frames, with
+    /// Freefall's fake decider (every risk score 0).
     pub fn new(planner: Arc<dyn Planner>, out: mpsc::UnboundedSender<String>) -> Arc<Session> {
+        Session::with_decider(
+            planner,
+            Arc::new(crate::decide::Fake::default()),
+            "fake",
+            out,
+        )
+    }
+
+    /// A session whose safety gate scores risk with `decider` (made from `spec`).
+    pub fn with_decider(
+        planner: Arc<dyn Planner>,
+        decider: Arc<dyn Decider>,
+        spec: &str,
+        out: mpsc::UnboundedSender<String>,
+    ) -> Arc<Session> {
         Arc::new(Session {
             inner: Mutex::new(Inner {
                 id: format!("s_{}", random_hex()),
@@ -327,6 +348,8 @@ impl Session {
                 job: None,
             }),
             out,
+            decider,
+            decider_spec: spec.to_string(),
             clock: Instant::now(),
             planner,
             frame_arrived: Notify::new(),
@@ -500,7 +523,7 @@ impl Session {
                 "session": session,
                 "brain": BRAIN,
                 "provider": self.planner.provider(),
-                "decider": "fake",
+                "decider": self.decider_spec,
                 "voice_local": false,
             }),
         );
@@ -876,6 +899,14 @@ impl Session {
         }
         // The reply is read whole: every line starts and ends then.
         let (line_start_t, line_done_t) = (headers_t, headers_t);
+        // loop.py builds each line's risk context (the task and the last
+        // four confirmed lines) as the line is parsed, before the lines
+        // parsed with it run: for a reply read whole, the lines confirmed
+        // before this turn.
+        let context = {
+            let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
+            format!("Task: {title}\nRecent: {}", recent.join("; "))
+        };
         for cmd in &lines {
             out.verbs.insert(cmd.verb.clone());
             if !SUPPORTED.contains(&cmd.verb.as_str()) {
@@ -938,7 +969,23 @@ impl Session {
                 }
             } else {
                 let mut typed = std::mem::take(&mut self.inner.lock().unwrap().typed);
-                let v = check(&mut st.rules, &mut typed, cmd, &held);
+                let risk = RiskCheck {
+                    decider: Some(self.decider.clone()),
+                    context: &context,
+                    frame: Some(&frame),
+                    timeout: RISK_TIMEOUT,
+                    threshold: RISK_THRESHOLD,
+                };
+                // A decider over the network can take seconds: off the event
+                // loop when the runtime has threads to spare.
+                let v = match tokio::runtime::Handle::current().runtime_flavor() {
+                    tokio::runtime::RuntimeFlavor::MultiThread => {
+                        tokio::task::block_in_place(|| {
+                            check(&mut st.rules, &mut typed, cmd, &held, &risk)
+                        })
+                    }
+                    _ => check(&mut st.rules, &mut typed, cmd, &held, &risk),
+                };
                 self.inner.lock().unwrap().typed = typed;
                 v
             };

@@ -40,7 +40,7 @@
 //! use, the Vercel gateway, and ChatGPT sign-in (`codex`). A reply is read
 //! whole before its lines run; Python runs each line as it arrives.
 
-mod http;
+pub(crate) mod http;
 pub mod redact;
 
 use std::collections::BTreeMap;
@@ -132,7 +132,7 @@ impl Env {
     }
 
     /// `Config.api_key(vendor)`.
-    fn api_key(&self, vendor: &str) -> Option<String> {
+    pub(crate) fn api_key(&self, vendor: &str) -> Option<String> {
         KEY_ENVS
             .iter()
             .find(|(v, _)| *v == vendor)
@@ -142,7 +142,7 @@ impl Env {
 
     /// `Config.base_url(vendor)`: FREEFALL_<VENDOR>_BASE_URL or the default,
     /// without a trailing "/", refused when it would leak a key.
-    fn base_url(&self, vendor: &str) -> Result<String, String> {
+    pub(crate) fn base_url(&self, vendor: &str) -> Result<String, String> {
         let name = format!(
             "FREEFALL_{}_BASE_URL",
             vendor.to_uppercase().replace('-', "_")
@@ -483,11 +483,17 @@ impl Model {
     /// One planner turn: the whole reply's text, or the error the call
     /// failed with, as `error_text` shows it.
     pub fn complete(&self, call: &ModelCall) -> Result<String, String> {
+        self.complete_with(call, MAX_TOKENS)
+    }
+
+    /// `complete`, with a reply of at most `max_tokens` (the structured
+    /// decider asks for 800).
+    pub fn complete_with(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
         let result = match &self.api {
-            Api::Responses => self.responses(call),
-            Api::Anthropic => self.anthropic(call),
-            Api::Gemini(thinking) => self.gemini(call, thinking),
-            Api::Chat(extra) => self.chat(call, extra),
+            Api::Responses => self.responses(call, max_tokens),
+            Api::Anthropic => self.anthropic(call, max_tokens),
+            Api::Gemini(thinking) => self.gemini(call, thinking, max_tokens),
+            Api::Chat(extra) => self.chat(call, extra, max_tokens),
         };
         result.map_err(|e| error_line(&e, &self.secrets, 300))
     }
@@ -502,7 +508,7 @@ impl Model {
 
     // ── OpenAI Responses (`openai_responses.py`) ──────────────────────────
 
-    fn responses(&self, call: &ModelCall) -> Result<String, String> {
+    fn responses(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
         let mut items: Vec<Value> = call
             .messages
             .iter()
@@ -527,7 +533,7 @@ impl Model {
             "input": items,
             "stream": true,
             "store": false,
-            "max_output_tokens": MAX_TOKENS,
+            "max_output_tokens": max_tokens,
         });
         let key = self
             .key
@@ -609,7 +615,7 @@ impl Model {
 
     // ── Anthropic Messages (`anthropic.py`) ───────────────────────────────
 
-    fn anthropic(&self, call: &ModelCall) -> Result<String, String> {
+    fn anthropic(&self, call: &ModelCall, max_tokens: u32) -> Result<String, String> {
         let key = self
             .key
             .clone()
@@ -636,7 +642,7 @@ impl Model {
             blocks.extend(last["content"].as_array().cloned().unwrap_or_default());
             last["content"] = Value::Array(blocks);
         }
-        let mut body = json!({"model": self.model, "max_tokens": MAX_TOKENS, "messages": convo, "stream": true});
+        let mut body = json!({"model": self.model, "max_tokens": max_tokens, "messages": convo, "stream": true});
         if !system.is_empty() {
             body["system"] = json!(system);
         }
@@ -692,7 +698,12 @@ impl Model {
 
     // ── Gemini streamGenerateContent (`gemini.py`) ────────────────────────
 
-    fn gemini(&self, call: &ModelCall, thinking: &Mutex<Option<Value>>) -> Result<String, String> {
+    fn gemini(
+        &self,
+        call: &ModelCall,
+        thinking: &Mutex<Option<Value>>,
+        max_tokens: u32,
+    ) -> Result<String, String> {
         let key = self
             .key
             .clone()
@@ -724,7 +735,7 @@ impl Model {
             parts.extend(last["parts"].as_array().cloned().unwrap_or_default());
             last["parts"] = Value::Array(parts);
         }
-        let mut generation = json!({"maxOutputTokens": MAX_TOKENS, "temperature": 0.2});
+        let mut generation = json!({"maxOutputTokens": max_tokens, "temperature": 0.2});
         let planned = thinking.lock().unwrap().clone();
         if let Some(t) = &planned {
             generation["thinkingConfig"] = t.clone();
@@ -827,7 +838,12 @@ impl Model {
 
     // ── Chat Completions (`openai_compatible.py` and its subclasses) ──────
 
-    fn chat(&self, call: &ModelCall, extra: &Map<String, Value>) -> Result<String, String> {
+    fn chat(
+        &self,
+        call: &ModelCall,
+        extra: &Map<String, Value>,
+        max_tokens: u32,
+    ) -> Result<String, String> {
         if self.base_url.is_empty() {
             return Err(format!("no base URL for {}", self.vendor));
         }
@@ -865,7 +881,7 @@ impl Model {
             "model": self.model,
             "messages": out,
             "stream": true,
-            "max_tokens": MAX_TOKENS,
+            "max_tokens": max_tokens,
             "temperature": 0.2,
             "stream_options": {"include_usage": true},
         });
@@ -968,7 +984,7 @@ fn b64(f: &Frame) -> String {
     base64::engine::general_purpose::STANDARD.encode(&f.jpeg)
 }
 
-fn data_url(f: &Frame) -> String {
+pub(crate) fn data_url(f: &Frame) -> String {
     format!("data:image/jpeg;base64,{}", b64(f))
 }
 

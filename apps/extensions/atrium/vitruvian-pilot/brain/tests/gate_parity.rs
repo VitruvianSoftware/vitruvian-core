@@ -29,7 +29,7 @@ use std::path::PathBuf;
 
 use freefall_gate::{Platform, Rules};
 use freefall_lines::{Parsed, parse_line};
-use pilot_brain::safety::{TypedLine, check};
+use pilot_brain::safety::{RiskCheck, TypedLine, check};
 use pilot_brain::textrules::text_rules;
 use serde_json::{Value, json};
 
@@ -68,7 +68,7 @@ fn line_sequences_get_pythons_verdicts() {
                     continue;
                 }
             };
-            let got = check(&mut rules, &mut line, &cmd, &[]);
+            let got = check(&mut rules, &mut line, &cmd, &[], &RiskCheck::fake());
             let want = json!([
                 outcome(v["action"].as_str().unwrap()),
                 v["reason"],

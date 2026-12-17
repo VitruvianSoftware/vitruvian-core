@@ -50,7 +50,104 @@
 use freefall_gate::rules::{CHORD_MODIFIERS, LINE_BREAKS, has_line_break, is_focus_key, typed_key};
 use freefall_gate::{Action, Command as GateCommand, Rules};
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::decide::{DecideError, Decider, LEVELS, Local, normalized_score, score_repr};
+use crate::frame::Frame;
 use crate::textrules::text_rules;
+
+/// `cfg.risk_threshold`: a normalized score at or above it asks first.
+pub const RISK_THRESHOLD: f64 = 0.6;
+/// `cfg.risk_timeout_s`: how long the decider may take before the offline
+/// check answers instead.
+pub const RISK_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// What the risk score of a line is asked with: the decider (None: the
+/// offline check alone), the task context ("Task: ...\nRecent: ..."), the
+/// screenshot, the time limit and the threshold.
+pub struct RiskCheck<'a> {
+    pub decider: Option<Arc<dyn Decider>>,
+    pub context: &'a str,
+    pub frame: Option<&'a Frame>,
+    pub timeout: Duration,
+    pub threshold: f64,
+}
+
+impl RiskCheck<'_> {
+    /// The gate with Freefall's fake decider (every score 0) and no context.
+    pub fn fake() -> RiskCheck<'static> {
+        RiskCheck {
+            decider: Some(Arc::new(crate::decide::Fake::default())),
+            context: "",
+            frame: None,
+            timeout: RISK_TIMEOUT,
+            threshold: RISK_THRESHOLD,
+        }
+    }
+
+    /// `SafetyGate.risk`: the normalized score of `raw` and the backend that
+    /// gave it. A decider that fails or is too slow is replaced by the
+    /// offline check; one that answers nonsense gives no score (the gate
+    /// asks).
+    pub fn score(&self, raw: &str) -> (Option<f64>, String) {
+        let text = format!("Proposed action: {raw}\n{}", self.context)
+            .trim()
+            .to_string();
+        let mut backend = String::new();
+        if let Some(decider) = &self.decider {
+            let name = decider.name();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let (d, t, images) = (
+                decider.clone(),
+                text.clone(),
+                self.frame.cloned().into_iter().collect::<Vec<_>>(),
+            );
+            std::thread::spawn(move || {
+                let _ = tx.send(d.risk(&t, &images));
+            });
+            let answer = match rx.recv_timeout(self.timeout) {
+                Ok(Ok(a)) => Some(a),
+                Ok(Err(DecideError::Malformed)) => {
+                    backend = format!("{name} (malformed reply)");
+                    Some(None)
+                }
+                Ok(Err(DecideError::Failed(kind))) => {
+                    let kind = kind.split(':').next().unwrap_or("Exception").to_string();
+                    backend = format!("local (decider failed: {kind})");
+                    None
+                }
+                Err(_) => {
+                    backend = "local (decider failed: TimeoutError)".into();
+                    None
+                }
+            };
+            if let Some(a) = answer {
+                if backend.is_empty() {
+                    backend = name;
+                }
+                let score = normalized_score(a.as_ref(), LEVELS);
+                if score.is_none() {
+                    let problem = match &a {
+                        None => "no risk answer".to_string(),
+                        Some(v) => format!("unusable risk score {}", score_repr(v)),
+                    };
+                    backend = format!("{backend} (decider returned {problem})");
+                }
+                // No ported decider is text-only, so its answer stands.
+                return (score, backend);
+            }
+        }
+        // The offline check reads the task too: with no element to name the
+        // target, a click in a "send ..." task may hit Send, so it asks.
+        let local = Local.risk(&text, &[]).ok().flatten();
+        let score = normalized_score(local.as_ref(), LEVELS);
+        if backend.is_empty() {
+            backend = "local".into();
+        }
+        (score, backend)
+    }
+}
 use freefall_lines::Command;
 use serde_json::Value;
 
@@ -70,8 +167,6 @@ impl Assessment {
     }
 }
 
-/// The score Freefall's fake decider gives every `score` question.
-pub const FAKE_DECIDER_SCORE: f64 = 0.0;
 /// `TEXT_VERBS` in gate.py.
 const TEXT_VERBS: &[&str] = &["type", "el_type"];
 /// The floor reason when typing or Return would go to an unknown element.
@@ -112,8 +207,8 @@ fn outcome(action: Action) -> &'static str {
     }
 }
 
-/// `SafetyGate.assess` with the fake decider: rules, then the risk check.
-pub fn assess(rules: &Rules, cmd: &Command, held: &[String]) -> Assessment {
+/// `SafetyGate.assess`: rules, then the risk check.
+pub fn assess(rules: &Rules, cmd: &Command, held: &[String], risk: &RiskCheck) -> Assessment {
     let g = gate_command(cmd);
     // gate.py's rule_check reads text_rules first; the crate's has only the
     // plain deny rule, so the continuation and agent rules go first here.
@@ -140,18 +235,22 @@ pub fn assess(rules: &Rules, cmd: &Command, held: &[String]) -> Assessment {
             reason: String::new(),
         };
     }
-    let risk = Some(FAKE_DECIDER_SCORE);
-    if presses_focus(&g) {
-        return Assessment {
-            outcome: "confirm",
-            risk,
-            reason: UNKNOWN_FOCUS.into(),
-        };
-    }
+    let (score, backend) = risk.score(&cmd.raw);
+    // The floor: Space or Return into a focus no element names asks,
+    // whatever the score.
+    let floor = presses_focus(&g).then_some(UNKNOWN_FOCUS);
+    let (outcome, reason) = match score {
+        None => ("confirm", format!("no usable risk score: {backend}")),
+        Some(s) if s >= risk.threshold => ("confirm", format!("risk {s:.2} >= {}", risk.threshold)),
+        Some(_) => match floor {
+            Some(f) => ("confirm", f.to_string()),
+            None => ("allow", String::new()),
+        },
+    };
     Assessment {
-        outcome: "allow",
-        risk,
-        reason: String::new(),
+        outcome,
+        risk: score,
+        reason,
     }
 }
 
@@ -304,8 +403,9 @@ pub fn check(
     line: &mut TypedLine,
     cmd: &Command,
     held: &[String],
+    risk: &RiskCheck,
 ) -> Assessment {
-    let mut v = assess(rules, cmd, held);
+    let mut v = assess(rules, cmd, held, risk);
     let g = gate_command(cmd);
     if let Some(l) = line_check(rules, line, &g, held)
         && !v.denies()
@@ -335,7 +435,12 @@ mod tests {
     }
 
     fn verdict(text: &str) -> Assessment {
-        assess(&Rules::new(Platform::Macos), &line(text), &[])
+        assess(
+            &Rules::new(Platform::Macos),
+            &line(text),
+            &[],
+            &RiskCheck::fake(),
+        )
     }
 
     #[test]
