@@ -135,6 +135,16 @@
         ]
       },
       {
+        "id": "shareUrlToPhone",
+        "title": {
+          "en": "Open copied URL on paired phone"
+        },
+        "icon": "link",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
         "id": "toggleClipboardSync",
         "title": {
           "en": "Turn clipboard sync on or off"
