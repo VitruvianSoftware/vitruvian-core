@@ -32,6 +32,7 @@
 
 use vitruvian_remote_macagent_metrics::json::{JsonMap, JsonValue};
 
+use crate::permission::{permission_title, DEFAULT_ASKER};
 use crate::questions::{ChoiceQuestion, FieldType, FormField, Spec};
 
 /// A2UI protocol version written into every message envelope. v0.9, because
@@ -92,21 +93,31 @@ pub struct ScreenHeader<'a> {
 }
 
 /// The permission screen: the same facts the old Approve / Deny card shows.
-pub fn permission_screen(h: &ScreenHeader, tool: &str, detail: &str) -> Vec<JsonValue> {
+/// `asker` names the app that asks (`permission::asker_name`). Only Claude
+/// reads a deny note, so only Claude's card offers one.
+pub fn permission_screen(
+    h: &ScreenHeader,
+    asker: &str,
+    tool: &str,
+    detail: &str,
+) -> Vec<JsonValue> {
     let mut c = Components::default();
-    let mut root = vec![c.text("title", &format!("Claude wants to: {tool}"), None)];
+    let mut root = vec![c.text("title", &permission_title(asker, tool), None)];
     if !h.project.is_empty() {
         root.push(c.text("project", h.project, Some("caption")));
     }
     if !detail.is_empty() {
         root.push(c.text("detail", detail, None));
     }
-    root.push(c.text_field(
-        "note",
-        "Note for Claude if you deny (optional)",
-        "/note",
-        "longText",
-    ));
+    let note = asker == DEFAULT_ASKER;
+    if note {
+        root.push(c.text_field(
+            "note",
+            "Note for Claude if you deny (optional)",
+            "/note",
+            "longText",
+        ));
+    }
     let approve = c.button(
         "approve",
         "Approve",
@@ -115,13 +126,17 @@ pub fn permission_screen(h: &ScreenHeader, tool: &str, detail: &str) -> Vec<Json
         JsonMap::new(),
     );
     let mut deny_ctx = JsonMap::new();
-    deny_ctx.insert("note", bind("/note"));
+    if note {
+        deny_ctx.insert("note", bind("/note"));
+    }
     let deny = c.button("deny", "Deny", "default", ACTION_DENY, deny_ctx);
     root.push(c.row("actions", vec![approve, deny]));
     c.column("root", root);
 
     let mut model = JsonMap::new();
-    model.insert("note", JsonValue::String(String::new()));
+    if note {
+        model.insert("note", JsonValue::String(String::new()));
+    }
     messages(h.surface_id, model, c)
 }
 

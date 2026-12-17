@@ -747,8 +747,10 @@ The Allow dialog only shows on the Mac, and vrelay is for when you are away
 from it. With [Vitruvian Remote](../../../mobile/vitruvian-remote/README.md)
 installed and its **answer Claude's prompts here** switch on, the same
 question also shows on the phone (and on a paired Vitruvian Hub screen or the
-watch) as a card with **Approve** and **Deny**, under the caption
-*Vitruvian Desktop Relay*. Whichever answers first wins and the other closes.
+watch) as a card titled *Vitruvian Desktop Relay wants to: <tool>*, with
+**Approve** and **Deny**. (A Remote helper older than API v1.32 titles it
+*Claude wants to: <tool>*, with *Vitruvian Desktop Relay* as its caption.)
+Whichever answers first wins and the other closes.
 
 - **Remote's switch is the switch.** vrelay sends the question only while
   Remote's hook entry is in `~/.claude/settings.json`, which is what that
