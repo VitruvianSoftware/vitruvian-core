@@ -51,6 +51,26 @@ Phone Apps** brings the grid back.
 opens one session for ten seconds and reports each step; its log is
 `~/Library/Logs/vitruvian-remote-mirror.log`.
 
+## Phone notifications on the Mac
+
+Each notification the phone mirrors to the Mac (the phone's Phone Bridge
+settings choose which apps) also shows as a macOS notification, posted
+through Atrium. Clicking it opens it in the mirror, starting the mirror if
+it isn't open:
+
+1. The extension asks the Mac helper to open the notification on the hidden
+   screen (`POST /v1/phone/notifications/action` with `action: open` and
+   `display_id`). The phone fires the notification's own tap action there,
+   so the conversation or item it is about opens, as a tap on the phone does.
+2. Android may refuse to open an app from the background. So the Mac then
+   checks which app is on top of the hidden screen. If it isn't the
+   notification's app, the Mac opens that app's main screen there instead.
+
+Each notification in the phone panel also has **Open on Mac**, which does the
+same. **Settings → Show phone notifications on this Mac** turns the banners
+off. They need Atrium with `notify.notice.tap`; an older Atrium shows the
+banner without the click.
+
 ## Setup, once
 
 The phone needs **Wireless debugging** on (Settings → System → Developer
@@ -66,7 +86,6 @@ brew install scrcpy && brew install --cask android-platform-tools
 
 | iPhone Mirroring | Here |
 |---|---|
-| Click a phone notification to open its app in the mirror | Not yet: Mac-side phone notifications are plain banners today. |
 | Drag files from the phone to the Mac | Not yet: only Mac → phone. |
 | Works after a phone restart with no setup | Android turns Wireless debugging off after a restart or a Wi-Fi change; turn it back on. |
 | Unlocking the iPhone ends the session | Not checked yet on Android: the hidden screen is separate from the phone's own, so the session may carry on. |

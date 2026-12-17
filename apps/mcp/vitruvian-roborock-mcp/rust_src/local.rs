@@ -533,21 +533,13 @@ mod tests {
         addr
     }
 
-    fn becomes_disconnected(ch: &LocalChannel, within: Duration) -> bool {
-        let deadline = Instant::now() + within;
-        while Instant::now() < deadline {
-            if !ch.is_connected() {
-                return true;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
-        false
-    }
-
     #[test]
     fn a_reader_that_dies_marks_the_link_down() {
-        let addr = scripted_device(|sock| {
-            thread::sleep(Duration::from_millis(200));
+        // The device pushes its message only when the test says so, so the
+        // link is known to be up until then.
+        let (go_tx, go_rx) = mpsc::channel::<()>();
+        let addr = scripted_device(move |sock| {
+            let _ = go_rx.recv_timeout(Duration::from_secs(30));
             let push = Message::new(
                 protocol::GENERAL_RESPONSE,
                 Some(br#"{"dps":{"121":5}}"#.to_vec()),
@@ -561,12 +553,10 @@ mod tests {
         let (hook, downs) = down_hook();
         ch.set_on_down(hook);
         assert!(ch.is_connected());
-        assert!(
-            becomes_disconnected(&ch, Duration::from_secs(3)),
-            "the link still looks alive"
-        );
-        // The owner hears about it exactly once.
+        go_tx.send(()).unwrap();
+        // The owner hears about it exactly once, and the link reads as down.
         fires_exactly_once(&downs);
+        assert!(!ch.is_connected(), "the link still looks alive");
     }
 
     /// A down hook that reports each call on a channel. The hook owns the
@@ -636,68 +626,75 @@ mod tests {
         assert!(err.0.contains("connection to the vacuum was lost"), "{err}");
     }
 
-    /// Sends 60 KB frames until one fails, checking that every send comes
-    /// back within the deadline plus `slack`. Returns whether one failed.
-    fn every_send_is_bounded(
-        ch: Arc<LocalChannel>,
-        slack: Duration,
-        for_at_most: Duration,
-    ) -> bool {
-        let (tx, rx) = mpsc::channel();
-        thread::spawn(move || {
-            let big = Message::new(protocol::GENERAL_REQUEST, Some(vec![b'x'; 60_000]));
-            loop {
-                let started = Instant::now();
-                let failed = ch.publish(&big).is_err();
-                if tx.send((failed, started.elapsed())).is_err() || failed {
-                    return;
-                }
-            }
-        });
-        let started = Instant::now();
-        while started.elapsed() < for_at_most {
-            match rx.recv_timeout(TIMEOUT + slack + Duration::from_secs(2)) {
-                Ok((failed, took)) => {
-                    assert!(took <= TIMEOUT + slack, "one send took {took:?}");
-                    if failed {
-                        return true;
-                    }
-                }
-                Err(_) => panic!("a send blocked past its deadline"),
-            }
-        }
-        false
+    /// A connected channel whose writer thread is replaced by `jobs`, so a
+    /// test decides when, and whether, each write finishes. publish() only
+    /// ever waits on the writer, never on the socket, so this is the whole
+    /// of what a stuck or slowly draining device looks like to a send,
+    /// without depending on how much the kernel buffers or how busy the
+    /// machine is.
+    fn channel_with_writer() -> (LocalChannel, mpsc::Receiver<WriteJob>) {
+        let addr = scripted_device(|_| {});
+        let ch = LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| {})).unwrap();
+        let (tx, jobs) = mpsc::channel();
+        // Dropping the real writer's sender ends that thread.
+        *ch.inner.writer.lock().unwrap() = Some(tx);
+        (ch, jobs)
+    }
+
+    fn big_frame() -> Message {
+        Message::new(protocol::GENERAL_REQUEST, Some(vec![b'x'; 60_000]))
     }
 
     #[test]
-    fn a_device_that_stops_reading_cannot_block_a_send_forever() {
-        // The device answers hello and then never reads again.
-        let addr = scripted_device(|_| {});
-        let ch = Arc::new(LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| {})).unwrap());
-        let failed =
-            every_send_is_bounded(ch.clone(), Duration::from_secs(1), Duration::from_secs(14));
-        assert!(failed, "the buffers never filled");
-        // A send that timed out may have left part of a frame on the wire: the link is down.
+    fn a_write_that_never_finishes_cannot_hold_a_send_past_its_deadline() {
+        let (ch, jobs) = channel_with_writer();
+        let ch = Arc::new(ch);
+        let (done_tx, done_rx) = mpsc::channel();
+        let sender = ch.clone();
+        thread::spawn(move || {
+            let started = Instant::now();
+            let result = sender.publish(&big_frame());
+            let _ = done_tx.send((result, started.elapsed()));
+        });
+        // The write reaches the writer and is never answered: a device that
+        // stopped reading, or one draining too slowly to take the frame.
+        let job = jobs
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the send never reached the writer");
+        // Only a send that waits on the write forever misses this bound; a
+        // working one is back after its 5 s deadline, however busy the
+        // machine is.
+        let (result, took) = done_rx
+            .recv_timeout(TIMEOUT + Duration::from_secs(30))
+            .expect("the send waited on the write instead of its deadline");
+        let err = result.unwrap_err();
+        assert!(err.0.contains("the device stopped reading"), "{err}");
+        // recv_timeout never wakes early, so this holds on any machine.
+        assert!(took >= TIMEOUT, "gave up after {took:?}");
+        // Part of the frame may be on the wire: the link can't be trusted.
+        assert!(!ch.is_connected());
+        // A write that finishes after the deadline changes nothing.
+        let _ = job.1.send(Ok(()));
         assert!(!ch.is_connected());
     }
 
     #[test]
-    fn a_slowly_draining_device_cannot_stretch_one_send_past_its_deadline() {
-        // The device reads a trickle: enough that writes make progress, never
-        // enough to keep up.
-        let addr = scripted_device(|sock| {
-            let mut buf = [0u8; 512];
-            for _ in 0..60 {
-                if sock.read(&mut buf).is_err() {
-                    return;
-                }
-                thread::sleep(Duration::from_millis(500));
-            }
+    fn a_write_that_fails_fails_the_send_at_once() {
+        let (ch, jobs) = channel_with_writer();
+        let ch = Arc::new(ch);
+        let writer = thread::spawn(move || {
+            let (_, done) = jobs.recv().unwrap();
+            let _ = done.send(Err(std::io::Error::new(
+                ErrorKind::TimedOut,
+                "write timed out",
+            )));
         });
-        let ch = Arc::new(LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| {})).unwrap());
-        let failed =
-            every_send_is_bounded(ch.clone(), Duration::from_secs(1), Duration::from_secs(14));
-        assert!(failed, "no send ever hit its deadline");
+        let err = ch.publish(&big_frame()).unwrap_err();
+        writer.join().unwrap();
+        assert!(
+            err.0.starts_with("Failed to send message: write timed out"),
+            "{err}"
+        );
         assert!(!ch.is_connected());
     }
 
@@ -809,25 +806,30 @@ mod tests {
     fn a_framer_stuck_on_a_bogus_length_resets_the_link() {
         let addr = scripted_device(|sock| {
             // A plausible prefix for a frame that never completes, then a
-            // trickle of bytes: data keeps arriving, messages never do.
+            // trickle of bytes until the link is reset: data keeps arriving,
+            // messages never do. If it stopped early, a reader that counted
+            // bytes as liveness would time out soon after too, and telling
+            // the two apart would come down to timing.
             let _ = sock.write_all(&100_000u32.to_be_bytes());
-            for _ in 0..60 {
+            for _ in 0..1200 {
                 if sock.write_all(b"x").is_err() {
                     return;
                 }
                 thread::sleep(Duration::from_millis(50));
             }
         });
-        let ch = LocalChannel::connect_with_liveness(
-            &addr,
-            KEY,
-            Arc::new(|_| {}),
-            Duration::from_secs(1),
-        )
-        .unwrap();
-        assert!(
-            becomes_disconnected(&ch, Duration::from_secs(4)),
-            "a stalled framer kept the link up"
-        );
+        // Liveness as long as connect's own wait for hello, so a busy
+        // machine answering hello late can't trip it before the link is up.
+        let ch =
+            LocalChannel::connect_with_liveness(&addr, KEY, Arc::new(|_| {}), TIMEOUT).unwrap();
+        let (hook, downs) = down_hook();
+        ch.set_on_down(hook);
+        // A working reader resets the link about TIMEOUT after hello; one
+        // that counts bytes never does while the trickle lasts (60 s). The
+        // bound only has to sit between the two.
+        downs
+            .recv_timeout(TIMEOUT + Duration::from_secs(30))
+            .expect("a stalled framer kept the link up");
+        assert!(!ch.is_connected());
     }
 }

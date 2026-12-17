@@ -142,6 +142,53 @@ public enum PhoneMirrorPlan {
         !output.contains("Error") && !output.contains("does not exist")
     }
 
+    /// The app whose activity is on top of display `displayID`, from
+    /// `adb shell dumpsys activity activities`: the first
+    /// `topResumedActivity=ActivityRecord{… u0 <package>/…}` in that
+    /// display's section. Nil when the display is missing or shows nothing.
+    public static func topPackage(onDisplay displayID: Int, inActivities output: String) -> String? {
+        var inSection = false
+        for raw in output.split(whereSeparator: \.isNewline) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("Display #") {
+                if inSection { return nil }
+                inSection = line.hasPrefix("Display #\(displayID) ")
+                continue
+            }
+            guard inSection, line.hasPrefix("topResumedActivity=") || line.hasPrefix("ResumedActivity:") else { continue }
+            return packageOfActivityRecord(line)
+        }
+        return nil
+    }
+
+    /// `ActivityRecord{61997277 u0 com.android.settings/.Settings t5318}` → `com.android.settings`.
+    static func packageOfActivityRecord(_ line: String) -> String? {
+        guard let open = line.range(of: "ActivityRecord{") else { return nil }
+        let fields = line[open.upperBound...].split(separator: " ")
+        guard fields.count >= 3, let slash = fields[2].firstIndex(of: "/") else { return nil }
+        let package = String(fields[2][..<slash])
+        return package.isEmpty ? nil : package
+    }
+
+    /// The launcher activity of a package, from
+    /// `cmd package resolve-activity --brief -a MAIN -c LAUNCHER <package>`:
+    /// its last line, `com.android.settings/.Settings`. Nil for "No activity found".
+    public static func launcherComponent(fromResolve output: String) -> String? {
+        let last = output.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
+            .last { !$0.isEmpty }
+        guard let component = last, component.contains("/"), !component.contains(" ") else { return nil }
+        return component
+    }
+
+    public static func resolveLauncherArguments(serial: String, package: String) -> [String] {
+        ["-s", serial, "shell", "cmd", "package", "resolve-activity", "--brief",
+         "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", package]
+    }
+
+    public static func startOnDisplayArguments(serial: String, displayID: Int, component: String) -> [String] {
+        ["-s", serial, "shell", "am", "start", "--display", String(displayID), "-n", component]
+    }
+
     /// "192.168.1.5:37123 123456" (the phone's *Pair device with pairing code*
     /// screen shows both) into the address and the code.
     public static func parsePairing(_ text: String) -> (hostPort: String, code: String)? {
@@ -340,6 +387,47 @@ public final class PhoneMirror: @unchecked Sendable {
     public func stop() {
         lock.lock(); let p = process; lock.unlock()
         p?.terminate()
+    }
+
+    /// Opens `package` on the mirror's hidden screen, starting the mirror
+    /// first when it isn't open: how a clicked phone notification opens.
+    ///
+    /// `exact` gets the hidden screen's id and asks the phone to open the
+    /// notification itself there (the conversation it is about, as a tap
+    /// would). Android can refuse that silently, so the Mac then checks which
+    /// app is on top of the hidden screen, and when it is not `package` it
+    /// opens the app's main screen there instead.
+    public func openApp(package: String, appName: String, pairedModel: String?,
+                        exact: ((Int) -> Bool)?) -> Outcome {
+        let name = appName.isEmpty ? package : appName
+        if !isRunning {
+            if case .failed(let why) = start(pairedModel: pairedModel) { return .failed(why) }
+        } else if let pid = runningPID() {
+            NSRunningApplication(processIdentifier: pid)?.activate()
+        }
+        guard let id = currentDisplayID() else { return .failed("Phone mirroring isn't open.") }
+        lock.lock()
+        let adb = adbURL, serial = serial
+        lock.unlock()
+        guard let adb, let serial else { return .failed("Phone mirroring isn't open.") }
+
+        if let exact, exact(id) {
+            for _ in 0..<12 {
+                let top = PhoneMirrorPlan.topPackage(onDisplay: id,
+                                                     inActivities: Runner.runSync(adb, ["-s", serial, "shell", "dumpsys", "activity", "activities"]).output)
+                if top == package { return .started("Opened \(name) on the phone mirror.") }
+                usleep(250_000)
+            }
+        }
+        let resolved = Runner.runSync(adb, PhoneMirrorPlan.resolveLauncherArguments(serial: serial, package: package))
+        guard let component = PhoneMirrorPlan.launcherComponent(fromResolve: resolved.output) else {
+            return .failed("\(name) has no screen to open on the phone mirror.")
+        }
+        let started = Runner.runSync(adb, PhoneMirrorPlan.startOnDisplayArguments(serial: serial, displayID: id, component: component))
+        guard started.succeeded, PhoneMirrorPlan.showAppsSucceeded(started.output) else {
+            return .failed("Couldn't open \(name) on the phone mirror.")
+        }
+        return .started("Opened \(name) on the phone mirror.")
     }
 
     /// Pair this Mac's ADB with the phone, once (Wireless debugging → Pair

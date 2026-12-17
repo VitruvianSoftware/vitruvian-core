@@ -514,7 +514,8 @@ enum ExternalToolStoreTests {
                                                           .string("ui.richRows"), .string("ui.composer"),
                                                           .string("ui.pinnedBars"),
                                                           .string("ui.messageMarkdown"),
-                                                          .string("ui.imagePreview")])])
+                                                          .string("ui.imagePreview"),
+                                                          .string("notify.notice.tap")])])
         suite.expect(bench.current.sent == [.request(id: .number(1), method: "initialize", params: hello)],
                      "it is greeted with the versions the app speaks, the app's language, its data folder, and "
                          + "what the app has beyond the first release of the version")
@@ -1816,12 +1817,12 @@ extension ExternalToolStoreTests {
         suite.expect(said == ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
                               "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
                               "ui.actions", "ui.messages", "ui.richRows", "ui.composer", "ui.pinnedBars",
-                              "ui.messageMarkdown", "ui.imagePreview"]
+                              "ui.messageMarkdown", "ui.imagePreview", "notify.notice.tap"]
                          && said == ExternalToolStore.features.map(\.rawValue),
                      "the hello names what this app has: a status, a choice block, options on a preference, a "
                          + "status's words, a tool's own settings opened from its panel, chips, sections and help, a notice, "
-                         + "the Agents slot, a folder picker, rich blocks, pinned bars, Markdown messages and pictures "
-                         + "shown large")
+                         + "the Agents slot, a folder picker, rich blocks, pinned bars, Markdown messages, pictures "
+                         + "shown large and a notice's click")
         let example = ExternalToolSettingsTests.example(of: "initialize")
         suite.expect(example == nil || example?["params"]?.objectValue?.keys.sorted()
                          == ["dataFolder", "language", "protocolVersions"],

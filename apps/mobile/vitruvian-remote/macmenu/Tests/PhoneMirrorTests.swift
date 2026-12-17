@@ -132,6 +132,59 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertNil(PhoneMirrorPlan.locate(tool: "scrcpy", home: "/Users/x", env: env) { _ in false })
     }
 
+    /// `adb shell dumpsys activity activities` on the Fold with Settings on
+    /// hidden display 16 (trimmed; 2026-12-16).
+    let activities = """
+    ACTIVITY MANAGER ACTIVITIES (dumpsys activity activities)
+    Display #16 (activities from top to bottom):
+      * Task{85931d3 #5319 name=Desk type=standard U=0 visible=true visibleRequested=true mode=freeform translucent=true sz=1}
+        * Task{6fbe452 #5318 type=standard A=1000:com.android.settings.root U=0 rootTaskId=5319 visible=true mode=freeform sz=1}
+          isSleeping=false
+          topResumedActivity=ActivityRecord{61997277 u0 com.android.settings/.Settings t5318}
+          * Hist  #0: ActivityRecord{61997277 u0 com.android.settings/.Settings t5318}
+        Resumed: ActivityRecord{61997277 u0 com.android.settings/.Settings t5318}
+
+    Display #0 (activities from top to bottom):
+      * Task{e1a4985 #5277 type=standard A=10347:com.example.chat U=0 visible=true sz=1}
+        topResumedActivity=ActivityRecord{97632515 u0 com.example.chat/.MainActivity t5277}
+    Display #10 (activities from top to bottom):
+    """
+
+    func testReadsWhichAppIsOnTopOfTheHiddenDisplay() {
+        XCTAssertEqual(PhoneMirrorPlan.topPackage(onDisplay: 16, inActivities: activities), "com.android.settings")
+        XCTAssertEqual(PhoneMirrorPlan.topPackage(onDisplay: 0, inActivities: activities), "com.example.chat")
+        XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 10, inActivities: activities), "a display showing nothing")
+        XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 1, inActivities: activities), "nor a display that isn't there")
+        XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 16, inActivities: ""))
+    }
+
+    func testReadsTheLauncherActivity() {
+        let found = "priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\ncom.android.settings/.Settings\n"
+        XCTAssertEqual(PhoneMirrorPlan.launcherComponent(fromResolve: found), "com.android.settings/.Settings")
+        XCTAssertNil(PhoneMirrorPlan.launcherComponent(fromResolve: "No activity found\n"))
+        XCTAssertNil(PhoneMirrorPlan.launcherComponent(fromResolve: ""))
+        XCTAssertEqual(
+            PhoneMirrorPlan.resolveLauncherArguments(serial: "s", package: "com.x"),
+            ["-s", "s", "shell", "cmd", "package", "resolve-activity", "--brief",
+             "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "com.x"]
+        )
+        XCTAssertEqual(
+            PhoneMirrorPlan.startOnDisplayArguments(serial: "s", displayID: 16, component: "com.x/.Main"),
+            ["-s", "s", "shell", "am", "start", "--display", "16", "-n", "com.x/.Main"]
+        )
+    }
+
+    func testPhoneBannersAreOnByDefaultAndRemembered() throws {
+        XCTAssertTrue(RemoteSettings().phoneBanners)
+        let old = try JSONDecoder().decode(RemoteSettings.self, from: Data(#"{"tailscale":true}"#.utf8))
+        XCTAssertTrue(old.phoneBanners, "settings written before the switch existed keep banners on")
+        var off = RemoteSettings()
+        off.phoneBanners = false
+        let back = try JSONDecoder().decode(RemoteSettings.self, from: JSONEncoder().encode(off))
+        XCTAssertFalse(back.phoneBanners)
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(off), as: UTF8.self).contains("\"phone_banners\":false"))
+    }
+
     static func repoFile(_ path: String) -> URL {
         if let srcdir = ProcessInfo.processInfo.environment["TEST_SRCDIR"],
            let ws = ProcessInfo.processInfo.environment["TEST_WORKSPACE"] {

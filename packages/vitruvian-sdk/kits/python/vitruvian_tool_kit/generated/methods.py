@@ -38,6 +38,7 @@ from .messages import (
     KeystrokesPressMenuItemParams,
     KeystrokesPressMenuItemResult,
     LogParams,
+    NoticeTap,
     NotifyHUDParams,
     NotifyNoticeParams,
     OpenURLParams,
@@ -122,9 +123,9 @@ class _Notify:
         """`notify/beep`. Needs `notify` in the manifest's `uses`."""
         return EmptyObject.from_json(self._request("notify/beep", None), "the answer to notify/beep")
 
-    def notice(self, icon: str, title: str, detail: Optional[str] = None, system: Optional[bool] = None) -> EmptyObject:
+    def notice(self, icon: str, title: str, detail: Optional[str] = None, system: Optional[bool] = None, tap: Optional[NoticeTap] = None) -> EmptyObject:
         """`notify/notice`. Show a notice: a line with an icon in the island, and, with system true, a macOS notification too. Needs notify in the manifest's uses. An app that does not name notify.notice in initialize's features answers failure -32601; each kit sends notify/hud with the title there instead. Needs `notify` in the manifest's `uses`."""
-        return EmptyObject.from_json(self._request("notify/notice", NotifyNoticeParams(icon=icon, title=title, detail=detail, system=system).to_json()), "the answer to notify/notice")
+        return EmptyObject.from_json(self._request("notify/notice", NotifyNoticeParams(icon=icon, title=title, detail=detail, system=system, tap=tap).to_json()), "the answer to notify/notice")
 
 
 class _Open:

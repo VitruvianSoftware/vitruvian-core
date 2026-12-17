@@ -741,6 +741,33 @@ then answers; only after the answer has gone to the relay does vrelay tell the r
 now has no tools. Reloads and `shutdown` take turns, so a reload that read
 `rules.toml` just before cannot put the old rules back.
 
+### Answer on your phone
+
+The Allow dialog only shows on the Mac, and vrelay is for when you are away
+from it. With [Vitruvian Remote](../../../mobile/vitruvian-remote/README.md)
+installed and its **answer Claude's prompts here** switch on, the same
+question also shows on the phone (and on a paired Vitruvian Hub screen or the
+watch) as a card with **Approve** and **Deny**, under the caption
+*Vitruvian Desktop Relay*. Whichever answers first wins and the other closes.
+
+- **Remote's switch is the switch.** vrelay sends the question only while
+  Remote's hook entry is in `~/.claude/settings.json`, which is what that
+  switch writes. It looks on every question, so turning it off on the phone
+  stops it at once. There is nothing to set in vrelay.
+- **The Mac dialog always opens too.** If Remote is not installed, not
+  running, or the phone's time runs out, the Mac dialog alone decides, as
+  before.
+- **The phone shows what the Mac dialog shows,** the same cleaned-up text,
+  never the raw call. A question too long for the phone's card to show in
+  full stays on the Mac only.
+- **Only Approve on the phone allows.** Deny, a timeout or anything unclear
+  is not an Allow. If the Mac and the phone answer at the same moment and
+  disagree, it is Deny. The phone has no **Allow for session** button.
+- vrelay reaches Remote's helper only at `127.0.0.1:7411`, with the token
+  from Remote's own folder, as Remote's Claude Code hook does. A hook entry
+  that names any other folder or address is not followed. vrelay's log notes
+  each answer given on the phone.
+
 ### Fewer Allow dialogs
 
 By default every tool outside `no_prompt` (terminal commands, writes, moves)
