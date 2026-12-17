@@ -414,6 +414,21 @@ rust_binary(
 # events and the same model calls (brain/tests/fixtures/record_scenarios.py
 # writes the fixtures).
 rust_test(
+    name = "pilot_brain_gate_parity_test",
+    size = "small",
+    srcs = ["brain/tests/gate_parity.rs"],
+    data = ["brain/tests/fixtures/gate.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"GATE": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/gate.json"},
+    deps = [
+        ":freefall_gate",
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_provider_parity_test",
     size = "small",
     srcs = ["brain/tests/provider_parity.rs"],
