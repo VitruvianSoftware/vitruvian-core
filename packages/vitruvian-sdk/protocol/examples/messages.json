@@ -1164,6 +1164,36 @@
       }
     },
     {
+      "about": "a notice whose macOS notification, when clicked, taps a block (notify.notice.tap)",
+      "valid": true,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 66,
+        "method": "notify/notice",
+        "params": {
+          "icon": "bell",
+          "title": "Messages",
+          "detail": "Alice: are you coming?",
+          "system": true,
+          "tap": { "panel": "remote", "block": "open:1" }
+        }
+      }
+    },
+    {
+      "about": "a notice tap without the block it taps",
+      "valid": false,
+      "message": {
+        "jsonrpc": "2.0",
+        "id": 67,
+        "method": "notify/notice",
+        "params": {
+          "icon": "bell",
+          "title": "Messages",
+          "tap": { "panel": "remote" }
+        }
+      }
+    },
+    {
       "about": "the slot shows, and where",
       "valid": true,
       "message": {

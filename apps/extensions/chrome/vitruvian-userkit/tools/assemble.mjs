@@ -141,6 +141,11 @@ export function injectShim(html, id) {
     : html.slice(0, firstTag) + tags + html.slice(firstTag);
 }
 
+// Permissions upstream tenants may keep in their MV3 manifests for rare
+// enterprise-policy installs (Stylus keeps webRequestBlocking for CSP patching),
+// which cause Chrome to log a manifest warning on every normal MV3 install.
+const DROPPED_MV3_PERMISSIONS = new Set(["webRequestBlocking"]);
+
 export function mergeManifests(tenants, { version, hostLocale }) {
   const commands = { _execute_action: {} };
   const union = (key) => [
@@ -190,7 +195,9 @@ export function mergeManifests(tenants, { version, hostLocale }) {
       page: "userkit/shell.html?view=dashboard",
       open_in_tab: true,
     },
-    permissions: union("permissions").sort(),
+    permissions: union("permissions")
+      .filter((p) => !DROPPED_MV3_PERMISSIONS.has(p))
+      .sort(),
     host_permissions: union("host_permissions").sort(),
     commands,
     content_scripts: tenants.flatMap((t) => t.manifest.content_scripts || []),

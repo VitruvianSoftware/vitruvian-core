@@ -73,8 +73,8 @@ spec:
             # The runs-on label workflows name.
             runnerScaleSetName: vitruvian-queue
             minRunners: 0
-            # Fits fedora (24c/64G) and nuc9i9 (16c/64G) beside what they run.
-            maxRunners: 8
+            # Fits fedora (~6 fit at 8Gi) and nuc9i9 (~4 fit at 8Gi) beside what they run.
+            maxRunners: 10
             controllerServiceAccount:
               namespace: arc-system
               name: arc-gha-rs-controller
@@ -119,7 +119,7 @@ spec:
                     command: ["/home/runner/run.sh"]
                     # Only content-addressed, lock-free caches live on the
                     # shared RWX NFS mount (go/pkg/mod uses fcntl *.lock files
-                    # and pnpm-store mutates shared metadata across 8 pods).
+                    # and pnpm-store mutates shared metadata across runner pods).
                     volumeMounts:
                       - name: runner-cache
                         mountPath: /home/runner/.cache/bazel-repo
@@ -139,7 +139,7 @@ spec:
                         # merge-queue entry waited ~6 min for one. The 8-CPU
                         # limit stays, so a pod that does build locally can
                         # still use the spare cores. Memory (8Gi) is now what
-                        # bounds packing: about 6 fit on fedora, 5 on nuc9i9.
+                        # bounds packing: about 6 fit on fedora, 4 on nuc9i9.
                         # RunnerPodsUnschedulable (prometheus) fires if they
                         # stop fitting again.
                         cpu: "1"

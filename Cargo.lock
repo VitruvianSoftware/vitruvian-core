@@ -2490,7 +2490,7 @@ dependencies = [
 
 [[package]]
 name = "vitruvian-tool-kit"
-version = "1.12.0"
+version = "1.13.0"
 dependencies = [
  "serde",
  "serde_json",

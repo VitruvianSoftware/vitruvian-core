@@ -45,6 +45,7 @@ from vitruvian_tool_kit import (  # noqa: E402
     AppUnreachable,
     CommandRefused,
     Feature,
+    NoticeTap,
     PanelAnswer,
     PanelEvent,
     Refusal,
@@ -979,6 +980,43 @@ class PanelTests(unittest.TestCase):
             },
         )
 
+    def test_a_notice_tap_is_sent_only_to_an_app_that_has_it(self):
+        def tell(app):
+            app.show_notice(
+                "Messages",
+                icon="bell",
+                system=True,
+                tap=NoticeTap(panel="remote", block="open:1"),
+            )
+
+        params = []
+        for features in ('["notify.notice","notify.notice.tap"]', '["notify.notice"]'):
+            bench = Bench()
+            tool = (
+                bench.hello('["2"]', features=features)
+                .run("tell", 2)
+                .app('{"jsonrpc":"2.0","id":1,"result":{}}')
+                .goodbye()
+                .tool(lambda t: t.command("tell", tell))
+            )
+            self.assertEqual(tool.serve(), 0)
+            params.append(bench.written()[1]["params"])
+            bench.done()
+        self.assertEqual(
+            params[0],
+            {
+                "icon": "bell",
+                "title": "Messages",
+                "system": True,
+                "tap": {"panel": "remote", "block": "open:1"},
+            },
+        )
+        self.assertEqual(
+            params[1],
+            {"icon": "bell", "title": "Messages", "system": True},
+            "an app without notify.notice.tap is sent the notice without it",
+        )
+
     def test_a_notice_is_a_short_message_for_an_app_without_notices(self):
         tool = (
             self.bench.hello('["2"]', features='["ui.status"]')
@@ -1115,6 +1153,7 @@ class PanelTests(unittest.TestCase):
                 Feature.PINNED_BARS,
                 Feature.MESSAGE_MARKDOWN,
                 Feature.IMAGE_PREVIEW,
+                Feature.NOTICE_TAP,
             ),
             (
                 "ui.status",
@@ -1134,6 +1173,7 @@ class PanelTests(unittest.TestCase):
                 "ui.pinnedBars",
                 "ui.messageMarkdown",
                 "ui.imagePreview",
+                "notify.notice.tap",
             ),
         )
 
@@ -1166,13 +1206,14 @@ class PanelTests(unittest.TestCase):
                             Feature.PINNED_BARS,
                             Feature.MESSAGE_MARKDOWN,
                             Feature.IMAGE_PREVIEW,
+                            Feature.NOTICE_TAP,
                         )
                     ),
                 )
             )
         )
         self.assertEqual(tool.serve(), 0)
-        self.assertEqual(has, [False] * 17)
+        self.assertEqual(has, [False] * 18)
 
     def test_a_choice_is_built_as_the_protocols_example(self):
         options = [

@@ -51,6 +51,10 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
     public var clipboardSyncEnabled: Bool
     public var pauseOnCall: Bool
     public var kdeconnectLanEnabled: Bool
+    /// Show mirrored phone notifications as macOS notifications that open in
+    /// the phone mirror when clicked (docs/phone-mirror.md). On by default,
+    /// as iPhone Mirroring does; the phone decides which apps are mirrored.
+    public var phoneBanners: Bool
 
     public init(
         tailscale: Bool = true,
@@ -68,7 +72,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         autoStartAgent: Bool = true,
         clipboardSyncEnabled: Bool = false,
         pauseOnCall: Bool = false,
-        kdeconnectLanEnabled: Bool = false
+        kdeconnectLanEnabled: Bool = false,
+        phoneBanners: Bool = true
     ) {
         self.tailscale = tailscale
         self.allowLan = allowLan
@@ -86,6 +91,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         self.clipboardSyncEnabled = clipboardSyncEnabled
         self.pauseOnCall = pauseOnCall
         self.kdeconnectLanEnabled = kdeconnectLanEnabled
+        self.phoneBanners = phoneBanners
     }
 
     public static func clampInterval(_ seconds: Int) -> Int {
@@ -133,6 +139,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         case clipboardSyncEnabled = "clipboard_sync_enabled"
         case pauseOnCall = "pause_on_call"
         case kdeconnectLanEnabled = "kdeconnect_lan_enabled"
+        case phoneBanners = "phone_banners"
     }
 
     public init(from decoder: Decoder) throws {
@@ -153,6 +160,7 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
         let clipboardSyncEnabled = try c.decodeIfPresent(Bool.self, forKey: .clipboardSyncEnabled) ?? false
         let pauseOnCall = try c.decodeIfPresent(Bool.self, forKey: .pauseOnCall) ?? false
         let kdeconnectLanEnabled = try c.decodeIfPresent(Bool.self, forKey: .kdeconnectLanEnabled) ?? false
+        let phoneBanners = try c.decodeIfPresent(Bool.self, forKey: .phoneBanners) ?? true
         self.init(
             tailscale: tailscale,
             allowLan: allowLan,
@@ -169,7 +177,8 @@ public struct RemoteSettings: Codable, Equatable, Sendable {
             autoStartAgent: autoStartAgent,
             clipboardSyncEnabled: clipboardSyncEnabled,
             pauseOnCall: pauseOnCall,
-            kdeconnectLanEnabled: kdeconnectLanEnabled
+            kdeconnectLanEnabled: kdeconnectLanEnabled,
+            phoneBanners: phoneBanners
         )
     }
 

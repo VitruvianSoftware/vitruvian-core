@@ -209,18 +209,25 @@ fn logical_pwd() -> Vec<u8> {
 
 /// bash's `cd dir`: chdir, then PWD as the logical path.
 fn cd(dir: &[u8]) -> std::io::Result<()> {
+    let logical = logical_path_of(dir);
+    std::env::set_current_dir(os(dir))?;
+    std::env::set_var("PWD", os(&logical));
+    Ok(())
+}
+
+/// The PWD bash's `cd dir` sets: `dir` against the current logical
+/// directory, with `.` and `..` folded away.
+fn logical_path_of(dir: &[u8]) -> Vec<u8> {
     let target = if dir.starts_with(b"/") {
         dir.to_vec()
     } else {
         pypath::join(&logical_pwd(), dir)
     };
-    std::env::set_current_dir(os(dir))?;
     let mut logical = pypath::normpath(&target);
     if logical.starts_with(b"//") && !logical.starts_with(b"///") {
         logical.remove(0);
     }
-    std::env::set_var("PWD", os(&logical));
-    Ok(())
+    logical
 }
 
 /// `mktemp [-d]`, the real one: where it puts files is platform policy
@@ -325,12 +332,28 @@ struct Ctx {
 /// One `osv-scanner ... --output-file <json> . >/dev/null 2><err>` (after
 /// `: > json; : > err`).
 fn run_scan(args: &[Vec<u8>], json: &Path, errf: &Path) -> i32 {
+    run_scan_in(None, &[], args, json, errf)
+}
+
+/// [`run_scan`] started in `dir` (None: this process's directory), with
+/// `env` added to the environment it inherits.
+fn run_scan_in(
+    dir: Option<&Path>,
+    env: &[(OsString, OsString)],
+    args: &[Vec<u8>],
+    json: &Path,
+    errf: &Path,
+) -> i32 {
     let _ = File::create(json);
     let e = match File::create(errf) {
         Ok(f) => f,
         Err(_) => return 1,
     };
     let mut c = Command::new("osv-scanner");
+    if let Some(d) = dir {
+        c.current_dir(d);
+    }
+    c.envs(env.iter().map(|(k, v)| (k, v)));
     c.args(args.iter().map(|a| os(a)))
         .arg("--all-packages")
         .args(["--format", "json", "--output-file"])
@@ -485,20 +508,34 @@ fn refuse_unscannable() -> Option<i32> {
 
 /// `resolve_diff_base`'s stdout, as `$(resolve_diff_base)` sees it.
 fn resolve_diff_base() -> Vec<u8> {
-    let rev = env_bytes("BASE_REV");
+    resolve_diff_base_in(&Subshell::real())
+}
+
+fn resolve_diff_base_in(sh: &Subshell) -> Vec<u8> {
+    let rev = sh.var("BASE_REV");
     if !rev.is_empty() {
         return text::strip_nl(&rev);
     }
-    let base_ref = env_bytes("BASE_REF");
+    let base_ref = sh.var("BASE_REF");
     if base_ref.is_empty() {
         return Vec::new();
     }
-    let (_, mut o) = capture("git", &[b"fetch", b"--quiet", b"origin", &base_ref], true);
-    let (rc, mb) = capture("git", &[b"merge-base", b"HEAD", b"FETCH_HEAD"], true);
+    let (_, mut o) = capture_in(
+        sh.repo,
+        "git",
+        &[b"fetch", b"--quiet", b"origin", &base_ref],
+        true,
+    );
+    let (rc, mb) = capture_in(
+        sh.repo,
+        "git",
+        &[b"merge-base", b"HEAD", b"FETCH_HEAD"],
+        true,
+    );
     let mut sub = mb;
     if rc != 0 {
         let origin = cat(&[b"origin/", &base_ref]);
-        let (_, mb2) = capture("git", &[b"merge-base", b"HEAD", &origin], true);
+        let (_, mb2) = capture_in(sh.repo, "git", &[b"merge-base", b"HEAD", &origin], true);
         sub.extend_from_slice(&mb2);
     }
     o.extend_from_slice(&text::strip_nl(&sub));
@@ -515,10 +552,6 @@ fn commit_readable_in(repo: Option<&Path>, base: &[u8]) -> bool {
     c.args([os(b"cat-file"), os(b"-e"), os(&spec)])
         .stderr(Stdio::null());
     matches!(c.status().map(code_of), Ok(0))
-}
-
-fn commit_readable(base: &[u8]) -> bool {
-    commit_readable_in(None, base)
 }
 
 /// `git show <rev>:<file>`'s stdout, or None when it fails.
@@ -756,38 +789,70 @@ fn use_head_policy(head_root: &Path, base_tree: &Path) -> std::io::Result<()> {
     }
 }
 
-/// `advisories_added`, a subshell: (exit status, stdout). Its cd and its
-/// temporary directory are undone before returning.
+/// Where `advisories_added`'s subshell stands and what it reads. The real
+/// run is [`Subshell::real`]: this process's directory and environment.
+/// Tests name a checkout and pass their own variables instead, because the
+/// directory and the environment belong to the whole process, and Rust runs
+/// a crate's tests as threads of one process.
+struct Subshell<'a> {
+    /// The directory the subshell starts in; None: this process's.
+    repo: Option<&'a Path>,
+    /// Reads a variable the script reads (BASE_REV, BASE_REF).
+    vars: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+    /// Variables added to what osv-scanner inherits.
+    child_env: &'a [(OsString, OsString)],
+}
+
+impl Subshell<'static> {
+    fn real() -> Self {
+        Subshell {
+            repo: None,
+            vars: &|name| std::env::var_os(name).map(OsString::into_vec),
+            child_env: &[],
+        }
+    }
+}
+
+impl Subshell<'_> {
+    /// `${NAME:-}`.
+    fn var(&self, name: &str) -> Vec<u8> {
+        (self.vars)(name).unwrap_or_default()
+    }
+}
+
+/// `advisories_added`, a subshell: (exit status, stdout). The subshell's
+/// `cd` into the base tree is given to the scanner it starts (its working
+/// directory and PWD) rather than made by this process, so nothing here
+/// needs undoing; its temporary directory is removed before returning.
 fn advisories_added(ctx: &Ctx) -> (i32, Vec<u8>) {
-    let base = resolve_diff_base();
-    if base.is_empty() || !commit_readable(&base) {
+    advisories_added_in(ctx, &Subshell::real())
+}
+
+fn advisories_added_in(ctx: &Ctx, sh: &Subshell) -> (i32, Vec<u8>) {
+    let base = resolve_diff_base_in(sh);
+    if base.is_empty() || !commit_readable_in(sh.repo, &base) {
         return (2, Vec::new());
     }
     let tmp = match mktemp_dir() {
         Ok(t) => t,
         Err(_) => return (2, Vec::new()),
     };
-    let saved_cwd = std::env::current_dir().ok();
-    let saved_pwd = std::env::var_os("PWD");
-    let result = advisories_in(ctx, &base, &tmp);
-    if let Some(c) = saved_cwd {
-        let _ = std::env::set_current_dir(c);
-    }
-    match saved_pwd {
-        Some(p) => std::env::set_var("PWD", p),
-        None => std::env::remove_var("PWD"),
-    }
+    let result = advisories_in(ctx, sh, &base, &tmp);
     let _ = std::fs::remove_dir_all(&tmp);
     result
 }
 
-fn advisories_in(ctx: &Ctx, base: &[u8], tmp: &Path) -> (i32, Vec<u8>) {
+fn advisories_in(ctx: &Ctx, sh: &Subshell, base: &[u8], tmp: &Path) -> (i32, Vec<u8>) {
     let tree = tmp.join("tree");
     if let Err(e) = std::fs::create_dir(&tree) {
         err(format!("mkdir: {}: {}\n", tree.display(), e).as_bytes());
     }
     // git archive <base> | tar -x -C <tree> 2>/dev/null, under pipefail.
-    let archive = Command::new("git")
+    let mut archive = Command::new("git");
+    if let Some(d) = sh.repo {
+        archive.current_dir(d);
+    }
+    let archive = archive
         .args([os(b"archive"), os(base)])
         .stdin(Stdio::inherit())
         .stdout(Stdio::piped())
@@ -811,15 +876,29 @@ fn advisories_in(ctx: &Ctx, base: &[u8], tmp: &Path) -> (i32, Vec<u8>) {
     if use_head_policy(Path::new(OsStr::from_bytes(&ctx.root)), &tree).is_err() {
         return (2, Vec::new());
     }
-    if cd(tree.as_os_str().as_bytes()).is_err() {
+    // `cd "$tmp/tree"`, for the scans below: they start there, with PWD
+    // naming it as bash's cd would.
+    let tree_bytes = tree.as_os_str().as_bytes();
+    if !tree.is_dir() {
         return (2, Vec::new());
     }
+    let mut scan_env = vec![(
+        OsString::from("PWD"),
+        OsString::from_vec(logical_path_of(tree_bytes)),
+    )];
+    scan_env.extend(sh.child_env.iter().cloned());
     let base_json = tmp.join("base.json");
     let base_err = tmp.join("base.err");
     let mut b_attempt: i64 = 1;
     let mut b_delay = ctx.retry_delay.clone();
     let b_rc = loop {
-        let rc = run_scan(&ctx.scan_args, &base_json, &base_err);
+        let rc = run_scan_in(
+            Some(&tree),
+            &scan_env,
+            &ctx.scan_args,
+            &base_json,
+            &base_err,
+        );
         if rc != 0
             && rc != 1
             && test_cmp(&b_attempt.to_string(), &ctx.max_attempts, |a, b| a < b)
@@ -1384,25 +1463,24 @@ mod tests {
             retry_delay: "0".into(),
         };
 
-        // advisories_added reads BASE_REV and PATH and changes directory, all
-        // process-wide; nothing else in these tests does.
-        let saved_path = std::env::var_os("PATH");
-        let saved_cwd = std::env::current_dir().unwrap();
+        // The subshell stands in the repository, reads BASE_REV from this
+        // map, and hands the stub scanner its PATH and log through the
+        // scanner's own environment: this process's directory and
+        // environment, shared with every other test thread, are not touched.
         let mut path = bin.as_os_str().to_os_string();
         path.push(":");
-        path.push(saved_path.clone().unwrap_or_default());
-        std::env::set_var("PATH", &path);
-        std::env::set_var("BASE_REV", OsStr::from_bytes(&base));
-        std::env::set_var("STUB_LOG", &log);
-        std::env::set_current_dir(repo.path()).unwrap();
-        let (rc, out) = advisories_added(&ctx);
-        std::env::set_current_dir(saved_cwd).unwrap();
-        match saved_path {
-            Some(p) => std::env::set_var("PATH", p),
-            None => std::env::remove_var("PATH"),
-        }
-        std::env::remove_var("BASE_REV");
-        std::env::remove_var("STUB_LOG");
+        path.push(std::env::var_os("PATH").unwrap_or_default());
+        let vars = |name: &str| (name == "BASE_REV").then(|| base.clone());
+        let child_env = [
+            (OsString::from("PATH"), path),
+            (OsString::from("STUB_LOG"), log.clone().into_os_string()),
+        ];
+        let sh = Subshell {
+            repo: Some(repo.path()),
+            vars: &vars,
+            child_env: &child_env,
+        };
+        let (rc, out) = advisories_added_in(&ctx, &sh);
 
         assert_eq!(rc, 0, "compared: {}", String::from_utf8_lossy(&out));
         assert!(

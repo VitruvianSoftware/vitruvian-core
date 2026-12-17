@@ -27,9 +27,11 @@
 # Prometheus scrapes it through the 'blackbox-http' job in the prometheus
 # appset's extraScrapeConfigs (the target list lives there), and the
 # PublicUrlDown rule pages on a failing probe. To watch another URL, add it to
-# that job; nothing changes here.
+# that job (and pick one of the modules below); nothing changes here.
+# Internal *.lab URLs are probed over the tailnet by its twin,
+# applicationset-tailnet.yaml.
 #
-# Chart prometheus-blackbox-exporter 11.21.3 (prometheus-community), app
+# Chart prometheus-blackbox-exporter 11.26.2 (prometheus-community), app
 # v0.29.1, namespace monitoring beside Prometheus. fullnameOverride pins the
 # Service name the scrape job points at.
 apiVersion: argoproj.io/v1alpha1
@@ -73,6 +75,27 @@ spec:
                     preferred_ip_protocol: ip4
                     follow_redirects: true
                     valid_status_codes: []
+                # The first answer is enough: a 2xx, or a redirect (to a
+                # login page, say) that is not followed.
+                http_3xx_2xx:
+                  prober: http
+                  timeout: 10s
+                  http:
+                    preferred_ip_protocol: ip4
+                    follow_redirects: false
+                    valid_status_codes: [200, 201, 202, 204, 301, 302, 303, 307, 308]
+                # A POST-only route (an ingest endpoint). An empty POST is
+                # refused by the app itself, which proves the route and the
+                # backend are there; Envoy says 404 for a missing route and
+                # 503 for a missing backend, so neither is accepted.
+                http_post_4xx_2xx:
+                  prober: http
+                  timeout: 10s
+                  http:
+                    method: POST
+                    preferred_ip_protocol: ip4
+                    follow_redirects: false
+                    valid_status_codes: [200, 202, 204, 400, 401, 403, 413, 415]
             resources:
               requests:
                 cpu: 10m

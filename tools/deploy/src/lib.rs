@@ -327,13 +327,26 @@ struct Cfg {
     first_deploy: bool,
 }
 
+/// Looks up one environment variable by name.
+///
+/// The deploy reads the process environment through [`process_env`]; tests
+/// pass their own map instead. Rust runs a crate's tests as threads of one
+/// process, so a test that set real environment variables would change them
+/// under every other test running at the same time.
+type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<std::ffi::OsString>;
+
+/// The real process environment.
+fn process_env(key: &str) -> Option<std::ffi::OsString> {
+    std::env::var_os(key)
+}
+
 /// //tools/pulumi:pulumi-cmd, as the BUILD file hands it over: a
 /// runfiles-relative path in VITRUVIAN_PULUMI_CMD_BIN (`$(rootpath ...)`),
 /// resolved against the working directory (the runfiles tree under `bazel
 /// run`), then $RUNFILES_DIR/_main; an absolute path is used as is. None when
 /// unset or not found.
-fn pulumi_cmd_bin() -> Option<std::path::PathBuf> {
-    let raw = std::env::var_os("VITRUVIAN_PULUMI_CMD_BIN")?;
+fn pulumi_cmd_bin(env: EnvLookup) -> Option<std::path::PathBuf> {
+    let raw = env("VITRUVIAN_PULUMI_CMD_BIN")?;
     let p = std::path::PathBuf::from(&raw);
     if raw.is_empty() {
         return None;
@@ -345,7 +358,7 @@ fn pulumi_cmd_bin() -> Option<std::path::PathBuf> {
         if let Ok(cwd) = std::env::current_dir() {
             v.push(cwd.join(&p));
         }
-        if let Some(rf) = std::env::var_os("RUNFILES_DIR").filter(|v| !v.is_empty()) {
+        if let Some(rf) = env("RUNFILES_DIR").filter(|v| !v.is_empty()) {
             v.push(std::path::PathBuf::from(rf).join("_main").join(&p));
         }
         v
@@ -376,6 +389,16 @@ impl Cfg {
     /// see [`pulumi_cmd_bin`]), or the DRYRUN line. Ok carries (status,
     /// captured stdout); Err is the script exiting.
     fn pulumi_wrap(&self, args: &[&[u8]], how: Wrap) -> Result<(i32, Vec<u8>), i32> {
+        self.pulumi_wrap_with_env(args, how, &process_env)
+    }
+
+    /// [`Cfg::pulumi_wrap`], reading its environment variables through `env`.
+    fn pulumi_wrap_with_env(
+        &self,
+        args: &[&[u8]],
+        how: Wrap,
+        env: EnvLookup,
+    ) -> Result<(i32, Vec<u8>), i32> {
         if self.dry_run {
             let joined: Vec<u8> = args.join(&b' ');
             let line = cat(&[
@@ -394,7 +417,7 @@ impl Cfg {
                 Wrap::Capture => Ok((0, line)),
             };
         }
-        if !shell_compat::env_set_nonempty("BUILD_WORKSPACE_DIRECTORY") {
+        if env("BUILD_WORKSPACE_DIRECTORY").map_or(true, |v| v.is_empty()) {
             // ${BUILD_WORKSPACE_DIRECTORY:?...}: the shell exits 1; its
             // message follows the call's stderr (silenced unless Inherit).
             if let Wrap::Inherit = how {
@@ -405,7 +428,7 @@ impl Cfg {
             }
             return Err(1);
         }
-        let wrap = match pulumi_cmd_bin() {
+        let wrap = match pulumi_cmd_bin(env) {
             Some(p) => p,
             None => {
                 err(b"cloud-run: //tools/pulumi:pulumi-cmd not found (VITRUVIAN_PULUMI_CMD_BIN); run through 'bazel run'\n");
@@ -852,14 +875,16 @@ mod tests {
         )
         .unwrap();
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::env::set_var("VITRUVIAN_PULUMI_CMD_BIN", &stub);
-        std::env::set_var("BUILD_WORKSPACE_DIRECTORY", &dir);
+        let env = fake_env(&[
+            ("VITRUVIAN_PULUMI_CMD_BIN", &stub),
+            ("BUILD_WORKSPACE_DIRECTORY", &dir),
+        ]);
         let cfg = Cfg {
             pulumi_dir: b"apps/x/infra/app".to_vec(),
             env: b"development".to_vec(),
             ..Default::default()
         };
-        let got = cfg.pulumi_wrap(
+        let got = cfg.pulumi_wrap_with_env(
             &[
                 b"stack",
                 b"output",
@@ -868,6 +893,7 @@ mod tests {
                 b"development",
             ],
             Wrap::Capture,
+            &env,
         );
         assert_eq!(got, Ok((3, b"https://svc.example\n".to_vec())));
         assert_eq!(
@@ -876,8 +902,21 @@ mod tests {
         );
 
         // Unset: no fallback to a workspace script; the deploy stops.
-        std::env::remove_var("VITRUVIAN_PULUMI_CMD_BIN");
-        assert_eq!(cfg.pulumi_wrap(&[b"up"], Wrap::Silent), Err(1));
+        let env = fake_env(&[("BUILD_WORKSPACE_DIRECTORY", &dir)]);
+        assert_eq!(
+            cfg.pulumi_wrap_with_env(&[b"up"], Wrap::Silent, &env),
+            Err(1)
+        );
+    }
+
+    /// A stand-in environment holding exactly `pairs`, so a test never
+    /// reads or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<std::ffi::OsString> {
+        let map: std::collections::HashMap<String, std::ffi::OsString> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.into()))
+            .collect();
+        move |key| map.get(key).cloned()
     }
 
     fn smoke(c: &str, f: &str, s: &str) -> Result<String, ()> {

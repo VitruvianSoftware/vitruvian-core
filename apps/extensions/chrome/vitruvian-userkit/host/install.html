@@ -35,8 +35,17 @@
   <script src="/userkit/install.js" defer></script>
 </head>
 <body class="install-page">
-  <main class="list">
+  <main class="install-card">
+    <div class="install-brand">
+      <img src="/userkit/design-system/brand/vitruvian-mark.svg" alt="" width="20" height="20">
+      <h1 class="install-title">Vitruvian Userkit Catalog</h1>
+    </div>
     <p class="status" role="status" aria-live="polite">Checking the item…</p>
+    <p class="install-hint">Verifying signature and file integrity before opening the review screen where you can inspect and confirm.</p>
+    <div class="install-actions" hidden>
+      <button class="btn btn-primary btn-sm retry-install" type="button">Try again</button>
+      <button class="btn btn-ghost btn-sm back-to-catalog" type="button">Back to Catalog</button>
+    </div>
   </main>
 </body>
 </html>

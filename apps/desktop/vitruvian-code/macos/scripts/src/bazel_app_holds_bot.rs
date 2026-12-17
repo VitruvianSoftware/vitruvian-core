@@ -23,11 +23,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::check_packaged_app::{can_run_arch, check_helper_set, Helper, UNIVERSAL_ARCHS};
+use crate::ScriptEnv;
 
 const MAIN_EXE_NAME: &str = "VitruvianCode";
 
-fn lipo_archs(binary: &Path) -> Result<Vec<String>, String> {
-    let out = Command::new("lipo")
+fn lipo_archs(binary: &Path, env: &ScriptEnv) -> Result<Vec<String>, String> {
+    let out = env
+        .command("lipo")
         .args(["-archs", &binary.to_string_lossy()])
         .output()
         .map_err(|e| format!("cannot run lipo on {}: {}", binary.display(), e))?;
@@ -58,6 +60,7 @@ pub fn resolve_app_bundle(
     app_name: &str,
     paths: &[String],
     dest: &Path,
+    env: &ScriptEnv,
 ) -> Result<PathBuf, String> {
     let expected_app_dir = format!("{}.app", app_name);
     let mut archive: Option<String> = None;
@@ -90,7 +93,8 @@ pub fn resolve_app_bundle(
     fs::create_dir_all(dest)
         .map_err(|e| format!("cannot create unzip directory {}: {}", dest.display(), e))?;
 
-    let status = Command::new("unzip")
+    let status = env
+        .command("unzip")
         .args(["-q", &archive, "-d", &dest.to_string_lossy()])
         .status()
         .map_err(|e| format!("cannot run unzip on {}: {}", archive, e))?;
@@ -110,14 +114,14 @@ pub fn resolve_app_bundle(
 /// architectures its main program is built for: a thin `bot-engine-arm64` and
 /// `bot-engine-x86_64` and no fat `bot-engine` (XProtect refuses a universal app
 /// with a fat helper). Each one this Mac can run must run.
-pub fn verify_unpacked_app(app: &Path, work_root: &Path) -> Result<(), String> {
+pub fn verify_unpacked_app(app: &Path, work_root: &Path, env: &ScriptEnv) -> Result<(), String> {
     let main_exe = app.join("Contents/MacOS").join(MAIN_EXE_NAME);
     if !main_exe.is_file() {
         return Err(format!("missing main executable at {}", main_exe.display()));
     }
 
-    let app_archs = lipo_archs(&main_exe)?;
-    let bots = check_helper_set(app, UNIVERSAL_ARCHS, Helper::Bot)?;
+    let app_archs = lipo_archs(&main_exe, env)?;
+    let bots = check_helper_set(app, UNIVERSAL_ARCHS, Helper::Bot, env)?;
     for bot in &bots {
         println!(
             "ok: {} is thin for {} (app program: {})",
@@ -127,7 +131,8 @@ pub fn verify_unpacked_app(app: &Path, work_root: &Path) -> Result<(), String> {
         );
     }
 
-    let cs = Command::new("codesign")
+    let cs = env
+        .command("codesign")
         .args(["--verify", "--deep", "--strict"])
         .arg(app)
         .output()
@@ -202,6 +207,11 @@ pub fn verify_unpacked_app(app: &Path, work_root: &Path) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment and working directory from `env`.
+pub fn run_with_env(args: &[String], env: &ScriptEnv) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.len() < 2 {
         eprintln!("Usage: bazel-app-holds-bot <app name> <archive-or-app-path>...");
@@ -210,10 +220,10 @@ pub fn run(args: &[String]) -> i32 {
 
     let app_name = &rest[0];
     let paths = &rest[1..];
-    let tmp_root = PathBuf::from(std::env::var("TEST_TMPDIR").unwrap_or_else(|_| "/tmp".into()));
+    let tmp_root = PathBuf::from(env.var("TEST_TMPDIR").unwrap_or_else(|| "/tmp".into()));
     let unzip_dir = tmp_root.join(format!("app_holds_bot_unzip_{}", std::process::id()));
 
-    let app = match resolve_app_bundle(app_name, paths, &unzip_dir) {
+    let app = match resolve_app_bundle(app_name, paths, &unzip_dir, env) {
         Ok(a) => a,
         Err(msg) => {
             eprintln!("FAIL: {}", msg);
@@ -221,7 +231,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    if let Err(err) = verify_unpacked_app(&app, &tmp_root) {
+    if let Err(err) = verify_unpacked_app(&app, &tmp_root, env) {
         eprintln!("FAIL: {}", err);
         return 1;
     }

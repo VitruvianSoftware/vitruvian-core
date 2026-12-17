@@ -44,6 +44,40 @@ final class RemoteToolTests: XCTestCase {
         }
     }
 
+    /// The panel's Mirror Phone button under the tests' fake status reports
+    /// that scrcpy is missing instead of starting it: on 2026-12-16 the
+    /// conformance checker pressed it (the panel's first button) and opened
+    /// two real mirror windows on the developer's phone.
+    func testMirrorPhoneUnderTheFakeStatusNeverStartsScrcpy() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("remote-mirror-\(UUID().uuidString)")
+        let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
+        let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
+        try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: toolDir.appendingPathComponent("bin"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let progPath = toolDir.appendingPathComponent("bin/tool").path
+        FileManager.default.createFile(atPath: progPath, contents: Data("#!/bin/sh\n".utf8), attributes: [.posixPermissions: 0o755])
+        let controller = RemoteToolController.fromEnvironment(
+            env: [
+                "REMOTETOOL_HOME": tmp.path,
+                "REMOTETOOL_DATA_FOLDER": dataDir.path,
+                "REMOTETOOL_TOOL_FOLDER": toolDir.path,
+                "REMOTETOOL_AGENT_COMMAND": "",
+                "REMOTETOOL_FAKE_STATUS": "paired",
+                "REMOTETOOL_STANDALONE_INSTALLED": "0",
+            ],
+            programPath: progPath
+        )
+        defer { controller.stop() }
+        controller.start(programPath: progPath)
+        XCTAssertTrue(treeContains(controller.islandPage(), RemotePages.Block.islandMirrorPhone))
+        let after = try XCTUnwrap(treeFrom(controller.handleIslandEvent(
+            PanelEvent(block: RemotePages.Block.islandMirrorPhone, kind: .tap)
+        )))
+        XCTAssertTrue(treeContains(after, "needs scrcpy and adb"))
+        XCTAssertFalse(controller.mirror.isRunning)
+    }
+
     func testStatusMarkCoversAllStates() {
         let tmp = URL(fileURLWithPath: "/tmp/remote-status-test")
         let profile = RemoteProfile.extension(dataFolder: tmp, toolFolder: tmp, home: tmp)

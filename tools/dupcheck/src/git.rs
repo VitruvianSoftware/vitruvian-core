@@ -55,11 +55,26 @@ pub fn is_regular_file_mode(mode: &str) -> bool {
     mode == "100644" || mode == "100755"
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Extra environment variables for every git this thread starts. Tests
+    /// use it to hand git a hostile setting (say, `color.ui=always` through
+    /// GIT_CONFIG_*) without touching the process environment: Rust runs a
+    /// crate's tests as threads of one process, so a variable set there
+    /// would reach every other test's git too.
+    pub(crate) static TEST_GIT_ENV: std::cell::RefCell<Vec<(String, String)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn git_cmd(repo_root: &Path) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(repo_root)
         .args(["-c", "color.ui=never", "-c", "core.quotepath=false"])
         .stdin(Stdio::null());
+    #[cfg(test)]
+    TEST_GIT_ENV.with(|vars| {
+        cmd.envs(vars.borrow().iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    });
     cmd
 }
 

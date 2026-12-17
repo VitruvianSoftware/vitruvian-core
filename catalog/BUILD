@@ -30,20 +30,6 @@ exports_files([
     "tools.json",
 ])
 
-# The app's Info.plist (LSMinimumSystemVersion), for tests outside this
-# package that hold a tool's programs to the same floor //catalog:bump does.
-filegroup(
-    name = "app_info_plist",
-    srcs = ["//apps/desktop/vitruvian-atrium:Resources/Info.plist"],
-    visibility = [
-        "//apps/extensions/atrium/vitruvian-hub:__pkg__",
-        "//apps/extensions/atrium/vitruvian-pilot:__pkg__",
-        "//apps/extensions/atrium/vitruvian-scribe:__pkg__",
-        "//apps/extensions/atrium/vitruvian-tv:__pkg__",
-        "//apps/mcp/vitruvian-pagerduty-mcp/atrium-extension:__pkg__",
-    ],
-)
-
 # Compiled directly by bare rustc in catalog-check / catalog-bump workflows
 # (//tools/ci:workflow_rustc_test compiles those lines).
 filegroup(
@@ -81,6 +67,10 @@ rust_test(
         "sources.json",
         "tools.json",
         "//:workflow_files",
+        # Read here and by :bump only. Do not pass this file on to another
+        # package's test: bump::APP_OLDEST_MACOS is the copy for those, held
+        # equal to it by this test. A Mac presubmit unit wakes for any change
+        # in a package its targets reach, and this file is in the app's.
         "//apps/desktop/vitruvian-atrium:Resources/Info.plist",
         "//apps/desktop/vitruvian-atrium:Sources/VitruvianAtrium/Services/Platform/External/Catalogue/CatalogueSigning.swift",
         "//apps/desktop/vitruvian-code:release_please_manifest",

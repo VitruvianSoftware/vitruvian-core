@@ -378,9 +378,23 @@ pub fn run_cli(args: &[String]) -> i32 {
 mod tests {
     use super::*;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     #[test]
     fn test_extract_factories_and_prune_stale_files() {
-        let tmp = env::temp_dir().join("test_vitruvian_generate_sources_rs_unit");
+        let tmp = scratch_dir("test_vitruvian_generate_sources_rs_unit");
         let _ = fs::remove_dir_all(&tmp);
         let core_dir = tmp.join("Sources/VitruvianAtrium/Core");
         let out_dir = tmp.join("build/generated-tests");
@@ -414,7 +428,7 @@ mod tests {
 
     #[test]
     fn test_missing_or_duplicate_factories_rejected() {
-        let tmp = env::temp_dir().join("test_vitruvian_generate_sources_rs_err");
+        let tmp = scratch_dir("test_vitruvian_generate_sources_rs_err");
         let _ = fs::remove_dir_all(&tmp);
         let core_dir = tmp.join("Sources/VitruvianAtrium/Core");
         let out_dir = tmp.join("build/generated-tests");
@@ -453,7 +467,7 @@ mod tests {
         if !app_dir.join("Sources/VitruvianAtrium/Core").is_dir() {
             return;
         }
-        let tmp = env::temp_dir().join("test_vitruvian_generate_sources_committed");
+        let tmp = scratch_dir("test_vitruvian_generate_sources_committed");
         let _ = fs::remove_dir_all(&tmp);
         let rs_out = tmp.join("rs_out");
         generate(app_dir, &rs_out).unwrap();

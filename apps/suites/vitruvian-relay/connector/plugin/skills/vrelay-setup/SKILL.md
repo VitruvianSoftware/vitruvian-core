@@ -107,7 +107,7 @@ defaulting to no; leave that question to the person.
 can do. By default, reads (`read_file`, `list_directory`, searches) run without
 asking, everything else shows an Allow / Deny dialog on the Mac
 (desktop-commander's settings and call-history tools included: they are
-listed, and ask first), and the file tools may only touch `allowed_folders`
+listed, and ask first; nothing is hidden by default), and the file tools may only touch `allowed_folders`
 (the home folder by default). `paused = true` turns everything off.
 
 The person edits that file themselves, in a terminal or editor, and reads the

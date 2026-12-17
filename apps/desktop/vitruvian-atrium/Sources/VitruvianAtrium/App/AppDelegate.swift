@@ -1825,6 +1825,13 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
                 WhatsAppDownloadOrganizer.shared.undoLastRun(transactionID: transactionID)
             }
         }
+        // A click on a tool's notice that named a tap: the tool is told.
+        if let clicked = Notifier.toolNoticeTap(from: response), let tool = ToolID(clicked.tool) {
+            let tap = clicked.tap
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { _ = ToolPanelHost.shared.noticeTapped(tool, tap) }
+            }
+        }
         completionHandler()
     }
 }

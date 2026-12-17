@@ -28,9 +28,13 @@
 //!
 //! They are served on their own port ([`serve_metrics`]), never through the
 //! public route, because each series names a device id.
+//!
+//! The same page counts help-centre cases by how they ended
+//! (`relay_support_outcomes_total`); that series has no device or person in it.
 
 use std::collections::BTreeMap;
 use std::convert::Infallible;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -67,11 +71,23 @@ pub fn reason_class(reason: &str) -> &'static str {
     }
 }
 
-/// Link ends by device and [`reason_class`]; the counts live as long as the
-/// process (Prometheus' `increase` handles the reset on a restart).
+/// How a help-centre case ended, as the `report_remote_support_outcome` tool
+/// takes it. A fixed set, so the metric label never carries free text.
+pub const SUPPORT_OUTCOMES: [&str; 4] = [
+    "resolved",
+    "still_blocked",
+    "article_not_relevant",
+    "gave_up",
+];
+
+/// Link ends by device and [`reason_class`], and help-centre cases by
+/// outcome; the counts live as long as the process (Prometheus' `increase`
+/// handles the reset on a restart).
 #[derive(Default)]
 pub struct LinkEnds {
     counts: Mutex<BTreeMap<(String, &'static str), u64>>,
+    /// One count per [`SUPPORT_OUTCOMES`] entry, in that order.
+    support: [AtomicU64; 4],
 }
 
 impl LinkEnds {
@@ -86,6 +102,22 @@ impl LinkEnds {
             "other"
         };
         *counts.entry((device.to_string(), class)).or_insert(0) += 1;
+    }
+
+    /// Counts one help-centre case reported with `outcome` (one of
+    /// [`SUPPORT_OUTCOMES`]; anything else is ignored).
+    pub fn record_support_outcome(&self, outcome: &str) {
+        if let Some(i) = SUPPORT_OUTCOMES.iter().position(|o| *o == outcome) {
+            self.support[i].fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The count of cases reported with `outcome` (0 if none).
+    pub fn support_outcome(&self, outcome: &str) -> u64 {
+        SUPPORT_OUTCOMES
+            .iter()
+            .position(|o| *o == outcome)
+            .map_or(0, |i| self.support[i].load(Ordering::Relaxed))
     }
 
     /// The count for one device and reason class (0 if none).
@@ -109,6 +141,16 @@ impl LinkEnds {
             out.push_str(&format!(
                 "relay_link_ends_total{{device_id=\"{}\",reason=\"{class}\"}} {n}\n",
                 escape_label(device)
+            ));
+        }
+        out.push_str(
+            "# HELP relay_support_outcomes_total Help-centre cases reported, by how they ended.\n\
+             # TYPE relay_support_outcomes_total counter\n",
+        );
+        for outcome in SUPPORT_OUTCOMES {
+            out.push_str(&format!(
+                "relay_support_outcomes_total{{outcome=\"{outcome}\"}} {}\n",
+                self.support_outcome(outcome)
             ));
         }
         out
@@ -274,6 +316,34 @@ mod tests {
             ),
             "{page}"
         );
+    }
+
+    #[test]
+    fn support_outcomes_are_counted_by_a_fixed_label() {
+        let ends = LinkEnds::default();
+        ends.record_support_outcome("resolved");
+        ends.record_support_outcome("resolved");
+        ends.record_support_outcome("gave_up");
+        // Anything outside the four is not counted, so a label never holds free text.
+        ends.record_support_outcome("whatever the caller wrote");
+        assert_eq!(ends.support_outcome("resolved"), 2);
+        assert_eq!(ends.support_outcome("gave_up"), 1);
+        assert_eq!(ends.support_outcome("still_blocked"), 0);
+        assert_eq!(ends.support_outcome("whatever the caller wrote"), 0);
+        let page = ends.render();
+        assert!(
+            page.contains("# TYPE relay_support_outcomes_total counter\n"),
+            "{page}"
+        );
+        for line in [
+            "relay_support_outcomes_total{outcome=\"resolved\"} 2\n",
+            "relay_support_outcomes_total{outcome=\"still_blocked\"} 0\n",
+            "relay_support_outcomes_total{outcome=\"article_not_relevant\"} 0\n",
+            "relay_support_outcomes_total{outcome=\"gave_up\"} 1\n",
+        ] {
+            assert!(page.contains(line), "{line}: {page}");
+        }
+        assert!(!page.contains("whatever"), "{page}");
     }
 
     #[test]

@@ -106,6 +106,69 @@ public struct ContinuityClient: Sendable {
         postJSON("/v1/phone/share", object: ["kind": "url", "url": url]).map { _ in () }
     }
 
+    public static func extractHTTPURL(from raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host,
+              !host.isEmpty
+        else {
+            return nil
+        }
+        return url.absoluteString
+    }
+
+    public func setPrimaryPhone(deviceId: String) -> Result<PhoneLink, ContinuityError> {
+        let clean = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else {
+            return .failure(.requestFailed("Select a connected phone first."))
+        }
+        return requestData(method: "POST", path: "/v1/phone/primary", object: ["device_id": clean]).flatMap { data in
+            do {
+                let decoded = try JSONDecoder().decode(PhoneLink.self, from: data)
+                return .success(decoded)
+            } catch {
+                return .failure(.requestFailed("Mac helper returned an unreadable phone status response."))
+            }
+        }
+    }
+
+    @discardableResult
+    public func sendPhoneKeyboard(
+        text: String? = nil,
+        key: String? = nil,
+        clear: Bool = false,
+        deviceId: String? = nil
+    ) -> Result<String, ContinuityError> {
+        var payload: [String: Any] = [:]
+        if let text, !text.isEmpty {
+            payload["text"] = text
+        }
+        if let key {
+            let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedKey.isEmpty {
+                payload["key"] = trimmedKey
+            }
+        }
+        if clear {
+            payload["clear"] = true
+        }
+        if let deviceId {
+            let trimmedId = deviceId.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedId.isEmpty {
+                payload["device_id"] = trimmedId
+            }
+        }
+        guard !payload.isEmpty else {
+            return .failure(.requestFailed("Type text, choose a key, or select Clear first."))
+        }
+        return postJSON("/v1/phone/keyboard", object: payload).map { json in
+            (json["mode"] as? String) ?? "sent"
+        }
+    }
+
     @discardableResult
     public func pushClipboardToPhone(text: String, sha256: String) -> Result<Bool, ContinuityError> {
         postJSON("/v1/phone/clipboard", object: ["text": text, "sha256": sha256]).map { json in

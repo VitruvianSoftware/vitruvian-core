@@ -56,7 +56,17 @@ public struct HelperPermissionReport: Codable, Equatable, Sendable {
     }
 
     /// The reported status for a permission; `.unknown` if absent or unrecognised.
+    /// Folder permissions report `.granted` when `full_disk_access` is granted,
+    /// because macOS grants them through Full Disk Access without a per-folder prompt.
     public func status(for permission: MacPermission) -> PermissionStatus {
+        let direct = rawStatus(for: permission)
+        if direct != .granted, permission.isCoveredByFullDiskAccess, rawStatus(for: .fullDiskAccess) == .granted {
+            return .granted
+        }
+        return direct
+    }
+
+    private func rawStatus(for permission: MacPermission) -> PermissionStatus {
         guard let entry = services.first(where: { $0.service == permission.rawValue }) else { return .unknown }
         return PermissionStatus(rawValue: entry.status) ?? .unknown
     }
