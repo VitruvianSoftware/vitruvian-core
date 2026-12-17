@@ -244,7 +244,7 @@ hello names every feature this SDK knows, `ui.status`, `ui.choice`,
 `preferences.options`, `ui.status.activity`, `ui.open.settings`, `ui.chips`,
 `ui.sections`, `notify.notice`, `ui.slot`, `preferences.folder`, `ui.actions`,
 `ui.messages`, `ui.richRows`, `ui.composer`, `ui.pinnedBars`,
-`ui.messageMarkdown` and `ui.imagePreview`, so a
+`ui.messageMarkdown`, `ui.imagePreview` and `notify.notice.tap`, so a
 tool that asks first shows its status, its words, its `choice`, its chips,
 its sections and its notices here. A tool whose manifest declares a slot is
 told where it is, with `ui/slot`, after the hello. A `ui/dock` from a tool
@@ -277,6 +277,15 @@ the right kind: a `notify/hud` with no `message` fails the run.
 
 From this repository the same script is
 `bazel run //packages/vitruvian-sdk:conformance -- path/to/your-tool`.
+
+The script holds your tool to the app's time limits: ten seconds to answer
+the hello, two to answer anything after it, two to exit after `shutdown`.
+They are the limits of a person's Mac. A test that runs the script on a
+machine busy with builds and other tests can set
+`VITRUVIAN_CONFORMANCE_TIME_SCALE` to a whole number from 1 to 10, and every
+limit is that many times as long. A tool that never answers is still caught,
+only later, and the failure says how long the script waited. Leave it unset
+to check your tool against the app's own limits.
 
 ### What it does not check
 

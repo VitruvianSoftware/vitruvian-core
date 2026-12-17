@@ -35,16 +35,25 @@
   <script src="/userkit/catalog.js" defer></script>
 </head>
 <body>
+  <div class="intro" hidden>
+    <p class="intro-copy"><strong>Styles</strong> change how sites look · <strong>Scripts</strong> add features. Every item here is reviewed by VitruvianSoftware.</p>
+    <button class="btn btn-ghost btn-sm dismiss-intro" type="button" aria-label="Dismiss intro" title="Dismiss">×</button>
+  </div>
   <div class="tools">
     <input class="input search" type="search" placeholder="Search styles and scripts" aria-label="Search the catalog">
     <div class="seg kinds" role="radiogroup" aria-label="Kind">
       <label class="seg-opt"><input type="radio" name="kind" value="all" checked>All</label>
-      <label class="seg-opt"><input type="radio" name="kind" value="style">Styles</label>
-      <label class="seg-opt"><input type="radio" name="kind" value="script">Scripts</label>
+      <label class="seg-opt" title="Styles change how websites look (CSS)"><input type="radio" name="kind" value="style">Styles</label>
+      <label class="seg-opt" title="Scripts add features or change behavior (JavaScript)"><input type="radio" name="kind" value="script">Scripts</label>
+      <label class="seg-opt" title="Items you have installed from the catalog"><input type="radio" name="kind" value="installed">Installed</label>
     </div>
+    <button class="btn btn-ghost btn-sm updates-filter" type="button" aria-pressed="false" hidden></button>
     <button class="btn btn-ghost btn-sm refresh" type="button" title="Check the catalog for changes">Refresh</button>
   </div>
-  <div class="tags" role="group" aria-label="Tags"></div>
+  <div class="tags-row">
+    <div class="tags" role="group" aria-label="Tags"></div>
+    <button class="btn btn-ghost btn-sm clear-tags" type="button" hidden>Clear</button>
+  </div>
   <p class="status" role="status" aria-live="polite"></p>
   <main class="list"></main>
   <template id="card">
@@ -55,10 +64,15 @@
         <span class="version"></span>
       </header>
       <p class="description"></p>
-      <ul class="labels"></ul>
+      <ul class="card-tags"></ul>
+      <div class="permissions" hidden>
+        <span class="perm-label">Permissions</span>
+        <ul class="perm-list"></ul>
+      </div>
       <footer>
         <span class="meta"></span>
         <a class="try" target="_blank" rel="noopener" hidden>Try it</a>
+        <button class="btn btn-ghost btn-sm manage" type="button" hidden>Manage</button>
         <button class="btn btn-sm install" type="button"></button>
       </footer>
     </article>

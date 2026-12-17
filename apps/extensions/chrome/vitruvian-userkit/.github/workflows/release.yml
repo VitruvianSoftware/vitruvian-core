@@ -104,12 +104,18 @@ jobs:
           cat "$dist"/*.sha256
 
       - name: Install Chromium for the test
-        # Playwright's Chromium: branded Chrome does not
-        # reliably expose chrome://extensions' API to a test, and the test needs it to
-        # turn on "Allow User Scripts" the way a person does.
+        # Playwright's Chromium: branded Chrome does not reliably expose
+        # chrome://extensions' API to a test, and the test needs it to turn on
+        # "Allow User Scripts" the way a person does. Download + unzip directly
+        # because `playwright@1.57.0 install` hangs extracting chromium-linux.zip
+        # under Node 26.
         run: |
-          npx --yes playwright@1.57.0 install --with-deps chromium
-          chrome="$(find "$HOME/.cache/ms-playwright" -path '*chrome-linux*' -name chrome -type f | head -n 1)"
+          DEBIAN_FRONTEND=noninteractive npx --yes playwright@1.57.0 install-deps chromium
+          mkdir -p "$RUNNER_TEMP/chromium"
+          curl -fsSL "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1200/chromium-linux.zip" -o "$RUNNER_TEMP/chromium.zip"
+          unzip -q "$RUNNER_TEMP/chromium.zip" -d "$RUNNER_TEMP/chromium"
+          rm -f "$RUNNER_TEMP/chromium.zip"
+          chrome="$(find "$RUNNER_TEMP/chromium" -name chrome -type f | head -n 1)"
           test -x "$chrome" || { echo "::error::Playwright's Chromium was not found"; exit 1; }
           echo "CHROME_BIN=$chrome" >> "$GITHUB_ENV"
 

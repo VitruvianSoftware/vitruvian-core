@@ -101,10 +101,29 @@ pub fn err(b: &[u8]) {
 /// started with its own cwd) is not pulled back here. Returns 1, after the
 /// shell's message, when the directory cannot be entered.
 pub fn enter_bazel_run_cwd(prog: &str) -> i32 {
-    let Some(dir) = env("BUILD_WORKING_DIRECTORY").filter(|d| !d.is_empty()) else {
+    enter_bazel_run_cwd_with(
+        prog,
+        env("BUILD_WORKING_DIRECTORY"),
+        &mut |dir| std::env::set_current_dir(dir),
+        &mut || std::env::remove_var("BUILD_WORKING_DIRECTORY"),
+    )
+}
+
+/// The steps of [`enter_bazel_run_cwd`], with the variable's value passed in
+/// and the two process-wide changes (moving directory, dropping the variable)
+/// done by the callers' closures. The current directory and the environment
+/// belong to the whole process, and Rust runs a crate's tests as threads of
+/// one process, so the tests pass closures that only record what was asked.
+fn enter_bazel_run_cwd_with(
+    prog: &str,
+    working_dir: Option<Vec<u8>>,
+    cd: &mut dyn FnMut(&Path) -> io::Result<()>,
+    forget_working_dir: &mut dyn FnMut(),
+) -> i32 {
+    let Some(dir) = working_dir.filter(|d| !d.is_empty()) else {
         return 0;
     };
-    if let Err(e) = std::env::set_current_dir(path(&dir)) {
+    if let Err(e) = cd(&path(&dir)) {
         err(&cat(&[
             prog.as_bytes(),
             b": cd: ",
@@ -115,7 +134,7 @@ pub fn enter_bazel_run_cwd(prog: &str) -> i32 {
         ]));
         return 1;
     }
-    std::env::remove_var("BUILD_WORKING_DIRECTORY");
+    forget_working_dir();
     0
 }
 
@@ -961,37 +980,51 @@ pub fn args() -> Vec<Vec<u8>> {
 mod tests {
     use super::*;
 
-    // The only test here that touches the process cwd and environment.
+    /// Runs [`enter_bazel_run_cwd_with`] with closures that only record what
+    /// it asked for, so the test never moves this process's directory or
+    /// changes its environment. `cd_result` is what the move reports.
+    fn enter_recorded(
+        working_dir: Option<&[u8]>,
+        cd_result: fn() -> io::Result<()>,
+    ) -> (i32, Vec<PathBuf>, bool) {
+        let mut moved_to = Vec::new();
+        let mut forgot = false;
+        let rc = enter_bazel_run_cwd_with(
+            "t",
+            working_dir.map(<[u8]>::to_vec),
+            &mut |dir| {
+                moved_to.push(dir.to_path_buf());
+                cd_result()
+            },
+            &mut || forgot = true,
+        );
+        (rc, moved_to, forgot)
+    }
+
     #[test]
     fn enter_bazel_run_cwd_moves_to_the_callers_dir_once() {
-        let start = std::env::current_dir().unwrap();
-        let target = fs::canonicalize(std::env::temp_dir()).unwrap();
-        std::env::remove_var("BUILD_WORKING_DIRECTORY");
-        assert_eq!(enter_bazel_run_cwd("t"), 0);
-        assert_eq!(
-            std::env::current_dir().unwrap(),
-            start,
-            "no variable: stay put"
-        );
+        let (rc, moved_to, forgot) = enter_recorded(None, || Ok(()));
+        assert_eq!(rc, 0);
+        assert!(moved_to.is_empty(), "no variable: stay put");
+        assert!(!forgot);
 
-        std::env::set_var("BUILD_WORKING_DIRECTORY", &target);
-        assert_eq!(enter_bazel_run_cwd("t"), 0);
-        assert_eq!(
-            fs::canonicalize(std::env::current_dir().unwrap()).unwrap(),
-            target
-        );
-        assert!(
-            std::env::var_os("BUILD_WORKING_DIRECTORY").is_none(),
-            "children must not inherit it"
-        );
+        let (rc, moved_to, forgot) = enter_recorded(Some(b""), || Ok(()));
+        assert_eq!(rc, 0);
+        assert!(moved_to.is_empty(), "empty variable: stay put");
+        assert!(!forgot);
 
-        std::env::set_var(
-            "BUILD_WORKING_DIRECTORY",
-            "/nonexistent/enter-bazel-run-cwd",
-        );
-        assert_eq!(enter_bazel_run_cwd("t"), 1);
-        std::env::remove_var("BUILD_WORKING_DIRECTORY");
-        std::env::set_current_dir(start).unwrap();
+        let (rc, moved_to, forgot) = enter_recorded(Some(b"/the/callers/dir"), || Ok(()));
+        assert_eq!(rc, 0);
+        assert_eq!(moved_to, vec![PathBuf::from("/the/callers/dir")]);
+        assert!(forgot, "children must not inherit it");
+
+        let (rc, moved_to, forgot) =
+            enter_recorded(Some(b"/nonexistent/enter-bazel-run-cwd"), || {
+                Err(io::Error::from_raw_os_error(2))
+            });
+        assert_eq!(rc, 1);
+        assert_eq!(moved_to.len(), 1);
+        assert!(!forgot, "a failed move keeps the variable");
     }
 
     #[test]

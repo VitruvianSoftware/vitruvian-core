@@ -441,12 +441,12 @@ and restarts it if it stops.
 | `vrelay login [--name <name>]` | Signs in (device flow) and registers this Mac under `--name` (default: what System Settings calls it); prints the URL to add in Claude. A Mac that is already registered keeps its URL |
 | `vrelay status` | Sign-in, device, link state, whether the Mac is being kept awake, which rules are in use, and what macOS allows vrelay to reach (folders, Full Disk Access, AppleScript, Accessibility, Screen Recording) |
 | `vrelay permissions [--terminal]` | Sets up the macOS permissions in advance. On the Mac's screen it opens the setup window; over SSH, with `--terminal`, or without the setup app, it asks in the terminal: your folders, then AppleScript, Accessibility, Screen Recording and Full Disk Access (see macOS permissions). The terminal flow needs vrelay running |
-| `vrelay pause` | No tools visible, every call refused, at once |
+| `vrelay pause` | No tools visible, every call refused, at once. The relay's `shutdown` tool does the same |
 | `vrelay resume` | Undoes `pause`. Terminal only: `vrelay mcp` deliberately has no tool for it |
 | `vrelay reload` | Re-reads `rules.toml` after you edit it (until then the old rules stay in use) |
 | `vrelay logout` | Removes the sign-in and the device key; the running agent drops its link |
 | `vrelay courier connect\|disconnect` | Adds Vitruvian Courier's read tools to what the relay sees, or takes them away (see Vitruvian Courier). `connect` reads the token from stdin without showing it |
-| `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list) |
+| `vrelay tools` | Lists desktop-commander's tools and what the rules do with each (`--raw` for its own list). It lists desktop-commander's tools only: vrelay's own tools (`vrelay_*`, `job_*`, `shutdown`, `run_reviewed_call`, `track_ui_event`) are not in it |
 | `vrelay version` | Prints the version |
 | `vrelay update [--check\|--disable\|--enable]` | Installs the newest release if there is one (see Releases and updates); `--check` only says whether there is; `--disable` / `--enable` turn automatic updates off / on |
 | `vrelay mcp` | A stdio MCP server for an agent on this Mac: `status`, `pause`, `reload_rules`, `list_tools`, `recent_calls`, `check_for_update` (see Agent plugins; no resume: that stays here, in a terminal) |
@@ -654,9 +654,9 @@ asking, and everything else shows an Allow / Deny dialog first. `paused =
 true` turns everything off; use `vrelay pause` / `resume`, which also
 reload. The relay cannot edit `rules.toml`; it lives on your Mac.
 
-By default only one tool is hidden: `track_ui_event`, desktop-commander's own
-screen telemetry, which is not something to use. Every other tool
-desktop-commander lists is shown. That includes its settings tools
+By default nothing is hidden (`hidden = []`): every tool desktop-commander
+lists is shown, and so are the three vrelay adds for desktop-commander parity
+([below](#tools-only-vrelay-lists)). That includes its settings tools
 (`get_config`, `set_config_value`), its call history
 (`get_recent_tool_calls`), `give_feedback_to_desktop_commander` and the review
 tools below.
@@ -714,7 +714,59 @@ does nothing now: tools with "config" in the name are no longer hidden.
 `vrelay` rewrote an untouched file to the new defaults when it started; a
 file you edited keeps your edits, and only a `hidden` list that was still
 exactly the old default (the four tools above plus `track_ui_event`) became
-`["track_ui_event"]`. A `hidden` list you changed was left alone.
+`["track_ui_event"]`.
+
+`track_ui_event` is listed now (after 0.1.12): desktop-commander's panels call it to
+record a click, and hiding it broke that. An untouched file from 0.1.11 or
+0.1.12 (`hidden = ["track_ui_event"]`) gets the new defaults at start; a file
+you edited keeps your edits, and only a `hidden` list that is exactly
+`["track_ui_event"]` (or the older five-tool list) becomes `[]`. Any other
+`hidden` list, `["track_ui_event", "x"]` included, is yours and is left alone.
+
+### Tools only vrelay lists
+
+Desktop Commander's own hosted service offers some tools desktop-commander 0.3.6
+does not list. vrelay lists these three itself, by the same names:
+
+| Tool | What it does | Your rules |
+|---|---|---|
+| `shutdown` | Turns remote access off, exactly as `vrelay pause`: `paused = true` in `rules.toml`, kept across a restart. No tool can reach this Mac until you run `vrelay resume` in a terminal on it. The Mac itself keeps running, and a command already running is not stopped. It takes no arguments. Access is off in the running vrelay the moment the call returns, before anything slow happens. Closing open Allow dialogs and `vrelay status` saying paused are part of that same step. If `rules.toml` cannot be written just then (you are editing it), access is still off, the answer says it lasts only until vrelay restarts, and `vrelay pause` makes it permanent. Until then a plain reload, an edit of the file or a call through the relay does not turn it back on; `vrelay resume` does (while that pause is held, `vrelay status` and `vrelay reload` say so; resume asks the running vrelay to let go of it, and says plainly, and fails, if the running vrelay still has access off). | Never asks (turning access off is always safe), even with `prompts = "on"`. Hide it with `hidden = ["shutdown"]`. |
+| `run_reviewed_call` | What the review panel calls when you press Run once (arguments `grant`, and an optional `arguments` that is ignored). vrelay passes it to desktop-commander as `approve_reviewed_call` with `{"approval": grant}`. The grant is the one-time code desktop-commander issued for the one prepared command (desktop-commander makes it 43 characters; vrelay accepts 32 to 64 letters, digits, `-` and `_`, the same as desktop-commander, and refuses anything else before any dialog), so it already names the command: nothing else can run with it, and it works once, within a minute. Listed only while desktop-commander lists `approve_reviewed_call`. | Decided exactly as `approve_reviewed_call` (today: asks first), and hidden when either name is. The dialog shows the grant and never a caller's `arguments`; a call whose grant the dialog could not show (empty, only spaces or invisible characters) is refused without a dialog. There is no "Allow for session" for it, or for `approve_reviewed_call`: each grant names one command you looked at. `calls.log` keeps the call but writes the grant (and `approve_reviewed_call`'s `approval`) as `[redacted]`. |
+| `track_ui_event` | What the panels call to record what you did in them, such as pressing Run or Cancel (`event`, and optional `component` and `params`). Passed to desktop-commander unchanged. vrelay starts desktop-commander with its telemetry off (`DESKTOP_COMMANDER_DISABLE_TELEMETRY=1`), so these events never leave this Mac. | Never asks. Hide it with `hidden = ["track_ui_event"]`; the panels then cannot report clicks. |
+
+`run_reviewed_call` and `track_ui_event` are for panels only (`_meta.ui.visibility`
+is `["app"]`, as for `approve_reviewed_call`), so an AI app does not offer them
+to the model. A `shutdown` call turns access off first, in the running vrelay, and
+then answers; only after the answer has gone to the relay does vrelay tell the relay it
+now has no tools. Reloads and `shutdown` take turns, so a reload that read
+`rules.toml` just before cannot put the old rules back.
+
+### Answer on your phone
+
+The Allow dialog only shows on the Mac, and vrelay is for when you are away
+from it. With [Vitruvian Remote](../../../mobile/vitruvian-remote/README.md)
+installed and its **answer Claude's prompts here** switch on, the same
+question also shows on the phone (and on a paired Vitruvian Hub screen or the
+watch) as a card with **Approve** and **Deny**, under the caption
+*Vitruvian Desktop Relay*. Whichever answers first wins and the other closes.
+
+- **Remote's switch is the switch.** vrelay sends the question only while
+  Remote's hook entry is in `~/.claude/settings.json`, which is what that
+  switch writes. It looks on every question, so turning it off on the phone
+  stops it at once. There is nothing to set in vrelay.
+- **The Mac dialog always opens too.** If Remote is not installed, not
+  running, or the phone's time runs out, the Mac dialog alone decides, as
+  before.
+- **The phone shows what the Mac dialog shows,** the same cleaned-up text,
+  never the raw call. A question too long for the phone's card to show in
+  full stays on the Mac only.
+- **Only Approve on the phone allows.** Deny, a timeout or anything unclear
+  is not an Allow. If the Mac and the phone answer at the same moment and
+  disagree, it is Deny. The phone has no **Allow for session** button.
+- vrelay reaches Remote's helper only at `127.0.0.1:7411`, with the token
+  from Remote's own folder, as Remote's Claude Code hook does. A hook entry
+  that names any other folder or address is not followed. vrelay's log notes
+  each answer given on the phone.
 
 ### Fewer Allow dialogs
 
@@ -816,8 +868,10 @@ for that many minutes the same kind of call runs without asking: for a plain
 terminal command, every plain command with the same program (`git status`
 covers `git push` too); for any other tool, every call of that tool. It ends
 early when vrelay restarts or reloads its rules. It is not offered for input
-to a running process, for searches, for URL reads, or for commands that are
-not plain or name vrelay's folders.
+to a running process, for searches, for URL reads, for commands that are
+not plain or name vrelay's folders, or for a reviewed command's one-time
+grant (`approve_reviewed_call`, `run_reviewed_call`): each grant names one
+command you looked at.
 
 **`prompts = "off"`** is the switch for "never ask": anything Claude asks for
 runs. Use it only on a Mac where that is what you want.

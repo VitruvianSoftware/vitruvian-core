@@ -264,7 +264,7 @@ class InitializeParams:
     data_folder: str
     """The folder the tool may keep its own files in. It is also the folder the tool is started in."""
     features: Optional[List[str]] = None
-    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown, ui.imagePreview. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block; ui.imagePreview is image and imageAlt on the message block, a tap when the picture of a message or image block with an id is pressed, and preview on uiEventResult."""
+    """What this app has beyond the first release of the protocol version, by name: ui.status, ui.choice, preferences.options, ui.status.activity, ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot, preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer, ui.pinnedBars, ui.messageMarkdown, ui.imagePreview, notify.notice.tap. A name the tool does not know is ignored. An app before 3.48 sends none, and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four, 3.58 and later at least the first five. ui.chips is the chips block; ui.sections is section on a heading and help on a control. notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose manifest declares contributes.slot; preferences.folder is picker: folder on a text preference; ui.actions is the actions block; ui.messages is the message block; ui.richRows is avatar, badge and emphasis on rows and list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer on uiTree, pinned above and below the scrolling blocks; ui.messageMarkdown is markdown on the message block; ui.imagePreview is image and imageAlt on the message block, a tap when the picture of a message or image block with an id is pressed, and preview on uiEventResult; notify.notice.tap is tap on notify/notice, a ui/event when its macOS notification is clicked."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "initializeParams") -> "InitializeParams":
@@ -426,6 +426,8 @@ class NotifyNoticeParams:
     """A second line under the title. Left out, there is none."""
     system: Optional[bool] = None
     """true: the app also posts a macOS notification with the title and the detail. Left out, it is false."""
+    tap: Optional[NoticeTap] = None
+    """What a click on the macOS notification tells the tool: the app sends ui/event with this panel and block and the event tap, whether or not the panel is open, and draws the answer's page only if it is. Only for an app that names notify.notice.tap in initialize's features; left out, a click tells the tool nothing."""
 
     @classmethod
     def from_json(cls, value: Any, where: str = "notifyNoticeParams") -> "NotifyNoticeParams":
@@ -435,6 +437,7 @@ class NotifyNoticeParams:
             title=_string(_required(found, "title", where), where + ".title"),
             detail=None if found.get("detail") is None else _string(found["detail"], where + ".detail"),
             system=None if found.get("system") is None else _boolean(found["system"], where + ".system"),
+            tap=None if found.get("tap") is None else NoticeTap.from_json(found["tap"], where + ".tap"),
         )
 
     def to_json(self) -> Dict[str, Any]:
@@ -445,6 +448,32 @@ class NotifyNoticeParams:
             out["detail"] = self.detail
         if self.system is not None:
             out["system"] = self.system
+        if self.tap is not None:
+            out["tap"] = self.tap.to_json()
+        return out
+
+
+@dataclass(frozen=True)
+class NoticeTap:
+    """The ui/event a click on a notice's macOS notification sends: tap on block of panel. The panel need not be open."""
+
+    panel: str
+    """The panel's id, as ui/event names it."""
+    block: str
+    """The block's id, as ui/event names it."""
+
+    @classmethod
+    def from_json(cls, value: Any, where: str = "noticeTap") -> "NoticeTap":
+        found = _object(value, where)
+        return cls(
+            panel=_string(_required(found, "panel", where), where + ".panel"),
+            block=_string(_required(found, "block", where), where + ".block"),
+        )
+
+    def to_json(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        out["panel"] = self.panel
+        out["block"] = self.block
         return out
 
 
@@ -788,7 +817,7 @@ class UIOpenResult:
 
 @dataclass(frozen=True)
 class UIEventParams:
-    """The person acted in an open panel. Answered with the next page, or with keep."""
+    """The person acted in an open panel, or clicked the macOS notification of a notice that named a tap (notify.notice.tap), when the panel may be closed. Answered with the next page, or with keep."""
 
     panel: str
     """The panel's id."""

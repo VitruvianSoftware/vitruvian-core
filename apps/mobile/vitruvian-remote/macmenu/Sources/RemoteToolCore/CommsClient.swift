@@ -457,6 +457,14 @@ public struct CommsClient: Sendable {
         ).map { _ in () }
     }
 
+    /// Opens a notification on the phone the way tapping it does, on display
+    /// `displayID` (the phone mirror's hidden screen) when given.
+    public func openNotification(key: String, displayID: Int?) -> Result<Void, ContinuityClient.ContinuityError> {
+        var object: [String: Any] = ["key": key, "action": "open"]
+        if let displayID { object["display_id"] = displayID }
+        return http.requestJSON(method: "POST", path: "/v1/phone/notifications/action", object: object).map { _ in () }
+    }
+
     public func replyNotification(key: String, text: String) -> Result<Void, ContinuityClient.ContinuityError> {
         http.requestJSON(
             method: "POST",

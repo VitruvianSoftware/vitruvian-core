@@ -10,6 +10,10 @@ pub mod install;
 pub mod publish;
 pub mod run_test_copy;
 
+/// What the scripts read from their environment, passed in so the unit tests
+/// can give their own (see packages/script-env).
+pub use script_env::ScriptEnv;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,20 +207,20 @@ mod tests {
     #[test]
     fn store_dirs_secrets_dir_override() {
         // When VITRUVIAN_COURIER_SECRETS_DIR is set, only that dir is returned.
-        let _guard = TestEnvGuard::new();
-        std::env::set_var("VITRUVIAN_COURIER_SECRETS_DIR", "/tmp/test-secrets");
-        std::env::remove_var("BUILD_WORKSPACE_DIRECTORY");
-        let dirs = inject_app_credentials::store_dirs(std::path::Path::new("/nonexistent"));
+        let env = ScriptEnv::given([("VITRUVIAN_COURIER_SECRETS_DIR", "/tmp/test-secrets")]);
+        let dirs =
+            inject_app_credentials::store_dirs_with_env(std::path::Path::new("/nonexistent"), &env);
         assert_eq!(dirs.len(), 1);
         assert_eq!(dirs[0], std::path::PathBuf::from("/tmp/test-secrets"));
-        std::env::remove_var("VITRUVIAN_COURIER_SECRETS_DIR");
     }
 
     // --- engine_contract: protocol version extraction -------------------------
 
     #[test]
     fn extract_protocol_from_json_content() {
-        let dir = std::env::temp_dir().join("engine_contract_test");
+        // The process id keeps copies of this test binary that run at once
+        // (--runs_per_test, two worktrees) out of each other's folder.
+        let dir = std::env::temp_dir().join(format!("engine_contract_test_{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let json = dir.join("protocol.json");
         std::fs::write(&json, "{\n  \"protocol\": 5,\n  \"messages\": []\n}\n").unwrap();
@@ -295,52 +299,10 @@ mod tests {
         assert_eq!(install::run(&args), 2);
     }
 
-    // Helper to set/unset env vars in tests without interference.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct TestEnvGuard {
-        _lock: std::sync::MutexGuard<'static, ()>,
-        vars: Vec<(String, Option<String>)>,
-    }
-
-    impl TestEnvGuard {
-        fn new() -> Self {
-            let lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let keys = [
-                "VITRUVIAN_COURIER_SECRETS_DIR",
-                "BUILD_WORKSPACE_DIRECTORY",
-                "COURIER_TELEGRAM_API_ID",
-                "COURIER_TELEGRAM_API_HASH",
-                "COURIER_KLIPY_API_KEY",
-                "VITRUVIAN_COURIER_SIGN_IDENTITY",
-                "VITRUVIAN_COURIER_SIGN_FLAGS",
-                "PATH",
-                "FAKE_CODESIGN_LOG",
-            ];
-            let vars = keys
-                .iter()
-                .map(|k| (k.to_string(), std::env::var(k).ok()))
-                .collect();
-            Self { _lock: lock, vars }
-        }
-    }
-
-    impl Drop for TestEnvGuard {
-        fn drop(&mut self) {
-            for (k, v) in &self.vars {
-                match v {
-                    Some(val) => std::env::set_var(k, val),
-                    None => std::env::remove_var(k),
-                }
-            }
-        }
-    }
-
     #[test]
     fn inject_app_credentials_end_to_end_with_fake_codesign() {
         use std::os::unix::fs::PermissionsExt;
 
-        let _guard = TestEnvGuard::new();
         let work = std::env::temp_dir().join(format!(
             "vitruvian_courier_inject_e2e_{}",
             std::process::id()
@@ -387,25 +349,49 @@ mod tests {
         let log_file = work.join("codesign.log");
         std::fs::write(&log_file, "").unwrap();
 
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        std::env::set_var("PATH", format!("{}:{}", bin_dir.display(), orig_path));
-        std::env::set_var("FAKE_CODESIGN_LOG", &log_file);
-        std::env::set_var("VITRUVIAN_COURIER_SECRETS_DIR", work.join("empty-store"));
-        std::env::set_var("COURIER_TELEGRAM_API_ID", "4242424");
-        std::env::set_var(
-            "COURIER_TELEGRAM_API_HASH",
-            "0123456789abcdef0123456789abcdef",
-        );
-        std::env::remove_var("VITRUVIAN_COURIER_SIGN_IDENTITY");
-        std::env::remove_var("VITRUVIAN_COURIER_SIGN_FLAGS");
-        std::env::remove_var("COURIER_KLIPY_API_KEY");
+        // The environment the script runs in, in place of this process's: the
+        // fakes first on the real PATH, the credentials, and the KLIPY key and
+        // store this step of the test wants.
+        let env_for = |klipy_key: Option<&str>, store: &std::path::Path| {
+            let mut vars = vec![
+                (
+                    "PATH".to_string(),
+                    format!(
+                        "{}:{}",
+                        bin_dir.display(),
+                        std::env::var("PATH").unwrap_or_default()
+                    ),
+                ),
+                (
+                    "FAKE_CODESIGN_LOG".to_string(),
+                    log_file.to_string_lossy().to_string(),
+                ),
+                (
+                    "VITRUVIAN_COURIER_SECRETS_DIR".to_string(),
+                    store.to_string_lossy().to_string(),
+                ),
+                ("COURIER_TELEGRAM_API_ID".to_string(), "4242424".to_string()),
+                (
+                    "COURIER_TELEGRAM_API_HASH".to_string(),
+                    "0123456789abcdef0123456789abcdef".to_string(),
+                ),
+            ];
+            if let Some(key) = klipy_key {
+                vars.push(("COURIER_KLIPY_API_KEY".to_string(), key.to_string()));
+            }
+            ScriptEnv::given(vars)
+        };
+        let empty_store = work.join("empty-store");
 
-        let code = inject_app_credentials::run(&[
-            "inject-app-credentials".to_string(),
-            "--entitlements".to_string(),
-            ents.to_string_lossy().to_string(),
-            app_dir.to_string_lossy().to_string(),
-        ]);
+        let code = inject_app_credentials::run_with_env(
+            &[
+                "inject-app-credentials".to_string(),
+                "--entitlements".to_string(),
+                ents.to_string_lossy().to_string(),
+                app_dir.to_string_lossy().to_string(),
+            ],
+            &env_for(None, &empty_store),
+        );
         assert_eq!(code, 0);
 
         let plist =
@@ -425,41 +411,42 @@ mod tests {
         let klipy_plist = app_dir.join("Contents/Resources/KlipyApp.plist");
         assert!(!klipy_plist.exists(), "no key, no file");
 
-        let run_again = || {
-            inject_app_credentials::run(&[
-                "inject-app-credentials".to_string(),
-                "--entitlements".to_string(),
-                ents.to_string_lossy().to_string(),
-                app_dir.to_string_lossy().to_string(),
-            ])
+        let run_again = |env: ScriptEnv| {
+            inject_app_credentials::run_with_env(
+                &[
+                    "inject-app-credentials".to_string(),
+                    "--entitlements".to_string(),
+                    ents.to_string_lossy().to_string(),
+                    app_dir.to_string_lossy().to_string(),
+                ],
+                &env,
+            )
         };
 
         // A KLIPY key in the environment is written as `api_key`.
-        std::env::set_var("COURIER_KLIPY_API_KEY", "klipy-test_key.1");
-        assert_eq!(run_again(), 0);
+        assert_eq!(
+            run_again(env_for(Some("klipy-test_key.1"), &empty_store)),
+            0
+        );
         let klipy = std::fs::read_to_string(&klipy_plist).unwrap();
         assert!(klipy.contains("<key>api_key</key>"));
         assert!(klipy.contains("<string>klipy-test_key.1</string>"));
 
         // A key in the store is read when the environment has none.
-        std::env::remove_var("COURIER_KLIPY_API_KEY");
         let store = work.join("store");
         std::fs::create_dir_all(&store).unwrap();
         std::fs::write(store.join("COURIER_KLIPY_API_KEY"), "from-the-store\n").unwrap();
-        std::env::set_var("VITRUVIAN_COURIER_SECRETS_DIR", &store);
-        assert_eq!(run_again(), 0);
+        assert_eq!(run_again(env_for(None, &store)), 0);
         assert!(std::fs::read_to_string(&klipy_plist)
             .unwrap()
             .contains("<string>from-the-store</string>"));
 
         // A key that is there but wrong fails the injection, as Telegram's would.
-        std::env::set_var("COURIER_KLIPY_API_KEY", "bad/key");
-        assert_eq!(run_again(), 2);
+        assert_eq!(run_again(env_for(Some("bad/key"), &store)), 2);
 
         // Taking the key away again removes the old file, so a rebuilt app never keeps a stale one.
-        std::env::remove_var("COURIER_KLIPY_API_KEY");
         std::fs::remove_file(store.join("COURIER_KLIPY_API_KEY")).unwrap();
-        assert_eq!(run_again(), 0);
+        assert_eq!(run_again(env_for(None, &store)), 0);
         assert!(!klipy_plist.exists());
 
         let _ = std::fs::remove_dir_all(&work);

@@ -164,7 +164,7 @@ enum ToolPanelHostTests {
                     return opens
                 },
                 openSettings: { [unowned self] in settingsOpened.append($0) },
-                notice: { [unowned self] in notices.append($0) },
+                notice: { [unowned self] _, asked in notices.append(asked) },
                 dockAgents: { [unowned self] in docks += 1 }))
             tool.start()
         }
@@ -989,6 +989,7 @@ extension ToolPanelHostTests {
         plain.host.notice(id, NotifyNoticeParams(icon: "bell", title: "Done", detail: "All green", system: true))
         suite.expect(plain.notices == [NotifyNoticeParams(icon: "bell", title: "Done", detail: "All green", system: true)],
                      "a notice is shown as the tool sent it, the macOS notification asked for with it")
+        tappedNotices(suite)
         suite.expect(plain.host.dock(id) == .noSlot && plain.docks == 0,
                      "a tool whose manifest declares no slot is refused ui/dock, and the island does not open")
         suite.expect(plain.host.dock(ToolID("com.acme.nobody")!) == .noSlot && plain.docks == 0,
@@ -1012,6 +1013,35 @@ extension ToolPanelHostTests {
         if case .notice("ui/slot", let params)? = docked.current.sent.last { told = params }
         suite.expect(told == .object(["visible": .bool(false), "popOut": .bool(true)]),
                      "a running tool is told, as a notice: \(String(describing: docked.current.sent.last))")
+    }
+
+    /// A click on a notice's macOS notification (`notify.notice.tap`).
+    static func tappedNotices(_ suite: TestSuite) {
+        let bench = Bench.open()
+        let tap = NoticeTap(panel: "deploys", block: "open:7")
+        suite.expect(bench.host.noticeTapped(id, tap) == nil
+                         && bench.lastSent == .request(id: .number(3), method: "ui/event",
+                                                       params: .object(["panel": .string("deploys"),
+                                                                        "block": .string("open:7"),
+                                                                        "event": .string("tap")])),
+                     "a click is the request ui/event, tap, naming the notice's panel and block")
+        bench.current.answers(3, #"{"tree":\#(page("Opened"))}"#)
+        suite.expect(text(bench.host.shown[key("deploys")]) == "Opened", "an open panel draws the answer's page")
+        bench.host.close(key("deploys"))
+        suite.expect(bench.host.noticeTapped(id, tap) == nil
+                         && bench.lastSent == .request(id: .number(4), method: "ui/event",
+                                                       params: .object(["panel": .string("deploys"),
+                                                                        "block": .string("open:7"),
+                                                                        "event": .string("tap")])),
+                     "the tool is told even when the panel is closed: \(String(describing: bench.lastSent))")
+        bench.current.answers(4, #"{"tree":\#(page("Unseen"))}"#)
+        suite.expect(bench.host.shown[key("deploys")] == nil, "and a closed panel stays closed")
+        suite.expect(bench.host.noticeTapped(ToolID("com.acme.nobody")!, tap) == .notOpen("deploys"),
+                     "a tool that is not running is refused")
+        let info = Notifier.toolNoticeUserInfo(tool: id.rawValue, tap: tap)
+        let back = Notifier.toolNoticeTap(userInfo: info)
+        suite.expect(back?.tool == id.rawValue && back?.tap == tap, "the notification carries the tool and the tap")
+        suite.expect(Notifier.toolNoticeTap(userInfo: [:]) == nil, "and any other notification carries none")
     }
 
     // MARK: - Pictures shown large (ui.imagePreview)

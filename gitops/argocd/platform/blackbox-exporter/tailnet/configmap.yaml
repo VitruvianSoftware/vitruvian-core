@@ -1,0 +1,99 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# Modules for blackbox-exporter-tailnet: the same prober as the public one in
+# ../applicationset.yaml, but every request goes out through the Tailscale
+# sidecar's HTTP proxy (127.0.0.1:1056), so a probe takes the path a phone or
+# laptop on the tailnet takes. Prometheus picks the module and target per URL
+# in the 'blackbox-tailnet' job (gitops/argocd/platform/prometheus).
+#
+# The exporter still looks the name up itself (cluster DNS, so public DNS):
+# *.lab.ipv1337.dev answers 10.44.86.211, reached through the subnet route
+# 10.44.86.0/24; k8s-api.lab.ipv1337.dev answers the control planes' own
+# tailnet addresses, reached directly. It then CONNECTs to that address
+# through the proxy, keeping the hostname for TLS and the Host header.
+#
+# Changing this file does not restart the pod by itself: bump
+# vitruvian.dev/blackbox-config-version in deployment.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: blackbox-exporter-tailnet
+  namespace: headscale
+  labels:
+    app.kubernetes.io/name: blackbox-exporter-tailnet
+data:
+  blackbox.yml: |
+    modules:
+      # A page or health endpoint answers 2xx, after redirects.
+      http_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          proxy_url: http://127.0.0.1:1056
+          preferred_ip_protocol: ip4
+          follow_redirects: true
+          valid_status_codes: []
+      # The first answer is enough: a 2xx, or a redirect (to a login page,
+      # say) that is not followed.
+      http_3xx_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          proxy_url: http://127.0.0.1:1056
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [200, 201, 202, 204, 301, 302, 303, 307, 308]
+      # The app itself refuses a bare GET (wrong method, no credentials).
+      # That refusal proves the app answered; Envoy says 404 for a missing
+      # route and 503 for a missing backend, so neither is accepted.
+      http_4xx_ok:
+        prober: http
+        timeout: 10s
+        http:
+          proxy_url: http://127.0.0.1:1056
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [400, 401, 403, 405, 415]
+      # A POST-only endpoint: an MCP server's GET opens an event stream that
+      # never ends, so the probe would time out. An empty POST is refused by
+      # the app itself (400), which proves it answered.
+      http_post_4xx_2xx:
+        prober: http
+        timeout: 10s
+        http:
+          method: POST
+          proxy_url: http://127.0.0.1:1056
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [200, 202, 204, 400, 401, 403, 413, 415]
+      # The Kubernetes API's /livez. Anonymous requests get 401, which still
+      # proves the API server answered TLS. Its certificate is from the
+      # cluster's own CA, which this pod does not carry.
+      k8s_api_livez:
+        prober: http
+        timeout: 10s
+        http:
+          proxy_url: http://127.0.0.1:1056
+          preferred_ip_protocol: ip4
+          follow_redirects: false
+          valid_status_codes: [200, 401]
+          tls_config:
+            insecure_skip_verify: true

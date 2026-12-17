@@ -134,6 +134,13 @@ struct MenuContent: View {
             case .notInstalled:
                 Button("Copy Install Command") { model.copyInstallCommand() }
             default:
+                Button("Mirror Phone") { model.mirrorPhone() }
+                if model.mirroring {
+                    Button("Show Phone Apps") { model.showPhoneApps() }
+                    Button("Stop Mirroring") { model.stopMirroring() }
+                }
+                Button("Pair Phone for Mirroring…") { model.pairForMirroring() }
+                Divider()
                 Button("Pair with QR Code…") { model.pairWithQR() }
                 Button("Pair with a Code…") { model.pairPhone() }
                 Button("Restart Mac Helper") { model.restartAgent() }
@@ -160,10 +167,15 @@ final class RemoteModel: ObservableObject {
     @Published private(set) var snapshot = StatusSnapshot(state: .down)
     @Published private(set) var role: RemoteRole = .activeAlone
     @Published private(set) var opensAtLogin = SMAppService.mainApp.status == .enabled
+    /// Whether a phone-mirroring window is open (docs/phone-mirror.md).
+    @Published private(set) var mirroring = false
 
     private let profile = RemoteProfile.app()
     private let client: AgentClient
     private let paths = AgentPaths()
+    private lazy var mirror = PhoneMirror(
+        logURL: paths.log.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log")
+    )
     /// The Mac helper's permissions, read from the agent; the window and its
     /// first-run showing share it.
     private let permissions: RemotePermissionsModel
@@ -216,6 +228,7 @@ final class RemoteModel: ObservableObject {
             snapshot = StatusSnapshot(state: .down)
         }
         opensAtLogin = SMAppService.mainApp.status == .enabled
+        mirroring = mirror.isRunning
         await refreshPermissions()
     }
 
@@ -333,6 +346,66 @@ final class RemoteModel: ObservableObject {
                 showError("Pairing failed", r.firstErrorLine ?? "The Mac helper exited with code \(r.exitCode).")
             }
             await refresh()
+        }
+    }
+
+    // MARK: Phone mirroring
+
+    func mirrorPhone() {
+        let mirror = mirror
+        let model = snapshot.phone?.device?.model
+        Task {
+            let outcome = await Task.detached { mirror.start(pairedModel: model) }.value
+            if case .failed(let why) = outcome { showError("Couldn't mirror the phone", why) }
+            mirroring = mirror.isRunning
+        }
+    }
+
+    func showPhoneApps() {
+        let mirror = mirror
+        Task {
+            let outcome = await Task.detached { mirror.showApps() }.value
+            if case .failed(let why) = outcome { showError("Couldn't show the phone's apps", why) }
+        }
+    }
+
+    func stopMirroring() {
+        mirror.stop()
+        mirroring = false
+    }
+
+    /// Pairs this Mac's ADB with the phone once, from the phone's Wireless
+    /// debugging → Pair device with pairing code screen.
+    func pairForMirroring() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Pair Phone for Mirroring"
+        alert.informativeText = "On the phone: Settings → System → Developer options → Wireless debugging → Pair device with pairing code. Type the IP address & port and the six-digit code it shows."
+        let stack = NSStackView(frame: NSRect(x: 0, y: 0, width: 260, height: 56))
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        let address = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        address.placeholderString = "192.168.1.20:37123"
+        let code = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        code.placeholderString = "123456"
+        stack.addArrangedSubview(address)
+        stack.addArrangedSubview(code)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: "Pair")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = address
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let pairing = PhoneMirrorPlan.parsePairing("\(address.stringValue) \(code.stringValue)") else {
+            showError("That doesn't look right", "Type the address with its port (like 192.168.1.20:37123) and the six-digit code.")
+            return
+        }
+        let mirror = mirror
+        Task {
+            let outcome = await Task.detached { mirror.pair(hostPort: pairing.hostPort, code: pairing.code) }.value
+            switch outcome {
+            case .failed(let why): showError("Pairing failed", why)
+            default: showInfo("Paired for mirroring", outcome.message)
+            }
         }
     }
 
