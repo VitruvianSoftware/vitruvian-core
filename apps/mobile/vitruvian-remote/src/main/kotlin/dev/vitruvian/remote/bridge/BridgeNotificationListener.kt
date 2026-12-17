@@ -20,10 +20,12 @@
 
 package dev.vitruvian.remote.bridge
 
+import android.app.ActivityOptions
 import android.app.Notification
 import android.app.RemoteInput
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -167,11 +169,13 @@ public class BridgeNotificationListener : NotificationListenerService() {
   }
 }
 
-/** `notifications.list`, `notifications.reply` and `notifications.dismiss`. */
+/**
+ * `notifications.list`, `notifications.reply`, `notifications.dismiss` and `notifications.open`.
+ */
 public object NotificationTools {
 
   public fun all(context: Context): List<PhoneTool> =
-      listOf(list(context), reply(context), dismiss(context))
+      listOf(list(context), reply(context), dismiss(context), open(context))
 
   // --- notifications.list -----------------------------------------------
 
@@ -405,6 +409,83 @@ public object NotificationTools {
                   }
         }
       }
+
+  // --- notifications.open -----------------------------------------------
+
+  private fun open(context: Context): PhoneTool =
+      tool(
+          name = "notifications.open",
+          tier = ToolTier.Act,
+          description =
+              "Opens a notification the way tapping it does: its app, on the screen it points at. " +
+                  "With display_id, on that display, such as the hidden screen of a Mac's phone " +
+                  "mirror (docs/phone-mirror.md). Use the key from notifications.list.",
+          inputSchema =
+              """
+              {"type":"object","required":["key"],"properties":{
+                "key":{"type":"string","description":"The notification's key, from notifications.list"},
+                "display_id":{"type":"integer","description":"The display to open it on; left out, the phone's own"}
+              }}
+              """
+                  .trimIndent(),
+      ) { args ->
+        val key = args.optString("key").trim()
+        val display = if (args.has("display_id")) args.optInt("display_id", -1) else null
+        when {
+          key.isBlank() -> ToolResult("\"key\" is required", true)
+          display != null && display < 0 ->
+              ToolResult("\"display_id\" must be a display's id", true)
+          else -> requireAccess(context) ?: openNotification(context, key, display)
+        }
+      }
+
+  private fun openNotification(context: Context, key: String, display: Int?): ToolResult {
+    val sbn =
+        BridgeNotificationListener.active[key]
+            ?: return ToolResult(
+                "no notification with key $key is in the shade any more; call notifications.list " +
+                    "again for the current keys.",
+                true,
+            )
+    val tap =
+        sbn.notification.contentIntent
+            ?: return ToolResult(
+                "the notification from ${sbn.packageName} does nothing when tapped, so there is " +
+                    "nothing to open. Open the app instead: apps.open ${sbn.packageName}.",
+                true,
+            )
+    val options = ActivityOptions.makeBasic()
+    if (display != null) options.setLaunchDisplayId(display)
+    // From Android 14 a PendingIntent's sender must allow it to start an
+    // activity from the background; Android may still refuse, in which case
+    // nothing opens and the caller (the Mac) falls back to opening the app.
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      @Suppress("DEPRECATION")
+      options.setPendingIntentBackgroundActivityStartMode(
+          ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+    }
+    return runCatching {
+          tap.send(context, 0, null, null, null, null, options.toBundle())
+          // Tapping a notification clears it when its app asked for that.
+          if (sbn.notification.flags and Notification.FLAG_AUTO_CANCEL != 0) {
+            BridgeNotificationListener.instance?.cancelNotification(key)
+            BridgeNotificationListener.active.remove(key)
+          }
+          ToolResult(
+              JSONObject()
+                  .put("opened", key)
+                  .put("app", sbn.packageName)
+                  .apply { if (display != null) put("display_id", display) }
+                  .toString())
+        }
+        .getOrElse {
+          ToolResult(
+              "the notification could not be opened: ${it.message}. Its app may have been " +
+                  "stopped since it was posted.",
+              true,
+          )
+        }
+  }
 
   // --- helpers ----------------------------------------------------------
 

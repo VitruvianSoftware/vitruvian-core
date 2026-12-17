@@ -101,8 +101,14 @@ Add `//packages/atrium-extension-scripts:atrium_extension_scripts` to the
 `deps` of the extension's `publish_tool_lib`, `version_test` and `minos_test`
 targets. The test targets pass their inputs as environment variables:
 `MANIFEST_PATH`, `RP_MANIFEST_PATH`, `RP_CONFIG_PATH` and each
-`VersionLine.path_env` for `version`; `TOOL_PATH` and `APP_INFO_PATH`
-(`//catalog:app_info_plist`) for `minos` and `weak_links`.
+`VersionLine.path_env` for `version`; `TOOL_PATH` for `minos` and
+`weak_links`.
+
+`minos` takes the app's oldest macOS from `catalog::bump::APP_OLDEST_MACOS`,
+which `//catalog:catalog_test` holds equal to `LSMinimumSystemVersion` in the
+app's Info.plist. Do not give a `:minos_test` the Info.plist itself: the test
+would then depend on the app's package, and every change to the app would
+wake the Mac presubmit unit that runs the test.
 
 ## Constraints
 

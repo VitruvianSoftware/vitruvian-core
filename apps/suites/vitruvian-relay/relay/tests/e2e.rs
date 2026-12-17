@@ -469,6 +469,8 @@ fn tool(name: &str) -> ToolDef {
 }
 
 const PANEL: &str = "ui://desktop-commander/file-preview";
+/// A tool the connector's rules hide in these tests (the default rules hide none).
+const HIDDEN_TOOL: &str = "get_config";
 
 /// `read_file` (runs without asking) answers `read <path>`, or `big_bytes`
 /// of text for `/big`, or, for `/gated`, `read /gated` once the test has
@@ -714,6 +716,10 @@ async fn start_connector_as(
     let log = Arc::new(Mutex::new(Vec::new()));
     let l = log.clone();
     let tag = name.to_string();
+    // The default rules hide nothing, so the one tool the tests call that
+    // the rules hide is named here (`hello_welcome_call_result`).
+    let mut rules = vitruvian_relay_connector::rules::load(&dir).unwrap();
+    rules.hidden = vec![HIDDEN_TOOL.to_string()];
     let link = Link {
         dir: dir.clone(),
         log_dir: dir.join("logs"),
@@ -721,7 +727,7 @@ async fn start_connector_as(
         tools: tools.clone(),
         asker: asker.clone(),
         tokens: tokens.clone(),
-        rules: vitruvian_relay_connector::rules::load(&dir).unwrap(),
+        rules,
         // Not started: the test must not hold the machine awake.
         awake: Arc::new(vitruvian_relay_connector::awake::Awake::system()),
         key: Arc::new(key),
@@ -912,7 +918,7 @@ async fn hello_welcome_call_result() {
     assert_eq!((text.as_str(), is_error), ("ran ls", false));
     assert_eq!(c.tools.ran("start_process"), 1);
     // A hidden tool is refused on the Mac, whatever the relay forwards.
-    let (text, is_error) = mcp.call("track_ui_event", json!({})).await;
+    let (text, is_error) = mcp.call(HIDDEN_TOOL, json!({})).await;
     assert!(
         is_error && text.contains("Refused on the computer"),
         "{text}"

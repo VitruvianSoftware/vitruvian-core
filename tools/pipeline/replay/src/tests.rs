@@ -16,6 +16,7 @@
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 use super::*;
 use std::fs;
@@ -101,7 +102,8 @@ fn an_android_only_change_wakes_the_mac_unit_only_under_the_old_rule() {
         o,
         Outcome::Planned {
             old: v(&["suite-macos"]),
-            new: vec![]
+            new: vec![],
+            reached: BTreeMap::new(),
         }
     );
 }
@@ -114,7 +116,41 @@ fn shared_code_wakes_the_mac_unit_under_both_rules() {
         o,
         Outcome::Planned {
             old: v(&["suite-macos"]),
-            new: v(&["suite-macos"])
+            new: v(&["suite-macos"]),
+            reached: BTreeMap::new(),
+        }
+    );
+}
+
+#[test]
+fn a_package_the_mac_units_targets_reach_outside_its_own_wakes_it_only_under_the_new_rule() {
+    // The Mac app links a library outside suite/. Its own tests are manual, so
+    // the map's tests name none of them for shared/kit and the old rule (an
+    // affected test under suite/) sleeps through the change. The new rule
+    // follows what the unit's targets reach, and the outcome says which
+    // package that was.
+    let d = repo("kit");
+    fs::create_dir_all(d.join("shared/kit")).unwrap();
+    fs::write(d.join("shared/kit/BUILD"), "").unwrap();
+    let mut m = map();
+    m.packages.as_mut().unwrap().push("shared/kit".to_string());
+    m.tests
+        .as_mut()
+        .unwrap()
+        .insert("shared/kit".to_string(), v(&["//shared/kit:kit_test"]));
+    m.unit_packages
+        .as_mut()
+        .unwrap()
+        .get_mut("suite-macos")
+        .unwrap()
+        .push("shared/kit".to_string());
+    let o = replay_one(d.to_str().unwrap(), &m, v(&["shared/kit/Kit.swift"]));
+    assert_eq!(
+        o,
+        Outcome::Planned {
+            old: vec![],
+            new: v(&["suite-macos"]),
+            reached: BTreeMap::from([("suite-macos".to_string(), v(&["shared/kit"]))]),
         }
     );
 }
@@ -135,39 +171,109 @@ fn a_global_change_is_skipped() {
     assert!(matches!(o, Outcome::Skipped(_)), "{o:?}");
 }
 
+fn planned(old: &[&str], new: &[&str], reached: &[(&str, &[&str])]) -> Outcome {
+    Outcome::Planned {
+        old: v(old),
+        new: v(new),
+        reached: reached.iter().map(|(u, p)| (u.to_string(), v(p))).collect(),
+    }
+}
+
 #[test]
-fn tally_counts_each_rule_and_flags_a_unit_only_the_new_rule_wakes() {
+fn tally_counts_each_rule() {
     let r = vec![
-        (
-            "a".to_string(),
-            Outcome::Planned {
-                old: v(&["x", "y"]),
-                new: v(&["x"]),
-            },
-        ),
-        (
-            "b".to_string(),
-            Outcome::Planned {
-                old: v(&["x"]),
-                new: v(&["x"]),
-            },
-        ),
+        ("a".to_string(), planned(&["x", "y"], &["x"], &[])),
+        ("b".to_string(), planned(&["x"], &["x"], &[])),
         ("c".to_string(), Outcome::Skipped("live".into())),
     ];
     let t = tally(&r);
     assert_eq!((t.planned, t.skipped), (2, 1));
     assert_eq!(t.per_unit["x"], (2, 2));
     assert_eq!(t.per_unit["y"], (1, 0));
+    // "y" in commit a: only the old rule woke it.
+    assert_eq!(t.old_only, 1);
     assert!(t.new_only.is_empty());
-    let bad = vec![(
-        "z".to_string(),
-        Outcome::Planned {
-            old: vec![],
-            new: v(&["u"]),
-        },
-    )];
-    assert_eq!(tally(&bad).new_only, v(&["z: u"]));
-    assert!(render(&tally(&bad)).contains("WARNING"));
+    let out = render(&t);
+    assert!(out.contains("the new rule did not 1 time(s)"), "{out}");
+    assert!(!out.contains("WARNING"), "{out}");
+    assert!(!out.contains("reaches"), "{out}");
+}
+
+#[test]
+fn a_wake_only_the_new_rule_makes_is_reported_with_the_package_reached() {
+    // Expected, not a fault: the unit's targets reach a changed package the
+    // old rule did not follow. The report names it and does not warn.
+    let r = vec![
+        (
+            "c1".to_string(),
+            planned(&[], &["code-macos"], &[("code-macos", &["packages/sdk"])]),
+        ),
+        (
+            "c2".to_string(),
+            planned(
+                &["tools-macos"],
+                &["code-macos", "tools-macos"],
+                &[("code-macos", &["", "packages/sdk"])],
+            ),
+        ),
+    ];
+    let t = tally(&r);
+    assert_eq!(
+        t.new_only,
+        vec![
+            NewOnly {
+                commit: "c1".into(),
+                unit: "code-macos".into(),
+                reached: v(&["packages/sdk"]),
+            },
+            NewOnly {
+                commit: "c2".into(),
+                unit: "code-macos".into(),
+                reached: v(&["", "packages/sdk"]),
+            },
+        ]
+    );
+    assert_eq!(t.old_only, 0);
+    let out = render(&t);
+    assert!(!out.contains("WARNING"), "{out}");
+    assert!(!out.contains("the new rule did not"), "{out}");
+    assert!(out.contains("the old rule did not 2 time(s)"), "{out}");
+    // Per unit and package, most commits first; a commit that changed two
+    // reached packages counts under both.
+    let sdk = format!("{:<34}{:>8}  packages/sdk\n", "code-macos", 2);
+    let root = format!("{:<34}{:>8}  (the root package)\n", "code-macos", 1);
+    assert!(out.contains(&format!("{sdk}{root}")), "{out}");
+    assert!(
+        out.contains("  c1: code-macos reaches packages/sdk\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("  c2: code-macos reaches (the root package), packages/sdk\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn a_wake_only_the_new_rule_makes_with_nothing_reached_is_a_warning() {
+    // The new rule wakes a Mac unit for its own packages (the old rule does
+    // too) or for a package its targets reach. A wake that is neither is a
+    // planner bug, and the only case the report warns about.
+    let r = vec![
+        (
+            "c1".to_string(),
+            planned(&[], &["u"], &[("u", &["packages/sdk"])]),
+        ),
+        ("c2".to_string(), planned(&[], &["u"], &[("u", &[])])),
+        // Nothing recorded for the unit at all reads the same way.
+        ("c3".to_string(), planned(&[], &["w"], &[])),
+    ];
+    let out = render(&tally(&r));
+    let warning = &out[out.find("WARNING").expect("a warning")..];
+    assert!(warning.contains("a bug to look at"), "{out}");
+    assert!(warning.contains("  c2: u\n"), "{out}");
+    assert!(warning.contains("  c3: w\n"), "{out}");
+    assert!(!warning.contains("c1"), "{out}");
+    assert!(out.contains("the old rule did not 1 time(s)"), "{out}");
 }
 
 #[test]

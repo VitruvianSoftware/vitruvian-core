@@ -272,6 +272,7 @@
   }
 
   function makeStorage(real, prefix) {
+    if (!real.storage) return real.storage;
     const own = (key) => key.startsWith(prefix);
     const strip = (key) => key.slice(prefix.length);
     return extend(real.storage, {

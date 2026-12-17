@@ -1224,7 +1224,7 @@ jobs:
 
       # PR only: can this diff change license-check's verdict? Its two tools
       # read only files addlicense has a comment style for, LICENSE files and
-      # *.go/ts/tsx/js/mjs/cjs/swift (tools/license/src/lib.rs PATHSPECS), plus
+      # the source extensions in tools/license/src/lib.rs PATHSPECS, plus
       # their own sources. addlicense has no comment style for JSON, Markdown,
       # .sig or .plist, so it neither checks nor can flag them, and :verify
       # never opens them. Release-please, catalog and site-publish PRs change

@@ -595,3 +595,37 @@ final class CommsTests: XCTestCase {
         XCTAssertEqual(sendReq.body["media_base64"] as? String, gifB64)
     }
 }
+
+/// A mirrored phone notification's macOS banner, and what its click opens.
+final class PhoneBannerTests: XCTestCase {
+    func testABannerNamesTheBlockItsClickTapsAndRemembersTheNotification() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("banner-\(UUID().uuidString)")
+        let profile = RemoteProfile.extension(dataFolder: tmp, toolFolder: tmp, home: tmp)
+        let controller = RemoteToolController(
+            profile: profile, home: tmp,
+            supervisor: AgentSupervisor(profile: profile, home: tmp, allowChildSpawn: false),
+            mirrorFindsTools: false
+        )
+        let chat = PhoneNotificationItem(key: "0|com.example.chat|7|null|10123", app: "Chat",
+                                         package: "com.example.chat", title: "Alice", text: "Lunch?")
+        let banner = controller.registerBanner(chat)
+        XCTAssertEqual(banner.title, "Chat: Alice")
+        XCTAssertEqual(banner.detail, "Lunch?")
+        XCTAssertEqual(banner.tap.panel, RemoteToolController.islandPanelID)
+        XCTAssertTrue(banner.tap.block.hasPrefix(RemotePages.Block.phoneBannerPrefix))
+        XCTAssertEqual(controller.bannerTarget(forBlock: banner.tap.block), chat)
+        XCTAssertNil(controller.bannerTarget(forBlock: RemotePages.Block.phoneBannerPrefix + "999"))
+
+        let bare = controller.registerBanner(PhoneNotificationItem(key: "k", app: "", package: "com.example.x",
+                                                                   title: "", text: ""))
+        XCTAssertEqual(bare.title, "com.example.x", "a notification without app or title still says where it is from")
+        XCTAssertNil(bare.detail)
+
+        // Only the newest are kept: the first banner's click finds nothing.
+        for n in 0..<RemoteToolController.maxBannerTargets {
+            _ = controller.registerBanner(PhoneNotificationItem(key: "k\(n)", app: "A", package: "p", title: "t", text: ""))
+        }
+        XCTAssertNil(controller.bannerTarget(forBlock: banner.tap.block))
+    }
+}
+

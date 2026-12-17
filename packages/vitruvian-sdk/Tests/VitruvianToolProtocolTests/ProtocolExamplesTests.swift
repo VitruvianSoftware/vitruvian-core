@@ -94,6 +94,7 @@ final class ProtocolExamplesTests: XCTestCase {
         ("commandsStateParams", CommandsStateParams(runnable: [])),
         ("notifyHUDParams", NotifyHUDParams(icon: "", message: "")),
         ("notifyNoticeParams", NotifyNoticeParams(icon: "", title: "")),
+        ("noticeTap", NoticeTap(panel: "", block: "")),
         ("openURLParams", OpenURLParams(url: "")),
         ("openURLResult", OpenURLResult(opened: false)),
         ("clipboardReadTextResult", ClipboardReadTextResult(text: nil)),
@@ -365,7 +366,7 @@ final class ProtocolExamplesTests: XCTestCase {
                                        "ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot",
                                        "preferences.folder", "ui.actions", "ui.messages", "ui.richRows",
                                        "ui.composer", "ui.pinnedBars", "ui.messageMarkdown", "ui.imagePreview",
-                                       "ui.later"],
+                                       "notify.notice.tap", "ui.later"],
                        "a name nobody knows is kept, not refused")
         let said = ProtocolFiles.json("protocol/messages.schema.json")["$defs"]?["initializeParams"]?["properties"]?[
             "features"]?["description"]?.stringValue ?? ""
@@ -405,7 +406,7 @@ final class ProtocolExamplesTests: XCTestCase {
                        ["ui.status", "ui.choice", "preferences.options", "ui.status.activity", "ui.open.settings",
                         "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
                         "ui.actions", "ui.messages", "ui.richRows", "ui.composer", "ui.pinnedBars",
-                        "ui.messageMarkdown", "ui.imagePreview"])
+                        "ui.messageMarkdown", "ui.imagePreview", "notify.notice.tap"])
         XCTAssertEqual(ProtocolFeature.statusActivity.rawValue, "ui.status.activity")
         XCTAssertEqual(ProtocolFeature.openSettings.rawValue, "ui.open.settings")
         XCTAssertEqual(ProtocolFeature.chips.rawValue, "ui.chips")
@@ -417,6 +418,23 @@ final class ProtocolExamplesTests: XCTestCase {
         XCTAssertEqual(ProtocolFeature.pinnedBars.rawValue, "ui.pinnedBars")
         XCTAssertEqual(ProtocolFeature.messageMarkdown.rawValue, "ui.messageMarkdown")
         XCTAssertEqual(ProtocolFeature.imagePreview.rawValue, "ui.imagePreview")
+        XCTAssertEqual(ProtocolFeature.noticeTap.rawValue, "notify.notice.tap")
+    }
+
+    func testANoticeMayNameTheBlockItsClickTaps() throws {
+        func read(_ json: String) throws -> NotifyNoticeParams {
+            try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8)).decode(NotifyNoticeParams.self)
+        }
+        let tapped = try read(#"{"icon":"bell","title":"Messages","system":true,"tap":{"panel":"remote","block":"open:1"}}"#)
+        XCTAssertEqual(tapped.tap, NoticeTap(panel: "remote", block: "open:1"))
+        XCTAssertNil(try read(#"{"icon":"bell","title":"Done"}"#).tap, "a notice without it has none")
+        XCTAssertThrowsError(try read(#"{"icon":"bell","title":"x","tap":{"panel":"remote"}}"#), "a tap names both")
+        // A notice without one is written as it was before tap existed.
+        XCTAssertEqual(try JSONValue(encoding: NotifyNoticeParams(icon: "bell", title: "Done")),
+                       .object(["icon": .string("bell"), "title": .string("Done")]))
+        let defs = ProtocolFiles.json("protocol/messages.schema.json")["$defs"]
+        XCTAssertEqual(defs?["notifyNoticeParams"]?["properties"]?["tap"]?["$ref"]?.stringValue, "#/$defs/noticeTap")
+        XCTAssertEqual(defs?["noticeTap"]?["required"], .array([.string("panel"), .string("block")]))
     }
 
     func testAChoiceIsHeldToItsRules() throws {

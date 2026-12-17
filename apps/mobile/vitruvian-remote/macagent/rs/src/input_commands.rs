@@ -33,10 +33,26 @@ use vitruvian_remote_macagent_metrics::json::{JsonObject, JsonValue};
 use crate::exec::{run_act, run_argv, ExecRequest, ExecResult, DEFAULT_TIMEOUT_SEC};
 use crate::http_util::{log_act, CancelToken, HttpRequest, HttpResponse};
 use crate::pair::expand_home;
+use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 
 pub const MAX_INPUT_TEXT_BYTES: usize = 4096;
 pub const MAX_POINTER_DELTA: f64 = 4096.0;
 pub const MAX_SCROLL_DELTA: f64 = 2000.0;
+
+pub const ALLOWED_PHONE_KEYBOARD_KEYS: &[&str] = &[
+    "enter",
+    "backspace",
+    "forward_delete",
+    "tab",
+    "space",
+    "escape",
+    "up",
+    "down",
+    "left",
+    "right",
+    "home",
+    "end",
+];
 
 pub const ERR_ACCESSIBILITY_REQUIRED: &str =
     "Accessibility permission is required to inject pointer and keyboard input — open System Settings → Privacy & Security → Accessibility and enable vitruvian-remote-agent";
@@ -1091,6 +1107,160 @@ impl InputAndCommandsState {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhoneKeyboardCommand {
+    pub text: Option<String>,
+    pub key: Option<String>,
+    pub clear: bool,
+    pub device_id: Option<String>,
+}
+
+pub fn normalize_phone_keyboard_key(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    let canonical = match trimmed.as_str() {
+        "return" => "enter",
+        "del" | "delete" => "backspace",
+        "esc" => "escape",
+        other => other,
+    };
+    if ALLOWED_PHONE_KEYBOARD_KEYS.contains(&canonical) {
+        Ok(Some(canonical.to_string()))
+    } else {
+        Err(format!(
+            "unsupported key {raw:?} (allowed: {})",
+            ALLOWED_PHONE_KEYBOARD_KEYS.join(", ")
+        ))
+    }
+}
+
+pub fn parse_phone_keyboard_command(v: &JsonValue) -> Result<PhoneKeyboardCommand, String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "invalid JSON object".to_string())?;
+    let text = match obj.get("text") {
+        Some(val) if !val.is_null() => {
+            let s = val
+                .as_str()
+                .ok_or_else(|| "text must be a string".to_string())?;
+            if s.len() > MAX_INPUT_TEXT_BYTES {
+                return Err(format!("text exceeds {MAX_INPUT_TEXT_BYTES} bytes"));
+            }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s.to_string())
+            }
+        }
+        _ => None,
+    };
+    let key = match obj.get("key") {
+        Some(val) if !val.is_null() => {
+            let s = val
+                .as_str()
+                .ok_or_else(|| "key must be a string".to_string())?;
+            normalize_phone_keyboard_key(s)?
+        }
+        _ => None,
+    };
+    let clear = match obj.get("clear") {
+        Some(val) if !val.is_null() => match val {
+            JsonValue::Bool(b) => *b,
+            _ => return Err("clear must be a boolean".to_string()),
+        },
+        _ => false,
+    };
+    let device_id = match obj.get("device_id") {
+        Some(val) if !val.is_null() => {
+            let s = val
+                .as_str()
+                .ok_or_else(|| "device_id must be a string".to_string())?;
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        _ => None,
+    };
+    if text.is_none() && key.is_none() && !clear {
+        return Err("provide non-empty text, key, or clear=true".to_string());
+    }
+    Ok(PhoneKeyboardCommand {
+        text,
+        key,
+        clear,
+        device_id,
+    })
+}
+
+pub fn handle_phone_keyboard(phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
+    let v = match req.json() {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::json_error(400, &e),
+    };
+    let cmd = match parse_phone_keyboard_command(&v) {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::json_error(400, &e),
+    };
+    let text_bytes = cmd.text.as_ref().map(|t| t.len()).unwrap_or(0);
+    let mut args = JsonObject::new();
+    if let Some(t) = &cmd.text {
+        args.push("text", JsonValue::Str(t.clone()));
+    }
+    if let Some(k) = &cmd.key {
+        args.push("key", JsonValue::Str(k.clone()));
+    }
+    if cmd.clear {
+        args.push("clear", JsonValue::Bool(true));
+    }
+    match phone.call_target(
+        cmd.device_id.as_deref(),
+        "phone.keyboard.input",
+        args.into_value(),
+        PHONE_TOOL_TIMEOUT,
+    ) {
+        Ok(res) => {
+            let text = first_text_content(&res);
+            if res.is_error {
+                let msg = if text.is_empty() {
+                    "phone keyboard input failed"
+                } else {
+                    &text
+                };
+                return HttpResponse::json_error(502, msg);
+            }
+            log_act(
+                "phone-keyboard",
+                &format!(
+                    "bytes={} key={} clear={}",
+                    text_bytes,
+                    cmd.key.as_deref().unwrap_or("none"),
+                    cmd.clear
+                ),
+            );
+            let parsed = JsonValue::parse(&text).unwrap_or_else(|_| {
+                let mut m = JsonObject::new();
+                m.push("ok", JsonValue::Bool(true));
+                m.push("bytes", JsonValue::Int(text_bytes as i64));
+                if let Some(k) = &cmd.key {
+                    m.push("key", JsonValue::Str(k.clone()));
+                }
+                if cmd.clear {
+                    m.push("clear", JsonValue::Bool(true));
+                }
+                m.into_value()
+            });
+            HttpResponse::json(200, &parsed)
+        }
+        Err(e) if e == "phone not connected" => HttpResponse::json_error(503, &e),
+        Err(e) => HttpResponse::json_error(502, &e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1335,5 +1505,87 @@ mod tests {
         assert!(state.check_exec_allowed("shell", "df -h").is_ok());
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn test_handle_phone_keyboard_validates_and_dispatches() {
+        let bridge = Arc::new(PhoneBridge::new());
+
+        // Validation errors return 400.
+        for bad in [
+            "{}",
+            r#"{"text":""}"#,
+            r#"{"text":"","key":"   ","clear":false}"#,
+            r#"{"key":"f13"}"#,
+            r#"{"clear":"yes"}"#,
+        ] {
+            let r = handle_phone_keyboard(
+                &bridge,
+                &HttpRequest::new_test("POST", "/v1/phone/keyboard", bad),
+            );
+            assert_eq!(r.status, 400, "bad payload {bad} gave {}", r.status);
+        }
+        let too_long = format!(r#"{{"text":"{}"}}"#, "a".repeat(MAX_INPUT_TEXT_BYTES + 1));
+        assert_eq!(
+            handle_phone_keyboard(
+                &bridge,
+                &HttpRequest::new_test("POST", "/v1/phone/keyboard", &too_long),
+            )
+            .status,
+            400
+        );
+
+        // Disconnected phone returns 503.
+        let disc = handle_phone_keyboard(
+            &bridge,
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/keyboard",
+                r#"{"text":"hi","key":"Return"}"#,
+            ),
+        );
+        assert_eq!(disc.status, 503);
+
+        // Connected phone receives normalized arguments & returns 200 JSON.
+        let b_ok = Arc::new(PhoneBridge::new());
+        b_ok.attach_fake_phone_for_test(|call| {
+            assert_eq!(call.tool, "phone.keyboard.input");
+            assert_eq!(call.arguments.get_str("text"), "hello phone");
+            assert_eq!(call.arguments.get_str("key"), "enter");
+            assert!(call.arguments.get_bool("clear"));
+            (
+                r#"{"ok":true,"mode":"ime_input_connection","bytes":11,"key":"enter","clear":true}"#
+                    .to_string(),
+                false,
+            )
+        });
+
+        let ok = handle_phone_keyboard(
+            &b_ok,
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/keyboard",
+                r#"{"text":"hello phone","key":"Return","clear":true}"#,
+            ),
+        );
+        assert_eq!(ok.status, 200);
+        let ok_json = ok.json_value().unwrap();
+        assert!(ok_json.get_bool("ok"));
+        assert_eq!(ok_json.get_str("mode"), "ime_input_connection");
+        assert_eq!(ok_json.get_i64("bytes"), 11);
+        assert_eq!(ok_json.get_str("key"), "enter");
+
+        // Phone tool error returns 502.
+        let b_err = Arc::new(PhoneBridge::new());
+        b_err.attach_fake_phone_for_test(|call| {
+            assert_eq!(call.tool, "phone.keyboard.input");
+            assert_eq!(call.arguments.get_str("key"), "escape");
+            ("no focused text field".to_string(), true)
+        });
+        let err_resp = handle_phone_keyboard(
+            &b_err,
+            &HttpRequest::new_test("POST", "/v1/phone/keyboard", r#"{"key":"esc"}"#),
+        );
+        assert_eq!(err_resp.status, 502);
     }
 }

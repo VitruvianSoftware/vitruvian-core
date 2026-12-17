@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.12.1...vitruvian-sdk-v1.13.0) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-remote,vitruvian-atrium,vitruvian-sdk:** clickable phone notifications open in the mirror ([#6721](https://github.com/VitruvianSoftware/vitruvian-core/issues/6721)) ([81be3ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/81be3ceaeb268cc5e20495941fa680fa42aa2ad8))
+
 ## [1.12.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.12.0...vitruvian-sdk-v1.12.1) (2026-12-17)
 
 
