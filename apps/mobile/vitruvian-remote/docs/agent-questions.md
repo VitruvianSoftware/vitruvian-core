@@ -86,7 +86,7 @@ the translator is the only code that names them, so a rename touches one file.
 
 | Kind | Screen |
 |---|---|
-| Permission | Title `Claude wants to: <tool>`, project, the `detail` text (as today, at most 4 KiB), Approve / Deny |
+| Permission | Title `Claude wants to: <tool>` (`<asker> wants to: <tool>` when another app sends `asker`, v1.32), project, the `detail` text (as today, at most 4 KiB), Approve / Deny |
 | Multiple choice | Per question: its header and text, a ChoicePicker (single or multi), each option's description under it, an "Other…" TextField. One **Send** button for all questions |
 | Plan | The plan as text (at most 16 KiB; when cut, a line says "the full plan is on the Mac"). The same choices as the Mac dialog: **Approve, auto mode**, **Approve, I'll approve edits**, and **Keep planning** with a TextField for the note |
 | MCP form | The server name and its message. One control per schema property: string → TextField, boolean → CheckBox, enum → ChoicePicker, number/integer → numeric TextField. Required fields marked. Submit / Decline. A schema the translator cannot map (nested objects, arrays of objects) → no phone screen; the helper answers "ask" at once so the Mac dialog shows |
