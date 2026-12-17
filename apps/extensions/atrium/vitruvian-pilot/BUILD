@@ -375,14 +375,16 @@ PILOT_BRAIN_DEPS = [
     "@crates//:getrandom",
     "@crates//:image",
     "@crates//:serde_json",
+    "@crates//:fancy-regex",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
+    "@crates//:ureq",
 ]
 
 rust_library(
     name = "pilot_brain",
     srcs = glob(
-        ["brain/src/*.rs"],
+        ["brain/src/**/*.rs"],
         exclude = ["brain/src/main.rs"],
     ),
     crate_name = "pilot_brain",
@@ -411,6 +413,20 @@ rust_binary(
 # The Rust brain against sessions recorded from the Python brain: the same
 # events and the same model calls (brain/tests/fixtures/record_scenarios.py
 # writes the fixtures).
+rust_test(
+    name = "pilot_brain_provider_parity_test",
+    size = "small",
+    srcs = ["brain/tests/provider_parity.rs"],
+    data = ["brain/tests/fixtures/providers.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"PROVIDERS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/providers.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
+        "@crates//:serde_json",
+    ],
+)
+
 rust_test(
     name = "pilot_brain_parity_test",
     size = "small",

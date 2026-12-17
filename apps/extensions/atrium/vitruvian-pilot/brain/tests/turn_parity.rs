@@ -37,8 +37,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use base64::Engine;
-use pilot_brain::planner::Scripted;
+use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::prompt::AGENT_NAME;
+use pilot_brain::providers::{Env, Model};
 use pilot_brain::pyjson::{Ordered, dumps};
 use pilot_brain::session::{BRAIN, Session};
 use serde_json::{Value, json};
@@ -262,16 +263,32 @@ fn planner_for(f: &Value) -> Scripted {
         .iter()
         .map(|r| r.as_str().unwrap())
         .collect();
-    Scripted::new(&replies)
+    let mut planner = Scripted::new(&replies);
+    if sc["space"] == "norm1000" {
+        planner = planner.norm1000();
+    }
+    if let Some(errors) = sc["provider_error"].as_object() {
+        for (n, error) in errors {
+            planner = planner.failing_at(n.parse().unwrap(), error.as_str().unwrap());
+        }
+    }
+    planner
 }
 
-async fn replay(name: &str, f: &Value) {
+/// Replays one recorded session with `planner` and checks every brain event
+/// against Python's. `provider` is what the planner calls itself when it is
+/// not the scripted one Python used.
+async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Option<&str>) {
     let client = f["client"].as_array().unwrap();
     let python_raw = f["brain"].as_array().unwrap();
-    let python: Vec<Value> = python_raw.iter().cloned().map(normalize).collect();
+    let mut python: Vec<Value> = python_raw.iter().cloned().map(normalize).collect();
+    if let Some(provider) = provider {
+        for ev in python.iter_mut().filter(|e| e["type"] == "session.created") {
+            ev["data"]["provider"] = json!(provider);
+        }
+    }
     let escape_at = f["scenario"]["escape_at"].as_u64();
 
-    let planner = Arc::new(planner_for(f));
     let (tx, mut rx) = mpsc::unbounded_channel();
     let s = Session::new(planner.clone(), tx);
     let id = s.id();
@@ -347,8 +364,11 @@ async fn replay(name: &str, f: &Value) {
         extra.is_err(),
         "{name}: an event the Python brain did not send: {extra:?}"
     );
+}
 
-    let (rust, python) = (rust_calls(&planner), python_calls(f));
+/// The model calls a session made against Python's: every message, and
+/// (`images`) each image's size, label and, for a zoom, its pixels.
+fn compare_calls(name: &str, rust: Vec<Value>, python: Vec<Value>, images: bool) {
     assert_eq!(
         rust.len(),
         python.len(),
@@ -371,6 +391,15 @@ async fn replay(name: &str, f: &Value) {
                 rm["content"].as_str().unwrap(),
                 pm["content"].as_str().unwrap()
             );
+        }
+        if !images {
+            assert_eq!(
+                r["images"].as_array().map(Vec::len),
+                p["images"].as_array().map(Vec::len),
+                "{name}: turn {} sends as many images as Python",
+                turn + 1
+            );
+            continue;
         }
         let (mut r, mut p) = (r.clone(), p.clone());
         let (ri, pi) = (
@@ -400,8 +429,131 @@ async fn replay(name: &str, f: &Value) {
 #[tokio::test]
 async fn every_recorded_session_matches_the_python_brain() {
     for (name, f) in scenarios() {
-        replay(&name, &f).await;
+        let planner = Arc::new(planner_for(&f));
+        replay(&name, &f, planner.clone(), None).await;
+        compare_calls(&name, rust_calls(&planner), python_calls(&f), true);
     }
+}
+
+/// A vendor on 127.0.0.1 that streams the scripted replies as Chat
+/// Completions events, a few characters at a time, and keeps each request.
+fn chat_vendor(replies: Vec<String>) -> (u16, Arc<std::sync::Mutex<Vec<Value>>>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(std::sync::Mutex::new(vec![]));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for conn in listener.incoming() {
+            let Ok(mut conn) = conn else { continue };
+            let mut reader = BufReader::new(conn.try_clone().unwrap());
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.trim_end().is_empty() {
+                    break;
+                }
+                if let Some(v) = line.to_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            reader.read_exact(&mut body).unwrap();
+            let n = {
+                let mut seen = kept.lock().unwrap();
+                seen.push(serde_json::from_slice::<Value>(&body).unwrap());
+                seen.len()
+            };
+            let reply = &replies[(n - 1).min(replies.len() - 1)];
+            let chars: Vec<char> = reply.chars().collect();
+            let mut events = String::new();
+            for piece in chars.chunks(7) {
+                let piece: String = piece.iter().collect();
+                let ev = json!({"choices": [{"delta": {"content": piece}}]});
+                events.push_str(&format!("data: {ev}\n\n"));
+            }
+            events.push_str("data: [DONE]\n\n");
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+                events.len()
+            );
+            let _ = conn.write_all(head.as_bytes());
+            let _ = conn.write_all(events.as_bytes());
+        }
+    });
+    (port, seen)
+}
+
+/// What a Chat Completions request sent, as `python_calls` reads Python's:
+/// the messages' text and the images (counted).
+fn chat_calls(bodies: &[Value]) -> Vec<Value> {
+    bodies
+        .iter()
+        .map(|b| {
+            let mut images = vec![];
+            let messages: Vec<Value> = b["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|m| {
+                    let content = match &m["content"] {
+                        Value::Array(parts) => {
+                            images
+                                .extend(parts.iter().filter(|p| p["type"] == "image_url").cloned());
+                            parts
+                                .iter()
+                                .filter(|p| p["type"] == "text")
+                                .map(|p| p["text"].as_str().unwrap())
+                                .collect::<String>()
+                        }
+                        other => other.as_str().unwrap().to_string(),
+                    };
+                    json!({"role": m["role"], "content": without_frame_time(&content)})
+                })
+                .collect();
+            json!({"messages": messages, "images": images})
+        })
+        .collect()
+}
+
+/// The scripted sessions again, the replies now coming from a model server
+/// over HTTP, streamed in pieces: the session must act exactly as with
+/// Python's scripted model.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sessions_match_with_a_model_over_http() {
+    let mut ran = 0;
+    for (name, f) in scenarios() {
+        let sc = &f["scenario"];
+        if sc["provider"] != "fake:script" || sc.get("provider_error").is_some() {
+            continue;
+        }
+        let replies: Vec<String> = sc["replies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| format!("{}\n", r.as_str().unwrap().trim_matches('\n')))
+            .collect();
+        let (port, seen) = chat_vendor(replies);
+        // A qwen3-vl model writes the 0-1000 grid; qwen2.5-vl writes pixels.
+        let model = if sc["space"] == "norm1000" {
+            "qwen3-vl"
+        } else {
+            "qwen2.5-vl"
+        };
+        let mut env = std::collections::BTreeMap::new();
+        env.insert(
+            "FREEFALL_VLLM_BASE_URL".to_string(),
+            format!("http://127.0.0.1:{port}/v1"),
+        );
+        let planner = Model::from_spec(&format!("vllm:{model}"), &Env(env)).unwrap();
+        let provider = planner.provider().to_string();
+        replay(&name, &f, Arc::new(planner), Some(&provider)).await;
+        let bodies = seen.lock().unwrap().clone();
+        compare_calls(&name, chat_calls(&bodies), python_calls(&f), false);
+        ran += 1;
+    }
+    assert!(ran >= 20, "only {ran} scripted sessions ran over HTTP");
 }
 
 #[tokio::test]

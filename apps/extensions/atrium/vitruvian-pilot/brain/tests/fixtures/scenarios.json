@@ -183,5 +183,30 @@
       "2": "open_not_found: b",
       "3": "open_not_found: c"
     }
+  },
+  {
+    "name": "model_fails_first_turn",
+    "provider": "fake:script",
+    "replies": ["click 10 20"],
+    "text": "click the button",
+    "provider_error": {
+      "1": "HTTP 500 from api.example.com: upstream exploded"
+    }
+  },
+  {
+    "name": "model_fails_second_turn",
+    "provider": "fake:script",
+    "replies": ["click 10 20", "done \"ok\""],
+    "text": "click the button",
+    "provider_error": {
+      "2": "Anthropic error: overloaded_error"
+    }
+  },
+  {
+    "name": "norm1000_grid",
+    "provider": "fake:script",
+    "replies": ["click 500 500\nmove 1000 0", "done \"ok\""],
+    "text": "click the middle",
+    "space": "norm1000"
   }
 ]

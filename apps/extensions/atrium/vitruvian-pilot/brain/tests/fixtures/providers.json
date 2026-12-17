@@ -1,0 +1,2276 @@
+{
+  "image_jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k=",
+  "cases": [
+    {
+      "name": "openai_ok",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"response.created\"}\n\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"click 10 \"}\n\ndata: {\"type\": \"response.output_text.delta\", \"delta\": \"20\\n\"}\n\ndata: {\"type\": \"response.completed\", \"response\": {\"usage\": {\"input_tokens\": 120, \"output_tokens\": 9}}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "openai_http_401",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 401,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"message\": \"Incorrect API key provided\", \"type\": \"invalid_request_error\", \"code\": \"invalid_api_key\"}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 401 from 127.0.0.1: Incorrect API key provided (invalid_api_key)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openai_failed_event",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"response.output_text.delta\", \"delta\": \"click \"}\n\ndata: {\"type\": \"response.failed\", \"response\": {\"error\": {\"code\": \"server_error\", \"message\": \"The model crashed\"}}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": ["click "],
+      "error": "OpenAI Responses: response.failed: The model crashed (server_error)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openai_no_events",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/html",
+          "body": "<html>maintenance</html>"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "127.0.0.1 sent no stream events (reply type text/html)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "anthropic_ok",
+      "spec": "anthropic:claude-opus-5-5",
+      "vendor": "anthropic",
+      "key_env": "ANTHROPIC_API_KEY",
+      "provider_name": "anthropic:claude-opus-5-5",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 120}}}\n\ndata: {\"type\": \"content_block_start\", \"index\": 0, \"content_block\": {\"type\": \"text\", \"text\": \"\"}}\n\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"click 10 \"}}\n\ndata: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"20\\n\"}}\n\ndata: {\"type\": \"content_block_stop\", \"index\": 0}\n\ndata: {\"type\": \"message_delta\", \"usage\": {\"output_tokens\": 9}}\n\ndata: {\"type\": \"message_stop\"}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/messages",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-api-key": "test-key-anthropic",
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "content-length": "1110"
+          },
+          "body": {
+            "model": "claude-opus-5-5",
+            "max_tokens": 600,
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "system": "SYSTEM PROMPT"
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "anthropic_error_event",
+      "spec": "anthropic:claude-opus-5-5",
+      "vendor": "anthropic",
+      "key_env": "ANTHROPIC_API_KEY",
+      "provider_name": "anthropic:claude-opus-5-5",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"message_start\", \"message\": {\"usage\": {\"input_tokens\": 1}}}\n\ndata: {\"type\": \"error\", \"error\": {\"type\": \"overloaded_error\", \"message\": \"Overloaded\"}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/messages",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-api-key": "test-key-anthropic",
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "content-length": "1110"
+          },
+          "body": {
+            "model": "claude-opus-5-5",
+            "max_tokens": 600,
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "system": "SYSTEM PROMPT"
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "Anthropic error: overloaded_error",
+      "input_tokens": 1,
+      "output_tokens": null
+    },
+    {
+      "name": "anthropic_cut_short",
+      "spec": "anthropic:claude-opus-5-5",
+      "vendor": "anthropic",
+      "key_env": "ANTHROPIC_API_KEY",
+      "provider_name": "anthropic:claude-opus-5-5",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"content_block_delta\", \"index\": 0, \"delta\": {\"type\": \"text_delta\", \"text\": \"click\"}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/messages",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-api-key": "test-key-anthropic",
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "content-length": "1110"
+          },
+          "body": {
+            "model": "claude-opus-5-5",
+            "max_tokens": 600,
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "system": "SYSTEM PROMPT"
+          }
+        }
+      ],
+      "deltas": ["click"],
+      "error": "Anthropic stream ended before message_stop",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_ok",
+      "spec": "gemini:gemini-4-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-4-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"thinking...\", \"thought\": true}, {\"text\": \"click 10 \"}]}}]}\n\ndata: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"20\\n\"}]}}], \"usageMetadata\": {\"promptTokenCount\": 120, \"candidatesTokenCount\": 9}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1144"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "low"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "gemini_retry_without_thinking",
+      "spec": "gemini:gemini-4-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-4-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 400,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"code\": 400, \"message\": \"thinking level not supported\", \"status\": \"INVALID_ARGUMENT\"}}"
+        },
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"done \\\"ok\\\"\\n\"}]}}]}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1144"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "low"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1103"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["done \"ok\"\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_2_flash_budget",
+      "spec": "gemini:gemini-2.5-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-2.5-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"move 1 1\\n\"}]}}]}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1141"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingBudget": 0
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["move 1 1\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openrouter_ok",
+      "spec": "openrouter:google/gemini-3.1-flash-lite",
+      "vendor": "openrouter",
+      "key_env": "OPENROUTER_API_KEY",
+      "provider_name": "openrouter:google/gemini-3.1-flash-lite",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"role\": \"assistant\", \"content\": \"\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"click 10 \"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"20\\ndone \\\"ok\\\"\\n\"}}]}\n\ndata: {\"choices\": [], \"usage\": {\"prompt_tokens\": 120, \"completion_tokens\": 9}}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openrouter",
+            "x-title": "Freefall",
+            "content-length": "1242"
+          },
+          "body": {
+            "model": "google/gemini-3.1-flash-lite",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "reasoning": {
+              "enabled": false
+            },
+            "usage": {
+              "include": true
+            }
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\ndone \"ok\"\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "openrouter_error_event",
+      "spec": "openrouter:qwen/qwen2.5-vl-72b-instruct",
+      "vendor": "openrouter",
+      "key_env": "OPENROUTER_API_KEY",
+      "provider_name": "openrouter:qwen/qwen2.5-vl-72b-instruct",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"error\": {\"message\": \"Provider returned error\", \"code\": 502}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openrouter",
+            "x-title": "Freefall",
+            "content-length": "1242"
+          },
+          "body": {
+            "model": "qwen/qwen2.5-vl-72b-instruct",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "reasoning": {
+              "enabled": false
+            },
+            "usage": {
+              "include": true
+            }
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "openrouter error: Provider returned error",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "deepseek_ok",
+      "spec": "deepseek:deepseek-flash",
+      "vendor": "deepseek",
+      "key_env": "DEEPSEEK_API_KEY",
+      "provider_name": "deepseek:deepseek-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"role\": \"assistant\", \"content\": \"\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"click 10 \"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"20\\ndone \\\"ok\\\"\\n\"}}]}\n\ndata: {\"choices\": [], \"usage\": {\"prompt_tokens\": 120, \"completion_tokens\": 9}}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-deepseek",
+            "content-length": "1204"
+          },
+          "body": {
+            "model": "deepseek-flash",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "thinking": {
+              "type": "disabled"
+            }
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\ndone \"ok\"\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "ollama_ok",
+      "spec": "ollama:qwen3-vl:8b",
+      "vendor": "ollama",
+      "key_env": null,
+      "provider_name": "ollama:qwen3-vl:8b",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"role\": \"assistant\", \"content\": \"\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"click 10 \"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"20\\ndone \\\"ok\\\"\\n\"}}]}\n\ndata: {\"choices\": [], \"usage\": {\"prompt_tokens\": 120, \"completion_tokens\": 9}}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "content-length": "1210"
+          },
+          "body": {
+            "model": "qwen3-vl:8b",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "reasoning_effort": "none",
+            "think": false
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\ndone \"ok\"\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "lmstudio_ok",
+      "spec": "lmstudio:qwen2.5-vl-7b",
+      "vendor": "lmstudio",
+      "key_env": null,
+      "provider_name": "lmstudio:qwen2.5-vl-7b",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"role\": \"assistant\", \"content\": \"\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"click 10 \"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"20\\ndone \\\"ok\\\"\\n\"}}]}\n\ndata: {\"choices\": [], \"usage\": {\"prompt_tokens\": 120, \"completion_tokens\": 9}}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "content-length": "1172"
+          },
+          "body": {
+            "model": "qwen2.5-vl-7b",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\ndone \"ok\"\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "openai_key_echoed",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 401,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"message\": \"Incorrect API key provided: test-key-openai. You can find your API key at https://platform.openai.com/account/api-keys.\", \"type\": \"invalid_request_error\", \"code\": \"invalid_api_key\"}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 401 from 127.0.0.1: Incorrect API key provided: [redacted]. You can find your API key at https://platform.openai.com/…. (invalid_api_key)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openai_bad_json",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {not json\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "127.0.0.1 sent a reply that is not valid JSON",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openai_cut_short",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"response.output_text.delta\", \"delta\": \"click 1 2\"}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": ["click 1 2"],
+      "error": "Responses stream ended prematurely",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openai_done_marker",
+      "spec": "openai:gpt-6-luna",
+      "vendor": "openai",
+      "key_env": "OPENAI_API_KEY",
+      "provider_name": "openai:gpt-6-luna",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"type\": \"response.output_text.delta\", \"delta\": \"wait 1\\n\"}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/responses",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "python-httpx/0.29.0",
+            "authorization": "Bearer test-key-openai",
+            "content-length": "1129",
+            "content-type": "application/json"
+          },
+          "body": {
+            "model": "gpt-6-luna",
+            "input": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "input_text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  },
+                  {
+                    "type": "input_image",
+                    "image_url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "store": false,
+            "max_output_tokens": 600
+          }
+        }
+      ],
+      "deltas": ["wait 1\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "anthropic_no_key",
+      "spec": "claude:claude-opus-5-5",
+      "vendor": "anthropic",
+      "key_env": "-",
+      "provider_name": "anthropic:claude-opus-5-5",
+      "coordinate_space": "pixels",
+      "replies": [],
+      "requests": [],
+      "deltas": [],
+      "error": "no Anthropic API key (set ANTHROPIC_API_KEY)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "anthropic_http_429",
+      "spec": "anthropic:claude-opus-5-5",
+      "vendor": "anthropic",
+      "key_env": "ANTHROPIC_API_KEY",
+      "provider_name": "anthropic:claude-opus-5-5",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 429,
+          "content_type": "application/json",
+          "body": "{\"type\": \"error\", \"error\": {\"type\": \"rate_limit_error\", \"message\": \"Number of request tokens has exceeded your per-minute rate limit\"}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/messages",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-api-key": "test-key-anthropic",
+            "anthropic-version": "2023-06-01",
+            "content-type": "application/json",
+            "content-length": "1110"
+          },
+          "body": {
+            "model": "claude-opus-5-5",
+            "max_tokens": 600,
+            "messages": [
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "system": "SYSTEM PROMPT"
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 429 from 127.0.0.1: Number of request tokens has exceeded your per-minute rate limit",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_error_event",
+      "spec": "google:gemini-3-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-3-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"error\": {\"code\": 429, \"status\": \"RESOURCE_EXHAUSTED\", \"message\": \"Quota exceeded for quota metric 'Generate Content API requests per minute'\"}}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-3-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1148"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "minimal"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "Gemini error: RESOURCE_EXHAUSTED: Quota exceeded for quota metric 'Generate Content API requests per minute'",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_models_prefix",
+      "spec": "gemini:models/gemini-3-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-3-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"wait 1\\n\"}]}}]}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-3-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1148"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "minimal"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["wait 1\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_38_flash",
+      "spec": "gemini:gemini-3.8-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-3.8-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"wait 1\\n\"}]}}]}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1144"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "low"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["wait 1\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_pro_no_thinking",
+      "spec": "gemini:gemini-2.5-pro",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-2.5-pro",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"candidates\": [{\"content\": {\"parts\": [{\"text\": \"wait 1\\n\"}]}}]}\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1103"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": ["wait 1\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_400_twice",
+      "spec": "gemini:gemini-4-flash",
+      "vendor": "gemini",
+      "key_env": "GEMINI_API_KEY",
+      "provider_name": "gemini:gemini-4-flash",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 400,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"code\": 400, \"message\": \"bad thinking\", \"status\": \"INVALID_ARGUMENT\"}}"
+        },
+        {
+          "status": 400,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"code\": 400, \"message\": \"still bad\", \"status\": \"INVALID_ARGUMENT\"}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1144"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2,
+              "thinkingConfig": {
+                "thinkingLevel": "low"
+              }
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "method": "POST",
+          "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "x-goog-api-key": "test-key-gemini",
+            "content-type": "application/json",
+            "content-length": "1103"
+          },
+          "body": {
+            "contents": [
+              {
+                "role": "user",
+                "parts": [
+                  {
+                    "inline_data": {
+                      "mime_type": "image/jpeg",
+                      "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "generationConfig": {
+              "maxOutputTokens": 600,
+              "temperature": 0.2
+            },
+            "systemInstruction": {
+              "parts": [
+                {
+                  "text": "SYSTEM PROMPT"
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 400 from 127.0.0.1: still bad (400)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "gemini_no_key",
+      "spec": "gemini:gemini-4-flash",
+      "vendor": "gemini",
+      "key_env": "-",
+      "provider_name": "gemini:gemini-4-flash",
+      "coordinate_space": "norm1000",
+      "replies": [],
+      "requests": [],
+      "deltas": [],
+      "error": "no Gemini API key (set GEMINI_API_KEY)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openrouter_no_key",
+      "spec": "openrouter:google/gemini-3.1-flash-lite",
+      "vendor": "openrouter",
+      "key_env": "-",
+      "provider_name": "openrouter:google/gemini-3.1-flash-lite",
+      "coordinate_space": "norm1000",
+      "replies": [],
+      "requests": [],
+      "deltas": [],
+      "error": "no OpenRouter API key (set OPENROUTER_API_KEY)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "openrouter_qwen3_space",
+      "spec": "openrouter:qwen/qwen3-vl-235b-a22b-instruct",
+      "vendor": "openrouter",
+      "key_env": "OPENROUTER_API_KEY",
+      "provider_name": "openrouter:qwen/qwen3-vl-235b-a22b-instruct",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"role\": \"assistant\", \"content\": \"\"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"click 10 \"}}]}\n\ndata: {\"choices\": [{\"delta\": {\"content\": \"20\\ndone \\\"ok\\\"\\n\"}}]}\n\ndata: {\"choices\": [], \"usage\": {\"prompt_tokens\": 120, \"completion_tokens\": 9}}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openrouter",
+            "x-title": "Freefall",
+            "content-length": "1246"
+          },
+          "body": {
+            "model": "qwen/qwen3-vl-235b-a22b-instruct",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "reasoning": {
+              "enabled": false
+            },
+            "usage": {
+              "include": true
+            }
+          }
+        }
+      ],
+      "deltas": ["click 10 ", "20\ndone \"ok\"\n"],
+      "error": null,
+      "input_tokens": 120,
+      "output_tokens": 9
+    },
+    {
+      "name": "openrouter_long_token_error",
+      "spec": "openrouter:google/gemini-3.1-flash-lite",
+      "vendor": "openrouter",
+      "key_env": "OPENROUTER_API_KEY",
+      "provider_name": "openrouter:google/gemini-3.1-flash-lite",
+      "coordinate_space": "norm1000",
+      "replies": [
+        {
+          "status": 403,
+          "content_type": "application/json",
+          "body": "{\"error\": {\"message\": \"Key sk-or-v1-9f8e7d6c5b4a39281706f5e4d3c2b1a0 is disabled; request id req_abc123XYZ\", \"code\": 403}}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openrouter",
+            "x-title": "Freefall",
+            "content-length": "1242"
+          },
+          "body": {
+            "model": "google/gemini-3.1-flash-lite",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            },
+            "reasoning": {
+              "enabled": false
+            },
+            "usage": {
+              "include": true
+            }
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 403 from 127.0.0.1: Key [redacted] is disabled; request id req_abc123XYZ (403)",
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "compatible_split_json",
+      "spec": "vllm:qwen2.5-vl-7b",
+      "vendor": "vllm",
+      "key_env": null,
+      "provider_name": "vllm:qwen2.5-vl-7b",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\":\ndata: {\"content\": \"click 3 4\\n\"}}]}\n\ndata: [DONE]\n\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "content-length": "1172"
+          },
+          "body": {
+            "model": "qwen2.5-vl-7b",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        }
+      ],
+      "deltas": ["click 3 4\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "compatible_no_separator",
+      "spec": "openai-compatible:my-model",
+      "vendor": "openai-compatible",
+      "key_env": "OPENAI_COMPATIBLE_API_KEY",
+      "provider_name": "openai-compatible:my-model",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 200,
+          "content_type": "text/event-stream",
+          "body": "data: {\"choices\": [{\"delta\": {\"content\": \"click 5 \"}}]}\ndata: {\"choices\": [{\"delta\": {\"content\": \"6\\n\"}}]}\n"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openai-compatible",
+            "content-length": "1167"
+          },
+          "body": {
+            "model": "my-model",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        }
+      ],
+      "deltas": ["click 5 ", "6\n"],
+      "error": null,
+      "input_tokens": null,
+      "output_tokens": null
+    },
+    {
+      "name": "compatible_http_500",
+      "spec": "openai-compatible:my-model",
+      "vendor": "openai-compatible",
+      "key_env": "OPENAI_COMPATIBLE_API_KEY",
+      "provider_name": "openai-compatible:my-model",
+      "coordinate_space": "pixels",
+      "replies": [
+        {
+          "status": 500,
+          "content_type": "application/json",
+          "body": "{\"error\": \"upstream exploded\"}"
+        }
+      ],
+      "requests": [
+        {
+          "method": "POST",
+          "path": "/v1/chat/completions",
+          "headers": {
+            "host": "127.0.0.1:57032",
+            "accept": "*/*",
+            "accept-encoding": "gzip, deflate",
+            "connection": "keep-alive",
+            "user-agent": "freefall/0.1",
+            "content-type": "application/json",
+            "authorization": "Bearer test-key-openai-compatible",
+            "content-length": "1167"
+          },
+          "body": {
+            "model": "my-model",
+            "messages": [
+              {
+                "role": "system",
+                "content": "SYSTEM PROMPT"
+              },
+              {
+                "role": "user",
+                "content": [
+                  {
+                    "type": "image_url",
+                    "image_url": {
+                      "url": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAAMABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCOiiivmj7A/9k="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "Task: click the button\nTurn 1 of 6."
+                  }
+                ]
+              }
+            ],
+            "stream": true,
+            "max_tokens": 600,
+            "temperature": 0.2,
+            "stream_options": {
+              "include_usage": true
+            }
+          }
+        }
+      ],
+      "deltas": [],
+      "error": "HTTP 500 from 127.0.0.1: upstream exploded",
+      "input_tokens": null,
+      "output_tokens": null
+    }
+  ],
+  "spec_errors": [
+    {
+      "spec": "foo:bar",
+      "error": "ValueError: unknown provider vendor 'foo'; known: anthropic, chatgpt, claude, codex, deepseek, fake, gemini, gemini-computer-use, gemini-live, google, lmstudio, ollama, openai, openai-compatible, openai-realtime, openai-responses, openrouter, realtime, vercel, vllm"
+    },
+    {
+      "spec": "openai",
+      "error": "ValueError: provider spec 'openai' needs a model, e.g. openai:<model>"
+    },
+    {
+      "spec": "openai:",
+      "error": "ValueError: provider spec 'openai:' needs a model, e.g. openai:<model>"
+    },
+    {
+      "spec": "vercel:openai/gpt-6",
+      "error": null
+    },
+    {
+      "spec": "openai-realtime:gpt-6",
+      "error": null
+    },
+    {
+      "spec": "gemini-live:x",
+      "error": null
+    },
+    {
+      "spec": "codex:",
+      "error": null
+    }
+  ],
+  "base_urls": [
+    {
+      "url": "https://api.example.com/v1",
+      "error": null
+    },
+    {
+      "url": "http://127.0.0.1:9/v1",
+      "error": null
+    },
+    {
+      "url": "http://localhost:11434/v1",
+      "error": null
+    },
+    {
+      "url": "http://[::1]:8000/v1",
+      "error": null
+    },
+    {
+      "url": "http://example.com/v1",
+      "error": "base URL for 'openai' uses cleartext http:// to 'example.com', which would send keys and screenshots unencrypted; use https://, an SSH tunnel to a local port, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1"
+    },
+    {
+      "url": "https://user:pw@example.com/v1",
+      "error": "base URL for 'openai' must not contain credentials"
+    },
+    {
+      "url": "ftp://example.com",
+      "error": "base URL for 'openai' must be an http:// or https:// URL"
+    },
+    {
+      "url": "not a url",
+      "error": "base URL for 'openai' must be an http:// or https:// URL"
+    },
+    {
+      "url": "https://:443/x",
+      "error": "base URL for 'openai' must be an http:// or https:// URL"
+    },
+    {
+      "url": "http://LOCALHOST./v1",
+      "error": null
+    },
+    {
+      "url": "http://192.168.1.5:8000/v1",
+      "error": "base URL for 'openai' uses cleartext http:// to '192.168.1.5', which would send keys and screenshots unencrypted; use https://, an SSH tunnel to a local port, or set FREEFALL_ALLOW_CLEARTEXT_BASE_URL=1"
+    }
+  ],
+  "redact_env": {
+    "OPENAI_API_KEY": "test-key-openai"
+  },
+  "redact": [
+    {
+      "text": "plain words and a model id google/gemini-3.1-flash-lite-preview",
+      "provider_text": "plain words and a model id google/gemini-3.1-flash-lite-preview",
+      "error_text": "RuntimeError: plain words and a model id google/gemini-3.1-flash-lite-preview"
+    },
+    {
+      "text": "HTTP 401 from api.openai.com: Incorrect API key provided: sk-proj-abcdEFGH1234ijklMNOP5678 (invalid_api_key)",
+      "provider_text": "HTTP 401 from api.openai.com: Incorrect API key provided: [redacted] (invalid_api_key)",
+      "error_text": "RuntimeError: HTTP 401 from api.openai.com: Incorrect API key provided: [redacted] (invalid_api_key)"
+    },
+    {
+      "text": "Authorization: Bearer abcdef1234567890 was refused",
+      "provider_text": "Authorization: Bearer [redacted] was refused",
+      "error_text": "RuntimeError: Authorization: Bearer [redacted] was refused"
+    },
+    {
+      "text": "authorization=Token deadbeefcafe1234 rejected",
+      "provider_text": "authorization=Token [redacted] rejected",
+      "error_text": "RuntimeError: authorization=Token [redacted] rejected"
+    },
+    {
+      "text": "header x-api-key: zyxw9876vuts5432 bad",
+      "provider_text": "header x-api-key: [redacted] bad",
+      "error_text": "RuntimeError: header x-api-key: [redacted] bad"
+    },
+    {
+      "text": "GET https://generativelanguage.googleapis.com/v1beta/models/x:streamGenerateContent?alt=sse&key=AIzaSyA1234567890abcdefghijklmnopqrstu failed",
+      "provider_text": "GET https://generativelanguage.googleapis.com/v1beta/models/x:streamGenerateContent?alt=sse&key=[redacted] failed",
+      "error_text": "RuntimeError: GET https://generativelanguage.googleapis.com/… failed"
+    },
+    {
+      "text": "AIzaSyA1234567890abcdefghijklmnopqrstu",
+      "provider_text": "[redacted]",
+      "error_text": "RuntimeError: [redacted]"
+    },
+    {
+      "text": "proxy http://bob:s3cr3tpass@proxy.local:3128 refused",
+      "provider_text": "proxy http://[redacted]@proxy.local:3128 refused",
+      "error_text": "RuntimeError: proxy http://proxy.local:3128 refused"
+    },
+    {
+      "text": "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.c2lnbmF0dXJlMTIz leaked",
+      "provider_text": "token [redacted] leaked",
+      "error_text": "RuntimeError: token [redacted] leaked"
+    },
+    {
+      "text": "request id req_011CQ2abcDEF345ghiJKL678 for support",
+      "provider_text": "request id req_011CQ2abcDEF345ghiJKL678 for support",
+      "error_text": "RuntimeError: request id req_011CQ2abcDEF345ghiJKL678 for support"
+    },
+    {
+      "text": "cf-ray 8f1a2b3c4d5e6f70-CDG and trace id 4bf92f3577b34da6a3ce929d0e0e4736",
+      "provider_text": "cf-ray 8f1a2b3c4d5e6f70-CDG and trace id 4bf92f3577b34da6a3ce929d0e0e4736",
+      "error_text": "RuntimeError: cf-ray 8f1a2b3c4d5e6f70-CDG and trace id 4bf92f3577b34da6a3ce929d0e0e4736"
+    },
+    {
+      "text": "masked gsk_ab12****************wxyz key",
+      "provider_text": "masked [redacted] key",
+      "error_text": "RuntimeError: masked gsk_ab12****************wxyz key"
+    },
+    {
+      "text": "AccountKey=Zm9vYmFyYmF6cXV4MTIzNDU2Nzg5MGFiY2RlZg== in a connection string",
+      "provider_text": "AccountKey=[redacted] in a connection string",
+      "error_text": "RuntimeError: AccountKey=[redacted] in a connection string"
+    },
+    {
+      "text": "an aws secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY here",
+      "provider_text": "an aws secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY here",
+      "error_text": "RuntimeError: an aws secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY here"
+    },
+    {
+      "text": "a uuid 123e4567-e89b-12d3-a456-426614174000 and date 2026-12-16T21:50:00Z",
+      "provider_text": "a uuid 123e4567-e89b-12d3-a456-426614174000 and date 2026-12-16T21:50:00Z",
+      "error_text": "RuntimeError: a uuid 123e4567-e89b-12d3-a456-426614174000 and date 2026-12-16T21:50:00Z"
+    },
+    {
+      "text": "path /v1beta/models/gemini-2.5-flash:streamGenerateContent stays",
+      "provider_text": "path /v1beta/models/gemini-2.5-flash:streamGenerateContent stays",
+      "error_text": "RuntimeError: path /v1beta/models/gemini-2.5-flash:streamGenerateContent stays"
+    },
+    {
+      "text": "xoxb-1234567890-abcdefghij slack token",
+      "provider_text": "[redacted] slack token",
+      "error_text": "RuntimeError: [redacted] slack token"
+    },
+    {
+      "text": "vck_abcdefghijklmnop1234 vercel",
+      "provider_text": "[redacted] vercel",
+      "error_text": "RuntimeError: [redacted] vercel"
+    },
+    {
+      "text": "test-key-openai echoed",
+      "provider_text": "[redacted] echoed",
+      "error_text": "RuntimeError: [redacted] echoed"
+    },
+    {
+      "text": "error at https://api.example.com/v1/chat/completions?x=1 (see https://docs.example.com/errors#429).",
+      "provider_text": "error at https://api.example.com/v1/chat/completions?x=1 (see https://docs.example.com/errors#429).",
+      "error_text": "RuntimeError: error at https://api.example.com/… (see https://docs.example.com/…)."
+    },
+    {
+      "text": "  many   spaces\nand\tnewlines  ",
+      "provider_text": "  many   spaces\nand\tnewlines  ",
+      "error_text": "RuntimeError: many spaces and newlines"
+    },
+    {
+      "text": "Signature=abcdef0123456789abcdef in sigv4",
+      "provider_text": "Signature=[redacted] in sigv4",
+      "error_text": "RuntimeError: Signature=[redacted] in sigv4"
+    },
+    {
+      "text": "",
+      "provider_text": "",
+      "error_text": "RuntimeError"
+    }
+  ]
+}

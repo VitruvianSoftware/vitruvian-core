@@ -31,7 +31,9 @@ same events and the same model calls.
 scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
                   "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead),
                   "frame": "pattern" (optional: a coloured screen instead of a white one),
-                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error)}]
+                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error),
+                  "provider_error": {"N": "text"} (optional: the N-th model call raises ProviderError(text)),
+                  "space": "norm1000" (optional: the model writes 0-1000 grid coordinates)}]
 """
 
 import asyncio
@@ -57,6 +59,16 @@ CALLS: list = []
 _stream = fake.FakeProvider.stream
 
 
+FAIL_AT: dict = {}  # model call number -> ProviderError text (scenario "provider_error")
+
+
+async def failing_stream(text):
+    from freefall.providers.base import ProviderError
+
+    raise ProviderError(text)
+    yield ""  # an async generator, as a provider's stream is
+
+
 def recording_stream(self, messages, *, images=(), **kw):
     CALLS.append(
         {
@@ -72,6 +84,8 @@ def recording_stream(self, messages, *, images=(), **kw):
             ],
         }
     )
+    if (text := FAIL_AT.get(len(CALLS))) is not None:
+        return failing_stream(text)
     return _stream(self, messages, images=images, **kw)
 
 
@@ -117,7 +131,18 @@ async def record(sc):
         os.environ.pop("FREEFALL_FAKE_SCRIPT_FILE", None)
     ws = FakeWS()
     sent = []
-    s = Session(Config(provider=sc["provider"], decider="fake", stt="fake:search"), ws)
+    FAIL_AT.clear()
+    FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
+    space = sc.get("space", "auto")
+    s = Session(
+        Config(
+            provider=sc["provider"],
+            decider="fake",
+            stt="fake:search",
+            coordinate_space=space,
+        ),
+        ws,
+    )
 
     async def say(kind, **data):
         env = {
