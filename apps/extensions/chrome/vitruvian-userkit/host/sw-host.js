@@ -72,6 +72,26 @@
     real.tabs.onRemoved.addListener((tabId) => badges.delete(tabId));
   }
 
+  // Host-only queries from Userkit's own pages (shell.js). Tenant listeners
+  // never see messages carrying HOST_KEY (filtered in tenant-chrome.js).
+  if (real.runtime && real.runtime.onMessage) {
+    real.runtime.onMessage.addListener((msg, _sender, respond) => {
+      if (!msg || typeof msg !== "object" || !(HOST in msg)) return;
+      if (msg[HOST] === "get-tab-badges") {
+        const tabId = msg.tabId ?? null;
+        const counts = {};
+        for (const t of config.tenants) {
+          counts[t.id] =
+            (tabId != null ? badges.get(tabId)?.get(t.id) : undefined) ??
+            badges.get("global")?.get(t.id) ??
+            "";
+        }
+        respond(counts);
+        return false;
+      }
+    });
+  }
+
   function tenantAction(tenant, realAction) {
     if (!realAction) return realAction;
     const ignored = () => Promise.resolve();

@@ -30,6 +30,20 @@
 use std::fs;
 use std::path::PathBuf;
 
+/// A folder for one test, never shared: the process id and a per-call
+/// counter keep copies of a test that run at once (Bazel's
+/// --runs_per_test, or two test threads) out of each other's files.
+fn scratch_dir(name: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let base = std::env::var_os("TEST_TMPDIR")
+        .filter(|dir| !dir.is_empty())
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    base.join(format!("{name}-{}-{n}", std::process::id()))
+}
+
 const PKG: &str = "apps/desktop/vitruvian-speaker";
 
 const KIT_WITH_WAKER: (u32, u32, u32) = (1, 1, 0);
@@ -280,7 +294,7 @@ fn test_semver_parsing() {
 #[test]
 fn test_version_line_extraction() {
     let content = "let version = \"3.48.0\" // x-release-please-version";
-    let dir = std::env::temp_dir().join("hs-version-test");
+    let dir = scratch_dir("hs-version-test");
     let _ = fs::create_dir_all(&dir);
     let path = dir.join("Version.swift");
     fs::write(&path, content).unwrap();

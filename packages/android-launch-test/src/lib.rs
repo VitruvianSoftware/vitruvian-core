@@ -37,15 +37,35 @@ use std::process::Command;
 use std::thread;
 use std::time::{Duration, Instant};
 
+/// Looks up one environment variable by name.
+///
+/// The lookups below take one of these instead of reading the process
+/// environment, so tests can hand in their own values. Rust runs a crate's
+/// tests as threads of one process, and the environment belongs to the
+/// whole process, so tests that set real variables overwrite each other's
+/// values mid-run.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The real process environment.
+pub fn process_env(key: &str) -> Option<String> {
+    env::var(key).ok()
+}
+
 pub fn rlocation(runfile: &str) -> Option<PathBuf> {
-    if let Ok(runfiles_dir) = env::var("RUNFILES_DIR") {
+    rlocation_with_env(runfile, &process_env)
+}
+
+/// [`rlocation`], reading `RUNFILES_DIR` and `RUNFILES_MANIFEST_FILE`
+/// through `env` instead of the process environment.
+pub fn rlocation_with_env(runfile: &str, env: EnvLookup) -> Option<PathBuf> {
+    if let Some(runfiles_dir) = env("RUNFILES_DIR") {
         let candidate = PathBuf::from(&runfiles_dir).join(runfile);
         if candidate.is_file() {
             return Some(candidate);
         }
     }
 
-    if let Ok(manifest_file) = env::var("RUNFILES_MANIFEST_FILE") {
+    if let Some(manifest_file) = env("RUNFILES_MANIFEST_FILE") {
         if let Ok(content) = fs::read_to_string(&manifest_file) {
             let prefix = format!("{} ", runfile);
             for line in content.lines() {
@@ -63,15 +83,24 @@ pub fn rlocation(runfile: &str) -> Option<PathBuf> {
 }
 
 pub fn find_adb_path<F: Fn(&Path) -> bool>(is_executable: F) -> Option<PathBuf> {
-    if let Ok(adb) = env::var("ADB") {
+    find_adb_path_with_env(is_executable, &process_env)
+}
+
+/// [`find_adb_path`], reading `ADB`, `PATH`, `HOME`, `ANDROID_HOME` and
+/// `ANDROID_SDK_ROOT` through `env` instead of the process environment.
+pub fn find_adb_path_with_env<F: Fn(&Path) -> bool>(
+    is_executable: F,
+    env: EnvLookup,
+) -> Option<PathBuf> {
+    if let Some(adb) = env("ADB") {
         let p = PathBuf::from(&adb);
         if is_executable(&p) {
             return Some(p);
         }
     }
 
-    if let Ok(path_var) = env::var("PATH") {
-        for dir in env::split_paths(&path_var) {
+    if let Some(path_var) = env("PATH") {
+        for dir in std::env::split_paths(&path_var) {
             let candidate = dir.join("adb");
             if is_executable(&candidate) {
                 return Some(candidate);
@@ -79,14 +108,12 @@ pub fn find_adb_path<F: Fn(&Path) -> bool>(is_executable: F) -> Option<PathBuf> 
         }
     }
 
-    let home = env::var("HOME").unwrap_or_default();
+    let home = env("HOME").unwrap_or_default();
     let candidates: Vec<PathBuf> = vec![
-        env::var("ANDROID_HOME")
-            .ok()
+        env("ANDROID_HOME")
             .filter(|s| !s.is_empty())
             .map(|s| PathBuf::from(s).join("platform-tools/adb")),
-        env::var("ANDROID_SDK_ROOT")
-            .ok()
+        env("ANDROID_SDK_ROOT")
             .filter(|s| !s.is_empty())
             .map(|s| PathBuf::from(s).join("platform-tools/adb")),
         if !home.is_empty() {
@@ -789,27 +816,42 @@ pub fn run(_args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::{Mutex, MutexGuard};
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    /// A stand-in environment holding exactly `pairs`, so a test never
+    /// reads or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
 
-    fn lock_env() -> MutexGuard<'static, ()> {
-        ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    /// A fresh, empty folder for one test. Bazel runs several copies of
+    /// this test binary at once (for example with --runs_per_test), so the
+    /// name carries the process id and the folder sits under Bazel's
+    /// per-test temp dir when there is one.
+    fn scratch_dir(name: &str) -> PathBuf {
+        let base = env::var("TEST_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| env::temp_dir());
+        let dir = base.join(format!("launch_test_{name}_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
     fn rlocation_via_runfiles_dir() {
-        let _g = lock_env();
-        let dir = env::temp_dir().join("launch_test_rlocation");
-        let _ = fs::create_dir_all(&dir);
+        let dir = scratch_dir("rlocation");
         let target = dir.join("my_runfile.txt");
         fs::write(&target, "content").unwrap();
 
-        env::set_var("RUNFILES_DIR", dir.to_str().unwrap());
-        let result = rlocation("my_runfile.txt");
-        env::remove_var("RUNFILES_DIR");
+        let env = fake_env(&[("RUNFILES_DIR", dir.to_str().unwrap())]);
+        let result = rlocation_with_env("my_runfile.txt", &env);
 
         assert_eq!(result, Some(target));
         let _ = fs::remove_dir_all(&dir);
@@ -817,19 +859,15 @@ mod tests {
 
     #[test]
     fn rlocation_via_manifest() {
-        let _g = lock_env();
-        let dir = env::temp_dir().join("launch_test_manifest");
-        let _ = fs::create_dir_all(&dir);
+        let dir = scratch_dir("manifest");
         let real_file = dir.join("real.apk");
         fs::write(&real_file, "apk data").unwrap();
 
         let manifest = dir.join("manifest.txt");
         fs::write(&manifest, format!("some/runfile {}", real_file.display())).unwrap();
 
-        env::remove_var("RUNFILES_DIR");
-        env::set_var("RUNFILES_MANIFEST_FILE", manifest.to_str().unwrap());
-        let result = rlocation("some/runfile");
-        env::remove_var("RUNFILES_MANIFEST_FILE");
+        let env = fake_env(&[("RUNFILES_MANIFEST_FILE", manifest.to_str().unwrap())]);
+        let result = rlocation_with_env("some/runfile", &env);
 
         assert_eq!(result, Some(real_file));
         let _ = fs::remove_dir_all(&dir);
@@ -837,71 +875,44 @@ mod tests {
 
     #[test]
     fn rlocation_missing_returns_none() {
-        let _g = lock_env();
-        env::remove_var("RUNFILES_DIR");
-        env::remove_var("RUNFILES_MANIFEST_FILE");
-        assert_eq!(rlocation("nonexistent"), None);
+        assert_eq!(rlocation_with_env("nonexistent", &fake_env(&[])), None);
     }
 
     #[test]
     fn find_adb_from_adb_env() {
-        let _g = lock_env();
-        env::remove_var("ADB");
-        let found = find_adb_path(|p| p == Path::new("/custom/adb"));
+        let found = find_adb_path_with_env(|p| p == Path::new("/custom/adb"), &fake_env(&[]));
         assert_eq!(found, None);
 
-        env::set_var("ADB", "/custom/adb");
-        let found = find_adb_path(|p| p == Path::new("/custom/adb"));
-        env::remove_var("ADB");
+        let env = fake_env(&[("ADB", "/custom/adb")]);
+        let found = find_adb_path_with_env(|p| p == Path::new("/custom/adb"), &env);
         assert_eq!(found, Some(PathBuf::from("/custom/adb")));
     }
 
     #[test]
+    fn find_adb_from_path() {
+        let env = fake_env(&[("PATH", "/nope:/tools/bin")]);
+        let found = find_adb_path_with_env(|p| p == Path::new("/tools/bin/adb"), &env);
+        assert_eq!(found, Some(PathBuf::from("/tools/bin/adb")));
+    }
+
+    #[test]
     fn find_adb_from_android_home() {
-        let _g = lock_env();
-        env::remove_var("ADB");
-        let saved_path = env::var("PATH").unwrap_or_default();
-        env::set_var("PATH", "");
-        env::set_var("ANDROID_HOME", "/sdk");
-        env::remove_var("ANDROID_SDK_ROOT");
-
-        let found = find_adb_path(|p| p == Path::new("/sdk/platform-tools/adb"));
-        env::set_var("PATH", &saved_path);
-        env::remove_var("ANDROID_HOME");
-
+        let env = fake_env(&[("PATH", ""), ("ANDROID_HOME", "/sdk")]);
+        let found = find_adb_path_with_env(|p| p == Path::new("/sdk/platform-tools/adb"), &env);
         assert_eq!(found, Some(PathBuf::from("/sdk/platform-tools/adb")));
     }
 
     #[test]
     fn find_adb_homebrew_fallback() {
-        let _g = lock_env();
-        env::remove_var("ADB");
-        let saved_path = env::var("PATH").unwrap_or_default();
-        env::set_var("PATH", "");
-        env::remove_var("ANDROID_HOME");
-        env::remove_var("ANDROID_SDK_ROOT");
-
-        let found = find_adb_path(|p| p == Path::new("/opt/homebrew/bin/adb"));
-        env::set_var("PATH", &saved_path);
-
+        let env = fake_env(&[("PATH", "")]);
+        let found = find_adb_path_with_env(|p| p == Path::new("/opt/homebrew/bin/adb"), &env);
         assert_eq!(found, Some(PathBuf::from("/opt/homebrew/bin/adb")));
     }
 
     #[test]
     fn find_adb_nothing_found() {
-        let _g = lock_env();
-        env::remove_var("ADB");
-        let saved_path = env::var("PATH").unwrap_or_default();
-        env::set_var("PATH", "");
-        env::remove_var("ANDROID_HOME");
-        env::remove_var("ANDROID_SDK_ROOT");
-        let saved_home = env::var("HOME").unwrap_or_default();
-        env::set_var("HOME", "/nonexistent");
-
-        let found = find_adb_path(|_| false);
-        env::set_var("PATH", &saved_path);
-        env::set_var("HOME", &saved_home);
-
+        let env = fake_env(&[("PATH", ""), ("HOME", "/nonexistent")]);
+        let found = find_adb_path_with_env(|_| false, &env);
         assert_eq!(found, None);
     }
 

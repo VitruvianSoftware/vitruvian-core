@@ -30,7 +30,18 @@ const ANDROID_HOME_CANDIDATES: &[&str] = &[
 ];
 
 pub fn detect_android_home() -> Option<String> {
-    if let Ok(val) = env::var("ANDROID_HOME") {
+    detect_android_home_with_env(&|key| env::var(key).ok())
+}
+
+/// Same as [`detect_android_home`], but reads `ANDROID_HOME` and `HOME`
+/// through `env` instead of the process environment.
+///
+/// Rust runs a crate's tests as threads of one process, and the environment
+/// belongs to the whole process, so a test that set the real variables could
+/// change what another test running at the same time sees. Tests pass their
+/// own lookup here instead.
+pub fn detect_android_home_with_env(env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+    if let Some(val) = env("ANDROID_HOME") {
         if !val.is_empty() {
             return Some(val);
         }
@@ -40,7 +51,7 @@ pub fn detect_android_home() -> Option<String> {
             return Some(cand.to_string());
         }
     }
-    if let Ok(home) = env::var("HOME") {
+    if let Some(home) = env("HOME") {
         let user_sdk = format!("{}/Library/Android/sdk", home);
         if Path::new(&user_sdk).join("platforms").is_dir() {
             return Some(user_sdk);
@@ -196,27 +207,29 @@ mod tests {
         assert_eq!(args, vec!["-s", "emulator-5554"]);
     }
 
+    /// A stand-in environment holding exactly `pairs`, so a test never reads
+    /// or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: std::collections::HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
+
     #[test]
     fn detect_android_home_from_env() {
-        let prev = env::var("ANDROID_HOME").ok();
-        env::set_var("ANDROID_HOME", "/tmp/fake-sdk");
-        let result = detect_android_home();
-        match prev {
-            Some(v) => env::set_var("ANDROID_HOME", v),
-            None => env::remove_var("ANDROID_HOME"),
-        }
-        assert_eq!(result, Some("/tmp/fake-sdk".to_string()));
+        let env = fake_env(&[("ANDROID_HOME", "/tmp/fake-sdk")]);
+        assert_eq!(
+            detect_android_home_with_env(&env),
+            Some("/tmp/fake-sdk".to_string())
+        );
     }
 
     #[test]
     fn detect_android_home_empty_env_falls_through() {
-        let prev = env::var("ANDROID_HOME").ok();
-        env::set_var("ANDROID_HOME", "");
-        let result = detect_android_home();
-        match prev {
-            Some(v) => env::set_var("ANDROID_HOME", v),
-            None => env::remove_var("ANDROID_HOME"),
-        }
+        let env = fake_env(&[("ANDROID_HOME", "")]);
+        let result = detect_android_home_with_env(&env);
         // Result depends on filesystem; just verify it didn't return empty string
         if let Some(ref v) = result {
             assert!(!v.is_empty());

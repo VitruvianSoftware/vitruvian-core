@@ -59,8 +59,11 @@ Courier, when it is installed. Read only.\n\
 - Diagnostics (vrelay_*): check on vrelay itself (vrelay_status, \
 vrelay_version, vrelay_log_tail). They only read.\n\
 - The relay's own tools, answered by the relay and never sent to a computer: \
-list_devices, relay_help, check_request, and, when the person has set up \
-GitHub pushes, wait_for_status and recent_status (CI runs and releases).",
+list_devices, relay_help, who_am_i, get_tool_result, list_remote_tool_calls, \
+check_request, the help tools (search_remote_support, \
+read_remote_support_article, report_remote_support_outcome) and, when the \
+person has set up GitHub pushes, wait_for_status and recent_status (CI runs \
+and releases).",
     },
     Section {
         names: &["devices", "computers", "device"],
@@ -77,27 +80,36 @@ person's, or that does not exist, gets the same plain \"no match\" answer; an \
 empty `device` is an error, not \"this computer\". If two of the person's \
 computers share a name, use the id.\n\
 - `device` applies only to the computer's own tools. The relay's own tools \
-(list_devices, relay_help, check_request, wait_for_status, recent_status) \
-ignore it; check_request finds a request on any of the person's computers by \
-itself.\n\
+(list_devices, relay_help, who_am_i, get_tool_result, check_request, \
+wait_for_status, recent_status) ignore it; get_tool_result finds a call on any \
+of the person's computers by itself.\n\
 - An offline computer answers \"offline\" with when it was last seen; wait or \
 choose another.",
     },
     Section {
-        names: &["approvals", "approval", "check_request", "permissions"],
-        heading: "Approvals and check_request",
+        names: &[
+            "approvals",
+            "approval",
+            "check_request",
+            "get_tool_result",
+            "permissions",
+        ],
+        heading: "Approvals and long calls",
         body: "By default reads run at once and anything else (a write, a \
 move, a terminal command) shows an Allow / Deny dialog on the computer. The \
 person's rules can ask less often.\n\
 - If the person has not answered after about 10 seconds, the reply says \
-\"Waiting for you to allow this\" and gives a request_id. Tell the person to \
-look at that computer, then call check_request with the request_id to get the \
-result (it waits a few seconds each time). Do not send the same call again; \
-check_request is how you collect it.\n\
-- If nobody answers within 60 seconds the request is cancelled.\n\
-- A request belongs to the person, so check_request finds it whichever \
-computer it was sent to. A request_id that has finished, expired or is not \
-theirs gets the same answer: send the original request again.",
+\"Waiting for you to allow this\" and gives a call_id. Tell the person to \
+look at that computer, then call get_tool_result with the call_id to get the \
+result (it waits a few seconds each time). Do not send the same call again.\n\
+- A call still going after about 12 seconds answers \"Still running\" with a \
+call_id: collect it the same way. list_remote_tool_calls lists the ones held.\n\
+- If nobody answers a dialog within 60 seconds the request is cancelled. A \
+result is held 5 minutes after it finishes.\n\
+- A call belongs to the person, so get_tool_result finds it whichever \
+computer it was sent to. A call_id that has finished, expired or is not \
+theirs gets the same answer: send the original request again. check_request \
+with request_id still works too.",
     },
     Section {
         names: &["jobs", "job", "background"],
@@ -111,7 +123,10 @@ the same `device` argument picks the computer.",
     Section {
         names: &["docs", "documentation", "help"],
         heading: "Where the docs are",
-        body: "In the vitruvian-core repository: \
+        body: "For help with the relay itself (connecting a computer, offline, Claude or \
+Gemini setup, approvals, rules, limits), call search_remote_support with a few \
+words; it works with every computer offline. The same articles are public at \
+/help on this relay. More detail is in the vitruvian-core repository: \
 apps/suites/vitruvian-relay/README.md (overview), \
 apps/suites/vitruvian-relay/ARCHITECTURE.md (how a request travels and who \
 decides what), apps/suites/vitruvian-relay/relay/README.md (the relay's \
@@ -165,7 +180,27 @@ mod tests {
         assert!(devices.contains("list_devices") && devices.contains("`device`"));
         assert!(!devices.contains("Background jobs"));
         assert!(help_text(Some("approvals")).contains("check_request"));
+        let approvals = help_text(Some("get_tool_result"));
+        assert!(approvals.contains("get_tool_result") && approvals.contains("Still running"));
+        assert!(help_text(Some("tools")).contains("who_am_i"));
         assert!(help_text(Some("JOBS")).contains("job_start"));
+    }
+
+    #[test]
+    fn the_docs_section_points_at_the_help_centre_and_its_search_tool() {
+        let docs = help_text(Some("docs"));
+        assert!(
+            docs.contains("/help") && docs.contains("search_remote_support"),
+            "{docs}"
+        );
+        let tools = help_text(Some("tools"));
+        for name in [
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome",
+        ] {
+            assert!(tools.contains(name), "{name}");
+        }
     }
 
     #[test]

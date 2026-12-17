@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.88](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.87...vitruvian-remote-v0.1.88) (2026-12-16)
+
+
+### Features
+
+* **vitruvian-remote:** mirror the phone on the Mac while it stays locked ([#6708](https://github.com/VitruvianSoftware/vitruvian-core/issues/6708)) ([763cd2e](https://github.com/VitruvianSoftware/vitruvian-core/commit/763cd2e0ccc57f4b4c4fe5b9107d6ec12061602a))
+
 ## [0.1.87](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.86...vitruvian-remote-v0.1.87) (2026-12-16)
 
 

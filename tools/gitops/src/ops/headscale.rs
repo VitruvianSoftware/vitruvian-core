@@ -53,44 +53,13 @@ fn run_ops(args: &[Vec<u8>]) -> Res<i32> {
         &format!("usage: headscale-SUBCMD ({})", SUBCMDS),
     )?;
     let a: Vec<&[u8]> = args[1..].iter().map(|x| x.as_slice()).collect();
-    default_kubeconfig(44)?;
-    let k = kctx();
-    if !have("kubectl") {
-        return die(1, b"ERROR: kubectl not found on PATH.");
-    }
-    match sub.as_slice() {
-        b"policy-sync-pause" => {
-            if !a.is_empty() {
-                return die(2, b"usage: headscale-policy-sync-pause");
-            }
-            return Ok(feed(
-                0,
-                kubectl(&k, &[b"-n", b"headscale", b"apply", b"-f", b"-"]),
-                PAUSE_CONFIGMAP_YAML,
-                None,
-            ));
-        }
-        b"policy-sync-resume" => {
-            if !a.is_empty() {
-                return die(2, b"usage: headscale-policy-sync-resume");
-            }
-            return Ok(run(
-                0,
-                &mut kubectl(
-                    &k,
-                    &[
-                        b"-n",
-                        b"headscale",
-                        b"delete",
-                        b"configmap",
-                        PAUSE_CONFIGMAP_NAME,
-                        b"--ignore-not-found",
-                    ],
-                ),
-                false,
-            ));
-        }
-        _ => {}
+    let k = preflight(
+        &process_env,
+        &|path| std::env::set_var("KUBECONFIG", sc::os(path)),
+        &|| std::process::Command::new("kubectl"),
+    )?;
+    if let Some(st) = policy_sync(&sub, &a, &k, &kubectl) {
+        return st;
     }
     let pod = headscale_pod(&k)?;
     let kexec = |words: &[&[u8]], rest: &[&[u8]]| -> i32 {
@@ -185,6 +154,83 @@ pub fn headscale_pod(k: &[u8]) -> Res<Vec<u8>> {
         );
     }
     Ok(pod)
+}
+
+/// The script's checks before any subcommand: default $KUBECONFIG to
+/// ~/.kube/cluster.yaml (and export it), pick the kube context, and require
+/// kubectl on PATH. Ok carries the context.
+///
+/// Variables are read through `env`, the default goes to `export_kubeconfig`
+/// (which sets the real variable in the real program), and `kubectl` starts
+/// the kubectl that lists contexts, so a test can run all of it without
+/// touching the process environment the other tests share.
+fn preflight(
+    env: EnvLookup,
+    export_kubeconfig: &dyn Fn(&[u8]),
+    kubectl: &dyn Fn() -> std::process::Command,
+) -> Res<Vec<u8>> {
+    let default = kubeconfig_default(44, env)?;
+    if let Some(path) = &default {
+        export_kubeconfig(path);
+    }
+    // What the environment holds once that default is exported.
+    let env_now = |name: &str| match (&default, name) {
+        (Some(path), "KUBECONFIG") => Some(path.clone()),
+        _ => env(name),
+    };
+    let k = kctx_with(&env_now, kubectl);
+    if !have_with("kubectl", env) {
+        return die(1, b"ERROR: kubectl not found on PATH.");
+    }
+    Ok(k)
+}
+
+/// `policy-sync-pause` and `policy-sync-resume`: create or delete the
+/// ConfigMap that pauses the policy sync. None for any other subcommand.
+/// `kubectl` builds each kubectl command (`common::kubectl` in the real
+/// program), so a test can point it at a stand-in without changing PATH for
+/// the whole test process.
+fn policy_sync(
+    sub: &[u8],
+    a: &[&[u8]],
+    k: &[u8],
+    kubectl: &dyn Fn(&[u8], &[&[u8]]) -> std::process::Command,
+) -> Option<Res<i32>> {
+    let st = match sub {
+        b"policy-sync-pause" => {
+            if !a.is_empty() {
+                return Some(die(2, b"usage: headscale-policy-sync-pause"));
+            }
+            Ok(feed(
+                0,
+                kubectl(k, &[b"-n", b"headscale", b"apply", b"-f", b"-"]),
+                PAUSE_CONFIGMAP_YAML,
+                None,
+            ))
+        }
+        b"policy-sync-resume" => {
+            if !a.is_empty() {
+                return Some(die(2, b"usage: headscale-policy-sync-resume"));
+            }
+            Ok(run(
+                0,
+                &mut kubectl(
+                    k,
+                    &[
+                        b"-n",
+                        b"headscale",
+                        b"delete",
+                        b"configmap",
+                        PAUSE_CONFIGMAP_NAME,
+                        b"--ignore-not-found",
+                    ],
+                ),
+                false,
+            ))
+        }
+        _ => return None,
+    };
+    Some(st)
 }
 
 /// The policy file in git that `policy-check`/`policy-set` send by default.
@@ -283,31 +329,12 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    struct EnvRestore {
-        saved: Vec<(&'static str, Option<std::ffi::OsString>)>,
-        dir: std::path::PathBuf,
-    }
+    /// Removes the test's scratch directory, pass or fail.
+    struct RemoveDir(std::path::PathBuf);
 
-    impl EnvRestore {
-        fn new(dir: std::path::PathBuf, vars: &[(&'static str, &str)]) -> Self {
-            let mut saved = Vec::with_capacity(vars.len());
-            for (k, v) in vars {
-                saved.push((*k, std::env::var_os(k)));
-                std::env::set_var(k, v);
-            }
-            Self { saved, dir }
-        }
-    }
-
-    impl Drop for EnvRestore {
+    impl Drop for RemoveDir {
         fn drop(&mut self) {
-            for (k, old) in self.saved.drain(..) {
-                match old {
-                    Some(v) => std::env::set_var(k, v),
-                    None => std::env::remove_var(k),
-                }
-            }
-            let _ = std::fs::remove_dir_all(&self.dir);
+            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
@@ -346,23 +373,28 @@ mod tests {
         perms.set_mode(0o755);
         std::fs::set_permissions(&fake_kubectl, perms).unwrap();
 
-        let orig_path = std::env::var("PATH").unwrap_or_default();
-        let new_path = format!("{}:{orig_path}", bin_dir.display());
-        let kubeconfig = dir.join("kube.yaml");
-        std::fs::write(&kubeconfig, "apiVersion: v1\n").unwrap();
-        let _guard = EnvRestore::new(
-            dir.clone(),
-            &[
-                ("PATH", &new_path),
-                ("KUBECONFIG", kubeconfig.to_str().unwrap()),
-                ("KUBE_CONTEXT", "test-ctx"),
-            ],
-        );
+        let _cleanup = RemoveDir(dir.clone());
 
-        assert_eq!(main(&[b"policy-sync-pause".to_vec()]), 0);
+        // The real kubectl command line, run by the stand-in instead of the
+        // kubectl on PATH. PATH belongs to the whole test process, so it is
+        // left alone.
+        let fake = |k: &[u8], args: &[&[u8]]| {
+            let real = kubectl(k, args);
+            let mut c = std::process::Command::new(&fake_kubectl);
+            c.args(real.get_args());
+            c
+        };
+        const NO_ARGS: &[&[u8]] = &[];
+        const EXTRA: &[&[u8]] = &[b"--unexpected"];
+        let sync = |sub: &[u8], rest: &[&[u8]]| match policy_sync(sub, rest, b"test-ctx", &fake) {
+            Some(Ok(c)) | Some(Err(c)) => Some(c),
+            None => None,
+        };
+
+        assert_eq!(sync(b"policy-sync-pause", NO_ARGS), Some(0));
         assert_eq!(std::fs::read(&stdin_file).unwrap(), PAUSE_CONFIGMAP_YAML);
 
-        assert_eq!(main(&[b"policy-sync-resume".to_vec()]), 0);
+        assert_eq!(sync(b"policy-sync-resume", NO_ARGS), Some(0));
 
         let calls = std::fs::read_to_string(&log_file).unwrap();
         let lines: Vec<&str> = calls.lines().collect();
@@ -374,13 +406,125 @@ mod tests {
             ]
         );
 
+        assert_eq!(sync(b"policy-sync-pause", EXTRA), Some(2));
+        assert_eq!(sync(b"policy-sync-resume", EXTRA), Some(2));
+        // Every other subcommand is left to the rest of run_ops.
+        assert_eq!(sync(b"user-list", NO_ARGS), None);
+    }
+
+    /// A stand-in environment holding exactly `pairs`.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<Vec<u8>> {
+        let map: std::collections::HashMap<String, Vec<u8>> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.as_bytes().to_vec()))
+            .collect();
+        move |name| map.get(name).cloned()
+    }
+
+    /// A fresh scratch directory, removed when the returned guard drops.
+    fn scratch(name: &str) -> (std::path::PathBuf, RemoveDir) {
+        let dir =
+            std::env::temp_dir().join(format!("gitops-headscale-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("bin")).unwrap();
+        (dir.clone(), RemoveDir(dir))
+    }
+
+    /// Writes a shell script to `path`, executable when `exec` is true.
+    fn script(path: &std::path::Path, body: &str, exec: bool) {
+        std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+        let mode = if exec { 0o755 } else { 0o644 };
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    /// Records what preflight exports as KUBECONFIG.
+    fn recorder() -> (
+        std::rc::Rc<std::cell::RefCell<Vec<Vec<u8>>>>,
+        impl Fn(&[u8]),
+    ) {
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = seen.clone();
+        (seen, move |path: &[u8]| {
+            sink.borrow_mut().push(path.to_vec())
+        })
+    }
+
+    /// KUBECONFIG and KUBE_CONTEXT already set and kubectl on PATH: the
+    /// context is KUBE_CONTEXT, nothing is exported, and kubectl is not asked.
+    #[test]
+    fn preflight_passes_with_kubeconfig_context_and_kubectl() {
+        let (dir, _cleanup) = scratch("preflight-ok");
+        script(&dir.join("bin/kubectl"), "exit 99\n", true);
+        let bin = dir.join("bin").display().to_string();
+        let env = fake_env(&[
+            ("KUBECONFIG", "/somewhere/kube.yaml"),
+            ("KUBE_CONTEXT", "test-ctx"),
+            ("PATH", &bin),
+        ]);
+        let (exported, export) = recorder();
+        let got = preflight(&env, &export, &|| panic!("kubectl should not be asked"));
+        assert_eq!(got, Ok(b"test-ctx".to_vec()));
+        assert!(exported.borrow().is_empty());
+    }
+
+    /// No KUBECONFIG: it defaults to ~/.kube/cluster.yaml, is exported, and
+    /// with no KUBE_CONTEXT the context comes from that kubeconfig.
+    #[test]
+    fn preflight_defaults_kubeconfig_and_asks_kubectl_for_the_context() {
+        let (dir, _cleanup) = scratch("preflight-default");
+        let log = dir.join("kubectl.log");
+        let fake = dir.join("bin/kubectl");
+        script(
+            &fake,
+            &format!("printf '%s\\n' \"$*\" >> '{}'\necho lab\n", log.display()),
+            true,
+        );
+        let bin = dir.join("bin").display().to_string();
+        let env = fake_env(&[("HOME", "/home/test"), ("PATH", &bin)]);
+        let (exported, export) = recorder();
+        let got = preflight(&env, &export, &|| std::process::Command::new(&fake));
+        assert_eq!(got, Ok(b"lab".to_vec()));
         assert_eq!(
-            main(&[b"policy-sync-pause".to_vec(), b"--unexpected".to_vec()]),
-            2
+            *exported.borrow(),
+            [b"/home/test/.kube/cluster.yaml".to_vec()]
         );
         assert_eq!(
-            main(&[b"policy-sync-resume".to_vec(), b"--unexpected".to_vec()]),
-            2
+            std::fs::read_to_string(&log).unwrap(),
+            "config get-contexts -o name --kubeconfig /home/test/.kube/cluster.yaml\n"
         );
+    }
+
+    /// The failures stop the run with status 1: no KUBECONFIG and no HOME,
+    /// no kubectl on PATH, or a kubectl there that is not executable.
+    #[test]
+    fn preflight_fails_without_home_or_kubectl() {
+        let (dir, _cleanup) = scratch("preflight-fail");
+        let bin = dir.join("bin").display().to_string();
+        let ignore_export = |_: &[u8]| {};
+        let never = || -> std::process::Command { panic!("kubectl should not be asked") };
+
+        script(&dir.join("bin/kubectl"), "exit 0\n", true);
+        let (exported, export) = recorder();
+        let env = fake_env(&[("PATH", &bin)]);
+        assert_eq!(preflight(&env, &export, &never), Err(1));
+        assert!(exported.borrow().is_empty());
+
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let empty = empty.display().to_string();
+        let env = fake_env(&[
+            ("KUBECONFIG", "/somewhere/kube.yaml"),
+            ("KUBE_CONTEXT", "test-ctx"),
+            ("PATH", &empty),
+        ]);
+        assert_eq!(preflight(&env, &ignore_export, &never), Err(1));
+
+        script(&dir.join("bin/kubectl"), "exit 0\n", false);
+        let env = fake_env(&[
+            ("KUBECONFIG", "/somewhere/kube.yaml"),
+            ("KUBE_CONTEXT", "test-ctx"),
+            ("PATH", &bin),
+        ]);
+        assert_eq!(preflight(&env, &ignore_export, &never), Err(1));
     }
 }

@@ -84,6 +84,7 @@ use crate::ratelimit::{RateLimit, CALLS_PER_MINUTE_PER_USER, RATE_BURST};
 use crate::registry::{ConnectionId, Registry, ACK_TIMEOUT, RECONNECT_GRACE};
 use crate::status::StatusFeed;
 use crate::store::{Store, StoreError, UNAVAILABLE_MESSAGE};
+use crate::support::{self, SupportDesk};
 use crate::{hex, log_event, random_id, uuid_v4, LogSink};
 
 /// A response body: one buffer, and (for an MCP result) the delivery to
@@ -217,6 +218,10 @@ pub struct Timing {
     /// "waiting" with a request id (and how long each `check_request`
     /// waits). Under the ~15 s after which Claude gives up on a call.
     pub approval_reply: Duration,
+    /// How long a request waits for a computer's call before it answers
+    /// "still running" with its `call_id` (`get_tool_result` reads it later).
+    /// Under the ~15 s after which Claude gives up, above `approval_reply`.
+    pub background_reply: Duration,
     /// How long an identical request can still join a call.
     pub rejoin_window: Duration,
     /// How long the result of a call nobody took is kept.
@@ -283,6 +288,7 @@ impl Default for Timing {
             ack_timeout: ACK_TIMEOUT,
             reconnect_grace: RECONNECT_GRACE,
             approval_reply: Duration::from_secs(APPROVAL_REPLY_SECS),
+            background_reply: Duration::from_secs(crate::parked::BACKGROUND_REPLY_SECS),
             rejoin_window: Duration::from_secs(REJOIN_WINDOW_SECS),
             parked_result: Duration::from_secs(PARKED_RESULT_SECS),
             max_clock_skew_secs: 60,
@@ -431,6 +437,7 @@ impl App {
             .status_hooks
             .as_ref()
             .map(|h| Arc::new(StatusFeed::new(h.routes.clone())));
+        let link_ends: Arc<crate::metrics::LinkEnds> = Arc::default();
         let mut mcp_server = Mcp::new(
             registry.clone(),
             timing.call_budget,
@@ -442,7 +449,13 @@ impl App {
             timing.approval_reply,
             timing.rejoin_window,
             timing.parked_result,
-        );
+        )
+        .with_background_reply(timing.background_reply)
+        .with_support(SupportDesk::new(
+            &settings.public_url,
+            link_ends.clone(),
+            log.clone(),
+        ));
         if let Some(feed) = &status {
             mcp_server = mcp_server.with_status(feed.clone());
         }
@@ -460,7 +473,7 @@ impl App {
             key_generation: AtomicU64::new(0),
             key_changes: Mutex::new(HashMap::new()),
             registry,
-            link_ends: Arc::default(),
+            link_ends,
             register_limit: limit(60, 30),
             authorize_limit: limit(30, 30),
             token_limit: limit(600, 120),
@@ -873,6 +886,9 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
     }
     if oauth::wants(&method, &path) {
         return oauth::handle(app, req).await;
+    }
+    if support::pages::wants(&method, &path) {
+        return support::pages::handle(&method, &path);
     }
     if dashboard::wants(&method, &path) {
         return dashboard::handle(app, req).await;

@@ -90,6 +90,61 @@ fn concurrency_group_expr(phase: i64) -> &'static str {
 
 const BUILD_CI_TOOL_ACTION: &str = "./.github/actions/build-ci-tool";
 const SETUP_BAZEL_ACTION: &str = "./.github/actions/setup-bazel";
+const LLVM_CACHE_RESTORE_ACTION: &str = "./.github/actions/llvm-cache-restore";
+const LLVM_CACHE_TRIPWIRE_ACTION: &str = "./.github/actions/llvm-cache-tripwire";
+const LLVM_RESTORE_STEP_ID: &str = "llvm-contents";
+
+/// The read-only LLVM toolchain restore (#1039), rendered right after
+/// setup-bazel in every Linux job that sets Bazel up, with the same `if:` as
+/// that setup-bazel step. RESTORE-ONLY: ci.yaml's build-test owns the save, so
+/// a delivery job reading the entry adds nothing to the Actions cache budget.
+/// Pair it with render_llvm_cache_tripwire at the end of the same job. Mac
+/// jobs build with --config=macos-app and never extract the hermetic LLVM, so
+/// they get neither step.
+fn render_llvm_cache_restore(b: &mut String, step_if: Option<&str>) {
+    b.push_str("      # Restore the extracted LLVM toolchain (#1039) and pair it with the\n");
+    b.push_str("      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test\n");
+    b.push_str("      # owns the save, so reading the entry here adds nothing to the Actions\n");
+    b.push_str("      # cache budget. See the llvm-cache-restore composite for the rationale.\n");
+    b.push_str("      - name: Restore the extracted LLVM toolchain\n");
+    w!(b, "        id: {}\n", LLVM_RESTORE_STEP_ID);
+    if let Some(cond) = step_if {
+        w!(b, "        if: {}\n", cond);
+    }
+    w!(b, "        uses: {}\n", LLVM_CACHE_RESTORE_ACTION);
+    b.push_str("        with:\n");
+    b.push_str("          restore-only: \"true\"\n");
+}
+
+/// The tripwire paired with render_llvm_cache_restore, rendered as the LAST
+/// step of the job under `always()` so it reports even when a Bazel step
+/// failed. `step_if` is the restore's own condition: when the restore was
+/// skipped on purpose (a path-only fast path with nothing affected), the
+/// tripwire must skip too, or it would fail on the missing restore.
+fn render_llvm_cache_tripwire(b: &mut String, step_if: Option<&str>) {
+    b.push_str("      # Tripwire: see the llvm-cache-tripwire composite for the rationale.\n");
+    b.push_str("      - name: LLVM cache tripwire\n");
+    match step_if {
+        Some(cond) => w!(b, "        if: always() && ({})\n", cond),
+        None => b.push_str("        if: always()\n"),
+    }
+    w!(b, "        uses: {}\n", LLVM_CACHE_TRIPWIRE_ACTION);
+    b.push_str("        with:\n");
+    for (input, output) in [
+        ("restore-outcome", "outcome"),
+        ("cache-hit", "cache-hit"),
+        ("pre-count", "pre-count"),
+        ("pin-path", "pin-path"),
+    ] {
+        w!(
+            b,
+            "          {}: ${{{{ steps.{}.outputs.{} }}}}\n",
+            input,
+            LLVM_RESTORE_STEP_ID,
+            output
+        );
+    }
+}
 const FREE_DISK_SPACE_ACTION: &str = "./.github/actions/free-disk-space";
 const SETUP_GO_ACTION: &str = "./.github/actions/setup-go";
 const SELECT_XCODE_ACTION: &str = "./.github/actions/select-xcode";
@@ -193,6 +248,8 @@ fn render_vitruvian_tabs_build_steps(b: &mut String, opts: &Opts) -> R {
     b.push('\n');
     w!(b, "      - uses: {}\n", SETUP_BAZEL_ACTION);
     b.push('\n');
+    render_llvm_cache_restore(b, None);
+    b.push('\n');
     b.push_str("      - name: Authenticate to Google Cloud\n");
     w!(b, "        uses: {}\n", GCP_AUTH_ACTION);
     b.push_str("        with:\n");
@@ -272,6 +329,8 @@ fn render_vitruvian_tabs_build_steps(b: &mut String, opts: &Opts) -> R {
     b.push_str("          # which already reads back via ${GITHUB_SHA} for the same reason.\n");
     b.push_str("          DIGEST=$(docker inspect --format='{{index .RepoDigests 0}}' \"${IMAGE}:${GITHUB_SHA}\")\n");
     b.push_str("          echo \"digest=${DIGEST}\" >> \"$GITHUB_OUTPUT\"\n");
+    b.push('\n');
+    render_llvm_cache_tripwire(b, None);
     Ok(())
 }
 
@@ -420,6 +479,8 @@ fn render_vitruvian_tabs_dev_latest_steps(b: &mut String, _u: &Unit, _env: &str,
     b.push_str("      - name: Set up Bazel\n");
     w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
     b.push('\n');
+    render_llvm_cache_restore(b, None);
+    b.push('\n');
     b.push_str("      - name: Build, stamp and publish the rolling dev-latest bundle\n");
     b.push_str("        env:\n");
     b.push_str("          # Cache-only (see --config=remotecache-ci in tools/remote.bazelrc):\n");
@@ -432,6 +493,8 @@ fn render_vitruvian_tabs_dev_latest_steps(b: &mut String, _u: &Unit, _env: &str,
     b.push_str("          rustc --edition 2021 --crate-type lib --crate-name publish_dev_latest_lib apps/suites/vitruvian-tabs/extension/scripts/src/lib.rs -o \"$RUNNER_TEMP/libpublish_dev_latest_lib.rlib\"\n");
     b.push_str("          rustc --edition 2021 apps/suites/vitruvian-tabs/extension/scripts/src/bin/publish_dev_latest.rs -L \"$RUNNER_TEMP\" --extern publish_dev_latest_lib=\"$RUNNER_TEMP/libpublish_dev_latest_lib.rlib\" -o \"$RUNNER_TEMP/publish-dev-latest\"\n");
     b.push_str("          \"$RUNNER_TEMP/publish-dev-latest\"\n");
+    b.push('\n');
+    render_llvm_cache_tripwire(b, None);
     Ok(())
 }
 
@@ -500,6 +563,8 @@ fn render_vitruvian_deck_publish_steps(b: &mut String, _u: &Unit, env: &str, opt
     b.push_str("      - name: Set up Bazel\n");
     w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
     b.push('\n');
+    render_llvm_cache_restore(b, None);
+    b.push('\n');
     b.push_str("      - name: Build, stamp and publish the firmware bundle\n");
     b.push_str("        env:\n");
     w!(b, "          GRADE: {}\n", env);
@@ -511,6 +576,8 @@ fn render_vitruvian_deck_publish_steps(b: &mut String, _u: &Unit, env: &str, opt
     b.push_str("          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/vitruvian-deck/host_tools/src/publish/lib.rs -o \"$RUNNER_TEMP/libpublish.rlib\"\n");
     b.push_str("          rustc --edition 2021 apps/embedded/vitruvian-deck/host_tools/src/publish/main.rs -L \"$RUNNER_TEMP\" --extern publish=\"$RUNNER_TEMP/libpublish.rlib\" -o \"$RUNNER_TEMP/vitruvian-deck-publish\"\n");
     b.push_str("          \"$RUNNER_TEMP/vitruvian-deck-publish\"\n");
+    b.push('\n');
+    render_llvm_cache_tripwire(b, None);
     Ok(())
 }
 
@@ -526,6 +593,8 @@ fn render_tinkerglass_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: 
     b.push_str("      - name: Set up Bazel\n");
     w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
     b.push('\n');
+    render_llvm_cache_restore(b, None);
+    b.push('\n');
     b.push_str("      - name: Build, stamp and publish the tinkerglass release bundle\n");
     b.push_str("        env:\n");
     w!(b, "          GRADE: {}\n", env);
@@ -537,6 +606,8 @@ fn render_tinkerglass_publish_steps(b: &mut String, _u: &Unit, env: &str, opts: 
     b.push_str("          rustc --edition 2021 --crate-type lib --crate-name publish apps/embedded/tinkerglass/host_tools/src/publish/lib.rs -o \"$RUNNER_TEMP/libpublish.rlib\"\n");
     b.push_str("          rustc --edition 2021 apps/embedded/tinkerglass/host_tools/src/publish/main.rs -L \"$RUNNER_TEMP\" --extern publish=\"$RUNNER_TEMP/libpublish.rlib\" -o \"$RUNNER_TEMP/tinkerglass-publish\"\n");
     b.push_str("          \"$RUNNER_TEMP/tinkerglass-publish\"\n");
+    b.push('\n');
+    render_llvm_cache_tripwire(b, None);
     Ok(())
 }
 
@@ -1481,8 +1552,11 @@ fn render_orchestrate_job(b: &mut String, units: &[Unit], opts: &Opts) -> R {
 
     if !path_only {
         w!(b, "      - uses: {}\n", SETUP_BAZEL_ACTION);
+        render_llvm_cache_restore(b, None);
         render_resolver_steps(b, opts, false);
-        return render_manifest_and_upload_steps(b, units, opts, None);
+        render_manifest_and_upload_steps(b, units, opts, None)?;
+        render_llvm_cache_tripwire(b, None);
+        return Ok(());
     }
 
     b.push_str("          # Path-only units diff tree paths with --no-renames, so historical\n");
@@ -1548,7 +1622,10 @@ fn render_orchestrate_job(b: &mut String, units: &[Unit], opts: &Opts) -> R {
     let fallback_if = fallback_clauses.join(" || ");
     w!(b, "      - if: {}\n", fallback_if);
     w!(b, "        uses: {}\n", SETUP_BAZEL_ACTION);
-    render_manifest_and_upload_steps(b, units, opts, Some(&fallback_if))
+    render_llvm_cache_restore(b, Some(&fallback_if));
+    render_manifest_and_upload_steps(b, units, opts, Some(&fallback_if))?;
+    render_llvm_cache_tripwire(b, Some(&fallback_if));
+    Ok(())
 }
 
 fn render_legacy_workflow_env(b: &mut String, workflow_file: &str) {
