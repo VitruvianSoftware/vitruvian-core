@@ -29,8 +29,8 @@ use crate::post_merge::{
 };
 use crate::queue::{self, Verdict};
 use crate::sh::{
-    self, capture, capture_merged, capture_or_echo, die, env_or, info, now, ok, on_path, prefix,
-    read_fields, run_ids, test_cmp, warn,
+    self, capture, capture_merged, capture_or_echo, die, env_or, info, job_id, now, ok, on_path,
+    prefix, read_fields, run_ids, test_cmp, warn,
 };
 use std::collections::HashMap;
 
@@ -157,6 +157,33 @@ fn is_name(s: &str) -> bool {
 /// `export NAME=value` lines, which this applies. Lines that are anything
 /// else are not run (this is not a shell).
 fn apply_exports(text: &str, shell: &mut Shell) {
+    for a in parse_exports(text, &|name| std::env::var_os(name).is_some()) {
+        if a.to_env {
+            std::env::set_var(&a.name, &a.value);
+        }
+        shell.set(&a.name, &a.value);
+    }
+}
+
+/// One `NAME=value` that [`apply_exports`] carries out.
+#[derive(Debug, PartialEq)]
+struct Assignment {
+    name: String,
+    value: String,
+    /// Whether the process environment changes too: bash updates the
+    /// environment for `export`, and for a variable that is already in it.
+    to_env: bool,
+}
+
+/// What [`apply_exports`] does with `text`, worked out without changing
+/// anything. `in_env` says whether a variable is already in the process
+/// environment; tests pass their own, because Rust runs a crate's tests as
+/// threads of one process and real environment changes would reach every
+/// other test running at the same time.
+fn parse_exports(text: &str, in_env: &dyn Fn(&str) -> bool) -> Vec<Assignment> {
+    let mut done = Vec::new();
+    // Names this text has already put in the environment.
+    let mut exported: Vec<String> = Vec::new();
     for line in text.lines() {
         let Some(words) = shell_words(line) else {
             continue;
@@ -177,12 +204,18 @@ fn apply_exports(text: &str, shell: &mut Shell) {
             .collect();
         let Some(parsed) = parsed else { continue };
         for (name, value) in parsed {
-            if export || std::env::var_os(&name).is_some() {
-                std::env::set_var(&name, &value);
+            let to_env = export || in_env(&name) || exported.contains(&name);
+            if to_env && !exported.contains(&name) {
+                exported.push(name.clone());
             }
-            shell.set(&name, &value);
+            done.push(Assignment {
+                name,
+                value,
+                to_env,
+            });
         }
     }
+    done
 }
 
 fn last_squash_on_main(pr: &str) -> String {
@@ -516,7 +549,24 @@ pub fn run(script: &str, args: &[String]) -> i32 {
                 let (workflow, link) = (&item[1], &item[2]);
                 die(&format!("  - {name} ({workflow}): {link}"));
                 let run_id = run_ids(link);
-                if !run_id.is_empty() {
+                let job = job_id(link);
+                if !job.is_empty() {
+                    // The failed job's own log, from the API: `gh run view`
+                    // refuses every log of a run (even a finished job's)
+                    // while any other job in it is still running.
+                    info(&format!("Fetching failure logs for job {job}:"));
+                    // Job logs hold the build's colour codes: gh refuses to
+                    // print them without the flag, and they are stripped here.
+                    let got = sh::capture_merged(
+                        "gh",
+                        &[
+                            "api",
+                            "--allow-escape-sequences",
+                            &format!("repos/{repo}/actions/jobs/{job}/logs"),
+                        ],
+                    );
+                    sh::out_text(&sh::failure_lines(&sh::strip_escapes(&got.out), 40));
+                } else if !run_id.is_empty() {
                     info(&format!("Fetching failure logs for run {run_id}:"));
                     sh::run_tail(
                         "gh",
@@ -888,15 +938,32 @@ EOF
 
     #[test]
     fn agent_app_exports() {
-        let mut shell = Shell {
-            vars: HashMap::new(),
+        let set = |name: &str, value: &str, to_env: bool| Assignment {
+            name: name.to_string(),
+            value: value.to_string(),
+            to_env,
         };
-        apply_exports(
-            "export WATCH_PR_TEST_TOKEN=ghs_abc\nexport WATCH_PR_TEST_NAME='scout[bot]'\nnot a line\n",
-            &mut shell,
+        assert_eq!(
+            parse_exports(
+                "export WATCH_PR_TEST_TOKEN=ghs_abc\nexport WATCH_PR_TEST_NAME='scout[bot]'\nnot a line\n",
+                &|_| false,
+            ),
+            [
+                set("WATCH_PR_TEST_TOKEN", "ghs_abc", true),
+                set("WATCH_PR_TEST_NAME", "scout[bot]", true),
+            ]
         );
-        assert_eq!(std::env::var("WATCH_PR_TEST_TOKEN").unwrap(), "ghs_abc");
-        assert_eq!(std::env::var("WATCH_PR_TEST_NAME").unwrap(), "scout[bot]");
+        // A plain assignment reaches the environment only for a variable
+        // already there, or one an earlier line exported.
+        assert_eq!(
+            parse_exports("A=1\nB=2\nexport C=3\nC=4\n", &|name| name == "B"),
+            [
+                set("A", "1", false),
+                set("B", "2", true),
+                set("C", "3", true),
+                set("C", "4", true),
+            ]
+        );
         assert_eq!(
             shell_words(r#"a "b c" 'd e' f\ g"#).unwrap(),
             ["a", "b c", "d e", "f g"]

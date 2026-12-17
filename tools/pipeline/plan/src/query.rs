@@ -55,7 +55,8 @@ pub struct RdepsMap {
     /// macOS unit name to every main-repo package its own targets reach.
     /// `tests` cannot answer this: it holds no manual tests (every Swift
     /// test is manual) and no build-only targets such as app bundles. A unit
-    /// that is absent is matched the old, broader way. Optional, so a planner
+    /// that is absent is matched the old way, by its packages: that wakes it
+    /// for more inside them and for less outside them. Optional, so a planner
     /// that predates it ignores it and the schema stays 1.
     pub unit_packages: Option<BTreeMap<String, Vec<String>>>,
     /// Every main-repo target ("//a/b:c") a Go dependency reaches: walking

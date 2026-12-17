@@ -1,7 +1,14 @@
+---
+status: in-progress
+---
+
 # CI pipeline telemetry: the first job for the OpenTelemetry operator
 
-> **Status:** Proposed (spec for review)
-> **Date:** 2026-09-28
+> **Status:** Phase 1 is built and has been live since 2026-09-28. Phase 2 (delivery
+> flow) was not built as designed; section 8 says what exists in its place and what
+> is still open. Sections 1 to 7 are the design as approved and are not rewritten:
+> where the build differs, section 8 says so.
+> **Date:** 2026-09-28 (status and section 8 updated 2026-12-17)
 > **Owner:** platform
 > **Related:** #2562 (operator 0.159), #2565 (operator NetworkPolicy fix),
 > `gitops/argocd/platform/opentelemetry-collector/` (the existing collector)
@@ -224,3 +231,74 @@ label-selector network policy, direct export to Tempo/Prometheus).
 - Whether `transform` can read span kind and name reliably for `ci.span.type`
   in 0.160.0's OTTL (fallback: `span.name` prefix + attribute presence only).
 - The rate-limit number, from observed delivery rates in the first day.
+
+## 8. What was built (as of 2026-12-17)
+
+### Phase 1: done and live
+
+All four rollout PRs of section 4 are on `main`, and GitHub has delivered events
+to the collector since 2026-09-28.
+
+| part | where |
+|---|---|
+| collector, network policy, route, DNS, rate limit | `gitops/argocd/platform/cicd-telemetry/` |
+| webhook secret, sealed | `gitops/argocd/platform/sealed-secrets-manifests/github-otel-webhook.sealedsecret.yaml` |
+| secret tool | `bazel run //tools/gitops:rotate-github-otel-webhook-secret` |
+| repository webhook | `infrastructure/pulumi/platform/repo-config/internal/cicd_webhook` |
+| dashboard | `gitops/argocd/platform/grafana-dashboards/ci-pipelines.json` |
+| live gate | `bazel run //tools/gitops:cicd-telemetry-smoke`: an unsigned `POST /events` must return 400, and a signed sample run must come back as a metric and a trace |
+
+The open points of section 7 were settled like this:
+
+- **Scraper block.** `scrapers: {scraper: {github_org: VitruvianSoftware}}`. It only
+  runs when the receiver is in a metrics pipeline, and a test keeps the receiver
+  in the traces pipeline alone.
+- **`ci.span.type`.** OTTL reads span kind and name reliably; no fallback was needed.
+- **Rate limit.** 1,200 requests a minute.
+
+Where the build differs from sections 3 and 5:
+
+- **More histogram buckets**, 18 against the 11 of section 3.2, so that a quantile
+  between one minute and one hour is never read across a gap wider than 1.5 times.
+- **Dependabot run names are collapsed** to one per family and ecosystem. Dependabot
+  names every run uniquely, which was one metric series per run.
+- **Runs that timed out or failed to start count as failures.** The receiver leaves
+  their status unset.
+- **Series expire after a week without a new span** (`metrics_expiration: 168h`), which
+  bounds the collector's memory.
+- **The tests are Rust**: `//gitops/argocd/platform/cicd-telemetry:collector_config_test`
+  and `//gitops/argocd/platform/grafana-dashboards/tests/...`, not the `sh_test` and
+  Python of section 5 and of the implementation plan.
+
+### Phase 2: replaced in part, the rest open
+
+The GitHub API poll was not built, and the dashboard has no "Delivery flow" row.
+Two things cover part of what it was for:
+
+- **The reports of `//tools/merge-queue-stats`** (`--flow`, `--runners`) read pull
+  request and merge-queue flow from GitHub on demand. The merge queue's targets are
+  defined on them: section 5 of `docs/engineering/ci-cd-approach.md`.
+- **The dashboard's "Queue targets" row** (added 2026-12-17) draws the trend of those
+  targets between two readings of the reports, from the same webhook events. For it
+  the collector writes a second, compact metric set, `cicd_pool_*`, from the same
+  spans. It carries two labels the first set does not: `ci.runner`, the type of
+  runner a job asked for, from its `runs-on` labels (`linux_self_hosted`,
+  `linux_hosted`, `mac_hosted` and so on, or `none` when no runner took the job),
+  and `ci.workflow`, the workflow's name, on run spans only. It drops the job and
+  step name, so its size follows the number of workflows and a week of it is cheap
+  to query. The first set, and every panel that reads it, is unchanged.
+
+  This also lifts part of "runner cost (not in the events)" in section 3.3: minutes
+  on a runner, by type of runner, are in the events. A price is not.
+
+Still not on the dashboard, with the reason each needs another source:
+
+| measure | why the run and job events cannot show it |
+|---|---|
+| Ejection rate | Most ejections are not a failed run. When the targets were set, 47 of 104 had no run at all (GitHub could not build the merge commit) and 40 were a Mac job that no runner took, which ends as cancelled. |
+| Queue time of a whole entry | An event describes one workflow run. Grouping the runs of one merge group needs its commit as a label, which is one series per entry. The row shows the slowest workflow instead. |
+| Cost per developer merge | The events do not say who opened a pull request, so a developer's merge cannot be told from a release or dependency bot's. |
+| PR open to merge, open PRs and their age | Not in `workflow_run` or `workflow_job` events at all. This is what the API poll, or a `pull_request` webhook, would add. |
+
+Read these with the reports. If they are wanted as a trend, the next step is the
+short plan section 4 asks for, sized for these four.

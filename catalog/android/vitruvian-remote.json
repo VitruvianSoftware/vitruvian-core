@@ -2,14 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.87",
-  "versionCode": 187,
+  "version": "0.1.89",
+  "versionCode": 189,
   "minSdk": 26,
-  "published": "2026-12-16",
+  "published": "2026-12-17",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.87/VitruvianRemote-0.1.87.apk",
-    "size": 17180545,
-    "sha256": "55ae6e44fba9b01c4e3fbb64f0b9cb99b204fb181d683c9fed04505774ed70d2"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.89/VitruvianRemote-0.1.89.apk",
+    "size": 17196929,
+    "sha256": "69d030bcfb54278001155447b2e8d0ae00ed7e5a1225595af1a96c9116f0297c"
   },
-  "notes": ["add oMLX server monitoring to macagent and Android app"]
+  "notes": [
+    "clickable phone notifications open in the mirror",
+    "add Mac remote keyboard UI, URL sharing UI, and multi-phone switcher"
+  ]
 }

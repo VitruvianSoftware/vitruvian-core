@@ -27,6 +27,7 @@ use std::process::{Command, Stdio};
 use crate::check_packaged_app::{
     can_run_arch, check_helper_set, Helper, HelperFile, UNIVERSAL_ARCHS,
 };
+use crate::ScriptEnv;
 
 const HELPER_REL_PATH: &str = "Contents/Resources/claude-helper/claude-helper.mjs";
 const MAIN_EXE_NAME: &str = "VitruvianCode";
@@ -176,6 +177,7 @@ pub fn verify_unpacked_app(
     nvmrc_path: &Path,
     expected_bundle_path: &Path,
     work_root: &Path,
+    env: &ScriptEnv,
 ) -> Result<(), String> {
     let main_exe = app.join("Contents/MacOS").join(MAIN_EXE_NAME);
     if !main_exe.is_file() {
@@ -184,7 +186,7 @@ pub fn verify_unpacked_app(
 
     // Present, executable, thin for its own architecture, signed, JIT
     // entitlements and nothing else.
-    let nodes = check_helper_set(app, UNIVERSAL_ARCHS, Helper::Node)?;
+    let nodes = check_helper_set(app, UNIVERSAL_ARCHS, Helper::Node, env)?;
     for node in &nodes {
         println!(
             "ok: {} is thin for {} and signed with JIT entitlements",
@@ -192,7 +194,8 @@ pub fn verify_unpacked_app(
         );
     }
 
-    let app_cs = Command::new("codesign")
+    let app_cs = env
+        .command("codesign")
         .args(["--verify", "--deep", "--strict"])
         .arg(app)
         .output()
@@ -281,6 +284,11 @@ pub fn verify_unpacked_app(
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment and working directory from `env`.
+pub fn run_with_env(args: &[String], env: &ScriptEnv) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.len() < 4 {
         eprintln!(
@@ -293,10 +301,11 @@ pub fn run(args: &[String]) -> i32 {
     let nvmrc_path = Path::new(&rest[1]);
     let expected_bundle = Path::new(&rest[2]);
     let paths = &rest[3..];
-    let tmp_root = PathBuf::from(std::env::var("TEST_TMPDIR").unwrap_or_else(|_| "/tmp".into()));
+    let tmp_root = PathBuf::from(env.var("TEST_TMPDIR").unwrap_or_else(|| "/tmp".into()));
     let unzip_dir = tmp_root.join(format!("app_holds_node_unzip_{}", std::process::id()));
 
-    let app = match crate::bazel_app_holds_bot::resolve_app_bundle(app_name, paths, &unzip_dir) {
+    let app = match crate::bazel_app_holds_bot::resolve_app_bundle(app_name, paths, &unzip_dir, env)
+    {
         Ok(a) => a,
         Err(msg) => {
             eprintln!("FAIL: {}", msg);
@@ -304,7 +313,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    if let Err(err) = verify_unpacked_app(&app, nvmrc_path, expected_bundle, &tmp_root) {
+    if let Err(err) = verify_unpacked_app(&app, nvmrc_path, expected_bundle, &tmp_root, env) {
         eprintln!("FAIL: {}", err);
         return 1;
     }

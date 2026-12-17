@@ -133,6 +133,20 @@ filegroup(
     visibility = ["//apps/suites/vitruvian-relay/connector/scripts:__pkg__"],
 )
 
+# Read by the Grafana dashboards' tests (tests/src/queue_targets.rs). The CI
+# dashboard's "Queue targets" row draws the merge queue's targets from the doc
+# as lines, and counts closed pull requests and queue entries by the runs of
+# these two workflows, so a change to any of the three has to keep the row true.
+filegroup(
+    name = "queue_targets_sources",
+    srcs = [
+        ".github/workflows/ci.yaml",
+        ".github/workflows/prune-pr-caches.yaml",
+        "docs/engineering/ci-cd-approach.md",
+    ],
+    visibility = ["//gitops/argocd/platform/grafana-dashboards/tests:__pkg__"],
+)
+
 # Exported so android-emulator's tests verify android-emulator-cache.yaml parity.
 exports_files(
     [".github/workflows/android-emulator-cache.yaml"],

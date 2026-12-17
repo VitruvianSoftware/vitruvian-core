@@ -27,8 +27,16 @@ fn is_executable(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn find_in_path(name: &str) -> Option<String> {
-    let path_var = std::env::var("PATH").unwrap_or_default();
+/// Reads one environment variable. [`run`] reads the process environment;
+/// tests pass their own, because Rust runs a crate's tests as threads of one
+/// process, which share a single environment.
+type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// Where a system-wide agy install lives, checked after $AGY_BIN and
+/// ~/.local/bin and before PATH.
+const SYSTEM_AGY: [&str; 2] = ["/opt/homebrew/bin/agy", "/usr/local/bin/agy"];
+
+fn find_in_path(name: &str, path_var: &str) -> Option<String> {
     for dir in path_var.split(':') {
         if dir.is_empty() {
             continue;
@@ -41,26 +49,32 @@ fn find_in_path(name: &str) -> Option<String> {
     None
 }
 
-pub fn run(args: &[String]) -> i32 {
-    let home = std::env::var("HOME").unwrap_or_default();
+/// The first executable agy: $AGY_BIN, ~/.local/bin/agy, each of `system`,
+/// then PATH.
+fn locate_agy(env: EnvLookup, system: &[&str]) -> Option<String> {
+    let home = env("HOME").unwrap_or_default();
+    let path_var = env("PATH").unwrap_or_default();
 
-    let candidates: Vec<String> = vec![
-        std::env::var("AGY_BIN").unwrap_or_default(),
+    let mut candidates: Vec<String> = vec![
+        env("AGY_BIN").unwrap_or_default(),
         format!("{home}/.local/bin/agy"),
-        "/opt/homebrew/bin/agy".to_string(),
-        "/usr/local/bin/agy".to_string(),
-        find_in_path("agy").unwrap_or_default(),
     ];
+    candidates.extend(system.iter().map(|s| s.to_string()));
+    candidates.push(find_in_path("agy", &path_var).unwrap_or_default());
 
+    candidates
+        .into_iter()
+        .find(|c| !c.is_empty() && is_executable(c))
+}
+
+pub fn run(args: &[String]) -> i32 {
     let forward_args: Vec<&str> = args.iter().skip(1).map(|s| s.as_str()).collect();
 
-    for candidate in &candidates {
-        if !candidate.is_empty() && is_executable(candidate) {
-            use std::os::unix::process::CommandExt;
-            let err = Command::new(candidate).args(&forward_args).exec();
-            eprintln!("exec failed: {err}");
-            return 1;
-        }
+    if let Some(candidate) = locate_agy(&|name| std::env::var(name).ok(), &SYSTEM_AGY) {
+        use std::os::unix::process::CommandExt;
+        let err = Command::new(&candidate).args(&forward_args).exec();
+        eprintln!("exec failed: {err}");
+        return 1;
     }
 
     eprintln!("agy (Antigravity CLI) is not installed.");
@@ -79,28 +93,27 @@ mod tests {
 
     #[test]
     fn test_find_in_path_nonexistent() {
-        assert!(find_in_path("__nonexistent_tool_xyz__").is_none());
+        assert!(
+            find_in_path("__nonexistent_tool_xyz__", "/nonexistent/a:/nonexistent/b").is_none()
+        );
     }
 
+    /// The lookup reads HOME, PATH and AGY_BIN from this stand-in, never from
+    /// the process environment the other tests share. The system-wide
+    /// locations are left out, so an agy installed on the machine running the
+    /// tests cannot be found (or run).
     #[test]
-    fn test_not_installed_returns_127() {
-        std::env::remove_var("AGY_BIN");
-        let old_home = std::env::var("HOME").ok();
-        let old_path = std::env::var("PATH").ok();
-        let tmp = std::env::temp_dir().join("agy_test_empty");
+    fn test_not_installed_finds_nothing() {
+        let tmp = std::env::temp_dir().join(format!("agy_test_empty-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&tmp);
-        std::env::set_var("HOME", tmp.to_str().unwrap());
-        std::env::set_var("PATH", tmp.to_str().unwrap());
+        let dir = tmp.to_str().unwrap().to_string();
+        let env = |name: &str| match name {
+            "HOME" | "PATH" => Some(dir.clone()),
+            _ => None,
+        };
 
-        let rc = run(&["agy".to_string()]);
-        assert_eq!(rc, 127);
+        assert_eq!(locate_agy(&env, &[]), None);
 
-        if let Some(h) = old_home {
-            std::env::set_var("HOME", h);
-        }
-        if let Some(p) = old_path {
-            std::env::set_var("PATH", p);
-        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

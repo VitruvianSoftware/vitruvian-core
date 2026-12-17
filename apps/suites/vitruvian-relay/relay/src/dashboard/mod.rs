@@ -67,7 +67,7 @@ pub const ACTIVITY_PAGE: u32 = 200;
 const RELAY_CSS: &str = include_str!("relay.css");
 
 /// What every dashboard response may load and send.
-const CSP: &str = "default-src 'self'; frame-ancestors 'none'; form-action 'self'";
+pub(crate) const CSP: &str = "default-src 'self'; frame-ancestors 'none'; form-action 'self'";
 
 /// Largest form a page sends (a name and a token).
 const MAX_FORM_BYTES: usize = 4 * 1024;

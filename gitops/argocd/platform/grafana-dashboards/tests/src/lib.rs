@@ -8,6 +8,7 @@
 //! `tier4_telemetry_test.py`, `ci_pipelines_test.py`) and Bash orchestrator (`runner.sh`).
 
 pub mod ci_pipelines;
+pub mod queue_targets;
 pub mod runner;
 pub mod tier1;
 pub mod tier2;

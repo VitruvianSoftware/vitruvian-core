@@ -105,8 +105,24 @@ pub fn determine_pkg_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
+/// Looks up one environment variable by name. [`find_binary`] passes the
+/// real process environment; tests pass their own, because Rust runs a
+/// crate's tests as threads of one process and changing the real environment
+/// in one test changes it for all of them.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The real process environment, for [`find_binary`].
+pub fn process_env(key: &str) -> Option<String> {
+    env::var(key).ok()
+}
+
 pub fn find_binary(pkg_dir: &Path) -> Result<PathBuf, String> {
-    if let Ok(val) = env::var("VITRUVIAN_SPEAKER_TOOL_BIN") {
+    find_binary_with(pkg_dir, &process_env)
+}
+
+/// [`find_binary`], reading environment variables through `env`.
+pub fn find_binary_with(pkg_dir: &Path, env: EnvLookup) -> Result<PathBuf, String> {
+    if let Some(val) = env("VITRUVIAN_SPEAKER_TOOL_BIN") {
         let p = PathBuf::from(&val);
         if p.exists() {
             return Ok(p);
@@ -115,13 +131,13 @@ pub fn find_binary(pkg_dir: &Path) -> Result<PathBuf, String> {
     }
 
     let runfiles_rel = Path::new("_main/apps/desktop/vitruvian-speaker/vitruvian-speaker-tool");
-    if let Ok(rd) = env::var("RUNFILES_DIR") {
+    if let Some(rd) = env("RUNFILES_DIR") {
         let candidate = PathBuf::from(&rd).join(runfiles_rel);
         if candidate.exists() {
             return Ok(candidate);
         }
     }
-    if let Ok(exe) = env::current_exe() {
+    if let Ok(exe) = std::env::current_exe() {
         if let Some(exe_dir) = exe.parent() {
             let candidate = exe_dir.join(runfiles_rel);
             if candidate.exists() {
@@ -130,7 +146,7 @@ pub fn find_binary(pkg_dir: &Path) -> Result<PathBuf, String> {
         }
     }
 
-    if let Ok(ws) = env::var("BUILD_WORKSPACE_DIRECTORY") {
+    if let Some(ws) = env("BUILD_WORKSPACE_DIRECTORY") {
         let candidate = PathBuf::from(&ws)
             .join("bazel-bin/apps/desktop/vitruvian-speaker/vitruvian-speaker-tool");
         if candidate.exists() {
@@ -528,27 +544,47 @@ mod tests {
     #[test]
     fn missing_binary_error() {
         let tmp = make_temp("miss-bin");
-        env::remove_var("VITRUVIAN_SPEAKER_TOOL_BIN");
-        let saved_runfiles = env::var("RUNFILES_DIR").ok();
-        let saved_ws = env::var("BUILD_WORKSPACE_DIRECTORY").ok();
-        env::remove_var("RUNFILES_DIR");
-        env::remove_var("BUILD_WORKSPACE_DIRECTORY");
+        let empty_env = |_: &str| None;
 
-        let result = find_binary(&tmp);
+        let result = find_binary_with(&tmp, &empty_env);
         assert!(result.is_err(), "should fail when no binary found");
         let err = result.unwrap_err();
         assert!(
             err.contains("cannot find"),
             "error should mention 'cannot find': {err}"
         );
-
-        if let Some(v) = saved_runfiles {
-            env::set_var("RUNFILES_DIR", v);
-        }
-        if let Some(v) = saved_ws {
-            env::set_var("BUILD_WORKSPACE_DIRECTORY", v);
-        }
         cleanup(&tmp);
+    }
+
+    #[test]
+    fn tool_bin_env_wins() {
+        let tmp = make_temp("tool-bin-env");
+        let bin = tmp.join("vitruvian-speaker-tool");
+        fs::write(&bin, "fake").unwrap();
+        let bin_str = bin.to_str().unwrap().to_string();
+        let env = move |key: &str| (key == "VITRUVIAN_SPEAKER_TOOL_BIN").then(|| bin_str.clone());
+        assert_eq!(find_binary_with(&tmp, &env).unwrap(), bin);
+
+        let missing = |key: &str| {
+            (key == "VITRUVIAN_SPEAKER_TOOL_BIN").then(|| "/nonexistent/tool".to_string())
+        };
+        let err = find_binary_with(&tmp, &missing).unwrap_err();
+        assert!(err.contains("does not exist"), "got: {err}");
+        cleanup(&tmp);
+    }
+
+    /// Guards against the race once fixed in sync_secrets: tests run as
+    /// threads of one process, so a test that changes the real environment
+    /// races every other test. Pass an env lookup instead.
+    #[test]
+    fn nothing_here_changes_the_process_environment() {
+        let source = include_str!("lib.rs");
+        for call in [["set", "_var("].concat(), ["remove", "_var("].concat()] {
+            assert!(
+                !source.contains(&call),
+                "lib.rs calls `{call}`; inject the environment instead"
+            );
+        }
     }
 
     #[test]

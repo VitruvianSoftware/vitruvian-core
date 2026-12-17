@@ -25,7 +25,7 @@
 
 use crate::json::{self, DictExt, Value, ValueExt};
 use crate::schema::Validator;
-use crate::{here, py, pyre, rules};
+use crate::{bump, here, py, pyre, rules};
 
 const GOOD_JSON: &str = r#"{
     "id": "dev.vitruvian.reference",
@@ -427,6 +427,21 @@ fn test_the_app_is_built_with_this_key() {
         .trim()
         .to_string();
     assert_eq!(found.group(1).unwrap(), expected);
+}
+
+#[test]
+fn test_the_app_runs_on_this_oldest_macos() {
+    let here_dir = here::catalog_dir();
+    let root = here_dir.parent().unwrap();
+    let in_the_app = bump::app_oldest_macos(root.to_str().unwrap())
+        .expect("the app's Info.plist names its oldest macOS");
+    assert_eq!(
+        bump::APP_OLDEST_MACOS,
+        in_the_app,
+        "bump::APP_OLDEST_MACOS (catalog/src/bump.rs) must equal LSMinimumSystemVersion in {}: \
+         each extension's :minos_test checks its bin/tool against the constant",
+        bump::APP_INFO
+    );
 }
 
 #[test]

@@ -16,6 +16,7 @@ rust_library(
     srcs = [
         "src/ci_pipelines.rs",
         "src/lib.rs",
+        "src/queue_targets.rs",
         "src/runner.rs",
         "src/tier1.rs",
         "src/tier2.rs",
@@ -26,6 +27,7 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     deps = [
+        "//tools/gitops/values-yaml:values_yaml",
         "@crates//:serde",
         "@crates//:serde_json",
     ],
@@ -35,7 +37,9 @@ rust_test(
     name = "grafana_dashboards_tests_lib_test",
     size = "small",
     crate = ":grafana_dashboards_tests_lib",
-    data = _DASHBOARDS_DATA,
+    # queue_targets.rs reads the targets doc and two workflows beside the
+    # dashboards: the CI dashboard's "Queue targets" row has to stay true to them.
+    data = _DASHBOARDS_DATA + ["//:queue_targets_sources"],
     edition = "2021",
 )
 

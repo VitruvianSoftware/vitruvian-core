@@ -330,9 +330,7 @@ impl VacuumService {
     ) -> Self {
         let factory = vacuum_factory.unwrap_or_else(|| {
             Arc::new(|creds: &Credentials| {
-                let device_id = std::env::var(config::DEVICE_ENV)
-                    .ok()
-                    .filter(|s| !s.is_empty());
+                let device_id = config::process_env(config::DEVICE_ENV).filter(|s| !s.is_empty());
                 Arc::new(RoborockVacuum::new(creds.clone(), device_id, None))
             })
         });

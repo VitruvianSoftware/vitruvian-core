@@ -23,6 +23,7 @@ import {
   PROTOCOL_VERSIONS,
   readCommandRunParams,
   readInitializeParams,
+  type NoticeTap,
   readLanguageChangedParams,
   readPreferencesChangedParams,
   readUICloseParams,
@@ -107,6 +108,8 @@ export const Feature = {
   messageMarkdown: "ui.messageMarkdown",
   /** Optional `image` and `imageAlt` on the `message` block, a `tap` when the picture of a `message` or `image` block with an `id` is pressed, and optional `preview` on `UIEventResult`: a picture shown large. An app without it draws no picture in a message and shows no preview. */
   imagePreview: "ui.imagePreview",
+  /** Optional `tap` on `notify/notice`: when the person clicks the macOS notification, the app sends `ui/event` with that panel and block and the event `tap`, whether or not the panel is open. An app without it posts the notification and tells the tool nothing on a click. */
+  noticeTap: "notify.notice.tap",
 } as const;
 
 /** A command that will not run. Throw it from a handler; the app is answered with -32010 and `message`. */
@@ -207,10 +210,19 @@ export interface App extends AppCalls {
    * notification. Needs `notify` in the manifest's `uses`. To an app that
    * did not name `notify.notice` it sends `notify/hud` with the title
    * instead, so the person still sees it.
+   *
+   * `tap` names the block a click on the macOS notification taps: the app
+   * sends `ui/event` with it. It is sent only to an app that named
+   * `notify.notice.tap`; elsewhere a click tells the tool nothing.
    */
   showNotice(
     title: string,
-    options: { icon: string; detail?: string; system?: boolean },
+    options: {
+      icon: string;
+      detail?: string;
+      system?: boolean;
+      tap?: NoticeTap;
+    },
   ): void;
   /**
    * Asks the app to show the tool's slot (`ui/dock`): for `contributes.slot`
@@ -343,7 +355,12 @@ export class Tool {
       showNotice: {
         value: (
           title: string,
-          options: { icon: string; detail?: string; system?: boolean },
+          options: {
+            icon: string;
+            detail?: string;
+            system?: boolean;
+            tap?: NoticeTap;
+          },
         ) => {
           if (!tool.featureNames.has(Feature.notice)) {
             calls.notify.hud({ icon: options.icon, message: title });
@@ -354,9 +371,15 @@ export class Tool {
             title: string;
             detail?: string;
             system?: boolean;
+            tap?: NoticeTap;
           } = { icon: options.icon, title };
           if (options.detail !== undefined) params.detail = options.detail;
           if (options.system === true) params.system = true;
+          if (
+            options.tap !== undefined &&
+            tool.featureNames.has(Feature.noticeTap)
+          )
+            params.tap = options.tap;
           calls.notify.notice(params);
         },
       },
