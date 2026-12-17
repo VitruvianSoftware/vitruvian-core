@@ -76,6 +76,11 @@ of a package they reach, and 11 changed only other files of such a package. Nine
 read by Scribe's `minos_test`) and so wakes for any change to the Atrium app: 27 of the
 66, 15 of them with `Info.plist` itself changed.
 
+`mac-tools` no longer reaches that package. Each extension's `minos_test` now takes the
+app's oldest macOS from `catalog::bump::APP_OLDEST_MACOS`, which `//catalog:catalog_test`
+holds equal to `Info.plist`. Replayed over the same commits without that reach, `mac-tools`
+wakes 234 times under the new rule, not 260.
+
 ## What the overlap report says
 For all pull requests, and for people and agents only when `--branches` is given:
 

@@ -271,12 +271,10 @@ rust_test(
     srcs = ["scripts/src/minos_test.rs"],
     data = [
         ":scribe-tool",
-        "//catalog:app_info_plist",
     ],
     edition = "2021",
     env = {
         "TOOL_PATH": "$(rootpath :scribe-tool)",
-        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
     },
     tags = ["manual"],
     target_compatible_with = MACOS_ONLY,
