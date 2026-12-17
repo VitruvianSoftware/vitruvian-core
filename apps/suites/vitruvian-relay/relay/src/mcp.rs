@@ -396,10 +396,12 @@ fn text_result(text: &str, is_error: bool) -> Value {
 /// forget the parts. Their contents are never logged.
 pub(crate) fn tool_result(r: CallResult) -> Value {
     let mut out = json!({"content": r.content, "isError": r.is_error});
-    if let Some(sc) = r.structured_content {
+    // Only objects: MCP says both are objects, and an app may reject a
+    // result that carries anything else.
+    if let Some(sc) = r.structured_content.filter(Value::is_object) {
         out["structuredContent"] = sc;
     }
-    if let Some(meta) = r.meta {
+    if let Some(meta) = r.meta.filter(Value::is_object) {
         out["_meta"] = meta;
     }
     out
@@ -2349,6 +2351,21 @@ mod tests {
                 assert!(r.get("_meta").is_none(), "{answered}");
             }
         }
+    }
+
+    /// MCP says `structuredContent` and `_meta` are objects: a connector that
+    /// sends anything else gets neither key in the result.
+    #[test]
+    fn a_tool_result_leaves_out_panel_parts_that_are_not_objects() {
+        let r = tool_result(CallResult {
+            call_id: "c".into(),
+            content: json!([]),
+            is_error: false,
+            truncated: false,
+            structured_content: Some(json!("x")),
+            meta: Some(json!([1])),
+        });
+        assert_eq!(r, json!({"content": [], "isError": false}));
     }
 
     /// A request that reuses the id of one still running is refused, and

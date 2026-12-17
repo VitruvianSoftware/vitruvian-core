@@ -508,7 +508,14 @@ fn cut_text(text: &mut String, need: usize) -> usize {
 /// pass; the second pass is a check. When the frame is too big, the panel
 /// parts (`structured_content`, `meta`) are dropped first, then the content
 /// is cut as above.
-pub fn fit_to_frame(mut out: BridgeOutput) -> BridgeOutput {
+pub fn fit_to_frame(out: BridgeOutput) -> BridgeOutput {
+    fit_to_frame_logged(out, &|_| {})
+}
+
+/// [`fit_to_frame`], saying so through `log` when it drops the panel parts:
+/// one line with their sizes and the frame limit, never their contents
+/// (`_meta` can hold a one-time approval code).
+pub fn fit_to_frame_logged(mut out: BridgeOutput, log: &dyn Fn(&str)) -> BridgeOutput {
     let mut total = frame_len(&mut out);
     if total <= MAX_FRAME_BYTES {
         return out;
@@ -517,6 +524,13 @@ pub fn fit_to_frame(mut out: BridgeOutput) -> BridgeOutput {
     // The panel parts go first: a panel without its data is better than a
     // call that lost its text, and they are small in every real case.
     if out.structured_content.is_some() || out.meta.is_some() {
+        let size = |v: &Option<Value>| v.as_ref().map_or(0, encoded_len);
+        log(&format!(
+            "a result was over the {MAX_FRAME_BYTES}-byte frame limit, so its panel parts were \
+             dropped to fit it: structuredContent {} bytes, _meta {} bytes",
+            size(&out.structured_content),
+            size(&out.meta)
+        ));
         out.structured_content = None;
         out.meta = None;
         total = frame_len(&mut out);
@@ -1602,7 +1616,9 @@ impl Bridge {
             )
             .await;
         Some(match reply {
-            Ok(result) => fit_to_frame(BridgeOutput::from_result(result)),
+            Ok(result) => {
+                fit_to_frame_logged(BridgeOutput::from_result(result), &|l| (self.log)(l))
+            }
             Err(e @ Fail::TooBig(..)) => BridgeOutput {
                 truncated: true,
                 structured_content: None,
@@ -2169,6 +2185,55 @@ mod tests {
         // The text was not touched: no note, nothing cut.
         assert_eq!(out.content, json!([{"type": "text", "text": "the answer"}]));
         assert!(frame_len(&mut out.clone()) <= MAX_FRAME_BYTES);
+    }
+
+    #[test]
+    fn dropping_the_panel_parts_is_logged_with_sizes_and_never_contents() {
+        let lines = std::cell::RefCell::new(Vec::<String>::new());
+        let log = |l: &str| lines.borrow_mut().push(l.to_string());
+        let secret = "ONE-TIME-CODE-4f9a";
+        let out = fit_to_frame_logged(
+            with_panel(
+                json!([{"type": "text", "text": "the answer"}]),
+                json!({"review": {"arguments": "z".repeat(MAX_FRAME_BYTES)}}),
+                json!({"desktop-commander/approval": secret}),
+            ),
+            &log,
+        );
+        assert!(out.truncated && out.structured_content.is_none() && out.meta.is_none());
+        let lines = lines.into_inner();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let l = &lines[0];
+        let sc = MAX_FRAME_BYTES + r#"{"review":{"arguments":""}}"#.len();
+        let meta = format!(r#"{{"desktop-commander/approval":"{secret}"}}"#).len();
+        assert!(
+            l.contains(&format!("structuredContent {sc} bytes"))
+                && l.contains(&format!("_meta {meta} bytes"))
+                && l.contains(&MAX_FRAME_BYTES.to_string()),
+            "{l}"
+        );
+        assert!(
+            !l.contains(secret) && !l.contains("zzzz") && !l.contains("review\""),
+            "{l}"
+        );
+        // Nothing dropped, nothing logged.
+        let quiet = std::cell::Cell::new(0);
+        let count = |_: &str| quiet.set(quiet.get() + 1);
+        fit_to_frame_logged(
+            with_panel(json!([]), json!({"a": 1}), json!({"b": 2})),
+            &count,
+        );
+        fit_to_frame_logged(
+            BridgeOutput {
+                content: json!([{"type": "text", "text": "q".repeat(MAX_FRAME_BYTES)}]),
+                is_error: false,
+                truncated: false,
+                structured_content: None,
+                meta: None,
+            },
+            &count,
+        );
+        assert_eq!(quiet.get(), 0);
     }
 
     #[test]
