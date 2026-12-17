@@ -53,6 +53,7 @@ sh_test(
         "//tools/dupcheck:rust_sources",
         "//tools/gitops/appset-render:srcs",
         "//tools/license:rust_sources",
+        "//tools/lint-naming:rust_sources",
         "//tools/osv-scan:rust_sources",
         "//tools/pipeline-status:rust_sources",
         "//tools/registry-trust:rust_sources",
