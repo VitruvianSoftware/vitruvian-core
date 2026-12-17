@@ -22,11 +22,12 @@
 //!
 //! Two checks:
 //!   1. every first-party app ships an MIT LICENSE naming VitruvianSoftware;
-//!   2. every tracked file of a type addlicense writes headers into
-//!      ([`PATHSPECS`]) that carries a license header carries a COMPLETE one
-//!      naming VitruvianSoftware: either the full MIT text, every sentence
+//!   2. every tracked file of the types in [`PATHSPECS`] (those addlicense
+//!      writes headers into and this repo uses) that carries a license
+//!      header carries a COMPLETE one naming VitruvianSoftware: either the full MIT text, every sentence
 //!      present and in order ([`MIT_TEXT`]), or the short SPDX form
-//!      (`Copyright (c) <year> VitruvianSoftware` + `SPDX-License-Identifier: MIT`).
+//!      (`Copyright (c) <year> VitruvianSoftware` + `SPDX-License-Identifier: MIT`,
+//!      the tag just before or after the holder line).
 //!      A header cut short fails and names the first missing words.
 //!      Header-less files are addlicense's business, so they are skipped.
 //!
@@ -47,99 +48,52 @@ pub const APPS: &[&str] = &[
     "apps/desktop/vitruvian-speaker",
 ];
 
-/// The `git ls-files` pathspecs whose headers are content-checked: every file
-/// type the pinned addlicense (v1.2.0) has a comment style for, so any file
-/// `:add` writes a header into is also checked here. BUILD and BUILD.bazel are
-/// left out because tools/license/ignore-globs.txt keeps addlicense out of them
-/// (gazelle owns them).
+/// The `git ls-files` pathspecs whose headers are content-checked: the file
+/// types addlicense writes headers into AND that first-party code in this repo
+/// uses today. Each one's addlicense comment style (`//`, `#`, `/* */`,
+/// `/** */`, `<!-- -->`, `--`) is one [`strip_comment`] reads, and the test
+/// `every_pathspec_reads_its_addlicense_comment_style` holds that true.
+///
+/// To add a type, add its pathspec here and its addlicense comment style to
+/// that test; if the style is new, teach [`strip_comment`] to strip it first.
+/// Types addlicense also covers but this repo has no first-party file of
+/// (e.g. `.java`, `.hs`, `.erl`, `.ml`, `.ps1`) are left out on purpose, so
+/// the gate never meets a comment style it cannot read. BUILD and BUILD.bazel
+/// are left out because tools/license/ignore-globs.txt keeps addlicense out of
+/// them (gazelle owns them).
 pub const PATHSPECS: &[&str] = &[
-    // C-family, JVM, .NET, Dart, Swift, Go, Rust, Objective-C
-    "*.c",
-    "*.h",
-    "*.cc",
-    "*.cpp",
-    "*.hh",
-    "*.hpp",
-    "*.m",
-    "*.mm",
-    "*.cs",
-    "*.java",
-    "*.scala",
-    "*.kt",
-    "*.kts",
-    "*.groovy",
-    "*.gradle",
-    "*.dart",
-    "*.swift",
+    // `//`
     "*.go",
     "*.rs",
-    "*.proto",
-    "*.gv",
-    "*.v",
-    "*.sv",
-    // JavaScript, TypeScript, styles, markup
+    "*.swift",
+    "*.cpp",
+    // `/* */`
+    "*.c",
+    "*.h",
+    "*.kt",
+    // `/** */`
     "*.js",
     "*.mjs",
     "*.cjs",
-    "*.jsx",
     "*.ts",
     "*.tsx",
-    "*.vue",
     "*.css",
-    "*.scss",
-    "*.sass",
-    "*.less",
+    // `<!-- -->`
     "*.html",
-    "*.htm",
     "*.xml",
-    "*.wxi",
-    "*.wxl",
-    "*.wxs",
-    "*.php",
-    "*.graphql",
-    // `#` comments: scripts, config, Starlark, Terraform
+    "*.vue",
+    // `#`
     "*.py",
     "*.sh",
-    "*.bash",
-    "*.zsh",
-    "*.awk",
-    "*.pl",
-    "*.rb",
-    "*.ru",
-    "*.tcl",
     "*.yaml",
     "*.yml",
     "*.toml",
     "*.bzl",
     "*.bazel",
-    "*.build",
-    "*.cmake",
-    "*.tf",
-    "*.hcl",
-    "*.pp",
-    "*.nix",
-    "*.ex",
-    "*.exs",
-    "*.jl",
-    "*.j2",
-    "*.dockerfile",
     ":(glob)**/Dockerfile",
     ":(glob)**/Gemfile",
-    ":(glob)**/CMakeLists.txt",
-    // `--`, `;`, `%`, `(* *)` and `<# #>` comments
+    // `--`
     "*.sql",
-    "*.sdl",
-    "*.hs",
-    "*.lua",
-    "*.el",
-    "*.lisp",
-    "*.erl",
-    "*.ml",
-    "*.mli",
-    "*.mll",
-    "*.mly",
-    "*.ps1",
-    "*.psm1",
     // gazelle owns these; addlicense's ignore list skips them
     ":(exclude,glob)**/BUILD.bazel",
 ];
@@ -256,12 +210,16 @@ pub fn has_mit_grant(text: &[u8]) -> bool {
     find(text, b"Permission is hereby granted, free of charge").is_some()
 }
 
-/// Comment markers stripped from both ends of a header line, longest first.
-const LEADING_MARKERS: &[&str] = &["<!--", "-->", "/*", "*/", "//", "--", "#", "*", ";"];
+/// Comment markers stripped from both ends of a header line, longest first
+/// (so Rust's `//!` and `///` doc comments go before `//`).
+const LEADING_MARKERS: &[&str] = &[
+    "<!--", "-->", "/*", "*/", "//!", "///", "//", "--", "#", "*", ";",
+];
 const TRAILING_MARKERS: &[&str] = &["-->", "*/"];
 
 /// One header line without its comment markers and surrounding whitespace,
-/// so `// x`, `# x`, ` * x`, `-- x`, `;; x` and `<!-- x -->` all read `x`.
+/// so `// x`, `//! x`, `/// x`, `# x`, ` * x`, `-- x`, `;; x` and
+/// `<!-- x -->` all read `x`.
 pub fn strip_comment(line: &str) -> &str {
     let mut s = line.trim();
     loop {
@@ -309,9 +267,9 @@ fn is_spdx_mit(line: &str) -> bool {
 ///   * the full MIT text ([`MIT_TEXT`]), every word present and in order.
 ///     Comment markers ([`strip_comment`]) and line wrapping do not matter;
 ///     missing or changed words do;
-///   * the short SPDX form: `SPDX-License-Identifier: MIT`, on the next line
-///     or after the holder on the same one. An MIT text right after the tag
-///     must be complete too.
+///   * the short SPDX form: `SPDX-License-Identifier: MIT`, on the line just
+///     before or after the holder, or after the holder on the same line. An
+///     MIT text right after the holder (or the tag) must be complete too.
 ///
 /// Only the lines right after the holder count, so MIT text that appears
 /// further down (a string the code writes into other files, say) is not
@@ -328,18 +286,28 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
     // looked for there; the lines are read lazily and only as far as needed.
     let text = String::from_utf8_lossy(text);
     let mut lines = text.lines().map(strip_comment);
-    let holder = lines
-        .by_ref()
-        .take(HEADER_LINES)
-        .find(|l| has_holder(l.as_bytes()));
+    // `before` is the last non-blank line ahead of the holder: the SPDX tag
+    // may sit there (the REUSE order) instead of after it.
+    let mut before: Option<&str> = None;
+    let mut holder = None;
+    for l in lines.by_ref().take(HEADER_LINES) {
+        if has_holder(l.as_bytes()) {
+            holder = Some(l);
+            break;
+        }
+        if !l.is_empty() {
+            before = Some(l);
+        }
+    }
     let holder = match holder {
         Some(l) => l,
         None => {
-            let head = String::from_utf8_lossy(head);
-            let stripped: Vec<&str> = head.lines().map(strip_comment).collect();
-            let words: Vec<&str> = stripped.iter().flat_map(|l| l.split_whitespace()).collect();
-            let mit = stripped.iter().any(|l| is_spdx_mit(l))
-                || words.windows(grant.len()).any(|w| w == grant);
+            // Not our holder: say so when the header is otherwise MIT, and
+            // that it is not MIT at all when it carries no MIT text or tag.
+            let mit = has_mit_grant(head)
+                || String::from_utf8_lossy(head)
+                    .lines()
+                    .any(|l| is_spdx_mit(strip_comment(l)));
             return Err(if mit { HOLDER } else { NON_MIT }.to_string());
         }
     };
@@ -347,8 +315,9 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
         return Ok(());
     }
     let mut lines = lines.skip_while(|l| l.is_empty()).peekable();
-    let spdx = lines.peek().is_some_and(|l| is_spdx_mit(l));
-    if spdx {
+    let mut spdx = before.is_some_and(is_spdx_mit);
+    if lines.peek().is_some_and(|l| is_spdx_mit(l)) {
+        spdx = true;
         lines.next();
     }
     let rest = lines
@@ -373,10 +342,16 @@ pub fn check_header(head: &[u8], text: &[u8]) -> Result<(), String> {
     if spdx {
         return Ok(());
     }
-    let lower = head.to_ascii_lowercase();
-    if find(&lower, b"spdx-license-identifier").is_some()
-        || find(&lower, b"licensed under").is_some()
-    {
+    // Another licence named (a non-MIT SPDX tag, or "licensed under ..."):
+    // not MIT. Otherwise the MIT header is just incomplete, or its tag is not
+    // next to the holder.
+    let head = String::from_utf8_lossy(head);
+    let other_license = head
+        .lines()
+        .map(strip_comment)
+        .any(|l| l.to_ascii_lowercase().contains("spdx-license-identifier") && !is_spdx_mit(l))
+        || head.to_ascii_lowercase().contains("licensed under");
+    if other_license {
         return Err(NON_MIT.to_string());
     }
     Err(format!(
@@ -1053,5 +1028,142 @@ mod tests {
         assert_eq!(strip_comment("-- x"), "x");
         assert_eq!(strip_comment(";; x"), "x");
         assert_eq!(strip_comment("//"), "");
+    }
+
+    // ---- Review follow-ups. ----
+
+    /// addlicense v1.2.0's comment style for each pathspec, as `:add` writes
+    /// it (checked by running the pinned binary on one file of each type).
+    const ADDLICENSE_STYLES: &[(&str, &str, Style)] = &[
+        ("*.go", "a.go", SLASHES),
+        ("*.rs", "a.rs", SLASHES),
+        ("*.swift", "a.swift", SLASHES),
+        ("*.cpp", "a.cpp", SLASHES),
+        ("*.c", "a.c", ("/*", " * ", " */")),
+        ("*.h", "a.h", ("/*", " * ", " */")),
+        ("*.kt", "a.kt", ("/*", " * ", " */")),
+        ("*.js", "a.js", BLOCK),
+        ("*.mjs", "a.mjs", BLOCK),
+        ("*.cjs", "a.cjs", BLOCK),
+        ("*.ts", "a.ts", BLOCK),
+        ("*.tsx", "a.tsx", BLOCK),
+        ("*.css", "a.css", BLOCK),
+        ("*.html", "a.html", ("<!--", " ", "-->")),
+        ("*.xml", "a.xml", ("<!--", " ", "-->")),
+        ("*.vue", "a.vue", ("<!--", " ", "-->")),
+        ("*.py", "a.py", HASHES),
+        ("*.sh", "a.sh", HASHES),
+        ("*.yaml", "a.yaml", HASHES),
+        ("*.yml", "a.yml", HASHES),
+        ("*.toml", "a.toml", HASHES),
+        ("*.bzl", "a.bzl", HASHES),
+        ("*.bazel", "MODULE.bazel", HASHES),
+        (":(glob)**/Dockerfile", "web/Dockerfile", HASHES),
+        (":(glob)**/Gemfile", "Gemfile", HASHES),
+        ("*.sql", "a.sql", DASHES),
+    ];
+
+    #[test]
+    fn every_pathspec_reads_its_addlicense_comment_style() {
+        // Every type the gate reads has a known comment style, so a correct
+        // header in it can never be rejected for a style the gate cannot strip.
+        let listed: Vec<&str> = PATHSPECS
+            .iter()
+            .copied()
+            .filter(|p| !p.starts_with(":(exclude"))
+            .collect();
+        let styled: Vec<&str> = ADDLICENSE_STYLES.iter().map(|(p, _, _)| *p).collect();
+        assert_eq!(listed, styled, "PATHSPECS and ADDLICENSE_STYLES differ");
+        for (_, name, style) in ADDLICENSE_STYLES {
+            let (rc, out) = run_one(name, &format!("{}\nx\n", header(*style, &[])));
+            assert_eq!(rc, 0, "{name}: full header must pass: {out}");
+            let (rc, out) = run_one(name, &format!("{}\nx\n", header(*style, &["SOFTWARE."])));
+            assert_ne!(rc, 0, "{name}: header without its last line must fail");
+            assert!(
+                out.contains("license header is incomplete: missing 'SOFTWARE.'"),
+                "{name}: {out}"
+            );
+        }
+    }
+
+    #[test]
+    fn rust_doc_comment_headers_pass_and_cut_short_ones_fail() {
+        for (style, what) in [(("", "//! ", ""), "//!"), (("", "/// ", ""), "///")] {
+            let (rc, out) = run_one(
+                "src/lib.rs",
+                &format!("{}\npub fn f() {{}}\n", header(style, &[])),
+            );
+            assert_eq!(rc, 0, "{what}: full header must pass: {out}");
+            let (rc, out) = run_one(
+                "src/lib.rs",
+                &format!(
+                    "{}\npub fn f() {{}}\n",
+                    header(style, &["The above", "all copies"])
+                ),
+            );
+            assert_ne!(rc, 0, "{what}: cut-short header must fail");
+            assert!(
+                out.contains(
+                    "license header is incomplete: missing 'The above copyright notice and this'"
+                ),
+                "{what}: {out}"
+            );
+        }
+        assert_eq!(strip_comment("//! x"), "x");
+        assert_eq!(strip_comment("/// x"), "x");
+        assert_eq!(strip_comment("//!"), "");
+    }
+
+    #[test]
+    fn spdx_tag_before_the_holder_passes() {
+        for content in [
+            "// SPDX-License-Identifier: MIT\n// Copyright (c) 2026 VitruvianSoftware\n\npackage main\n",
+            "// SPDX-License-Identifier: MIT\n//\n// Copyright (c) 2026 VitruvianSoftware\n\npackage main\n",
+            "#!/usr/bin/env bash\n# SPDX-License-Identifier: MIT\n# Copyright (c) 2026 VitruvianSoftware\n\necho hi\n",
+        ] {
+            let name = if content.starts_with('#') { "a.sh" } else { "a.go" };
+            let (rc, out) = run_one(name, content);
+            assert_eq!(rc, 0, "{content:?}: {out}");
+        }
+        // The tag must sit right above the holder, not anywhere earlier.
+        let (rc, out) = run_one(
+            "b.go",
+            "// SPDX-License-Identifier: MIT\n// Some words.\n// Copyright (c) 2026 VitruvianSoftware\n\npackage main\n",
+        );
+        assert_ne!(rc, 0, "{out}");
+        assert!(out.contains("b.go: license header is incomplete"), "{out}");
+        // An MIT text after the holder must still be complete.
+        let cut = format!(
+            "// SPDX-License-Identifier: MIT\n{}",
+            header(SLASHES, &["SOFTWARE."])
+        );
+        let (rc, out) = run_one("c.go", &format!("{cut}\npackage main\n"));
+        assert_ne!(rc, 0);
+        assert!(
+            out.contains("c.go: license header is incomplete: missing 'SOFTWARE.'"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn another_holder_is_named_only_when_the_header_is_mit() {
+        // MIT text (has_mit_grant) under another holder: the holder is wrong.
+        let (rc, out) = run_one(
+            "a.go",
+            &format!("// Copyright (c) 2026 Somebody Else\n{MIT_BODY}\n\npackage main\n"),
+        );
+        assert_ne!(rc, 0);
+        assert!(
+            out.contains("a.go: license header holder is not 'VitruvianSoftware'"),
+            "{out}"
+        );
+        // No MIT text and no MIT tag: the licence itself is wrong.
+        let (rc, out) = run_one(
+            "b.go",
+            "// Copyright (c) 2026 Somebody Else\n// All rights reserved.\n\npackage main\n",
+        );
+        assert_ne!(rc, 0);
+        assert!(out.contains("b.go: has a non-MIT license header"), "{out}");
+        assert!(!out.contains("b.go: license header holder"), "{out}");
     }
 }

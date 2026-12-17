@@ -54,13 +54,14 @@ exports_files(["ignore-globs.txt"])
 # bazel run //tools/license:verify — CONTENT gate (issue #457). addlicense -check
 # (:check above) is presence-only; this makes the invariant real:
 #   1. every first-party app's LICENSE is MIT and names VitruvianSoftware;
-#   2. every tracked file of a type addlicense writes headers into (lib.rs
-#      PATHSPECS) that carries a header carries a COMPLETE one: the full MIT
-#      text, every sentence present and in order after the
-#      `Copyright (c) <year> VitruvianSoftware` line (comment style and line
-#      wrapping ignored), or the short form, that line plus
-#      `SPDX-License-Identifier: MIT`. A cut-short header fails and names the
-#      first missing words. Header-less files are left to :check.
+#   2. every tracked file of the types in lib.rs PATHSPECS (those addlicense
+#      writes headers into and this repo uses) that carries a header carries
+#      a COMPLETE one: the full MIT text, every sentence present and in order
+#      after the `Copyright (c) <year> VitruvianSoftware` line (comment style
+#      and line wrapping ignored), or the short form, that line plus
+#      `SPDX-License-Identifier: MIT` just before or after it. A cut-short
+#      header fails and names the first missing words. Header-less files are
+#      left to :check.
 #
 # The library's unit tests are the gate's tests; CI's license-check job also
 # builds and runs them with plain rustc (see rust_sources below).
