@@ -34,6 +34,7 @@ use vitruvian_remote_macagent_metrics::{JsonMap, JsonValue};
 #[derive(Debug, Clone)]
 pub struct CancelToken {
     flag: Arc<(Mutex<bool>, Condvar)>,
+    on_cancel: Arc<Mutex<Vec<Arc<Condvar>>>>,
 }
 
 impl Default for CancelToken {
@@ -46,6 +47,7 @@ impl CancelToken {
     pub fn new() -> Self {
         Self {
             flag: Arc::new((Mutex::new(false), Condvar::new())),
+            on_cancel: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -54,6 +56,22 @@ impl CancelToken {
         if let Ok(mut guard) = lock.lock() {
             *guard = true;
             cvar.notify_all();
+        }
+        if let Ok(listeners) = self.on_cancel.lock() {
+            for cv in listeners.iter() {
+                cv.notify_all();
+            }
+        }
+    }
+
+    /// Registers a secondary `Condvar` to notify when `cancel()` fires, so
+    /// callers waiting on custom wake conditions exit immediately on shutdown.
+    pub fn register_wake_condvar(&self, cv: Arc<Condvar>) {
+        if let Ok(mut listeners) = self.on_cancel.lock() {
+            listeners.push(Arc::clone(&cv));
+        }
+        if self.is_cancelled() {
+            cv.notify_all();
         }
     }
 
