@@ -52,6 +52,7 @@ use crate::status::{
 use crate::store::{
     ActivityRow, Store, StoreError, STORE_UNAVAILABLE_OUTCOME, UNAVAILABLE_MESSAGE,
 };
+use crate::support::{self, SupportDesk};
 use crate::{log_event, random_id, LogSink};
 
 mod background;
@@ -380,6 +381,7 @@ fn relay_polled(tool: &str) -> bool {
         || tool == LIST_DEVICES
         || tool == RELAY_HELP
         || background::TOOLS.contains(&tool)
+        || support::is_support_tool(tool)
 }
 
 fn text_result(text: &str, is_error: bool) -> Value {
@@ -468,6 +470,8 @@ pub struct Mcp {
     check_limiter: RateLimit,
     /// `list_devices` and `relay_help` per person: their own bucket too.
     own_limiter: RateLimit,
+    /// The help centre: `search_remote_support` and its two companions.
+    support: SupportDesk,
     in_flight: Mutex<HashMap<Key, InFlight>>,
     parked: ParkedCalls,
     /// How long a request waits for an approval dialog before it answers
@@ -742,6 +746,7 @@ impl Mcp {
         log: LogSink,
         store: Arc<dyn Store>,
     ) -> Self {
+        let support = SupportDesk::new(support::DEFAULT_PUBLIC_URL, Arc::default(), log.clone());
         Mcp {
             registry,
             call_budget,
@@ -757,6 +762,7 @@ impl Mcp {
                 crate::ratelimit::CHECK_BURST,
             ),
             own_limiter: RateLimit::new(OWN_TOOLS_PER_MINUTE_PER_USER, OWN_TOOLS_BURST),
+            support,
             in_flight: Mutex::new(HashMap::new()),
             parked: ParkedCalls::new(
                 Duration::from_secs(REJOIN_WINDOW_SECS),
@@ -769,6 +775,13 @@ impl Mcp {
             panel_seq: std::sync::atomic::AtomicU64::new(0),
             panel_follow: PANEL_FOLLOW,
         }
+    }
+
+    /// Replaces the help centre (the server gives it its own address and the
+    /// metrics page; the default is for tests).
+    pub fn with_support(mut self, desk: SupportDesk) -> Self {
+        self.support = desk;
+        self
     }
 
     /// Turns on status pushes: lists `wait_for_status` and `recent_status`
@@ -1154,6 +1167,7 @@ impl Mcp {
         let device_id = device_id.as_str();
         let mut own = vec![CHECK_REQUEST, LIST_DEVICES, RELAY_HELP];
         own.extend(background::TOOLS);
+        own.extend(support::TOOL_NAMES);
         if self.status.is_some() {
             own.extend([WAIT_FOR_STATUS, RECENT_STATUS]);
         }
@@ -1178,6 +1192,7 @@ impl Mcp {
         list.push(list_devices_def());
         list.push(relay_help_def());
         list.extend(background::defs());
+        list.extend(support::tool_defs());
         if self.status.is_some() {
             list.push(wait_for_status_def());
             list.push(recent_status_def());
@@ -1573,6 +1588,7 @@ impl Mcp {
             || tool == LIST_DEVICES
             || tool == RELAY_HELP
             || background::TOOLS.contains(&tool)
+            || support::is_support_tool(tool)
             || (self.status.is_some() && is_status_tool(tool));
         // A computer's tool may carry a `device` argument: whether it is the
         // relay's or the tool's own is decided below, after the limit is spent.
@@ -1613,6 +1629,13 @@ impl Mcp {
             return self
                 .check_request(id, &arguments, caller, &mut log, delivery)
                 .await;
+        }
+        if support::is_support_tool(tool) {
+            // Its own bucket, inside the desk; never reaches a computer.
+            let (result, outcome) = self.support.call(tool, &arguments, &caller.subject);
+            log.outcome = outcome;
+            log.result_bytes = result["content"].to_string().len();
+            return rpc_result(id, result);
         }
         if tool == LIST_DEVICES || tool == RELAY_HELP {
             let result = if self.own_limiter.check(&caller.subject).is_err() {
@@ -2475,15 +2498,19 @@ mod tests {
         let (off, _) = mcp();
         assert_eq!(
             names(&ask(&off, list.clone()).await),
-            vec![
-                CHECK_REQUEST,
-                LIST_DEVICES,
-                RELAY_HELP,
-                GET_TOOL_RESULT,
-                LIST_REMOTE_TOOL_CALLS,
-                KEEP_TOOL_RESULT,
-                WHO_AM_I
+            [
+                vec![
+                    CHECK_REQUEST,
+                    LIST_DEVICES,
+                    RELAY_HELP,
+                    GET_TOOL_RESULT,
+                    LIST_REMOTE_TOOL_CALLS,
+                    KEEP_TOOL_RESULT,
+                    WHO_AM_I
+                ],
+                support::TOOL_NAMES.to_vec()
             ]
+            .concat()
         );
 
         let (on, reg) = mcp();
@@ -2501,20 +2528,34 @@ mod tests {
             }],
             tx,
         );
+        let listed = names(&ask(&on, list).await);
         assert_eq!(
-            names(&ask(&on, list).await),
-            vec![
-                CHECK_REQUEST,
-                LIST_DEVICES,
-                RELAY_HELP,
-                GET_TOOL_RESULT,
-                LIST_REMOTE_TOOL_CALLS,
-                KEEP_TOOL_RESULT,
-                WHO_AM_I,
-                WAIT_FOR_STATUS,
-                RECENT_STATUS
+            listed,
+            [
+                vec![
+                    CHECK_REQUEST,
+                    LIST_DEVICES,
+                    RELAY_HELP,
+                    GET_TOOL_RESULT,
+                    LIST_REMOTE_TOOL_CALLS,
+                    KEEP_TOOL_RESULT,
+                    WHO_AM_I
+                ],
+                support::TOOL_NAMES.to_vec(),
+                vec![WAIT_FOR_STATUS, RECENT_STATUS]
             ]
+            .concat()
         );
+        // Every tool the relay answers itself is left out of `who_am_i`'s
+        // count of calls to computers. A new relay tool that is not added
+        // there fails here.
+        let answered = background::relay_answered();
+        for name in &listed {
+            assert!(
+                answered.contains(&name.as_str()),
+                "{name} is answered by the relay but who_am_i would count it"
+            );
+        }
     }
 
     #[tokio::test]
@@ -2844,7 +2885,9 @@ mod tests {
         )
         .await;
         let tools = r["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        // One computer tool, three relay tools, four background-call tools
+        // and three help-centre tools.
+        assert_eq!(tools.len(), 11);
         assert_eq!(tools[0]["name"], "read_file");
         assert!(tools[0].get("_meta").is_none());
 

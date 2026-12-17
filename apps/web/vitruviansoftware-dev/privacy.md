@@ -109,6 +109,8 @@ result that took a long time, or at most 30 minutes if a tool panel asks the
 relay to keep that result. The relay's operational logs hold the same kind of
 details as the activity records, never request contents.
 
+**Help tools.** When an AI app uses the relay's help tools, the relay records which help articles it returned or read and how the problem ended, never the search words or notes.
+
 **Cookies.** The relay's pages use cookies only to keep you signed in and to
 protect sign-in: they are not used for tracking.
 

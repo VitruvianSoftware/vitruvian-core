@@ -253,6 +253,16 @@ flowchart LR
   relay and can't run files or commands
   ([Agent plugins](./connector/README.md#agent-plugins)).
 
+## Help centre
+
+The relay carries its own help articles ([`relay/src/support/articles/`](./relay/src/support/articles)). Anyone
+can read them at `/help` on the relay, and an AI app can search and read them
+with three tools of the relay's own (`search_remote_support`,
+`read_remote_support_article`, `report_remote_support_outcome`). They never
+reach your Mac, so they work while it is offline. The relay does not keep the
+search words or the outcome's note, only which articles were returned or read
+and how a case ended ([details](./relay/README.md#the-help-centre)).
+
 ## Status pushes
 
 GitHub can tell the relay when a CI run or a release finishes. The relay keeps

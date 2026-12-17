@@ -225,7 +225,9 @@ impl LocalChannel {
     }
 
     /// Run `hook` once when this link goes down (straight away if it already
-    /// has).
+    /// has). If the reader thread is taking the link down at the same moment,
+    /// the hook runs on that thread instead, so it may still be running, or
+    /// about to run, when this returns.
     pub fn set_on_down(&self, hook: DownHook) {
         *self.inner.on_down.lock().unwrap_or_else(|e| e.into_inner()) = Some(hook);
         if !self.is_connected() {
@@ -556,17 +558,42 @@ mod tests {
         // A subscriber that panics takes the reader thread down with it.
         let ch =
             LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| panic!("subscriber bug"))).unwrap();
-        let downs = Arc::new(Mutex::new(0usize));
-        let d = downs.clone();
-        ch.set_on_down(Arc::new(move || *d.lock().unwrap() += 1));
+        let (hook, downs) = down_hook();
+        ch.set_on_down(hook);
         assert!(ch.is_connected());
         assert!(
             becomes_disconnected(&ch, Duration::from_secs(3)),
             "the link still looks alive"
         );
         // The owner hears about it exactly once.
-        thread::sleep(Duration::from_millis(50));
-        assert_eq!(*downs.lock().unwrap(), 1);
+        fires_exactly_once(&downs);
+    }
+
+    /// A down hook that reports each call on a channel. The hook owns the
+    /// only sender, so once the channel takes the hook out and drops it, the
+    /// receiver disconnects: no sleeping to find out whether it fired.
+    fn down_hook() -> (DownHook, mpsc::Receiver<()>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Arc::new(move || {
+                let _ = tx.send(());
+            }),
+            rx,
+        )
+    }
+
+    /// Waits for the hook's one call, then for the hook to be dropped. The
+    /// generous timeouts only bound a broken run: a passing one returns as
+    /// soon as the hook has fired and been released.
+    fn fires_exactly_once(downs: &mpsc::Receiver<()>) {
+        downs
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the down hook never fired");
+        assert_eq!(
+            downs.recv_timeout(Duration::from_secs(10)),
+            Err(mpsc::RecvTimeoutError::Disconnected),
+            "the down hook fired twice, or was never released"
+        );
     }
 
     #[test]
@@ -696,10 +723,13 @@ mod tests {
         let addr = scripted_device(|_| {});
         let ch = LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| {})).unwrap();
         ch.close();
-        let downs = Arc::new(Mutex::new(0usize));
-        let d = downs.clone();
-        ch.set_on_down(Arc::new(move || *d.lock().unwrap() += 1));
-        assert_eq!(*downs.lock().unwrap(), 1);
+        let (hook, downs) = down_hook();
+        ch.set_on_down(hook);
+        // close() also ends the reader, which marks the link down again. If
+        // it does so just as the hook is set, it can take the hook and run it
+        // on its own thread, a moment after set_on_down returns; either way
+        // the hook runs once, which is what this waits for.
+        fires_exactly_once(&downs);
     }
 
     #[test]
@@ -709,9 +739,27 @@ mod tests {
         // a real stuck send can't block it; this test holds the lock itself,
         // for the whole of cleanup, which is the worst a holder could do.
         // Requests must still fail at once.
+        let (got_ping_tx, got_ping_rx) = mpsc::channel::<()>();
         let (kill_tx, kill_rx) = mpsc::channel::<()>();
         let addr = scripted_device(move |sock| {
-            let _ = kill_rx.recv_timeout(Duration::from_secs(10));
+            // Tell the test when the ping arrives: exchange() registers its
+            // waiter before sending, so from then on the request is in flight.
+            sock.set_read_timeout(Some(Duration::from_secs(30)))
+                .unwrap();
+            let mut frames = FrameBuffer::default();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = match sock.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => n,
+                };
+                frames.push(&chunk[..n]);
+                if frames.next_frame().is_some() {
+                    break;
+                }
+            }
+            let _ = got_ping_tx.send(());
+            let _ = kill_rx.recv_timeout(Duration::from_secs(30));
             let push = Message::new(
                 protocol::GENERAL_RESPONSE,
                 Some(br#"{"dps":{"121":5}}"#.to_vec()),
@@ -723,9 +771,8 @@ mod tests {
         let ch = Arc::new(
             LocalChannel::connect_addr(&addr, KEY, Arc::new(|_| panic!("subscriber bug"))).unwrap(),
         );
-        let fired = Arc::new(Mutex::new(false));
-        let f = fired.clone();
-        ch.set_on_down(Arc::new(move || *f.lock().unwrap() = true));
+        let (hook, fired) = down_hook();
+        ch.set_on_down(hook);
         // A request of the channel's own, waiting on a reply that never comes.
         let (ping_tx, ping_rx) = mpsc::channel();
         let pinger = ch.clone();
@@ -736,19 +783,26 @@ mod tests {
             };
             let _ = ping_tx.send(pinger.exchange(ping, protocol::PING_RESPONSE));
         });
-        thread::sleep(Duration::from_millis(200));
+        got_ping_rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the ping never reached the device");
 
+        // Both waits happen while the lock is held: if either result waited
+        // behind it, it would never come. The timeouts only bound that broken
+        // case; a passing run returns as soon as each arrives. The hook runs
+        // after the waiters are woken, so it gets its own wait rather than a
+        // check straight after the ping's.
         let held = ch.inner.stream.lock().unwrap();
         kill_tx.send(()).unwrap();
-        let ping = ping_rx.recv_timeout(Duration::from_secs(3));
-        let hook_fired = *fired.lock().unwrap();
+        let ping = ping_rx.recv_timeout(Duration::from_secs(10));
+        let hook = fired.recv_timeout(Duration::from_secs(10));
         drop(held);
 
         let err = ping
             .expect("the request waited behind the socket lock")
             .unwrap_err();
         assert!(err.0.contains("connection to the vacuum was lost"), "{err}");
-        assert!(hook_fired, "the down hook waited behind the socket lock");
+        hook.expect("the down hook waited behind the socket lock");
     }
 
     #[test]

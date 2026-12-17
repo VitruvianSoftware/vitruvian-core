@@ -91,6 +91,7 @@ pub(super) fn relay_answered() -> Vec<&'static str> {
         super::READ_RESOURCE_LOG,
     ];
     tools.extend(TOOLS);
+    tools.extend(crate::support::TOOL_NAMES);
     tools
 }
 

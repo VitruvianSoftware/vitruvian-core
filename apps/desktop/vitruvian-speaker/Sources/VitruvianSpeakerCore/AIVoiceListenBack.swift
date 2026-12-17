@@ -363,19 +363,23 @@ public enum AIVoiceListenBack {
 
     /// A comparison sign before a number ("<5%", "size<=64", ">2x"), as the
     /// one word `words` makes of it, and what the voice may say for it.
-    /// The text's cleaning says most comparisons in words already
-    /// (`SayableStrings`), but leaves a bare "<" or ">" on a plain number
-    /// ("<3" may be a heart) and a sign with no space before it
-    /// ("count<10"). The voice reads those aloud most of the time ("the
-    /// error rate is less than 5% today", "use x less than or equal to 5",
-    /// measured 2026-12-15), and sometimes skips them ("latency is now 50
-    /// milliseconds"). Dropped as a mark, the sign left those words extra,
-    /// so a short part said right failed the check. So the sign is a word
-    /// that may be said, in one of these ways (words as `words` spells
-    /// them: "les" is "less"), or not at all, and costs nothing either way
-    /// (`align`); a word of the way said misheard costs that word. Any other
-    /// word heard there still counts as extra. Each sign's word is four
-    /// letters, so `same` can only ever take it for itself.
+    /// The text's cleaning says comparisons in words (`SayableStrings`);
+    /// until 2026-12-16 it left a bare "<" or ">" on a plain number and a
+    /// sign with no space before it ("<5%", "count<10"), and it still leaves
+    /// some, on purpose: "<3" (a heart), a sign after a number ("10<20"),
+    /// one in a word with another sign ("requests>=2.28,<3", "Array<3>"),
+    /// a bare one before a negative number ("x<-5"). Text cleaned without
+    /// that step reaches this check too. The voice reads a sign aloud most
+    /// of the time ("the error rate is less than 5% today", "use x less
+    /// than or equal to 5", measured 2026-12-15), and sometimes skips it
+    /// ("latency is now 50 milliseconds"). Dropped as a mark, the sign left
+    /// those words extra, so a short part said right failed the check. So
+    /// the sign is a word that may be said, in one of these ways (words as
+    /// `words` spells them: "les" is "less"), or not at all, and costs
+    /// nothing either way (`align`); a word of the way said misheard costs
+    /// that word. Any other word heard there still counts as extra. Each
+    /// sign's word is four letters, so `same` can only ever take it for
+    /// itself.
     static let comparisons: [String: (sign: String, said: [[String]])] = [
         "cmlt": ("<", [["les", "than"], ["fewer", "than"], ["under"], ["below"]]),
         "cmle": ("<=", [["les", "than", "or", "equal", "to"], ["les", "than", "or", "equal"], ["at", "most"],

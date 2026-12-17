@@ -89,16 +89,26 @@ _LIB_SRCS = [
     "src/status_tests.rs",
     "src/store.rs",
     "src/store_contract.rs",
+    "src/support/articles.rs",
+    "src/support/markdown.rs",
+    "src/support/mod.rs",
+    "src/support/pages.rs",
+    "src/support/search.rs",
+    "src/support/tests.rs",
 ]
 
 # The schema (src/store.rs include_str!s it) and the dashboard's stylesheet
-# (src/dashboard/mod.rs), compiled into the binary. Plus the throwaway signing
-# key the tests mint tokens with: one file, read by src/http_tests.rs (in the
+# (src/dashboard/mod.rs), compiled into the binary. The help articles
+# (src/support/articles/*.markdown, read by src/support/articles.rs) are
+# compiled in too. Plus the throwaway signing key the tests mint tokens with: one file, read by src/http_tests.rs (in the
 # library), tests/relay_support.rs and tests/e2e.rs (include_str!). Only
 # `cfg(test)` code reads it; the image builds with cargo and never does.
 _TEST_KEY = ["tests/testdata/test_rsa_key.b64"]
 
-_LIB_COMPILE_DATA = glob(["migrations/*.sql"]) + [
+_LIB_COMPILE_DATA = glob([
+    "migrations/*.sql",
+    "src/support/articles/*.markdown",
+]) + [
     "src/approval_app.html",
     "src/dashboard/relay.css",
 ] + _TEST_KEY

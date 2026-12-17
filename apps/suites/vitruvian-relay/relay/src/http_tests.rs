@@ -1298,7 +1298,10 @@ async fn unknown_session_gets_404() {
             json!("get_tool_result"),
             json!("list_remote_tool_calls"),
             json!("keep_tool_result"),
-            json!("who_am_i")
+            json!("who_am_i"),
+            json!("search_remote_support"),
+            json!("read_remote_support_article"),
+            json!("report_remote_support_outcome")
         ]
     );
     let r = h
@@ -1393,7 +1396,7 @@ async fn app_route_logs_each_request_by_kind_without_its_content() {
     assert_eq!(lines[0]["protocol"], "2025-06-18");
     assert_eq!(lines[0]["status"], 200);
     assert_eq!(lines[1]["method"], "tools/list");
-    assert_eq!(lines[1]["tools"], 7, "the relay's own tools: {logs}");
+    assert_eq!(lines[1]["tools"], 10, "the relay's own tools: {logs}");
     assert_eq!(lines[2]["method"], "other");
     assert_eq!(lines[2]["rpc_error"], -32601);
     assert_eq!(lines[3]["status"], 401);
@@ -1462,7 +1465,10 @@ async fn both_routes_list_the_long_call_tools_and_who_am_i() {
                 "get_tool_result",
                 "list_remote_tool_calls",
                 "keep_tool_result",
-                "who_am_i"
+                "who_am_i",
+                "search_remote_support",
+                "read_remote_support_article",
+                "report_remote_support_outcome"
             ],
             "{route}"
         );
@@ -1550,7 +1556,7 @@ async fn app_route_logs_refusals_and_the_stateless_protocol() {
     assert_eq!(lines[0]["http"], "GET");
     assert_eq!(lines[0]["status"], 405);
     assert_eq!(lines[1]["protocol"], "2026-07-28");
-    assert_eq!(lines[1]["tools"], 7);
+    assert_eq!(lines[1]["tools"], 10);
     assert_eq!(lines[2]["protocol"], "other");
     assert_eq!(lines[2]["status"], 400);
     assert_eq!(lines[3]["method"], "tools/list");
@@ -1710,7 +1716,10 @@ async fn tools_list_reflects_hello_tools() {
             "get_tool_result",
             "list_remote_tool_calls",
             "keep_tool_result",
-            "who_am_i"
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
 
@@ -1730,6 +1739,9 @@ async fn tools_list_reflects_hello_tools() {
                     "list_remote_tool_calls",
                     "keep_tool_result",
                     "who_am_i",
+                    "search_remote_support",
+                    "read_remote_support_article",
+                    "report_remote_support_outcome",
                 ]
             {
                 break;
@@ -3642,7 +3654,10 @@ async fn check_request_is_listed_and_replaces_a_device_tool_of_that_name() {
             "get_tool_result",
             "list_remote_tool_calls",
             "keep_tool_result",
-            "who_am_i"
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
     let ours = &tools[1];
@@ -6959,7 +6974,10 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
             "get_tool_result",
             "list_remote_tool_calls",
             "keep_tool_result",
-            "who_am_i"
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
     // The laptop connects, then the mini: the newest one's tools are listed,
@@ -6981,7 +6999,10 @@ async fn an_offline_endpoint_lists_the_newest_online_computer_of_the_callers() {
             "get_tool_result",
             "list_remote_tool_calls",
             "keep_tool_result",
-            "who_am_i"
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
     assert_eq!(
@@ -7057,7 +7078,10 @@ async fn an_offline_endpoint_never_borrows_another_persons_computer() {
             "get_tool_result",
             "list_remote_tool_calls",
             "keep_tool_result",
-            "who_am_i"
+            "who_am_i",
+            "search_remote_support",
+            "read_remote_support_article",
+            "report_remote_support_outcome"
         ]
     );
     let r = h
