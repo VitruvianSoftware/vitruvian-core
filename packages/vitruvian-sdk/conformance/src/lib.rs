@@ -37,9 +37,10 @@ pub use protocol::{
     is_ui_text, is_whole, kind_of, misnamed, name_rule_broken, newer_than, Failure, MsgKind,
     ANSWER_SECONDS, EXIT_SECONDS, FEATURES, FIRST_ANSWER_SECONDS, HAS_HELP, INVALID_PARAMS,
     MAX_ACTIONS, MAX_BLOCKS, MAX_CHOICE_OPTIONS, MAX_CHOICE_VALUE, MAX_LINE_BYTES, MAX_NAME,
-    MAX_STATUS_AFTER_REFUSAL, MAX_TREE_BYTES, METHOD_NOT_FOUND, NEEDS_ID, NOT_IN_USES, STATES,
-    UNAVAILABLE, VERSIONS,
+    MAX_STATUS_AFTER_REFUSAL, MAX_TIME_SCALE, MAX_TREE_BYTES, METHOD_NOT_FOUND, NEEDS_ID,
+    NOT_IN_USES, STATES, TIME_SCALE_ENV, UNAVAILABLE, VERSIONS,
 };
+pub use protocol::{time_scale, time_scale_from};
 pub use session::{an_older_app, an_older_app_with_env, Link, Run, TempDir, Transport};
 
 #[cfg(test)]
@@ -286,5 +287,101 @@ mod tests {
             format!("still writing {} seconds after it exited", EXIT_SECONDS)
         );
         assert!(took < Duration::from_secs(EXIT_SECONDS + 1));
+    }
+
+    #[test]
+    fn test_time_scale_from() {
+        assert_eq!(time_scale_from(None), 1);
+        assert_eq!(time_scale_from(Some("")), 1);
+        assert_eq!(time_scale_from(Some("5")), 5);
+        assert_eq!(time_scale_from(Some(" 3 ")), 3);
+        assert_eq!(time_scale_from(Some("0")), 1);
+        assert_eq!(time_scale_from(Some("-2")), 1);
+        assert_eq!(time_scale_from(Some("1.5")), 1);
+        assert_eq!(time_scale_from(Some("slow")), 1);
+        assert_eq!(time_scale_from(Some("10")), MAX_TIME_SCALE);
+        assert_eq!(time_scale_from(Some("11")), 1);
+    }
+
+    /// A tool that never answers, behind a stretch of the limits: the wait
+    /// is the app's limit times the stretch, never longer, and the failure
+    /// says how long it waited.
+    #[test]
+    fn test_a_stretched_wait_still_ends() {
+        struct Silent {
+            waits: Vec<(Duration, u64)>,
+        }
+        impl Transport for Silent {
+            fn send(&mut self, _message: &Value) -> Result<(), Failure> {
+                Ok(())
+            }
+            fn receive(
+                &mut self,
+                deadline: Instant,
+                seconds: u64,
+                _leaving: bool,
+            ) -> Result<Option<Value>, Failure> {
+                self.waits
+                    .push((deadline.saturating_duration_since(Instant::now()), seconds));
+                Err(Failure::new(format!("no answer within {seconds} seconds")))
+            }
+        }
+
+        let manifest = Value::Obj(Vec::new());
+        for (scale, wanted) in [(1, ANSWER_SECONDS), (3, 3 * ANSWER_SECONDS)] {
+            let mut run = Run::new(Silent { waits: Vec::new() }, &manifest, "", None);
+            run.time_scale = scale;
+            let id = Value::Int("1".into());
+            let err = run.answer(&id, ANSWER_SECONDS, false).unwrap_err();
+            assert_eq!(err.0, format!("no answer within {wanted} seconds"));
+            let (left, said) = run.link.waits[0];
+            assert_eq!(said, wanted);
+            assert!(left <= Duration::from_secs(wanted));
+            assert!(left > Duration::from_secs(wanted) - Duration::from_secs(1));
+
+            let err = run.handshake().unwrap_err();
+            assert_eq!(
+                err.0,
+                format!("no answer within {} seconds", scale * FIRST_ANSWER_SECONDS)
+            );
+        }
+    }
+
+    /// A tool that writes forever after it exited, behind a stretch of two:
+    /// still caught, after twice the app's limit.
+    #[test]
+    fn test_a_stretched_exit_still_ends() {
+        struct AlwaysWaiting;
+        impl Transport for AlwaysWaiting {
+            fn send(&mut self, _message: &Value) -> Result<(), Failure> {
+                Ok(())
+            }
+            fn receive(
+                &mut self,
+                _deadline: Instant,
+                _seconds: u64,
+                _leaving: bool,
+            ) -> Result<Option<Value>, Failure> {
+                Ok(Some(
+                    json::loads(
+                        r#"{"jsonrpc": "2.0", "method": "log", "params": {"message": "still here"}}"#,
+                    )
+                    .unwrap(),
+                ))
+            }
+        }
+
+        let manifest = Value::Obj(Vec::new());
+        let mut run = Run::new(AlwaysWaiting, &manifest, "", None);
+        run.time_scale = 2;
+        let started = Instant::now();
+        let err = run.last_words().unwrap_err();
+        let took = started.elapsed();
+        assert_eq!(
+            err.0,
+            format!("still writing {} seconds after it exited", 2 * EXIT_SECONDS)
+        );
+        assert!(took >= Duration::from_secs(2 * EXIT_SECONDS));
+        assert!(took < Duration::from_secs(2 * EXIT_SECONDS + 1));
     }
 }
