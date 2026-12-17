@@ -234,6 +234,18 @@ jobs:
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
 
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save, so reading the entry here adds nothing to the Actions
+      # cache budget. See the llvm-cache-restore composite for the rationale.
+      # Every path through this job runs Bazel (at minimum the preflight or
+      # //tools/deploy:cloud-run), so the restore is never wasted.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
+
       - name: Authenticate to Google Cloud
         id: auth
         uses: ./.github/actions/gcp-auth
@@ -270,7 +282,15 @@ jobs:
           PULUMI_DIR: ${{ inputs.pulumi-dir }}
           CONFIG_FILE: Pulumi.${{ inputs.environment }}.yaml
           GOWORK: off
-        run: bazel run //tools/ci:vitruvian_tabs_deploy_preflight
+        # Cache-only BuildBuddy access, like every other bazel step in this
+        # job; guarded so an absent key builds locally instead of failing.
+        run: |
+          set -euo pipefail
+          cache=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run "${cache[@]}" //tools/ci:vitruvian_tabs_deploy_preflight
 
       - name: Configure docker for Artifact Registry
         if: ${{ inputs.image-digest == '' }}
@@ -396,7 +416,15 @@ jobs:
           SITEVERIFY_ACCESS_TOKEN: ${{ steps.auth.outputs['access-token'] || steps.auth.outputs.access_token }}
           SITEVERIFY_QUOTA_PROJECT: ${{ vars.GCP_PROJECT_ID }}
           APP_DIR: ${{ inputs.pulumi-dir }}
-        run: bazel run //tools/ci:ensure_site_verification
+        # Cache-only BuildBuddy access, like every other bazel step in this
+        # job; guarded so an absent key builds locally instead of failing.
+        run: |
+          set -euo pipefail
+          cache=()
+          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
+            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
+          fi
+          bazel run "${cache[@]}" //tools/ci:ensure_site_verification
 
       - name: Install Pulumi
         uses: pulumi/actions@96c7761824268174e0d2a4e8c7d75671eebd24a7 # v7.1.0
@@ -453,12 +481,22 @@ jobs:
           if [ -n "$CUSTOM_SMOKE_SCRIPT" ]; then args+=(--custom-smoke-script "$CUSTOM_SMOKE_SCRIPT"); fi
           if [ -n "$CUSTOM_SMOKE_SCRIPT_FILE" ]; then args+=(--custom-smoke-script-file "$CUSTOM_SMOKE_SCRIPT_FILE"); fi
           if [ -n "$REFRESH_FLAG" ]; then args+=(--refresh); fi
-          # --config=remotecache-ci + the BuildBuddy header, matching the three
-          # sibling bazel steps in this job (image push :282, migrate build :315,
-          # migrate run :337). This step was the only one invoking bazel bare, so
-          # it ran cold against an empty local cache on every deploy and re-built
+          # --config=remotecache-ci + the BuildBuddy header, matching every
+          # other bazel step in this job (image push, migrations, Cloudflare
+          # token, preflight, site verification). Run bare, it went cold against
+          # an empty local cache on every deploy and re-built
           # //tools/deploy:cloud-run's dependencies from scratch -- on the deploy
           # critical path, in every environment, for both apps. BUILDBUDDY_API_KEY
-          # is job-level env (:215), already in scope here.
+          # is job-level env, already in scope here.
           bazel run --config=remotecache-ci --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" \
             //tools/deploy:cloud-run -- "${args[@]}"
+
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always()
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}

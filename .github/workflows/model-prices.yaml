@@ -52,6 +52,16 @@ jobs:
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
 
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save, so reading the entry here adds nothing to the Actions
+      # cache budget. See the llvm-cache-restore composite for the rationale.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
+
       - name: Refresh model prices and vendored plugin copies
         id: update
         run: |
@@ -229,3 +239,13 @@ jobs:
           else
             gh pr create --title "$title" --body-file "$body" --base main --head "$branch"
           fi
+
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always()
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}

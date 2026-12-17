@@ -57,6 +57,7 @@ _BUILD_CI_TOOLS = [
     "changelog_summary",
     "chart_render",
     "delivery_drift",
+    "dependabot_lock_rebase",
     "deploy_affected",
     "foundation_app_digest_guard",
     "foundation_leaf_guard",

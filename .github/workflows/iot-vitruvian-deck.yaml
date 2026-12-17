@@ -80,9 +80,27 @@ jobs:
         run: uv tool install platformio --with pip
       - name: Set up Bazel
         uses: ./.github/actions/setup-bazel
+      # Restore the extracted LLVM toolchain (#1039) and pair it with the
+      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
+      # owns the save, so reading the entry here adds nothing to the Actions
+      # cache budget. See the llvm-cache-restore composite for the rationale.
+      - name: Restore the extracted LLVM toolchain
+        id: llvm-contents
+        uses: ./.github/actions/llvm-cache-restore
+        with:
+          restore-only: "true"
       # The host-helper + firmware-model Rust test suite runs here so protocol
       # regressions block the PR.
       - name: Run host helper test suite
         run: bazel test //apps/embedded/vitruvian-deck:firmware_tests_test
       - name: Build Vitruvian Deck firmware via Bazel
         run: bazel build //apps/embedded/vitruvian-deck:firmware
+      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
+      - name: LLVM cache tripwire
+        if: always()
+        uses: ./.github/actions/llvm-cache-tripwire
+        with:
+          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
+          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
+          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
+          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}

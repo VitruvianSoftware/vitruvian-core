@@ -25,15 +25,53 @@
 use shell_compat::{capture_stdout as capture, cat, env_or, env_or_empty, err, out, status, subst};
 use std::process::Command;
 
-pub fn run(_args: &[Vec<u8>]) -> i32 {
+const USAGE: &[u8] = b"usage: dependabot_lock_rebase [--check-pending]\n";
+
+pub fn run(args: &[Vec<u8>]) -> i32 {
+    // `--check-pending` only asks GitHub whether any PR needs the rebase and
+    // writes has_pending=true|false to $GITHUB_OUTPUT, so the workflow can skip
+    // the full checkout, Bazel and LLVM restore when there is nothing to do.
+    let mut check_pending = false;
+    for a in args {
+        if a.as_slice() == b"--check-pending" {
+            check_pending = true;
+        } else {
+            err(&cat(&[
+                b"dependabot_lock_rebase: unknown argument '",
+                a,
+                b"'\n",
+                USAGE,
+            ]));
+            return 1;
+        }
+    }
+
     let repo = env_or_empty("REPO");
     if repo.is_empty() {
         err(b"REPO must be set (owner/repo)\n");
         return 1;
     }
+    let branch_prefix = env_or("BRANCH_PREFIX", b"dependabot/npm_and_yarn/");
+
+    let prs = match list_open_prs(&repo, &branch_prefix) {
+        Some(p) => p,
+        None => return 1,
+    };
+
+    if check_pending {
+        let pending = shell_compat::lines(&prs).iter().any(|l| !l.is_empty());
+        let value: &[u8] = if pending { b"true" } else { b"false" };
+        write_github_output(&cat(&[b"has_pending=", value, b"\n"]));
+        if pending {
+            out(b"Open Dependabot npm PRs found: the rebase will run.\n");
+        } else {
+            out(b"No open Dependabot npm PRs: skipping the rebase.\n");
+        }
+        return 0;
+    }
+
     let base_branch = env_or("BASE_BRANCH", b"main");
     let lock_file = env_or("LOCK_FILE", b"pnpm-lock.yaml");
-    let branch_prefix = env_or("BRANCH_PREFIX", b"dependabot/npm_and_yarn/");
     let git_user_name = env_or("GIT_USER_NAME", b"VitruvianSoftware Sync");
     let git_user_email = env_or("GIT_USER_EMAIL", b"sync@vitruviansoftware.com");
     let work_dir = match shell_compat::env("WORK_DIR") {
@@ -50,28 +88,6 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
         },
     };
 
-    let prefix_escaped = escape_jq_string(&branch_prefix);
-    let filter = cat(&[
-        b".[] | select(.headRefName | startswith(\"",
-        &prefix_escaped,
-        b"\")) | [.number,.headRefName] | @tsv",
-    ]);
-
-    let r = capture(
-        71,
-        Command::new("gh")
-            .arg("pr")
-            .arg("list")
-            .arg("-R")
-            .arg(shell_compat::os(&repo))
-            .arg("--state")
-            .arg("open")
-            .arg("--json")
-            .arg("number,headRefName")
-            .arg("--jq")
-            .arg(shell_compat::os(&filter)),
-    );
-    let prs = subst(r.stdout);
     if prs.is_empty() {
         out(b"No open Dependabot npm PRs \xe2\x80\x94 nothing to rebase.\n");
         return 0;
@@ -337,6 +353,60 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
     }
 
     rc
+}
+
+/// The open Dependabot npm PRs as `number<TAB>branch` lines, or None (after
+/// saying why on stderr) when `gh` fails. A failed listing must never read as
+/// "no PRs": that would skip a rebase that was needed.
+fn list_open_prs(repo: &[u8], branch_prefix: &[u8]) -> Option<Vec<u8>> {
+    let prefix_escaped = escape_jq_string(branch_prefix);
+    let filter = cat(&[
+        b".[] | select(.headRefName | startswith(\"",
+        &prefix_escaped,
+        b"\")) | [.number,.headRefName] | @tsv",
+    ]);
+
+    let r = capture(
+        71,
+        Command::new("gh")
+            .arg("pr")
+            .arg("list")
+            .arg("-R")
+            .arg(shell_compat::os(repo))
+            .arg("--state")
+            .arg("open")
+            .arg("--json")
+            .arg("number,headRefName")
+            .arg("--jq")
+            .arg(shell_compat::os(&filter)),
+    );
+    if !r.ok() {
+        err(&cat(&[
+            b"::error::could not list open pull requests in ",
+            repo,
+            b" (gh exited ",
+            r.status.to_string().as_bytes(),
+            b")\n",
+        ]));
+        return None;
+    }
+    Some(subst(r.stdout))
+}
+
+/// Append `line` to $GITHUB_OUTPUT when it names a file.
+fn write_github_output(line: &[u8]) {
+    let path = env_or_empty("GITHUB_OUTPUT");
+    if path.is_empty() {
+        return;
+    }
+    let _ = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(shell_compat::path(&path))
+        .and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(line)
+        });
 }
 
 fn escape_jq_string(s: &[u8]) -> Vec<u8> {
