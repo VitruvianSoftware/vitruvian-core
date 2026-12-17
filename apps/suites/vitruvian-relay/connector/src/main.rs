@@ -32,8 +32,8 @@ use vitruvian_relay_connector::link::{system_rng, Dialog, FileTokens, Link, Timi
 use vitruvian_relay_connector::relaunch::{self, Outcome};
 use vitruvian_relay_connector::state::{clear_sign_in, ensure_dir, now_unix, save_new_sign_in};
 use vitruvian_relay_connector::{
-    agents, control, courier, diagnostics, jobs, mcp, permissions, phone, rules, secrets, state,
-    status, Result,
+    agents, control, courier, diagnostics, jobs, mcp, panel_tools, permissions, phone, rules,
+    secrets, shutdown, state, status, Result,
 };
 
 use std::io::IsTerminal;
@@ -409,9 +409,13 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         // vrelay's own read-only diagnostics (status, version, log tail),
         // beside desktop-commander's and Courier's tools.
         // Background jobs, decided by the rules as start_process is.
-        tools: Arc::new(jobs::WithJobs::new(
+        // `shutdown` (remote access off, as `vrelay pause`), and the two tools
+        // only a panel calls (`run_reviewed_call`, `track_ui_event`).
+        tools: Arc::new(shutdown::WithShutdown::new(Arc::new(jobs::WithJobs::new(
             Arc::new(diagnostics::WithDiagnostics::new(
-                Arc::new(courier::WithCourier::new(bridge.clone(), courier.clone())),
+                Arc::new(panel_tools::WithPanelTools::new(Arc::new(
+                    courier::WithCourier::new(bridge.clone(), courier.clone()),
+                ))),
                 Arc::new(diagnostics::Diagnostics {
                     dir: cfg.dir.clone(),
                     log_dir: cfg.log_dir.clone(),
@@ -420,7 +424,7 @@ fn cmd_run(cfg: &Config) -> Result<()> {
                 }),
             )),
             jobs.clone(),
-        )),
+        )))),
         // The Mac dialog, and the same question on the phone while
         // Vitruvian Remote's "answer prompts here" switch is on.
         asker: Arc::new(phone::WithPhone::new(

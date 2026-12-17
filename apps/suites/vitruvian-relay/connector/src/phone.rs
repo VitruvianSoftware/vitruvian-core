@@ -232,6 +232,49 @@ pub fn shell_words(s: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
+/// Characters of a one-time code the phone card shows: its last few, enough
+/// to tell it from another, not enough to use it.
+pub const CODE_TAIL: usize = 4;
+
+/// The shortest one-time code the card masks: the schema's minimum for
+/// `approval`, and the shortest grant `run_reviewed_call` takes
+/// (desktop-commander issues 43). Anything shorter is not a code it made,
+/// so that question stays on the Mac.
+pub const MIN_CODE: usize = 32;
+
+/// The dialog's text as the phone may show it. A one-time code that runs a
+/// reviewed command (`grant` of `run_reviewed_call`, `approval` of
+/// `approve_reviewed_call`) is a credential until it is used or expires;
+/// the Mac dialog shows it whole, but the phone's card also shows on the
+/// lock screen and stays in the phone's history, so there every copy of it
+/// is cut to `…` and its last [`CODE_TAIL`] characters.
+///
+/// `None`, so the question stays on the Mac, whenever that cannot be done
+/// for sure: the code missing, not plain text, shorter than [`MIN_CODE`], or
+/// not in the text as it was sent (cut short, say). `approve_reviewed_call`'s
+/// dialog shows everything that was sent, so it goes to the phone only when
+/// the code is all that was sent: a copy under another name, or a part of
+/// one, would not be masked.
+pub fn phone_summary(tool: &str, args: &Value, summary: &str) -> Option<String> {
+    let code = match tool {
+        crate::panel_tools::RUN_REVIEWED => args.get("grant"),
+        crate::panel_tools::APPROVE => match args.as_object() {
+            Some(o) if o.len() == 1 => o.get("approval"),
+            _ => None,
+        },
+        _ => return Some(summary.to_string()),
+    };
+    let Some(Value::String(code)) = code else {
+        return None;
+    };
+    let n = code.chars().count();
+    if n < MIN_CODE || !summary.contains(code.as_str()) {
+        return None;
+    }
+    let tail: String = code.chars().skip(n - CODE_TAIL).collect();
+    Some(summary.replace(code.as_str(), &format!("\u{2026}{tail}")))
+}
+
 /// The dialog's text without its "Allow for session" note: the phone has
 /// no such button.
 pub fn phone_text(summary: &str) -> &str {
@@ -423,14 +466,16 @@ impl Asker for WithPhone {
     fn ask_call(
         &self,
         tool: &str,
-        _args: &Value,
+        args: &Value,
         summary: &str,
         session: bool,
         timeout: Duration,
         dismiss: &AtomicBool,
     ) -> Waited {
-        let question =
-            request_body(tool, summary).and_then(|body| Some((find_token(&self.home)?, body)));
+        // The Mac dialog shows `summary`; the phone, its masked copy.
+        let question = phone_summary(tool, args, summary)
+            .and_then(|shown| request_body(tool, &shown))
+            .and_then(|body| Some((find_token(&self.home)?, body)));
         let Some((token, body)) = question else {
             return self.mac.ask(tool, summary, session, timeout, dismiss);
         };

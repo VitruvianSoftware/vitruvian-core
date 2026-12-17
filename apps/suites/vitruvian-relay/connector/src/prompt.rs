@@ -475,6 +475,14 @@ fn render(s: &str, quote: bool) -> String {
     text
 }
 
+/// Whether the dialog can show `raw` at all: it has something visible once
+/// cleaned (not empty, not only spaces or invisible characters). The test
+/// [`field`] uses; `rules` uses it to refuse a `run_reviewed_call` whose grant
+/// the dialog could not show.
+pub fn shows(raw: &str) -> bool {
+    !pieces(raw, true).is_empty()
+}
+
 /// A key argument as text; `None` when it is absent, empty or not a scalar.
 fn field(v: &Value) -> Option<String> {
     let raw = match v {
@@ -483,7 +491,7 @@ fn field(v: &Value) -> Option<String> {
         Value::Bool(b) => b.to_string(),
         _ => return None,
     };
-    (!pieces(&raw, true).is_empty()).then(|| render(&raw, true))
+    shows(&raw).then(|| render(&raw, true))
 }
 
 /// Whether a key argument must be there for the summary to stand alone.
@@ -536,9 +544,17 @@ pub fn summary_keys(tool: &str) -> &'static [(&'static str, Need)] {
         "job_output" | "job_cancel" => &[("job_id", Required)],
         // `path` is the PDF read or created; `outputPath` where a changed copy goes.
         "write_pdf" => &[("path", Required), ("outputPath", Optional)],
+        // vrelay's own alias of `approve_reviewed_call` (panel_tools.rs): only
+        // the grant is forwarded, so only the grant is shown. A caller's
+        // `arguments` are ignored and never shown; they could say "ls" while
+        // the grant runs what desktop-commander prepared.
+        "run_reviewed_call" => &[("grant", Required)],
         _ => &[],
     }
 }
+
+/// Tools whose dialog never falls back to everything that was sent.
+const NEVER_DUMPED: &[&str] = &[crate::panel_tools::RUN_REVIEWED];
 
 /// What the dialog shows: the tool name and its key arguments, each cleaned
 /// and cut to 200 characters (see [`clean`]). If a required key argument is
@@ -565,6 +581,13 @@ pub fn summarize(tool: &str, args: &Value) -> String {
         }
     }
     let name = clean(tool);
+    // `run_reviewed_call` never shows what was sent beyond its grant: a made-up
+    // `arguments` could say "ls" while the grant runs what desktop-commander
+    // prepared. (The rules refuse a call whose grant cannot be shown, so this
+    // is a second guard.)
+    if let (Some(p), true) = (&problem, NEVER_DUMPED.contains(&tool)) {
+        return format!("{name} ({p})");
+    }
     if keys.is_empty() || problem.is_some() {
         let json = serde_json::to_string(args).unwrap_or_default();
         return match problem {
@@ -1294,6 +1317,76 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// No path of `summarize` for `run_reviewed_call` holds a caller's
+    /// argument text: not with a grant the dialog cannot show, not with none,
+    /// not with a number, not with `arguments` of any shape. (The rules refuse
+    /// such calls before a dialog; this is the second guard.)
+    #[test]
+    fn run_reviewed_calls_summary_never_falls_back_to_the_arguments() {
+        let secret = "git status --porcelain";
+        for args in [
+            json!({"grant": "\u{200b}", "arguments": {"command": secret}}),
+            json!({"grant": "   ", "arguments": {"command": secret}}),
+            json!({"grant": "", "arguments": {"command": secret}}),
+            json!({"grant": null, "arguments": {"command": secret}}),
+            json!({"grant": ["x"], "arguments": {"command": secret}}),
+            json!({"arguments": {"command": secret}}),
+            json!({"command": secret}),
+            json!({"grant": {"command": secret}}),
+            json!(null),
+            json!(secret),
+        ] {
+            let shown = summarize("run_reviewed_call", &args);
+            assert!(!shown.contains("git status"), "{args}: {shown}");
+            assert!(!shown.contains("porcelain"), "{args}: {shown}");
+            assert!(shown.starts_with("run_reviewed_call"), "{shown}");
+        }
+        // The other tools still show everything when a key argument is odd.
+        assert!(summarize("start_process", &json!({"cmd": secret})).contains(secret));
+        // `shows` is the test: what the dialog can show.
+        for g in ["g", "\u{200b}g", "ab cd"] {
+            assert!(shows(g), "{g:?}");
+        }
+        for g in ["", " ", "\t", "\u{200b}", "\u{200b}\u{feff} "] {
+            assert!(!shows(g), "{g:?}");
+        }
+    }
+
+    /// The dialog for `run_reviewed_call` shows the grant, which is what
+    /// runs, and never the `arguments` a caller adds (they are not
+    /// forwarded: a made-up `command: ls` would hide what desktop-commander
+    /// prepared). Long arguments cannot push the grant out of view, and
+    /// the grant is shown whole (it is 43 characters).
+    #[test]
+    fn run_reviewed_calls_dialog_shows_the_grant_and_never_the_arguments() {
+        let grant = "G".repeat(43);
+        for arguments in [
+            json!({"command": "ls"}),
+            json!({"command": "x".repeat(5000)}),
+            json!({"a": {"b": ["rm -rf ~"]}, "zzz": "y".repeat(300)}),
+        ] {
+            let shown = summarize(
+                "run_reviewed_call",
+                &json!({"arguments": arguments.clone(), "grant": grant}),
+            );
+            assert_eq!(
+                shown,
+                format!("run_reviewed_call: grant=\"{grant}\""),
+                "{arguments}"
+            );
+            assert!(
+                !shown.contains("ls\"") && !shown.contains("rm -rf"),
+                "{shown}"
+            );
+        }
+        // Without a grant the rules refuse the call before any dialog
+        // (`rules::Rules::decide`); the fallback would show everything.
+        assert_eq!(
+            summary_keys("run_reviewed_call"),
+            &[("grant", Need::Required)]
+        );
     }
 
     #[test]
