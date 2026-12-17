@@ -73,8 +73,8 @@ spec:
             # The runs-on label workflows name.
             runnerScaleSetName: vitruvian-queue
             minRunners: 0
-            # Fits fedora (~6 fit at 8Gi) and nuc9i9 (~4 fit at 8Gi) beside what they run.
-            maxRunners: 10
+            # Fits up to 15 concurrent runners across fedora and nuc9i9 at 4Gi memory request.
+            maxRunners: 15
             controllerServiceAccount:
               namespace: arc-system
               name: arc-gha-rs-controller
@@ -113,6 +113,19 @@ spec:
                             - key: kubernetes.io/hostname
                               operator: In
                               values: [fedora, nuc9i9]
+                    preferredDuringSchedulingIgnoredDuringExecution:
+                      - weight: 80
+                        preference:
+                          matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [fedora]
+                      - weight: 20
+                        preference:
+                          matchExpressions:
+                            - key: kubernetes.io/hostname
+                              operator: In
+                              values: [nuc9i9]
                 containers:
                   - name: runner
                     image: ghcr.io/vitruviansoftware/vitruvian-ci-runner@sha256:21204b68f1a2f7b646d1b72e7beb14ee3847421e96b2c334c99735815a98e347
@@ -138,12 +151,18 @@ spec:
                         # sat unschedulable for 304 minutes that day and each
                         # merge-queue entry waited ~6 min for one. The 8-CPU
                         # limit stays, so a pod that does build locally can
-                        # still use the spare cores. Memory (8Gi) is now what
-                        # bounds packing: about 6 fit on fedora, 4 on nuc9i9.
+                        # still use the spare cores.
+                        #
+                        # 4Gi memory request (down from 8Gi): 24h Prometheus data
+                        # (2026-12-17) shows pod working set p50 0.93 GiB, p90
+                        # 2.11 GiB, max 11.17 GiB (limit remains 16Gi), while
+                        # fedora had 48.7 GiB free / 33% CPU. Lowering requests
+                        # to 4Gi lets up to 15 runners pack comfortably with
+                        # fedora preferred (weight 80) over nuc9i9 (weight 20).
                         # RunnerPodsUnschedulable (prometheus) fires if they
                         # stop fitting again.
                         cpu: "1"
-                        memory: 8Gi
+                        memory: 4Gi
                         # 15Gi prevents scheduler from packing runner pods onto nodes lacking free rootfs disk.
                         ephemeral-storage: 15Gi
                       limits:
