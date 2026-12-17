@@ -234,6 +234,22 @@ read them. A client turns them off for a session with session.create
 Unlike Freefall, Pilot reads no config file, so the two variables are the
 only settings.
 
+**Routines:** a task that finished in a client bound to one app, capturing
+only that app (Private mode), comes back with the routine it may be saved
+as, when the client says it keeps routines (session.create capability
+`routines`): the request, the app, and its steps, each a press, focus or
+search-field type on an element named by role and label, or "plan" for
+anything else. Nothing raw is kept: no coordinates, keys, typed text or
+values, and a request that names a password, or any text that looks like a
+key, is never offered. The client sends the routines it saved
+(`routines.set`); "run <name>" (or the Run button) replays one without a
+model, in its own app only: each step must match exactly one enabled element
+outside a dialog, and goes through the safety gate and the client like any
+line. A step that cannot be found, or that the client refuses without
+acting, hands the task to the model with what already ran; a step the gate
+denies or the client fails stops it. History replays never run or record
+routines. As in Freefall.
+
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
 action, the task, the last four confirmed lines and the screenshot. At 0.6
@@ -269,7 +285,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 91
+**How it is held to Python:** `:pilot_brain_parity_test` replays 113
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -290,7 +306,9 @@ the lines planned for every match on several frames, links, browser names and
 pointer positions. `:pilot_brain_element_gate_parity_test` holds the element checks to
 Python's on 407 lines against one element table. `:pilot_brain_app_notes_parity_test` holds the per-app notes
 to Python's: 28 notes files read, 64 changes with the file's exact bytes after each, 31 runs of the
-`notes` command (text and JSON), name matching and the cleaning of 47 notes. `:pilot_brain_egress_parity_test` holds the allow-list to
+`notes` command (text and JSON), name matching and the cleaning of 47 notes.
+`:pilot_brain_routines_parity_test` holds routines to Python's: reading 27 steps, 14 routines and 18
+catalogs, 17 "run" matches, 22 steps resolved on an element table, 18 recorded tasks and the handoff hint. `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
@@ -311,7 +329,7 @@ answers.
   whole before its lines run, where Python runs each line as it arrives; a
   reply that breaks off part way runs none of its lines. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: Freefall's pointer model (`point` with an instruction), voice, Live mode, routines, a
+- Not yet: Freefall's pointer model (`point` with an instruction), voice, Live mode, a
   real done check (a decider looking at the screen).
 
 ```sh

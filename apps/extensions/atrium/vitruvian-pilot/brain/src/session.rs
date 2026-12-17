@@ -59,7 +59,8 @@ use freefall_gate::{Platform as GatePlatform, Rules};
 use freefall_lines::commands::is_coord_verb;
 use freefall_lines::{Command, LineParser, Parsed};
 use freefall_protocol::brain::{
-    ClientEvent, CommandResult, Incoming, Platform as WirePlatform, SessionCreate, encode_brain,
+    Capture, ClientEvent, CommandResult, Incoming, Platform as WirePlatform, SessionCreate,
+    encode_brain,
 };
 use freefall_pycompat::text::repr;
 use serde_json::{Map, Value, json};
@@ -75,6 +76,7 @@ use crate::instant::{self, Intent};
 use crate::planner::{Message, ModelCall, Planner};
 use crate::prompt::{Context, Platform, SystemPrompt};
 use crate::pyjson::{Ordered, dumps, envelope_data};
+use crate::routines::{self, Catalog, Recording, Routine};
 use crate::safety::{Assessment, Plan, RISK_THRESHOLD, RISK_TIMEOUT, RiskCheck, TypedLine, check};
 use crate::tasks::{Status, TaskStore};
 use freefall_lines::draw::{self as draw_lines, DrawBudget};
@@ -220,6 +222,19 @@ struct Inner {
     /// sent: none given to the session, or the client turned them off
     /// (session.create `app_notes: false`).
     app_notes: Option<AppNotes>,
+    /// What the client captures (session.create `capture`): "app" (only the
+    /// target app's windows) or "screen".
+    capture_mode: String,
+    /// The routines this client sent (`routines.set`), by name.
+    routines: Catalog,
+}
+
+/// Why `start` took no task: busy (another runs), or an event Python
+/// answers with bad_event (blank text, a routine outside its app).
+#[derive(Debug)]
+enum Refused {
+    Busy(String),
+    Invalid,
 }
 
 /// Why a client message was not taken.
@@ -261,6 +276,8 @@ pub struct RunResult {
     pub turns: u32,
     /// The provider whose call failed, for "Model call failed (...)".
     pub failed_model: String,
+    /// The routine this finished task may be saved as (`candidate`).
+    pub routine: Option<Routine>,
 }
 
 impl RunResult {
@@ -271,6 +288,7 @@ impl RunResult {
             error: String::new(),
             turns: 0,
             failed_model: String::new(),
+            routine: None,
         }
     }
 }
@@ -337,6 +355,8 @@ struct RunState {
     plan_app: Option<String>,
     /// This turn's mouse-drawing limits (`_stroke_limit`).
     strokes: StrokeLimit,
+    /// The task's steps as they run, to save as a routine (`recording`).
+    recording: Option<Recording>,
 }
 
 impl RunState {
@@ -357,6 +377,7 @@ impl RunState {
             client_focus: None,
             plan_app: None,
             strokes: StrokeLimit::default(),
+            recording: None,
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -483,6 +504,8 @@ impl Session {
                 last_scroll: None,
                 job: None,
                 app_notes: None,
+                capture_mode: "screen".into(),
+                routines: Catalog::new(),
             }),
             out,
             decider,
@@ -583,7 +606,42 @@ impl Session {
                 Ok(())
             }
             ClientEvent::InputTextAppend(input) => {
-                self.start(input.text).map_err(Rejected::skipped)
+                let replay = input.replay.unwrap_or(false);
+                if input.routine_only.unwrap_or(false) {
+                    // The Run button names a saved routine, never a new prompt.
+                    let known = {
+                        let s = self.inner.lock().unwrap();
+                        routines::matching(&s.routines, &input.text, true).is_some()
+                    };
+                    if replay || !known {
+                        self.bad_event();
+                        return Ok(());
+                    }
+                }
+                // A History replay's title may be model text: never a user task.
+                match self.start(input.text, !replay) {
+                    Ok(()) => Ok(()),
+                    Err(Refused::Busy(why)) => Err(Rejected::skipped(why)),
+                    Err(Refused::Invalid) => {
+                        self.bad_event();
+                        Ok(())
+                    }
+                }
+            }
+            ClientEvent::RoutinesSet(_) => {
+                let has = {
+                    let s = self.inner.lock().unwrap();
+                    s.capabilities.iter().any(|c| c == "routines")
+                };
+                let data = serde_json::from_str::<Value>(text)
+                    .ok()
+                    .and_then(|v| v.get("data").cloned())
+                    .unwrap_or(Value::Null);
+                match routines::catalog(&data) {
+                    Ok(cat) if has => self.inner.lock().unwrap().routines = cat,
+                    _ => self.bad_event(),
+                }
+                Ok(())
             }
             ClientEvent::CommandResults(results) => {
                 let mut s = self.inner.lock().unwrap();
@@ -703,42 +761,91 @@ impl Session {
             if data.app_notes == Some(false) {
                 s.app_notes = None;
             }
-            s.id.clone()
+            // Clients from before capture modes captured the target app only.
+            s.capture_mode = match data.capture {
+                Some(Capture::App) => "app",
+                Some(Capture::Screen) => "screen",
+                None if s.target_app.is_some() => "app",
+                None => "screen",
+            }
+            .into();
+            (s.id.clone(), s.capabilities.iter().any(|c| c == "routines"))
         };
-        self.emit(
-            "session.created",
-            json!({
-                "session": session,
-                "brain": BRAIN,
-                "provider": self.planner.provider(),
-                "decider": self.decider_spec,
-                "voice_local": false,
-            }),
-        );
+        let (session, routines_on) = session;
+        let mut created = json!({
+            "session": session,
+            "brain": BRAIN,
+            "provider": self.planner.provider(),
+            "decider": self.decider_spec,
+            "voice_local": false,
+        });
+        if routines_on {
+            created["routines"] = json!(true);
+        }
+        self.emit("session.created", created);
         // Sent as is, not through `label`: the session starts Listening.
         self.emit("computer.label.updated", json!({ "label": "Listening" }));
         Ok(())
     }
 
-    fn start(self: &Arc<Self>, text: String) -> Result<(), String> {
-        let task = {
+    /// `Python's Session.start`. `user`: typed or spoken by the user (not a
+    /// History replay): only then is it a user task, may it run a routine,
+    /// and may it be recorded as one.
+    fn start(self: &Arc<Self>, text: String, user: bool) -> Result<(), Refused> {
+        let (task, routine, record) = {
             let mut s = self.inner.lock().unwrap();
             if s.job.as_ref().is_some_and(|j| !j.is_finished()) {
-                return Err("a task is already running; this brain runs one at a time".into());
+                return Err(Refused::Busy(
+                    "a task is already running; this brain runs one at a time".into(),
+                ));
             }
+            if freefall_pycompat::text::strip(&text).is_empty() {
+                return Err(Refused::Invalid);
+            }
+            let private = s.target_app.is_some() && s.capture_mode == "app";
+            let routine = if user {
+                routines::matching(&s.routines, &text, false).cloned()
+            } else {
+                None
+            };
+            // A routine runs only in its own app, captured alone.
+            if let Some(r) = &routine
+                && (!private || Some(&r.target) != s.target_app.as_ref())
+            {
+                return Err(Refused::Invalid);
+            }
+            let record = routine.is_none()
+                && user
+                && private
+                && s.capabilities.iter().any(|c| c == "routines");
             let id = s.tasks.add(&text, true).id;
-            s.user_tasks.insert(id);
+            if user {
+                s.user_tasks.insert(id);
+            }
             s.current = Some(id);
-            id
+            let record =
+                record.then(|| Recording::new(&text, s.target_app.as_deref().unwrap_or_default()));
+            (id, routine, record)
         };
         let me = Arc::clone(self);
-        // Instant commands ("scroll down", "next tab") run without a model.
-        let job = match self.instant_intent(&text) {
-            Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
-            None => tokio::spawn(async move { me.plan(task, text).await }),
+        let job = match routine {
+            Some(r) => tokio::spawn(async move { me.run_routine(task, r).await }),
+            // Instant commands ("scroll down", "next tab") run without a model.
+            None => match self.instant_intent(&text) {
+                Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
+                None => tokio::spawn(async move { me.plan(task, text, record).await }),
+            },
         };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
+    }
+
+    /// Python answers an event it refuses with this.
+    fn bad_event(&self) {
+        self.emit(
+            "error",
+            json!({ "code": "bad_event", "message": "Invalid event or busy session" }),
+        );
     }
 
     /// `Session.stop`: cancel the task, mark it stopped (no note), Paused.
@@ -781,6 +888,13 @@ impl Session {
     /// `publish_tasks`: each task once, then again only when its state,
     /// stopped flag or origin changes, or it gets a note.
     fn publish_tasks(&self) {
+        self.publish_tasks_with(None, None);
+    }
+
+    /// `publish_tasks(completed, candidate)`: the finished task's update
+    /// carries the routine it may be saved as, sent even when its "done"
+    /// already went out without it.
+    fn publish_tasks_with(&self, completed: Option<i64>, candidate: Option<&Routine>) {
         let updates: Vec<Value> = {
             let mut s = self.inner.lock().unwrap();
             for (note_id, task) in s.tasks.note_targets_since(s.last_note_id) {
@@ -796,10 +910,15 @@ impl Session {
                     s.stopped.contains(&t.id),
                     s.user_tasks.contains(&t.id),
                 );
-                if s.published.get(&t.id) == Some(&version) {
+                let routine = completed == Some(t.id) && candidate.is_some();
+                if !routine && s.published.get(&t.id) == Some(&version) {
                     continue;
                 }
-                out.push(Self::describe(&s, t.id));
+                let mut data = Self::describe(&s, t.id);
+                if let Some(c) = candidate.filter(|_| routine && data["state"] == "done") {
+                    data["routine"] = c.payload();
+                }
+                out.push(data);
                 s.published.insert(t.id, version);
             }
             out
@@ -835,7 +954,10 @@ impl Session {
             s.tasks.done(task);
             s.current = None;
         }
-        self.publish_tasks();
+        let candidate = matches!(result.status, "done" | "asked")
+            .then_some(result.routine.as_ref())
+            .flatten();
+        self.publish_tasks_with(Some(task), candidate);
         self.label("Listening");
     }
 
@@ -956,7 +1078,7 @@ impl Session {
     }
 
     /// One task: Python's `Session.plan` around `Brain._run`.
-    async fn plan(self: Arc<Self>, task: i64, title: String) {
+    async fn plan(self: Arc<Self>, task: i64, title: String, record: Option<Recording>) {
         self.publish_tasks();
         self.label("Thinking");
         // A run that posts real input holds the acting lock throughout
@@ -972,7 +1094,8 @@ impl Session {
         } else {
             None
         };
-        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title)).await {
+        let result = match tokio::time::timeout(MAX_SECONDS, self.run(&title, vec![], record)).await
+        {
             Ok(r) => r,
             Err(_) => RunResult::new("timeout"),
         };
@@ -982,7 +1105,12 @@ impl Session {
     }
 
     /// `Brain._run`: up to MAX_TURNS planner turns.
-    async fn run(&self, title: &str) -> RunResult {
+    async fn run(
+        &self,
+        title: &str,
+        extra_hints: Vec<String>,
+        record: Option<Recording>,
+    ) -> RunResult {
         if self.first_frame().await.is_none() {
             let mut r = RunResult::new("error");
             r.error = NO_FRAMES.into();
@@ -1006,10 +1134,12 @@ impl Session {
                     dumps(&state).chars().take(1024).collect::<String>()
                 ));
             }
+            hints.extend(extra_hints);
             hints
         };
         let platform = self.inner.lock().unwrap().platform;
         let mut st = RunState::new(platform);
+        st.recording = record;
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
@@ -1056,6 +1186,10 @@ impl Session {
             }
         }
         result.turns = turn;
+        result.routine = st
+            .recording
+            .as_ref()
+            .and_then(|r| r.candidate(result.status));
         result
     }
 
@@ -1608,6 +1742,25 @@ impl Session {
                     }
                     if MUTATING.contains(&cmd.verb.as_str()) {
                         st.recoveries = 0;
+                        // A line the gate let through and the client ran:
+                        // the routine being recorded gets its step.
+                        if let Some(rec) = st.recording.as_mut()
+                            && ["allow", "confirm"].contains(&verdict.outcome)
+                        {
+                            let at = if cmd.verb == "drag" {
+                                ("x1", "y1")
+                            } else {
+                                ("x", "y")
+                            };
+                            let under = (is_coord_verb(&cmd.verb))
+                                .then(|| {
+                                    let x = arg_i64(cmd, at.0)?;
+                                    let y = arg_i64(cmd, at.1)?;
+                                    hit(table, x, y)
+                                })
+                                .flatten();
+                            rec.acknowledge(cmd, under);
+                        }
                     }
                 }
                 Err(error) => {
@@ -1653,6 +1806,114 @@ impl Session {
                 out.done = Some(if text.is_empty() { "done".into() } else { text });
             }
         }
+    }
+
+    /// A task that names a saved routine (session.py `plan` with a routine):
+    /// replay its steps without a model; where one cannot be found, the
+    /// model finishes the request, told what already ran.
+    async fn run_routine(self: Arc<Self>, task: i64, routine: Routine) {
+        self.publish_tasks();
+        self.label("Thinking");
+        let result = match tokio::time::timeout(MAX_SECONDS, async {
+            match self.replay(&routine).await {
+                Ok(r) => r,
+                Err(completed) => {
+                    let hint = routines::handoff(&routine, completed);
+                    self.run(&routine.request, vec![hint], None).await
+                }
+            }
+        })
+        .await
+        {
+            Ok(r) => r,
+            Err(_) => RunResult::new("timeout"),
+        };
+        self.inner.lock().unwrap().planning = false;
+        self.finish(task, &result);
+    }
+
+    /// `routines.replay`: each step on the newest frame's element table,
+    /// through the gate and the client like any line. Ok: how the replay
+    /// ended; Err: the steps that ran before one could not (the model takes
+    /// over).
+    async fn replay(&self, routine: &Routine) -> Result<RunResult, usize> {
+        if self.first_frame().await.is_none() {
+            let mut r = RunResult::new("error");
+            r.error = "No screen frame for this routine".into();
+            return Ok(r);
+        }
+        let (platform, draw) = {
+            let s = self.inner.lock().unwrap();
+            (s.platform, s.capabilities.iter().any(|c| c == "draw"))
+        };
+        let mut st = RunState::new(platform);
+        // `completed`: the steps that ran before this one.
+        for (completed, step) in routine.steps.iter().enumerate() {
+            let frame = self
+                .inner
+                .lock()
+                .unwrap()
+                .frames
+                .last()
+                .cloned()
+                .expect("a frame");
+            if step.action == "plan" {
+                return Err(completed);
+            }
+            let table = self
+                .table_for(frame.seq, frame.width, frame.height)
+                .await
+                .filter(|t| {
+                    t.frame_seq == frame.seq as i64
+                        && t.width == i64::from(frame.width)
+                        && t.height == i64::from(frame.height)
+                })
+                .ok_or(completed)?;
+            let cmd = step
+                .resolve(&table, &routine.request, platform == Platform::Windows)
+                .ok_or(completed)?;
+            st.client_focus = self.client_focus();
+            st.plan_app = self.front_bundle();
+            let context = {
+                let recent = &st.confirmed[st.confirmed.len().saturating_sub(4)..];
+                format!("Task: {}\nRecent: {}", routine.request, recent.join("; "))
+            };
+            let now = self.now();
+            let times = LineTimes {
+                request_t: now,
+                headers_t: now,
+                line_start_t: now,
+                line_done_t: now,
+            };
+            let mut out = TurnOutcome::default();
+            self.run_lines(
+                &[cmd],
+                &frame,
+                Some(&table),
+                draw,
+                &context,
+                times,
+                &mut st,
+                &mut out,
+            )
+            .await;
+            if let Some(end) = out.end {
+                // Refused by the gate, or a failure the client posted.
+                if end.status == "error" {
+                    return Ok(end);
+                }
+                let mut r = RunResult::new("stopped");
+                r.summary = "routine action refused".into();
+                return Ok(r);
+            }
+            if out.failure.is_some() {
+                // An explicit refusal that posted nothing: the model may try.
+                return Err(completed);
+            }
+        }
+        let mut r = RunResult::new("done");
+        r.summary = "Routine finished".into();
+        Ok(r)
     }
 
     /// `instant.match` for a new task's text, in this session: browser
@@ -2280,6 +2541,7 @@ mod tests {
             error: String::new(),
             turns,
             failed_model: String::new(),
+            routine: None,
         }
     }
 

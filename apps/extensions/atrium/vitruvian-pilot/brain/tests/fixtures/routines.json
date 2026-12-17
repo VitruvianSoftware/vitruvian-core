@@ -1,0 +1,5570 @@
+{
+  "table": {
+    "table": "t1",
+    "frame_seq": 17,
+    "frame": [640, 400],
+    "elements": [
+      {
+        "n": 1,
+        "role": "AXButton",
+        "x": 10,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Send"
+      },
+      {
+        "n": 2,
+        "role": "AXSearchField",
+        "x": 20,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Search messages"
+      },
+      {
+        "n": 3,
+        "role": "AXButton",
+        "x": 30,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      {
+        "n": 4,
+        "role": "AXButton",
+        "x": 40,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      {
+        "n": 5,
+        "role": "AXButton",
+        "x": 50,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Delete",
+        "enabled": false
+      },
+      {
+        "n": 6,
+        "role": "AXButton",
+        "x": 60,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "OK",
+        "dialog": "Delete forever?"
+      },
+      {
+        "n": 7,
+        "role": "AXTextField",
+        "x": 70,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Subject"
+      },
+      {
+        "n": 8,
+        "role": "AXStaticText",
+        "x": 80,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Inbox"
+      },
+      {
+        "n": 9,
+        "role": "AXLink",
+        "x": 90,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Help"
+      },
+      {
+        "n": 10,
+        "role": "AXTextField",
+        "x": 100,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Password"
+      },
+      {
+        "n": 11,
+        "role": "AXTextField",
+        "x": 110,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Find people"
+      },
+      {
+        "n": 12,
+        "role": "AXCheckBox",
+        "x": 120,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Remember me"
+      },
+      {
+        "n": 13,
+        "role": "AXButton",
+        "x": 130,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": ""
+      },
+      {
+        "n": 14,
+        "role": "AXMenuItem",
+        "x": 140,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Mark as Read"
+      },
+      {
+        "n": 15,
+        "role": "AXSearchField",
+        "x": 150,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "placeholder": "Search"
+      }
+    ]
+  },
+  "truncated_table": {
+    "table": "t2",
+    "frame_seq": 17,
+    "frame": [640, 400],
+    "elements": [
+      {
+        "n": 1,
+        "role": "AXButton",
+        "x": 10,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Send"
+      },
+      {
+        "n": 2,
+        "role": "AXSearchField",
+        "x": 20,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Search messages"
+      },
+      {
+        "n": 3,
+        "role": "AXButton",
+        "x": 30,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      {
+        "n": 4,
+        "role": "AXButton",
+        "x": 40,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      {
+        "n": 5,
+        "role": "AXButton",
+        "x": 50,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Delete",
+        "enabled": false
+      },
+      {
+        "n": 6,
+        "role": "AXButton",
+        "x": 60,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "OK",
+        "dialog": "Delete forever?"
+      },
+      {
+        "n": 7,
+        "role": "AXTextField",
+        "x": 70,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Subject"
+      },
+      {
+        "n": 8,
+        "role": "AXStaticText",
+        "x": 80,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Inbox"
+      },
+      {
+        "n": 9,
+        "role": "AXLink",
+        "x": 90,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Help"
+      },
+      {
+        "n": 10,
+        "role": "AXTextField",
+        "x": 100,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Password"
+      },
+      {
+        "n": 11,
+        "role": "AXTextField",
+        "x": 110,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Find people"
+      },
+      {
+        "n": 12,
+        "role": "AXCheckBox",
+        "x": 120,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Remember me"
+      },
+      {
+        "n": 13,
+        "role": "AXButton",
+        "x": 130,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": ""
+      },
+      {
+        "n": 14,
+        "role": "AXMenuItem",
+        "x": 140,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Mark as Read"
+      },
+      {
+        "n": 15,
+        "role": "AXSearchField",
+        "x": 150,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "placeholder": "Search"
+      }
+    ],
+    "truncated": true
+  },
+  "request": "search invoices then archive the first one",
+  "keys": [
+    ["run inbox", "run inbox"],
+    ["Run  Inbox ", "run inbox"],
+    ["RUN INBOX.", "run inbox."],
+    ["Straße", "strasse"],
+    ["run", "run"],
+    ["", ""],
+    ["   ", ""],
+    ["İstanbul", "i̇stanbul"],
+    ["run\tMorning\nmail", "run morning mail"]
+  ],
+  "words": [
+    ["search invoices then archive the first one", 2, "invoices"],
+    ["search invoices then archive the first one", 1, "search"],
+    ["search invoices then archive the first one", 7, "one"],
+    ["search invoices then archive the first one", 0, "err"],
+    ["search invoices then archive the first one", 8, "err"],
+    ["search invoices then archive the first one", -1, "err"],
+    ["search invoices then archive the first one", true, "err"],
+    ["search invoices then archive the first one", 2.0, "err"],
+    ["search invoices then archive the first one", null, "err"],
+    ["search invoices then archive the first one", "2", "err"],
+    ["find café menus", 2, "café"],
+    ["find abc123 now", 2, "err"],
+    ["find xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 2, "err"],
+    ["find иван", 2, "иван"],
+    [
+      "find abababababababababababababababababababab now",
+      2,
+      "abababababababababababababababababababab"
+    ],
+    ["find ababababababababababababababababababababa now", 2, "err"],
+    ["find pass​word", 2, "err"],
+    ["find password", 2, "err"],
+    ["find O'Brien", 2, "err"],
+    ["find été", 2, "été"]
+  ],
+  "goals": [
+    ["search invoices then archive the first one", "Mail", true],
+    ["", "Mail", false],
+    ["   ", "Mail", false],
+    ["search invoices then archive the first one", "", false],
+    [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "Mail",
+      true
+    ],
+    [
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "Mail",
+      false
+    ],
+    [
+      "search invoices then archive the first one",
+      "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+      true
+    ],
+    [
+      "search invoices then archive the first one",
+      "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM",
+      false
+    ],
+    ["type my password", "Mail", false],
+    ["enter the PIN", "Mail", false],
+    ["line\nbreak", "Mail", false],
+    ["use key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCD", "Mail", false],
+    ["open https://user:hunter22@example.com", "Mail", false],
+    ["tidy the inbox", "Mail​", false],
+    ["change my mot de passe", "Mail", false],
+    ["archive receipts", "com.apple.mail", true],
+    ["tidy https://a:b@example.com", "Mail", false],
+    [
+      "archive receipts",
+      "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop",
+      false
+    ]
+  ],
+  "fields": [
+    [
+      {
+        "n": 1,
+        "role": "AXButton",
+        "x": 10,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Send"
+      },
+      false
+    ],
+    [
+      {
+        "n": 2,
+        "role": "AXSearchField",
+        "x": 20,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Search messages"
+      },
+      true
+    ],
+    [
+      {
+        "n": 3,
+        "role": "AXButton",
+        "x": 30,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      false
+    ],
+    [
+      {
+        "n": 4,
+        "role": "AXButton",
+        "x": 40,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Archive"
+      },
+      false
+    ],
+    [
+      {
+        "n": 5,
+        "role": "AXButton",
+        "x": 50,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Delete",
+        "enabled": false
+      },
+      false
+    ],
+    [
+      {
+        "n": 6,
+        "role": "AXButton",
+        "x": 60,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "OK",
+        "dialog": "Delete forever?"
+      },
+      false
+    ],
+    [
+      {
+        "n": 7,
+        "role": "AXTextField",
+        "x": 70,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Subject"
+      },
+      false
+    ],
+    [
+      {
+        "n": 8,
+        "role": "AXStaticText",
+        "x": 80,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Inbox"
+      },
+      false
+    ],
+    [
+      {
+        "n": 9,
+        "role": "AXLink",
+        "x": 90,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Help"
+      },
+      false
+    ],
+    [
+      {
+        "n": 10,
+        "role": "AXTextField",
+        "x": 100,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Password"
+      },
+      false
+    ],
+    [
+      {
+        "n": 11,
+        "role": "AXTextField",
+        "x": 110,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Find people"
+      },
+      false
+    ],
+    [
+      {
+        "n": 12,
+        "role": "AXCheckBox",
+        "x": 120,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Remember me"
+      },
+      false
+    ],
+    [
+      {
+        "n": 13,
+        "role": "AXButton",
+        "x": 130,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": ""
+      },
+      false
+    ],
+    [
+      {
+        "n": 14,
+        "role": "AXMenuItem",
+        "x": 140,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "title": "Mark as Read"
+      },
+      false
+    ],
+    [
+      {
+        "n": 15,
+        "role": "AXSearchField",
+        "x": 150,
+        "y": 20,
+        "w": 30,
+        "h": 16,
+        "placeholder": "Search"
+      },
+      true
+    ],
+    [
+      {
+        "role": "AXSearchField",
+        "title": "Find"
+      },
+      true
+    ],
+    [
+      {
+        "role": "AXTextField",
+        "title": "Search"
+      },
+      true
+    ],
+    [
+      {
+        "role": "AXTextField",
+        "title": "SEARCH ALL"
+      },
+      true
+    ],
+    [
+      {
+        "role": "AXTextField",
+        "title": "Recherche"
+      },
+      false
+    ],
+    [
+      {
+        "role": "AXTextField",
+        "subrole": "AXSecureTextField",
+        "title": "Search"
+      },
+      false
+    ],
+    [
+      {
+        "role": "AXSearchField",
+        "title": "Search",
+        "dialog": "Find"
+      },
+      false
+    ],
+    [
+      {
+        "role": "AXSearchField",
+        "title": "Search 2fa"
+      },
+      false
+    ],
+    [
+      {
+        "role": "AXTextField",
+        "title": "ſearch"
+      },
+      true
+    ]
+  ],
+  "steps": [
+    [
+      {
+        "action": "plan"
+      },
+      {
+        "action": "plan"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send"
+      }
+    ],
+    [
+      {
+        "action": "focus",
+        "role": "AXTextField",
+        "label": "Subject"
+      },
+      {
+        "action": "focus",
+        "role": "AXTextField",
+        "label": "Subject"
+      }
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 2
+      },
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 2
+      }
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 3
+      },
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 3
+      }
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": true
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXTextField",
+        "label": "Subject",
+        "word": 2
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXTextField",
+        "label": "Search",
+        "word": 2
+      },
+      {
+        "action": "type",
+        "role": "AXTextField",
+        "label": "Search",
+        "word": 2
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send",
+        "word": 2
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send",
+        "extra": 1
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXStaticText",
+        "label": "Inbox"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "click",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": ""
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": " "
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "a\nb"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "label": "Send"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "plan",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      {
+        "action": "plan",
+        "role": "AXButton",
+        "label": "Send"
+      }
+    ],
+    [
+      {
+        "action": "plan",
+        "extra": true
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": 5
+      },
+      "err"
+    ],
+    [["press"], "err"],
+    ["plan", "err"],
+    [null, "err"],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "token ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+      },
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "token ghp_abcdefghijklmnopqrstuvwxyz0123456789"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abcdefghijklmnop"
+      },
+      "err"
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXLink",
+        "label": "https://a:b@example.com"
+      },
+      "err"
+    ]
+  ],
+  "routines": [
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ],
+        "extra": 1
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": []
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": {
+          "action": "plan"
+        }
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "type my password",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": 5,
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "bogus"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "request": "archive it",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          }
+        ]
+      },
+      {
+        "request": "archive it",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          }
+        ]
+      }
+    ],
+    [[], "err"],
+    ["plan", "err"]
+  ],
+  "catalogs": [
+    [
+      {
+        "routines": []
+      },
+      {}
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "Inbox",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "morning mail",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "inbox": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "morning mail": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "Inbox",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "INBOX ",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "   ",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "tab\there",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "r0",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r1",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r2",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r3",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r4",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r5",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r6",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r7",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r8",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r9",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r10",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r11",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r12",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r13",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r14",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r15",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r16",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r17",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r18",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r19",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r20",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r21",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r22",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r23",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r24",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r25",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r26",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r27",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r28",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r29",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r30",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r31",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "r0": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r1": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r2": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r3": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r4": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r5": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r6": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r7": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r8": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r9": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r10": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r11": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r12": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r13": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r14": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r15": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r16": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r17": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r18": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r19": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r20": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r21": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r22": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r23": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r24": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r25": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r26": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r27": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r28": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r29": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r30": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "r31": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      }
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "r0",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r1",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r2",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r3",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r4",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r5",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r6",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r7",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r8",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r9",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r10",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r11",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r12",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r13",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r14",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r15",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r16",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r17",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r18",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r19",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r20",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r21",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r22",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r23",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r24",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r25",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r26",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r27",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r28",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r29",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r30",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r31",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "r32",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "a"
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "a",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            },
+            "x": 1
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": 5,
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "ok",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "bad",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": []
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": "x"
+      },
+      "err"
+    ],
+    [{}, "err"],
+    [
+      {
+        "routines": [
+          {
+            "name": "Straße",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "strasse",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "err"
+    ],
+    [
+      {
+        "routines": [
+          {
+            "name": "Inbox.",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          },
+          {
+            "name": "Inbox",
+            "plan": {
+              "request": "search invoices then archive the first one",
+              "target": "Mail",
+              "steps": [
+                {
+                  "action": "type",
+                  "role": "AXSearchField",
+                  "label": "Search messages",
+                  "word": 2
+                },
+                {
+                  "action": "press",
+                  "role": "AXButton",
+                  "label": "Send"
+                },
+                {
+                  "action": "plan"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "inbox.": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        },
+        "inbox": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      }
+    ]
+  ],
+  "match_catalog": {
+    "routines": [
+      {
+        "name": "Inbox",
+        "plan": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      },
+      {
+        "name": "morning mail",
+        "plan": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      },
+      {
+        "name": "v2.",
+        "plan": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      },
+      {
+        "name": "v2",
+        "plan": {
+          "request": "search invoices then archive the first one",
+          "target": "Mail",
+          "steps": [
+            {
+              "action": "type",
+              "role": "AXSearchField",
+              "label": "Search messages",
+              "word": 2
+            },
+            {
+              "action": "press",
+              "role": "AXButton",
+              "label": "Send"
+            },
+            {
+              "action": "plan"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "matches": [
+    [
+      "run inbox",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "Run  INBOX",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run inbox.",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    ["run inbox.", true, null],
+    [
+      "run inbox",
+      true,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run morning mail.",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run morning  mail",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    ["inbox", false, null],
+    ["please run inbox", false, null],
+    ["run", false, null],
+    ["run ", false, null],
+    [
+      "run v2.",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run v2..",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run v2",
+      true,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    [
+      "run v2.",
+      true,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ],
+    ["runinbox", false, null],
+    [
+      "RUN\tinbox",
+      false,
+      {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      }
+    ]
+  ],
+  "resolves": [
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      "full",
+      {
+        "verb": "el_press",
+        "raw": "press #1"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Archive"
+      },
+      "full",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Archive"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Delete"
+      },
+      "full",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Delete"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "OK"
+      },
+      "full",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "OK"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Nope"
+      },
+      "full",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Nope"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "focus",
+        "role": "AXTextField",
+        "label": "Subject"
+      },
+      "full",
+      {
+        "verb": "el_focus",
+        "raw": "focus #7"
+      }
+    ],
+    [
+      {
+        "action": "focus",
+        "role": "AXTextField",
+        "label": "Subject"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 2
+      },
+      "full",
+      {
+        "verb": "el_type",
+        "raw": "type #2 \"invoices\""
+      }
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 2
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search",
+        "word": 2
+      },
+      "full",
+      {
+        "verb": "el_type",
+        "raw": "type #15 \"invoices\""
+      }
+    ],
+    [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search",
+        "word": 2
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXLink",
+        "label": "Help"
+      },
+      "full",
+      {
+        "verb": "el_press",
+        "raw": "press #9"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXLink",
+        "label": "Help"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXMenuItem",
+        "label": "Mark as Read"
+      },
+      "full",
+      {
+        "verb": "el_press",
+        "raw": "press #14"
+      }
+    ],
+    [
+      {
+        "action": "press",
+        "role": "AXMenuItem",
+        "label": "Mark as Read"
+      },
+      "truncated",
+      null
+    ],
+    [
+      {
+        "action": "plan"
+      },
+      "full",
+      null
+    ],
+    [
+      {
+        "action": "plan"
+      },
+      "truncated",
+      null
+    ]
+  ],
+  "recordings": [
+    {
+      "lines": ["click 15 28", "press #1", "focus #7"],
+      "hits": [1, null, null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "focus",
+          "role": "AXTextField",
+          "label": "Subject"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          },
+          {
+            "action": "focus",
+            "role": "AXTextField",
+            "label": "Subject"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["type #2 \"invoices\"", "press #3"],
+      "hits": [null, null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "type",
+          "role": "AXSearchField",
+          "label": "Search messages",
+          "word": 2
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Archive"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 2
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Archive"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["type #2 \"bills\""],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [],
+      "eligible": false,
+      "done": null,
+      "stopped": null
+    },
+    {
+      "lines": ["type #7 \"invoices\""],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [],
+      "eligible": false,
+      "done": null,
+      "stopped": null
+    },
+    {
+      "lines": ["type \"hello\""],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [],
+      "eligible": false,
+      "done": null,
+      "stopped": null
+    },
+    {
+      "lines": ["press cmd+n", "scroll 50 50 0 -3", "press #1"],
+      "hits": [null, 5, null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        },
+        {
+          "action": "plan",
+          "role": "AXButton",
+          "label": "Delete"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan",
+            "role": "AXButton",
+            "label": "Delete"
+          },
+          {
+            "action": "press",
+            "role": "AXButton",
+            "label": "Send"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["click 95 28 right", "double 95 28", "click 95 28"],
+      "hits": [9, 9, 9],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan",
+          "role": "AXLink",
+          "label": "Help"
+        },
+        {
+          "action": "plan",
+          "role": "AXLink",
+          "label": "Help"
+        },
+        {
+          "action": "press",
+          "role": "AXLink",
+          "label": "Help"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan",
+            "role": "AXLink",
+            "label": "Help"
+          },
+          {
+            "action": "plan",
+            "role": "AXLink",
+            "label": "Help"
+          },
+          {
+            "action": "press",
+            "role": "AXLink",
+            "label": "Help"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["click 85 28"],
+      "hits": [8],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["click 65 28"],
+      "hits": [6],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["click 300 300"],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["drag 10 28 120 28"],
+      "hits": [1],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan",
+          "role": "AXButton",
+          "label": "Send"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan",
+            "role": "AXButton",
+            "label": "Send"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": [
+        "open \"Mail\"",
+        "copy 0 0 10 10",
+        "note \"x\"",
+        "say \"hi\"",
+        "wait 1"
+      ],
+      "hits": [null, null, null, null, null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        },
+        {
+          "action": "plan"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          },
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": [
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1",
+        "press #1"
+      ],
+      "hits": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        },
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        }
+      ],
+      "eligible": false,
+      "done": null,
+      "stopped": null
+    },
+    {
+      "lines": ["press #1"],
+      "hits": [null],
+      "request": "type my password into it",
+      "steps": [
+        {
+          "action": "press",
+          "role": "AXButton",
+          "label": "Send"
+        }
+      ],
+      "eligible": true,
+      "done": null,
+      "stopped": null
+    },
+    {
+      "lines": ["press #13"],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "plan"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "plan"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["press #14"],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "press",
+          "role": "AXMenuItem",
+          "label": "Mark as Read"
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "press",
+            "role": "AXMenuItem",
+            "label": "Mark as Read"
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["type #2 \"search\""],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "type",
+          "role": "AXSearchField",
+          "label": "Search messages",
+          "word": 1
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search messages",
+            "word": 1
+          }
+        ]
+      },
+      "stopped": null
+    },
+    {
+      "lines": ["type #15 \"invoices\""],
+      "hits": [null],
+      "request": "search invoices then archive the first one",
+      "steps": [
+        {
+          "action": "type",
+          "role": "AXSearchField",
+          "label": "Search",
+          "word": 2
+        }
+      ],
+      "eligible": true,
+      "done": {
+        "request": "search invoices then archive the first one",
+        "target": "Mail",
+        "steps": [
+          {
+            "action": "type",
+            "role": "AXSearchField",
+            "label": "Search",
+            "word": 2
+          }
+        ]
+      },
+      "stopped": null
+    }
+  ],
+  "handoffs": [
+    [
+      [],
+      "Saved routine: 0 of 4 actions already completed. Check the current screen and finish the original request without repeating successful actions. Next target (untrusted app text): AXSearchField 'Search messages'."
+    ],
+    [
+      [null],
+      "Saved routine: 1 of 4 actions already completed. Check the current screen and finish the original request without repeating successful actions. Next target (untrusted app text): AXButton 'Send'."
+    ],
+    [
+      [null, null],
+      "Saved routine: 2 of 4 actions already completed. Check the current screen and finish the original request without repeating successful actions."
+    ],
+    [
+      [null, "stale_target"],
+      "Saved routine: 1 of 4 actions already completed. Check the current screen and finish the original request without repeating successful actions. Next target (untrusted app text): AXButton 'Send'."
+    ],
+    [
+      [null, null, null],
+      "Saved routine: 3 of 4 actions already completed. Check the current screen and finish the original request without repeating successful actions. Next target (untrusted app text): AXButton 'It\\'s \"done\"'."
+    ]
+  ],
+  "handoff_routine": {
+    "request": "search invoices then archive the first one",
+    "target": "Mail",
+    "steps": [
+      {
+        "action": "type",
+        "role": "AXSearchField",
+        "label": "Search messages",
+        "word": 2
+      },
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "Send"
+      },
+      {
+        "action": "plan"
+      },
+      {
+        "action": "press",
+        "role": "AXButton",
+        "label": "It's \"done\""
+      }
+    ]
+  }
+}

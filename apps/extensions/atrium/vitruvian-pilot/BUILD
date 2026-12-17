@@ -475,6 +475,22 @@ rust_test(
     ],
 )
 
+# Routines against the Python answers: reading, matching, recording,
+# resolving (brain/tests/fixtures/record_routines.py writes the fixture).
+rust_test(
+    name = "pilot_brain_routines_parity_test",
+    size = "small",
+    srcs = ["brain/tests/routines_parity.rs"],
+    data = ["brain/tests/fixtures/routines.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"ROUTINES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/routines.json"},
+    deps = [
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
 # Per-app notes against the Python store, plain_note and `freefall notes`
 # (brain/tests/fixtures/record_app_notes.py writes the fixture).
 rust_test(

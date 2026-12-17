@@ -39,6 +39,7 @@ pub mod planner;
 pub mod prompt;
 pub mod providers;
 pub mod pyjson;
+pub mod routines;
 pub mod safety;
 pub mod server;
 pub mod session;

@@ -217,15 +217,23 @@ async def record(sc):
         await say("ax.elements", **table)
     for ev in sc.get("draw_before", []):
         await say("draw.event", **ev)
-    await say("input.text.append", text=sc["text"])
+    # The client's saved routines (`routines.set`), as Settings sends them.
+    if "routines_set" in sc:
+        await say("routines.set", **sc["routines_set"])
+    # `input`: more fields of the task's input.text.append (the Run
+    # button's routine_only, a History replay's replay).
+    await say("input.text.append", text=sc["text"], **sc.get("input", {}))
     started = True
+    if sc.get("refused"):
+        # The brain refuses the text (a bad_event): no task runs.
+        await asyncio.sleep(0.3)
     later = list(sc.get("then", []))
     # The user's task now running: the first one updated with the text sent
     # (an instant command that fails ends without going active first).
     want, current = sc["text"], None
     commands_seen = 0
     async with asyncio.timeout(60):
-        while True:
+        while not sc.get("refused"):
             ev = await ws.queue.get()
             d = ev["data"]
             if ev["type"] == "computer.commands":

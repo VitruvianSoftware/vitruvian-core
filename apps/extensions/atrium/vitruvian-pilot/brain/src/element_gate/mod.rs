@@ -368,6 +368,11 @@ pub fn leaves_field(text: &str) -> bool {
 const FAST_INPUT_ROLES: [&str; 2] = ["AXTextField", "AXSearchField"];
 static SENSITIVE_RE: LazyLock<Regex> = LazyLock::new(|| re(SENSITIVE_FIELD));
 
+/// `SENSITIVE_FIELD.search(text)`: a password, PIN or other secret named.
+pub(crate) fn sensitive(text: &str) -> bool {
+    found(&SENSITIVE_RE, text)
+}
+
 fn in_ranges<T: Copy>(table: &[(u32, u32, T)], c: char) -> Option<T> {
     let cp = c as u32;
     let i = table.partition_point(|(_, last, _)| *last < cp);
@@ -421,7 +426,7 @@ pub fn plain_line(text: &str) -> bool {
 }
 
 /// `fast_field`: an ordinary named text field the fast path may act on.
-fn fast_field(el: &Element) -> bool {
+pub(crate) fn fast_field(el: &Element) -> bool {
     let r = role(el);
     let subrole = text(el, "subrole").unwrap_or("");
     if !FAST_INPUT_ROLES.contains(&r) || format!("{r} {subrole}").to_lowercase().contains("secure")
