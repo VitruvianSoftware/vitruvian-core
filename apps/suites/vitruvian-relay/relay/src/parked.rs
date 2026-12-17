@@ -34,6 +34,20 @@
 //! request went away, or its id was given out. Parked results are kept for
 //! `result_ttl` after they finish, then dropped; a result a panel asked the
 //! relay to keep (`keep_tool_result`) for `kept_ttl`, within the caps below.
+//! The sweeper wakes at the next expiry (and at least every second while
+//! anything is held), so nothing outlives its time by more than that.
+//!
+//! Memory is bounded per person and across the relay ([`Limits`]): a
+//! person over their cap loses their own oldest results (those already
+//! handed over first), never anyone else's; past the relay-wide ceiling a
+//! newly finished result is simply not held (a request still waiting on it
+//! gets it as usual; a later `get_tool_result` hears it is no longer
+//! available).
+//!
+//! A cancel stops a call only when no other request is on it and nobody
+//! asked to keep it: cancelling a request that joined a backgrounded call
+//! that was not kept (`keep_tool_result`) still stops that call; one that
+//! was kept goes on, and the cancelled request only lets go.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -82,16 +96,63 @@ pub const KEPT_RESULT_SECS: u64 = 1800;
 pub const MAX_KEPT_PER_PERSON: usize = 10;
 
 /// Most bytes of kept results one person can hold: two results of the
-/// largest size a computer can send ([`MAX_FRAME_BYTES`], 4 MiB). A call
-/// still running counts as that size until it finishes, since nothing it
-/// sends can be bigger.
+/// largest size a computer can send ([`MAX_FRAME_BYTES`], 4 MiB).
 pub const MAX_KEPT_BYTES_PER_PERSON: usize = 2 * MAX_FRAME_BYTES;
 
 /// Most bytes of kept results across everyone: a quarter of the relay pod's
-/// 128 MiB memory limit (deploy/chart/values.yaml), so kept results can
-/// never starve the calls themselves. Past it a keep is refused; nobody
-/// else's result is ever dropped to make room.
+/// 128 MiB memory limit (deploy/chart/values.yaml; the gitops values do not
+/// change it, and there is one replica), so kept results can never starve
+/// the calls themselves. Past it a keep is refused; nobody else's result is
+/// ever dropped to make room.
 pub const MAX_KEPT_BYTES: usize = 32 * 1024 * 1024;
+
+/// What a kept call still running counts as until it finishes, when its real
+/// size is checked against the caps (and its keep let go if it is over).
+/// Small, so a few long panel runs do not use up the room on a guess.
+pub const RUNNING_KEEP_RESERVE: usize = 64 * 1024;
+
+/// Most bytes of ordinary held results (finished, not kept by a panel) one
+/// person can have: four of the largest results. Past it their own oldest
+/// go, those already handed over first.
+pub const MAX_PARKED_BYTES_PER_PERSON: usize = 4 * MAX_FRAME_BYTES;
+
+/// Most bytes of ordinary held results across everyone: another quarter of
+/// the pod's 128 MiB. With the kept results' quarter, held content stays
+/// under half the pod, leaving the rest for calls in flight and the relay
+/// itself. Past it a newly finished result is not held.
+pub const MAX_PARKED_BYTES: usize = 32 * 1024 * 1024;
+
+/// What `get_tool_result` says of a call whose result the relay did not
+/// hold (its room was full) or let go (the person was over their cap).
+pub const NO_LONGER_AVAILABLE: &str =
+    "That call's result is no longer available. Send the original call again if you still need it.";
+
+/// The memory caps (production: the constants above; tests: smaller).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub kept_per_person: usize,
+    pub kept_bytes_per_person: usize,
+    pub kept_bytes: usize,
+    pub running_keep_reserve: usize,
+    pub parked_bytes_per_person: usize,
+    pub parked_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            kept_per_person: MAX_KEPT_PER_PERSON,
+            kept_bytes_per_person: MAX_KEPT_BYTES_PER_PERSON,
+            kept_bytes: MAX_KEPT_BYTES,
+            running_keep_reserve: RUNNING_KEEP_RESERVE,
+            parked_bytes_per_person: MAX_PARKED_BYTES_PER_PERSON,
+            parked_bytes: MAX_PARKED_BYTES,
+        }
+    }
+}
+
+/// The longest the sweeper sleeps while anything is held.
+const SWEEP_AT_MOST_EVERY: Duration = Duration::from_secs(1);
 
 /// What a keep is refused with. Plain words, and what to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,15 +166,18 @@ pub enum KeepRefused {
     TooBigForYou,
     /// It would take the relay past [`MAX_KEPT_BYTES`].
     RelayFull,
+    /// The relay no longer holds the result ([`NO_LONGER_AVAILABLE`]).
+    Gone,
 }
 
 impl KeepRefused {
     pub fn message(self) -> &'static str {
         match self {
             KeepRefused::Unknown => UNKNOWN_REQUEST,
-            KeepRefused::TooMany => "You already have 10 results kept, the most the relay keeps for one person. One frees up when it reaches 30 minutes after it finished.",
-            KeepRefused::TooBigForYou => "Your kept results already take up as much room as the relay keeps for one person (8 MiB). One frees up when it reaches 30 minutes after it finished.",
-            KeepRefused::RelayFull => "The relay is keeping as many results as it has room for right now. Try again in a few minutes; until then the result is kept for the usual 5 minutes.",
+            KeepRefused::TooMany => "Keeping this result is not available right now: you already have 10 results kept, the most for one person. One frees up 30 minutes after it finished.",
+            KeepRefused::TooBigForYou => "Keeping this result is not available right now: your kept results already take the room one person has (8 MiB). One frees up 30 minutes after it finished.",
+            KeepRefused::RelayFull => "Keeping this result is not available right now. Try again in a few minutes; until then it is held for the usual 5 minutes.",
+            KeepRefused::Gone => NO_LONGER_AVAILABLE,
         }
     }
 }
@@ -222,7 +286,8 @@ struct Inner {
     done: watch::Receiver<Option<Arc<Finished>>>,
     /// Requests waiting on the call right now.
     attached: AtomicUsize,
-    abort: AbortHandle,
+    /// Stops the call's task; none for a stand-in ([`CallHandle::stand_in`]).
+    abort: Option<AbortHandle>,
 }
 
 /// A call running on its own task. Cheap to clone; every clone is the same
@@ -254,7 +319,35 @@ impl CallHandle {
                 approval,
                 done,
                 attached: AtomicUsize::new(1),
-                abort: task.abort_handle(),
+                abort: Some(task.abort_handle()),
+            }),
+        }
+    }
+
+    /// What the table keeps of a call once it lets go of its result: the
+    /// same id, tool and end time, an empty failure in place of the content
+    /// (so nothing big stays in memory through the table), and nothing to
+    /// stop. A request still holding the call's own handle still gets the
+    /// real result.
+    fn stand_in(&self, at: Instant) -> CallHandle {
+        let request_id = OnceLock::new();
+        if let Some(id) = self.request_id() {
+            let _ = request_id.set(id.clone());
+        }
+        let (_, approval) = watch::channel(self.approval_reported());
+        let (_, done) = watch::channel(Some(Arc::new(Finished {
+            result: Err(CallError::Disconnected),
+            at,
+            bytes: 0,
+        })));
+        CallHandle {
+            inner: Arc::new(Inner {
+                request_id,
+                tool: self.inner.tool.clone(),
+                approval,
+                done,
+                attached: AtomicUsize::new(0),
+                abort: None,
             }),
         }
     }
@@ -314,7 +407,9 @@ impl CallHandle {
 
     /// Stops the call (the device is told to cancel it).
     fn stop(&self) {
-        self.inner.abort.abort();
+        if let Some(abort) = &self.inner.abort {
+            abort.abort();
+        }
     }
 }
 
@@ -333,13 +428,29 @@ struct Entry {
     /// against the caps on kept results.
     kept_long: bool,
     delivered: bool,
+    /// It finished and was counted against the caps ([`Table::settle`]).
+    settled: bool,
+    /// The relay let go of its result (no room); `handle` is a stand-in.
+    dropped: bool,
 }
 
 impl Entry {
     /// What the entry counts against the caps on kept results: its result's
-    /// size once it has one, the largest a result can be until then.
-    fn reserved_bytes(&self) -> usize {
-        self.handle.peek().map_or(MAX_FRAME_BYTES, |f| f.bytes)
+    /// size once it has one, a small reserve until then.
+    fn reserved_bytes(&self, limits: &Limits) -> usize {
+        self.handle
+            .peek()
+            .map_or(limits.running_keep_reserve, |f| f.bytes)
+    }
+
+    /// An ordinary held result: finished and counted, not kept by a panel,
+    /// not let go. What the parked caps count.
+    fn holds_content(&self) -> bool {
+        self.settled && !self.dropped && !self.kept_long
+    }
+
+    fn finished_at(&self) -> Option<Instant> {
+        self.handle.peek().map(|f| f.at)
     }
 }
 
@@ -350,6 +461,8 @@ pub enum HeldState {
     WaitingForApproval,
     Finished,
     FinishedWithError,
+    /// Finished, and the relay let go of its result ([`NO_LONGER_AVAILABLE`]).
+    NoLongerAvailable,
 }
 
 impl HeldState {
@@ -359,6 +472,7 @@ impl HeldState {
             HeldState::WaitingForApproval => "waiting_for_approval",
             HeldState::Finished => "finished",
             HeldState::FinishedWithError => "finished_with_error",
+            HeldState::NoLongerAvailable => "no_longer_available",
         }
     }
 }
@@ -411,6 +525,106 @@ impl Table {
         }
     }
 
+    /// When the next result is due to go, if any is held.
+    fn next_expiry(&self, ttl: Duration, kept_ttl: Duration) -> Option<Instant> {
+        self.by_id
+            .values()
+            .filter_map(|e| {
+                let ttl = if e.kept_long { kept_ttl } else { ttl };
+                e.finished_at().map(|at| at + ttl)
+            })
+            .min()
+    }
+
+    /// Counts every call that finished since the last time against the
+    /// caps, oldest first:
+    ///
+    /// 1. a kept one whose real size takes its person or the relay past the
+    ///    kept caps loses its keep (and is held the usual time);
+    /// 2. a person over [`Limits::parked_bytes_per_person`] loses their own
+    ///    oldest results, those already handed over first, then the rest;
+    /// 3. past [`Limits::parked_bytes`] across everyone, the new result is
+    ///    not held. Nobody else's is let go to make room.
+    fn settle(&mut self, limits: &Limits) {
+        let mut fresh: Vec<(Instant, RequestId)> = self
+            .by_id
+            .iter()
+            .filter(|(_, e)| !e.settled)
+            .filter_map(|(id, e)| e.finished_at().map(|at| (at, id.clone())))
+            .collect();
+        fresh.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1 .0.cmp(&b.1 .0)));
+        for (_, id) in fresh {
+            let Some(e) = self.by_id.get(&id) else {
+                continue;
+            };
+            let (subject, bytes, kept_long) =
+                (e.subject.clone(), e.reserved_bytes(limits), e.kept_long);
+            if kept_long {
+                let (mut theirs, mut all) = (0, 0);
+                for (other_id, o) in &self.by_id {
+                    if o.kept_long && *other_id != id {
+                        let b = o.reserved_bytes(limits);
+                        all += b;
+                        if o.subject == subject {
+                            theirs += b;
+                        }
+                    }
+                }
+                if theirs + bytes > limits.kept_bytes_per_person || all + bytes > limits.kept_bytes
+                {
+                    self.by_id.get_mut(&id).expect("looked up above").kept_long = false;
+                }
+            }
+            let e = self.by_id.get_mut(&id).expect("looked up above");
+            e.settled = true;
+            if e.kept_long {
+                continue;
+            }
+            // 2. The person's own, oldest handed-over first.
+            loop {
+                let theirs: Vec<(&RequestId, &Entry)> = self
+                    .by_id
+                    .iter()
+                    .filter(|(_, o)| o.subject == subject && o.holds_content())
+                    .collect();
+                let total: usize = theirs.iter().map(|(_, o)| o.reserved_bytes(limits)).sum();
+                if total <= limits.parked_bytes_per_person || theirs.len() <= 1 {
+                    break;
+                }
+                let victim = theirs
+                    .iter()
+                    .filter(|(vid, _)| **vid != id)
+                    .min_by_key(|(vid, o)| (!o.delivered, o.finished_at(), vid.0.clone()))
+                    .map(|(vid, _)| (*vid).clone());
+                match victim {
+                    Some(v) => self.let_go(&v),
+                    None => break,
+                }
+            }
+            // 3. The relay's ceiling: this one is not held.
+            let all: usize = self
+                .by_id
+                .values()
+                .filter(|o| o.holds_content())
+                .map(|o| o.reserved_bytes(limits))
+                .sum();
+            if all > limits.parked_bytes {
+                self.let_go(&id);
+            }
+        }
+    }
+
+    /// Lets go of an entry's result: the entry stays (so its owner hears
+    /// "no longer available", not "unknown") with a stand-in for the call.
+    fn let_go(&mut self, id: &RequestId) {
+        if let Some(e) = self.by_id.get_mut(id) {
+            let at = e.finished_at().unwrap_or_else(Instant::now);
+            e.handle = e.handle.stand_in(at);
+            e.dropped = true;
+            e.kept_long = false;
+        }
+    }
+
     fn insert(
         &mut self,
         key: RejoinKey,
@@ -432,6 +646,8 @@ impl Table {
                 kept: false,
                 kept_long: false,
                 delivered: false,
+                settled: false,
+                dropped: false,
             },
         );
         id
@@ -444,7 +660,7 @@ impl Table {
     fn rejoinable(&self, key: &RejoinKey, now: Instant, window: Duration) -> Option<&Entry> {
         let e = self.by_id.get(self.by_key.get(key)?)?;
         let fresh = now.saturating_duration_since(e.started_at) < window;
-        let usable = e.handle.peek().is_none_or(|f| f.result.is_ok());
+        let usable = !e.dropped && e.handle.peek().is_none_or(|f| f.result.is_ok());
         (!e.delivered && fresh && usable).then_some(e)
     }
 }
@@ -461,6 +677,8 @@ pub struct Owned {
     pub device_id: String,
     /// When the call was made.
     pub started_at: Instant,
+    /// The relay let go of its result ([`NO_LONGER_AVAILABLE`]).
+    pub dropped: bool,
     handle: CallHandle,
 }
 
@@ -493,6 +711,8 @@ pub enum Fetch {
     Done(Outcome),
     Waiting,
     Unknown,
+    /// The caller's call, whose result the relay let go of.
+    Dropped,
 }
 
 /// What a request got from [`ParkedCalls::join_or_park`].
@@ -503,6 +723,20 @@ pub struct Joined {
     pub rejoined: bool,
 }
 
+/// How long the sweeper sleeps: until the next result is due to go, and at
+/// most [`SWEEP_AT_MOST_EVERY`] or the parked time, whichever is shorter
+/// (so a result that ends meanwhile is never missed by more than that). At
+/// least 10 ms, so it never spins.
+fn next_wake(t: &Table, now: Instant, ttl: Duration, kept_ttl: Duration) -> Instant {
+    // Never longer than the shortest time a result is held either, so one
+    // that finishes just after a wake is not kept long past its time.
+    let latest = now + SWEEP_AT_MOST_EVERY.min(ttl);
+    let due = t
+        .next_expiry(ttl, kept_ttl)
+        .map_or(latest, |at| at.min(latest));
+    due.max(now + Duration::from_millis(10))
+}
+
 /// The calls that can be rejoined or fetched. Cheap to clone.
 #[derive(Clone)]
 pub struct ParkedCalls {
@@ -511,6 +745,7 @@ pub struct ParkedCalls {
     result_ttl: Duration,
     /// How long a result a panel asked to keep stays ([`KEPT_RESULT_SECS`]).
     kept_ttl: Duration,
+    limits: Limits,
     sweeper: Arc<Once>,
 }
 
@@ -521,8 +756,15 @@ impl ParkedCalls {
             rejoin_window,
             result_ttl,
             kept_ttl: Duration::from_secs(KEPT_RESULT_SECS),
+            limits: Limits::default(),
             sweeper: Arc::new(Once::new()),
         }
+    }
+
+    /// Replaces the memory caps (tests). Before the first entry.
+    pub fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// Replaces how long a kept result stays (tests). Before the first
@@ -532,9 +774,34 @@ impl ParkedCalls {
         self
     }
 
-    /// Drops what has expired. Under the table's lock, as every caller holds.
+    /// Never starts the sweeper (tests that must see what happens without
+    /// it).
+    #[cfg(test)]
+    fn without_sweeper(self) -> Self {
+        self.sweeper.call_once(|| {});
+        self
+    }
+
+    /// Drops what has expired and counts what has finished against the
+    /// caps. Under the table's lock, as every caller holds.
     fn sweep(&self, t: &mut Table) {
         t.sweep(Instant::now(), self.result_ttl, self.kept_ttl);
+        t.settle(&self.limits);
+    }
+
+    /// Counts `handle`'s result against the caps as soon as the call ends,
+    /// rather than at the next look at the table.
+    fn settle_when_done(&self, handle: CallHandle) {
+        let Ok(rt) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let parked = self.clone();
+        rt.spawn(async move {
+            handle.finished().await;
+            drop(handle);
+            let mut t = parked.table.lock().unwrap();
+            parked.sweep(&mut t);
+        });
     }
 
     /// Starts the task that drops results when they expire even if nobody
@@ -545,14 +812,21 @@ impl ParkedCalls {
             let Ok(rt) = tokio::runtime::Handle::try_current() else {
                 return;
             };
-            let (weak, ttl, kept_ttl) =
-                (Arc::downgrade(&self.table), self.result_ttl, self.kept_ttl);
-            let every = ttl.clamp(Duration::from_millis(10), Duration::from_secs(30));
+            let (weak, ttl, kept_ttl, limits) = (
+                Arc::downgrade(&self.table),
+                self.result_ttl,
+                self.kept_ttl,
+                self.limits,
+            );
             rt.spawn(async move {
+                let mut wake = Instant::now() + SWEEP_AT_MOST_EVERY.min(ttl);
                 loop {
-                    tokio::time::sleep(every).await;
+                    tokio::time::sleep_until(wake).await;
                     let Some(table) = weak.upgrade() else { break };
-                    table.lock().unwrap().sweep(Instant::now(), ttl, kept_ttl);
+                    let mut t = table.lock().unwrap();
+                    t.sweep(Instant::now(), ttl, kept_ttl);
+                    t.settle(&limits);
+                    wake = next_wake(&t, Instant::now(), ttl, kept_ttl);
                 }
             });
         });
@@ -569,6 +843,7 @@ impl ParkedCalls {
         self.ensure_sweeper();
         let mut t = self.table.lock().unwrap();
         self.sweep(&mut t);
+        self.settle_when_done(call.clone());
         t.insert(key, subject, device_id, call)
     }
 
@@ -621,6 +896,7 @@ impl ParkedCalls {
             };
         }
         let handle = start();
+        self.settle_when_done(handle.clone());
         let request_id = t.insert(key, subject, device_id, handle.clone());
         Joined {
             handle,
@@ -651,6 +927,7 @@ impl ParkedCalls {
                 id: id.clone(),
                 device_id: e.device_id.clone(),
                 started_at: e.started_at,
+                dropped: e.dropped,
                 handle: e.handle.clone(),
             }),
             _ => None,
@@ -681,6 +958,7 @@ impl ParkedCalls {
             .filter(|(_, e)| e.kept && wanted(e))
             .map(|(id, e)| {
                 let state = match e.handle.peek() {
+                    Some(_) if e.dropped => HeldState::NoLongerAvailable,
                     Some(f) if matches!(&f.result, Ok(r) if !r.is_error) => HeldState::Finished,
                     Some(_) => HeldState::FinishedWithError,
                     None if e.handle.approval_reported() => HeldState::WaitingForApproval,
@@ -721,26 +999,30 @@ impl ParkedCalls {
             // Expired, or cancelled, since it was looked up.
             return Err(KeepRefused::Unknown);
         };
+        if e.dropped {
+            return Err(KeepRefused::Gone);
+        }
         if e.kept_long {
             return Ok(());
         }
-        let this = e.reserved_bytes();
+        let limits = &self.limits;
+        let this = e.reserved_bytes(limits);
         let (mut theirs, mut their_bytes, mut all_bytes) = (0, 0, 0);
         for other in t.by_id.values().filter(|o| o.kept_long) {
-            let bytes = other.reserved_bytes();
+            let bytes = other.reserved_bytes(limits);
             all_bytes += bytes;
             if other.subject == e.subject {
                 theirs += 1;
                 their_bytes += bytes;
             }
         }
-        if theirs >= MAX_KEPT_PER_PERSON {
+        if theirs >= limits.kept_per_person {
             return Err(KeepRefused::TooMany);
         }
-        if their_bytes + this > MAX_KEPT_BYTES_PER_PERSON {
+        if their_bytes + this > limits.kept_bytes_per_person {
             return Err(KeepRefused::TooBigForYou);
         }
-        if all_bytes + this > MAX_KEPT_BYTES {
+        if all_bytes + this > limits.kept_bytes {
             return Err(KeepRefused::RelayFull);
         }
         let e = t.by_id.get_mut(&owned.id).expect("looked up above");
@@ -764,6 +1046,9 @@ impl ParkedCalls {
     /// `Mcp::owned_request`, the one check), waiting up to `wait` for it. It
     /// does not look at who is asking: that was decided before.
     pub async fn wait_for(owned: &Owned, wait: Duration) -> Fetch {
+        if owned.dropped {
+            return Fetch::Dropped;
+        }
         let finished = match owned.handle.peek() {
             Some(f) => f,
             None => match tokio::time::timeout(wait, owned.handle.finished()).await {
@@ -802,12 +1087,17 @@ impl ParkedCalls {
     }
 
     /// A request cancelled its wait. The call is stopped, and forgotten,
-    /// unless another request has joined it. Under the table's lock all the
-    /// way, as joining is: a request cannot join a call that is about to be
-    /// stopped.
+    /// unless another request has joined it or a panel asked to keep it
+    /// (`keep_tool_result`): then the request only lets go. So cancelling a
+    /// request that joined a backgrounded call nobody kept still stops that
+    /// call. Under the table's lock all the way, as joining is: a request
+    /// cannot join a call that is about to be stopped.
     pub fn cancel(&self, id: &RequestId, handle: &CallHandle) {
         let mut t = self.table.lock().unwrap();
         if handle.detach() > 0 {
+            return;
+        }
+        if t.by_id.get(id).is_some_and(|e| e.kept_long) {
             return;
         }
         handle.stop();
@@ -1109,7 +1399,7 @@ mod tests {
                     tokio::task::yield_now().await;
                 }
                 assert!(
-                    !j.inner.abort.is_finished(),
+                    !j.inner.abort.as_ref().unwrap().is_finished(),
                     "round {n}: the call was stopped under the request that joined it"
                 );
                 parked.cancel(&id, &j);
@@ -1269,31 +1559,326 @@ mod tests {
         let bobs = finished_call(&parked, &reg, "bob", 1).await;
         assert_eq!(parked.keep_long(&bobs), Ok(()));
 
-        // A running call counts as the largest result until it ends: two fit
-        // in one person's room, a third does not.
-        let carol: Vec<Owned> = (0..3)
+        // A running call counts as a small reserve, not the largest result:
+        // at the production caps one person can keep ten running at once.
+        let carol: Vec<Owned> = (0..MAX_KEPT_PER_PERSON as u32)
             .map(|n| running_call(&parked, &reg, "carol", n))
             .collect();
-        assert_eq!(parked.keep_long(&carol[0]), Ok(()));
-        assert_eq!(parked.keep_long(&carol[1]), Ok(()));
-        assert_eq!(parked.keep_long(&carol[2]), Err(KeepRefused::TooBigForYou));
+        for (n, o) in carol.iter().enumerate() {
+            assert_eq!(parked.keep_long(o), Ok(()), "carol {n}");
+        }
+    }
 
-        // The relay's room: 32 MiB is four people with two running each.
-        // Carol is one; three more fill it, and the next is refused.
-        for who in ["dan", "erin", "fay"] {
+    /// Small caps, to see each one refuse: per person by bytes, then the
+    /// relay's, and nothing already kept is let go for it.
+    #[tokio::test]
+    async fn the_byte_caps_refuse_and_never_drop_anyone_elses() {
+        let (reg, _conn, _rx) = registry();
+        let reserve = 100;
+        let parked = parked(120_000, 300_000).with_limits(Limits {
+            running_keep_reserve: reserve,
+            kept_bytes_per_person: 3 * reserve,
+            kept_bytes: 7 * reserve,
+            ..Limits::default()
+        });
+        let carol: Vec<Owned> = (0..4)
+            .map(|n| running_call(&parked, &reg, "carol", n))
+            .collect();
+        for o in &carol[..3] {
+            assert_eq!(parked.keep_long(o), Ok(()));
+        }
+        assert_eq!(parked.keep_long(&carol[3]), Err(KeepRefused::TooBigForYou));
+        for who in ["dan", "erin"] {
             for n in 0..2 {
                 let o = running_call(&parked, &reg, who, n);
                 assert_eq!(parked.keep_long(&o), Ok(()), "{who} {n}");
             }
         }
-        let gus = running_call(&parked, &reg, "gus", 0);
-        assert_eq!(parked.keep_long(&gus), Err(KeepRefused::RelayFull));
-        // A small finished result still fits under the relay's room only if
-        // it fits; nothing already kept was dropped to make room.
+        let fay = running_call(&parked, &reg, "fay", 0);
+        assert_eq!(parked.keep_long(&fay), Err(KeepRefused::RelayFull));
         let t = parked.table.lock().unwrap();
-        let kept = t.by_id.values().filter(|e| e.kept_long).count();
-        assert_eq!(kept, MAX_KEPT_PER_PERSON + 1 + 2 + 6);
-        assert!(!t.by_id[&gus.id].kept_long);
+        assert_eq!(t.by_id.values().filter(|e| e.kept_long).count(), 7);
+        assert!(!t.by_id[&fay.id].kept_long);
+    }
+
+    /// A content of about `n` bytes as JSON text.
+    fn sized(call_id: &str, n: usize) -> CallResult {
+        CallResult {
+            call_id: call_id.into(),
+            content: json!([{"type": "text", "text": "x".repeat(n)}]),
+            is_error: false,
+            truncated: false,
+        }
+    }
+
+    /// One of `who`'s calls on d1, parked with its id given out, and the
+    /// computer's side of it.
+    async fn parked_call(
+        parked: &ParkedCalls,
+        reg: &Registry,
+        rx: &mut mpsc::Receiver<ToConnector>,
+        who: &str,
+        n: u32,
+    ) -> (RequestId, CallHandle, String) {
+        let h = CallHandle::start(reg, "d1", call(&format!("{who}-p{n}")));
+        let id = parked.park(
+            RejoinKey::new(who, "d1", "t", &json!({"p": n})),
+            who,
+            "d1",
+            h.clone(),
+        );
+        parked.keep(&id);
+        let ToConnector::Call(c) = rx.recv().await.unwrap() else {
+            panic!()
+        };
+        (id, h, c.call_id)
+    }
+
+    /// Ends a parked call with a result of about `n` bytes and lets the
+    /// table count it.
+    async fn end(
+        parked: &ParkedCalls,
+        reg: &Registry,
+        conn: crate::registry::ConnectionId,
+        h: &CallHandle,
+        call_id: &str,
+        n: usize,
+    ) {
+        reg.complete("d1", conn, sized(call_id, n));
+        h.finished().await;
+        let mut t = parked.table.lock().unwrap();
+        parked.sweep(&mut t);
+    }
+
+    fn let_go(parked: &ParkedCalls, who: &str, id: &RequestId) -> bool {
+        parked.owned(who, id).expect("still known").dropped
+    }
+
+    /// Item 1: a person over their cap loses their own oldest results,
+    /// those already handed over first, then the rest; never anyone else's.
+    #[tokio::test]
+    async fn a_person_over_their_cap_loses_their_own_oldest_handed_over_first() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000).with_limits(Limits {
+            parked_bytes_per_person: 2500,
+            ..Limits::default()
+        });
+        let (bob, bh, bc) = parked_call(&parked, &reg, &mut rx, "bob", 0).await;
+        end(&parked, &reg, conn, &bh, &bc, 2000).await;
+        let mut alice = Vec::new();
+        for n in 0..5 {
+            alice.push(parked_call(&parked, &reg, &mut rx, "alice", n).await);
+        }
+        // r0 handed over, r1 not, r2 handed over: the third takes her past
+        // 2500, and r0 (oldest handed over) goes.
+        for (n, deliver) in [(0, true), (1, false), (2, true)] {
+            let (id, h, c) = &alice[n];
+            end(&parked, &reg, conn, h, c, 1000).await;
+            if deliver {
+                parked.delivery(id).commit();
+            }
+        }
+        assert!(
+            let_go(&parked, "alice", &alice[0].0),
+            "r0, oldest handed over"
+        );
+        assert!(!let_go(&parked, "alice", &alice[1].0));
+        assert!(!let_go(&parked, "alice", &alice[2].0));
+        // r3, not handed over: r2 (handed over) goes before the older r1.
+        end(&parked, &reg, conn, &alice[3].1, &alice[3].2, 1000).await;
+        assert!(
+            let_go(&parked, "alice", &alice[2].0),
+            "handed over goes first"
+        );
+        assert!(!let_go(&parked, "alice", &alice[1].0));
+        // r4: none handed over left; the oldest, r1, goes.
+        end(&parked, &reg, conn, &alice[4].1, &alice[4].2, 1000).await;
+        assert!(let_go(&parked, "alice", &alice[1].0), "then the oldest");
+        assert!(!let_go(&parked, "alice", &alice[3].0));
+        assert!(!let_go(&parked, "alice", &alice[4].0));
+        // Bob's, bigger than any of hers, was never touched.
+        assert!(!let_go(&parked, "bob", &bob));
+        assert!(matches!(
+            parked.take("bob", &bob, Duration::from_millis(10)).await,
+            Fetch::Done(Ok(_))
+        ));
+        // What she lost says so, rather than "unknown".
+        assert!(matches!(
+            parked
+                .take("alice", &alice[0].0, Duration::from_millis(10))
+                .await,
+            Fetch::Dropped
+        ));
+        assert_eq!(
+            parked.held("alice", 10)[4].state,
+            HeldState::NoLongerAvailable
+        );
+    }
+
+    /// Item 1: past the relay's ceiling a newly finished result is not held;
+    /// those already held, anyone's, stay. A request still waiting on the
+    /// call gets its result all the same.
+    #[tokio::test]
+    async fn past_the_relay_ceiling_a_new_result_is_not_held() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000).with_limits(Limits {
+            parked_bytes: 2500,
+            ..Limits::default()
+        });
+        let (a, ah, ac) = parked_call(&parked, &reg, &mut rx, "alice", 0).await;
+        let (b, bh, bc) = parked_call(&parked, &reg, &mut rx, "bob", 0).await;
+        let (c, ch, cc) = parked_call(&parked, &reg, &mut rx, "carol", 0).await;
+        end(&parked, &reg, conn, &ah, &ac, 1000).await;
+        end(&parked, &reg, conn, &bh, &bc, 1000).await;
+        end(&parked, &reg, conn, &ch, &cc, 1000).await;
+        assert!(!let_go(&parked, "alice", &a));
+        assert!(!let_go(&parked, "bob", &b));
+        assert!(let_go(&parked, "carol", &c), "the new one is not held");
+        // Its own handle (what a waiting request holds) still has it.
+        assert!(ch.finished().await.result.is_ok());
+        assert!(matches!(
+            parked.take("carol", &c, Duration::from_millis(10)).await,
+            Fetch::Dropped
+        ));
+        // And a retry starts afresh rather than joining what is gone.
+        assert!(parked
+            .rejoin(&RejoinKey::new("carol", "d1", "t", &json!({"p": 0})))
+            .is_none());
+        // A keep cannot bring it back.
+        let owned = parked.owned("carol", &c).unwrap();
+        assert_eq!(parked.keep_long(&owned), Err(KeepRefused::Gone));
+    }
+
+    /// Item 1: with the result counted as soon as the call ends, the caps
+    /// hold without anyone looking at the table, and without the sweeper.
+    #[tokio::test]
+    async fn a_result_is_counted_as_soon_as_its_call_ends() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000)
+            .with_limits(Limits {
+                parked_bytes: 500,
+                ..Limits::default()
+            })
+            .without_sweeper();
+        let (id, h, c) = parked_call(&parked, &reg, &mut rx, "alice", 0).await;
+        reg.complete("d1", conn, sized(&c, 1000));
+        h.finished().await;
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !parked.table.lock().unwrap().by_id[&id].dropped {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("counted without a lookup");
+    }
+
+    /// Item 2: a kept call is checked at its real size when it ends; over
+    /// the cap, it loses only its keep and is held the usual time.
+    #[tokio::test]
+    async fn a_kept_call_over_the_cap_when_it_ends_loses_only_its_keep() {
+        let (reg, conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000).with_limits(Limits {
+            running_keep_reserve: 10,
+            kept_bytes_per_person: 1500,
+            ..Limits::default()
+        });
+        let (one, h1, c1) = parked_call(&parked, &reg, &mut rx, "alice", 0).await;
+        let (two, h2, c2) = parked_call(&parked, &reg, &mut rx, "alice", 1).await;
+        let (bobs, hb, cb) = parked_call(&parked, &reg, &mut rx, "bob", 0).await;
+        for (who, id) in [("alice", &one), ("alice", &two), ("bob", &bobs)] {
+            let o = parked.owned(who, id).unwrap();
+            assert_eq!(parked.keep_long(&o), Ok(()), "running: a small reserve");
+        }
+        end(&parked, &reg, conn, &h1, &c1, 1000).await;
+        end(&parked, &reg, conn, &hb, &cb, 1000).await;
+        end(&parked, &reg, conn, &h2, &c2, 1000).await;
+        let t = parked.table.lock().unwrap();
+        assert!(t.by_id[&one].kept_long, "the first fits");
+        assert!(t.by_id[&bobs].kept_long, "Bob's is his own room");
+        let e = &t.by_id[&two];
+        assert!(!e.kept_long, "the second is over: its keep goes");
+        assert!(e.kept && !e.dropped, "and it is still held, the usual time");
+    }
+
+    /// Item 5: a cancel on a request that joined a kept call only lets go;
+    /// the call goes on and stays. An unkept one is still stopped (above).
+    #[tokio::test]
+    async fn a_cancel_never_stops_a_kept_call() {
+        let (reg, _conn, mut rx) = registry();
+        let parked = parked(120_000, 300_000);
+        let (id, h, _c) = parked_call(&parked, &reg, &mut rx, "alice", 0).await;
+        // Its first request let go (as a "still running" reply does).
+        h.detach();
+        parked
+            .keep_long(&parked.owned("alice", &id).unwrap())
+            .unwrap();
+        let joined = parked
+            .rejoin(&RejoinKey::new("alice", "d1", "t", &json!({"p": 0})))
+            .unwrap();
+        parked.cancel(&id, &joined);
+        for _ in 0..5 {
+            tokio::task::yield_now().await;
+        }
+        assert!(!h.inner.abort.as_ref().unwrap().is_finished(), "stopped");
+        assert!(parked.owned("alice", &id).is_some(), "forgotten");
+        assert!(reg.in_flight("d1"));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "the computer was told to cancel"
+        );
+    }
+
+    /// Item 6: the sweeper sleeps until the next expiry, at most a second.
+    /// At the production times a result is due at exactly 300 s (1800 s
+    /// kept) after it ended, and the sweeper is never more than 1 s away.
+    #[tokio::test]
+    async fn the_sweeper_wakes_at_the_next_expiry_and_at_least_every_second() {
+        let (reg, _conn, _rx) = registry();
+        let parked = ParkedCalls::new(
+            Duration::from_secs(vitruvian_relay_protocol::REJOIN_WINDOW_SECS),
+            Duration::from_secs(vitruvian_relay_protocol::PARKED_RESULT_SECS),
+        );
+        let (ttl, kept_ttl) = (parked.result_ttl, parked.kept_ttl);
+        let now = Instant::now();
+        {
+            let t = parked.table.lock().unwrap();
+            assert_eq!(
+                next_wake(&t, now, ttl, kept_ttl),
+                now + SWEEP_AT_MOST_EVERY,
+                "empty"
+            );
+        }
+        let plain = finished_call(&parked, &reg, "alice", 1).await;
+        let at = plain.handle().peek().unwrap().at;
+        let t = parked.table.lock().unwrap();
+        assert_eq!(t.next_expiry(ttl, kept_ttl), Some(at + ttl));
+        // Far from it: a second at most.
+        assert_eq!(next_wake(&t, at, ttl, kept_ttl), at + SWEEP_AT_MOST_EVERY);
+        // Close to it: exactly then.
+        let close = at + ttl - Duration::from_millis(300);
+        assert_eq!(next_wake(&t, close, ttl, kept_ttl), at + ttl);
+        drop(t);
+        parked.keep_long(&plain).unwrap();
+        let t = parked.table.lock().unwrap();
+        assert_eq!(t.next_expiry(ttl, kept_ttl), Some(at + kept_ttl));
+    }
+
+    /// Item 6, on the clock: with a 2 s parked time, a result is gone within
+    /// a moment of it, not at the next of the old ttl-sized sleeps (4 s).
+    #[tokio::test]
+    async fn a_parked_result_goes_within_a_moment_of_its_time() {
+        let (reg, _conn, _rx) = registry();
+        let ttl = Duration::from_secs(2);
+        let parked = ParkedCalls::new(Duration::from_secs(120), ttl);
+        let o = finished_call(&parked, &reg, "alice", 1).await;
+        let at = o.handle().peek().unwrap().at;
+        tokio::time::sleep_until(at + ttl - Duration::from_millis(200)).await;
+        assert_eq!(parked.len(), 1, "gone early");
+        tokio::time::sleep_until(at + ttl + Duration::from_millis(600)).await;
+        // `len` does not sweep: only the sweeper can have taken it.
+        assert_eq!(parked.len(), 0, "outlived its time");
     }
 
     /// The caps' plain words say the numbers the caps are.
@@ -1309,6 +1894,23 @@ mod tests {
             .message()
             .contains(&format!("{} minutes", KEPT_RESULT_SECS / 60)));
         assert_eq!(KeepRefused::Unknown.message(), UNKNOWN_REQUEST);
+        // Every refusal reads the same way; the relay-wide one says nothing
+        // about anyone else's load.
+        for r in [
+            KeepRefused::TooMany,
+            KeepRefused::TooBigForYou,
+            KeepRefused::RelayFull,
+        ] {
+            assert!(
+                r.message()
+                    .starts_with("Keeping this result is not available right now"),
+                "{r:?}"
+            );
+        }
+        assert_eq!(
+            KeepRefused::RelayFull.message(),
+            "Keeping this result is not available right now. Try again in a few minutes; until then it is held for the usual 5 minutes."
+        );
         assert_eq!(BACKGROUND_REPLY_SECS, 12);
         assert_eq!(KEPT_RESULT_SECS, 1800);
     }
@@ -1340,27 +1942,35 @@ mod tests {
         }
     }
 
-    /// A keep and a cancel at once: whichever wins, no stopped call is left
-    /// behind kept (a cancelled call leaves the table, keep or no keep).
+    /// A keep and a cancel at once: whichever wins, the table agrees with it
+    /// (a kept call is never stopped; a stopped one is never left kept).
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_keep_racing_a_cancel_never_leaves_a_stopped_call_kept() {
         let (reg, _conn, _rx) = registry();
         let parked = parked(120_000, 300_000);
         for n in 0..200 {
             let h = CallHandle::start(&reg, "d1", call(&format!("k{n}")));
-            let id = parked.park(key(5000 + n), "alice", "d1", h.clone());
-            let owned = parked.owned("alice", &id).unwrap();
+            // A person each round: kept calls stay, and one person's cap
+            // would soon refuse the keep.
+            let who = format!("p{n}");
+            let id = parked.park(key(5000 + n), &who, "d1", h.clone());
+            let owned = parked.owned(&who, &id).unwrap();
             let p1 = parked.clone();
             let keeper = tokio::spawn(async move { p1.keep_long(&owned) });
             let (p2, id2) = (parked.clone(), id.clone());
             let canceller = tokio::spawn(async move { p2.cancel(&id2, &h) });
             let kept = keeper.await.unwrap();
             canceller.await.unwrap();
-            assert!(
-                kept == Ok(()) || kept == Err(KeepRefused::Unknown),
-                "{kept:?}"
-            );
-            assert!(parked.owned("alice", &id).is_none(), "round {n}");
+            match kept {
+                // The keep came first: the cancel only let go, and the call
+                // goes on, still held.
+                Ok(()) => assert!(parked.owned(&who, &id).is_some(), "round {n}"),
+                // The cancel came first: the call is stopped and gone.
+                Err(KeepRefused::Unknown) => {
+                    assert!(parked.owned(&who, &id).is_none(), "round {n}")
+                }
+                other => panic!("round {n}: {other:?}"),
+            }
         }
     }
 

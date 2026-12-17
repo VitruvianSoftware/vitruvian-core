@@ -1406,6 +1406,32 @@ async fn app_route_logs_each_request_by_kind_without_its_content() {
     assert_eq!(h.logs().matches("app_mcp_request").count(), before);
 }
 
+/// The production "still running" wait, 12 s, reaches the relay's MCP
+/// server through `Timing::default()`, and neither `Mcp::new` nor
+/// `with_parking` (which the app also applies) overrides it.
+#[tokio::test]
+async fn the_production_background_reply_reaches_mcp() {
+    let twelve = Duration::from_secs(12);
+    assert_eq!(crate::parked::BACKGROUND_REPLY_SECS, 12);
+    assert_eq!(Timing::default().background_reply, twelve);
+    let h = harness().await;
+    assert_eq!(h.app.mcp.background_reply(), twelve);
+    let log: crate::LogSink = Arc::new(|_| {});
+    let m = crate::mcp::Mcp::new(
+        crate::registry::Registry::new(),
+        Duration::from_secs(90),
+        log,
+        h.store.clone(),
+    );
+    assert_eq!(m.background_reply(), twelve);
+    let m = m.with_parking(
+        Duration::from_millis(1),
+        Duration::from_millis(1),
+        Duration::from_millis(1),
+    );
+    assert_eq!(m.background_reply(), twelve);
+}
+
 /// Both ways in list the relay's tools for long calls and `who_am_i` beside
 /// `check_request`: Claude's route (`/mcp/d/`) and the one for apps that
 /// register themselves (`/mcp/app/`, Gemini), with every computer offline.

@@ -616,7 +616,13 @@ impl CallLog {
     /// reach the computer, and an AI app that waits for CI calls one about
     /// once a minute, which would fill the list.
     fn recorded(&self) -> bool {
-        self.outcome != UNKNOWN_REQUEST_OUTCOME
+        // Nor a poll for a call that has not finished: an app asks every few
+        // seconds while a call runs or a dialog waits, and each would be a
+        // row. The answer, when it comes, is recorded.
+        let unfinished_poll = (self.tool == CHECK_REQUEST || self.tool == GET_TOOL_RESULT)
+            && matches!(self.outcome, "still_working" | "waiting_approval");
+        !unfinished_poll
+            && self.outcome != UNKNOWN_REQUEST_OUTCOME
             && !(relay_polled(&self.tool) && self.outcome == RATE_LIMITED_OUTCOME)
             && !is_status_tool(&self.tool)
             // A panel is a page the computer already has, not something it
@@ -769,6 +775,20 @@ impl Mcp {
     pub fn with_background_reply(mut self, wait: Duration) -> Self {
         self.background_reply = wait;
         self
+    }
+
+    /// Replaces the caps on held results (tests;
+    /// [`crate::parked::Limits::default`] in production). After
+    /// [`Mcp::with_parking`].
+    pub fn with_parked_limits(mut self, limits: crate::parked::Limits) -> Self {
+        self.parked = self.parked.clone().with_limits(limits);
+        self
+    }
+
+    /// How long a request waits before it answers "still running" (tests).
+    #[cfg(test)]
+    pub(crate) fn background_reply(&self) -> Duration {
+        self.background_reply
     }
 
     /// How long a result `keep_tool_result` kept stays (tests;
@@ -2575,12 +2595,22 @@ mod tests {
         assert!(!row(CHECK_REQUEST, "unknown_request"));
         assert!(!row(CHECK_REQUEST, RATE_LIMITED_OUTCOME));
         // A real tool call refused by the call limit still is a row, as is
-        // every other outcome of a check.
+        // a check that gets an answer.
         assert!(row("read_file", RATE_LIMITED_OUTCOME));
-        for o in ["ok", "waiting_approval", "still_working", "offline"] {
-            assert!(row(CHECK_REQUEST, o), "{o}");
+        for tool in [CHECK_REQUEST, GET_TOOL_RESULT] {
+            for o in ["ok", "tool_error", "offline"] {
+                assert!(row(tool, o), "{tool} {o}");
+            }
+            // A poll for a call not finished yet is not (an app polls every
+            // few seconds).
+            for o in ["waiting_approval", "still_working"] {
+                assert!(!row(tool, o), "{tool} {o}");
+            }
         }
         assert!(row("read_file", "offline"));
+        // The call itself, answering "waiting" or "still running", is.
+        assert!(row("read_file", "waiting_approval"));
+        assert!(row("read_file", "running_in_background"));
     }
 
     /// Final review, Minor 4: `check_request` says "waiting for you" only

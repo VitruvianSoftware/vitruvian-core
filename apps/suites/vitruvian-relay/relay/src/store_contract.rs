@@ -325,28 +325,52 @@ pub async fn store_contract(store: &dyn Store) {
     store.record_activity(&unknown).await.unwrap();
     assert_eq!(store.activity_of(&alice, None, 1).await, Ok(vec![unknown]));
 
-    // --- count since: from the time given (inclusive), only the person's
+    // --- count since: from the time given (inclusive), only the person's,
+    // leaving out the tools and outcomes named
     let since = |secs| UNIX_EPOCH + Duration::from_secs(secs);
+    let count = |who: String,
+                 from: u64,
+                 tools: &'static [&'static str],
+                 outcomes: &'static [&'static str]| {
+        async move {
+            store
+                .activity_count_since(&who, since(from), tools, outcomes)
+                .await
+        }
+    };
     assert_eq!(
-        store.activity_count_since(&alice, since(0)).await,
+        count(alice.clone(), 0, &[], &[]).await,
         Ok(4),
         "t1, t2, t3, t4"
     );
     assert_eq!(
-        store.activity_count_since(&alice, since(2000)).await,
+        count(alice.clone(), 2000, &[], &[]).await,
         Ok(3),
         "t3 (at exactly 2000), t2, t4"
     );
-    assert_eq!(store.activity_count_since(&alice, since(4001)).await, Ok(0));
+    assert_eq!(count(alice.clone(), 4001, &[], &[]).await, Ok(0));
     assert_eq!(
-        store.activity_count_since(&bob, since(0)).await,
+        count(alice.clone(), 0, &["t2", "t3", "nothing"], &[]).await,
+        Ok(2),
+        "t1, t4: the tools named are left out"
+    );
+    assert_eq!(
+        count(alice.clone(), 0, &[], &["store_unavailable"]).await,
+        Ok(3),
+        "t4's outcome is left out"
+    );
+    assert_eq!(
+        count(alice.clone(), 0, &["t1"], &["store_unavailable"]).await,
+        Ok(2),
+        "both at once"
+    );
+    assert_eq!(
+        count(bob.clone(), 0, &[], &[]).await,
         Ok(1),
         "nobody counts another person's calls"
     );
     assert_eq!(
-        store
-            .activity_count_since(&format!("nobody-{}", random_id()), since(0))
-            .await,
+        count(format!("nobody-{}", random_id()), 0, &[], &[]).await,
         Ok(0)
     );
 

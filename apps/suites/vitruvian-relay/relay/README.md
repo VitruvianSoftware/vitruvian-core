@@ -49,16 +49,33 @@ reach a computer, so they work with every computer offline.
 | `wait_for_status`, `recent_status` | CI runs and releases ([status pushes](#status-pushes-ci-runs-and-releases)); only when switched on | the `check_request` one |
 | `get_tool_result` | The status or result of a call that answered "still running" or "waiting for you to allow this", by its `call_id` (any computer of the caller's). Running: how long, and to ask again rather than resend; waiting: the approval text; finished: exactly what the call answered. Same lookup and rules as `check_request`, which keeps working as it was | the `check_request` one |
 | `list_remote_tool_calls` | The caller's calls the relay is holding past their request's wait: `call_id`, computer, tool, state (`running`, `waiting_for_approval`, `finished`, `finished_with_error`), seconds since it started, and `kept`. Newest first, at most 50. Never arguments or results. Optional `device` (id or exact name) for one computer | the `check_request` one |
-| `keep_tool_result` | Panels only (`_meta.ui.visibility: ["app"]`): keeps a held call's result for 30 minutes after it finished instead of 5, even once handed over, so `get_tool_result` can read it again. At most 10 kept results and 8 MiB per person and 32 MiB across the relay (a call still running counts as 4 MiB, the largest result); past a cap it is refused in plain words, never by dropping someone else's | the `check_request` one |
-| `who_am_i` | The caller's account id (the relay is given no name or email), their computers and whether each is online, their calls in the last 30 days (the activity list is kept 30 days, so it cannot count further), and the per-minute limits. There is no monthly quota, so no usage percentage | as `list_devices` |
+| `keep_tool_result` | Panels only (`_meta.ui.visibility: ["app"]`): keeps a held call's result for 30 minutes after it finished instead of 5, even once handed over, so `get_tool_result` can read it again. Works only while the relay still holds the call (within 5 minutes of it finishing). At most 10 kept results and 8 MiB per person and 32 MiB across the relay. A call still running counts as 64 KiB; when it finishes its real size is checked, and if that is over a cap it loses only its keep (it is held the usual 5 minutes). Past a cap a keep is refused in plain words, never by dropping someone else's | the `check_request` one |
+| `who_am_i` | The caller's account id (the relay is given no name or email), their computers and whether each is online, their tool calls to their computers in the last 30 days (not the relay's own tools, not calls that never reached a computer; the activity list is kept 30 days, so it cannot count further), and the per-minute limits. There is no monthly quota, so no usage percentage | as `list_devices` |
 
-A computer's call that has not finished after 12 seconds (under the ~15 s
-after which Claude gives up and sends it again) answers "still running" with
-its `call_id`, as text and in `_meta["io.vitruvian/call_id"]`, and is not an
-error. The call goes on, parked: `get_tool_result` reads it, an identical
-retry joins it, and a cancel on a request that joined it still stops it. A
-dialog that opens before then keeps its own earlier reply (at 10 s), which now
-names `get_tool_result` too. The relay's own tools are never answered this way.
+**Long calls.** For every AI app (Claude, Gemini, any other), a computer's
+call that has not finished after 12 seconds answers "still running" with its
+`call_id`, as text and in `_meta["io.vitruvian/call_id"]`, and is not an
+error. This matches Desktop Commander's hosted service, and comes before the
+~15 s after which Claude gives up and sends a call again. The app then calls
+`get_tool_result` with the id; it must not send the call again. The call goes
+on, parked: an identical retry joins it. Cancelling a request that joined a
+backgrounded call stops the call, unless a panel kept it (`keep_tool_result`):
+then the cancelled request only lets go and the call goes on. A dialog that
+opens before 12 s keeps its own earlier reply (at 10 s), which now names
+`get_tool_result` too. The relay's own tools are never answered this way.
+
+**What the relay holds, and for how long.** A finished result is held 5
+minutes (30 when kept), and goes within about a second of that: the sweeper
+wakes at the next expiry, and at least every second. Memory is capped. Each
+person may hold 16 MiB of ordinary results; past that their own oldest go,
+those already handed over first, never anyone else's. Across the relay the
+cap is 32 MiB of ordinary results and 32 MiB of kept ones, half the pod's
+128 MiB, the rest left for calls in flight. Past the relay-wide cap a newly
+finished result is not held. A request still waiting on it gets it as usual;
+a later `get_tool_result` says it is no longer available. A `get_tool_result`
+or `check_request` that finds a call still running or waiting for approval is
+not put in the activity list (an app polls every few seconds); the one that
+gets the result is.
 
 A computer's own tool with one of these names is dropped from the list (and
 logged, `tool_dropped`): the relay answers the name itself. A computer's tool that

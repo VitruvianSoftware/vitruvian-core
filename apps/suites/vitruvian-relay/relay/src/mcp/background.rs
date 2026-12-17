@@ -43,7 +43,8 @@ use super::{
     UNKNOWN_REQUEST_OUTCOME,
 };
 use crate::parked::{
-    Delivery, Fetch, Held, KeepRefused, ParkedCalls, RequestId, KEPT_RESULT_SECS, UNKNOWN_REQUEST,
+    Delivery, Fetch, Held, KeepRefused, ParkedCalls, RequestId, KEPT_RESULT_SECS,
+    NO_LONGER_AVAILABLE, UNKNOWN_REQUEST,
 };
 use crate::ratelimit::{RATE_LIMITED_MESSAGE, RATE_LIMITED_OUTCOME};
 use crate::store::{
@@ -74,6 +75,35 @@ pub const CALL_ID_META: &str = "io.vitruvian/call_id";
 const CALL_ID: &str = "call_id";
 /// Most calls `list_remote_tool_calls` shows (newest first).
 pub const MAX_LISTED_CALLS: usize = 50;
+/// The outcome recorded for a call whose result the relay let go of.
+pub const NO_LONGER_AVAILABLE_OUTCOME: &str = "no_longer_available";
+
+/// The tools the relay answers itself: their activity rows are not calls to
+/// a computer, so `who_am_i` leaves them out of its count. Any tool the
+/// relay answers belongs here.
+pub(super) fn relay_answered() -> Vec<&'static str> {
+    let mut tools = vec![
+        super::CHECK_REQUEST,
+        super::LIST_DEVICES,
+        super::RELAY_HELP,
+        super::WAIT_FOR_STATUS,
+        super::RECENT_STATUS,
+        super::READ_RESOURCE_LOG,
+    ];
+    tools.extend(TOOLS);
+    tools
+}
+
+/// Outcomes of calls that never reached a computer: refused for going too
+/// fast, no such computer, the database or the computer not there, or the
+/// same call already running. Left out of `who_am_i`'s count too.
+const NOT_SENT: &[&str] = &[
+    RATE_LIMITED_OUTCOME,
+    BAD_DEVICE_OUTCOME,
+    STORE_UNAVAILABLE_OUTCOME,
+    "offline",
+    "duplicate",
+];
 
 pub(super) fn defs() -> Vec<Value> {
     let call_id_schema = |what: &str| {
@@ -106,7 +136,7 @@ pub(super) fn defs() -> Vec<Value> {
         }),
         json!({
             "name": KEEP_TOOL_RESULT,
-            "description": "Used only by tool panels: keeps the full result of a call the person ran from a panel for up to 30 minutes after it finished, so get_tool_result can read it. The assistant never calls this.",
+            "description": "Used only by tool panels: keeps the full result of a call the person ran from a panel for up to 30 minutes after it finished, so get_tool_result can read it. It only works while the relay still holds the call (within 5 minutes of it finishing). The assistant never calls this.",
             "inputSchema": call_id_schema("The call_id of the call whose result to keep."),
             "_meta": {"ui": {"visibility": ["app"]}},
         }),
@@ -273,6 +303,11 @@ impl Mcp {
                 log.outcome = UNKNOWN_REQUEST_OUTCOME;
                 rpc_result(id, text_result(UNKNOWN_REQUEST, true))
             }
+            // The relay let go of it (no room): said plainly, as theirs.
+            Fetch::Dropped => {
+                log.outcome = NO_LONGER_AVAILABLE_OUTCOME;
+                rpc_result(id, text_result(NO_LONGER_AVAILABLE, true))
+            }
         }
     }
 
@@ -303,6 +338,10 @@ impl Mcp {
             Err(KeepRefused::Unknown) => {
                 (UNKNOWN_REQUEST_OUTCOME, text_result(UNKNOWN_REQUEST, true))
             }
+            Err(KeepRefused::Gone) => (
+                NO_LONGER_AVAILABLE_OUTCOME,
+                text_result(NO_LONGER_AVAILABLE, true),
+            ),
             Err(refused) => ("keep_refused", text_result(refused.message(), true)),
         }
     }
@@ -425,7 +464,7 @@ impl Mcp {
         let since = now.checked_sub(window).unwrap_or(SystemTime::UNIX_EPOCH);
         let Ok(calls) = self
             .store
-            .activity_count_since(&caller.subject, since)
+            .activity_count_since(&caller.subject, since, &relay_answered(), NOT_SENT)
             .await
         else {
             return unavailable();
@@ -451,9 +490,10 @@ impl Mcp {
             "computers": computers,
             "calls_last_30_days": calls,
             "calls_counted": format!(
-                "Calls in your activity list over the last {ACTIVITY_RETENTION_DAYS} days. \
-                 The relay keeps that list for {ACTIVITY_RETENTION_DAYS} days, so it cannot \
-                 count further back."
+                "Tool calls to your computers in the last {ACTIVITY_RETENTION_DAYS} days. The \
+                 relay's own tools (like this one) and calls that never reached a computer are \
+                 not counted. The relay keeps its activity list for {ACTIVITY_RETENTION_DAYS} \
+                 days, so it cannot count further back."
             ),
             "limits": {
                 "calls_per_minute": self.limiter.per_minute(),
@@ -506,12 +546,14 @@ mod tests {
     /// background reply and the 300 s parked result of production, scaled
     /// down (the relay's tokio has no paused clock: `test-util` would reach
     /// the production build through the crate hub).
+    /// Each a clear step from the next (150 ms against 1.5 s), so a busy
+    /// machine cannot make one pass for another.
     const APPROVAL: Duration = Duration::from_millis(150);
-    const BACKGROUND: Duration = Duration::from_millis(400);
-    const PARKED: Duration = Duration::from_millis(600);
-    const KEPT: Duration = Duration::from_secs(4);
+    const BACKGROUND: Duration = Duration::from_millis(1500);
+    const PARKED: Duration = Duration::from_millis(1500);
+    const KEPT: Duration = Duration::from_secs(10);
     /// Longer than anything here should take.
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = Duration::from_secs(10);
 
     fn caller(sub: &str) -> Caller {
         Caller {
@@ -974,7 +1016,7 @@ mod tests {
             assert_eq!(r["result"]["isError"], true);
         }
 
-        tokio::time::sleep(PARKED + Duration::from_millis(400)).await;
+        tokio::time::sleep(PARKED + Duration::from_secs(1)).await;
         assert_eq!(
             text(&w.answer(ALICE, "d1", get(6, &kept)).await),
             "kept result"
@@ -1075,6 +1117,18 @@ mod tests {
                 .await
                 .unwrap();
         }
+        // Not calls to a computer: the relay's own tools, and calls that
+        // never reached one. None is counted.
+        for tool in relay_answered() {
+            let mut r = row(ALICE, "d1", now);
+            r.tool = tool.into();
+            w.store.record_activity(&r).await.unwrap();
+        }
+        for outcome in NOT_SENT {
+            let mut r = row(ALICE, "d1", now);
+            r.outcome = (*outcome).into();
+            w.store.record_activity(&r).await.unwrap();
+        }
         for _ in 0..5 {
             w.store.record_activity(&row(BOB, "b1", now)).await.unwrap();
         }
@@ -1101,7 +1155,10 @@ mod tests {
         assert_eq!(me["limits"]["computers_at_most"], MAX_DEVICES_PER_USER);
         assert!(me["limits"]["monthly_quota"].is_null());
         assert!(me["limits"]["usage_percentage"].is_null());
-        assert!(me["calls_counted"].as_str().unwrap().contains("30 days"));
+        assert!(me["calls_counted"]
+            .as_str()
+            .unwrap()
+            .starts_with("Tool calls to your computers in the last 30 days."));
 
         let r = w.answer(BOB, "b1", call(2, WHO_AM_I, json!({}))).await;
         let him: Value = serde_json::from_str(text(&r)).unwrap();
@@ -1147,6 +1204,10 @@ mod tests {
             assert_eq!(find(name)["inputSchema"]["required"], json!([CALL_ID]));
         }
         assert!(find(WHO_AM_I)["inputSchema"].get("required").is_none());
+        assert!(find(KEEP_TOOL_RESULT)["description"]
+            .as_str()
+            .unwrap()
+            .contains("It only works while the relay still holds the call (within 5 minutes of it finishing)."));
         assert!(find(LIST_REMOTE_TOOL_CALLS)["inputSchema"]
             .get("required")
             .is_none());
@@ -1187,5 +1248,103 @@ mod tests {
         // The one call place is still there: offline, but not refused.
         let r = w.answer(ALICE, "d1", call(7, "run", json!({}))).await;
         assert_ne!(text(&r), RATE_LIMITED_MESSAGE, "{r}");
+    }
+    /// Item 3: a poll for a call that has not finished is not a row in the
+    /// person's activity list (an app asks every few seconds); the poll that
+    /// gets the result is.
+    #[tokio::test]
+    async fn unfinished_polls_are_not_activity() {
+        let w = world().await;
+        let (conn, mut rx) = w.online("d1");
+        let running = w.ask(ALICE, "d1", call(1, "run", json!({"n": 1})));
+        let r1 = next_call(&mut rx).await;
+        let dialog = w.ask(ALICE, "d1", call(2, "run", json!({"n": 2})));
+        let r2 = next_call(&mut rx).await;
+        assert!(w.reg.pending(conn, &r2.call_id));
+        let running = call_id_of(&running.await.unwrap());
+        let dialog = call_id_of(&dialog.await.unwrap());
+        let check = |n, id: &str| call(n, super::super::CHECK_REQUEST, json!({"request_id": id}));
+        for (n, body) in [
+            (3, get(3, &running)),
+            (4, check(4, &running)),
+            (5, get(5, &dialog)),
+            (6, check(6, &dialog)),
+        ] {
+            let r = w.answer(ALICE, "d1", body).await;
+            assert_eq!(r["result"]["isError"], false, "poll {n}: {r}");
+        }
+        w.reply("d1", conn, &r1.call_id, "done");
+        assert_eq!(text(&w.answer(ALICE, "d1", get(7, &running)).await), "done");
+        tokio::time::timeout(PATIENCE, async {
+            loop {
+                let rows = w.store.activity_of(ALICE, None, 100).await.unwrap();
+                if rows.iter().any(|r| r.tool == GET_TOOL_RESULT) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the finished poll was recorded");
+        // Every write was started as its request ended; give the slower
+        // ones a moment to land before reading what is there.
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let rows = w.store.activity_of(ALICE, None, 100).await.unwrap();
+        let polls: Vec<(&str, &str)> = rows
+            .iter()
+            .filter(|r| r.tool == GET_TOOL_RESULT || r.tool == super::super::CHECK_REQUEST)
+            .map(|r| (r.tool.as_str(), r.outcome.as_str()))
+            .collect();
+        assert_eq!(polls, [(GET_TOOL_RESULT, "ok")], "{rows:?}");
+    }
+
+    /// Item 1: past the relay's ceiling a result is not held. A request
+    /// still waiting on its call gets it as usual; one that finishes after
+    /// its "still running" reply is no longer available, said plainly.
+    #[tokio::test]
+    async fn a_result_the_relay_cannot_hold_still_reaches_a_waiting_request() {
+        let mut w = world().await;
+        w.m = Arc::new(
+            Mcp::new(
+                w.reg.clone(),
+                Duration::from_secs(60),
+                Arc::new(|_| {}),
+                w.store.clone(),
+            )
+            .with_parking(APPROVAL, Duration::from_secs(30), PARKED)
+            .with_parked_limits(crate::parked::Limits {
+                parked_bytes: 10,
+                ..crate::parked::Limits::default()
+            })
+            .with_background_reply(BACKGROUND),
+        );
+        let (conn, mut rx) = w.online("d1");
+        let waiting = w.ask(ALICE, "d1", call(1, "run", json!({"n": 1})));
+        let c = next_call(&mut rx).await;
+        w.reply("d1", conn, &c.call_id, "a result too big to hold");
+        let r = tokio::time::timeout(PATIENCE, waiting)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(text(&r), "a result too big to hold");
+
+        let later = w.ask(ALICE, "d1", call(2, "run", json!({"n": 2})));
+        let c = next_call(&mut rx).await;
+        let id = call_id_of(
+            &tokio::time::timeout(PATIENCE, later)
+                .await
+                .unwrap()
+                .unwrap(),
+        );
+        w.reply("d1", conn, &c.call_id, "a result too big to hold");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let r = w.answer(ALICE, "d1", get(3, &id)).await;
+        assert_eq!(text(&r), NO_LONGER_AVAILABLE, "{r}");
+        assert_eq!(r["result"]["isError"], true);
+        let r = w
+            .answer(ALICE, "d1", call(4, LIST_REMOTE_TOOL_CALLS, json!({})))
+            .await;
+        let listed: Value = serde_json::from_str(text(&r)).unwrap();
+        assert_eq!(listed["calls"][0]["state"], "no_longer_available");
     }
 }
