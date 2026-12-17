@@ -6,7 +6,7 @@
   "description": {
     "en": "Streams Antigravity, agy, and Claude Code transcript telemetry (OTLP metrics and traces) to your collector in native Rust."
   },
-  "version": "0.1.0",
+  "version": "0.1.1",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",
