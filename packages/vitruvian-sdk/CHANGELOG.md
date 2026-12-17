@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.12.0...vitruvian-sdk-v1.12.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **vitruvian-sdk:** let a busy test machine stretch the conformance time limits ([#6732](https://github.com/VitruvianSoftware/vitruvian-core/issues/6732)) ([bcd6b07](https://github.com/VitruvianSoftware/vitruvian-core/commit/bcd6b075a380c7271bd2f9c63689e3823b4a37a4))
+
 ## [1.12.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-sdk-v1.11.0...vitruvian-sdk-v1.12.0) (2026-12-13)
 
 

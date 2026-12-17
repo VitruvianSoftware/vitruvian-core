@@ -34,6 +34,7 @@ mod layout;
 mod maven_pin;
 mod node_toolcache;
 mod release_dequeue;
+mod rust_test_env;
 mod security;
 mod swift_tests;
 mod toolchain_registration;
@@ -122,6 +123,7 @@ pub fn run_all(ctx: &Context) {
     dispatch_gate::check_dispatch_gate(ctx);
 
     swift_tests::check_test_preferences(ctx);
+    rust_test_env::check_test_env(ctx);
     maven_pin::check_maven_lock_files(ctx);
     toolchain_registration::check_toolchain_registration(ctx);
 }

@@ -1340,7 +1340,10 @@ rust_binary(
 
 rust_test(
     name = "upstream_test",
-    size = "small",
+    # Medium, not small: the triage and port tests drive real git repositories,
+    # 152 git processes a run. That takes about 1 s on an idle Mac, but on a
+    # loaded one it passed 60 s, the small limit (timed out 20 runs in 50).
+    size = "medium",
     crate = ":upstream_lib",
     data = ["upstream/ledger.tsv"],
     env = {"UPSTREAM_LEDGER": "$(rootpath upstream/ledger.tsv)"},

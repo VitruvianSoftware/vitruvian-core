@@ -102,14 +102,16 @@ fn extract_string_map(val: &JsonValue) -> BTreeMap<String, String> {
 }
 
 pub fn resolve_sessions_file_path() -> PathBuf {
-    let base = env::var("AGY_WORKING_DIR")
-        .ok()
+    resolve_sessions_file_path_with_env(&|key| env::var(key).ok())
+}
+
+/// `resolve_sessions_file_path`, reading the variables through `var` instead of
+/// from this process. Tests pass their own: they run as threads of one process,
+/// so setting the real variables in one test would change them under the others.
+pub fn resolve_sessions_file_path_with_env(var: &dyn Fn(&str) -> Option<String>) -> PathBuf {
+    let base = var("AGY_WORKING_DIR")
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            env::var("GEMINI_WORKING_DIR")
-                .ok()
-                .filter(|s| !s.is_empty())
-        })
+        .or_else(|| var("GEMINI_WORKING_DIR").filter(|s| !s.is_empty()))
         .map(PathBuf::from)
         .unwrap_or_else(|| env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     base.join(".bot-sessions.json")
@@ -198,64 +200,133 @@ impl SessionManager {
     }
 }
 
-static GLOBAL_SESSIONS: OnceLock<Mutex<SessionManager>> = OnceLock::new();
+/// Reads one environment variable: `std::env::var(key).ok()` for the bot, a
+/// private set in tests.
+pub type EnvLookup = dyn Fn(&str) -> Option<String> + Send + Sync;
 
-fn with_global_manager<F, R>(f: F) -> R
-where
-    F: FnOnce(&mut SessionManager) -> R,
-{
-    let mutex = GLOBAL_SESSIONS.get_or_init(|| {
-        let path = resolve_sessions_file_path();
-        Mutex::new(SessionManager::new(path))
-    });
-    let mut guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
-    let expected_path = resolve_sessions_file_path();
-    if guard.file_path() != expected_path {
-        *guard = SessionManager::new(expected_path);
+/// The store behind the module-level functions: one `SessionManager` on the
+/// file [`resolve_sessions_file_path_with_env`] names, opened again whenever
+/// that file changes (when `AGY_WORKING_DIR` or `GEMINI_WORKING_DIR` changes).
+/// Chat ids may be any value that prints, such as a number; they are stored as
+/// text.
+///
+/// The module-level functions use one of these on this process's environment.
+/// Tests make their own with [`Sessions::with_env`], so they never set the real
+/// variables: Rust runs tests as threads of one process, and a variable set in
+/// one test changes under every other.
+pub struct Sessions {
+    var: Box<EnvLookup>,
+    manager: Mutex<Option<SessionManager>>,
+}
+
+impl Sessions {
+    /// A store that reads its variables through `var`, asked again on every call.
+    pub fn with_env(var: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
+        Sessions {
+            var: Box::new(var),
+            manager: Mutex::new(None),
+        }
     }
-    f(&mut guard)
+
+    /// Runs `f` on the manager for the file the variables name now, opening that
+    /// file when it is not the one already open.
+    fn with_manager<F, R>(&self, f: F) -> R
+    where
+        F: FnOnce(&mut SessionManager) -> R,
+    {
+        let mut guard = self.manager.lock().unwrap_or_else(|e| e.into_inner());
+        let expected_path = resolve_sessions_file_path_with_env(&*self.var);
+        let current = match guard.take() {
+            Some(m) if m.file_path() == expected_path => m,
+            _ => SessionManager::new(expected_path),
+        };
+        f(guard.insert(current))
+    }
+
+    pub fn get_persisted_session<T: Display>(&self, chat_id: T) -> Option<String> {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.get_persisted_session(&key))
+    }
+
+    pub fn set_persisted_session<T: Display>(&self, chat_id: T, session_id: &str) {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.set_persisted_session(&key, session_id));
+    }
+
+    pub fn delete_persisted_session<T: Display>(&self, chat_id: T) {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.delete_persisted_session(&key));
+    }
+
+    pub fn has_persisted_session<T: Display>(&self, chat_id: T) -> bool {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.has_persisted_session(&key))
+    }
+
+    pub fn get_session_name<T: Display>(&self, chat_id: T) -> Option<String> {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.get_session_name(&key))
+    }
+
+    pub fn set_session_name<T: Display>(&self, chat_id: T, name: &str) {
+        let key = chat_id.to_string();
+        self.with_manager(|m| m.set_session_name(&key, name));
+    }
+
+    pub fn get_workspaces(&self) -> BTreeMap<String, String> {
+        self.with_manager(|m| m.get_workspaces())
+    }
+
+    pub fn set_workspace(&self, alias: &str, absolute_path: &str) {
+        self.with_manager(|m| m.set_workspace(alias, absolute_path));
+    }
+
+    pub fn delete_workspace(&self, alias: &str) {
+        self.with_manager(|m| m.delete_workspace(alias));
+    }
+}
+
+static GLOBAL_SESSIONS: OnceLock<Sessions> = OnceLock::new();
+
+/// The store the module-level functions share, on this process's environment.
+fn global() -> &'static Sessions {
+    GLOBAL_SESSIONS.get_or_init(|| Sessions::with_env(|key| env::var(key).ok()))
 }
 
 // ─── Module-Level Functions (matching sessions.js exports) ──────────────────
 
 pub fn get_persisted_session<T: Display>(chat_id: T) -> Option<String> {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.get_persisted_session(&key))
+    global().get_persisted_session(chat_id)
 }
 
 pub fn set_persisted_session<T: Display>(chat_id: T, session_id: &str) {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.set_persisted_session(&key, session_id));
+    global().set_persisted_session(chat_id, session_id);
 }
 
 pub fn delete_persisted_session<T: Display>(chat_id: T) {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.delete_persisted_session(&key));
+    global().delete_persisted_session(chat_id);
 }
 
 pub fn has_persisted_session<T: Display>(chat_id: T) -> bool {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.has_persisted_session(&key))
+    global().has_persisted_session(chat_id)
 }
 
 pub fn get_session_name<T: Display>(chat_id: T) -> Option<String> {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.get_session_name(&key))
+    global().get_session_name(chat_id)
 }
 
 pub fn set_session_name<T: Display>(chat_id: T, name: &str) {
-    let key = chat_id.to_string();
-    with_global_manager(|m| m.set_session_name(&key, name));
+    global().set_session_name(chat_id, name);
 }
 
 pub fn get_workspaces() -> BTreeMap<String, String> {
-    with_global_manager(|m| m.get_workspaces())
+    global().get_workspaces()
 }
 
 pub fn set_workspace(alias: &str, absolute_path: &str) {
-    with_global_manager(|m| m.set_workspace(alias, absolute_path));
+    global().set_workspace(alias, absolute_path);
 }
 
 pub fn delete_workspace(alias: &str) {
-    with_global_manager(|m| m.delete_workspace(alias));
+    global().delete_workspace(alias);
 }

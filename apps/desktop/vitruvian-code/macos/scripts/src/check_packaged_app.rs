@@ -18,10 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use crate::ScriptEnv;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const SCRIPT_NAME: &str = "mermaid.min.js";
 const LICENCE_NAME: &str = "mermaid-LICENSE.txt";
@@ -63,8 +63,9 @@ pub fn unexpected_entitlement_keys(plist: &str) -> Vec<String> {
         .collect()
 }
 
-pub fn check_node_entitlements(node_exe: &Path) -> Result<(), String> {
-    let out = Command::new("codesign")
+pub fn check_node_entitlements(node_exe: &Path, env: &ScriptEnv) -> Result<(), String> {
+    let out = env
+        .command("codesign")
         .args(["-d", "--entitlements", "-", "--xml"])
         .arg(node_exe)
         .output()
@@ -110,7 +111,12 @@ pub fn check_node_entitlements(node_exe: &Path) -> Result<(), String> {
 /// Checks that `binary` (called `label` in messages) is an executable Mach-O
 /// built for exactly `want_archs` ("arm64 x86_64 ": sorted, each followed by
 /// a space).
-pub fn check_macho_archs(binary: &Path, label: &str, want_archs: &str) -> Result<(), String> {
+pub fn check_macho_archs(
+    binary: &Path,
+    label: &str,
+    want_archs: &str,
+    env: &ScriptEnv,
+) -> Result<(), String> {
     if !binary.is_file() {
         return Err(format!("no executable at {}", label));
     }
@@ -118,7 +124,7 @@ pub fn check_macho_archs(binary: &Path, label: &str, want_archs: &str) -> Result
     if meta.permissions().mode() & 0o111 == 0 {
         return Err(format!("{} is not executable", label));
     }
-    let got = lipo_archs(binary, label)?;
+    let got = lipo_archs(binary, label, env)?;
     let got_str = format!("{} ", got.join(" "));
     if got_str != want_archs {
         return Err(format!(
@@ -135,16 +141,22 @@ pub fn check_macho_archs(binary: &Path, label: &str, want_archs: &str) -> Result
 /// The bundled Node at `node_exe` (called `label` in messages): present,
 /// executable, built for exactly `want_archs` ("arm64 x86_64 ": sorted, each
 /// followed by a space), its signature valid and carrying the JIT entitlements.
-pub fn check_node_binary(node_exe: &Path, label: &str, want_archs: &str) -> Result<(), String> {
-    check_macho_archs(node_exe, label, want_archs)?;
-    let verified = Command::new("codesign")
+pub fn check_node_binary(
+    node_exe: &Path,
+    label: &str,
+    want_archs: &str,
+    env: &ScriptEnv,
+) -> Result<(), String> {
+    check_macho_archs(node_exe, label, want_archs, env)?;
+    let verified = env
+        .command("codesign")
         .args(["--verify", "--strict"])
         .arg(node_exe)
         .status();
     if !matches!(verified, Ok(s) if s.success()) {
         return Err(format!("{} signature does not verify", label));
     }
-    check_node_entitlements(node_exe)
+    check_node_entitlements(node_exe, env)
 }
 
 /// True when `want_archs` ("arm64 x86_64 ": sorted, each followed by a space)
@@ -162,8 +174,9 @@ pub fn per_arch_helper_rel_path(name: &str, arch: &str) -> String {
 }
 
 /// The architectures of the Mach-O at `binary`, sorted.
-pub fn lipo_archs(binary: &Path, label: &str) -> Result<Vec<String>, String> {
-    let out = Command::new("lipo")
+pub fn lipo_archs(binary: &Path, label: &str, env: &ScriptEnv) -> Result<Vec<String>, String> {
+    let out = env
+        .command("lipo")
         .args(["-archs"])
         .arg(binary)
         .output()
@@ -186,9 +199,15 @@ pub fn lipo_archs(binary: &Path, label: &str) -> Result<Vec<String>, String> {
 
 /// The bundled bot engine at `bot_exe` (called `label` in messages): present,
 /// executable, built for exactly `want_archs` and signed.
-pub fn check_bot_binary(bot_exe: &Path, label: &str, want_archs: &str) -> Result<(), String> {
-    check_macho_archs(bot_exe, label, want_archs)?;
-    let verified = Command::new("codesign")
+pub fn check_bot_binary(
+    bot_exe: &Path,
+    label: &str,
+    want_archs: &str,
+    env: &ScriptEnv,
+) -> Result<(), String> {
+    check_macho_archs(bot_exe, label, want_archs, env)?;
+    let verified = env
+        .command("codesign")
         .args(["--verify", "--strict"])
         .arg(bot_exe)
         .status();
@@ -222,11 +241,17 @@ impl Helper {
         }
     }
 
-    fn check(self, path: &Path, rel: &str, want_archs: &str) -> Result<(), String> {
+    fn check(
+        self,
+        path: &Path,
+        rel: &str,
+        want_archs: &str,
+        env: &ScriptEnv,
+    ) -> Result<(), String> {
         match self {
-            Helper::Bot => check_bot_binary(path, rel, want_archs),
+            Helper::Bot => check_bot_binary(path, rel, want_archs, env),
             Helper::Node => {
-                check_node_binary(path, rel, want_archs)?;
+                check_node_binary(path, rel, want_archs, env)?;
                 println!("    \u{2713} {} signed with JIT entitlements", rel);
                 Ok(())
             }
@@ -247,13 +272,14 @@ pub fn check_helper_set(
     app: &Path,
     want_archs: &str,
     helper: Helper,
+    env: &ScriptEnv,
 ) -> Result<Vec<HelperFile>, String> {
     let name = helper.name();
     let mut found = Vec::new();
     if !is_universal(want_archs) {
         let rel = format!("{}/{}", HELPERS_REL_DIR, name);
         let path = app.join(&rel);
-        helper.check(&path, &rel, want_archs)?;
+        helper.check(&path, &rel, want_archs, env)?;
         found.push(HelperFile {
             arch: want_archs.trim().to_string(),
             rel,
@@ -271,7 +297,7 @@ pub fn check_helper_set(
     for arch in ARCHS {
         let rel = per_arch_helper_rel_path(name, arch);
         let path = app.join(&rel);
-        helper.check(&path, &rel, &format!("{} ", arch))?;
+        helper.check(&path, &rel, &format!("{} ", arch), env)?;
         found.push(HelperFile {
             arch: arch.to_string(),
             rel,
@@ -283,9 +309,9 @@ pub fn check_helper_set(
 
 /// What `Contents/Helpers` of the app at `app` must hold: both helpers (see
 /// `check_helper_set`) and, in a universal app, nothing fat.
-pub fn check_helpers(app: &Path, want_archs: &str) -> Result<(), String> {
+pub fn check_helpers(app: &Path, want_archs: &str, env: &ScriptEnv) -> Result<(), String> {
     for helper in [Helper::Bot, Helper::Node] {
-        check_helper_set(app, want_archs, helper)?;
+        check_helper_set(app, want_archs, helper, env)?;
     }
     if !is_universal(want_archs) {
         return Ok(());
@@ -303,7 +329,7 @@ pub fn check_helpers(app: &Path, want_archs: &str) -> Result<(), String> {
             HELPERS_REL_DIR,
             entry.file_name().to_string_lossy()
         );
-        let archs = lipo_archs(&entry.path(), &rel).unwrap_or_default();
+        let archs = lipo_archs(&entry.path(), &rel, env).unwrap_or_default();
         if archs.len() > 1 {
             return Err(format!(
                 "{} is a fat helper ({}): the universal app holds only thin helpers",
@@ -331,7 +357,7 @@ pub fn can_run_arch(arch: &str) -> bool {
         return true;
     }
     arch == "x86_64"
-        && Command::new("/usr/bin/arch")
+        && std::process::Command::new("/usr/bin/arch")
             .args(["-x86_64", "/usr/bin/true"])
             .stderr(std::process::Stdio::null())
             .status()
@@ -349,7 +375,7 @@ pub fn check_helper_file(helper: &Path, label: &str) -> Result<(), String> {
 
 /// What the tool's folder (`vitruvian-tool.json`, `bin/tool`, `bin/node`,
 /// `bin/claude-helper/claude-helper.mjs`) must hold before it is zipped.
-pub fn check_tool_folder(folder: &str, archs: &[&String]) -> i32 {
+pub fn check_tool_folder(folder: &str, archs: &[&String], env: &ScriptEnv) -> i32 {
     let root = Path::new(folder);
     let mut sorted: Vec<&str> = archs.iter().map(|s| s.as_str()).collect();
     sorted.sort();
@@ -363,6 +389,7 @@ pub fn check_tool_folder(folder: &str, archs: &[&String]) -> i32 {
         &root.join(TOOL_BIN_REL_PATH),
         TOOL_BIN_REL_PATH,
         &want_archs,
+        env,
     ) {
         return fail(folder, &msg);
     }
@@ -370,6 +397,7 @@ pub fn check_tool_folder(folder: &str, archs: &[&String]) -> i32 {
         &root.join(TOOL_NODE_REL_PATH),
         TOOL_NODE_REL_PATH,
         &want_archs,
+        env,
     ) {
         return fail(folder, &msg);
     }
@@ -462,6 +490,11 @@ pub fn find_mermaid(app: &str, name: &str) -> Option<PathBuf> {
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment and working directory from `env`.
+pub fn run_with_env(args: &[String], env: &ScriptEnv) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.is_empty() {
         eprintln!(
@@ -477,10 +510,11 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
         let archs: Vec<&String> = rest[2..].iter().collect();
-        return check_tool_folder(&rest[1], &archs);
+        return check_tool_folder(&rest[1], &archs, env);
     }
 
-    let mut require_notarized = std::env::var("CHECK_NOTARIZED")
+    let mut require_notarized = env
+        .var("CHECK_NOTARIZED")
         .map(|v| v == "1")
         .unwrap_or(false);
     let mut positional: Vec<&String> = Vec::new();
@@ -514,14 +548,14 @@ pub fn run(args: &[String]) -> i32 {
     // or from standard workspace/mirror paths when compiled to $RUNNER_TEMP.
     let script_dir = match std::env::current_exe() {
         Ok(p) => p.parent().unwrap_or(Path::new(".")).to_path_buf(),
-        Err(_) => PathBuf::from("."),
+        Err(_) => env.path("."),
     };
     let notices_candidates = [
         script_dir.join("../../THIRD_PARTY_NOTICES.md"),
         script_dir.join("../THIRD_PARTY_NOTICES.md"),
-        PathBuf::from("apps/desktop/vitruvian-code/THIRD_PARTY_NOTICES.md"),
-        PathBuf::from("THIRD_PARTY_NOTICES.md"),
-        PathBuf::from("../THIRD_PARTY_NOTICES.md"),
+        env.path("apps/desktop/vitruvian-code/THIRD_PARTY_NOTICES.md"),
+        env.path("THIRD_PARTY_NOTICES.md"),
+        env.path("../THIRD_PARTY_NOTICES.md"),
     ];
     let notices_path = notices_candidates
         .into_iter()
@@ -613,7 +647,7 @@ pub fn run(args: &[String]) -> i32 {
     }
     println!("    \u{2713} {} is beside it", LICENCE_NAME);
 
-    check_program_and_signature(app, "VitruvianCode", &want_archs, require_notarized)
+    check_program_and_signature(app, "VitruvianCode", &want_archs, require_notarized, env)
 }
 
 /// The program's presence, its processors and the bundle's signature: what is
@@ -623,6 +657,7 @@ fn check_program_and_signature(
     program: &str,
     want_archs: &str,
     require_notarized: bool,
+    env: &ScriptEnv,
 ) -> i32 {
     // Executable check
     let exe = format!("{}/Contents/MacOS/{}", app, program);
@@ -638,7 +673,7 @@ fn check_program_and_signature(
     }
 
     // Architecture check
-    let lipo_out = Command::new("lipo").args(["-archs", &exe]).output();
+    let lipo_out = env.command("lipo").args(["-archs", &exe]).output();
     match lipo_out {
         Ok(o) if o.status.success() => {
             let raw = String::from_utf8_lossy(&o.stdout);
@@ -670,7 +705,7 @@ fn check_program_and_signature(
 
     // Bundled bot and Node helpers (Mach-O executables in Contents/Helpers):
     // one thin file per architecture in the universal app, one in the others.
-    if let Err(msg) = check_helpers(Path::new(app), want_archs) {
+    if let Err(msg) = check_helpers(Path::new(app), want_archs, env) {
         return fail(app, &msg);
     }
     // The Claude helper's JavaScript.
@@ -680,7 +715,8 @@ fn check_program_and_signature(
     println!("    \u{2713} {} present", HELPER_REL_PATH);
 
     // Signature check
-    let cs = Command::new("codesign")
+    let cs = env
+        .command("codesign")
         .args(["--verify", "--deep", "--strict", app])
         .status();
     match cs {
@@ -693,7 +729,8 @@ fn check_program_and_signature(
     }
 
     if require_notarized {
-        let spctl = Command::new("spctl")
+        let spctl = env
+            .command("spctl")
             .args(["-a", "-vv", "-t", "exec", app])
             .status();
         match spctl {

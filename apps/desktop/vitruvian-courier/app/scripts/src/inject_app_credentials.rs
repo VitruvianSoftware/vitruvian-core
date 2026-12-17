@@ -1,11 +1,11 @@
 // Copyright 2026 VitruvianSoftware
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+use crate::ScriptEnv;
 use std::env;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 const STORE_RELATIVE: &str = "tools/sync-env-secrets/secrets/vitruvian-courier-release";
 const ID_NAME: &str = "COURIER_TELEGRAM_API_ID";
@@ -102,9 +102,14 @@ pub fn generate_plist(api_id: &str, api_hash: &str) -> String {
 }
 
 pub fn store_dirs(script_dir: &Path) -> Vec<PathBuf> {
+    store_dirs_with_env(script_dir, &ScriptEnv::process())
+}
+
+/// `store_dirs`, reading the environment from `environment`.
+pub fn store_dirs_with_env(script_dir: &Path, environment: &ScriptEnv) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
 
-    if let Ok(secrets_dir) = env::var("VITRUVIAN_COURIER_SECRETS_DIR") {
+    if let Some(secrets_dir) = environment.var("VITRUVIAN_COURIER_SECRETS_DIR") {
         if !secrets_dir.is_empty() {
             dirs.push(PathBuf::from(secrets_dir));
             return dirs;
@@ -112,7 +117,7 @@ pub fn store_dirs(script_dir: &Path) -> Vec<PathBuf> {
     }
 
     let base: PathBuf;
-    if let Ok(bwd) = env::var("BUILD_WORKSPACE_DIRECTORY") {
+    if let Some(bwd) = environment.var("BUILD_WORKSPACE_DIRECTORY") {
         if !bwd.is_empty() {
             base = PathBuf::from(&bwd);
             dirs.push(base.join(STORE_RELATIVE));
@@ -123,7 +128,8 @@ pub fn store_dirs(script_dir: &Path) -> Vec<PathBuf> {
         base = script_dir.to_path_buf();
     }
 
-    if let Ok(out) = Command::new("git")
+    if let Ok(out) = environment
+        .command("git")
         .args([
             "-C",
             &base.to_string_lossy(),
@@ -140,7 +146,8 @@ pub fn store_dirs(script_dir: &Path) -> Vec<PathBuf> {
         }
     }
 
-    if let Ok(out) = Command::new("git")
+    if let Ok(out) = environment
+        .command("git")
         .args([
             "-C",
             &base.to_string_lossy(),
@@ -203,15 +210,21 @@ fn resolve_default_entitlements() -> PathBuf {
 }
 
 pub fn find_identity() -> String {
+    find_identity_with_env(&ScriptEnv::process())
+}
+
+/// `find_identity`, reading the environment from `environment`.
+pub fn find_identity_with_env(environment: &ScriptEnv) -> String {
     for var in ["VITRUVIAN_COURIER_SIGN_IDENTITY", "SIGNING_IDENTITY"] {
-        if let Ok(id) = env::var(var) {
+        if let Some(id) = environment.var(var) {
             if !id.is_empty() {
                 return id;
             }
         }
     }
 
-    if let Ok(out) = Command::new("security")
+    if let Ok(out) = environment
+        .command("security")
         .args(["find-identity", "-v", "-p", "codesigning"])
         .output()
     {
@@ -236,9 +249,14 @@ pub fn find_identity() -> String {
 }
 
 pub fn sign_one(identity: &str, args: &[&str]) -> bool {
+    sign_one_with_env(identity, args, &ScriptEnv::process())
+}
+
+/// `sign_one`, starting codesign in `environment`.
+pub fn sign_one_with_env(identity: &str, args: &[&str], environment: &ScriptEnv) -> bool {
     let max_attempts = if identity == "-" { 1 } else { 3 };
     for attempt in 1..=max_attempts {
-        let mut cmd = Command::new("codesign");
+        let mut cmd = environment.command("codesign");
         cmd.args(args);
         cmd.stdout(std::process::Stdio::null());
         match cmd.status() {
@@ -257,13 +275,16 @@ pub fn sign_one(identity: &str, args: &[&str]) -> bool {
 
 /// The KLIPY key from the environment, else from the store; `Ok(None)` when there is none. The error names where a
 /// bad key came from, never the key.
-fn resolve_klipy_key(script_dir: &Path) -> Result<Option<(String, String)>, String> {
+fn resolve_klipy_key(
+    script_dir: &Path,
+    environment: &ScriptEnv,
+) -> Result<Option<(String, String)>, String> {
     let mut found: Option<(String, String)> = None;
-    let in_env = env::var(KLIPY_NAME).unwrap_or_default();
+    let in_env = environment.var(KLIPY_NAME).unwrap_or_default();
     if !in_env.trim().is_empty() {
         found = Some((in_env, "the environment".to_string()));
     } else {
-        for dir in store_dirs(script_dir) {
+        for dir in store_dirs_with_env(script_dir, environment) {
             if let Some(value) = read_store_file(&dir, KLIPY_NAME) {
                 found = Some((value, format!("the store ({})", dir.display())));
                 break;
@@ -279,7 +300,12 @@ fn resolve_klipy_key(script_dir: &Path) -> Result<Option<(String, String)>, Stri
 }
 
 /// Writes `content` as `Contents/Resources/<name>` through a staging file, checks it with plutil, and moves it in.
-fn write_resource_plist(app: &Path, name: &str, content: &str) -> Result<(), String> {
+fn write_resource_plist(
+    app: &Path,
+    name: &str,
+    content: &str,
+    environment: &ScriptEnv,
+) -> Result<(), String> {
     let resources = app.join("Contents/Resources");
     let _ = fs::create_dir_all(&resources);
     let staged = resources.join(format!(".{}.{}", name, std::process::id()));
@@ -301,7 +327,8 @@ fn write_resource_plist(app: &Path, name: &str, content: &str) -> Result<(), Str
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&staged, fs::Permissions::from_mode(0o644));
     }
-    let lint = Command::new("plutil")
+    let lint = environment
+        .command("plutil")
         .args(["-lint", &staged.to_string_lossy()])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -321,6 +348,11 @@ fn write_resource_plist(app: &Path, name: &str, content: &str) -> Result<(), Str
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment from `environment`.
+pub fn run_with_env(args: &[String], environment: &ScriptEnv) -> i32 {
     let mut allow_missing = false;
     let mut app_path = String::new();
     let mut entitlements_override: Option<String> = None;
@@ -410,8 +442,8 @@ pub fn run(args: &[String]) -> i32 {
     let mut api_hash = String::new();
     let mut origin = String::new();
 
-    let id_in_env = env::var(ID_NAME).unwrap_or_default();
-    let hash_in_env = env::var(HASH_NAME).unwrap_or_default();
+    let id_in_env = environment.var(ID_NAME).unwrap_or_default();
+    let hash_in_env = environment.var(HASH_NAME).unwrap_or_default();
 
     if !id_in_env.is_empty() && !hash_in_env.is_empty() {
         api_id = strip_whitespace(&id_in_env);
@@ -424,7 +456,7 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 2;
     } else {
-        for dir in store_dirs(&script_dir) {
+        for dir in store_dirs_with_env(&script_dir, environment) {
             if let (Some(id), Some(hash)) = (
                 read_store_file(&dir, ID_NAME),
                 read_store_file(&dir, HASH_NAME),
@@ -446,7 +478,7 @@ pub fn run(args: &[String]) -> i32 {
                 "Looked for {} and {} in the environment, then in the store:",
                 ID_NAME, HASH_NAME
             );
-            for dir in store_dirs(&script_dir) {
+            for dir in store_dirs_with_env(&script_dir, environment) {
                 eprintln!("  {}", dir.display());
             }
             eprintln!("To fetch them: bazel run //tools/sync-env-secrets:bw-pull");
@@ -503,7 +535,8 @@ pub fn run(args: &[String]) -> i32 {
         }
 
         // plutil -lint
-        let lint = Command::new("plutil")
+        let lint = environment
+            .command("plutil")
             .args(["-lint", &staged.to_string_lossy()])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
@@ -531,9 +564,14 @@ pub fn run(args: &[String]) -> i32 {
 
     // The KLIPY key for GIF search. Unlike Telegram's, it is optional: with none the app hides online GIF search,
     // and a missing key never fails the injection. One that is there but wrong does, as Telegram's would.
-    match resolve_klipy_key(&script_dir) {
+    match resolve_klipy_key(&script_dir, environment) {
         Ok(Some((key, origin))) => {
-            match write_resource_plist(&app, "KlipyApp.plist", &generate_klipy_plist(&key)) {
+            match write_resource_plist(
+                &app,
+                "KlipyApp.plist",
+                &generate_klipy_plist(&key),
+                environment,
+            ) {
                 Ok(()) => println!("Wrote Contents/Resources/KlipyApp.plist from {}.", origin),
                 Err(msg) => {
                     eprintln!("inject-app-credentials: {}", msg);
@@ -555,10 +593,10 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // Signing
-    let identity = find_identity();
+    let identity = find_identity_with_env(environment);
 
     let mut extra_flags: Vec<String> = Vec::new();
-    if let Ok(flags) = env::var("VITRUVIAN_COURIER_SIGN_FLAGS") {
+    if let Some(flags) = environment.var("VITRUVIAN_COURIER_SIGN_FLAGS") {
         if !flags.is_empty() {
             extra_flags = flags.split_whitespace().map(|s| s.to_string()).collect();
         }
@@ -572,10 +610,14 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // chmod -R u+w
-    let _ = Command::new("chmod").args(["-R", "u+w", &app_str]).status();
+    let _ = environment
+        .command("chmod")
+        .args(["-R", "u+w", &app_str])
+        .status();
 
     // xattr -c via find
-    let _ = Command::new("find")
+    let _ = environment
+        .command("find")
         .args([&app_str, "-exec", "xattr", "-c", "{}", "+"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -594,7 +636,7 @@ pub fn run(args: &[String]) -> i32 {
     let engine_str = engine.to_string_lossy().to_string();
     engine_args.push(&engine_str);
 
-    if !sign_one(&identity, &engine_args) {
+    if !sign_one_with_env(&identity, &engine_args, environment) {
         eprintln!(
             "inject-app-credentials: codesign could not sign the engine in {}.",
             app_str
@@ -613,7 +655,7 @@ pub fn run(args: &[String]) -> i32 {
     app_args.push(&identity);
     app_args.push(&app_str);
 
-    if !sign_one(&identity, &app_args) {
+    if !sign_one_with_env(&identity, &app_args, environment) {
         eprintln!(
             "inject-app-credentials: codesign could not sign {}.",
             app_str
@@ -622,7 +664,8 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // Verify
-    let verify = Command::new("codesign")
+    let verify = environment
+        .command("codesign")
         .args(["--verify", "--deep", "--strict", &app_str])
         .status();
     match verify {
@@ -637,7 +680,8 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     // Report what kind of signature
-    let details = Command::new("codesign")
+    let details = environment
+        .command("codesign")
         .args(["-dv", "--verbose=2", &app_str])
         .output()
         .map(|o| String::from_utf8_lossy(&o.stderr).to_string())

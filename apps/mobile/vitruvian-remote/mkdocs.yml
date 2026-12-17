@@ -30,6 +30,7 @@ nav:
   - Overview: index.md
   - Privacy: PRIVACY.md
   - Phone Bridge: phone-bridge.md
+  - Phone Mirroring: phone-mirror.md
   - Agent Questions (design): agent-questions.md
   - Mac Agent API: macagent-api.md
   - Release signing: release-signing.md

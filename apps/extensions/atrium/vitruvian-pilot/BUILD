@@ -1,0 +1,456 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+"""Vitruvian Pilot extension (dev.vitruvian.pilot): a voice and screen agent built on Freefall.
+
+Hand-written: Gazelle has no Swift or Rust here. Swift/macOS targets are tagged
+`manual` and constrained to Apple toolchains so Linux `bazel test //...` runs the
+platform-independent version, publisher and upstream checks while the macOS
+pipeline unit (`xcode-27`) builds and tests Swift, conformance, and minos.
+
+Upstream's macOS client (`upstream/app/Sources/Freefall{Core,Client}`) is
+compiled as is, in Swift 5 mode as upstream builds it, and linked into bin/tool.
+Its Python brain is not vendored: it is being replaced by Rust behind the
+protocol in `upstream/protocol/` (see README.md).
+"""
+
+# gazelle:ignore
+
+load("@build_bazel_rules_swift//swift:swift_binary.bzl", "swift_binary")
+load("@build_bazel_rules_swift//swift:swift_library.bzl", "swift_library")
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//packages/upstream-track:defs.bzl", "upstream_tracking")
+load("//tools/apple:defs.bzl", "APPLE_TOOLCHAIN_ONLY")
+load("//tools/swift-test-preferences:defs.bzl", "swift_test")
+load(":tool_folder.bzl", "vitruvian_pilot_folder")
+
+package(default_visibility = ["//apps/extensions/atrium/vitruvian-pilot:__subpackages__"])
+
+MACOS_ONLY = ["@platforms//os:macos"]
+
+# Upstream Freefall: protocol, parser, mapping, safety (pure Foundation).
+swift_library(
+    name = "FreefallCore",
+    srcs = glob(["upstream/app/Sources/FreefallCore/**/*.swift"]),
+    module_name = "FreefallCore",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+)
+
+# Upstream Freefall: capture, accessibility, input, overlay (macOS frameworks).
+swift_library(
+    name = "FreefallClient",
+    srcs = glob(["upstream/app/Sources/FreefallClient/**/*.swift"]),
+    module_name = "FreefallClient",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [":FreefallCore"],
+)
+
+swift_library(
+    name = "PilotToolCore",
+    srcs = glob(["Sources/PilotToolCore/*.swift"]),
+    module_name = "PilotToolCore",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":FreefallClient",
+        ":FreefallCore",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+swift_test(
+    name = "PilotToolCoreTests",
+    size = "small",
+    srcs = glob(["Tests/PilotToolCoreTests/*.swift"]),
+    data = ["vitruvian-tool.json"],
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":PilotToolCore",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+swift_binary(
+    name = "pilot-tool",
+    srcs = glob(["Sources/PilotTool/*.swift"]),
+    module_name = "PilotTool",
+    tags = ["manual"],
+    target_compatible_with = APPLE_TOOLCHAIN_ONLY,
+    deps = [
+        ":PilotToolCore",
+        "//packages/vitruvian-sdk:VitruvianToolKit",
+        "//packages/vitruvian-sdk:VitruvianToolProtocol",
+    ],
+)
+
+# What ships beside bin/tool: upstream's license and the client-brain wire
+# contract. Upstream's Swift sources are compiled in, not shipped.
+filegroup(
+    name = "upstream_runtime_files",
+    srcs = ["upstream/LICENSE"] + glob(["upstream/protocol/**"]),
+)
+
+vitruvian_pilot_folder(
+    name = "tool-folder",
+    binary = ":pilot-tool",
+    license_file = "LICENSE",
+    manifest = "vitruvian-tool.json",
+    notices_file = "THIRD_PARTY_NOTICES.md",
+    out_name = "built/vitruvian-pilot",
+    tags = ["manual"],
+    target_compatible_with = MACOS_ONLY,
+    upstream = [":upstream_runtime_files"],
+    visibility = ["//visibility:public"],
+)
+
+# Atrium's size and item limits, `vitruvian-tool validate`, and the SDK's
+# Protocol 2 conformance suite against the assembled folder, with
+# VITRUVIAN_PILOT_DRY_RUN=1 so nothing touches the screen.
+rust_test(
+    name = "vitruvian_pilot_test",
+    size = "small",
+    srcs = ["scripts/src/vitruvian_pilot_test.rs"],
+    data = [
+        ":tool-folder",
+        "//packages/vitruvian-sdk:conformance",
+        "//packages/vitruvian-sdk:vitruvian-tool",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_FOLDER": "$(rootpath :tool-folder)",
+        "CONFORMANCE_BIN": "$(rootpath //packages/vitruvian-sdk:conformance)",
+        "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
+    },
+    tags = [
+        "block-network",
+        "manual",
+    ],
+    target_compatible_with = MACOS_ONLY,
+)
+
+# Holds bin/tool's LC_BUILD_VERSION minos <= Vitruvian Atrium's LSMinimumSystemVersion.
+rust_test(
+    name = "minos_test",
+    size = "small",
+    srcs = ["scripts/src/minos_test.rs"],
+    data = [
+        ":pilot-tool",
+        "//catalog:app_info_plist",
+    ],
+    edition = "2021",
+    env = {
+        "TOOL_PATH": "$(rootpath :pilot-tool)",
+        "APP_INFO_PATH": "$(rootpath //catalog:app_info_plist)",
+    },
+    tags = ["manual"],
+    target_compatible_with = MACOS_ONLY,
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
+)
+
+# Linux-safe: checks vitruvian-tool.json release-please layout + lockstep with
+# release-please-config.json, .release-please-manifest.json, and Version.swift.
+rust_test(
+    name = "version_test",
+    size = "small",
+    srcs = ["scripts/src/version_test.rs"],
+    data = [
+        ".release-please-manifest.json",
+        "Sources/PilotToolCore/Version.swift",
+        "release-please-config.json",
+        "vitruvian-tool.json",
+    ],
+    edition = "2021",
+    env = {
+        "MANIFEST_PATH": "$(rootpath vitruvian-tool.json)",
+        "RP_CONFIG_PATH": "$(rootpath release-please-config.json)",
+        "RP_MANIFEST_PATH": "$(rootpath .release-please-manifest.json)",
+        "VERSION_SWIFT_PATH": "$(rootpath Sources/PilotToolCore/Version.swift)",
+    },
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
+)
+
+rust_library(
+    name = "publish_tool_lib",
+    srcs = ["scripts/src/publish_tool/lib.rs"],
+    crate_name = "publish_tool_lib",
+    edition = "2021",
+    deps = ["//packages/atrium-extension-scripts:atrium_extension_scripts"],
+)
+
+rust_binary(
+    name = "publish-tool",
+    srcs = ["scripts/src/publish_tool/main.rs"],
+    edition = "2021",
+    deps = [":publish_tool_lib"],
+)
+
+rust_test(
+    name = "publish_tool_lib_test",
+    size = "small",
+    crate = ":publish_tool_lib",
+    data = ["vitruvian-tool.json"],
+)
+
+# Presubmit runs this package's Mac tests in the batched mac-tools unit in
+# packages/vitruvian-sdk/consumers/BUILD, which shares one scarce Mac runner.
+
+filegroup(
+    name = "release_please_manifest",
+    srcs = [".release-please-manifest.json"],
+    visibility = ["//catalog:__pkg__"],
+)
+
+# ---------------------------------------------------------------------------
+# The Rust brain.
+#
+# Upstream has begun moving its Python brain to Rust itself: the wire
+# contract (clients/protocol), Python's text and regex semantics
+# (brain/pycompat), the command line grammar (brain/lines) and the safety
+# gate (brain/gate). Each is vendored unmodified and built here; their parity
+# tests compare the Rust code with answers the Python brain wrote
+# (tests/fixtures/*.json). Pilot's own brain (brain/) is built on top.
+#
+# Cargo sets CARGO_MANIFEST_DIR to the crate's folder and upstream's tests
+# read their fixtures from there. Tests run from the runfiles root, so the
+# same folder, relative, is where Bazel puts the data.
+
+FREEFALL_RUST_EDITION = "2024"
+
+rust_library(
+    name = "freefall_protocol",
+    srcs = glob(["upstream/clients/protocol/src/*.rs"]),
+    crate_name = "freefall_protocol",
+    crate_root = "upstream/clients/protocol/src/lib.rs",
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "freefall_protocol_unit_test",
+    size = "small",
+    crate = ":freefall_protocol",
+)
+
+rust_test(
+    name = "freefall_protocol_spec_test",
+    size = "small",
+    srcs = ["upstream/clients/protocol/tests/spec.rs"],
+    data = ["upstream/protocol/freefall-protocol.v1.json"],
+    edition = FREEFALL_RUST_EDITION,
+    rustc_env = {"CARGO_MANIFEST_DIR": "apps/extensions/atrium/vitruvian-pilot/upstream/clients/protocol"},
+    deps = [
+        ":freefall_protocol",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_library(
+    name = "freefall_pycompat",
+    srcs = glob(["upstream/clients/brain/pycompat/src/*.rs"]),
+    crate_name = "freefall_pycompat",
+    crate_root = "upstream/clients/brain/pycompat/src/lib.rs",
+    edition = FREEFALL_RUST_EDITION,
+    deps = ["@crates//:fancy-regex"],
+)
+
+rust_test(
+    name = "freefall_pycompat_unit_test",
+    size = "small",
+    crate = ":freefall_pycompat",
+)
+
+rust_library(
+    name = "freefall_lines",
+    srcs = glob(["upstream/clients/brain/lines/src/*.rs"]),
+    crate_name = "freefall_lines",
+    crate_root = "upstream/clients/brain/lines/src/lib.rs",
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_pycompat",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "freefall_lines_unit_test",
+    size = "small",
+    crate = ":freefall_lines",
+)
+
+[rust_test(
+    name = "freefall_lines_{}_test".format(name),
+    size = "medium",
+    srcs = ["upstream/clients/brain/lines/tests/{}.rs".format(name)],
+    data = ["upstream/clients/brain/lines/tests/fixtures/lines_cases.json"],
+    edition = FREEFALL_RUST_EDITION,
+    rustc_env = {"CARGO_MANIFEST_DIR": "apps/extensions/atrium/vitruvian-pilot/upstream/clients/brain/lines"},
+    deps = [
+        ":freefall_lines",
+        ":freefall_pycompat",
+        "@crates//:serde_json",
+    ],
+) for name in [
+    "parity",
+    "act_parity",
+]]
+
+rust_library(
+    name = "freefall_gate",
+    srcs = glob(["upstream/clients/brain/gate/src/*.rs"]),
+    crate_name = "freefall_gate",
+    crate_root = "upstream/clients/brain/gate/src/lib.rs",
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_lines",
+        ":freefall_pycompat",
+        "@crates//:fancy-regex",
+        "@crates//:regex",
+    ],
+)
+
+rust_test(
+    name = "freefall_gate_unit_test",
+    size = "small",
+    crate = ":freefall_gate",
+)
+
+[rust_test(
+    name = "freefall_gate_{}_test".format(name),
+    size = "medium",
+    srcs = ["upstream/clients/brain/gate/tests/{}.rs".format(name)],
+    data = glob([
+        "upstream/clients/brain/gate/tests/*.json",
+        "upstream/clients/brain/gate/tests/fixtures/*.json",
+    ]),
+    edition = FREEFALL_RUST_EDITION,
+    rustc_env = {"CARGO_MANIFEST_DIR": "apps/extensions/atrium/vitruvian-pilot/upstream/clients/brain/gate"},
+    deps = [
+        ":freefall_gate",
+        ":freefall_lines",
+        ":freefall_pycompat",
+        "@crates//:fancy-regex",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+) for name in [
+    "parity",
+    "backtracking",
+]]
+
+# Pilot's brain: the session around upstream's crates.
+PILOT_BRAIN_DEPS = [
+    ":freefall_gate",
+    ":freefall_lines",
+    ":freefall_protocol",
+    "@crates//:futures-util",
+    "@crates//:getrandom",
+    "@crates//:serde_json",
+    "@crates//:tokio",
+    "@crates//:tokio-tungstenite",
+]
+
+rust_library(
+    name = "pilot_brain",
+    srcs = glob(
+        ["brain/src/*.rs"],
+        exclude = ["brain/src/main.rs"],
+    ),
+    crate_name = "pilot_brain",
+    crate_root = "brain/src/lib.rs",
+    edition = FREEFALL_RUST_EDITION,
+    deps = PILOT_BRAIN_DEPS,
+)
+
+rust_test(
+    name = "pilot_brain_unit_test",
+    size = "small",
+    crate = ":pilot_brain",
+)
+
+rust_binary(
+    name = "pilot-brain",
+    srcs = ["brain/src/main.rs"],
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_protocol",
+        ":pilot_brain",
+        "@crates//:tokio",
+    ],
+)
+
+# The Rust brain against a session recorded from the Python brain
+# (brain/tests/fixtures/record_dry_run_session.py writes the fixture).
+rust_test(
+    name = "pilot_brain_parity_test",
+    size = "small",
+    srcs = ["brain/tests/dry_run_parity.rs"],
+    data = ["brain/tests/fixtures/dry_run_session.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"DRY_RUN_SESSION": "$(rootpath brain/tests/fixtures/dry_run_session.json)"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:base64",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+    ],
+)
+
+rust_test(
+    name = "pilot_brain_server_test",
+    size = "small",
+    srcs = ["brain/tests/server.rs"],
+    edition = FREEFALL_RUST_EDITION,
+    deps = [
+        ":freefall_protocol",
+        ":pilot_brain",
+        "@crates//:futures-util",
+        "@crates//:serde_json",
+        "@crates//:tokio",
+        "@crates//:tokio-tungstenite",
+    ],
+)
+
+upstream_tracking(
+    required_paths = [
+        "assets/",
+        "app/Resources/",
+        "src/",
+    ],
+    upstream_branch = "main",
+    upstream_name = "Freefall",
+    upstream_url = "https://github.com/walidboulanouar/freefall",
+    watch_hints = {
+        "app/Package.swift": "Upstream changed how its Swift client builds (frameworks, language mode, macOS floor): mirror it in BUILD's FreefallCore/FreefallClient targets and re-run :minos_test.",
+        "clients/brain/": "Upstream changed its Rust brain crates (vendored): run the freefall_*_test parity tests and :pilot_brain_parity_test; adopt a new crate if it ports more of the brain.",
+        "clients/protocol/": "Upstream changed the Rust protocol crate (vendored): run :freefall_protocol_spec_test and :pilot_brain_parity_test.",
+        "protocol/": "The client-brain wire contract changed: the Rust brain and PilotToolCore must speak the new version.",
+        "src/freefall/": "Upstream's Python brain changed behaviour: re-record brain/tests/fixtures/dry_run_session.json (record_dry_run_session.py), then port the change to the Rust brain or record why not.",
+        "tests/": "Upstream's brain tests changed: they are the parity oracle for the Rust brain.",
+    },
+)
