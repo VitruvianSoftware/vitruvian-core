@@ -2485,6 +2485,20 @@ fn run_cli_inner(args: &[String]) -> Result<i32, String> {
 mod tests {
     use super::*;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     #[test]
     fn test_git_input_larger_than_a_pipe_does_not_deadlock() {
         // `patch-id` answers each commit as it reads it, so over a long
@@ -2736,7 +2750,7 @@ suite.expect(keyCode == 53)
 
     #[test]
     fn test_rejects_bad_rows() {
-        let tmp = env::temp_dir().join("test_vitruvian_atrium_bad_ledger.tsv");
+        let tmp = scratch_dir("test_vitruvian_atrium_bad_ledger").with_extension("tsv");
         let sha1 = "a".repeat(40);
         let sha2 = "b".repeat(40);
         let sha3 = "c".repeat(40);

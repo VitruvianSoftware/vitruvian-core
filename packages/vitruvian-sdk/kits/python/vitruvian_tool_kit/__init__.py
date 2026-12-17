@@ -25,6 +25,7 @@ Tools put on every Mac, which is the one the app finds.
 
 from .generated.manifest import ToolManifest
 from .generated.messages import (
+    NoticeTap,
     RPCErrorObject,
     ShapeError,
     UIAction,
@@ -83,6 +84,7 @@ __all__ = [
     "Feature",
     "Handler",
     "MethodInfo",
+    "NoticeTap",
     "Panel",
     "PanelAnswer",
     "PanelEvent",

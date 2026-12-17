@@ -816,20 +816,52 @@ mod tests {
             .is_none());
     }
 
+    /// How long the work may go without returning or reporting progress
+    /// before the test calls it a hang. A spin never returns, so this only
+    /// has to sit far above what a slow, loaded machine takes; a fixed second
+    /// for the whole run did not (237 of 300 runs blew it at a load average
+    /// of ~400).
+    const STALL: std::time::Duration = std::time::Duration::from_secs(30);
+
     /// Runs `f` on another thread and fails, instead of hanging, if it spins.
-    fn within_a_second<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-        let (tx, rx) = std::sync::mpsc::channel();
+    fn returns_without_spinning<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+        keeps_moving(|_| f())
+    }
+
+    /// Runs `f` on another thread, handing it `step` to call after each unit
+    /// of work. Fails if `STALL` passes with neither a step nor a result: a
+    /// slow machine only makes the run longer, while a call that spins never
+    /// steps again.
+    fn keeps_moving<T: Send + 'static>(f: impl FnOnce(&dyn Fn()) -> T + Send + 'static) -> T {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::{mpsc, Arc};
+        let steps = Arc::new(AtomicUsize::new(0));
+        let counter = steps.clone();
+        let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = tx.send(f());
+            let step = || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            };
+            let _ = tx.send(f(&step));
         });
-        rx.recv_timeout(std::time::Duration::from_secs(1))
-            .expect("next_frame did not return: it is looping")
+        let mut seen = 0;
+        loop {
+            match rx.recv_timeout(STALL) {
+                Ok(v) => return v,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let now = steps.load(Ordering::Relaxed);
+                    assert_ne!(now, seen, "next_frame did not return: it is looping");
+                    seen = now;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => panic!("the work panicked"),
+            }
+        }
     }
 
     #[test]
     fn a_zero_prefix_before_a_version_marker_cannot_hang_the_reader() {
         // aegis's input: four zero bytes then "1.0".
-        let got = within_a_second(|| {
+        let got = returns_without_spinning(|| {
             let mut buf = FrameBuffer::default();
             buf.push(b"\x00\x00\x00\x001.0");
             buf.next_frame()
@@ -837,7 +869,7 @@ mod tests {
         assert_eq!(got, None);
         // The same bad prefix in front of a whole frame: read it from the
         // marker, as python-roborock does.
-        let frames = within_a_second(|| {
+        let frames = returns_without_spinning(|| {
             let body = encode(&kat_message(V1), "abcdefghijklmnop", false, None).unwrap();
             let mut stream = vec![0u8; 4];
             stream.extend_from_slice(&body);
@@ -866,7 +898,7 @@ mod tests {
 
     #[test]
     fn garbage_is_dropped_and_the_buffer_stays_bounded() {
-        let (most, junk_frames) = within_a_second(|| {
+        let (most, junk_frames) = keeps_moving(|step| {
             let mut buf = FrameBuffer::default();
             let mut most = 0;
             let mut junk = 0;
@@ -877,6 +909,7 @@ mod tests {
                     junk += 1;
                 }
                 most = most.max(buf.buf.len());
+                step();
             }
             // Plain noise with no marker at all must be dropped too.
             for _ in 0..20_000 {
@@ -885,6 +918,7 @@ mod tests {
                     junk += 1;
                 }
                 most = most.max(buf.buf.len());
+                step();
             }
             (most, junk)
         });
@@ -894,7 +928,7 @@ mod tests {
         let mut buf = FrameBuffer::default();
         buf.push(b"\x00\x00\x00\x02junk");
         buf.push(&encode(&Message::new(PING_REQUEST, None), KEY, true, None).unwrap());
-        let frame = within_a_second(move || buf.next_frame());
+        let frame = returns_without_spinning(move || buf.next_frame());
         assert_eq!(
             decode_frame(&frame.unwrap(), KEY, None).unwrap().protocol,
             PING_REQUEST
@@ -903,7 +937,7 @@ mod tests {
 
     #[test]
     fn exactly_four_bad_bytes_do_not_panic() {
-        let got = within_a_second(|| {
+        let got = returns_without_spinning(|| {
             let mut buf = FrameBuffer::default();
             buf.push(&[0, 0, 0, 0]);
             buf.next_frame()
@@ -915,7 +949,7 @@ mod tests {
     fn junk_of_every_short_length_is_handled() {
         for n in 0..=8usize {
             for byte in [0x00u8, 0xFF, b'1', b'L'] {
-                let got = within_a_second(move || {
+                let got = returns_without_spinning(move || {
                     let std::thread::Result::Ok(r) = std::panic::catch_unwind(|| {
                         let mut buf = FrameBuffer::default();
                         buf.push(&vec![byte; n]);

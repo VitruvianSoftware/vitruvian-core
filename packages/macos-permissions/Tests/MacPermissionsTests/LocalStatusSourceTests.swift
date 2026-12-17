@@ -238,7 +238,9 @@ final class LocalStatusSourceTests: XCTestCase {
         let status = await source.status(for: PermissionRequirement(.downloadsFolder, reason: "r"))
 
         XCTAssertEqual(status, RequirementStatus(overall: .denied))
-        XCTAssertEqual(checks.calls, ["tcc(kTCCServiceSystemPolicyDownloadsFolder)"])
+        XCTAssertEqual(
+            checks.calls,
+            ["tcc(kTCCServiceSystemPolicyDownloadsFolder)", "tcc(kTCCServiceSystemPolicyAllFiles)"])
     }
 
     func testNotificationGuard() throws {
@@ -421,5 +423,47 @@ final class LocalStatusSourceTests: XCTestCase {
         for (age, words) in cases {
             XCTAssertEqual(timeAgo(now - age, now: now), words, "\(age) s")
         }
+    }
+
+    func testFoldersReportGrantedWhenFullDiskAccessIsGranted() async {
+        let folders: [(MacPermission, String)] = [
+            (.desktopFolder, "kTCCServiceSystemPolicyDesktopFolder"),
+            (.documentsFolder, "kTCCServiceSystemPolicyDocumentsFolder"),
+            (.downloadsFolder, "kTCCServiceSystemPolicyDownloadsFolder"),
+        ]
+        for (permission, service) in folders {
+            for direct in [PermissionStatus.notDetermined, .denied, .unknown] {
+                let checks = FakeChecks()
+                checks.tccResults = [
+                    service: direct,
+                    "kTCCServiceSystemPolicyAllFiles": .granted,
+                ]
+                let status = await self.source(checks).status(for: PermissionRequirement(permission, reason: "r"))
+                XCTAssertEqual(status.overall, .granted, "\(permission) with direct \(direct)")
+            }
+        }
+    }
+
+    func testFolderGrantedDirectlySkipsFullDiskAccessCheck() async {
+        let checks = FakeChecks()
+        checks.tccResults = [
+            "kTCCServiceSystemPolicyDownloadsFolder": .granted,
+            "kTCCServiceSystemPolicyAllFiles": .denied,
+        ]
+
+        let status = await self.source(checks).status(for: PermissionRequirement(.downloadsFolder, reason: "r"))
+
+        XCTAssertEqual(status.overall, .granted)
+        XCTAssertEqual(checks.calls, ["tcc(kTCCServiceSystemPolicyDownloadsFolder)"])
+    }
+
+    func testNonFolderDoesNotFallBackToFullDiskAccess() async {
+        let checks = FakeChecks()
+        checks.cameraResult = .notDetermined
+        checks.tccResults = ["kTCCServiceSystemPolicyAllFiles": .granted]
+
+        let status = await self.source(checks).status(for: PermissionRequirement(.camera, reason: "r"))
+
+        XCTAssertEqual(status.overall, .notDetermined)
     }
 }

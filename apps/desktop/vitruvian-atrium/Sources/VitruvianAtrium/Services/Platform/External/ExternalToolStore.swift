@@ -26,7 +26,7 @@ package final class ExternalToolStore {
                                                                   .chips, .sections, .notice, .slot,
                                                                   .folderPicker, .actions, .messages,
                                                                   .richRows, .composer, .pinnedBars,
-                                                                  .messageMarkdown, .imagePreview]
+                                                                  .messageMarkdown, .imagePreview, .noticeTap]
     /// Names of the protocol this app knows but does not claim at hello,
     /// because it does not draw them yet: a tool that asks first sends it
     /// what it sends an app without them. The change that draws one moves

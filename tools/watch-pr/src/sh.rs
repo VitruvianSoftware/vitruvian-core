@@ -98,9 +98,11 @@ pub fn capture_or_echo<S: AsRef<OsStr>>(program: &str, args: &[S], fallback: &st
 }
 
 /// `program args... 2>/dev/null | tail -n <lines>`, written to our stdout.
+/// Both streams, so a command that fails (an expired login, a log GitHub
+/// has not made yet) says why instead of printing nothing.
 pub fn run_tail<S: AsRef<OsStr>>(program: &str, args: &[S], lines: usize) {
-    let (raw, _) = raw_capture(program, args);
-    out_bytes(tail(&raw, lines));
+    let got = capture_merged(program, args);
+    out_bytes(tail(got.out.as_bytes(), lines));
 }
 
 /// `tail -n <lines>` of a byte stream (a last line without a newline counts).
@@ -318,7 +320,7 @@ pub fn sleep(interval: &str) {
         && interval.matches('.').count() <= 1;
     if plain {
         if let Ok(secs) = interval.parse::<f64>() {
-            if secs.is_finite() && secs >= 0.0 && secs < 1e9 {
+            if secs.is_finite() && (0.0..1e9).contains(&secs) {
                 let _ = io::stdout().flush();
                 std::thread::sleep(Duration::from_secs_f64(secs));
                 return;
@@ -432,6 +434,77 @@ pub fn run_ids(link: &str) -> String {
     subst_text(ids.join("\n").as_bytes())
 }
 
+/// `text` without terminal escape sequences (colour codes and other CSI
+/// sequences, and the shorter escapes), so a CI log reads as plain text.
+pub fn strip_escapes(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        if chars.next_if_eq(&'[').is_some() {
+            // CSI: parameters and intermediates, then one final byte.
+            while let Some(&n) = chars.peek() {
+                chars.next();
+                if ('@'..='~').contains(&n) {
+                    break;
+                }
+            }
+        } else {
+            // Other escapes: intermediates (such as the `(` of `ESC ( B`,
+            // which `tput sgr0` writes), then one final character.
+            while chars.next_if(|n| (' '..='/').contains(n)).is_some() {}
+            chars.next();
+        }
+    }
+    out
+}
+
+/// The lines of a CI job log that say what failed: Bazel's ERROR and FAILED
+/// lines, failing test targets, and GitHub's `##[error]` notes, at most
+/// `limit` of them (the last ones). A log with none of them gives its last
+/// `limit` lines, so something is always shown.
+pub fn failure_lines(log: &str, limit: usize) -> String {
+    const MARKS: [&str; 6] = [
+        "ERROR",
+        "FAILED",
+        "##[error]",
+        "TIMEOUT",
+        "NO STATUS",
+        "panicked at",
+    ];
+    let hits: Vec<&str> = log
+        .lines()
+        .filter(|l| MARKS.iter().any(|m| l.contains(m)))
+        .collect();
+    let picked: Vec<&str> = if hits.is_empty() {
+        log.lines().collect()
+    } else {
+        hits
+    };
+    let start = picked.len().saturating_sub(limit);
+    let mut out = picked[start..].join("\n");
+    if !out.is_empty() {
+        out.push('\n');
+    }
+    out
+}
+
+/// The job id in a check link (`.../actions/runs/<run>/job/<job>`), or "".
+/// A job's log can be read once that job ends, while `gh run view <run>
+/// --log-failed` prints nothing until every job in the run has ended.
+pub fn job_id(link: &str) -> String {
+    let Some(at) = link.find("/job/") else {
+        return String::new();
+    };
+    link[at + "/job/".len()..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect()
+}
+
 // --- output -------------------------------------------------------------------
 
 pub fn info(msg: &str) {
@@ -512,6 +585,47 @@ mod tests {
         assert_eq!(run_ids("https://ci.run/1"), "");
         assert_eq!(run_ids("/runs//runs/5"), "\n5");
         assert_eq!(run_ids("/runs/1/runs/2"), "1\n2");
+    }
+
+    #[test]
+    fn failure_lines_pick_what_failed() {
+        let log = "setup\nINFO: ok\nERROR: a/BUILD:3:1: x failed\n//a:t  FAILED in 2s\nPost job cleanup.\n##[error]Process completed with exit code 3.\ncleanup\n";
+        assert_eq!(
+            failure_lines(log, 40),
+            "ERROR: a/BUILD:3:1: x failed\n//a:t  FAILED in 2s\n##[error]Process completed with exit code 3.\n"
+        );
+        assert_eq!(
+            failure_lines(log, 1),
+            "##[error]Process completed with exit code 3.\n"
+        );
+        assert_eq!(failure_lines("a\nb\nc\n", 2), "b\nc\n");
+        assert_eq!(failure_lines("", 5), "");
+    }
+
+    #[test]
+    fn strip_escapes_drops_colour_codes() {
+        let esc = '\x1b';
+        assert_eq!(
+            strip_escapes(&format!("{esc}[31merror{esc}[0m: x{esc}[1;32m ok")),
+            "error: x ok"
+        );
+        assert_eq!(strip_escapes(&format!("a{esc}(Bb")), "ab");
+        assert_eq!(strip_escapes(&format!("tail{esc}")), "tail");
+        assert_eq!(strip_escapes("plain"), "plain");
+    }
+
+    #[test]
+    fn job_id_reads_the_job_from_a_check_link() {
+        assert_eq!(
+            job_id("https://github.com/o/r/actions/runs/123/job/456"),
+            "456"
+        );
+        assert_eq!(
+            job_id("https://github.com/o/r/actions/runs/123/job/456?pr=7"),
+            "456"
+        );
+        assert_eq!(job_id("https://github.com/o/r/actions/runs/123"), "");
+        assert_eq!(job_id("https://ci.run/1"), "");
     }
 
     #[test]

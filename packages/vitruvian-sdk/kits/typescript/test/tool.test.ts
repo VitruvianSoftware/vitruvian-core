@@ -915,6 +915,7 @@ test("supports is true only for what the hello listed", () => {
     pinnedBars: "ui.pinnedBars",
     messageMarkdown: "ui.messageMarkdown",
     imagePreview: "ui.imagePreview",
+    noticeTap: "notify.notice.tap",
   });
 });
 
@@ -931,7 +932,7 @@ test("an app that says nothing has none of them", () => {
     );
   expect(tool.serve()).toBe(0);
   expect(has).toEqual(Object.values(Feature).map(() => false));
-  expect(has).toHaveLength(17);
+  expect(has).toHaveLength(18);
 });
 
 test("a choice is built as the protocol's example", () => {
@@ -1205,6 +1206,59 @@ test("a notice is sent to an app that has it", () => {
     id: 2,
     method: "notify/notice",
     params: { icon: "bell", title: "Waiting" },
+  });
+});
+
+test("a notice tap is sent to an app that has it", () => {
+  const tool = bench
+    .hello('["2"]', '["notify.notice","notify.notice.tap"]')
+    .run("tell", 2)
+    .app('{"jsonrpc":"2.0","id":1,"result":{}}')
+    .goodbye()
+    .tool((tool) =>
+      tool.command("tell", (app) => {
+        app.showNotice("Messages", {
+          icon: "bell",
+          system: true,
+          tap: { panel: "remote", block: "open:1" },
+        });
+      }),
+    );
+  expect(tool.serve()).toBe(0);
+  expect(bench.written()[1]).toEqual({
+    kind: "request",
+    id: 1,
+    method: "notify/notice",
+    params: {
+      icon: "bell",
+      title: "Messages",
+      system: true,
+      tap: { panel: "remote", block: "open:1" },
+    },
+  });
+});
+
+test("a notice tap is left out for an app without it", () => {
+  const tool = bench
+    .hello('["2"]', '["notify.notice"]')
+    .run("tell", 2)
+    .app('{"jsonrpc":"2.0","id":1,"result":{}}')
+    .goodbye()
+    .tool((tool) =>
+      tool.command("tell", (app) => {
+        app.showNotice("Messages", {
+          icon: "bell",
+          system: true,
+          tap: { panel: "remote", block: "open:1" },
+        });
+      }),
+    );
+  expect(tool.serve()).toBe(0);
+  expect(bench.written()[1]).toEqual({
+    kind: "request",
+    id: 1,
+    method: "notify/notice",
+    params: { icon: "bell", title: "Messages", system: true },
   });
 });
 

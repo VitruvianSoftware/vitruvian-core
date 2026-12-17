@@ -804,6 +804,16 @@ impl Driver {
     /// Everything after the staging directory exists. Err is the status the
     /// script would exit with.
     pub fn package(&mut self) -> Step {
+        self.package_with_env(&env)
+    }
+
+    /// [`Driver::package`], reading its own environment variables (the
+    /// release tokens, and the downloads sync's BUILD_WORKSPACE_DIRECTORY and
+    /// [`SYNC_DOWNLOADS_ENV`]) through `env` instead of the process
+    /// environment. Rust runs a crate's tests as threads of one process, so a
+    /// test that set those for real would change them under every other test
+    /// running at the same time.
+    pub fn package_with_env(&mut self, env: &dyn Fn(&str) -> String) -> Step {
         let stage_root = self.stage_root.clone();
 
         // 1. Unpack or stage the input app.
@@ -1089,8 +1099,8 @@ impl Driver {
         // 11. The downloads catalog.
         if o.sync_downloads || (!o.tag.is_empty() && !o.dry_run) {
             out("==> Synchronizing downloads catalog...");
-            let repo_root = self.repo_root();
-            match self.sync_downloads_tool(&repo_root)? {
+            let repo_root = self.repo_root(env);
+            match self.sync_downloads_tool(&repo_root, env)? {
                 Some(tool) => {
                     let a: &[&str] = if o.dry_run { &["--dry-run"] } else { &[] };
                     sync_with_retries(
@@ -1130,7 +1140,7 @@ impl Driver {
     /// for a binary rustc built somewhere else (as the release workflows and
     /// the Vitruvian Speaker publisher build it), the checkout around the current
     /// directory.
-    fn repo_root(&self) -> String {
+    fn repo_root(&self, env: &dyn Fn(&str) -> String) -> String {
         let w = env("BUILD_WORKSPACE_DIRECTORY");
         if !w.is_empty() {
             return w;
@@ -1157,7 +1167,11 @@ impl Driver {
     /// hands over in SYNC_DOWNLOADS_ENV, else one rustc builds from the
     /// checkout's sources into the staging tree, the way the release
     /// workflows build these tools. None when neither is possible.
-    fn sync_downloads_tool(&self, repo_root: &str) -> Step<Option<String>> {
+    fn sync_downloads_tool(
+        &self,
+        repo_root: &str,
+        env: &dyn Fn(&str) -> String,
+    ) -> Step<Option<String>> {
         let given = env(SYNC_DOWNLOADS_ENV);
         if !given.is_empty() {
             // A runfiles path, relative to where Bazel started the program.
@@ -1237,6 +1251,17 @@ fn find_app(sh: &Shell, root: &str) -> Option<String> {
 /// status. `argv0` names the program in bash-style messages; `program` is
 /// the path it was started by (where the downloads sync is looked for).
 pub fn main_with(argv0: &str, program: &str, args: &[String]) -> i32 {
+    main_with_env(argv0, program, args, &env)
+}
+
+/// [`main_with`], with the packaging run reading its own environment
+/// variables through `env` (see [`Driver::package_with_env`]).
+pub fn main_with_env(
+    argv0: &str,
+    program: &str,
+    args: &[String],
+    env: &dyn Fn(&str) -> String,
+) -> i32 {
     let mut o = Opts::default();
     match parse(argv0, args, &mut o) {
         Parsed::Run => {}
@@ -1280,7 +1305,7 @@ pub fn main_with(argv0: &str, program: &str, args: &[String]) -> i32 {
         program: program.to_string(),
         stage_root: stage_root.clone(),
     };
-    let result = d.package();
+    let result = d.package_with_env(env);
     // The EXIT trap: remove the staging tree whatever happened.
     d.sh.status(608, &mut cmd("rm", &["-rf", &stage_root]), false);
     match result {
@@ -1378,10 +1403,15 @@ mod tests {
         fs::write(app.join("Fake"), "#!/bin/sh\n").unwrap();
         fs::write(t.join("Fake.app/Contents/Info.plist"), "<plist/>").unwrap();
 
-        // This is the only test that sets these, and none reads them.
-        std::env::set_var(SYNC_DOWNLOADS_ENV, &tool);
-        std::env::set_var("BUILD_WORKSPACE_DIRECTORY", &repo);
-        let code = main_with(
+        // A stand-in environment, so the process environment every test
+        // shares is never changed.
+        let (tool_s, repo_s) = (tool.display().to_string(), repo.display().to_string());
+        let env = move |name: &str| match name {
+            SYNC_DOWNLOADS_ENV => tool_s.clone(),
+            "BUILD_WORKSPACE_DIRECTORY" => repo_s.clone(),
+            _ => String::new(),
+        };
+        let code = main_with_env(
             "package-desktop",
             "/nonexistent/package-desktop",
             &args(&[
@@ -1399,6 +1429,7 @@ mod tests {
                 "--sync-downloads",
                 "--dry-run",
             ]),
+            &env,
         );
         assert_eq!(code, 0);
         let got = fs::read_to_string(&called).expect("the sync tool was not run");

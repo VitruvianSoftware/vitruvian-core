@@ -449,10 +449,17 @@ impl<'a> Engine<'a> {
             .collect();
         // A macOS unit the map describes wakes only when a changed package
         // is one its own targets reach (or its own package, where it is
-        // declared). The rule below is broader: any affected test anywhere
-        // under the unit's package wakes it, so an Android-only change in a
-        // suite woke the suite's Mac unit. Mac runners are the scarcest we
-        // have (5 at a time), so they get the exact answer when we have it.
+        // declared). The rule below goes by the unit's packages instead, and
+        // is wrong for a Mac unit both ways. It wakes for any affected test
+        // anywhere under them, so an Android-only change in a suite woke the
+        // suite's Mac unit. And it sleeps through a package outside them
+        // that the unit's targets depend on (a shared Swift package): Mac
+        // tests are manual, so no affected test ever names one. Neither rule
+        // contains the other; //tools/pipeline/replay counts both. Mac
+        // runners are the scarcest we have (5 at a time), so they get the
+        // answer the graph gives when we have it. That answer is per
+        // package: a unit that uses one file of a package wakes for any
+        // change in it.
         let unit_packages = if used_map {
             self.rdeps_map
                 .as_ref()

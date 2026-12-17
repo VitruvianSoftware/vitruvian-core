@@ -169,6 +169,38 @@ vulnerability.ignore = true
 effectiveUntil = 2027-03-12
 reason = "Build-time only: upstream-stylus/pnpm-lock.yaml reaches glob 13.0.7 only through ttf2woff2 -> node-gyp -> make-fetch-happen -> cacache, the font converter Stylus's icon build uses. Userkit installs with --ignore-scripts, so node-gyp never runs, and nothing of it ships in the extension. Fixed in 14.0.6, a major cacache 19 does not accept. Comes up to date with a Stylus sync."
 
+[[PackageOverrides]]
+name = "semver"
+version = "5.7.2"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Build-time only: upstream-violentmonkey/pnpm-lock.yaml reaches semver 5.7.2 only through devDependencies (webpack/babel/eslint/jest/gulp/sharp), never imported in upstream-violentmonkey/src/ or shipped in the extension. Keeping the vendored lockfile verbatim per UPSTREAM.md; root pnpm-lock.yaml overrides semver@7 to ^7.8.6. Comes up to date with a Violentmonkey sync."
+
+[[PackageOverrides]]
+name = "semver"
+version = "6.3.1"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Build-time only: upstream-violentmonkey/pnpm-lock.yaml reaches semver 6.3.1 only through devDependencies (webpack/babel/eslint/jest/gulp/sharp), never imported in upstream-violentmonkey/src/ or shipped in the extension. Keeping the vendored lockfile verbatim per UPSTREAM.md; root pnpm-lock.yaml overrides semver@7 to ^7.8.6. Comes up to date with a Violentmonkey sync."
+
+[[PackageOverrides]]
+name = "semver"
+version = "7.8.1"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Build-time only: upstream-violentmonkey/pnpm-lock.yaml reaches semver 7.8.1 only through devDependencies (webpack/babel/eslint/jest/gulp/sharp), never imported in upstream-violentmonkey/src/ or shipped in the extension. Keeping the vendored lockfile verbatim per UPSTREAM.md; root pnpm-lock.yaml overrides semver@7 to ^7.8.6. Comes up to date with a Violentmonkey sync."
+
+[[PackageOverrides]]
+name = "semver"
+version = "7.8.5"
+ecosystem = "npm"
+vulnerability.ignore = true
+effectiveUntil = 2027-03-12
+reason = "Build-time only: upstream-violentmonkey/pnpm-lock.yaml reaches semver 7.8.5 only through devDependencies (webpack/babel/eslint/jest/gulp/sharp), never imported in upstream-violentmonkey/src/ or shipped in the extension. Keeping the vendored lockfile verbatim per UPSTREAM.md; root pnpm-lock.yaml overrides semver@7 to ^7.8.6. Comes up to date with a Violentmonkey sync."
+
 # osv-scan backlog, 2026-12-12: what an in-major upgrade (package.json pnpm.overrides) could not clear.
 
 [[IgnoredVulns]]

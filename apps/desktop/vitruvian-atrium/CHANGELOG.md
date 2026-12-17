@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [3.115.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.114.0...vitruvian-atrium-v3.115.0) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-remote,vitruvian-atrium,vitruvian-sdk:** clickable phone notifications open in the mirror ([#6721](https://github.com/VitruvianSoftware/vitruvian-core/issues/6721)) ([81be3ce](https://github.com/VitruvianSoftware/vitruvian-core/commit/81be3ceaeb268cc5e20495941fa680fa42aa2ad8))
+
 ## [3.114.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-atrium-v3.113.0...vitruvian-atrium-v3.114.0) (2026-12-16)
 
 

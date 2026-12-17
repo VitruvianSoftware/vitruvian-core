@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.13](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.12...vitruvian-relay-connector-v0.1.13) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-relay-connector:** show the Allow question on the phone too, through Vitruvian Remote ([#6759](https://github.com/VitruvianSoftware/vitruvian-core/issues/6759)) ([9dfe102](https://github.com/VitruvianSoftware/vitruvian-core/commit/9dfe1020abb9c04e0e9dae69a560472b12710d23))
+
 ## [0.1.12](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.11...vitruvian-relay-connector-v0.1.12) (2026-12-16)
 
 

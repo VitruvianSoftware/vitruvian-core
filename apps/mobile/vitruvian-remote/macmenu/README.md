@@ -20,6 +20,10 @@ It refreshes every five seconds from the agent's read-only endpoints
 
 | Menu item            | What happens                                                                 |
 | -------------------- | ---------------------------------------------------------------------------- |
+| Mirror Phone         | Opens the phone in a window while it stays locked ([phone mirroring](../docs/phone-mirror.md)). |
+| Show Phone Apps      | While mirroring: brings back the app grid on the mirrored screen.            |
+| Stop Mirroring       | While mirroring: closes the window; open apps move to the phone's screen.    |
+| Pair Phone for Mirroring… | Pairs this Mac with the phone's Wireless debugging, once.               |
 | Pair with QR Code…   | Opens a pairing window and shows a QR code for the phone's camera.           |
 | Pair with a Code…    | Asks for the six-digit code the phone shows, then runs the agent's `pair`.   |
 | Restart Mac Helper   | `launchctl kickstart -k`, which keeps the Mac helper's installed flags.           |

@@ -188,6 +188,185 @@ pub fn find_bare_ottl_paths(st: &str) -> Vec<&'static str> {
     found
 }
 
+/// `runs-on` label sets: every one in `.github/workflows` on 2026-12-17 (the
+/// first four), then the shapes `pool()` in `//tools/merge-queue-stats` tells
+/// apart. The receiver lower-cases labels, so these are lower case.
+pub const RUNS_ON: &[&[&str]] = &[
+    &["ubuntu-26.04"],
+    &["vitruvian-queue"],
+    &["xcode-27"],
+    &["macos-15"],
+    &["self-hosted", "linux", "x64"],
+    &["self-hosted", "macos", "arm64"],
+    &["self-hosted", "ubuntu-26.04"],
+    &["windows-2025"],
+    &["self-hosted", "windows", "x64"],
+    &["vitruvian-mac"],
+    // A hosted image's name inside a label, but not at its start.
+    &["homelab-ubuntu-arm"],
+    // "self-hosted" inside a label that is not the label "self-hosted".
+    &["not-self-hosted", "ubuntu-26.04"],
+];
+
+/// The OTTL path of a job's `runs-on` labels, and of the runner that took it.
+const LABELS: &str = r#"resource.attributes["cicd.pipeline.worker.labels"]"#;
+const RUNNER_NAME: &str = r#"resource.attributes["cicd.pipeline.worker.name"]"#;
+const OS: &str = r#"span.cache["os"]"#;
+const WHOSE: &str = r#"span.cache["whose"]"#;
+const CI_RUNNER: &str = r#"span.attributes["ci.runner"]"#;
+
+/// The literal strings a pattern of the `ci.runner` statements matches: it is
+/// made of plain text, `|`, and at most one `(a|b)` group per branch, which is
+/// all those statements use. Anything else is an error, not a guess.
+pub fn pattern_alternatives(pattern: &str) -> Result<Vec<String>, String> {
+    // An OTTL string literal: \" is a quote, \\ a backslash.
+    let pattern = pattern.replace("\\\"", "\"").replace("\\\\", "\\");
+    if let Some(c) = pattern.chars().find(|c| ".*+?[]{}^$\\".contains(*c)) {
+        return Err(format!(
+            "pattern {pattern:?} uses {c:?}, which this test does not read"
+        ));
+    }
+    let mut branches = vec![String::new()];
+    let mut depth = 0;
+    for c in pattern.chars() {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            _ => {}
+        }
+        if c == '|' && depth == 0 {
+            branches.push(String::new());
+        } else {
+            branches.last_mut().expect("never empty").push(c);
+        }
+    }
+    let mut out = Vec::new();
+    for branch in branches {
+        match (branch.find('('), branch.rfind(')')) {
+            (None, None) => out.push(branch),
+            (Some(open), Some(close)) if open < close && branch.matches('(').count() == 1 => {
+                let (pre, post) = (&branch[..open], &branch[close + 1..]);
+                for alt in branch[open + 1..close].split('|') {
+                    out.push(format!("{pre}{alt}{post}"));
+                }
+            }
+            _ => {
+                return Err(format!(
+                    "pattern {pattern:?}: more than one group in a branch"
+                ))
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// One condition of a `where` clause, for a job with these labels and runner.
+fn condition_holds(
+    cond: &str,
+    labels_json: &str,
+    runner_name: &str,
+    os: Option<&str>,
+) -> Result<bool, String> {
+    let cond = cond.trim();
+    let (negated, cond) = match cond.strip_prefix("not ") {
+        Some(rest) => (true, rest),
+        None => (false, cond),
+    };
+    let holds = if cond == format!("{LABELS} != nil") {
+        // The receiver sets the attribute only for a non-empty label list.
+        !labels_json.is_empty()
+    } else if cond == format!("{OS} != nil") {
+        os.is_some()
+    } else if cond == format!("{RUNNER_NAME} == \"\"") {
+        runner_name.is_empty()
+    } else if let Some(pattern) = cond
+        .strip_prefix(&format!("IsMatch({LABELS}, \""))
+        .and_then(|rest| rest.strip_suffix("\")"))
+    {
+        // IsMatch reads a list as its JSON text, and is false for a missing one.
+        !labels_json.is_empty()
+            && pattern_alternatives(pattern)?
+                .iter()
+                .any(|alt| labels_json.contains(alt.as_str()))
+    } else {
+        return Err(format!("condition not read by this test: {cond}"));
+    };
+    Ok(holds != negated)
+}
+
+/// The `ci.runner` value the collector's statements give a span of a job with
+/// these `runs-on` labels, taken by the runner `runner_name` ("" when no runner
+/// took it). `None` when they set none, as for a run, which has no labels.
+///
+/// It reads the statements that set `span.cache["os"]`, `span.cache["whose"]`
+/// and `span.attributes["ci.runner"]` as OTTL would, in order, for the shapes
+/// they use today. A statement on one of those three in any other shape is an
+/// error, so a rewrite cannot pass unread.
+pub fn runner_type(
+    statements: &[String],
+    labels: &[&str],
+    runner_name: &str,
+) -> Result<Option<String>, String> {
+    let labels_json = if labels.is_empty() {
+        String::new()
+    } else {
+        serde_json::to_string(labels).map_err(|e| e.to_string())?
+    };
+    let (mut os, mut whose, mut ci_runner): (Option<String>, Option<String>, Option<String>) =
+        (None, None, None);
+    for st in statements {
+        let Some(body) = st.strip_prefix("set(") else {
+            continue;
+        };
+        let Some(target) = [OS, WHOSE, CI_RUNNER]
+            .into_iter()
+            .find(|t| body.starts_with(&format!("{t}, ")))
+        else {
+            continue;
+        };
+        let rest = &body[target.len() + 2..];
+        let concat = format!("Concat([{OS}, {WHOSE}], \"_\")");
+        let (value, after) = if let Some(after) = rest.strip_prefix(&concat) {
+            match (&os, &whose) {
+                (Some(os), Some(whose)) => (Some(format!("{os}_{whose}")), after),
+                _ => (None, after),
+            }
+        } else if let Some(quoted) = rest.strip_prefix('"') {
+            let end = quoted
+                .find('"')
+                .ok_or_else(|| format!("unterminated string in: {st}"))?;
+            (Some(quoted[..end].to_string()), &quoted[end + 1..])
+        } else {
+            return Err(format!("value not read by this test: {st}"));
+        };
+        let conditions = match after.strip_prefix(")") {
+            Some("") => "",
+            Some(tail) => tail
+                .strip_prefix(" where ")
+                .ok_or_else(|| format!("statement not read by this test: {st}"))?,
+            None => return Err(format!("statement not read by this test: {st}")),
+        };
+        let mut holds = true;
+        if !conditions.is_empty() {
+            for cond in conditions.split(" and ") {
+                holds &= condition_holds(cond, &labels_json, runner_name, os.as_deref())?;
+            }
+        }
+        if !holds {
+            continue;
+        }
+        let Some(value) = value else {
+            return Err(format!("Concat of an unset value in: {st}"));
+        };
+        match target {
+            OS => os = Some(value),
+            WHOSE => whose = Some(value),
+            _ => ci_runner = Some(value),
+        }
+    }
+    Ok(ci_runner)
+}
+
 // ---------------------------------------------------------------------------
 // Minimal anchored regex matcher & replacer supporting `(?:...)`, `(...)`,
 // `[a-z_]`, `\d`, `.`, `?`, `*`, `+`, and `$$1` / `$1` capture replacement.
@@ -531,6 +710,221 @@ mod tests {
                 "ci.retry"
             ]
         );
+    }
+
+    /// The compact metric set the dashboard's "Queue targets" row reads. It
+    /// drops the per-job name, the label with by far the most values, so a
+    /// week of it is cheap to query; in return it may carry the runner type.
+    #[test]
+    fn test_pool_metrics_are_the_compact_set() {
+        let col = load_collector();
+        let pools = col
+            .pointer("/spec/config/connectors/span_metrics~1pools")
+            .expect("missing the span_metrics/pools connector");
+        assert_eq!(pools.get("namespace"), Some(&json!("cicd_pool")));
+        let dims: Vec<&str> = pools
+            .get("dimensions")
+            .and_then(Value::as_array)
+            .expect("missing span_metrics/pools dimensions")
+            .iter()
+            .filter_map(|d| d.get("name").and_then(Value::as_str))
+            .collect();
+        assert_eq!(
+            dims,
+            vec![
+                "ci.span.type",
+                "ci.trigger",
+                "ci.retry",
+                "ci.runner",
+                "ci.workflow"
+            ]
+        );
+        // Without these three the job's name comes back as span.name.
+        assert_eq!(
+            pools.get("exclude_dimensions"),
+            Some(&json!(["span.name", "span.kind", "status.code"]))
+        );
+        // Same reasons as the main connector: series add up across runs, old
+        // ones expire, and a quantile reads the same buckets in both.
+        assert_eq!(
+            pools.get("resource_metrics_key_attributes"),
+            Some(&json!(["service.name"]))
+        );
+        let exp = pools
+            .get("metrics_expiration")
+            .and_then(Value::as_str)
+            .expect("span_metrics/pools keeps every series forever");
+        let hours: i64 = regex_captures(r"^(\d+)h$", exp)
+            .unwrap_or_else(|| panic!("metrics_expiration {exp:?}: write it in hours"))[1]
+            .parse()
+            .expect("invalid hours");
+        assert!(hours >= 168);
+        assert_eq!(
+            pools.pointer("/histogram/explicit/buckets"),
+            col.pointer("/spec/config/connectors/span_metrics/histogram/explicit/buckets"),
+        );
+        assert_eq!(pools.pointer("/histogram/unit"), Some(&json!("s")));
+    }
+
+    #[test]
+    fn test_both_metric_sets_are_fed_and_exported() {
+        let col = load_collector();
+        let names = |pointer: &str| -> Vec<String> {
+            col.pointer(pointer)
+                .and_then(Value::as_array)
+                .unwrap_or_else(|| panic!("missing {pointer}"))
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        };
+        let exporters = names("/spec/config/service/pipelines/traces/exporters");
+        let receivers = names("/spec/config/service/pipelines/metrics/receivers");
+        for connector in ["span_metrics", "span_metrics/pools"] {
+            assert!(
+                exporters.iter().any(|e| e == connector),
+                "{connector} gets no spans"
+            );
+            assert!(
+                receivers.iter().any(|r| r == connector),
+                "{connector}'s metrics go nowhere"
+            );
+        }
+    }
+
+    /// `ci.workflow` is the label the dashboard counts runs by. On a job event
+    /// `cicd.pipeline.name` is the job's name, so it is set on run spans only.
+    #[test]
+    fn test_workflow_label_is_on_run_spans_only() {
+        let col = load_collector();
+        let cfg = col.pointer("/spec/config").expect("missing spec.config");
+        let stmts = trace_statements(cfg);
+        let setters: Vec<&String> = stmts
+            .iter()
+            .filter(|s| s.contains(r#"span.attributes["ci.workflow"]"#))
+            .collect();
+        let expected = r#"set(span.attributes["ci.workflow"], resource.attributes["cicd.pipeline.name"]) where span.kind == SPAN_KIND_SERVER"#;
+        assert_eq!(setters, vec![expected]);
+        // After the names are collapsed, or every Dependabot run is its own.
+        let collapse = stmts
+            .iter()
+            .rposition(|s| parse_replace_pattern_statement(s).is_some())
+            .expect("no statement collapses workflow names");
+        let set = stmts.iter().position(|s| s == expected).expect("checked");
+        assert!(collapse < set, "ci.workflow is set before names collapse");
+    }
+
+    fn pool_label(labels: &[&str]) -> String {
+        use merge_queue_stats::runners::{pool, Os};
+        let owned: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+        let p = pool(&owned);
+        let os = match p.os {
+            Os::Linux => "linux",
+            Os::Mac => "mac",
+            Os::Windows => "windows",
+        };
+        format!("{os}_{}", if p.hosted { "hosted" } else { "self_hosted" })
+    }
+
+    /// The dashboard and `merge-queue-stats --runners` must sort a job into
+    /// the same pool, or the two disagree about the same target.
+    #[test]
+    fn test_runner_type_is_the_reports_pool() {
+        let col = load_collector();
+        let cfg = col.pointer("/spec/config").expect("missing spec.config");
+        let stmts = trace_statements(cfg);
+        for labels in RUNS_ON {
+            assert_eq!(
+                runner_type(&stmts, labels, "runner-1").expect("statements read"),
+                Some(pool_label(labels)),
+                "labels {labels:?}"
+            );
+        }
+        // Every pool the report knows is in the table, so none goes unchecked.
+        let seen: HashSet<String> = RUNS_ON.iter().map(|l| pool_label(l)).collect();
+        assert_eq!(seen.len(), 6, "pools covered: {seen:?}");
+    }
+
+    /// A job no runner took (skipped, or cancelled while it waited) has no
+    /// wait and no run time to report. It gets its own value, so a panel can
+    /// leave it out instead of counting a zero.
+    #[test]
+    fn test_job_no_runner_took_is_its_own_runner_type() {
+        let col = load_collector();
+        let cfg = col.pointer("/spec/config").expect("missing spec.config");
+        let stmts = trace_statements(cfg);
+        for labels in RUNS_ON {
+            assert_eq!(
+                runner_type(&stmts, labels, "").expect("statements read"),
+                Some("none".to_string()),
+                "labels {labels:?}"
+            );
+        }
+    }
+
+    /// A run has no `runs-on` labels, so it gets no runner type at all.
+    #[test]
+    fn test_run_spans_get_no_runner_type() {
+        let col = load_collector();
+        let cfg = col.pointer("/spec/config").expect("missing spec.config");
+        let stmts = trace_statements(cfg);
+        for runner in ["", "runner-1"] {
+            assert_eq!(
+                runner_type(&stmts, &[], runner).expect("statements read"),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn test_runner_type_reader_refuses_what_it_cannot_read() {
+        // A pattern with regex syntax the reader does not model.
+        assert!(pattern_alternatives("mac.*").is_err());
+        assert!(pattern_alternatives("(a|b)(c|d)").is_err());
+        assert_eq!(
+            pattern_alternatives(r#"\"(ubuntu|macos)"#).expect("read"),
+            vec!["\"ubuntu".to_string(), "\"macos".to_string()]
+        );
+        assert_eq!(
+            pattern_alternatives("mac|xcode").expect("read"),
+            vec!["mac".to_string(), "xcode".to_string()]
+        );
+        // A statement on ci.runner in a shape the reader does not model.
+        let odd =
+            vec![r#"set(span.attributes["ci.runner"], resource.attributes["x"])"#.to_string()];
+        assert!(runner_type(&odd, &["ubuntu-26.04"], "r").is_err());
+        let odd = vec![r#"set(span.cache["os"], "linux") where span.name == "x""#.to_string()];
+        assert!(runner_type(&odd, &["ubuntu-26.04"], "r").is_err());
+    }
+
+    /// The reader follows OTTL: statements run in order, and a later one wins.
+    #[test]
+    fn test_runner_type_reader_follows_statement_order() {
+        let labels = r#"resource.attributes["cicd.pipeline.worker.labels"]"#;
+        let stmts = vec![
+            format!(r#"set(span.cache["os"], "linux") where {labels} != nil"#),
+            format!(r#"set(span.cache["os"], "mac") where IsMatch({labels}, "mac|xcode")"#),
+            format!(r#"set(span.cache["whose"], "self_hosted") where {labels} != nil"#),
+            format!(
+                r#"set(span.cache["whose"], "hosted") where IsMatch({labels}, "\"(ubuntu|macos)") and not IsMatch({labels}, "\"self-hosted\"")"#
+            ),
+            r#"set(span.attributes["ci.runner"], Concat([span.cache["os"], span.cache["whose"]], "_")) where span.cache["os"] != nil"#.to_string(),
+        ];
+        let got = |l: &[&str]| runner_type(&stmts, l, "r").expect("read");
+        assert_eq!(got(&["macos-15"]), Some("mac_hosted".to_string()));
+        assert_eq!(got(&["ubuntu-26.04"]), Some("linux_hosted".to_string()));
+        // "x-ubuntu" has ubuntu in it, but not at the start of the label.
+        assert_eq!(got(&["x-ubuntu"]), Some("linux_self_hosted".to_string()));
+        assert_eq!(
+            got(&["self-hosted", "macos-15"]),
+            Some("mac_self_hosted".to_string())
+        );
+        // "not-self-hosted" is not the label "self-hosted".
+        assert_eq!(
+            got(&["not-self-hosted", "ubuntu-26.04"]),
+            Some("linux_hosted".to_string())
+        );
+        assert_eq!(got(&[]), None);
     }
 
     #[test]

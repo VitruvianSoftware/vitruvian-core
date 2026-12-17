@@ -76,9 +76,23 @@ impl Config {
     /// Reads, parses, and validates a config file from the given path.
     /// Supports `HOMELAB_CONFIG` environment variable as a fallback when `path == "homelab.yaml"`.
     pub fn load(path: &str) -> Result<Config, String> {
+        Self::load_with_env(path, &|key| env::var(key).ok())
+    }
+
+    /// Same as [`Config::load`], but looks up `HOMELAB_CONFIG` through `env`
+    /// instead of the process environment.
+    ///
+    /// Rust runs a crate's tests as threads of one process, and the
+    /// environment belongs to the whole process, so a test that set the real
+    /// variable could change what another test running at the same time sees.
+    /// Tests pass their own lookup here instead.
+    pub fn load_with_env(
+        path: &str,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Config, String> {
         let mut effective_path = path.to_string();
         if path == "homelab.yaml" {
-            if let Ok(env_path) = env::var("HOMELAB_CONFIG") {
+            if let Some(env_path) = env("HOMELAB_CONFIG") {
                 if !env_path.is_empty() {
                     effective_path = env_path;
                 }
