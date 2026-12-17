@@ -208,6 +208,21 @@ go_deps.module_override(
     path = "go.mau.fi/mautrix-gmessages",
 )
 
+# go.mau.fi/mautrix-discord (Vitruvian Courier's Discord bridge): pinned commit 6c79932f943e (Sep 2026)
+# identifies as a stale Feb 2026 build (497254) without calling LoadMainPage, ignores READY's rotated
+# auth_token despite advertising AUTH_TOKEN_REFRESH, and can leave a session open across Disconnect during
+# reconnects (fixed upstream in mautrix/discord#316, #319, #275). Upstream megadiscord HEAD moved to
+# mautrix v0.33.x, so backport the three fixes on top of the pinned module until all bridges move together.
+go_deps.module_override(
+    patch_strip = 1,
+    patches = [
+        "//tools/go_deps:mautrix-discord-current-web-build.patch",
+        "//tools/go_deps:mautrix-discord-save-refreshed-token.patch",
+        "//tools/go_deps:mautrix-discord-disconnect-race.patch",
+    ],
+    path = "go.mau.fi/mautrix-discord",
+)
+
 # github.com/mattn/go-sqlite3 (the cgo SQLite driver under Vitruvian Courier's engine and
 # its bridges): Vitruvian Courier's search index needs FTS5 (with contentless_delete,
 # SQLite 3.43+), which upstream compiles only under the sqlite_fts5 build tag.
@@ -225,7 +240,7 @@ go_deps.module_override(
 
 # All *direct* Go dependencies of the module have to be listed explicitly.
 # Run 'bazel mod tidy' to update this
-use_repo(go_deps, "com_github_blang_semver", "com_github_charmbracelet_bubbles", "com_github_charmbracelet_bubbletea", "com_github_charmbracelet_huh", "com_github_charmbracelet_lipgloss", "com_github_getsentry_sentry_go", "com_github_google_uuid", "com_github_hashicorp_yamux", "com_github_joho_godotenv", "com_github_magefile_mage", "com_github_mark3labs_mcp_go", "com_github_mdp_qrterminal_v3", "com_github_modelcontextprotocol_go_sdk", "com_github_pelletier_go_toml_v2", "com_github_pulumi_pulumi_command_sdk", "com_github_pulumi_pulumi_gcp_sdk_v9", "com_github_pulumi_pulumi_random_sdk_v4", "com_github_pulumi_pulumi_sdk_v3", "com_github_rs_zerolog", "com_github_spf13_cobra", "com_github_stretchr_testify", "com_github_teslamotors_vehicle_command", "fi_mau_go_mautrix_bluesky", "fi_mau_go_mautrix_discord", "fi_mau_go_mautrix_gmessages", "fi_mau_go_mautrix_gvoice", "fi_mau_go_mautrix_linkedin", "fi_mau_go_mautrix_meta", "fi_mau_go_mautrix_signal", "fi_mau_go_mautrix_slack", "fi_mau_go_mautrix_telegram", "fi_mau_go_mautrix_twitter", "fi_mau_go_mautrix_whatsapp", "fi_mau_go_util", "fi_mau_go_whatsmeow", "in_gopkg_yaml_v3", "net_maunium_go_mautrix", "org_golang_google_protobuf", "org_golang_x_crypto", "org_golang_x_image", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_term", "org_golang_x_text")
+use_repo(go_deps, "com_github_blang_semver", "com_github_bwmarrin_discordgo", "com_github_charmbracelet_bubbles", "com_github_charmbracelet_bubbletea", "com_github_charmbracelet_huh", "com_github_charmbracelet_lipgloss", "com_github_coder_websocket", "com_github_getsentry_sentry_go", "com_github_google_uuid", "com_github_hashicorp_yamux", "com_github_joho_godotenv", "com_github_magefile_mage", "com_github_mark3labs_mcp_go", "com_github_mdp_qrterminal_v3", "com_github_modelcontextprotocol_go_sdk", "com_github_pelletier_go_toml_v2", "com_github_pulumi_pulumi_command_sdk", "com_github_pulumi_pulumi_gcp_sdk_v9", "com_github_pulumi_pulumi_random_sdk_v4", "com_github_pulumi_pulumi_sdk_v3", "com_github_refraction_networking_utls", "com_github_rs_zerolog", "com_github_spf13_cobra", "com_github_stretchr_testify", "com_github_teslamotors_vehicle_command", "fi_mau_go_mautrix_bluesky", "fi_mau_go_mautrix_discord", "fi_mau_go_mautrix_gmessages", "fi_mau_go_mautrix_gvoice", "fi_mau_go_mautrix_linkedin", "fi_mau_go_mautrix_meta", "fi_mau_go_mautrix_signal", "fi_mau_go_mautrix_slack", "fi_mau_go_mautrix_telegram", "fi_mau_go_mautrix_twitter", "fi_mau_go_mautrix_whatsapp", "fi_mau_go_util", "fi_mau_go_whatsmeow", "in_gopkg_yaml_v3", "net_maunium_go_mautrix", "org_golang_google_protobuf", "org_golang_x_crypto", "org_golang_x_image", "org_golang_x_net", "org_golang_x_sync", "org_golang_x_term", "org_golang_x_text")
 
 # Bazel 9: Ensure transitives don't depend on rules_nodejs prior to
 # https://github.com/bazel-contrib/rules_nodejs/commit/1fc6b6b763c4f79994edc9edab10399f7446d8be
