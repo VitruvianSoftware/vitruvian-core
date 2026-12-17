@@ -55,15 +55,18 @@ public protocol AudioActivityProbing: Sendable {
 /// `IsRunningInput`/`IsRunningOutput`) plus a 30 s safety resync, so steady idle ticks make
 /// zero synchronous Mach IPC calls to `coreaudiod`.
 public struct CoreAudioActivityProbe: AudioActivityProbing {
-    private let cache: Cache
+    private let impl: (any AudioActivityProbing)?
 
     public init(resyncInterval: TimeInterval = 30.0) {
-        self.cache = Cache(resyncInterval: resyncInterval)
+        if #available(macOS 14.4, *) {
+            self.impl = Cache(resyncInterval: resyncInterval)
+        } else {
+            self.impl = nil
+        }
     }
 
     public func activity() -> [AudioProcessActivity] {
-        guard #available(macOS 14.4, *) else { return [] }
-        return cache.activity()
+        impl?.activity() ?? []
     }
 
     @available(macOS 14.4, *)
@@ -72,7 +75,7 @@ public struct CoreAudioActivityProbe: AudioActivityProbing {
     }
 
     @available(macOS 14.4, *)
-    private final class Cache: @unchecked Sendable {
+    private final class Cache: AudioActivityProbing, @unchecked Sendable {
         private struct TrackedProcess {
             let pid: pid_t
             let bundleID: String
