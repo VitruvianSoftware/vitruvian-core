@@ -3,8 +3,9 @@
 # Usage:
 #   bazel run //tools/license:add    — add/fix missing MIT headers
 #   bazel run //tools/license:check  — verify all headers present (non-zero if missing)
+#   bazel run //tools/license:verify — verify present headers are complete MIT + VitruvianSoftware
 #
-# Both are `bazel run` targets (not `bazel test`): `:check` must run in the live
+# All three are `bazel run` targets (not `bazel test`): they must run in the live
 # source tree, which a `bazel test` sandbox does not have. A generated launcher
 # cd's to $BUILD_WORKSPACE_DIRECTORY before invoking addlicense so it scans the
 # real workspace. addlicense is hermetic via multitool (@multitool//tools/addlicense,
@@ -50,12 +51,19 @@ addlicense_run_target(
 
 exports_files(["ignore-globs.txt"])
 
-# bazel run //tools/license:verify — CONTENT gate (issue #457): enforce MIT +
-# VitruvianSoftware in every first-party LICENSE and any source header present.
-# addlicense -check (:check above) is presence-only; this makes the invariant real.
+# bazel run //tools/license:verify — CONTENT gate (issue #457). addlicense -check
+# (:check above) is presence-only; this makes the invariant real:
+#   1. every first-party app's LICENSE is MIT and names VitruvianSoftware;
+#   2. every tracked file of a type addlicense writes headers into (lib.rs
+#      PATHSPECS) that carries a header carries a COMPLETE one: the full MIT
+#      text, every sentence present and in order after the
+#      `Copyright (c) <year> VitruvianSoftware` line (comment style and line
+#      wrapping ignored), or the short form, that line plus
+#      `SPDX-License-Identifier: MIT`. A cut-short header fails and names the
+#      first missing words. Header-less files are left to :check.
 #
-# `:verify` is the Rust port (src/); verify.sh stays as `:verify-sh`. Both are
-# held to verify_test.sh, and the parity test runs them side by side.
+# The library's unit tests are the gate's tests; CI's license-check job also
+# builds and runs them with plain rustc (see rust_sources below).
 rust_library(
     name = "license_verify_lib",
     srcs = glob(
