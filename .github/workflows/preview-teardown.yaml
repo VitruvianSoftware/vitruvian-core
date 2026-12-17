@@ -55,69 +55,18 @@ permissions:
   contents: read
 
 jobs:
-  # Builds the two binaries the teardown runs. No secrets, no OIDC token
-  # (id-token is not granted), and the job never sees a cloud credential, so
-  # nothing a Bazel build or one of its repository rules executes can reach
-  # GCP, Neon or a write-scoped GitHub token. The binaries leave as an artifact.
-  build:
-    name: Build the reaper
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Bazel
-        uses: ./.github/actions/setup-bazel
-
-      # Restore the extracted LLVM toolchain (#1039) and pair it with the
-      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
-      # owns the save. See the llvm-cache-restore composite for the rationale.
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-        with:
-          restore-only: "true"
-
-      - name: Build the reaper and the PR-comment tool
-        run: |
-          bazel build //tools/ci:preview_reaper //tools/preview:pr-comment
-          mkdir -p "$RUNNER_TEMP/teardown-bin"
-          cp -f bazel-bin/tools/ci/preview_reaper "$RUNNER_TEMP/teardown-bin/preview-reaper"
-          cp -f bazel-bin/tools/preview/pr-comment "$RUNNER_TEMP/teardown-bin/pr-comment"
-          chmod +x "$RUNNER_TEMP"/teardown-bin/*
-          test -x "$RUNNER_TEMP/teardown-bin/preview-reaper" || { echo "::error::the preview-reaper binary was not built"; exit 1; }
-          test -x "$RUNNER_TEMP/teardown-bin/pr-comment" || { echo "::error::the pr-comment binary was not built"; exit 1; }
-
-      - name: Hand the binaries to the reap job
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: teardown-bin
-          path: ${{ runner.temp }}/teardown-bin
-          if-no-files-found: error
-          retention-days: 1
-
-      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
-
-  # Holds the credentials and runs no Bazel: it runs the binaries built above.
+  # Holds the credentials and runs no Bazel. Its two binaries are built here
+  # with the runner's rustc, from the checkout of main this job is gated to:
+  # no Bazel repository rule ever runs next to the cloud credentials, and no
+  # separate build job or artifact hand-off is needed (both builds take
+  # seconds). //tools/ci:build_ci_tool_test and
+  # //tools/preview:rustc_build_pr_comment_test prove these exact builds on
+  # every PR.
   reap:
     # Runs only from main: a hand-started run of a branch must not get this
     # job's Environment secrets. //tools/conformance (DISPATCHGATE) checks it.
     if: github.ref == 'refs/heads/main'
     name: Reap Ephemeral Previews
-    needs: build
     runs-on: ubuntu-26.04
     environment: tabula-development
     timeout-minutes: 15
@@ -131,14 +80,23 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Fetch the binaries
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # Built before any credential is minted, like the old build job.
+      - name: Build the reaper (rustc, no Bazel)
+        id: reaper-bin
+        uses: ./.github/actions/build-ci-tool
         with:
-          name: teardown-bin
-          path: ${{ runner.temp }}/teardown-bin
+          tool: preview_reaper
 
-      - name: Make them executable
-        run: chmod +x "$RUNNER_TEMP"/teardown-bin/*
+      # Only the (paused) pull_request trigger runs pr-comment, so only that
+      # trigger builds it.
+      - name: Build the PR-comment tool (rustc, no Bazel)
+        id: pr-comment-bin
+        if: github.event_name == 'pull_request' && github.event.action == 'closed'
+        run: |
+          set -euo pipefail
+          rustc --version
+          bash tools/preview/rustc-build-pr-comment.sh "$RUNNER_TEMP/pr-comment-bin" -O
+          echo "path=$RUNNER_TEMP/pr-comment-bin/pr-comment" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to Google Cloud
         uses: ./.github/actions/gcp-auth
@@ -162,12 +120,13 @@ jobs:
           # Passed through the environment, never spliced into the script text:
           # a workflow_dispatch input is free text.
           PR_TARGET: ${{ github.event.pull_request.number || github.event.inputs.pr || '' }}
+          PREVIEW_REAPER: ${{ steps.reaper-bin.outputs.path }}
         run: |
           if [ -n "${PR_TARGET}" ] && ! [[ "${PR_TARGET}" =~ ^[0-9]+$ ]]; then
             echo "::error::the pr input must be a PR number, got '${PR_TARGET}'"
             exit 2
           fi
-          "$RUNNER_TEMP/teardown-bin/preview-reaper" ${PR_TARGET:+"${PR_TARGET}"} >> "$GITHUB_OUTPUT"
+          "$PREVIEW_REAPER" ${PR_TARGET:+"${PR_TARGET}"} >> "$GITHUB_OUTPUT"
 
       # Only the (paused) pull_request trigger reaches the step below.
       - name: Update PR Sticky Comment on Targeted Event
@@ -175,8 +134,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_COMMENT: ${{ steps.pr-comment-bin.outputs.path }}
         run: |
-          "$RUNNER_TEMP/teardown-bin/pr-comment" \
+          "$PR_COMMENT" \
             --pr "${PR_NUMBER}" \
             --app "vitruvian-tabs" \
             --status "teardown"
