@@ -108,9 +108,51 @@ pub struct PermissionRequest {
     pub created_at: Timestamp,
     pub expires_at: Timestamp,
     pub expires_instant: Instant,
+    /// Who asks, for the title (`asker_name`): "Claude" unless the request said.
+    pub asker: String,
+}
+
+/// Who asks when the request does not say. Claude Code's hook never says.
+pub const DEFAULT_ASKER: &str = "Claude";
+pub const ASKER_MAX_CHARS: usize = 40;
+
+/// The name the card and the push give the app that asks (v1.32). Another app
+/// on this Mac that holds the hook token, such as Vitruvian Desktop Relay,
+/// sends `asker`; Claude Code's hook sends none. Only a short plain name is
+/// taken (letters, digits, single spaces and `-._()`), so a caller can't put
+/// control or direction-changing characters, or a paragraph, in a title.
+/// Anything else reads as Claude, as before.
+pub fn asker_name(parsed: &JsonValue) -> String {
+    let a = parsed.get_str("asker").trim();
+    let plain = !a.is_empty()
+        && a.chars().count() <= ASKER_MAX_CHARS
+        && !a.contains("  ")
+        && a.chars()
+            .all(|c| c.is_ascii_alphanumeric() || " -._()".contains(c));
+    if plain {
+        a.to_string()
+    } else {
+        DEFAULT_ASKER.to_string()
+    }
+}
+
+/// The card's and the push's title: `<asker> wants to: <tool>`.
+pub fn permission_title(asker: &str, tool: &str) -> String {
+    format!("{asker} wants to: {tool}")
 }
 
 impl PermissionRequest {
+    /// The project line for the card and the push. Left out when it only
+    /// repeats who asks: Desktop Relay names its folder after itself, so an
+    /// older helper (which shows no asker) still says where the question is from.
+    pub fn shown_project(&self) -> &str {
+        if self.project == self.asker {
+            ""
+        } else {
+            &self.project
+        }
+    }
+
     pub fn to_json_value(&self) -> JsonValue {
         let mut m = JsonMap::new();
         m.insert("id".to_string(), JsonValue::String(self.id.clone()));
@@ -124,6 +166,7 @@ impl PermissionRequest {
         );
         m.insert("cwd".to_string(), JsonValue::String(self.cwd.clone()));
         m.insert("tool".to_string(), JsonValue::String(self.tool.clone()));
+        m.insert("asker".to_string(), JsonValue::String(self.asker.clone()));
         m.insert(
             "summary".to_string(),
             JsonValue::String(self.summary.clone()),
@@ -537,6 +580,7 @@ pub fn park_permission(
         created_at: now_ts,
         expires_at: expires_ts,
         expires_instant: expires_inst,
+        asker: asker_name(parsed),
     }) {
         Some(v) => v,
         None => return ask(),
@@ -546,15 +590,16 @@ pub fn park_permission(
         let n_clone = n.clone();
         let req_clone = parked.clone();
         std::thread::spawn(move || {
-            let body = if !req_clone.project.is_empty() {
-                format!("{} · {}", req_clone.project, req_clone.summary)
+            let project = req_clone.shown_project();
+            let body = if !project.is_empty() {
+                format!("{} · {}", project, req_clone.summary)
             } else {
                 req_clone.summary.clone()
             };
             n_clone.notify(
                 crate::notify::KIND_QUESTIONS,
                 &format!("claude-permission-{}", req_clone.id),
-                &format!("Claude wants to: {}", req_clone.tool),
+                &permission_title(&req_clone.asker, &req_clone.tool),
                 &body,
                 "high",
                 "question",
@@ -973,6 +1018,40 @@ pub mod tests {
         let got_v = JsonValue::parse_bytes(b.as_bytes()).unwrap();
         let want_v = JsonValue::parse_bytes(want.as_bytes()).unwrap();
         assert_eq!(normalize_json(&got_v), normalize_json(&want_v));
+    }
+
+    #[test]
+    fn test_asker_name_takes_only_a_short_plain_name() {
+        let name = |body: &str| asker_name(&JsonValue::parse(body).unwrap());
+        assert_eq!(name(BASH_ASK), "Claude");
+        assert_eq!(
+            name(r#"{"asker":"Vitruvian Desktop Relay"}"#),
+            "Vitruvian Desktop Relay"
+        );
+        assert_eq!(name(r#"{"asker":"  agy (v2.1)  "}"#), "agy (v2.1)");
+        let at_limit = "a".repeat(ASKER_MAX_CHARS);
+        assert_eq!(name(&format!(r#"{{"asker":"{at_limit}"}}"#)), at_limit);
+        // JSON escapes, built with chr(92) so no tool turns them into the characters.
+        let bs = char::from(92);
+        for bad in [
+            String::new(),
+            "   ".to_string(),
+            "a".repeat(ASKER_MAX_CHARS + 1),
+            format!("Relay{bs}u202e"),
+            format!("Relay{bs}nApprove"),
+            format!("Relay{bs}u0007"),
+            "Two  spaces".to_string(),
+            "Claude: run rm -rf".to_string(),
+            "Relay\u{e9}".to_string(),
+        ] {
+            let body = format!(r#"{{"asker":"{bad}"}}"#);
+            assert_eq!(name(&body), "Claude", "{body}");
+        }
+        assert_eq!(name(r#"{"asker":42}"#), "Claude");
+        assert_eq!(
+            permission_title("Vitruvian Desktop Relay", "start_process"),
+            "Vitruvian Desktop Relay wants to: start_process"
+        );
     }
 
     #[test]
