@@ -390,6 +390,20 @@ pub trait Asker: Send + Sync + 'static {
         timeout: Duration,
         dismiss: &AtomicBool,
     ) -> Waited;
+
+    /// Like [`ask`](Self::ask), with the call's arguments too, for an asker
+    /// that shows the question somewhere else as well (`phone::WithPhone`).
+    fn ask_call(
+        &self,
+        tool: &str,
+        _args: &Value,
+        summary: &str,
+        session: bool,
+        timeout: Duration,
+        dismiss: &AtomicBool,
+    ) -> Waited {
+        self.ask(tool, summary, session, timeout, dismiss)
+    }
 }
 
 /// The real dialog (`osascript`).
@@ -1828,8 +1842,9 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 .min(deadline.at.saturating_duration_since(Instant::now()));
             let asker = self.asker.clone();
             let t = tool.clone();
+            let a = args.clone();
             let mut dialog = tokio::task::spawn_blocking(move || {
-                asker.ask(&t, &summary, offer, timeout, &dismiss)
+                asker.ask_call(&t, &a, &summary, offer, timeout, &dismiss)
             });
             // The dialog never outlives the call's deadline: by then the
             // relay has given up on it.
