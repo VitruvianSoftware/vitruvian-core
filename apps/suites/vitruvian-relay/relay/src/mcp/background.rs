@@ -38,9 +38,9 @@ use vitruvian_relay_protocol::PARKED_RESULT_SECS;
 
 use super::{
     ago, outcome, rpc_error, rpc_result, still_working_text, take_device_argument, text_result,
-    waiting_text, BadDevice, CallLog, Mcp, Resolved, AMBIGUOUS_DEVICE, BAD_DEVICE_ARG,
-    BAD_DEVICE_OUTCOME, DEVICE_ARG, DEVICE_LOOKUP_LIMIT, EMPTY_DEVICE_ARG, NO_SUCH_DEVICE,
-    UNKNOWN_REQUEST_OUTCOME,
+    waiting_text, BadDevice, CallLog, Mcp, Resolved, AMBIGUOUS_DEVICE, BAD_ARGUMENTS_OUTCOME,
+    BAD_DEVICE_ARG, BAD_DEVICE_OUTCOME, DEVICE_ARG, DEVICE_LOOKUP_LIMIT, DUPLICATE_ID_OUTCOME,
+    EMPTY_DEVICE_ARG, NO_ANSWER_OUTCOME, NO_SUCH_DEVICE, UNKNOWN_REQUEST_OUTCOME,
 };
 use crate::parked::{
     Delivery, Fetch, Held, KeepRefused, ParkedCalls, RequestId, KEPT_RESULT_SECS,
@@ -94,15 +94,21 @@ pub(super) fn relay_answered() -> Vec<&'static str> {
     tools
 }
 
-/// Outcomes of calls that never reached a computer: refused for going too
-/// fast, no such computer, the database or the computer not there, or the
-/// same call already running. Left out of `who_am_i`'s count too.
+/// Outcomes of calls that never sent anything to a computer: refused for
+/// going too fast, no such computer, the database or the computer not
+/// there, a JSON-RPC id already running, or the same call already running
+/// (a retry that joined it: `rejoined`, which the dashboard still lists, and
+/// the rare call id the registry already had: `duplicate`). Left out of
+/// `who_am_i`'s count, so one long call retried twice counts once.
 const NOT_SENT: &[&str] = &[
     RATE_LIMITED_OUTCOME,
     BAD_DEVICE_OUTCOME,
     STORE_UNAVAILABLE_OUTCOME,
     "offline",
     "duplicate",
+    "rejoined",
+    DUPLICATE_ID_OUTCOME,
+    NO_ANSWER_OUTCOME,
 ];
 
 pub(super) fn defs() -> Vec<Value> {
@@ -224,6 +230,7 @@ impl Mcp {
             return finish(log, outcome_, id, result);
         }
         let Some(call_id) = arguments.get(CALL_ID).and_then(Value::as_str) else {
+            log.outcome = BAD_ARGUMENTS_OUTCOME;
             return rpc_error(
                 id,
                 -32602,
@@ -1346,5 +1353,125 @@ mod tests {
             .await;
         let listed: Value = serde_json::from_str(text(&r)).unwrap();
         assert_eq!(listed["calls"][0]["state"], "no_longer_available");
+    }
+
+    /// Waits until `who` has at least `n` activity rows, then a moment more
+    /// for any write started at the same time, and returns them all.
+    async fn rows_of(w: &World, who: &str, n: usize) -> Vec<ActivityRow> {
+        tokio::time::timeout(PATIENCE, async {
+            while w.store.activity_of(who, None, 100).await.unwrap().len() < n {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the rows were written");
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        w.store.activity_of(who, None, 100).await.unwrap()
+    }
+
+    fn count_of(r: &Value) -> u64 {
+        let me: Value = serde_json::from_str(text(r)).unwrap();
+        me["calls_last_30_days"].as_u64().unwrap()
+    }
+
+    /// Round 3, item 1: one long call that the AI app retries twice reaches
+    /// the computer once, and `who_am_i` counts it once. The retries keep
+    /// their rows (the dashboard lists them as joins).
+    #[tokio::test]
+    async fn one_call_retried_twice_counts_once() {
+        let w = world().await;
+        let (_conn, mut rx) = w.online("d1");
+        let args = json!({"command": "make"});
+        let first = w.ask(ALICE, "d1", call(1, "run", args.clone()));
+        next_call(&mut rx).await;
+        let id = call_id_of(&first.await.unwrap());
+        let (r2, r3) = (
+            w.ask(ALICE, "d1", call(2, "run", args.clone())),
+            w.ask(ALICE, "d1", call(3, "run", args)),
+        );
+        for r in [r2.await.unwrap(), r3.await.unwrap()] {
+            assert_eq!(call_id_of(&r), id, "a retry joined the call");
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), rx.recv())
+                .await
+                .is_err(),
+            "a retry reached the computer"
+        );
+        let rows = rows_of(&w, ALICE, 3).await;
+        let mut outcomes: Vec<&str> = rows.iter().map(|r| r.outcome.as_str()).collect();
+        outcomes.sort();
+        assert_eq!(outcomes, ["rejoined", "rejoined", "running_in_background"]);
+        let r = w.answer(ALICE, "d1", call(4, WHO_AM_I, json!({}))).await;
+        assert_eq!(count_of(&r), 1, "{r}");
+    }
+
+    /// Round 3, item 2: a request reusing a JSON-RPC id that is still
+    /// running starts nothing: it is refused, is not an activity row, and is
+    /// not counted.
+    #[tokio::test]
+    async fn a_reused_running_id_is_not_activity() {
+        let w = world().await;
+        let (_conn, mut rx) = w.online("d1");
+        let first = w.ask(ALICE, "d1", call(1, "run", json!({"n": 1})));
+        next_call(&mut rx).await;
+        let again = w.answer(ALICE, "d1", call(1, "run", json!({"n": 2}))).await;
+        assert_eq!(again["error"]["code"], -32600, "{again}");
+        first.await.unwrap();
+        let rows = rows_of(&w, ALICE, 1).await;
+        let outcomes: Vec<&str> = rows.iter().map(|r| r.outcome.as_str()).collect();
+        assert_eq!(outcomes, ["running_in_background"], "{rows:?}");
+        let r = w.answer(ALICE, "d1", call(2, WHO_AM_I, json!({}))).await;
+        assert_eq!(count_of(&r), 1, "{r}");
+    }
+
+    /// Round 3, item 5: a poll the AI app gave up on before it was answered,
+    /// and polls missing their id, leave no row (they used to be `parked`
+    /// rows though nothing was parked). The poll that gets the result does.
+    #[tokio::test]
+    async fn abandoned_and_malformed_polls_are_not_activity() {
+        let mut w = world().await;
+        // A long wait in each poll, so the abandoned one is surely waiting
+        // when it is given up.
+        w.m = Arc::new(
+            Mcp::new(
+                w.reg.clone(),
+                Duration::from_secs(60),
+                Arc::new(|_| {}),
+                w.store.clone(),
+            )
+            .with_parking(Duration::from_secs(5), Duration::from_secs(30), PARKED)
+            .with_background_reply(BACKGROUND),
+        );
+        let (conn, mut rx) = w.online("d1");
+        let first = w.ask(ALICE, "d1", call(1, "run", json!({})));
+        let c = next_call(&mut rx).await;
+        let id = call_id_of(&first.await.unwrap());
+        let poll = w.ask(ALICE, "d1", get(2, &id));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        poll.abort();
+        assert!(poll.await.unwrap_err().is_cancelled());
+        for (n, tool, arg) in [
+            (3, GET_TOOL_RESULT, "call"),
+            (4, super::super::CHECK_REQUEST, "id"),
+        ] {
+            let r = w
+                .answer(ALICE, "d1", call(n, tool, json!({ arg: "x" })))
+                .await;
+            assert_eq!(r["error"]["code"], -32602, "{r}");
+        }
+        w.reply("d1", conn, &c.call_id, "done");
+        assert_eq!(text(&w.answer(ALICE, "d1", get(5, &id)).await), "done");
+        let rows = rows_of(&w, ALICE, 2).await;
+        let mut seen: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|r| (r.tool.as_str(), r.outcome.as_str()))
+            .collect();
+        seen.sort();
+        assert_eq!(
+            seen,
+            [(GET_TOOL_RESULT, "ok"), ("run", "running_in_background")],
+            "{rows:?}"
+        );
     }
 }

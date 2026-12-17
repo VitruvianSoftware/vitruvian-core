@@ -605,6 +605,28 @@ struct CallLog {
 /// never was, or expired.
 const UNKNOWN_REQUEST_OUTCOME: &str = "unknown_request";
 
+/// The outcome of a request that ended without an answer and left nothing
+/// running: the AI app went away before a relay tool answered, or before a
+/// computer's call was started. What every call starts as; a computer's call
+/// becomes `parked` once it is entered for a retry to find.
+const NO_ANSWER_OUTCOME: &str = "no_answer";
+
+/// The outcome of a request refused because its JSON-RPC id is already
+/// running in this session: it starts nothing.
+pub(crate) const DUPLICATE_ID_OUTCOME: &str = "duplicate_id";
+
+/// The outcome of a relay tool call missing an argument it needs.
+pub(crate) const BAD_ARGUMENTS_OUTCOME: &str = "bad_arguments";
+
+/// Outcomes of requests that did nothing and told the person nothing new:
+/// never rows in the activity list (they still get their log line).
+const NOT_RECORDED: &[&str] = &[
+    UNKNOWN_REQUEST_OUTCOME,
+    NO_ANSWER_OUTCOME,
+    DUPLICATE_ID_OUTCOME,
+    BAD_ARGUMENTS_OUTCOME,
+];
+
 impl CallLog {
     /// Whether this call goes in the person's activity list. Not the ones a
     /// flood of guessed request ids makes: an unknown id (`unknown_request`)
@@ -622,7 +644,7 @@ impl CallLog {
         let unfinished_poll = (self.tool == CHECK_REQUEST || self.tool == GET_TOOL_RESULT)
             && matches!(self.outcome, "still_working" | "waiting_approval");
         !unfinished_poll
-            && self.outcome != UNKNOWN_REQUEST_OUTCOME
+            && !NOT_RECORDED.contains(&self.outcome)
             && !(relay_polled(&self.tool) && self.outcome == RATE_LIMITED_OUTCOME)
             && !is_status_tool(&self.tool)
             // A panel is a page the computer already has, not something it
@@ -1534,14 +1556,15 @@ impl Mcp {
             Some(v @ Value::Object(_)) => v.clone(),
             Some(_) => return rpc_error(id, -32602, "Invalid params: arguments must be an object"),
         };
-        // A request that ends without an answer left its call running: it is
-        // parked, for the retry to find.
+        // Until a computer's call is entered for a retry to find (then it is
+        // `parked`), a request that ends without an answer left nothing
+        // running: `no_answer`, which is not put in the activity list.
         let mut log = self.call_log(
             endpoint,
             caller,
             tool,
             arguments.to_string().len(),
-            "parked",
+            NO_ANSWER_OUTCOME,
         );
         // When the request came in, on the clock tokio's timers read: the
         // approval and background replies count from here.
@@ -1689,6 +1712,7 @@ impl Mcp {
                 if spends {
                     self.limiter.refund(&caller.subject);
                 }
+                log.outcome = DUPLICATE_ID_OUTCOME;
                 return rpc_error(id, -32600, "Invalid Request: this id is already running");
             }
             map.insert(
@@ -1727,6 +1751,13 @@ impl Mcp {
             // join: it did not start anything, so give the place back.
             self.limiter.refund(&caller.subject);
         }
+        // From here a request that ends without an answer leaves its call
+        // running, parked for the retry to find.
+        log.outcome = if joined.rejoined {
+            "rejoined"
+        } else {
+            "parked"
+        };
         // The call is accepted and on its way to the computer: only now is
         // the panel's computer remembered (a refused, limited or unroutable
         // call leaves nothing behind).
@@ -1869,6 +1900,7 @@ impl Mcp {
         delivery: &mut Option<Delivery>,
     ) -> Value {
         let Some(request_id) = arguments.get("request_id").and_then(Value::as_str) else {
+            log.outcome = BAD_ARGUMENTS_OUTCOME;
             return rpc_error(
                 id,
                 -32602,
@@ -2608,6 +2640,20 @@ mod tests {
             }
         }
         assert!(row("read_file", "offline"));
+        // Requests that did nothing are not, whatever the tool: one that
+        // ended before it was answered or started anything, a JSON-RPC id
+        // already running, a relay tool missing its argument.
+        for tool in [CHECK_REQUEST, GET_TOOL_RESULT, "read_file"] {
+            for o in [
+                NO_ANSWER_OUTCOME,
+                DUPLICATE_ID_OUTCOME,
+                BAD_ARGUMENTS_OUTCOME,
+            ] {
+                assert!(!row(tool, o), "{tool} {o}");
+            }
+        }
+        // A computer's call left running is.
+        assert!(row("read_file", "parked"));
         // The call itself, answering "waiting" or "still running", is.
         assert!(row("read_file", "waiting_approval"));
         assert!(row("read_file", "running_in_background"));

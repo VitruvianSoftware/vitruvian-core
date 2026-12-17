@@ -563,7 +563,15 @@ impl Table {
                 let (mut theirs, mut all) = (0, 0);
                 for (other_id, o) in &self.by_id {
                     if o.kept_long && *other_id != id {
-                        let b = o.reserved_bytes(limits);
+                        // In finish order: a peer counted already is at its
+                        // real size; one still to be counted (even if it
+                        // ended a moment later) at the running reserve, so
+                        // the call that ended first is judged first.
+                        let b = if o.settled {
+                            o.reserved_bytes(limits)
+                        } else {
+                            limits.running_keep_reserve
+                        };
                         all += b;
                         if o.subject == subject {
                             theirs += b;
@@ -580,7 +588,10 @@ impl Table {
             if e.kept_long {
                 continue;
             }
-            // 2. The person's own, oldest handed-over first.
+            // 2. The person's own, oldest handed-over first. This one is a
+            // candidate too once it has been handed over (a request already
+            // has it, so nothing is lost); never while a request may still
+            // be waiting for it.
             loop {
                 let theirs: Vec<(&RequestId, &Entry)> = self
                     .by_id
@@ -588,12 +599,12 @@ impl Table {
                     .filter(|(_, o)| o.subject == subject && o.holds_content())
                     .collect();
                 let total: usize = theirs.iter().map(|(_, o)| o.reserved_bytes(limits)).sum();
-                if total <= limits.parked_bytes_per_person || theirs.len() <= 1 {
+                if total <= limits.parked_bytes_per_person {
                     break;
                 }
                 let victim = theirs
                     .iter()
-                    .filter(|(vid, _)| **vid != id)
+                    .filter(|(vid, o)| **vid != id || o.delivered)
                     .min_by_key(|(vid, o)| (!o.delivered, o.finished_at(), vid.0.clone()))
                     .map(|(vid, _)| (*vid).clone());
                 match victim {
@@ -2031,5 +2042,143 @@ mod tests {
             HeldState::FinishedWithError
         );
         assert_eq!(parked.held("dan", 10)[0].id, failed.id);
+    }
+
+    // ---------------------------------------------- round 3: settle order
+
+    /// One of `who`'s calls on d1 put straight in the table, parked: no
+    /// watcher counts it when it ends and no sweeper runs, so a test decides
+    /// when `settle` sees it.
+    async fn table_call(
+        parked: &ParkedCalls,
+        reg: &Registry,
+        rx: &mut mpsc::Receiver<ToConnector>,
+        who: &str,
+        n: u32,
+    ) -> (RequestId, CallHandle, String) {
+        let h = CallHandle::start(reg, "d1", call(&format!("{who}-t{n}")));
+        let id = parked.table.lock().unwrap().insert(
+            RejoinKey::new(who, "d1", "t", &json!({"t": n})),
+            who,
+            "d1",
+            h.clone(),
+        );
+        parked.keep(&id);
+        let ToConnector::Call(c) = rx.recv().await.unwrap() else {
+            panic!()
+        };
+        (id, h, c.call_id)
+    }
+
+    async fn ended(
+        reg: &Registry,
+        conn: crate::registry::ConnectionId,
+        h: &CallHandle,
+        call_id: &str,
+        n: usize,
+    ) {
+        reg.complete("d1", conn, sized(call_id, n));
+        h.finished().await;
+    }
+
+    /// Item 3: two kept calls end before either is counted, together over
+    /// the cap. The one that ended first keeps its keep; the second loses it.
+    /// Both for one person's cap and, across two people, the relay's.
+    #[tokio::test]
+    async fn in_one_batch_the_kept_call_that_ended_first_keeps_its_keep() {
+        let reserve = 10;
+        for (second, limits) in [
+            (
+                "alice",
+                Limits {
+                    running_keep_reserve: reserve,
+                    kept_bytes_per_person: 1500,
+                    ..Limits::default()
+                },
+            ),
+            (
+                "bob",
+                Limits {
+                    running_keep_reserve: reserve,
+                    kept_bytes: 1500,
+                    ..Limits::default()
+                },
+            ),
+        ] {
+            let (reg, conn, mut rx) = registry();
+            let parked = parked(120_000, 300_000).with_limits(limits);
+            let (a, ah, ac) = table_call(&parked, &reg, &mut rx, "alice", 0).await;
+            let (b, bh, bc) = table_call(&parked, &reg, &mut rx, second, 1).await;
+            parked
+                .keep_long(&parked.owned("alice", &a).unwrap())
+                .unwrap();
+            parked
+                .keep_long(&parked.owned(second, &b).unwrap())
+                .unwrap();
+            ended(&reg, conn, &ah, &ac, 1000).await;
+            ended(&reg, conn, &bh, &bc, 1000).await;
+            assert!(ah.peek().unwrap().at <= bh.peek().unwrap().at);
+            let mut t = parked.table.lock().unwrap();
+            t.settle(&limits);
+            assert!(
+                t.by_id[&a].kept_long,
+                "{second}: the first to end keeps its keep"
+            );
+            assert!(!t.by_id[&b].kept_long, "{second}: the second loses it");
+            assert!(
+                t.by_id[&b].kept && !t.by_id[&b].dropped,
+                "{second}: and is still held"
+            );
+        }
+    }
+
+    /// Item 4: a person at their cap with older results nobody has collected
+    /// yet; a new one is handed over before it is counted. That one goes
+    /// (its request has it), not an older one still waiting to be collected.
+    #[tokio::test]
+    async fn a_result_handed_over_before_it_is_counted_goes_before_one_not_yet_collected() {
+        let (reg, conn, mut rx) = registry();
+        let limits = Limits {
+            parked_bytes_per_person: 2500,
+            ..Limits::default()
+        };
+        let parked = parked(120_000, 300_000).with_limits(limits);
+        let mut calls = Vec::new();
+        for n in 0..3 {
+            calls.push(table_call(&parked, &reg, &mut rx, "alice", n).await);
+        }
+        for (_, h, c) in &calls[..2] {
+            ended(&reg, conn, h, c, 1000).await;
+            parked.table.lock().unwrap().settle(&limits);
+        }
+        let (newest, h, c) = &calls[2];
+        ended(&reg, conn, h, c, 1000).await;
+        // A get_tool_result waiting on it hands it over before the count.
+        parked.delivery(newest).commit();
+        {
+            let mut t = parked.table.lock().unwrap();
+            t.settle(&limits);
+            assert!(t.by_id[newest].dropped, "the handed-over one goes");
+            assert!(
+                !t.by_id[&calls[0].0].dropped,
+                "the oldest, not yet collected, stays"
+            );
+            assert!(!t.by_id[&calls[1].0].dropped);
+        }
+
+        // One result over the cap on its own, nobody has collected it yet:
+        // a request may be waiting for it, so it is not let go here.
+        let (reg, conn, mut rx) = registry();
+        let small = Limits {
+            parked_bytes_per_person: 500,
+            ..Limits::default()
+        };
+        let parked = super::ParkedCalls::new(Duration::from_secs(120), Duration::from_secs(300))
+            .with_limits(small);
+        let (only, h, c) = table_call(&parked, &reg, &mut rx, "alice", 9).await;
+        ended(&reg, conn, &h, &c, 1000).await;
+        let mut t = parked.table.lock().unwrap();
+        t.settle(&small);
+        assert!(!t.by_id[&only].dropped);
     }
 }
