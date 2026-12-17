@@ -5701,6 +5701,51 @@ async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
     assert_eq!(running[0]["arguments"]["arguments"], fake);
 }
 
+/// Review of #6771: with "Allow for session" switched on, neither tool that
+/// runs a reviewed command offers it, and a dialog that answers it anyway
+/// is only an Allow: the next call asks again.
+#[tokio::test(flavor = "multi_thread")]
+async fn reviewed_calls_never_offer_allow_for_session() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-reviewed-no-session");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["start_process", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    p.rules.session_allow_minutes = 10;
+    let asker = FakeAsker::answering(Some(Waited::AllowForSession));
+    p.asker = asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let grant = "Zg9".repeat(14);
+    for (i, (tool, args)) in [
+        ("run_reviewed_call", json!({"grant": grant})),
+        ("run_reviewed_call", json!({"grant": grant})),
+        ("approve_reviewed_call", json!({"approval": grant})),
+        ("approve_reviewed_call", json!({"approval": grant})),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        c.call(&format!("n{i}"), tool, args);
+        assert!(!c.result().await.is_error);
+    }
+    assert_eq!(
+        asker.opened.load(Ordering::SeqCst),
+        4,
+        "a dialog was skipped"
+    );
+    assert_eq!(*asker.offered.lock().unwrap(), vec![false; 4]);
+    for shown in asker.summaries.lock().unwrap().iter() {
+        assert!(!shown.contains("session"), "{shown}");
+    }
+    // The control: the same rules offer it for a command.
+    c.call("n4", "start_process", json!({"command": "git status"}));
+    assert!(!c.result().await.is_error);
+    assert_eq!(asker.offered.lock().unwrap().last(), Some(&true));
+}
+
 /// Review 1 (round 3): after a `shutdown` that could not write rules.toml,
 /// `vrelay resume` (a request beside the reload) lets go of the pause it
 /// held in memory, and access is on. A plain reload, a stale request and an

@@ -232,6 +232,50 @@ pub fn shell_words(s: &str) -> Option<Vec<String>> {
     Some(words)
 }
 
+/// Characters of a one-time code the phone card shows: its last few, enough
+/// to tell it from another, not enough to use it.
+pub const CODE_TAIL: usize = 4;
+
+/// The shortest one-time code the card masks. desktop-commander issues 43
+/// characters and `run_reviewed_call` takes 32 to 64; a shorter "code" is
+/// not one desktop-commander made, and masking it could hide other parts of
+/// the question, so that question stays on the Mac.
+pub const MIN_CODE: usize = 16;
+
+/// The argument holding the one-time code that runs a reviewed command
+/// (`grant` of `run_reviewed_call`, `approval` of `approve_reviewed_call`).
+fn code_key(tool: &str) -> Option<&'static str> {
+    match tool {
+        crate::panel_tools::RUN_REVIEWED => Some("grant"),
+        crate::panel_tools::APPROVE => Some("approval"),
+        _ => None,
+    }
+}
+
+/// The dialog's text as the phone may show it. A one-time code that runs a
+/// reviewed command is a credential until it is used or expires; the Mac
+/// dialog shows it whole, but the phone's card also shows on the lock screen
+/// and stays in the phone's history, so there it is cut to `…` and its last
+/// [`CODE_TAIL`] characters. `None`, so the question stays on the Mac, when
+/// the code cannot be masked for sure: not plain text, shorter than
+/// [`MIN_CODE`], or not in the text as it was sent.
+pub fn phone_summary(tool: &str, args: &Value, summary: &str) -> Option<String> {
+    let Some(key) = code_key(tool) else {
+        return Some(summary.to_string());
+    };
+    let code = match args.get(key) {
+        None => return Some(summary.to_string()),
+        Some(Value::String(c)) => c,
+        Some(_) => return None,
+    };
+    let n = code.chars().count();
+    if n < MIN_CODE || !summary.contains(code.as_str()) {
+        return None;
+    }
+    let tail: String = code.chars().skip(n - CODE_TAIL).collect();
+    Some(summary.replace(code.as_str(), &format!("\u{2026}{tail}")))
+}
+
 /// The dialog's text without its "Allow for session" note: the phone has
 /// no such button.
 pub fn phone_text(summary: &str) -> &str {
@@ -423,14 +467,16 @@ impl Asker for WithPhone {
     fn ask_call(
         &self,
         tool: &str,
-        _args: &Value,
+        args: &Value,
         summary: &str,
         session: bool,
         timeout: Duration,
         dismiss: &AtomicBool,
     ) -> Waited {
-        let question =
-            request_body(tool, summary).and_then(|body| Some((find_token(&self.home)?, body)));
+        // The Mac dialog shows `summary`; the phone, its masked copy.
+        let question = phone_summary(tool, args, summary)
+            .and_then(|shown| request_body(tool, &shown))
+            .and_then(|body| Some((find_token(&self.home)?, body)));
         let Some((token, body)) = question else {
             return self.mac.ask(tool, summary, session, timeout, dismiss);
         };
