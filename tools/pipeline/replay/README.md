@@ -5,9 +5,11 @@ Plans recent main commits (each one a squashed pull request) through the presubm
 planner with the dependency map, without running Bazel, to answer two questions
 without waiting for a week of traffic:
 
-- **Mac units** (the default): does the planner wake fewer Mac units than it used to?
-  Each commit is planned twice: with the map as it is (the rule from #4815) and with
-  the map's `unit_packages` removed (the rule before it).
+- **Mac units** (the default): which Mac units does the planner wake, against what it
+  used to wake? Each commit is planned twice: with the map as it is (the rule from #4815:
+  a Mac unit wakes when a changed package is one of its own or one its own targets reach)
+  and with the map's `unit_packages` removed (the rule before it: a Mac unit wakes when
+  something under its own packages changed or a test there is affected).
 - **Overlap** (`--overlap`): how often do pull requests that would wait in the merge
   queue together touch the same files, Bazel targets or CI units? That decides whether
   a queue that checks unrelated pull requests side by side would pay off, and what
@@ -39,6 +41,46 @@ bazel run //tools/pipeline/replay -- --overlap --map /tmp/map.json --commits 100
 
 `--queued 3,10,30,100` sets how many pull requests waiting together to look at.
 
+## What the Mac report says
+How many commits wake each Mac unit under the old rule and under the new one, then the
+wakes only one of them makes. Neither rule wakes a subset of what the other does, so a
+unit's count can go either way:
+
+- **Only the old rule** (counted): something under the unit's own packages changed, or a
+  test there was affected, and the unit's targets reach none of the changed packages. An
+  Android-only change in a suite woke the suite's Mac unit this way. These are the wakes
+  #4815 saves.
+- **Only the new rule** (listed, with the package): a changed package is one the unit's
+  own targets reach from outside the unit's own packages, such as a shared Swift package
+  an app links. The old rule went by the tests the map lists, and the map lists no manual
+  test (every Swift test is manual). So it saw such a package only when some other test
+  under the unit's packages happened to depend on it too; otherwise a change there did
+  not wake the unit. These wakes are what the rule is for, not a fault.
+- **A warning**, only when the new rule wakes a unit and no changed package is one its
+  targets reach. The planner's rule does not allow that, so it is a bug to look at.
+
+The table of units and reached packages shows which dependencies cost the most wakes.
+Reach is per package, as it is everywhere in the map: a unit that uses one file of a
+package wakes for any change in that package. To see what a unit uses in a package:
+
+```sh
+bazel query 'deps(set(<the unit's test_targets>)) intersect //<package>:*'
+```
+
+Measured on 17 December 2026 over the 999 commits ending at `dba4b6d862`, of which 931
+could be planned: 357 wakes under the old rule, 403 under the new; 20 only the old rule
+made and 66 only the new one. Of the 66, checked against `bazel query` at that commit, 47
+changed a source file the unit's targets build from, 8 changed only a BUILD or `.bzl` file
+of a package they reach, and 11 changed only other files of such a package. Nine of those
+11 are `mac-tools`, which uses one file of `apps/desktop/vitruvian-atrium` (`Info.plist`,
+read by Scribe's `minos_test`) and so wakes for any change to the Atrium app: 27 of the
+66, 15 of them with `Info.plist` itself changed.
+
+`mac-tools` no longer reaches that package. Each extension's `minos_test` now takes the
+app's oldest macOS from `catalog::bump::APP_OLDEST_MACOS`, which `//catalog:catalog_test`
+holds equal to `Info.plist`. Replayed over the same commits without that reach, `mac-tools`
+wakes 234 times under the new rule, not 260.
+
 ## What the overlap report says
 For all pull requests, and for people and agents only when `--branches` is given:
 
@@ -63,8 +105,9 @@ Who opened a pull request is told from its branch name, by the same rule as
 ## Invariants
 - Live Bazel queries are refused: a commit whose plan needs one is counted as skipped
   (Mac report) or not placed (overlap), never guessed.
-- Mac report: the new rule is meant to be narrower. If it ever wakes a unit the old rule
-  did not, the report says so.
+- Mac report: the two rules are compared, not ranked. Every wake only the new rule makes
+  is listed with the changed package the unit's targets reach. One with no such package is
+  a warning, never dropped.
 - Overlap: a commit that is not placed is left out of every comparison, and the report
   says how many there were.
 
@@ -74,6 +117,8 @@ Who opened a pull request is told from its branch name, by the same rule as
   not placed).
 - The Mac report counts wakes, not minutes: multiply by each unit's median job time to
   get minutes.
+- The Mac report knows packages, not files: it says a commit changed a package a unit's
+  targets reach, not that it changed a file they use.
 - Overlap models "waiting together" as merges in a row. At today's volume few pull
   requests really wait together; the report says what a busier queue would hold if the
   mix of work stayed the same.

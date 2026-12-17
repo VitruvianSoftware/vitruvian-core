@@ -124,17 +124,26 @@ mod tests {
             ),
         );
 
-        let old_path = env::var("PATH").unwrap_or_default();
-        env::set_var("PATH", format!("{}:/usr/bin:/bin", stubs.display()));
-        env::set_var("BUILD_WORKSPACE_DIRECTORY", &fake_root);
-        env::set_var("RUNNER_TEMP", &work);
-        env::set_var("GITHUB_SHA", "deadbeefcafe");
-        env::remove_var("BUILDBUDDY_API_KEY");
-        env::remove_var("TAG");
+        // The run sees only these variables, through a private lookup, so the
+        // test never changes the process environment the other tests share.
+        // PATH reaches the stub tools through each child command instead.
+        let fake_env: std::collections::HashMap<&str, String> = [
+            ("PATH", format!("{}:/usr/bin:/bin", stubs.display())),
+            ("BUILD_WORKSPACE_DIRECTORY", fake_root.display().to_string()),
+            ("RUNNER_TEMP", work.display().to_string()),
+            ("GITHUB_SHA", "deadbeefcafe".to_string()),
+        ]
+        .into_iter()
+        .collect();
+        let cwd_before = env::current_dir().unwrap();
 
-        let rc = run(&[]);
-        env::set_var("PATH", old_path);
+        let rc = run_with_env(&[], &|key| fake_env.get(key).cloned());
         assert_eq!(rc, 0);
+        assert_eq!(
+            env::current_dir().unwrap(),
+            cwd_before,
+            "the run must not move the test process"
+        );
 
         let logged = fs::read_to_string(&gh_log).unwrap();
         let canonical_root = fs::canonicalize(&fake_root).unwrap();

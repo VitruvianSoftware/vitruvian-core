@@ -1014,4 +1014,16 @@ final class FreshReadsTests: XCTestCase {
         guard case .childProcess(let url) = FreshReads.thisApp else { return XCTFail("expected a child process") }
         XCTAssertEqual(url, executable)
     }
+
+    func testProbeReportTreatsFolderAsGrantedUnderFullDiskAccess() {
+        let checks = FakeChecks()
+        checks.tccResults = [
+            "kTCCServiceSystemPolicyDownloadsFolder": .notDetermined,
+            "kTCCServiceSystemPolicyAllFiles": .granted,
+        ]
+
+        let report = PermissionProbe.report(for: [.downloadsFolder], checks: checks)
+
+        XCTAssertEqual(report, ["downloads_folder": "granted"])
+    }
 }

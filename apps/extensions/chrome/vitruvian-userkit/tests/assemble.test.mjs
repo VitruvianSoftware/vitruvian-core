@@ -52,7 +52,7 @@ function fakeDists(extra = {}) {
     version: "2.4.19",
     key: "STORE-KEY",
     minimum_chrome_version: "128",
-    permissions: ["storage", "offscreen"],
+    permissions: ["storage", "offscreen", "webRequestBlocking"],
     host_permissions: ["<all_urls>"],
     background: { service_worker: "sw.js" },
     commands: {
@@ -137,6 +137,11 @@ test("manifest: Userkit owns name, action and options; tenants contribute permis
   assert.deepEqual(manifest.content_scripts, [
     { matches: ["<all_urls>"], js: ["js/apply.js"] },
   ]);
+  assert.equal(
+    manifest.permissions.includes("webRequestBlocking"),
+    false,
+    "MV2-only webRequestBlocking must be stripped so Chrome shows no manifest warning",
+  );
   assert.equal(
     "key" in manifest,
     false,

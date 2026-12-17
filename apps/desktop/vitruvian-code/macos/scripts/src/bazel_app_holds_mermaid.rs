@@ -18,10 +18,15 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use crate::ScriptEnv;
 use std::path::Path;
-use std::process::Command;
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment and working directory from `env`.
+pub fn run_with_env(args: &[String], env: &ScriptEnv) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.is_empty() {
         eprintln!("Usage: bazel-app-holds-mermaid <app name> <path>...");
@@ -62,7 +67,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let resources = format!("{}.app/Contents/Resources", app_name);
-    let tmpdir = std::env::var("TEST_TMPDIR").unwrap_or_else(|_| "/tmp".into());
+    let tmpdir = env.var("TEST_TMPDIR").unwrap_or_else(|| "/tmp".into());
     let mut failed = 0i32;
 
     for source in [&script, &licence] {
@@ -79,7 +84,8 @@ pub fn run(args: &[String]) -> i32 {
         };
 
         let tmp_out = format!("{}/{}", tmpdir, name);
-        let output = Command::new("unzip")
+        let output = env
+            .command("unzip")
             .args(["-p", &archive, &inside])
             .output();
 
@@ -126,7 +132,8 @@ pub fn run(args: &[String]) -> i32 {
     if failed != 0 {
         let archive_basename = Path::new(&archive).file_name().unwrap().to_str().unwrap();
         eprintln!("{} holds, under Contents/Resources:", archive_basename);
-        let _ = Command::new("unzip")
+        let _ = env
+            .command("unzip")
             .args(["-Z1", &archive, &format!("{}/*", resources)])
             .status();
         return 1;

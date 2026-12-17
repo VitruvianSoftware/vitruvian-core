@@ -24,9 +24,37 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Looks up one environment variable by name.
+///
+/// Rust runs a crate's tests as threads of one process, and the environment
+/// belongs to the whole process, so a test that set real variables could
+/// change what another test running at the same time sees. The `_with_env`
+/// functions read through this instead; [`run`] passes [`process_env`], and
+/// tests pass their own map.
+pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The real process environment, for [`run`].
+pub fn process_env(key: &str) -> Option<String> {
+    env::var(key).ok()
+}
+
 pub fn resolve_sdk_root() -> String {
-    env::var("ANDROID_HOME")
-        .unwrap_or_else(|_| "/opt/homebrew/share/android-commandlinetools".to_string())
+    resolve_sdk_root_with_env(&process_env)
+}
+
+/// [`resolve_sdk_root`], reading `ANDROID_HOME` through `env`.
+pub fn resolve_sdk_root_with_env(env: EnvLookup) -> String {
+    env("ANDROID_HOME")
+        .unwrap_or_else(|| "/opt/homebrew/share/android-commandlinetools".to_string())
+}
+
+/// The JDK to point `JAVA_HOME` at, or `None` to leave it alone: `JAVA_HOME`
+/// is already set, or there is no JDK at `homebrew_jdk`.
+pub fn java_home_fallback(env: EnvLookup, homebrew_jdk: &Path) -> Option<PathBuf> {
+    if env("JAVA_HOME").is_some() || !homebrew_jdk.is_dir() {
+        return None;
+    }
+    Some(homebrew_jdk.to_path_buf())
 }
 
 pub fn version_sort_key(name: &str) -> Vec<u64> {
@@ -301,12 +329,10 @@ pub fn run(args: &[String]) -> i32 {
         }
     };
 
-    // JAVA_HOME detection
-    if env::var("JAVA_HOME").is_err() {
-        let homebrew_jdk = Path::new("/opt/homebrew/opt/openjdk");
-        if homebrew_jdk.is_dir() {
-            env::set_var("JAVA_HOME", homebrew_jdk);
-        }
+    // JAVA_HOME detection. This is a single-threaded CLI, so setting it on
+    // the process (for the SDK tools started below) is safe here.
+    if let Some(jdk) = java_home_fallback(&process_env, Path::new("/opt/homebrew/opt/openjdk")) {
+        env::set_var("JAVA_HOME", jdk);
     }
 
     let aapt2 = build_tools_dir.join("aapt2");
@@ -492,6 +518,20 @@ fn build_apk(
 mod tests {
     use super::*;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     const XML: &str = r#"<WatchFace>
   <UserConfigurations>
     <ListConfiguration
@@ -624,37 +664,34 @@ mod tests {
         assert_eq!(*platforms.last().unwrap(), "android-35");
     }
 
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    /// A stand-in environment holding exactly `pairs`, so a test never reads
+    /// or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: std::collections::HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| map.get(key).cloned()
+    }
 
     #[test]
     fn sdk_root_from_env() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = env::var("ANDROID_HOME").ok();
-        env::set_var("ANDROID_HOME", "/custom/sdk");
-        assert_eq!(resolve_sdk_root(), "/custom/sdk");
-        match saved {
-            Some(v) => env::set_var("ANDROID_HOME", v),
-            None => env::remove_var("ANDROID_HOME"),
-        }
+        let env = fake_env(&[("ANDROID_HOME", "/custom/sdk")]);
+        assert_eq!(resolve_sdk_root_with_env(&env), "/custom/sdk");
     }
 
     #[test]
     fn sdk_root_default() {
-        let _g = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let saved = env::var("ANDROID_HOME").ok();
-        env::remove_var("ANDROID_HOME");
+        let env = fake_env(&[]);
         assert_eq!(
-            resolve_sdk_root(),
+            resolve_sdk_root_with_env(&env),
             "/opt/homebrew/share/android-commandlinetools"
         );
-        if let Some(v) = saved {
-            env::set_var("ANDROID_HOME", v);
-        }
     }
 
     #[test]
     fn find_build_tools_empty_dir() {
-        let tmp = std::env::temp_dir().join("test-bt-empty");
+        let tmp = scratch_dir("test-bt-empty");
         let bt = tmp.join("build-tools");
         let _ = fs::create_dir_all(&bt);
         assert!(find_latest_build_tools(tmp.to_str().unwrap()).is_none());
@@ -663,7 +700,7 @@ mod tests {
 
     #[test]
     fn find_build_tools_picks_latest() {
-        let tmp = std::env::temp_dir().join("test-bt-pick");
+        let tmp = scratch_dir("test-bt-pick");
         let bt = tmp.join("build-tools");
         for v in &["33.0.1", "35.0.0", "34.0.0"] {
             let _ = fs::create_dir_all(bt.join(v));
@@ -675,7 +712,7 @@ mod tests {
 
     #[test]
     fn find_platform_jar_picks_latest() {
-        let tmp = std::env::temp_dir().join("test-pj-pick");
+        let tmp = scratch_dir("test-pj-pick");
         let plat = tmp.join("platforms");
         for v in &["android-33", "android-35", "android-34"] {
             let dir = plat.join(v);
@@ -689,7 +726,7 @@ mod tests {
 
     #[test]
     fn find_platform_jar_missing_jar_skipped() {
-        let tmp = std::env::temp_dir().join("test-pj-skip");
+        let tmp = scratch_dir("test-pj-skip");
         let plat = tmp.join("platforms");
         let _ = fs::create_dir_all(plat.join("android-35"));
         // No android.jar inside
@@ -713,13 +750,15 @@ mod tests {
 
     #[test]
     fn java_home_detection() {
-        // Just verify the detection logic doesn't panic
-        let saved = env::var("JAVA_HOME").ok();
-        env::set_var("JAVA_HOME", "/test/java");
-        assert_eq!(env::var("JAVA_HOME").unwrap(), "/test/java");
-        match saved {
-            Some(v) => env::set_var("JAVA_HOME", v),
-            None => env::remove_var("JAVA_HOME"),
-        }
+        let jdk = std::env::temp_dir().join(format!("test-jdk-{}", std::process::id()));
+        let _ = fs::create_dir_all(&jdk);
+        // JAVA_HOME unset and a JDK present: point at it.
+        assert_eq!(java_home_fallback(&fake_env(&[]), &jdk), Some(jdk.clone()));
+        // JAVA_HOME already set: leave it alone.
+        let set = fake_env(&[("JAVA_HOME", "/test/java")]);
+        assert_eq!(java_home_fallback(&set, &jdk), None);
+        let _ = fs::remove_dir_all(&jdk);
+        // No JDK there: nothing to point at.
+        assert_eq!(java_home_fallback(&fake_env(&[]), &jdk), None);
     }
 }

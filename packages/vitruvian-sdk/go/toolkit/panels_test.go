@@ -376,12 +376,13 @@ func TestSupportsIsTrueOnlyForWhatTheHelloListed(t *testing.T) {
 		toolkit.FeatureSections, toolkit.FeatureNotice, toolkit.FeatureSlot, toolkit.FeatureFolderPicker,
 		toolkit.FeatureActions, toolkit.FeatureMessages, toolkit.FeatureRichRows, toolkit.FeatureComposer,
 		toolkit.FeaturePinnedBars, toolkit.FeatureMessageMarkdown, toolkit.FeatureImagePreview,
+		toolkit.FeatureNoticeTap,
 	}
 	if !reflect.DeepEqual(names, []string{
 		"ui.status", "ui.choice", "preferences.options", "ui.status.activity",
 		"ui.open.settings", "ui.chips", "ui.sections", "notify.notice", "ui.slot", "preferences.folder",
 		"ui.actions", "ui.messages", "ui.richRows", "ui.composer",
-		"ui.pinnedBars", "ui.messageMarkdown", "ui.imagePreview",
+		"ui.pinnedBars", "ui.messageMarkdown", "ui.imagePreview", "notify.notice.tap",
 	}) {
 		t.Errorf("names %v", names)
 	}
@@ -643,6 +644,30 @@ func TestANoticeIsSentToAnAppThatHasIt(t *testing.T) {
 	same(t, b.lines(t)[1:3],
 		`{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"checkmark.circle","title":"Claude finished","detail":"the tests pass","system":true}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"notify/notice","params":{"icon":"bell","title":"Waiting"}}`)
+}
+
+func TestANoticeTapIsSentOnlyToAnAppThatHasIt(t *testing.T) {
+	tap := &toolkit.NoticeTap{Panel: "remote", Block: "open:1"}
+	b := (&bench{}).helloWith(`["2"]`, `["notify.notice","notify.notice.tap"]`).run("tell", 2).
+		app(`{"jsonrpc":"2.0","id":1,"result":{}}`).goodbye()
+	tool := b.tool()
+	tool.Command("tell", func(ctx context.Context, app *toolkit.App) error {
+		return app.Notify.ShowNoticeWithTap("Messages", "", "bell", true, tap)
+	})
+	tool.Serve()
+	same(t, b.lines(t)[1:2],
+		`{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"bell","title":"Messages","system":true,"tap":{"panel":"remote","block":"open:1"}}}`)
+
+	// An app with notices but not their tap: the notice goes, the tap does not.
+	old := (&bench{}).helloWith(`["2"]`, `["notify.notice"]`).run("tell", 2).
+		app(`{"jsonrpc":"2.0","id":1,"result":{}}`).goodbye()
+	before := old.tool()
+	before.Command("tell", func(ctx context.Context, app *toolkit.App) error {
+		return app.Notify.ShowNoticeWithTap("Messages", "", "bell", true, tap)
+	})
+	before.Serve()
+	same(t, old.lines(t)[1:2],
+		`{"jsonrpc":"2.0","id":1,"method":"notify/notice","params":{"icon":"bell","title":"Messages","system":true}}`)
 }
 
 func TestANoticeIsAShortMessageForAnAppWithoutNotices(t *testing.T) {

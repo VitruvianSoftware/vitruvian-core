@@ -1,0 +1,69 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# blackbox-exporter-tailnet -- the tailnet twin of the public prober in
+# applicationset.yaml. It probes the internal *.lab.ipv1337.dev services and
+# the Kubernetes API through a Tailscale sidecar, so Prometheus sees what a
+# device on the tailnet sees. The manifests are plain YAML in tailnet/
+# (Deployment, ConfigMap, Service); see tailnet/deployment.yaml for how it
+# works.
+#
+# Namespace headscale, because the pod joins with the subnet router's pre-auth
+# key and that Secret (headscale-subnet-router-auth) lives there. Prometheus
+# scrapes it through the 'blackbox-tailnet' job in the prometheus appset's
+# extraScrapeConfigs (the target list lives there); InternalEndpointDown pages
+# on a failing probe. To watch another internal URL, add it to that job.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: blackbox-exporter-tailnet
+  namespace: argocd
+  labels:
+    environment: monitoring
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=zero"]
+  generators:
+    - clusters: {}
+  template:
+    metadata:
+      name: blackbox-exporter-tailnet
+      labels:
+        app: blackbox-exporter-tailnet
+      annotations:
+        # After headscale (wave 2), which it joins.
+        argocd.argoproj.io/sync-wave: "3"
+    spec:
+      project: platform-project
+      source:
+        repoURL: https://github.com/VitruvianSoftware/vitruvian-core.git
+        targetRevision: main
+        path: gitops/argocd/platform/blackbox-exporter/tailnet
+        directory:
+          recurse: false
+      destination:
+        server: '{{.server}}'
+        namespace: headscale
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - ServerSideApply=true

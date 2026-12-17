@@ -83,9 +83,12 @@ UNIT_TEST_DATA = glob(
 ]
 
 # Upstream's suite (scripts/run-unit-tests.mjs), run as `:unit_tests`. Its
-# ~20000 subtests outgrew one test's timeout, and remotely one worker's
+# ~22500 subtests outgrew one test's timeout, and remotely one worker's
 # 30-minute presubmit job, so the files are sharded (each shard runs every
-# fourth file); scripts/bazel-unit-tests.mjs picks the part from GEV_UNIT_PART.
+# eighth file); scripts/bazel-unit-tests.mjs picks the part from GEV_UNIT_PART.
+# Benchmarked on Linux RBE (4 -> 8 -> 12 shards): 8 shards cuts uncached
+# wall time from 401.7s to 210.8s (-47.5%), whereas 12 shards saves only
+# ~10s more (201.0s) due to a ~195s tail shard while increasing worker fan-out.
 js_test(
     name = "unit_tests_parallel",
     size = "large",
@@ -94,7 +97,7 @@ js_test(
     data = UNIT_TEST_DATA,
     entry_point = "scripts/bazel-unit-tests.mjs",
     env = {"GEV_UNIT_PART": "parallel"},
-    shard_count = 4,
+    shard_count = 8,
 )
 
 test_suite(

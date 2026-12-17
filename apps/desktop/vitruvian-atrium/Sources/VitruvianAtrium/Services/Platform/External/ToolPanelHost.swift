@@ -188,8 +188,9 @@ package final class ToolPanelHost: ObservableObject {
         /// tool's detail, where its settings panel is drawn.
         package var openSettings: @MainActor (ToolID) -> Void
         /// Shows a tool's notice: a line in the island, and a macOS
-        /// notification when it asks for one.
-        package var notice: @MainActor (NotifyNoticeParams) -> Void
+        /// notification when it asks for one, which a click hands back to
+        /// the tool when the notice names a `tap`.
+        package var notice: @MainActor (ToolID, NotifyNoticeParams) -> Void
         /// Opens the island on the Agents page's Chat tab, where the slot is.
         package var dockAgents: @MainActor () -> Void
 
@@ -204,7 +205,7 @@ package final class ToolPanelHost: ObservableObject {
                      misbehaved: @escaping @MainActor (ToolID) -> Void = { _ in },
                      openLink: @escaping @MainActor (ToolID, URL) -> Bool = { _, _ in false },
                      openSettings: @escaping @MainActor (ToolID) -> Void = { _ in },
-                     notice: @escaping @MainActor (NotifyNoticeParams) -> Void = { _ in },
+                     notice: @escaping @MainActor (ToolID, NotifyNoticeParams) -> Void = { _, _ in },
                      dockAgents: @escaping @MainActor () -> Void = {}) {
             self.clock = clock
             self.limits = limits
@@ -242,10 +243,15 @@ package final class ToolPanelHost: ObservableObject {
                     appShell()?.openSettingsWindow()
                 }
             },
-            notice: { asked in
+            notice: { id, asked in
                 _ = NotchService.shared.show(NotchNotice(event: .agents, title: asked.title, detail: asked.detail ?? "",
                                                          symbol: asked.icon))
-                if asked.system == true { Notifier.post(title: asked.title, body: asked.detail ?? "") }
+                guard asked.system == true else { return }
+                if let tap = asked.tap {
+                    Notifier.postToolNotice(title: asked.title, body: asked.detail ?? "", tool: id.rawValue, tap: tap)
+                } else {
+                    Notifier.post(title: asked.title, body: asked.detail ?? "")
+                }
             },
             dockAgents: { NotchService.shared.dockAgentsSlot() })
     }
@@ -850,7 +856,19 @@ package final class ToolPanelHost: ObservableObject {
     /// A tool's notice, from its `notify/notice`, which the broker let
     /// through behind `notify`.
     package func notice(_ tool: ToolID, _ asked: NotifyNoticeParams) {
-        parts.notice(asked)
+        parts.notice(tool, asked)
+    }
+
+    /// The person clicked the macOS notification of a notice that named a
+    /// `tap` (`notify.notice.tap`): the tool is told, as `ui/event` with
+    /// `tap`, whether the panel is open or not. Its answer's page is drawn
+    /// only if the panel is open. A tool that is not running is refused.
+    @discardableResult
+    package func noticeTapped(_ tool: ToolID, _ tap: NoticeTap) -> Refusal? {
+        guard let running = parts.tool(tool) else { return .notOpen(tap.panel) }
+        let key = Key(tool: tool, panel: tap.panel)
+        running.noticeTapped(tap) { [weak self] answer in self?.answered(key, answer) }
+        return nil
     }
 
     /// A tool asks for its slot, with `ui/dock`: the island opens on it.

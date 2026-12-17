@@ -121,6 +121,92 @@ pub fn loaded_rules(dir: &Path, now: u64) -> Option<(String, u64, Option<String>
     ))
 }
 
+/// Whether the running agent has its rules paused, as of its last reload (or
+/// its last `shutdown`): `None` if no fresh status says.
+pub fn loaded_paused(dir: &Path, now: u64) -> Option<bool> {
+    fresh_status(dir, now)?
+        .get("rules")?
+        .get("paused")?
+        .as_bool()
+}
+
+/// The file `vrelay resume` leaves for the running agent, beside the
+/// `SIGHUP`: "this reload is the person's own `resume`". It holds the time it
+/// was written, in milliseconds since the Unix epoch ([`now_millis`]).
+pub const RESUME_REQUEST: &str = "resume-requested";
+
+/// A request older than this is not a request.
+const RESUME_REQUEST_MILLIS: u64 = 120_000;
+
+/// A request stamped further ahead of the clock than this is not a request.
+const RESUME_REQUEST_SKEW_MILLIS: u64 = 60_000;
+
+/// Milliseconds since the Unix epoch, from the system clock. `vrelay resume`
+/// and the agent run on one Mac and read the same clock; the sub-second
+/// precision is what lets a request made just after a `shutdown` be told from
+/// one made just before it.
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// `vrelay resume`: asks the running agent to let go of a pause it holds in
+/// memory only (a `shutdown` that could not write rules.toml). Nothing else
+/// writes this file: a plain reload, an edit of the rules and a call through
+/// the relay never release that pause.
+pub fn request_resume(dir: &Path, now_ms: u64) -> crate::Result<()> {
+    crate::state::write_private(&dir.join(RESUME_REQUEST), now_ms.to_string().as_bytes())
+}
+
+/// Tests: folders in which removing the request file fails (a read-only
+/// state folder), the case that must not turn a held pause off.
+#[cfg(test)]
+pub(crate) static FAIL_REMOVE_IN: std::sync::Mutex<Vec<std::path::PathBuf>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Removes the request file; a file that is not there is fine. Best-effort
+/// tidying: callers log a failure and never act on it, because whether a
+/// request counts is decided by its time and the agent's memory
+/// ([`take_resume_request`]), not by whether this worked.
+pub fn clear_resume_request(dir: &Path) -> std::result::Result<(), String> {
+    #[cfg(test)]
+    if FAIL_REMOVE_IN.lock().unwrap().iter().any(|d| d == dir) {
+        return Err("test: the folder is read-only".into());
+    }
+    match std::fs::remove_file(dir.join(RESUME_REQUEST)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("remove {RESUME_REQUEST}: {e}")),
+    }
+}
+
+/// The agent, on a reload: the time of the `vrelay resume` request that asked
+/// for it, if there is one that counts. It counts only if it was made
+/// strictly after `not_before_ms` (the agent's memory of its start and of its
+/// latest `shutdown`) and not more than two minutes ago. The file is then
+/// removed, but only to tidy: if that fails the second value says why, and
+/// a request that was not honoured stays dishonoured whether or not the file
+/// is still there. The caller keeps the returned time as its new
+/// `not_before_ms`, so a file that could not be removed is honoured once.
+pub fn take_resume_request(
+    dir: &Path,
+    now_ms: u64,
+    not_before_ms: u64,
+) -> (Option<u64>, Option<String>) {
+    let Ok(text) = std::fs::read_to_string(dir.join(RESUME_REQUEST)) else {
+        return (None, None);
+    };
+    let tidy = clear_resume_request(dir).err();
+    let at = text.trim().parse::<u64>().ok().filter(|t| {
+        *t > not_before_ms
+            && *t <= now_ms.saturating_add(RESUME_REQUEST_SKEW_MILLIS)
+            && now_ms.saturating_sub(*t) <= RESUME_REQUEST_MILLIS
+    });
+    (at, tidy)
+}
+
 /// How many reloads the running agent has handled; read it before the
 /// `SIGHUP`, and pass it to [`wait_for_reload`].
 pub fn reloads(dir: &Path, now: u64) -> Option<u64> {
@@ -280,6 +366,20 @@ fn permissions_text(dir: &Path, now: u64) -> String {
     }
 }
 
+/// What to tell the person while a remote `shutdown` could not write
+/// rules.toml and the running vrelay keeps access off in memory only.
+pub const HELD_NOTE: &str = "remote access was turned off by a remote shutdown that could not \
+    write rules.toml, so it stays off only until vrelay restarts: `vrelay pause` makes it \
+    permanent, `vrelay resume` turns it back on";
+
+/// Whether the running agent holds a pause in memory only (see
+/// [`HELD_NOTE`]), from a fresh `status.json`.
+pub fn held(dir: &Path, now: u64) -> bool {
+    fresh_status(dir, now)
+        .and_then(|v| v.get("rules")?.get("held")?.as_bool())
+        .unwrap_or(false)
+}
+
 /// What to say about the rules: paused or not (as loaded, or as the file
 /// says when nothing is running), and whether the file changed since.
 fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
@@ -289,6 +389,9 @@ fn rules_lines(dir: &Path, now: u64) -> Vec<String> {
         Some(r) => {
             if r.get("paused").and_then(Value::as_bool) == Some(true) {
                 out.push("paused: no tools are visible and every call is refused".into());
+            }
+            if r.get("held").and_then(Value::as_bool) == Some(true) {
+                out.push(HELD_NOTE.into());
             }
             let loaded = r.get("sha256").and_then(Value::as_str);
             if let (Some(l), Some(now_sha)) = (loaded, crate::rules::file_sha256(dir)) {
@@ -624,17 +727,20 @@ mod tests {
     }
 
     #[test]
-    fn status_warns_when_an_edited_rules_file_misses_new_hidden_defaults() {
+    fn status_warns_when_an_edited_rules_file_has_a_command_that_never_matches() {
         let dir = test_dir("status-rules");
         assert!(!render(&dir, 1000).contains("Rules:"));
+        // The defaults hide no tool, so a hidden list is never "missing"
+        // one; an entry that can never match is what a file can still get
+        // wrong.
         write_private(
             &crate::rules::rules_path(&dir),
-            b"hidden = [\"set_config_value\"]\nno_prompt = []\n",
+            b"hidden = []\nno_prompt = []\nno_prompt_commands = [\"git status; rm x\"]\n",
         )
         .unwrap();
         let out = render(&dir, 1000);
         assert!(out.contains("Rules:    "), "{out}");
-        assert!(out.contains("track_ui_event"), "{out}");
+        assert!(out.contains("git status; rm x"), "{out}");
     }
 }
 
@@ -653,6 +759,89 @@ mod reload_tests {
             "rules": rules,
         });
         write_private(&status_path(dir), body.to_string().as_bytes()).unwrap();
+    }
+
+    /// `vrelay status` tells the person when the running agent holds a pause
+    /// in memory only, and how to make it permanent or turn it back on.
+    #[test]
+    fn status_says_when_a_pause_is_held_in_memory_only() {
+        let dir = test_dir("status-held");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |held: bool| {
+            let mut rules = serde_json::json!({"paused": true, "sha256": "", "reloads": 1});
+            if held {
+                rules["held"] = serde_json::json!(true);
+            }
+            let body = serde_json::json!({
+                "state": "connected", "updated_unix": now_unix(), "pid": 99999,
+                "rules": rules,
+            });
+            write_private(&status_path(&dir), body.to_string().as_bytes()).unwrap();
+        };
+        write(false);
+        assert!(!held(&dir, now_unix()));
+        let out = render(&dir, now_unix());
+        assert!(out.contains("Rules:    paused:"), "{out}");
+        assert!(!out.contains("`vrelay resume`"), "{out}");
+        write(true);
+        assert!(held(&dir, now_unix()));
+        let out = render(&dir, now_unix());
+        assert!(out.contains(HELD_NOTE), "{out}");
+        assert!(out.contains("`vrelay pause` makes it permanent"), "{out}");
+        assert!(out.contains("`vrelay resume` turns it back on"), "{out}");
+    }
+
+    /// `vrelay resume`'s request to the agent: it counts only if made strictly
+    /// after the agent's `not_before`, and not long ago or from the future;
+    /// and whether it counts never depends on the file being removed.
+    #[test]
+    fn a_resume_request_counts_only_when_after_not_before_and_recent() {
+        let dir = test_dir("status-resume-request");
+        std::fs::create_dir_all(&dir).unwrap();
+        let now = 1_000_000_000;
+        // None written: nothing to take.
+        assert_eq!(take_resume_request(&dir, now, 0), (None, None));
+        // Made after `not_before`: counts, and the file is tidied away.
+        request_resume(&dir, now - 5).unwrap();
+        assert!(dir.join(RESUME_REQUEST).exists());
+        assert_eq!(
+            take_resume_request(&dir, now, now - 100),
+            (Some(now - 5), None)
+        );
+        assert!(!dir.join(RESUME_REQUEST).exists());
+        assert_eq!(take_resume_request(&dir, now, 0), (None, None));
+        // At or before `not_before` (the same millisecond as a shutdown
+        // included): never.
+        for t in [now - 100, now - 101, now - 5000] {
+            request_resume(&dir, t).unwrap();
+            assert_eq!(take_resume_request(&dir, now, now - 100).0, None, "{t}");
+        }
+        // One millisecond later does.
+        request_resume(&dir, now - 99).unwrap();
+        assert_eq!(take_resume_request(&dir, now, now - 100).0, Some(now - 99));
+        // Too old, from the far future, or not a time: no.
+        for text in ["1", "999999999999999", "now", "", "12.5"] {
+            std::fs::write(dir.join(RESUME_REQUEST), text).unwrap();
+            assert_eq!(take_resume_request(&dir, now, 0).0, None, "{text:?}");
+        }
+        let old = (now - RESUME_REQUEST_MILLIS - 1).to_string();
+        std::fs::write(dir.join(RESUME_REQUEST), old).unwrap();
+        assert_eq!(take_resume_request(&dir, now, 0).0, None);
+        // Taken back by the one who wrote it.
+        request_resume(&dir, now).unwrap();
+        clear_resume_request(&dir).unwrap();
+        assert_eq!(take_resume_request(&dir, now, 0), (None, None));
+        // A file that cannot be removed: reported, and the verdict is the
+        // same. A request before `not_before` is still refused on every look.
+        FAIL_REMOVE_IN.lock().unwrap().push(dir.clone());
+        request_resume(&dir, now - 500).unwrap();
+        for _ in 0..3 {
+            let (at, tidy) = take_resume_request(&dir, now, now - 100);
+            assert_eq!(at, None);
+            assert!(tidy.unwrap().contains("read-only"));
+            assert!(dir.join(RESUME_REQUEST).exists());
+        }
+        FAIL_REMOVE_IN.lock().unwrap().retain(|d| d != &dir);
     }
 
     /// Re-review N1: right after the SIGHUP the file still holds the last

@@ -8,7 +8,10 @@ Component package providing implementation for `apps/desktop/vitruvian-speaker/s
 - `[lib.rs:parse_args]`
 - `[lib.rs:read_manifest_version]`
 - `[lib.rs:determine_pkg_dir]`
+- `[lib.rs:EnvLookup]`
+- `[lib.rs:process_env]`
 - `[lib.rs:find_binary]`
+- `[lib.rs:find_binary_with]`
 - `[lib.rs:stage_files]`
 - `[lib.rs:compute_sha256]`
 - `[lib.rs:run]`

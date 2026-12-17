@@ -30,6 +30,7 @@ use conformance_rs_lib::{
 };
 use std::collections::HashMap;
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -229,16 +230,26 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn apply_tool_env(home: &Path, data: &Path, folder: &Path, standalone_installed: &str) {
-    env::set_var("HOME", home);
-    env::set_var("CFFIXED_USER_HOME", home);
-    env::set_var("REMOTETOOL_HOME", home);
-    env::set_var("REMOTETOOL_DATA_FOLDER", data);
-    env::set_var("REMOTETOOL_TOOL_FOLDER", folder);
-    env::set_var("REMOTETOOL_AGENT_COMMAND", "");
-    env::set_var("REMOTETOOL_FAKE_STATUS", "paired");
-    env::set_var("REMOTETOOL_TAILSCALE_ADDRESS", "100.64.0.12");
-    env::set_var("REMOTETOOL_STANDALONE_INSTALLED", standalone_installed);
+/// The environment the tool runs in: a scratch home and data folder, and the
+/// test switches. It is handed to each copy of the tool that is started, never
+/// set on this process, whose environment every thread shares.
+type ToolEnv = Vec<(&'static str, OsString)>;
+
+fn tool_env(home: &Path, data: &Path, folder: &Path, standalone_installed: &str) -> ToolEnv {
+    vec![
+        ("HOME", home.into()),
+        ("CFFIXED_USER_HOME", home.into()),
+        ("REMOTETOOL_HOME", home.into()),
+        ("REMOTETOOL_DATA_FOLDER", data.into()),
+        ("REMOTETOOL_TOOL_FOLDER", folder.into()),
+        ("REMOTETOOL_AGENT_COMMAND", "".into()),
+        ("REMOTETOOL_FAKE_STATUS", "paired".into()),
+        ("REMOTETOOL_TAILSCALE_ADDRESS", "100.64.0.12".into()),
+        (
+            "REMOTETOOL_STANDALONE_INSTALLED",
+            standalone_installed.into(),
+        ),
+    ]
 }
 
 pub fn end_to_end_active(
@@ -263,9 +274,9 @@ pub fn end_to_end_active(
     fs::create_dir_all(&home).map_err(|e| format!("mkdir home: {e}"))?;
     fs::create_dir_all(&data).map_err(|e| format!("mkdir data: {e}"))?;
 
-    apply_tool_env(&home, &data, folder, "0");
+    let env = tool_env(&home, &data, folder, "0");
 
-    let link = Link::spawn(&[program.to_string_lossy().into_owned()], &data)
+    let link = Link::spawn_with_env(&[program.to_string_lossy().into_owned()], &data, env)
         .map_err(|e| format!("spawn tool: {e}"))?;
     let run = Run::new(
         link,
@@ -544,9 +555,9 @@ pub fn end_to_end_coexistence(folder: &Path, scratch: &Path) -> Result<Vec<Strin
     )
     .map_err(|e| format!("write settings.json: {e}"))?;
 
-    apply_tool_env(&home, &data, folder, "1");
+    let env = tool_env(&home, &data, folder, "1");
 
-    let link = Link::spawn(&[program.to_string_lossy().into_owned()], &data)
+    let link = Link::spawn_with_env(&[program.to_string_lossy().into_owned()], &data, env)
         .map_err(|e| format!("spawn tool: {e}"))?;
     let run = Run::new(
         link,
@@ -672,12 +683,13 @@ pub fn run(args: &[String]) -> i32 {
     let data_dir = scratch.join("data");
     let _ = fs::create_dir_all(&home);
     let _ = fs::create_dir_all(&data_dir);
-    apply_tool_env(&home, &data_dir, &folder, "0");
+    let env = tool_env(&home, &data_dir, &folder, "0");
 
     let mut failed = 0;
     let val_out = Command::new(&validate_bin)
         .arg("validate")
         .arg(&folder)
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .output();
     match val_out {
         Ok(o) => {
@@ -697,7 +709,7 @@ pub fn run(args: &[String]) -> i32 {
         }
     }
 
-    let conf_code = conformance_rs_lib::check(&folder);
+    let conf_code = conformance_rs_lib::check_with_env(&folder, &env);
     println!("--- conformance: exit {conf_code}");
     if conf_code != 0 {
         failed += 1;

@@ -140,6 +140,14 @@
           ML Kit GenAI Text-to-Speech engine and voice models.
         -->
         <package android:name="com.google.android.tts" />
+        <!--
+          The phone-mirroring app grid (mirror/MirrorHomeActivity) lists the
+          phone's launchable apps; from API 30 that needs this intent declared.
+        -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
     </queries>
 
     <application
@@ -202,6 +210,23 @@
                 <data android:scheme="vitruvian-remote" />
             </intent-filter>
         </activity>
+
+        <!--
+          Phone mirroring's home screen: the Mac opens it on the hidden second
+          screen scrcpy creates, with am start and the display id (docs/phone-mirror.md).
+          exported="true" because ADB's shell user can only start exported
+          activities; it only lists and opens launchable apps. No LAUNCHER
+          entry: it is not an app of its own on the phone.
+        -->
+        <activity
+            android:name=".mirror.MirrorHomeActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="Phone apps"
+            android:resizeableActivity="true"
+            android:taskAffinity="dev.vitruvian.remote.mirror"
+            android:windowSoftInputMode="adjustResize" />
 
         <!--
           Android Share Sheet target: shares files to ~/Downloads, opens

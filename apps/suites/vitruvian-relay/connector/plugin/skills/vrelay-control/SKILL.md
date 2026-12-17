@@ -31,6 +31,9 @@ person, at a terminal.
 - `pause` stops remote access at once: no tools are visible and every call is
   refused. A command that is already running is not stopped. Pause whenever the
   person asks, and whenever something looks wrong. It is safe to repeat.
+- An agent that reaches this Mac through the relay has a `shutdown` tool that
+  does the same as `pause` (remote access off, kept across a restart; the Mac
+  keeps running). Like `pause`, it is only ever a way to turn access off.
 - There is no tool to turn remote access back on, on purpose: pausing is the
   person's kill switch, and an agent (one that has read hostile text, say) must
   not be able to undo it. Resuming is `vrelay resume` in a terminal, run by the
