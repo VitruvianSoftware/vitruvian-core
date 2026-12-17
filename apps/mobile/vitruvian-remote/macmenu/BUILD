@@ -180,6 +180,10 @@ rust_test(
     env = {
         "MANIFEST_PATH": "$(rootpath built/remote/vitruvian-tool.json)",
         "VALIDATE_BIN": "$(rootpath //packages/vitruvian-sdk:vitruvian-tool)",
+        # The app's time limits, five times over: beside builds and other
+        # tests one answer took past two seconds in 16 runs of 20. A tool
+        # that never answers still fails. See packages/vitruvian-sdk/README.md.
+        "VITRUVIAN_CONFORMANCE_TIME_SCALE": "5",
     },
     tags = [
         "block-network",
