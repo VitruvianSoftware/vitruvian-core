@@ -492,6 +492,20 @@ fn build_apk(
 mod tests {
     use super::*;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     const XML: &str = r#"<WatchFace>
   <UserConfigurations>
     <ListConfiguration
@@ -654,7 +668,7 @@ mod tests {
 
     #[test]
     fn find_build_tools_empty_dir() {
-        let tmp = std::env::temp_dir().join("test-bt-empty");
+        let tmp = scratch_dir("test-bt-empty");
         let bt = tmp.join("build-tools");
         let _ = fs::create_dir_all(&bt);
         assert!(find_latest_build_tools(tmp.to_str().unwrap()).is_none());
@@ -663,7 +677,7 @@ mod tests {
 
     #[test]
     fn find_build_tools_picks_latest() {
-        let tmp = std::env::temp_dir().join("test-bt-pick");
+        let tmp = scratch_dir("test-bt-pick");
         let bt = tmp.join("build-tools");
         for v in &["33.0.1", "35.0.0", "34.0.0"] {
             let _ = fs::create_dir_all(bt.join(v));
@@ -675,7 +689,7 @@ mod tests {
 
     #[test]
     fn find_platform_jar_picks_latest() {
-        let tmp = std::env::temp_dir().join("test-pj-pick");
+        let tmp = scratch_dir("test-pj-pick");
         let plat = tmp.join("platforms");
         for v in &["android-33", "android-35", "android-34"] {
             let dir = plat.join(v);
@@ -689,7 +703,7 @@ mod tests {
 
     #[test]
     fn find_platform_jar_missing_jar_skipped() {
-        let tmp = std::env::temp_dir().join("test-pj-skip");
+        let tmp = scratch_dir("test-pj-skip");
         let plat = tmp.join("platforms");
         let _ = fs::create_dir_all(plat.join("android-35"));
         // No android.jar inside
