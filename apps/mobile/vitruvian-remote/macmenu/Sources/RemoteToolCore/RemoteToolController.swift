@@ -42,8 +42,10 @@ public final class RemoteToolController: @unchecked Sendable {
         public static let openLog = "openLog"
         public static let pingPhone = "pingPhone"
         public static let ringPhone = "ringPhone"
+        public static let mirrorPhone = "mirrorPhone"
         public static let shareFileToPhone = "shareFileToPhone"
         public static let shareFinderSelection = "shareFinderSelection"
+        public static let shareUrlToPhone = "shareUrlToPhone"
         public static let toggleClipboardSync = "toggleClipboardSync"
         public static let silenceIncomingCall = "silenceIncomingCall"
         public static let togglePauseOnCall = "togglePauseOnCall"
@@ -58,8 +60,10 @@ public final class RemoteToolController: @unchecked Sendable {
             openLog,
             pingPhone,
             ringPhone,
+            mirrorPhone,
             shareFileToPhone,
             shareFinderSelection,
+            shareUrlToPhone,
             toggleClipboardSync,
             silenceIncomingCall,
             togglePauseOnCall,
@@ -81,6 +85,7 @@ public final class RemoteToolController: @unchecked Sendable {
     private var presenterOverlay: PresenterOverlayWindow?
     private let pickShareFile: @Sendable () -> URL?
     private let resolveFinderOrClipboardFiles: @Sendable () -> [URL]
+    private let readClipboardString: @Sendable () -> String?
     private let saveDownloadedFile: @Sendable (String, Data) -> URL?
     private let pollSnapshot: @Sendable () -> StatusSnapshot
     private let resolveTailscaleAddress: @Sendable () -> String?
@@ -90,6 +95,27 @@ public final class RemoteToolController: @unchecked Sendable {
     private let terminateStandaloneApp: @Sendable () -> Void
     private let trashStandaloneAppBundle: @Sendable () -> Void
     private var liveLock: LiveLock?
+    /// Hands a mirrored phone notification to the extension's loop, which
+    /// posts it as a banner (`postPhoneBanner`); main.swift sets it.
+    public var phoneBannerSink: (@Sendable (PhoneNotificationItem) -> Void)?
+    /// What each recent banner opens, by its number. Read and written on the
+    /// extension's loop only.
+    private var bannerTargets: [String: PhoneNotificationItem] = [:]
+    private var bannerOrder: [String] = []
+    private var bannerCount = 0
+    public static let maxBannerTargets = 64
+    /// Phone mirroring (docs/phone-mirror.md); its log sits beside the agent's.
+    /// Under the fake status the tests use, it finds no scrcpy, so pressing
+    /// Mirror Phone in a test never reaches a real phone (on 2026-12-16 the
+    /// conformance checker's tap opened two real mirror windows).
+    public private(set) lazy var mirror: PhoneMirror = {
+        let findsNothing: @Sendable (String) -> URL? = { _ in nil }
+        return PhoneMirror(
+            logURL: profile.logURL.deletingLastPathComponent().appendingPathComponent("vitruvian-remote-mirror.log"),
+            findTool: mirrorFindsTools ? nil : findsNothing
+        )
+    }()
+    private let mirrorFindsTools: Bool
 
     public private(set) var section: RemotePages.SettingsSection = .general
     public private(set) var activeQR: RemotePages.ActiveQRSession?
@@ -132,6 +158,8 @@ public final class RemoteToolController: @unchecked Sendable {
     public private(set) var ruleMirrorDraft: Bool = true
     public private(set) var rulePauseMediaDraft: Bool = false
     public private(set) var ruleMuteMacDraft: Bool = false
+    public private(set) var shareUrlDraft: String = ""
+    public private(set) var phoneKeyboardDraft: String = ""
     private var lastStatusSent: RemotePages.StatusMark?
 
     public init(
@@ -146,6 +174,7 @@ public final class RemoteToolController: @unchecked Sendable {
         clipboardWatcher: ClipboardWatcher? = nil,
         pickShareFile: (@Sendable () -> URL?)? = nil,
         resolveFinderOrClipboardFiles: (@Sendable () -> [URL])? = nil,
+        readClipboardString: (@Sendable () -> String?)? = nil,
         saveDownloadedFile: (@Sendable (String, Data) -> URL?)? = nil,
         pollSnapshot: (@Sendable () -> StatusSnapshot)? = nil,
         resolveTailscaleAddress: @escaping @Sendable () -> String? = QRPairing.tailscaleAddress,
@@ -153,8 +182,10 @@ public final class RemoteToolController: @unchecked Sendable {
         checkStandaloneInstalled: (@Sendable () -> Bool)? = nil,
         checkStandaloneAppBundleExists: (@Sendable () -> Bool)? = nil,
         terminateStandaloneApp: @escaping @Sendable () -> Void = RemoteToolController.defaultTerminateStandaloneApp,
-        trashStandaloneAppBundle: @escaping @Sendable () -> Void = RemoteToolController.defaultTrashStandaloneAppBundle
+        trashStandaloneAppBundle: @escaping @Sendable () -> Void = RemoteToolController.defaultTrashStandaloneAppBundle,
+        mirrorFindsTools: Bool = true
     ) {
+        self.mirrorFindsTools = mirrorFindsTools
         self.profile = profile
         let resolvedAppProfile = appProfile ?? .app(home: home)
         self.appProfile = resolvedAppProfile
@@ -170,6 +201,7 @@ public final class RemoteToolController: @unchecked Sendable {
         self.macEventsSubscriber = MacEventsSubscriber(baseURL: resolvedContinuity.baseURL, tokenURL: profile.tokenURL)
         self.pickShareFile = pickShareFile ?? RemoteToolController.defaultPickShareFile
         self.resolveFinderOrClipboardFiles = resolveFinderOrClipboardFiles ?? RemoteToolController.defaultResolveFinderOrClipboardFiles
+        self.readClipboardString = readClipboardString ?? { NSPasteboard.general.string(forType: .string) }
         self.saveDownloadedFile = saveDownloadedFile ?? RemoteToolController.defaultSaveDownloadedFile
         let client = AgentClient(binaryURL: profile.agentBinaryURL)
         self.pollSnapshot = pollSnapshot ?? { client.snapshotSync() }
@@ -361,7 +393,8 @@ public final class RemoteToolController: @unchecked Sendable {
             pollSnapshot: pollFn,
             resolveTailscaleAddress: tsFn,
             resolveLanAddress: lanFn,
-            checkStandaloneInstalled: standaloneFn
+            checkStandaloneInstalled: standaloneFn,
+            mirrorFindsTools: (env["REMOTETOOL_FAKE_STATUS"] ?? "").isEmpty
         )
     }
 
@@ -455,6 +488,12 @@ public final class RemoteToolController: @unchecked Sendable {
                         let pct = (obj["percent"] as? Int) ?? 0
                         self.notice = "\(name) battery low (\(pct)%)."
                     }
+                } else if eventName == "notification.posted" {
+                    guard self.settingsStore.load().phoneBanners,
+                          let item = try? JSONDecoder().decode(PhoneNotificationItem.self, from: data),
+                          !item.ongoing
+                    else { return }
+                    self.phoneBannerSink?(item)
                 } else if eventName == "clipboard.image" {
                     if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                        let sha = obj["sha256"] as? String,
@@ -467,7 +506,52 @@ public final class RemoteToolController: @unchecked Sendable {
         }
     }
 
+    /// Posts a mirrored phone notification as a notice with a macOS banner;
+    /// a click on the banner taps `phoneBanner_<n>` on the island panel, which
+    /// opens it in the phone mirror. Call it on the extension's loop.
+    public func postPhoneBanner(_ item: PhoneNotificationItem, app: App) throws {
+        let banner = registerBanner(item)
+        try app.showNotice(banner.title, detail: banner.detail, icon: "iphone", system: true, tap: banner.tap)
+    }
+
+    /// Remembers what a new banner opens and gives back what it shows: the
+    /// app and title, the text, and the block its click taps. The newest
+    /// `maxBannerTargets` are kept; an older banner's click says it is too old.
+    public func registerBanner(_ item: PhoneNotificationItem) -> (title: String, detail: String?, tap: NoticeTap) {
+        bannerCount += 1
+        let token = String(bannerCount)
+        bannerTargets[token] = item
+        bannerOrder.append(token)
+        while bannerOrder.count > Self.maxBannerTargets {
+            bannerTargets.removeValue(forKey: bannerOrder.removeFirst())
+        }
+        let source = item.app.isEmpty ? item.package : item.app
+        let title = item.title.isEmpty ? source : "\(source): \(item.title)"
+        return (title, item.text.isEmpty ? nil : item.text,
+                NoticeTap(panel: Self.islandPanelID, block: RemotePages.Block.phoneBannerPrefix + token))
+    }
+
+    /// The notification a banner opens, by the block its click tapped.
+    public func bannerTarget(forBlock block: String) -> PhoneNotificationItem? {
+        guard block.hasPrefix(RemotePages.Block.phoneBannerPrefix) else { return nil }
+        return bannerTargets[String(block.dropFirst(RemotePages.Block.phoneBannerPrefix.count))]
+    }
+
+    /// Opens a phone notification in the mirror, starting it if need be: the
+    /// notification itself when the phone can, its app otherwise.
+    func openInMirror(_ item: PhoneNotificationItem) -> String {
+        let comms = commsClient
+        let key = item.key
+        return mirror.openApp(package: item.package, appName: item.app,
+                              pairedModel: lastSnapshot.phone?.device?.model) { display in
+            if case .success = comms.openNotification(key: key, displayID: display) { return true }
+            return false
+        }.message
+    }
+
     public func stop() {
+        // A mirror window outliving the extension would be one nothing can close.
+        mirror.stop()
         macEventsSubscriber.stop()
         Task { @MainActor [weak self] in
             self?.presenterOverlay?.hideImmediately()
@@ -566,7 +650,10 @@ public final class RemoteToolController: @unchecked Sendable {
             rulePackageDraft: rulePackageDraft,
             ruleMirrorDraft: ruleMirrorDraft,
             rulePauseMediaDraft: rulePauseMediaDraft,
-            ruleMuteMacDraft: ruleMuteMacDraft
+            ruleMuteMacDraft: ruleMuteMacDraft,
+            mirroring: mirror.isRunning,
+            shareUrlDraft: shareUrlDraft,
+            phoneKeyboardDraft: phoneKeyboardDraft
         )
     }
 
@@ -974,10 +1061,49 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = err.userMessage
             }
 
+        case RemotePages.Block.islandMirrorPhone:
+            notice = mirror.start(pairedModel: lastSnapshot.phone?.device?.model).message
+
+        case RemotePages.Block.islandShowPhoneApps:
+            notice = mirror.showApps().message
+
+        case RemotePages.Block.islandStopMirroring:
+            mirror.stop()
+            notice = "Stopped mirroring."
+
+        case RemotePages.Block.islandMirrorPairField:
+            if event.kind == .submit, let text = event.text {
+                if let pairing = PhoneMirrorPlan.parsePairing(text) {
+                    notice = mirror.pair(hostPort: pairing.hostPort, code: pairing.code).message
+                } else {
+                    notice = "Type the address with its port and the six-digit code, like 192.168.1.20:37123 123456."
+                }
+            }
+
         case RemotePages.Block.islandRingPhone:
             switch continuityClient.ringPhone(action: "start") {
             case .success:
                 notice = "Ringing paired phone."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandSelectPhonePrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandSelectPhonePrefix.count))
+            switch continuityClient.setPrimaryPhone(deviceId: deviceId) {
+            case .success(let updated):
+                lastSnapshot = StatusSnapshot(
+                    state: lastSnapshot.state,
+                    health: lastSnapshot.health,
+                    phone: updated,
+                    tailnetReachable: lastSnapshot.tailnetReachable,
+                    latestPhoneApp: lastSnapshot.latestPhoneApp,
+                    findMac: lastSnapshot.findMac,
+                    pauseMusic: lastSnapshot.pauseMusic,
+                    inhibit: lastSnapshot.inhibit
+                )
+                let name = updated.device?.name ?? updated.device?.model ?? deviceId
+                notice = "Switched active phone to \(name)."
             case .failure(let err):
                 notice = err.userMessage
             }
@@ -1002,9 +1128,71 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = err.userMessage
             }
 
+        case RemotePages.Block.islandShareUrlField:
+            if let text = event.text {
+                shareUrlDraft = text
+            }
+            if event.kind == .submit {
+                submitShareURLToPhone()
+            }
+
+        case RemotePages.Block.islandShareUrlSubmit:
+            submitShareURLToPhone()
+
+        case RemotePages.Block.islandPhoneKeyboardField:
+            if let text = event.text {
+                phoneKeyboardDraft = text
+            }
+            if event.kind == .submit {
+                guard !phoneKeyboardDraft.isEmpty else {
+                    notice = "Type text to send to your phone first."
+                    break
+                }
+                sendPhoneKeyboardInput(
+                    text: phoneKeyboardDraft,
+                    clearDraftOnSuccess: true,
+                    successNotice: "Sent text to phone."
+                )
+            }
+
+        case RemotePages.Block.islandPhoneKeyboardSend:
+            guard !phoneKeyboardDraft.isEmpty else {
+                notice = "Type text to send to your phone first."
+                break
+            }
+            sendPhoneKeyboardInput(
+                text: phoneKeyboardDraft,
+                clearDraftOnSuccess: true,
+                successNotice: "Sent text to phone."
+            )
+
+        case RemotePages.Block.islandPhoneKeyboardSendEnter:
+            let draft = phoneKeyboardDraft.isEmpty ? nil : phoneKeyboardDraft
+            sendPhoneKeyboardInput(
+                text: draft,
+                key: "enter",
+                clearDraftOnSuccess: true,
+                successNotice: draft == nil ? "Sent Enter key to phone." : "Sent text + Enter to phone."
+            )
+
+        case RemotePages.Block.islandPhoneKeyboardEnter:
+            sendPhoneKeyboardInput(key: "enter", successNotice: "Sent Enter key to phone.")
+
+        case RemotePages.Block.islandPhoneKeyboardBackspace:
+            sendPhoneKeyboardInput(key: "backspace", successNotice: "Sent Backspace key to phone.")
+
+        case RemotePages.Block.islandPhoneKeyboardClear:
+            sendPhoneKeyboardInput(clear: true, clearDraftOnSuccess: true, successNotice: "Cleared phone field.")
+
         case RemotePages.Block.islandToggleClipboardSync, RemotePages.Block.clipboardSyncToggle:
             if let on = event.isOn {
                 setClipboardSyncEnabled(on)
+            }
+
+        case RemotePages.Block.phoneBannersToggle:
+            if let on = event.isOn {
+                _ = try? settingsStore.update { $0.phoneBanners = on }
+                notice = on ? "Phone notifications will show on this Mac." : "Phone notifications won't show on this Mac."
             }
 
         case RemotePages.Block.pauseOnCallToggle:
@@ -1281,9 +1469,23 @@ public final class RemoteToolController: @unchecked Sendable {
                 notice = err.userMessage
             }
 
+        case let b where b.hasPrefix(RemotePages.Block.islandKdeShareUrlPrefix):
+            let deviceId = String(b.dropFirst(RemotePages.Block.islandKdeShareUrlPrefix.count))
+            let rawClip = readClipboardString() ?? ""
+            guard let validURL = ContinuityClient.extractHTTPURL(from: rawClip) else {
+                notice = "Copy an http:// or https:// URL to your clipboard first."
+                break
+            }
+            switch slice4Client.shareUrlToKdePeer(deviceId: deviceId, url: validURL) {
+            case .success:
+                notice = "Sent \(validURL) to \(deviceId)."
+            case .failure(let err):
+                notice = err.userMessage
+            }
+
         case let b where b.hasPrefix(RemotePages.Block.islandKdePushClipboardPrefix):
             let deviceId = String(b.dropFirst(RemotePages.Block.islandKdePushClipboardPrefix.count))
-            let clipText = NSPasteboard.general.string(forType: .string) ?? ""
+            let clipText = readClipboardString() ?? ""
             let params: [String: Any] = clipText.isEmpty ? [:] : ["content": clipText]
             switch slice4Client.sendKdeAction(deviceId: deviceId, action: "clipboard", params: params) {
             case .success:
@@ -1421,6 +1623,18 @@ public final class RemoteToolController: @unchecked Sendable {
             case .failure(let err):
                 notice = err.userMessage
             }
+
+        case let b where b.hasPrefix(RemotePages.Block.phoneBannerPrefix):
+            if let item = bannerTarget(forBlock: b) {
+                notice = openInMirror(item)
+            } else {
+                notice = "That notification is too old to open; open the app from Show Phone Apps."
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandNotifOpenPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifOpenPrefix.count))
+            guard let idx = Int(idxStr), phoneNotifications.indices.contains(idx) else { return .keep }
+            notice = openInMirror(phoneNotifications[idx])
 
         case let b where b.hasPrefix(RemotePages.Block.islandNotifDismissPrefix):
             let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifDismissPrefix.count))
@@ -1646,6 +1860,13 @@ public final class RemoteToolController: @unchecked Sendable {
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
             }
+        case Command.mirrorPhone:
+            switch mirror.start(pairedModel: lastSnapshot.phone?.device?.model) {
+            case .failed(let why):
+                throw CommandRefused(why)
+            case let outcome:
+                try? app.showMessage(outcome.message, icon: "iphone")
+            }
         case Command.ringPhone:
             switch continuityClient.ringPhone(action: "start") {
             case .success:
@@ -1667,6 +1888,17 @@ public final class RemoteToolController: @unchecked Sendable {
             switch shareFinderOrClipboardToPhone() {
             case .success(let msg):
                 try? app.showMessage(msg, icon: "doc.badge.arrow.up")
+            case .failure(let err):
+                throw CommandRefused(err.userMessage)
+            }
+        case Command.shareUrlToPhone:
+            let copied = readClipboardString() ?? ""
+            guard let validURL = ContinuityClient.extractHTTPURL(from: copied) else {
+                throw CommandRefused("Copy an http:// or https:// URL to your clipboard first.")
+            }
+            switch continuityClient.shareURLToPhone(url: validURL) {
+            case .success:
+                try? app.showMessage("Opened \(validURL) on paired phone", icon: "link")
             case .failure(let err):
                 throw CommandRefused(err.userMessage)
             }
@@ -2057,6 +2289,41 @@ public final class RemoteToolController: @unchecked Sendable {
             return .success("Sent \(first) to paired phone.")
         }
         return .success("Sent \(sentNames.count) files to paired phone (\(sentNames.joined(separator: ", "))).")
+    }
+
+    private func submitShareURLToPhone() {
+        let candidate = shareUrlDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (readClipboardString() ?? "")
+            : shareUrlDraft
+        guard let validURL = ContinuityClient.extractHTTPURL(from: candidate) else {
+            notice = "Enter or copy an http:// or https:// URL first."
+            return
+        }
+        switch continuityClient.shareURLToPhone(url: validURL) {
+        case .success:
+            shareUrlDraft = ""
+            notice = "Opened \(validURL) on paired phone."
+        case .failure(let err):
+            notice = err.userMessage
+        }
+    }
+
+    private func sendPhoneKeyboardInput(
+        text: String? = nil,
+        key: String? = nil,
+        clear: Bool = false,
+        clearDraftOnSuccess: Bool = false,
+        successNotice: String
+    ) {
+        switch continuityClient.sendPhoneKeyboard(text: text, key: key, clear: clear) {
+        case .success:
+            if clearDraftOnSuccess {
+                phoneKeyboardDraft = ""
+            }
+            notice = successNotice
+        case .failure(let err):
+            notice = err.userMessage
+        }
     }
 
     public static func prepareSmsImageAttachment(url: URL) -> Result<RemotePages.SmsComposerAttachment, ContinuityClient.ContinuityError> {

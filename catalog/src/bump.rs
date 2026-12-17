@@ -318,6 +318,16 @@ impl Release for FolderRelease {
 
 // --- Mach-O: which Macs a program runs on --------------------------------------
 
+/// The oldest macOS the app runs on: a copy of `LSMinimumSystemVersion` in
+/// [`APP_INFO`], which `catalog_test` holds equal to that file.
+///
+/// It is here for each extension's `:minos_test`. A test that read the
+/// app's Info.plist would depend on the app's package, and the presubmit
+/// planner wakes a Mac unit for any change in a package its targets reach
+/// (`tools/pipeline/replay/README.md`). A release is still checked against
+/// the file itself, by [`app_oldest_macos`].
+pub const APP_OLDEST_MACOS: macho::Version = (14, 0, 0);
+
 /// `app_oldest_macos(root)`.
 pub fn app_oldest_macos(root: &str) -> Res<macho::Version> {
     let path = pypath::join(root, APP_INFO);

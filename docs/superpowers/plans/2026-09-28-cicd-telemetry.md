@@ -1,4 +1,12 @@
+---
+status: completed
+---
+
 # CI Pipeline Telemetry (Phase 1) Implementation Plan
+
+> **Done.** Phase 1 is built and live; section 8 of the spec says what was built and
+> where it differs. The steps below are kept as they were written, boxes unticked.
+> The `.sh` and `.py` tools they name have since been ported to Rust.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

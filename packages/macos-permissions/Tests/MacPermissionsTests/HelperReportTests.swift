@@ -206,4 +206,25 @@ final class HelperReportTests: XCTestCase {
     func testPreflightOfBogusServiceIsNotGranted() {
         XCTAssertNotEqual(TCCPreflight.status(service: "kTCCServiceBogusForTest"), .granted)
     }
+
+    func testFoldersReportGrantedWhenHelperHasFullDiskAccess() {
+        let report = HelperPermissionReport(services: [
+            .init(service: "full_disk_access", status: "granted"),
+            .init(service: "downloads_folder", status: "not_determined"),
+            .init(service: "desktop_folder", status: "denied"),
+            .init(service: "camera", status: "not_determined"),
+        ])
+        XCTAssertEqual(report.status(for: .downloadsFolder), .granted)
+        XCTAssertEqual(report.status(for: .desktopFolder), .granted)
+        XCTAssertEqual(report.status(for: .documentsFolder), .granted)
+        XCTAssertEqual(report.status(for: .camera), .notDetermined)
+
+        let ungranted = HelperPermissionReport(services: [
+            .init(service: "full_disk_access", status: "not_determined"),
+            .init(service: "downloads_folder", status: "not_determined"),
+            .init(service: "desktop_folder", status: "denied"),
+        ])
+        XCTAssertEqual(ungranted.status(for: .downloadsFolder), .notDetermined)
+        XCTAssertEqual(ungranted.status(for: .desktopFolder), .denied)
+    }
 }

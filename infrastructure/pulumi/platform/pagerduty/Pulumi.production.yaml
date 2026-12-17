@@ -66,15 +66,24 @@ config:
   # controller), Sentry, the databases (CloudNativePG) and the apps. The free
   # plan includes service dependencies and business services.
   vitruvian-pagerduty:dependencies:
-    - {service: ci, dependsOn: [cluster]}
-    - {service: sentry, dependsOn: [cluster]}
+    - {service: tailnet, dependsOn: [cluster]}
+    - {service: ingress, dependsOn: [cluster]}
     - {service: data, dependsOn: [cluster]}
-    - {service: apps, dependsOn: [cluster]}
+    - {service: grafana, dependsOn: [tailnet, ingress, data, cluster]}
+    - {service: argocd, dependsOn: [tailnet, ingress, cluster]}
+    - {service: sentry, dependsOn: [tailnet, ingress, data, cluster]}
+    - {service: umami, dependsOn: [tailnet, ingress, data, cluster]}
+    - {service: k8s-api, dependsOn: [tailnet, cluster]}
+    - {service: backstage, dependsOn: [ingress, data, cluster]}
+    - {service: relay, dependsOn: [ingress, data, cluster]}
+    - {service: zitadel, dependsOn: [ingress, data, cluster]}
+    - {service: apps, dependsOn: [tailnet, ingress, data, cluster]}
+    - {service: ci, dependsOn: [tailnet, cluster]}
   vitruvian-pagerduty:businessServices:
     - key: homelab
       name: Vitruvian homelab
       description: Everything the dev-local cluster runs, from CI to the apps. Impacted whenever one of its services has an incident.
-      dependsOn: [cluster, data, apps, sentry, ci]
+      dependsOn: [cluster, data, apps, tailnet, ingress, grafana, argocd, sentry, umami, k8s-api, backstage, relay, zitadel, ci]
   vitruvian-pagerduty:services:
     - key: sentry
       name: Sentry
@@ -100,3 +109,30 @@ config:
     - key: ci
       name: CI / delivery
       description: GitHub Actions failures on main, stuck approvals, merge-queue bypasses and exported-mirror failures, from notify-ci-issues
+    - key: tailnet
+      name: Headscale / Tailnet
+      description: Headscale control plane and tailnet connectivity on the dev-local k3s cluster
+    - key: ingress
+      name: Ingress & Edge
+      description: Ingress controllers, certificates and edge routing for the dev-local k3s cluster
+    - key: grafana
+      name: Grafana
+      description: Grafana dashboards on the dev-local k3s cluster
+    - key: argocd
+      name: Argo CD
+      description: Argo CD API and UI on the dev-local k3s cluster
+    - key: umami
+      name: Umami Analytics
+      description: Umami analytics on the dev-local k3s cluster
+    - key: k8s-api
+      name: Kubernetes API
+      description: Kubernetes API server of the dev-local k3s cluster
+    - key: backstage
+      name: Backstage
+      description: Backstage developer portal on the dev-local k3s cluster
+    - key: relay
+      name: Vitruvian Relay
+      description: Vitruvian Relay service on the dev-local k3s cluster
+    - key: zitadel
+      name: Zitadel Auth
+      description: Zitadel authentication service on the dev-local k3s cluster

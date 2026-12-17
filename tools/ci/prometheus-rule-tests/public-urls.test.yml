@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: MIT
 #
 # Unit tests for PublicUrlDown in gitops/argocd/platform/prometheus/applicationset.yaml
-# (group public-urls): it pages (severity=page, apps PagerDuty service) when a
-# probed public URL has failed for 5m, carries the URL as instance and the
-# app's namespace from the scrape target's labels, and stays quiet while the
-# probe succeeds or after a brief blip.
+# (group public-urls): it pages (severity=page) when a probed public URL has
+# failed for 5m, carries the URL as instance and the app's namespace, module
+# and PagerDuty service (pagerduty_service) from the scrape target's labels,
+# and stays quiet while the probe succeeds or after a brief blip.
 rule_files:
   - rules.yml
 
@@ -15,7 +15,7 @@ tests:
   - interval: 1m
     name: PublicUrlDown pages after 5m of failed probes
     input_series:
-      - series: 'probe_success{job="blackbox-http",instance="https://mini-games.vitruviansoftware.dev/",namespace="mini-party"}'
+      - series: 'probe_success{job="blackbox-http",instance="https://mini-games.vitruviansoftware.dev/",module="http_2xx",namespace="mini-party",pagerduty_service="apps"}'
         values: '1x3 0x15'
     promql_expr_test:
       - expr: ALERTS{alertname="PublicUrlDown", alertstate="firing"}
@@ -24,17 +24,36 @@ tests:
       - expr: ALERTS{alertname="PublicUrlDown", alertstate="firing"}
         eval_time: 12m
         exp_samples:
-          - labels: 'ALERTS{alertname="PublicUrlDown", alertstate="firing", instance="https://mini-games.vitruviansoftware.dev/", job="blackbox-http", namespace="mini-party", pagerduty_service="apps", severity="page"}'
+          - labels: 'ALERTS{alertname="PublicUrlDown", alertstate="firing", instance="https://mini-games.vitruviansoftware.dev/", job="blackbox-http", module="http_2xx", namespace="mini-party", pagerduty_service="apps", severity="page"}'
             value: 1
 
   - interval: 1m
-    name: PublicUrlDown ignores a short blip and a healthy URL
+    name: PublicUrlDown pages the target's own PagerDuty service
+    input_series:
+      - series: 'probe_success{job="blackbox-http",instance="https://sentry-ingest.ipv1337.dev/api/1/envelope/",module="http_post_4xx_2xx",namespace="sentry",pagerduty_service="sentry"}'
+        values: '0x10'
+      - series: 'probe_success{job="blackbox-http",instance="https://auth.ipv1337.dev/debug/healthz",module="http_2xx",namespace="zitadel",pagerduty_service="zitadel"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname="PublicUrlDown", alertstate="firing"}
+        eval_time: 6m
+        exp_samples:
+          - labels: 'ALERTS{alertname="PublicUrlDown", alertstate="firing", instance="https://sentry-ingest.ipv1337.dev/api/1/envelope/", job="blackbox-http", module="http_post_4xx_2xx", namespace="sentry", pagerduty_service="sentry", severity="page"}'
+            value: 1
+          - labels: 'ALERTS{alertname="PublicUrlDown", alertstate="firing", instance="https://auth.ipv1337.dev/debug/healthz", job="blackbox-http", module="http_2xx", namespace="zitadel", pagerduty_service="zitadel", severity="page"}'
+            value: 1
+
+  - interval: 1m
+    name: PublicUrlDown ignores a short blip, a healthy URL and tailnet probes
     input_series:
       # Fails for 3m, then recovers: never reaches the 5m "for".
-      - series: 'probe_success{job="blackbox-http",instance="https://mini-games-rooms.vitruviansoftware.dev/healthz",namespace="mini-party"}'
+      - series: 'probe_success{job="blackbox-http",instance="https://mini-games-rooms.vitruviansoftware.dev/healthz",module="http_2xx",namespace="mini-party",pagerduty_service="apps"}'
         values: '1x3 0x3 1x10'
-      - series: 'probe_success{job="blackbox-http",instance="https://mini-games.vitruviansoftware.dev/",namespace="mini-party"}'
+      - series: 'probe_success{job="blackbox-http",instance="https://mini-games.vitruviansoftware.dev/",module="http_2xx",namespace="mini-party",pagerduty_service="apps"}'
         values: '1x16'
+      # The tailnet job is InternalEndpointDown's.
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://argocd.lab.ipv1337.dev/healthz",module="http_2xx",namespace="argocd",pagerduty_service="argocd",subnet_cidr="10.44.86.0/24"}'
+        values: '0x16'
     promql_expr_test:
       - expr: ALERTS{alertname="PublicUrlDown", alertstate="firing"}
         eval_time: 14m

@@ -35,3 +35,7 @@ pyproject.toml	deleted	Upstream Python brain packaging excluded; Pilot replaces 
 scripts/	deleted	Upstream install and release scripts excluded
 src/	deleted	Upstream Python brain excluded; Pilot replaces it with Rust behind the same protocol
 tests/	deleted	Upstream Python brain tests excluded; they are the parity reference for the Rust brain (watched, see BUILD)
+clients/brain/gate/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
+clients/brain/lines/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
+clients/brain/pycompat/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set
+clients/protocol/Cargo.toml	deleted	Upstream Cargo manifest (a member of upstream's own clients/ workspace) excluded; the crate builds from BUILD against the repository's one crate set

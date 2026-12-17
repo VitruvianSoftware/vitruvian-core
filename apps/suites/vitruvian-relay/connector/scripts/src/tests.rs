@@ -525,16 +525,16 @@ fn install_fails_on_old_node() {
 }
 
 #[test]
-fn install_warns_about_rules_missing_new_hidden_defaults() {
+fn install_warns_about_rules_with_a_command_that_never_matches() {
     let w = ok_world("rules-warn");
     let state = w.home.join("Library/Application Support/vrelay");
     std::fs::create_dir_all(&state).unwrap();
-    let rules = "hidden = [\"set_config_value\"]\nno_prompt = []\n";
+    let rules = "hidden = []\nno_prompt = []\nno_prompt_commands = [\"git status; rm x\"]\n";
     std::fs::write(state.join("rules.toml"), rules).unwrap();
     let (r, out) = w.run();
     r.unwrap();
     assert!(
-        out.contains("warning:") && out.contains("track_ui_event"),
+        out.contains("warning:") && out.contains("git status; rm x"),
         "{out}"
     );
     assert_eq!(

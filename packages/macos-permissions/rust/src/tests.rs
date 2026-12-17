@@ -190,3 +190,57 @@ fn the_real_calls_answer() {
     let p = responsible_path().expect("a responsible process");
     assert!(p.is_absolute(), "{}", p.display());
 }
+
+#[test]
+fn full_disk_access_covers_folder_services() {
+    for service in [
+        Service::DesktopFolder,
+        Service::DocumentsFolder,
+        Service::DownloadsFolder,
+    ] {
+        assert!(service.is_covered_by_full_disk_access());
+        // Already granted directly: no need to fall back to Full Disk Access.
+        assert_eq!(
+            folder_code_with_full_disk_access(Some(service), Some(0), || panic!(
+                "should not check FDA"
+            )),
+            Some(0)
+        );
+        // Not asked, denied, or unknown directly: Full Disk Access covers it.
+        for direct in [Some(2), Some(1), None] {
+            assert_eq!(
+                folder_code_with_full_disk_access(Some(service), direct, || Some(0)),
+                Some(0)
+            );
+            assert_eq!(
+                folder_code_with_full_disk_access(Some(service), direct, || Some(1)),
+                direct
+            );
+            assert_eq!(
+                folder_code_with_full_disk_access(Some(service), direct, || None),
+                direct
+            );
+        }
+    }
+
+    for service in [
+        Service::FullDiskAccess,
+        Service::Accessibility,
+        Service::ScreenCapture,
+        Service::Microphone,
+        Service::Camera,
+    ] {
+        assert!(!service.is_covered_by_full_disk_access());
+        assert_eq!(
+            folder_code_with_full_disk_access(Some(service), Some(2), || panic!(
+                "should not check FDA"
+            )),
+            Some(2)
+        );
+    }
+
+    assert_eq!(
+        folder_code_with_full_disk_access(None, Some(2), || panic!("should not check FDA")),
+        Some(2)
+    );
+}

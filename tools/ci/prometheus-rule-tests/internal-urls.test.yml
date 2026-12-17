@@ -1,0 +1,85 @@
+# Copyright (c) 2026 VitruvianSoftware
+# SPDX-License-Identifier: MIT
+#
+# Unit tests for the internal-urls group in
+# gitops/argocd/platform/prometheus/applicationset.yaml: probes of the
+# *.lab.ipv1337.dev services and the Kubernetes API sent over the tailnet
+# (blackbox-tailnet job).
+#
+# InternalEndpointDown pages after 3m of failed probes while the probe's
+# subnet route is served, passing the target's pagerduty_service on. While
+# that route is down it stands down and InternalEndpointDownViaTailnet warns
+# instead (HeadscaleSubnetRouteDown is the page). A probe with no subnet_cidr
+# (k8s-api) and a missing route metric never hold the page back.
+rule_files:
+  - rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    name: InternalEndpointDown pages while the route is served
+    input_series:
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://grafana.lab.ipv1337.dev/api/health",module="http_2xx",namespace="grafana",pagerduty_service="grafana",subnet_cidr="10.44.86.0/24"}'
+        values: '1x2 0x10'
+      - series: 'headscale_subnet_route_serving{cidr="10.44.86.0/24"}'
+        values: '1x12'
+    promql_expr_test:
+      # 0 from minute 3: pending until minute 6.
+      - expr: ALERTS{alertname=~"InternalEndpointDown.*", alertstate="firing"}
+        eval_time: 5m
+        exp_samples: []
+      - expr: ALERTS{alertname=~"InternalEndpointDown.*", alertstate="firing"}
+        eval_time: 7m
+        exp_samples:
+          - labels: 'ALERTS{alertname="InternalEndpointDown", alertstate="firing", instance="https://grafana.lab.ipv1337.dev/api/health", job="blackbox-tailnet", module="http_2xx", namespace="grafana", pagerduty_service="grafana", severity="page", subnet_cidr="10.44.86.0/24"}'
+            value: 1
+
+  - interval: 1m
+    name: A dead subnet route warns instead of paging, except for k8s-api
+    input_series:
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://argocd.lab.ipv1337.dev/healthz",module="http_2xx",namespace="argocd",pagerduty_service="argocd",subnet_cidr="10.44.86.0/24"}'
+        values: '0x10'
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://k8s-api.lab.ipv1337.dev:6443/livez",module="k8s_api_livez",namespace="default",pagerduty_service="k8s-api"}'
+        values: '0x10'
+      - series: 'headscale_subnet_route_serving{cidr="10.44.86.0/24"}'
+        values: '0x10'
+      # The other route is fine; it must not hold anything back.
+      - series: 'headscale_subnet_route_serving{cidr="192.168.86.0/24"}'
+        values: '1x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname=~"InternalEndpointDown.*", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="InternalEndpointDown", alertstate="firing", instance="https://k8s-api.lab.ipv1337.dev:6443/livez", job="blackbox-tailnet", module="k8s_api_livez", namespace="default", pagerduty_service="k8s-api", severity="page"}'
+            value: 1
+          - labels: 'ALERTS{alertname="InternalEndpointDownViaTailnet", alertstate="firing", instance="https://argocd.lab.ipv1337.dev/healthz", job="blackbox-tailnet", module="http_2xx", namespace="argocd", pagerduty_service="argocd", severity="warning", subnet_cidr="10.44.86.0/24"}'
+            value: 1
+
+  - interval: 1m
+    name: A missing route metric does not hold the page back
+    input_series:
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://umami.lab.ipv1337.dev/api/heartbeat",module="http_2xx",namespace="umami",pagerduty_service="umami",subnet_cidr="10.44.86.0/24"}'
+        values: '0x10'
+    promql_expr_test:
+      - expr: ALERTS{alertname=~"InternalEndpointDown.*", alertstate="firing"}
+        eval_time: 5m
+        exp_samples:
+          - labels: 'ALERTS{alertname="InternalEndpointDown", alertstate="firing", instance="https://umami.lab.ipv1337.dev/api/heartbeat", job="blackbox-tailnet", module="http_2xx", namespace="umami", pagerduty_service="umami", severity="page", subnet_cidr="10.44.86.0/24"}'
+            value: 1
+
+  - interval: 1m
+    name: A short blip and a public probe stay quiet
+    input_series:
+      # Fails for 2m, then recovers: never reaches the 3m "for".
+      - series: 'probe_success{job="blackbox-tailnet",instance="https://sentry.lab.ipv1337.dev/_health/",module="http_2xx",namespace="sentry",pagerduty_service="sentry",subnet_cidr="10.44.86.0/24"}'
+        values: '1x2 0x2 1x8'
+      # A public probe is PublicUrlDown's job, not this group's.
+      - series: 'probe_success{job="blackbox-http",instance="https://stats.vitruviansoftware.dev/script.js",module="http_2xx",namespace="umami",pagerduty_service="umami"}'
+        values: '0x12'
+      - series: 'headscale_subnet_route_serving{cidr="10.44.86.0/24"}'
+        values: '1x12'
+    promql_expr_test:
+      - expr: ALERTS{alertname=~"InternalEndpointDown.*", alertstate="firing"}
+        eval_time: 10m
+        exp_samples: []

@@ -6,12 +6,17 @@ import os.log
 import UserNotifications
 import VitruvianAtriumCore
 import VitruvianAtriumDesign
+import VitruvianToolProtocol
 
 package enum Notifier {
     package static let whatsAppOrganizerUndoActionIdentifier =
         "com.vitruviansoftware.vitruvian.notification.whatsapp-organizer.undo"
     private static let whatsAppOrganizerTransactionKey =
         "com.vitruviansoftware.vitruvian.notification.whatsapp-organizer.transaction"
+    /// A tool notice's click target, in its notification's `userInfo`.
+    private static let toolNoticeToolKey = "com.vitruviansoftware.vitruvian.notification.tool"
+    private static let toolNoticePanelKey = "com.vitruviansoftware.vitruvian.notification.tool.panel"
+    private static let toolNoticeBlockKey = "com.vitruviansoftware.vitruvian.notification.tool.block"
     private static let whatsAppOrganizerCategoryIdentifier =
         "com.vitruviansoftware.vitruvian.notification.whatsapp-organizer"
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "atrium",
@@ -52,6 +57,29 @@ package enum Notifier {
         post(title: title, body: body,
              categoryIdentifier: whatsAppOrganizerCategoryIdentifier,
              userInfo: [whatsAppOrganizerTransactionKey: transactionID.uuidString])
+    }
+
+    /// A tool's notice that a click hands back to the tool (`notify.notice.tap`).
+    package static func postToolNotice(title: String, body: String, tool: String, tap: NoticeTap) {
+        post(title: title, body: body, categoryIdentifier: nil, userInfo: toolNoticeUserInfo(tool: tool, tap: tap))
+    }
+
+    /// The tool and tap a click on a tool notice's notification names; nil
+    /// for any other notification, and for an action other than the click.
+    package static func toolNoticeTap(from response: UNNotificationResponse) -> (tool: String, tap: NoticeTap)? {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier else { return nil }
+        return toolNoticeTap(userInfo: response.notification.request.content.userInfo)
+    }
+
+    package static func toolNoticeTap(userInfo: [AnyHashable: Any]) -> (tool: String, tap: NoticeTap)? {
+        guard let tool = userInfo[toolNoticeToolKey] as? String,
+              let panel = userInfo[toolNoticePanelKey] as? String,
+              let block = userInfo[toolNoticeBlockKey] as? String else { return nil }
+        return (tool, NoticeTap(panel: panel, block: block))
+    }
+
+    package static func toolNoticeUserInfo(tool: String, tap: NoticeTap) -> [AnyHashable: Any] {
+        [toolNoticeToolKey: tool, toolNoticePanelKey: tap.panel, toolNoticeBlockKey: tap.block]
     }
 
     package static func whatsAppOrganizerTransactionID(from response: UNNotificationResponse) -> UUID? {

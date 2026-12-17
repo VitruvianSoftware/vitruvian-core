@@ -966,6 +966,9 @@ mod live_tests {
 
     #[test]
     fn a_status_push_updates_the_snapshot_and_notifies_listeners() {
+        // RoborockVacuum::new with no cache file works out the default cache
+        // path from HOME, so keep with_isolated_home from changing it mid-test.
+        let _env = crate::env_read_lock();
         let creds = Credentials::new("me@example.com", Map::new());
         let vac = RoborockVacuum::new(creds, None, None);
         let seen = Arc::new(Mutex::new(Vec::new()));

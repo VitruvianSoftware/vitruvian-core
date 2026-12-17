@@ -37,7 +37,9 @@ pub mod jsonc;
 pub mod keys;
 pub mod link;
 pub mod mcp;
+pub mod panel_tools;
 pub mod permissions;
+pub mod phone;
 pub mod privacy;
 pub mod proc;
 pub mod prompt;
@@ -45,6 +47,7 @@ pub mod redact;
 pub mod relaunch;
 pub mod rules;
 pub mod secrets;
+pub mod shutdown;
 pub mod state;
 pub mod status;
 pub mod stopping;
@@ -62,6 +65,8 @@ mod jsonc_tests;
 mod mcp_tests;
 #[cfg(test)]
 mod permissions_tests;
+#[cfg(test)]
+mod phone_tests;
 #[cfg(test)]
 mod privacy_tests;
 #[cfg(test)]

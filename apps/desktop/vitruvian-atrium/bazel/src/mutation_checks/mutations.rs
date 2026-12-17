@@ -136,8 +136,8 @@ pub const MUTATIONS: &[Mutation] = &[
         name: "the app forgets a name of the protocol",
         group: "tool-runtime",
         relative: "Sources/VitruvianAtrium/Services/Platform/External/ExternalToolStore.swift",
-        before: "                                                                  .richRows, .composer, .pinnedBars,\n                                                                  .messageMarkdown, .imagePreview]\n",
-        after: "                                                                  .richRows, .composer, .pinnedBars,\n                                                                  .messageMarkdown]\n",
+        before: "                                                                  .richRows, .composer, .pinnedBars,\n                                                                  .messageMarkdown, .imagePreview, .noticeTap]\n",
+        after: "                                                                  .richRows, .composer, .pinnedBars,\n                                                                  .messageMarkdown, .imagePreview]\n",
         diagnostic: "the app has or knows every feature of the protocol, each once",
     },
     Mutation {

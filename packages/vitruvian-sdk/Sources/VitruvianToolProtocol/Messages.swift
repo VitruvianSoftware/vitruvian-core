@@ -92,6 +92,11 @@ public enum ProtocolFeature: String, CaseIterable, Sendable {
     /// and optional `preview` on `UIEventResult`: a picture shown large. An
     /// app without it draws no picture in a message and shows no preview.
     case imagePreview = "ui.imagePreview"
+    /// Optional `tap` on `notify/notice`: when the person clicks the macOS
+    /// notification, the app sends `ui/event` with that panel and block and
+    /// the event `tap`, whether or not the panel is open. An app without it
+    /// posts the notification and tells the tool nothing on a click.
+    case noticeTap = "notify.notice.tap"
 }
 
 /// Every message of the protocol, by its name on the link. From `ui/open`
@@ -339,12 +344,29 @@ public struct NotifyNoticeParams: Codable, Equatable, Sendable {
     public let detail: String?
     /// True: also a macOS notification. Nil is false.
     public let system: Bool?
+    /// What a click on the macOS notification tells the tool
+    /// (`ProtocolFeature.noticeTap`). Nil: nothing.
+    public let tap: NoticeTap?
 
-    public init(icon: String, title: String, detail: String? = nil, system: Bool? = nil) {
+    public init(icon: String, title: String, detail: String? = nil, system: Bool? = nil, tap: NoticeTap? = nil) {
         self.icon = icon
         self.title = title
         self.detail = detail
         self.system = system
+        self.tap = tap
+    }
+}
+
+/// The `ui/event` a click on a notice's macOS notification sends: `tap` on
+/// `block` of `panel`. The panel need not be open; the answer's page is
+/// drawn only if it is.
+public struct NoticeTap: Codable, Equatable, Sendable {
+    public let panel: String
+    public let block: String
+
+    public init(panel: String, block: String) {
+        self.panel = panel
+        self.block = block
     }
 }
 
