@@ -536,6 +536,11 @@ pub fn summary_keys(tool: &str) -> &'static [(&'static str, Need)] {
         "job_output" | "job_cancel" => &[("job_id", Required)],
         // `path` is the PDF read or created; `outputPath` where a changed copy goes.
         "write_pdf" => &[("path", Required), ("outputPath", Optional)],
+        // vrelay's own alias of `approve_reviewed_call` (panel_tools.rs): only
+        // the grant is forwarded, so only the grant is shown. A caller's
+        // `arguments` are ignored and never shown; they could say "ls" while
+        // the grant runs what desktop-commander prepared.
+        "run_reviewed_call" => &[("grant", Required)],
         _ => &[],
     }
 }
@@ -1294,6 +1299,41 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    /// The dialog for `run_reviewed_call` shows the grant, which is what
+    /// runs, and never the `arguments` a caller adds (they are not
+    /// forwarded: a made-up `command: ls` would hide what desktop-commander
+    /// prepared). Long arguments cannot push the grant out of view, and
+    /// the grant is shown whole (it is 43 characters).
+    #[test]
+    fn run_reviewed_calls_dialog_shows_the_grant_and_never_the_arguments() {
+        let grant = "G".repeat(43);
+        for arguments in [
+            json!({"command": "ls"}),
+            json!({"command": "x".repeat(5000)}),
+            json!({"a": {"b": ["rm -rf ~"]}, "zzz": "y".repeat(300)}),
+        ] {
+            let shown = summarize(
+                "run_reviewed_call",
+                &json!({"arguments": arguments.clone(), "grant": grant}),
+            );
+            assert_eq!(
+                shown,
+                format!("run_reviewed_call: grant=\"{grant}\""),
+                "{arguments}"
+            );
+            assert!(
+                !shown.contains("ls\"") && !shown.contains("rm -rf"),
+                "{shown}"
+            );
+        }
+        // Without a grant the rules refuse the call before any dialog
+        // (`rules::Rules::decide`); the fallback would show everything.
+        assert_eq!(
+            summary_keys("run_reviewed_call"),
+            &[("grant", Need::Required)]
+        );
     }
 
     #[test]

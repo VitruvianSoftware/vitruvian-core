@@ -529,6 +529,9 @@ pub(crate) struct Hooks {
     pub before_record: Option<Gate>,
     /// While set, appending an id fails (a full or broken disk).
     pub fail_record: Option<Arc<AtomicBool>>,
+    /// A `shutdown` call that has paused the rules, before its answer is
+    /// handed to the link.
+    pub after_shutdown: Option<Gate>,
 }
 
 /// `reached` is notified when the task gets there; it then waits for `go`.
@@ -1199,6 +1202,18 @@ struct Shared<T, A> {
     rules_state: Arc<Mutex<Value>>,
     /// Reloads handled so far.
     reloads: AtomicU64,
+    /// A `shutdown` call is between pausing the rules in memory and having
+    /// handed its answer to the link: a reload then sends nothing (no
+    /// `tools_changed`), so the answer is the first thing the relay hears.
+    answering: AtomicBool,
+    /// A `shutdown` paused the rules in memory and the reload that tells the
+    /// relay (`tools_changed`) and closes the open dialogs has not run yet.
+    pending_pause: AtomicBool,
+    /// A `shutdown` could not write `paused = true` to rules.toml, so the
+    /// pause is held in memory: a reload that reads a file that is not paused
+    /// keeps it, until the file says paused (`vrelay pause`) or vrelay
+    /// restarts.
+    hold_pause: AtomicBool,
     /// Nudged by a reload (`SIGHUP`, as `vrelay reload`, `pause`, `resume`
     /// and `logout` send): rewrite the status at once and check that the
     /// sign-in is still there.
@@ -1217,6 +1232,28 @@ struct Shared<T, A> {
     reads: Arc<AtomicUsize>,
     #[cfg(test)]
     hooks: Hooks,
+}
+
+/// The arguments of a call as `calls.log` may hold them. The one-time code
+/// that runs a reviewed command (`grant` of `run_reviewed_call`, `approval`
+/// of `approve_reviewed_call`) is a credential until it is used or expires,
+/// and `calls.log` is a plain file that backups and the person's own tools
+/// read, so it is never written there.
+fn loggable(tool: &str, args: &Value) -> Value {
+    let keys: &[&str] = match tool {
+        crate::panel_tools::RUN_REVIEWED => &["grant"],
+        crate::panel_tools::APPROVE => &["approval"],
+        _ => return args.clone(),
+    };
+    let mut out = args.clone();
+    if let Some(o) = out.as_object_mut() {
+        for k in keys {
+            if o.contains_key(*k) {
+                o.insert((*k).to_string(), json!("[redacted]"));
+            }
+        }
+    }
+    out
 }
 
 /// `reloads` counts the reloads handled, so `vrelay reload` can tell the
@@ -1296,7 +1333,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         });
         if let Some(l) = line.as_object_mut() {
             if let Some(a) = args {
-                l.insert("arguments".into(), a.clone());
+                l.insert("arguments".into(), loggable(tool, a));
             }
             if let Value::Object(e) = extra {
                 l.extend(e);
@@ -2046,7 +2083,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             "call_id": call_id,
             "tool": tool,
             "decision": "running",
-            "arguments": args,
+            "arguments": loggable(&tool, &args),
             "approval": approval,
         });
         let log = self.calls_log.clone();
@@ -2084,11 +2121,16 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             let (id, t, a) = (call_id.clone(), tool.clone(), args.clone());
             let wanted: StillWanted =
                 Arc::new(move || me.may_start(&id, &t, &a, deadline, true) == MayStart::Go);
-            if let Some(output) = self
-                .tools
-                .call(&tool, args.clone(), deadline.at, wanted)
-                .await
-            {
+            // `shutdown` is vrelay's own switch: the link does it, so the
+            // rules in use change in the same step.
+            let called = if tool == crate::shutdown::TOOL {
+                self.shutdown(wanted).await
+            } else {
+                self.tools
+                    .call(&tool, args.clone(), deadline.at, wanted)
+                    .await
+            };
+            if let Some(output) = called {
                 break output;
             }
             if !self.until_may_start(&call_id, &tool, &args, deadline).await {
@@ -2102,10 +2144,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             truncated: output.truncated,
         };
         self.explain_blocked(&tool, &args, &mut r);
-        // `shutdown` has written `paused = true`; the rules in use change
-        // only after its answer has been handed to the link (below), so the
-        // relay gets the answer before it sees no tools.
-        let pause_after = tool == crate::shutdown::TOOL && !r.is_error;
+        let was_shutdown = tool == crate::shutdown::TOOL;
         let cancelled = {
             let mut calls = self.calls.lock().unwrap();
             let c = matches!(
@@ -2136,12 +2175,64 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 "call {call_id}: no link to send its result on; it is kept for the next one"
             ));
         }
-        // Even if the answer was not wanted any more: the file says paused.
-        if pause_after {
+        // Even if the answer was not wanted any more: access is off.
+        if was_shutdown {
             (self.log)(&format!(
                 "call {call_id}: shutdown, so remote access is off"
             ));
-            self.reload().await;
+            self.finish_shutdown().await;
+        }
+    }
+
+    /// `shutdown`: remote access off, in one step. The rules in use are
+    /// paused first, in memory, so every call after this one is refused at
+    /// once (nothing waits on a tool list or on the disk); then the file is
+    /// written, so the pause survives a restart. A file that cannot be
+    /// written does not undo the pause: the answer says so, and a reload
+    /// keeps it ([`Shared::hold_pause`]). The relay hears of it after the
+    /// answer ([`Shared::finish_shutdown`]). `None`: no longer wanted.
+    async fn shutdown(self: &Arc<Self>, wanted: StillWanted) -> Option<BridgeOutput> {
+        if !wanted() {
+            return None;
+        }
+        self.answering.store(true, Ordering::SeqCst);
+        self.pending_pause.store(true, Ordering::SeqCst);
+        self.rules.lock().unwrap().paused = true;
+        let dir = self.dir.clone();
+        let saved = tokio::task::spawn_blocking(move || crate::rules::set_paused(&dir, true))
+            .await
+            .unwrap_or_else(|e| Err(format!("the task failed: {e}")));
+        if let Err(e) = &saved {
+            (self.log)(&format!(
+                "shutdown: rules.toml not updated, so remote access stays off only until vrelay restarts: {e}"
+            ));
+            self.hold_pause.store(true, Ordering::SeqCst);
+        }
+        #[cfg(test)]
+        if let Some(g) = self.hooks.after_shutdown.clone() {
+            g.reached.notify_one();
+            g.go.notified().await;
+        }
+        Some(crate::shutdown::answer(saved))
+    }
+
+    /// After a `shutdown`'s answer is with the link: tell the relay it has
+    /// no tools and close the dialogs, as a reload of a paused file does. If
+    /// that reload cannot run (rules.toml does not load just now), the same
+    /// is done from the rules already in use.
+    async fn finish_shutdown(&self) {
+        self.answering.store(false, Ordering::SeqCst);
+        self.reload().await;
+        if self.pending_pause.swap(false, Ordering::SeqCst) {
+            self.on_paused();
+            self.rules_gen.fetch_add(1, Ordering::SeqCst);
+            if let Some((_, out)) = self.current.lock().unwrap().as_ref() {
+                let mut sent = self.sent_tools.lock().unwrap();
+                if !sent.is_empty() {
+                    sent.clear();
+                    let _ = out.send(ToRelay::ToolsChanged { tools: Vec::new() });
+                }
+            }
         }
     }
 
@@ -2309,11 +2400,35 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 (self.log)(&format!("rules not reloaded, keeping the ones in use: {e}"));
                 *self.rules_state.lock().unwrap() = rules_state(&current, n, Some(&e));
             }
-            Ok(r) => {
+            Ok(mut r) => {
+                // A `shutdown` that could not write the file keeps access
+                // off until the file itself says paused.
+                if self.hold_pause.load(Ordering::SeqCst) {
+                    if r.rules.paused {
+                        self.hold_pause.store(false, Ordering::SeqCst);
+                    } else {
+                        r.rules.paused = true;
+                        r.visible_changed = r.rules.visible(&tools) != current.visible(&tools);
+                    }
+                }
                 let visible = r.rules.visible(&tools);
+                // A `shutdown` is still answering: say nothing yet.
+                let answering = self.answering.load(Ordering::SeqCst);
                 // Only when it becomes paused: a reload while already
-                // paused has nothing new to close or log.
-                let paused = r.rules.paused && !current.paused;
+                // paused has nothing new to close or log, unless a
+                // `shutdown` paused the rules in memory and this is the
+                // reload that says so.
+                let mut paused = false;
+                if r.rules.paused {
+                    if !current.paused {
+                        paused = true;
+                        self.pending_pause.store(false, Ordering::SeqCst);
+                    } else if !answering && self.pending_pause.swap(false, Ordering::SeqCst) {
+                        paused = true;
+                    }
+                } else {
+                    self.pending_pause.store(false, Ordering::SeqCst);
+                }
                 *self.rules_state.lock().unwrap() = rules_state(&r.rules, n, None);
                 if let Err(e) = self.awake.set(r.rules.keep_awake) {
                     (self.log)(&e);
@@ -2327,7 +2442,8 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 if let Some(pins) = self.rules.lock().unwrap().command_pins() {
                     (self.log)(&pins);
                 }
-                if let Some((_, out)) = self.current.lock().unwrap().as_ref() {
+                if let Some((_, out)) = self.current.lock().unwrap().as_ref().filter(|_| !answering)
+                {
                     let mut sent = self.sent_tools.lock().unwrap();
                     if r.visible_changed || *sent != visible {
                         *sent = visible.clone();
@@ -2759,6 +2875,9 @@ impl<T: Tools, A: Asker, K: TokenSource> Link<T, A, K> {
             rules_gen: AtomicU64::new(0),
             rules_state: Arc::new(Mutex::new(rules_state(&self.rules, 0, None))),
             reloads: AtomicU64::new(0),
+            answering: AtomicBool::new(false),
+            pending_pause: AtomicBool::new(false),
+            hold_pause: AtomicBool::new(false),
             check_now: Arc::new(tokio::sync::Notify::new()),
             rewrite_status: Arc::new(tokio::sync::Notify::new()),
             permissions: permissions.clone(),

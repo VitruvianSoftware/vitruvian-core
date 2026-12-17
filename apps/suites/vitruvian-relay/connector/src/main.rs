@@ -411,23 +411,20 @@ fn cmd_run(cfg: &Config) -> Result<()> {
         // Background jobs, decided by the rules as start_process is.
         // `shutdown` (remote access off, as `vrelay pause`), and the two tools
         // only a panel calls (`run_reviewed_call`, `track_ui_event`).
-        tools: Arc::new(shutdown::WithShutdown::new(
-            Arc::new(jobs::WithJobs::new(
-                Arc::new(diagnostics::WithDiagnostics::new(
-                    Arc::new(panel_tools::WithPanelTools::new(Arc::new(
-                        courier::WithCourier::new(bridge.clone(), courier.clone()),
-                    ))),
-                    Arc::new(diagnostics::Diagnostics {
-                        dir: cfg.dir.clone(),
-                        log_dir: cfg.log_dir.clone(),
-                        store: secrets::for_dir(&cfg.dir),
-                        clock: Arc::new(now_unix),
-                    }),
-                )),
-                jobs.clone(),
+        tools: Arc::new(shutdown::WithShutdown::new(Arc::new(jobs::WithJobs::new(
+            Arc::new(diagnostics::WithDiagnostics::new(
+                Arc::new(panel_tools::WithPanelTools::new(Arc::new(
+                    courier::WithCourier::new(bridge.clone(), courier.clone()),
+                ))),
+                Arc::new(diagnostics::Diagnostics {
+                    dir: cfg.dir.clone(),
+                    log_dir: cfg.log_dir.clone(),
+                    store: secrets::for_dir(&cfg.dir),
+                    clock: Arc::new(now_unix),
+                }),
             )),
-            cfg.dir.clone(),
-        )),
+            jobs.clone(),
+        )))),
         asker: Arc::new(Dialog),
         tokens: Arc::new(FileTokens::new(cfg.clone())),
         rules,

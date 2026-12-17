@@ -580,6 +580,13 @@ allowed_folders = ["~"]
 /// says: `shutdown` (it only ever turns remote access off, the safe way) and
 /// `track_ui_event` (a panel recording a click, which stays on this Mac).
 /// `hidden` and `paused` still refuse them.
+///
+/// Matched exactly, unlike `hidden` (which ignores case and spaces): a near
+/// miss such as `Shutdown` is no tool of vrelay's, so it falls through to the
+/// ordinary rules and asks first, the safe direction (as with `no_prompt`).
+/// Names reach [`Rules::decide`] as the relay sent them, not normalised, and
+/// the tool layers match exactly too, so such a name would not run as
+/// `shutdown` whatever the rules said.
 const NEVER_ASKS: &[&str] = &[crate::shutdown::TOOL, crate::panel_tools::TRACK];
 
 /// The refusal for a path outside `allowed_folders`.
@@ -1033,6 +1040,16 @@ impl Rules {
             if self.is_hidden(tool) {
                 return Decision::Refuse("this tool is not available remotely");
             }
+            // The dialog shows the grant and nothing else (`prompt.rs`), and
+            // the call is forwarded as the grant alone: one without a grant
+            // is refused here, not asked about.
+            if !args
+                .get("grant")
+                .and_then(Value::as_str)
+                .is_some_and(|g| !g.is_empty())
+            {
+                return Decision::Refuse("run_reviewed_call needs a grant");
+            }
             return self.decide(t, args);
         }
         if self.paused {
@@ -1264,6 +1281,11 @@ pub fn file_warnings(dir: &Path) -> Vec<String> {
 
 /// The tools [`DEFAULT_RULES`] hides that `rules` does not (by the same
 /// test calls use, [`Rules::is_hidden`]).
+///
+/// The defaults hide nothing now, so this finds nothing today. It stays for
+/// the next default that hides a tool: `file_warnings` then tells a person
+/// whose edited file lacks it, as it did for the old defaults. Its logic is
+/// tested with a default that does hide one ([`missing_hidden`]).
 pub fn missing_default_hidden(rules: &Rules) -> Vec<String> {
     let defaults: Rules = toml::from_str(DEFAULT_RULES).expect("the default rules parse");
     missing_hidden(&defaults, rules)
@@ -1491,10 +1513,11 @@ mod tests {
         assert_eq!(shown, want);
         assert_eq!(shown.len(), 30);
         assert!(r.hidden.is_empty());
-        // None is refused outright either: each runs or asks first.
+        // None is refused outright either: each runs or asks first (the
+        // review's run needs the grant it is called with).
         for t in &shown {
             assert!(
-                !matches!(r.decide(t, &json!({})), Decision::Refuse(_)),
+                !matches!(r.decide(t, &json!({"grant": "g"})), Decision::Refuse(_)),
                 "{t}"
             );
         }
@@ -1686,6 +1709,63 @@ mod tests {
                 Decision::Run | Decision::PromptsOff
             ));
         }
+    }
+
+    /// The never-ask guard matches the exact name. A near miss is no tool of
+    /// vrelay's: it asks first like any unknown tool (the safe direction),
+    /// and the tool layers would not run it as `shutdown` anyway. `hidden`
+    /// still ignores case and spaces, so a person's `shutdown` there hides
+    /// every spelling.
+    #[test]
+    fn a_near_miss_of_a_never_ask_name_asks_first() {
+        let r = defaults();
+        for t in [
+            "Shutdown",
+            " shutdown",
+            "SHUTDOWN",
+            "Track_UI_Event",
+            "track_ui_event ",
+        ] {
+            assert_eq!(r.decide(t, &json!({})), Decision::AskFirst, "{t:?}");
+        }
+        let mut hides = defaults();
+        hides.hidden = vec!["shutdown".into(), "track_ui_event".into()];
+        for t in ["Shutdown", " shutdown", "Track_UI_Event"] {
+            assert!(
+                matches!(hides.decide(t, &json!({})), Decision::Refuse(_)),
+                "{t:?}"
+            );
+            assert!(hides.visible(&[tool(t)]).is_empty(), "{t:?}");
+        }
+    }
+
+    /// The dialog for `run_reviewed_call` shows the grant and nothing a caller
+    /// made up, so a call with no usable grant is refused before any dialog.
+    #[test]
+    fn run_reviewed_call_without_a_grant_is_refused_not_asked() {
+        let r = defaults();
+        for args in [
+            json!({}),
+            json!({"grant": ""}),
+            json!({"grant": 5}),
+            json!({"grant": null}),
+            json!({"arguments": {"command": "ls"}}),
+            json!(null),
+        ] {
+            assert!(
+                matches!(r.decide("run_reviewed_call", &args), Decision::Refuse(_)),
+                "{args}"
+            );
+        }
+        assert_eq!(
+            r.decide("run_reviewed_call", &json!({"grant": "g"})),
+            Decision::AskFirst
+        );
+        // approve_reviewed_call itself is unchanged.
+        assert_eq!(
+            r.decide("approve_reviewed_call", &json!({})),
+            Decision::AskFirst
+        );
     }
 
     /// `run_reviewed_call` is decided exactly as `approve_reviewed_call`,

@@ -5233,10 +5233,53 @@ async fn hiding_start_process_hides_and_refuses_job_start() {
 
 // ------------------------------------- shutdown and the panel tools
 
+/// The tool side for the shutdown tests: `inner`'s tools, but its list can
+/// wait at a gate (a slow Courier or desktop-commander) and corrupt
+/// rules.toml first (someone editing it at that moment).
+struct ListHook {
+    inner: Arc<FakeTools>,
+    gate: Mutex<Option<Gate>>,
+    corrupt: Mutex<Option<PathBuf>>,
+}
+
+impl ListHook {
+    fn new(inner: Arc<FakeTools>) -> Arc<ListHook> {
+        Arc::new(ListHook {
+            inner,
+            gate: Mutex::new(None),
+            corrupt: Mutex::new(None),
+        })
+    }
+}
+
+impl Tools for ListHook {
+    async fn list(&self) -> Vec<ToolDef> {
+        if let Some(path) = self.corrupt.lock().unwrap().take() {
+            std::fs::write(path, "paused = [").unwrap();
+        }
+        let g = self.gate.lock().unwrap().clone();
+        if let Some(g) = g {
+            g.reached.notify_one();
+            g.go.notified().await;
+        }
+        self.inner.list().await
+    }
+
+    fn call(
+        &self,
+        tool: &str,
+        args: Value,
+        deadline: Instant,
+        wanted: StillWanted,
+    ) -> impl Future<Output = Option<BridgeOutput>> + Send {
+        self.inner.call(tool, args, deadline, wanted)
+    }
+}
+
 /// `shutdown` (what the plugin's `pause` does, asked for by the relay): the
-/// answer is delivered first, then the running vrelay is paused (the relay
-/// is told it now sees no tools), `paused = true` is on disk, and later
-/// calls are refused. It never opens a dialog, with prompts on.
+/// answer is delivered first, then the relay is told it now sees no tools,
+/// `paused = true` is on disk, and later calls are refused. It never opens a
+/// dialog, with prompts on.
 #[tokio::test(flavor = "multi_thread")]
 async fn shutdown_answers_first_then_pauses_and_never_asks() {
     let mut relay = FakeRelay::start().await;
@@ -5246,10 +5289,7 @@ async fn shutdown_answers_first_then_pauses_and_never_asks() {
     assert_eq!(p.rules.prompts, crate::rules::Prompts::On);
     let asker = p.asker.clone();
     let inner = p.tools.clone();
-    let tools = Arc::new(crate::shutdown::WithShutdown::new(
-        inner.clone(),
-        dir.clone(),
-    ));
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(inner.clone()));
     let _run = start_with(&dir, &relay.url(), p, tools);
     let (mut c, hello) = relay.welcome().await;
     assert!(
@@ -5268,12 +5308,17 @@ async fn shutdown_answers_first_then_pauses_and_never_asks() {
     let said = text(&r);
     assert!(said.contains("vrelay resume"), "{said}");
     assert!(said.contains("keeps running"), "{said}");
+    assert!(!said.contains("until vrelay restarts"), "{said}");
     match c.recv().await {
         ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
         other => panic!("{other:?}"),
     }
     // It stays: on disk (a restart comes up paused), and nothing runs now.
-    assert!(crate::rules::load_quietly(&dir).unwrap().paused);
+    // Only that line changed.
+    assert_eq!(
+        std::fs::read_to_string(crate::rules::rules_path(&dir)).unwrap(),
+        crate::rules::DEFAULT_RULES.replace("paused = false", "paused = true")
+    );
     c.call("s2", "read_file", json!({"path": "/a"}));
     assert!(text(&c.result().await).contains("paused"));
     // Asking again while paused is refused like everything else, not run.
@@ -5286,6 +5331,37 @@ async fn shutdown_answers_first_then_pauses_and_never_asks() {
     assert_eq!(ran["approval"], "no_prompt");
 }
 
+/// Edits in rules.toml stay, and a file that was already paused is left as
+/// it was: only the `paused` line is ever written.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_keeps_the_persons_edits_and_is_safe_to_repeat() {
+    for already in [false, true] {
+        let mut relay = FakeRelay::start().await;
+        let dir = registered(&format!("l-shutdown-edits-{already}"));
+        let mut edited =
+            crate::rules::DEFAULT_RULES.replace("prompts = \"on\"", "prompts = \"off\" # mine");
+        if already {
+            edited = edited.replace("paused = false", "paused = true");
+        }
+        std::fs::write(crate::rules::rules_path(&dir), &edited).unwrap();
+        let mut p = parts();
+        p.rules = crate::rules::load(&dir).unwrap();
+        // Paused in the file but running: as after a `vrelay pause` whose
+        // reload has not reached this process yet.
+        p.rules.paused = false;
+        let tools = Arc::new(crate::shutdown::WithShutdown::new(p.tools.clone()));
+        let _run = start_with(&dir, &relay.url(), p, tools);
+        let (mut c, _) = relay.welcome().await;
+        c.call("s1", "shutdown", json!({}));
+        assert!(!c.result().await.is_error);
+        assert_eq!(
+            std::fs::read_to_string(crate::rules::rules_path(&dir)).unwrap(),
+            edited.replace("paused = false", "paused = true"),
+            "already paused: {already}"
+        );
+    }
+}
+
 /// A person who hid `shutdown` takes it out of the list, and a call is
 /// refused: nothing is written.
 #[tokio::test(flavor = "multi_thread")]
@@ -5294,10 +5370,7 @@ async fn a_hidden_shutdown_is_not_listed_or_run() {
     let dir = registered("l-shutdown-hidden");
     let mut p = parts();
     p.rules.hidden.push("shutdown".into());
-    let tools = Arc::new(crate::shutdown::WithShutdown::new(
-        p.tools.clone(),
-        dir.clone(),
-    ));
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(p.tools.clone()));
     let _run = start_with(&dir, &relay.url(), p, tools);
     let (mut c, hello) = relay.welcome().await;
     assert!(!hello.tools.iter().any(|t| t.name == "shutdown"));
@@ -5308,6 +5381,188 @@ async fn a_hidden_shutdown_is_not_listed_or_run() {
         "{r:?}"
     );
     assert!(!dir.join("rules.toml").exists());
+}
+
+/// Review 1: the rules in use are paused when the call returns, not when a
+/// reload gets round to it. Here the reload waits on a slow tool list; a
+/// call that arrives meanwhile is refused at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_while_the_tool_list_is_slow_is_refused_after_shutdown() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-slow");
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let inner = p.tools.clone();
+    let hook = ListHook::new(inner.clone());
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(hook.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let g = gate();
+    *hook.gate.lock().unwrap() = Some(g.clone());
+    c.call("s1", "shutdown", json!({}));
+    assert!(!c.result().await.is_error);
+    // The reload after the answer is now stuck listing tools.
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .unwrap();
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    let r = c.result().await;
+    assert!(r.is_error && text(&r).contains("paused"), "{r:?}");
+    assert_eq!(inner.count(), 0, "the call ran");
+    // Let the list finish: the relay then hears it has no tools.
+    g.go.notify_one();
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Review 1: a reload that fails (rules.toml is broken just then) does not
+/// undo the pause: later calls are still refused, and the relay still hears
+/// it has no tools.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_failed_reload_after_shutdown_leaves_the_pause_in_place() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-reload-fails");
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let inner = p.tools.clone();
+    let hook = ListHook::new(inner.clone());
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(hook.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    // Corrupted after the write, as the reload lists tools.
+    *hook.corrupt.lock().unwrap() = Some(crate::rules::rules_path(&dir));
+    c.call("s1", "shutdown", json!({}));
+    assert!(!c.result().await.is_error);
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(
+        std::fs::read_to_string(crate::rules::rules_path(&dir)).unwrap(),
+        "paused = ["
+    );
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    let r = c.result().await;
+    assert!(r.is_error && text(&r).contains("paused"), "{r:?}");
+    assert_eq!(inner.count(), 0);
+}
+
+/// Review 1: a reload (`SIGHUP`, `vrelay reload`) between the pause and the
+/// answer being handed to the link sends nothing: the answer is the first
+/// thing the relay hears, then the news about the tools.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_reload_before_the_shutdown_answer_sends_nothing_first() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-sighup");
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let g = gate();
+    p.hooks.after_shutdown = Some(g.clone());
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(p.tools.clone()));
+    let run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    c.call("s1", "shutdown", json!({}));
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .unwrap();
+    // The file says paused and so do the rules in use: a reload now.
+    let before = crate::status::reloads(&dir, now_unix());
+    run.reload.send(()).await.unwrap();
+    assert_eq!(
+        tokio::task::spawn_blocking({
+            let dir = dir.clone();
+            move || crate::status::wait_for_reload(&dir, before, WAIT)
+        })
+        .await
+        .unwrap(),
+        Ok(true)
+    );
+    c.quiet_for(Duration::from_millis(300)).await;
+    g.go.notify_one();
+    let r = c.result().await;
+    assert_eq!(r.call_id, "s1");
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Review 2: rules.toml cannot be written (it does not load, as when someone
+/// is editing it). Access is still off, in memory, and the answer says so
+/// plainly: until vrelay restarts, and `vrelay pause` makes it permanent.
+/// A reload of a file that is not paused does not turn access back on; the
+/// file saying paused (`vrelay pause`) hands the switch back to the file.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_with_an_unwritable_rules_file_still_turns_access_off() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-shutdown-broken");
+    std::fs::write(crate::rules::rules_path(&dir), "paused = [").unwrap();
+    let mut p = parts();
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::shutdown::WithShutdown::new(inner.clone()));
+    let run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    c.call("s1", "shutdown", json!({}));
+    let r = c.result().await;
+    assert!(!r.is_error, "{r:?}");
+    let said = text(&r);
+    assert!(said.contains("only until vrelay restarts"), "{said}");
+    assert!(said.contains("rules.toml could not be updated"), "{said}");
+    assert!(said.contains("`vrelay pause`"), "{said}");
+    // Nothing was written over the file that did not load.
+    assert_eq!(
+        std::fs::read_to_string(crate::rules::rules_path(&dir)).unwrap(),
+        "paused = ["
+    );
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(tools.is_empty(), "{tools:?}"),
+        other => panic!("{other:?}"),
+    }
+    c.call("s2", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    assert_eq!(inner.count(), 0);
+
+    // A reload, and the wait for the running vrelay to say it handled it
+    // (`vrelay reload` does the same).
+    async fn reloaded(run: &Running, dir: &Path) {
+        // `status.json` is written by a task of its own: let it catch up
+        // with the reloads so far before counting.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let before = crate::status::reloads(dir, now_unix());
+        run.reload.send(()).await.unwrap();
+        assert_eq!(
+            tokio::task::spawn_blocking({
+                let dir = dir.to_path_buf();
+                move || crate::status::wait_for_reload(&dir, before, WAIT)
+            })
+            .await
+            .unwrap(),
+            Ok(true)
+        );
+    }
+    // The person fixes the file, which is not paused: a reload keeps access
+    // off (it is off until vrelay restarts) and the relay hears nothing.
+    std::fs::write(crate::rules::rules_path(&dir), crate::rules::DEFAULT_RULES).unwrap();
+    reloaded(&run, &dir).await;
+    c.quiet_for(Duration::from_millis(200)).await;
+    c.call("s3", "read_file", json!({"path": "/a"}));
+    assert!(text(&c.result().await).contains("paused"));
+    // `vrelay pause` makes it permanent: the file says paused, and the file
+    // is in charge again. `vrelay resume` then turns access on.
+    crate::rules::set_paused(&dir, true).unwrap();
+    reloaded(&run, &dir).await;
+    c.quiet_for(Duration::from_millis(200)).await;
+    crate::rules::set_paused(&dir, false).unwrap();
+    run.reload.send(()).await.unwrap();
+    match c.recv().await {
+        ToRelay::ToolsChanged { tools } => assert!(!tools.is_empty()),
+        other => panic!("{other:?}"),
+    }
+    c.call("s4", "read_file", json!({"path": "/a"}));
+    assert!(!c.result().await.is_error);
 }
 
 /// The panel's tools through the link: `run_reviewed_call` asks first as
@@ -5375,4 +5630,72 @@ async fn a_denied_run_reviewed_call_never_reaches_desktop_commander() {
     c.call("r1", "run_reviewed_call", json!({"grant": "g".repeat(43)}));
     assert!(c.result().await.is_error);
     assert_eq!(inner.count(), 0);
+}
+
+/// Review 3 and 4: the dialog for `run_reviewed_call` shows the grant and no
+/// `arguments` the caller made up, and calls.log never holds the grant of
+/// `run_reviewed_call` or the approval of `approve_reviewed_call`, on any of
+/// the lines a call can leave (running, ran, denied).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_grant_is_shown_in_the_dialog_and_never_written_to_the_log() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-grant-log");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["read_file", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let grant = "Zg9".repeat(14);
+    let approval = "Qw7".repeat(14);
+    let fake = json!({"command": "ls", "pad": "x".repeat(400)});
+
+    // Allowed.
+    c.call(
+        "g1",
+        "run_reviewed_call",
+        json!({"arguments": fake.clone(), "grant": grant}),
+    );
+    assert!(!c.result().await.is_error);
+    let shown = asker.summaries.lock().unwrap().clone();
+    assert_eq!(shown.len(), 1, "{shown:?}");
+    assert!(shown[0].contains(&grant), "{}", shown[0]);
+    assert!(
+        !shown[0].contains("command") && !shown[0].contains("xxxx"),
+        "{}",
+        shown[0]
+    );
+    // What runs is what was shown.
+    assert_eq!(
+        inner.calls.lock().unwrap().last().unwrap().1,
+        json!({"approval": grant})
+    );
+    // approve_reviewed_call, allowed.
+    c.call("g2", "approve_reviewed_call", json!({"approval": approval}));
+    assert!(!c.result().await.is_error);
+    // Denied, for each.
+    *asker.answer.lock().unwrap() = Some(Waited::Deny);
+    c.call("g3", "run_reviewed_call", json!({"grant": grant}));
+    assert!(c.result().await.is_error);
+    c.call("g4", "approve_reviewed_call", json!({"approval": approval}));
+    assert!(c.result().await.is_error);
+
+    until_logged(&dir, "ran").await;
+    let raw = std::fs::read_to_string(dir.join("logs").join("calls.log")).unwrap();
+    assert!(!raw.contains(&grant), "the grant is in calls.log:\n{raw}");
+    assert!(
+        !raw.contains(&approval),
+        "the approval is in calls.log:\n{raw}"
+    );
+    let running: Vec<Value> = log_lines(&dir)
+        .into_iter()
+        .filter(|l| l["decision"] == "running")
+        .collect();
+    assert_eq!(running.len(), 2, "{running:?}");
+    assert_eq!(running[0]["arguments"]["grant"], "[redacted]");
+    assert_eq!(running[1]["arguments"]["approval"], "[redacted]");
+    // Other arguments stay as they were.
+    assert_eq!(running[0]["arguments"]["arguments"], fake);
 }

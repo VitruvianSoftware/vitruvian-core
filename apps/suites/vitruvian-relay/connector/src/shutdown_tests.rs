@@ -15,10 +15,10 @@
 // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 use super::*;
-use crate::rules::{self, Rules};
-use crate::state::test_dir;
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -52,12 +52,12 @@ impl Tools for Inner {
     }
 }
 
-fn with(names: &[&str], dir: PathBuf) -> (WithShutdown<Inner>, Arc<Inner>) {
+fn with(names: &[&str]) -> (WithShutdown<Inner>, Arc<Inner>) {
     let inner = Arc::new(Inner {
         names: names.iter().map(|s| s.to_string()).collect(),
         ..Default::default()
     });
-    (WithShutdown::new(inner.clone(), dir), inner)
+    (WithShutdown::new(inner.clone()), inner)
 }
 
 fn rt() -> tokio::runtime::Runtime {
@@ -81,7 +81,7 @@ fn text(out: &BridgeOutput) -> String {
 
 #[test]
 fn shutdown_is_listed_in_vrelays_own_tools_without_arguments() {
-    let (w, _) = with(&["read_file", TOOL], PathBuf::from("/nonexistent"));
+    let (w, _) = with(&["read_file", TOOL]);
     let tools = rt().block_on(w.list());
     // One, ours, last: an inner tool of the name is replaced.
     assert_eq!(tools.iter().filter(|t| t.name == TOOL).count(), 1);
@@ -118,102 +118,45 @@ fn shutdown_is_listed_in_vrelays_own_tools_without_arguments() {
     }
 }
 
-/// The call writes `paused = true` (what `vrelay pause` does) and says so;
-/// the default rules show the tool and never ask for it, and the file, as
-/// the running vrelay reloads it, shows no tools.
+/// The two answers: both say access is off and the computer keeps running;
+/// only the one with the file saved says it lasts and `vrelay resume` undoes
+/// it. One that could not save says it ends when vrelay restarts and how to
+/// make it permanent. Neither is an error: access is off.
 #[test]
-fn shutdown_pauses_the_rules_on_disk_and_says_what_that_means() {
-    let dir = test_dir("shutdown-call");
-    std::fs::create_dir_all(&dir).unwrap();
-    let (w, inner) = with(&["read_file"], dir.clone());
-    // Before: the default rules, not paused.
-    let r = rules::load(&dir).unwrap();
-    assert!(!r.paused);
-    assert_eq!(r.decide(TOOL, &json!({})), rules::Decision::Run);
-    let out = call(&w, TOOL).unwrap();
-    assert!(!out.is_error, "{}", text(&out));
-    let said = text(&out);
+fn the_answer_says_which_kind_of_off_it_is() {
+    let ok = answer(Ok(()));
+    assert!(!ok.is_error);
+    let said = text(&ok);
     assert!(said.contains("now off"), "{said}");
     assert!(said.contains("vrelay resume"), "{said}");
     assert!(said.contains("keeps running"), "{said}");
-    // On disk, and only that line changed.
-    let after = std::fs::read_to_string(rules::rules_path(&dir)).unwrap();
-    assert_eq!(
-        after,
-        rules::DEFAULT_RULES.replace("paused = false", "paused = true")
-    );
-    let reloaded: Rules = rules::load(&dir).unwrap();
-    assert!(reloaded.paused);
-    let tools = rt().block_on(w.list());
-    assert!(reloaded.visible(&tools).is_empty());
-    assert!(matches!(
-        reloaded.decide("read_file", &json!({"path": "/a"})),
-        rules::Decision::Refuse(_)
-    ));
+    assert!(!said.contains("until vrelay restarts"), "{said}");
+
+    let bad = answer(Err("read rules.toml: busy".into()));
+    assert!(!bad.is_error);
+    let said = text(&bad);
+    assert!(said.contains("now off"), "{said}");
+    assert!(said.contains("only until vrelay restarts"), "{said}");
+    assert!(said.contains("rules.toml could not be updated"), "{said}");
+    assert!(said.contains("read rules.toml: busy"), "{said}");
+    assert!(said.contains("`vrelay pause`"), "{said}");
+    assert!(said.contains("keeps running"), "{said}");
+}
+
+/// The link runs `shutdown` (it owns the rules in use); a call that gets as
+/// far as this layer is refused, so nothing can pause only the file.
+#[test]
+fn a_shutdown_that_reaches_the_tool_layer_is_refused() {
+    let (w, inner) = with(&["read_file"]);
+    let out = call(&w, TOOL).unwrap();
+    assert!(out.is_error);
     assert!(inner.calls.lock().unwrap().is_empty());
 }
 
-/// A call that races a pause finds it already paused: the same answer, the
-/// file unchanged.
 #[test]
-fn shutdown_while_already_paused_changes_nothing() {
-    let dir = test_dir("shutdown-twice");
-    std::fs::create_dir_all(&dir).unwrap();
-    let (w, _) = with(&[], dir.clone());
-    call(&w, TOOL).unwrap();
-    let first = std::fs::read_to_string(rules::rules_path(&dir)).unwrap();
-    let again = call(&w, TOOL).unwrap();
-    assert!(!again.is_error);
-    assert_eq!(
-        std::fs::read_to_string(rules::rules_path(&dir)).unwrap(),
-        first
-    );
-}
-
-/// An edited file keeps its edits: only `paused` changes.
-#[test]
-fn shutdown_keeps_the_persons_edits() {
-    let dir = test_dir("shutdown-edited");
-    std::fs::create_dir_all(&dir).unwrap();
-    let edited = rules::DEFAULT_RULES.replace("prompts = \"on\"", "prompts = \"off\" # mine");
-    std::fs::write(rules::rules_path(&dir), &edited).unwrap();
-    let (w, _) = with(&[], dir.clone());
-    call(&w, TOOL).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(rules::rules_path(&dir)).unwrap(),
-        edited.replace("paused = false", "paused = true")
-    );
-}
-
-/// A file that does not load is not touched, and the answer says access is
-/// still on (never "off" when it is not).
-#[test]
-fn shutdown_that_cannot_write_says_access_is_still_on() {
-    let dir = test_dir("shutdown-broken");
-    std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(rules::rules_path(&dir), "paused = [").unwrap();
-    let (w, _) = with(&[], dir.clone());
-    let out = call(&w, TOOL).unwrap();
-    assert!(out.is_error);
-    assert!(text(&out).contains("still on"), "{}", text(&out));
-    assert!(text(&out).contains("vrelay pause"), "{}", text(&out));
-    assert_eq!(
-        std::fs::read_to_string(rules::rules_path(&dir)).unwrap(),
-        "paused = ["
-    );
-}
-
-#[test]
-fn other_tools_go_through_and_a_call_no_longer_wanted_does_nothing() {
-    let dir = test_dir("shutdown-other");
-    std::fs::create_dir_all(&dir).unwrap();
-    let (w, inner) = with(&["read_file"], dir.clone());
+fn other_tools_go_through_and_a_call_is_not_changed() {
+    let (w, inner) = with(&["read_file"]);
     let out = call(&w, "read_file").unwrap();
     assert!(out.is_error); // the fake's answer
     assert_eq!(*inner.calls.lock().unwrap(), vec!["read_file".to_string()]);
-    assert!(!rules::rules_path(&dir).exists());
-    let soon = Instant::now() + Duration::from_secs(10);
-    let none = rt().block_on(w.call(TOOL, json!({}), soon, Arc::new(|| false)));
-    assert!(none.is_none());
-    assert!(!rules::rules_path(&dir).exists());
 }

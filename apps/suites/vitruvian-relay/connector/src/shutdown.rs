@@ -15,6 +15,8 @@
 // FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 // AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 // LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 
 //! `shutdown`: remote access off, from the relay.
 //!
@@ -24,19 +26,24 @@
 //! itself keeps running, and the person turns access back on with
 //! `vrelay resume`.
 //!
-//! What must hold, and what makes it hold:
-//! - **The answer gets out first.** [`WithShutdown`] only writes the file and
-//!   answers. The running vrelay applies it afterwards, once it has handed
-//!   the answer to the link (`link.rs`, after `run_tool` delivers a result),
-//!   so the relay is never left waiting on a call whose tools just vanished.
-//! - **It sticks.** The file is written before the answer, so a restart
-//!   between the two still comes up paused.
+//! This module lists the tool and words the answers; the link does the
+//! switching (`link.rs`, `Shared::shutdown`), because it owns the rules in
+//! use. What must hold, and what makes it hold:
+//! - **Off in one step.** The rules in use are paused in memory before
+//!   anything slow (the file, a tool list), so no call slips through after
+//!   the answer is decided, and a reload that fails cannot undo it.
+//! - **The answer gets out first.** The relay is told it now has no tools
+//!   only after the answer has been handed to the link, so it is never left
+//!   waiting on a call whose tools just vanished.
+//! - **It sticks, or says it does not.** The file is written, so a restart
+//!   comes up paused. If it cannot be written (someone is editing it), access
+//!   is still off in memory, and the answer says it lasts only until vrelay
+//!   restarts and how to make it permanent ([`answer`]).
 //! - **It is always safe to ask.** Turning access off needs no dialog (the
 //!   rules never ask for it, `Rules::decide`), and doing it twice changes
 //!   nothing. A person may still hide it in `hidden`.
 
 use std::future::Future;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -48,10 +55,30 @@ use crate::link::{StillWanted, Tools};
 
 pub const TOOL: &str = "shutdown";
 
-/// What the call answers once access is off.
+/// What the call answers once access is off and rules.toml says so.
 pub const DONE: &str = "Remote access to this Mac is now off. No tool can reach this Mac \
     until the person runs `vrelay resume` in a terminal on it. The computer itself keeps \
     running; this did not shut it down. A command already running is not stopped.";
+
+/// The answer, given whether `paused = true` could be written to rules.toml.
+/// Access is off either way; the answer says which kind of off it is.
+pub fn answer(saved: std::result::Result<(), String>) -> BridgeOutput {
+    let text = match saved {
+        Ok(()) => DONE.to_string(),
+        Err(e) => format!(
+            "Remote access to this Mac is now off, but only until vrelay restarts: rules.toml \
+             could not be updated ({e}), so the pause is not saved. The person should run \
+             `vrelay pause` on this Mac to make it permanent (and `vrelay resume` to turn \
+             access back on later). No tool can reach this Mac meanwhile. The computer itself \
+             keeps running; this did not shut it down. A command already running is not stopped."
+        ),
+    };
+    BridgeOutput {
+        content: json!([{"type": "text", "text": text}]),
+        is_error: false,
+        truncated: false,
+    }
+}
 
 pub fn tool_def() -> ToolDef {
     ToolDef {
@@ -76,16 +103,15 @@ pub fn tool_def() -> ToolDef {
     }
 }
 
-/// The tools of `inner`, and `shutdown`.
+/// The tools of `inner`, and `shutdown`. The link runs `shutdown` itself, so
+/// a call that reaches this layer is refused.
 pub struct WithShutdown<T> {
     inner: Arc<T>,
-    /// Where rules.toml lives.
-    dir: PathBuf,
 }
 
 impl<T> WithShutdown<T> {
-    pub fn new(inner: Arc<T>, dir: PathBuf) -> WithShutdown<T> {
-        WithShutdown { inner, dir }
+    pub fn new(inner: Arc<T>) -> WithShutdown<T> {
+        WithShutdown { inner }
     }
 }
 
@@ -115,26 +141,11 @@ impl<T: Tools> Tools for WithShutdown<T> {
             if tool != TOOL {
                 return self.inner.call(&tool, args, deadline, wanted).await;
             }
-            if !wanted() {
-                return None;
-            }
-            let dir = self.dir.clone();
-            // A file write: off the async threads. Writing `paused = true`
-            // again over a paused file changes nothing.
-            let ran = tokio::task::spawn_blocking(move || crate::rules::set_paused(&dir, true))
-                .await
-                .unwrap_or_else(|e| Err(format!("the task failed: {e}")));
-            Some(match ran {
-                Ok(()) => BridgeOutput {
-                    content: json!([{"type": "text", "text": DONE}]),
-                    is_error: false,
-                    truncated: false,
-                },
-                Err(e) => BridgeOutput::error(format!(
-                    "Remote access is still on: could not write rules.toml ({e}). \
-                     The person can run `vrelay pause` on this Mac."
-                )),
-            })
+            // Never reached through the link, which pauses the rules in use
+            // itself; refused so no other caller can pause only the file.
+            Some(BridgeOutput::error(
+                "shutdown is run by vrelay's link, not by a tool server",
+            ))
         }
     }
 
