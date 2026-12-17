@@ -190,8 +190,16 @@ public struct LocalStatusSource: PermissionStatusSource {
     static func plainStatus(_ permission: MacPermission, checks: any PermissionChecks) -> PermissionStatus? {
         switch permission {
         case .automation, .localNetwork, .notifications: return nil
-        case .fullDiskAccess, .desktopFolder, .documentsFolder, .downloadsFolder:
+        case .fullDiskAccess:
             return permission.tccService.map(checks.tcc) ?? .unknown
+        case .desktopFolder, .documentsFolder, .downloadsFolder:
+            guard let service = permission.tccService else { return .unknown }
+            let direct = checks.tcc(service)
+            if direct == .granted { return .granted }
+            if let allFiles = MacPermission.fullDiskAccess.tccService, checks.tcc(allFiles) == .granted {
+                return .granted
+            }
+            return direct
         case .accessibility: return checks.accessibility()
         case .screenRecording: return checks.screenRecording()
         case .contacts: return checks.contacts()

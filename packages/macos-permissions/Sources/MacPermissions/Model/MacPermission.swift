@@ -167,4 +167,13 @@ public enum MacPermission: String, Codable, CaseIterable, Sendable {
         default: nil
         }
     }
+
+    /// Whether macOS Full Disk Access already grants access to this permission,
+    /// so macOS never prompts separately and its own TCC entry stays unset.
+    var isCoveredByFullDiskAccess: Bool {
+        switch self {
+        case .desktopFolder, .documentsFolder, .downloadsFolder: true
+        default: false
+        }
+    }
 }

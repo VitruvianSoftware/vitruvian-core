@@ -80,6 +80,15 @@ impl Service {
     pub fn from_tcc_name(name: &str) -> Option<Service> {
         Service::ALL.into_iter().find(|s| s.tcc_name() == name)
     }
+
+    /// Whether macOS Full Disk Access already grants access to this service,
+    /// so macOS never prompts separately and its own TCC entry stays unset.
+    pub fn is_covered_by_full_disk_access(self) -> bool {
+        matches!(
+            self,
+            Service::DesktopFolder | Service::DocumentsFolder | Service::DownloadsFolder
+        )
+    }
 }
 
 /// What macOS says about one permission.
@@ -161,22 +170,43 @@ pub fn code_or_fallback(code: Option<i32>, fallback: impl FnOnce() -> Option<boo
     }
 }
 
+/// For folder services already covered by Full Disk Access, return `Some(0)`
+/// when the direct folder check is not `Some(0)` and `full_disk_access()` is
+/// `Some(0)`. Non-folder services never call `full_disk_access`.
+pub fn folder_code_with_full_disk_access(
+    service: Option<Service>,
+    direct: Option<i32>,
+    full_disk_access: impl FnOnce() -> Option<i32>,
+) -> Option<i32> {
+    if direct == Some(0) {
+        return direct;
+    }
+    if service.is_some_and(Service::is_covered_by_full_disk_access) && full_disk_access() == Some(0)
+    {
+        return Some(0);
+    }
+    direct
+}
+
 /// The raw preflight code for the TCC service called `tcc_name`, with no
 /// dialog. For Accessibility and Screen Recording, when TCC gives no answer,
 /// the older checks stand in (`AXIsProcessTrusted`,
-/// `CGPreflightScreenCaptureAccess`): 0 on a yes, `None` on a no. `None`
+/// `CGPreflightScreenCaptureAccess`): 0 on a yes, `None` on a no. For
+/// folder services, Full Disk Access (`kTCCServiceSystemPolicyAllFiles`) counts
+/// as allowed (0) when the folder's own TCC entry has not been set. `None`
 /// whenever the call cannot be made, and always off a Mac.
 pub fn preflight_code(tcc_name: &str) -> Option<i32> {
     #[cfg(target_os = "macos")]
     {
-        code_or_fallback(
-            macos::tcc_preflight(tcc_name),
-            || match Service::from_tcc_name(tcc_name)? {
-                Service::Accessibility => Some(macos::ax_trusted()),
-                Service::ScreenCapture => Some(macos::screen_capture_preflight()),
-                _ => None,
-            },
-        )
+        let service = Service::from_tcc_name(tcc_name);
+        let direct = code_or_fallback(macos::tcc_preflight(tcc_name), || match service? {
+            Service::Accessibility => Some(macos::ax_trusted()),
+            Service::ScreenCapture => Some(macos::screen_capture_preflight()),
+            _ => None,
+        });
+        folder_code_with_full_disk_access(service, direct, || {
+            macos::tcc_preflight(Service::FullDiskAccess.tcc_name())
+        })
     }
     #[cfg(not(target_os = "macos"))]
     {
