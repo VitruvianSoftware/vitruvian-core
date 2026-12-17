@@ -564,6 +564,14 @@ private func stylist(apple: StyleRewriting, gemini: StyleRewriting = ListeningMo
         #expect(check(steps, "Then open Settings, and restart your Mac.").passes)
         #expect(check(steps, "Then open Settings.").dropped == ["Restart"], "a step left out is still caught")
         #expect(check("Results:\n- Every Linux job passed\n", "Results: all the Linux jobs passed.").passes)
+        // Scout's second pass: an item that starts with a count or an outcome.
+        #expect(check("CI:\n- Nothing failed\n- Two jobs wait\n", "CI: no jobs failed, and 2 jobs wait.").passes)
+    }
+
+    @Test func aStarBulletIsAListToo() {
+        let reply = "Waiting:\n* Atrium\n* Wand\n"
+        #expect(check(reply, "Waiting: Atrium and Wand.").passes)
+        #expect(check(reply, "Waiting: Atrium.").dropped == ["Wand"])
     }
 
     @Test func aLongListItemIsNotItselfAName() {

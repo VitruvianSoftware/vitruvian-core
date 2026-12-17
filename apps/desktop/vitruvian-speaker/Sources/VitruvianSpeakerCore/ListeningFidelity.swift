@@ -169,10 +169,25 @@ public enum ListeningFidelity {
                 guard let first = words.first, (1...3).contains(words.count),
                       first.range(of: "^[A-Za-z]+(?:-[A-Za-z]+)*$", options: .regularExpression) != nil,
                       words.count == 1 || first.first?.isUppercase == true,
-                      first.count >= 2, !commonCapitalised.contains(squash(first)), !isCodeShaped(first) else { return nil }
+                      first.count >= 2, !commonCapitalised.contains(squash(first)), !isCodeShaped(first),
+                      !isCountOrOutcome(first) else { return nil }
                 return Name(text: first, parts: Name.parts(of: first), isListItem: true)
             }
         }
+
+        /// "Two", "Every", "Nothing", "Merged": an item that starts with a
+        /// count, a quantity or an outcome is a sentence, and those words
+        /// are checked as numbers and outcomes ("- Nothing failed" may be
+        /// said "no jobs failed").
+        static func isCountOrOutcome(_ word: String) -> Bool {
+            let w = word.lowercased()
+            return NumberWords.value(of: w) != nil || quantityWords.contains(w)
+                || Outcome.allCases.contains { $0.firstWord(in: w) == w }
+        }
+
+        static let quantityWords: Set<String> = [
+            "all", "any", "both", "each", "every", "few", "half", "many", "more", "most", "much", "several", "some",
+        ]
 
         /// A table's header row names its columns ("Measured Improvement"):
         /// labels a rewrite says in its own words, not facts.
@@ -186,6 +201,8 @@ public enum ListeningFidelity {
         /// ticks or emphasis marks: what a listener could be told.
         static func prepare(_ raw: String) -> String {
             var s = raw.replacingOccurrences(of: "```[\\s\\S]*?```", with: " ", options: .regularExpression)
+            // A "* item" bullet is kept as a bullet when emphasis marks go.
+            s = s.replacingOccurrences(of: "(?m)^([ \\t]*)\\*[ \\t]+", with: "$1- ", options: .regularExpression)
             s = s.replacingOccurrences(of: "\\[([^\\]]+)\\]\\([^)]+\\)", with: "$1", options: .regularExpression)
             s = s.replacingOccurrences(of: "https?://\\S+", with: " ", options: .regularExpression)
             s = s.replacingOccurrences(of: "[`*]", with: "", options: .regularExpression)
