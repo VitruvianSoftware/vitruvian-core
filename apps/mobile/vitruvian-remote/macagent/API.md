@@ -1228,7 +1228,7 @@ All new endpoints require Bearer auth on non-loopback or non-Tailscale clients; 
 ## Notifications
 
 - `GET /v1/phone/notifications` (act) — Returns `{notifications:[…], count, source:"buffer"|"live"}`. Uses the buffered ring buffer when populated unless `?refresh=1` is passed, in which case it invokes `notifications.list` on the phone (`?device_id=…` optional).
-- `POST /v1/phone/notifications/action` (act) — Body: `{"key":"…","action":"dismiss"|"reply","text"?:string,"device_id"?:string}` (`text` required for `reply`, 4 KiB max). Dispatches `notifications.dismiss` or `notifications.reply` to the phone.
+- `POST /v1/phone/notifications/action` (act) — Body: `{"key":"…","action":"dismiss"|"reply"|"open","text"?:string,"display_id"?:int,"device_id"?:string}` (`text` required for `reply`, 4 KiB max). Dispatches `notifications.dismiss`, `notifications.reply` or `notifications.open` to the phone. `open` opens the notification the way tapping it does, on display `display_id` when given (the hidden screen of the [phone mirror](../docs/phone-mirror.md)).
 
 ## Telephony & Contacts
 

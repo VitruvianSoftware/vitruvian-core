@@ -95,6 +95,15 @@ public final class RemoteToolController: @unchecked Sendable {
     private let terminateStandaloneApp: @Sendable () -> Void
     private let trashStandaloneAppBundle: @Sendable () -> Void
     private var liveLock: LiveLock?
+    /// Hands a mirrored phone notification to the extension's loop, which
+    /// posts it as a banner (`postPhoneBanner`); main.swift sets it.
+    public var phoneBannerSink: (@Sendable (PhoneNotificationItem) -> Void)?
+    /// What each recent banner opens, by its number. Read and written on the
+    /// extension's loop only.
+    private var bannerTargets: [String: PhoneNotificationItem] = [:]
+    private var bannerOrder: [String] = []
+    private var bannerCount = 0
+    public static let maxBannerTargets = 64
     /// Phone mirroring (docs/phone-mirror.md); its log sits beside the agent's.
     /// Under the fake status the tests use, it finds no scrcpy, so pressing
     /// Mirror Phone in a test never reaches a real phone (on 2026-12-16 the
@@ -479,6 +488,12 @@ public final class RemoteToolController: @unchecked Sendable {
                         let pct = (obj["percent"] as? Int) ?? 0
                         self.notice = "\(name) battery low (\(pct)%)."
                     }
+                } else if eventName == "notification.posted" {
+                    guard self.settingsStore.load().phoneBanners,
+                          let item = try? JSONDecoder().decode(PhoneNotificationItem.self, from: data),
+                          !item.ongoing
+                    else { return }
+                    self.phoneBannerSink?(item)
                 } else if eventName == "clipboard.image" {
                     if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                        let sha = obj["sha256"] as? String,
@@ -489,6 +504,49 @@ public final class RemoteToolController: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// Posts a mirrored phone notification as a notice with a macOS banner;
+    /// a click on the banner taps `phoneBanner_<n>` on the island panel, which
+    /// opens it in the phone mirror. Call it on the extension's loop.
+    public func postPhoneBanner(_ item: PhoneNotificationItem, app: App) throws {
+        let banner = registerBanner(item)
+        try app.showNotice(banner.title, detail: banner.detail, icon: "iphone", system: true, tap: banner.tap)
+    }
+
+    /// Remembers what a new banner opens and gives back what it shows: the
+    /// app and title, the text, and the block its click taps. The newest
+    /// `maxBannerTargets` are kept; an older banner's click says it is too old.
+    public func registerBanner(_ item: PhoneNotificationItem) -> (title: String, detail: String?, tap: NoticeTap) {
+        bannerCount += 1
+        let token = String(bannerCount)
+        bannerTargets[token] = item
+        bannerOrder.append(token)
+        while bannerOrder.count > Self.maxBannerTargets {
+            bannerTargets.removeValue(forKey: bannerOrder.removeFirst())
+        }
+        let source = item.app.isEmpty ? item.package : item.app
+        let title = item.title.isEmpty ? source : "\(source): \(item.title)"
+        return (title, item.text.isEmpty ? nil : item.text,
+                NoticeTap(panel: Self.islandPanelID, block: RemotePages.Block.phoneBannerPrefix + token))
+    }
+
+    /// The notification a banner opens, by the block its click tapped.
+    public func bannerTarget(forBlock block: String) -> PhoneNotificationItem? {
+        guard block.hasPrefix(RemotePages.Block.phoneBannerPrefix) else { return nil }
+        return bannerTargets[String(block.dropFirst(RemotePages.Block.phoneBannerPrefix.count))]
+    }
+
+    /// Opens a phone notification in the mirror, starting it if need be: the
+    /// notification itself when the phone can, its app otherwise.
+    func openInMirror(_ item: PhoneNotificationItem) -> String {
+        let comms = commsClient
+        let key = item.key
+        return mirror.openApp(package: item.package, appName: item.app,
+                              pairedModel: lastSnapshot.phone?.device?.model) { display in
+            if case .success = comms.openNotification(key: key, displayID: display) { return true }
+            return false
+        }.message
     }
 
     public func stop() {
@@ -1131,6 +1189,12 @@ public final class RemoteToolController: @unchecked Sendable {
                 setClipboardSyncEnabled(on)
             }
 
+        case RemotePages.Block.phoneBannersToggle:
+            if let on = event.isOn {
+                _ = try? settingsStore.update { $0.phoneBanners = on }
+                notice = on ? "Phone notifications will show on this Mac." : "Phone notifications won't show on this Mac."
+            }
+
         case RemotePages.Block.pauseOnCallToggle:
             if let on = event.isOn {
                 setPauseOnCallEnabled(on)
@@ -1559,6 +1623,18 @@ public final class RemoteToolController: @unchecked Sendable {
             case .failure(let err):
                 notice = err.userMessage
             }
+
+        case let b where b.hasPrefix(RemotePages.Block.phoneBannerPrefix):
+            if let item = bannerTarget(forBlock: b) {
+                notice = openInMirror(item)
+            } else {
+                notice = "That notification is too old to open; open the app from Show Phone Apps."
+            }
+
+        case let b where b.hasPrefix(RemotePages.Block.islandNotifOpenPrefix):
+            let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifOpenPrefix.count))
+            guard let idx = Int(idxStr), phoneNotifications.indices.contains(idx) else { return .keep }
+            notice = openInMirror(phoneNotifications[idx])
 
         case let b where b.hasPrefix(RemotePages.Block.islandNotifDismissPrefix):
             let idxStr = String(b.dropFirst(RemotePages.Block.islandNotifDismissPrefix.count))

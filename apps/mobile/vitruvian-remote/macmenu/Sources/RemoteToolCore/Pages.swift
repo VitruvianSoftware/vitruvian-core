@@ -339,6 +339,10 @@ public enum RemotePages {
         public static let islandNotifRowPrefix = "islandNotifRow_"
         public static let islandNotifDismissPrefix = "islandNotifDismiss_"
         public static let islandNotifReplyPrefix = "islandNotifReply_"
+        public static let islandNotifOpenPrefix = "islandNotifOpen_"
+        /// The block a click on a phone notification's macOS banner taps
+        /// (`notify.notice.tap`), followed by the banner's number.
+        public static let phoneBannerPrefix = "phoneBanner_"
         public static let islandToggleKeepAwake = "islandToggleKeepAwake"
         public static let islandLockPhone = "islandLockPhone"
         public static let islandRefreshPhoneMedia = "islandRefreshPhoneMedia"
@@ -450,6 +454,7 @@ public enum RemotePages {
         public static let clearPrometheusToken = "clearPrometheusToken"
         public static let clipboardSyncToggle = "clipboardSyncToggle"
         public static let pauseOnCallToggle = "pauseOnCallToggle"
+        public static let phoneBannersToggle = "phoneBannersToggle"
         public static let callMuteMacToggle = "callMuteMacToggle"
         public static let rulePackageField = "rulePackageField"
         public static let ruleMirrorToggle = "ruleMirrorToggle"
@@ -855,6 +860,12 @@ public enum RemotePages {
                             .plain(headingText.isEmpty ? notif.package : headingText),
                             subtitle: notif.text.isEmpty ? nil : .plain(notif.text),
                             icon: "bell"
+                        )
+                    )
+                    blocks.append(
+                        button(
+                            "\(Block.islandNotifOpenPrefix)\(index)",
+                            .plain("Open on Mac")
                         )
                     )
                     blocks.append(
@@ -1742,6 +1753,13 @@ public enum RemotePages {
                 Block.clipboardSyncToggle,
                 .plain("Auto-sync Mac clipboard to paired phone"),
                 isOn: state.settings.clipboardSyncEnabled
+            )
+        )
+        blocks.append(
+            toggle(
+                Block.phoneBannersToggle,
+                .plain("Show phone notifications on this Mac; clicking one opens it in the phone mirror"),
+                isOn: state.settings.phoneBanners
             )
         )
         blocks.append(

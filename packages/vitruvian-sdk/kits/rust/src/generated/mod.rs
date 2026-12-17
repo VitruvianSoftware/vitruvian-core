@@ -352,22 +352,23 @@ pub struct InitializeParams {
     /// name: ui.status, ui.choice, preferences.options, ui.status.activity,
     /// ui.open.settings, ui.chips, ui.sections, notify.notice, ui.slot,
     /// preferences.folder, ui.actions, ui.messages, ui.richRows, ui.composer,
-    /// ui.pinnedBars, ui.messageMarkdown, ui.imagePreview. A name the tool does
-    /// not know is ignored. An app before 3.48 sends none, and has none of
-    /// them; 3.48 and 3.49 send the first three, 3.50 to 3.57 the first four,
-    /// 3.58 and later at least the first five. ui.chips is the chips block;
-    /// ui.sections is section on a heading and help on a control. notify.notice
-    /// is notify/notice; ui.slot is ui/slot and ui/dock, for a tool whose
-    /// manifest declares contributes.slot; preferences.folder is picker: folder
-    /// on a text preference; ui.actions is the actions block; ui.messages is
-    /// the message block; ui.richRows is avatar, badge and emphasis on rows and
-    /// list rows; ui.composer is submitTitle, submitIcon and clearOnSubmit on a
-    /// field, plus scrollToBottom on uiTree; ui.pinnedBars is header and footer
-    /// on uiTree, pinned above and below the scrolling blocks;
-    /// ui.messageMarkdown is markdown on the message block; ui.imagePreview is
-    /// image and imageAlt on the message block, a tap when the picture of a
-    /// message or image block with an id is pressed, and preview on
-    /// uiEventResult.
+    /// ui.pinnedBars, ui.messageMarkdown, ui.imagePreview, notify.notice.tap. A
+    /// name the tool does not know is ignored. An app before 3.48 sends none,
+    /// and has none of them; 3.48 and 3.49 send the first three, 3.50 to 3.57
+    /// the first four, 3.58 and later at least the first five. ui.chips is the
+    /// chips block; ui.sections is section on a heading and help on a control.
+    /// notify.notice is notify/notice; ui.slot is ui/slot and ui/dock, for a
+    /// tool whose manifest declares contributes.slot; preferences.folder is
+    /// picker: folder on a text preference; ui.actions is the actions block;
+    /// ui.messages is the message block; ui.richRows is avatar, badge and
+    /// emphasis on rows and list rows; ui.composer is submitTitle, submitIcon
+    /// and clearOnSubmit on a field, plus scrollToBottom on uiTree;
+    /// ui.pinnedBars is header and footer on uiTree, pinned above and below the
+    /// scrolling blocks; ui.messageMarkdown is markdown on the message block;
+    /// ui.imagePreview is image and imageAlt on the message block, a tap when
+    /// the picture of a message or image block with an id is pressed, and
+    /// preview on uiEventResult; notify.notice.tap is tap on notify/notice, a
+    /// ui/event when its macOS notification is clicked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub features: Option<Vec<String>>,
 }
@@ -441,6 +442,23 @@ pub struct NotifyNoticeParams {
     /// detail. Left out, it is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub system: Option<bool>,
+    /// What a click on the macOS notification tells the tool: the app sends
+    /// ui/event with this panel and block and the event tap, whether or not the
+    /// panel is open, and draws the answer's page only if it is. Only for an
+    /// app that names notify.notice.tap in initialize's features; left out, a
+    /// click tells the tool nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<NoticeTap>,
+}
+
+/// The ui/event a click on a notice's macOS notification sends: tap on block of
+/// panel. The panel need not be open.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NoticeTap {
+    /// The panel's id, as ui/event names it.
+    pub panel: String,
+    /// The block's id, as ui/event names it.
+    pub block: String,
 }
 
 /// Open a link in the person's default app for it.
@@ -574,8 +592,9 @@ pub struct UiOpenResult {
     pub tree: Option<UiTree>,
 }
 
-/// The person acted in an open panel. Answered with the next page, or with
-/// keep.
+/// The person acted in an open panel, or clicked the macOS notification of a
+/// notice that named a tap (notify.notice.tap), when the panel may be closed.
+/// Answered with the next page, or with keep.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct UiEventParams {
     /// The panel's id.
@@ -1463,6 +1482,7 @@ pub fn round_trip(name: &str, value: &Value) -> Option<serde_json::Result<Value>
         "CommandsStateParams" => again::<CommandsStateParams>(value),
         "NotifyHudParams" => again::<NotifyHudParams>(value),
         "NotifyNoticeParams" => again::<NotifyNoticeParams>(value),
+        "NoticeTap" => again::<NoticeTap>(value),
         "OpenUrlParams" => again::<OpenUrlParams>(value),
         "OpenUrlResult" => again::<OpenUrlResult>(value),
         "ClipboardReadTextResult" => again::<ClipboardReadTextResult>(value),

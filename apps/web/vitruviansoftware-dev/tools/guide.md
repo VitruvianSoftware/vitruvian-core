@@ -197,7 +197,7 @@ What the kit gives a handler:
 | `render(_:)`, on a panel | `ui/render` | |
 | `badge(count:dot:)`, on a panel | `ui/badge` | `notify` |
 | `status(_:text:icon:)` | `ui/status` | |
-| `showNotice(_:detail:icon:system:)` | `notify/notice`, or `notify/hud` to an older app | `notify` |
+| `showNotice(_:detail:icon:system:tap:)` | `notify/notice`, or `notify/hud` to an older app | `notify` |
 | `dockToSlot()` | `ui/dock` | |
 | `supports(_:)` | what `initialize` said the app has | |
 
@@ -460,7 +460,7 @@ The calls are the Swift kit's, grouped by the service they need:
 | `app.Log` | `app.log` | `log` | |
 | `app.UI.Badge` | `app.ui().badge` | `ui/badge` | `notify` |
 | `app.UI.Status` | `app.ui().status` | `ui/status` | |
-| `app.Notify.ShowNotice` | `app.show_notice` | `notify/notice`, or `notify/hud` to an older app | `notify` |
+| `app.Notify.ShowNotice`, `app.Notify.ShowNoticeWithTap` | `app.show_notice`, `app.show_notice_with_tap` | `notify/notice`, or `notify/hud` to an older app | `notify` |
 | `app.UI.DockToSlot` | `app.dock_to_slot` | `ui/dock` | |
 | `app.Supports` | `app.supports` | what `initialize` said the app has | |
 
@@ -608,9 +608,9 @@ block), `ui.messages` (the `message` block and `scrollToBottom`), `ui.richRows`
 (row `avatar`, `badge`, and `emphasis`), `ui.composer` (a field's
 `submitTitle`, `submitIcon`, and `clearOnSubmit`), `ui.pinnedBars` (a page's
 `header` and `footer`, pinned above and below the blocks that scroll),
-`ui.messageMarkdown` (a message's `markdown`), and `ui.imagePreview` (a
+`ui.messageMarkdown` (a message's `markdown`), `ui.imagePreview` (a
 message's `image` and `imageAlt`, a `tap` on a picture, and an answer's
-`preview`). Vitruvian Atrium 3.48 and later send
+`preview`), and `notify.notice.tap` (a notice's `tap`). Vitruvian Atrium 3.48 and later send
 it; 3.48 and 3.49 name the first three, 3.50 to 3.57 the first four, and
 3.58 and later at least the first five. An older app sends no `features` at
 all, and has none of them. Ignore a name you do not know.
@@ -797,6 +797,19 @@ every kit's call does for you.
 ```json
 {"jsonrpc":"2.0","id":"q","method":"notify/notice","params":{"icon":"checkmark.circle","title":"Claude finished","detail":"vitruvian-core: the tests pass","system":true}}
 {"jsonrpc":"2.0","id":"q","result":{}}
+```
+
+A notice may also say what a click on its macOS notification does. `tap`
+names a panel and a block. When the person clicks the notification, the app
+sends `ui/event` with that panel and block and the event `tap`, as if the
+block were pressed. It does so whether or not the panel is open, and draws
+the answer's page only if it is. Only an app that names `notify.notice.tap`
+does this; every kit leaves `tap` out for any other app.
+
+```json
+{"jsonrpc":"2.0","id":"r","method":"notify/notice","params":{"icon":"bell","title":"Messages","detail":"Alice: are you coming?","system":true,"tap":{"panel":"remote","block":"open:1"}}}
+{"jsonrpc":"2.0","id":"r","result":{}}
+{"jsonrpc":"2.0","id":"s","method":"ui/event","params":{"panel":"remote","block":"open:1","event":"tap"}}
 ```
 
 A tool whose manifest declares `contributes.slot` is drawn in a slot the
@@ -1944,6 +1957,19 @@ In each kit: Swift `message(id:text:image:imageAlt:)`, `image(_:id:)` and the an
 TypeScript `message(text, { id, image, imageAlt })`, `image(source, { id })` and the answer
 `{ preview: { source, title, caption } }`; Rust `message(...).id(...).image(...).image_alt(...)`,
 `image(...).id(...)` and `PanelAnswer::Preview(UiImagePreview { ... })`.
+
+A click on a notice's macOS notification came next, again with no new version:
+
+| What your tool does | An app without `notify.notice.tap` | An app that names it |
+|---|---|---|
+| A notice has `tap` | Ignored. The notification is posted; a click on it tells your tool nothing. | A click on the notification sends `ui/event` with the tap's `panel` and `block` and the event `tap`, open panel or not. |
+
+In each kit, `tap` is sent only to an app that names it: Swift
+`showNotice(_:detail:icon:system:tap: NoticeTap(panel:block:))`; Go
+`app.Notify.ShowNoticeWithTap(title, detail, icon, system, &toolkit.NoticeTap{Panel, Block})`;
+Python `app.show_notice(..., tap=NoticeTap(panel=, block=))`; TypeScript
+`app.showNotice(title, { icon, tap: { panel, block } })`; Rust
+`app.show_notice_with_tap(title, detail, icon, system, Some(NoticeTap { panel, block }))`.
 
 - **Never write a preference `type` the manifest's table does not list**,
   such as `"type": "choice"`. Every app refuses the whole tool for a type it

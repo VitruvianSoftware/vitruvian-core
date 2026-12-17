@@ -311,6 +311,16 @@ after them, again with no new version:
   The person closes it. The page stays as it is unless `tree` says otherwise.
   An app without `ui.imagePreview` ignores it.
 
+A click on a notice's macOS notification (`notify.notice.tap`) comes next, with
+no new version:
+
+- **`tap` on `notify/notice`**: a `noticeTap`, a `panel` and a `block`, both
+  ids. When the person clicks the macOS notification, the app sends
+  `ui/event` with that panel and block and the event `tap`, whether or not the
+  panel is open. It draws the answer's page only if the panel is open. An app
+  without `notify.notice.tap` ignores `tap`, and a click tells the tool
+  nothing. Each kit leaves `tap` out for that app.
+
 ## Changing the protocol
 
 A new message or field needs no new version when an old tool or an old app can

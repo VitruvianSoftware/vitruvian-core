@@ -28,7 +28,7 @@ The blast radius here is a phone that can text people and read private messages.
 | Tier | Examples | Gate |
 |---|---|---|
 | **read** | `phone.status`, `notifications.list`, `sms.list`, `contacts.search`, `calls.log`, `location.current`, `screen.screenshot`, `screen.tree` | none; audited |
-| **act** | `apps.open`, `notifications.dismiss`, `screen.tap/long_press/type/swipe/key` | the **trust window** must be open |
+| **act** | `apps.open`, `notifications.dismiss`, `notifications.open`, `screen.tap/long_press/type/swipe/key` | the **trust window** must be open |
 | **outbound** | `sms.send`, `calls.dial`, `notifications.reply` | an **Approve** tap on the phone per call, or the trust window |
 
 The **trust window** is opened on the phone (**Settings → Phone Bridge**) using one of three
@@ -96,6 +96,7 @@ service and the link.
 | `notifications.list` | read | notification access | active notifications: key, app, title, text, when, can_reply |
 | `notifications.reply` | outbound | notification access | replies through the notification's own reply action |
 | `notifications.dismiss` | act | notification access | — |
+| `notifications.open` | act | notification access | opens it as a tap does; `display_id` opens it on another display, such as the Mac's [phone mirror](phone-mirror.md) |
 | `sms.list` | read | READ_SMS | last n (default 20), optional `from` |
 | `sms.threads` | read | READ_SMS | latest n SMS/MMS conversations with unread count, snippet, and group `addresses` |
 | `sms.thread` | read | READ_SMS | chronological messages in a thread (`thread_id`, optional `before_ms`), including MMS `part_id` metadata and `addresses` |

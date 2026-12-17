@@ -204,6 +204,15 @@ package final class ExternalTool: HostedTool {
         link.event(event, then: then)
     }
 
+    /// Tells the tool the person clicked the macOS notification of one of its
+    /// notices (`notify.notice.tap`): `ui/event` with the notice's panel and
+    /// block and `tap`, whether that panel is open or not. Nothing is started
+    /// for it: a tool that is not running hears nothing.
+    package func noticeTapped(_ tap: NoticeTap, then: @escaping @MainActor (Result<JSONValue, ToolLink.Failure>) -> Void) {
+        guard let link, link.state == .ready else { return then(.failure(.notReady)) }
+        link.event(UIEventParams(panel: tap.panel, block: tap.block, event: .tap), then: then)
+    }
+
     /// Tells the tool a panel went away. Once none is open the tool may be
     /// stopped for being idle again.
     package func close(panel: String) {

@@ -106,6 +106,13 @@ func reconcileFinderService() {
     }
 }
 
+// A mirrored phone notification arrives on the Mac helper's event stream, off
+// the loop; it is posted as a banner on the loop.
+let waker = tool.waker
+controller.phoneBannerSink = { item in
+    waker.later { app in try controller.postPhoneBanner(item, app: app) }
+}
+
 tool.onStart = { app in
     // The app's hello has been read: whether it draws sections is known.
     controller.offersSections = app.supports(.sections)
