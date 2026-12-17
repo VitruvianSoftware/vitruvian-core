@@ -41,6 +41,8 @@ package struct ToolLimits: Equatable, Sendable {
     /// A tool that starts on a command is stopped after this long with
     /// nothing asked of it.
     package var idleStop: TimeInterval = 120
+    /// Idle-stop timeout for `onCommand` tools while macOS Low Power Mode is enabled.
+    package var lowPowerIdleStop: TimeInterval = 30
     /// After a crash the tool is not started again for this long. The wait
     /// doubles with each crash, up to `longestRestartWait`.
     package var firstRestartWait: TimeInterval = 1

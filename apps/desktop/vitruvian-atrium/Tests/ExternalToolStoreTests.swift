@@ -54,6 +54,7 @@ enum ExternalToolStoreTests {
         aSettingCarriesItsOptions(suite)
         aValueThatIsNoOptionIsStillSaved(suite)
         vitruvianSpeakerDoorClearedOnRemove(suite)
+        sleepSuspendsNonExemptAndKeepsExemptAlive(suite)
     }
 
     static let id = ExternalToolTests.id
@@ -91,6 +92,8 @@ enum ExternalToolStoreTests {
         var beforeAdding: ((ToolID, @escaping @MainActor () -> Void) -> Void)?
         /// What the store asked to be told of a change of language with.
         var languageWatcher: (@MainActor (String) -> Void)?
+        var lowPowerInitial = false
+        var environmentWatcher: (@MainActor (Bool?, Bool?, Bool?) -> Void)?
         /// The shortcuts people gave to tool commands, over this bench's
         /// registry: what is saved, and hotkeys that register nothing.
         private(set) lazy var keys = ToolPlatformTests.RegistrarBench(registry: registry)
@@ -142,6 +145,11 @@ enum ExternalToolStoreTests {
                 forgetShortcuts: { [unowned self] in keys.registrar.forget($0) },
                 watchLanguage: { [unowned self] in
                     languageWatcher = $0
+                    return nil
+                },
+                isLowPowerMode: { [unowned self] in lowPowerInitial },
+                watchEnvironment: { [unowned self] in
+                    environmentWatcher = $0
                     return nil
                 },
                 panels: { [unowned self] in panels },
@@ -2042,5 +2050,57 @@ extension ExternalToolStoreTests {
         suite.expect(!FileManager.default.fileExists(atPath: missingURL.path)
                          && !FileManager.default.fileExists(atPath: missingURL.appendingPathExtension("lock").path),
                      "removing dev.vitruvian.speaker when speaker_door.json does not exist writes nothing")
+    }
+
+    static func sleepSuspendsNonExemptAndKeepsExemptAlive(_ suite: TestSuite) {
+        let bench = Bench()
+        defer { bench.close() }
+        let nonExempt = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.deploys", "activation": ["onLaunch"]}"#))
+        let exempt = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "dev.vitruvian.hub", "activation": ["onLaunch"]}"#))
+        bench.add(nonExempt)
+        bench.add(exempt)
+        suite.expect(bench.runs.count == 2, "both onLaunch tools start")
+        bench.runs[0].greets()
+        bench.runs[1].greets()
+
+        let nonExemptID = ToolID("com.acme.deploys")!
+        let exemptID = ToolID("dev.vitruvian.hub")!
+
+        // Display sleep suspends non-exempt tools, keeps exempt tools running.
+        bench.environmentWatcher?(true, nil, nil)
+        suite.expect(bench.runs[0].sent.last == .notice(method: "shutdown", params: nil)
+                         && bench.runs[1].sent.last != .notice(method: "shutdown", params: nil),
+                     "display sleep shuts down non-exempt tool and leaves exempt hub running")
+        bench.runs[0].ends(0)
+        suite.expect(bench.store.tool(nonExemptID)?.standing == .resting
+                         && bench.store.tool(exemptID)?.standing == .running
+                         && bench.runs.count == 2,
+                     "non-exempt stays resting during display sleep without respawning")
+
+        // System sleep + wake while displays still asleep keeps non-exempt resting.
+        bench.environmentWatcher?(nil, true, nil)
+        bench.environmentWatcher?(nil, false, nil)
+        suite.expect(bench.runs.count == 2 && bench.store.tool(nonExemptID)?.standing == .resting,
+                     "system wake while displays remain asleep keeps non-exempt resting")
+
+        // Display wake resumes non-exempt tool.
+        bench.environmentWatcher?(false, nil, nil)
+        suite.expect(bench.runs.count == 3 && bench.store.tool(nonExemptID)?.standing == .starting,
+                     "display wake resumes non-exempt tool")
+        bench.runs[2].greets()
+
+        // Lazy onCommand tool tightens idleStop in Low Power Mode.
+        let lazy = bench.folder(manifest: ExternalToolManifestTests.file(#"{"id": "com.acme.lazy", "activation": ["onCommand"]}"#))
+        bench.add(lazy)
+        let lazyID = ToolID("com.acme.lazy")!
+        let lazyCmd = CommandID(tool: lazyID, name: "copyLatest")!
+        suite.expect(bench.runs.count == 3, "onCommand tool rests at add")
+        bench.host.run(lazyCmd)
+        suite.expect(bench.runs.count == 4, "command starts lazy tool")
+        bench.runs[3].greets()
+        bench.environmentWatcher?(nil, nil, true)
+        bench.clock.advance(by: ToolLimits.standard.lowPowerIdleStop + 0.1)
+        suite.expect(bench.runs[3].sent.last == .notice(method: "shutdown", params: nil),
+                     "Low Power Mode triggers 30s idleStop on running onCommand tool")
     }
 }
