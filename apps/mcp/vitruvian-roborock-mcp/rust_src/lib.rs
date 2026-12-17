@@ -45,6 +45,22 @@ pub fn dashboard_html() -> &'static str {
     DASHBOARD_HTML
 }
 
+/// Guards the process environment in tests.
+///
+/// Rust runs a crate's tests as threads of one process, and the environment
+/// belongs to the whole process. Tests that change it (`with_isolated_home`)
+/// take this for writing, so they run alone; tests that reach code reading
+/// HOME, XDG_CONFIG_HOME or the VITRUVIAN_ROBOROCK_MCP_* variables take it
+/// for reading, so they never see another test's throwaway home.
+#[cfg(test)]
+pub(crate) static ENV_LOCK: std::sync::RwLock<()> = std::sync::RwLock::new(());
+
+/// Holds [`ENV_LOCK`] for reading until the guard is dropped.
+#[cfg(test)]
+pub(crate) fn env_read_lock() -> std::sync::RwLockReadGuard<'static, ()> {
+    ENV_LOCK.read().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,7 +89,6 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant};
 
-    static ENV_LOCK: Mutex<()> = Mutex::new(());
     static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(1);
 
     const TOKEN: &str = "test-token-0123456789";
@@ -126,23 +141,75 @@ mod tests {
         vec![Room::new(16, "Kitchen"), Room::new(17, "Living Room")]
     }
 
+    /// The variables `with_isolated_home` changes, in the order it changes them.
+    const ISOLATED_VARS: &[&str] = &[
+        "HOME",
+        "XDG_CONFIG_HOME",
+        config::HOME_ENV,
+        config::PORT_ENV,
+        config::DEVICE_ENV,
+    ];
+
+    /// Puts back the values `with_isolated_home` replaced, even when the test
+    /// panics, so nothing that runs afterwards sees the throwaway home.
+    struct RestoreEnv(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            for (key, old) in &self.0 {
+                match old {
+                    Some(val) => env::set_var(key, val),
+                    None => env::remove_var(key),
+                }
+            }
+        }
+    }
+
+    /// Runs `f` with HOME pointing at a fresh, empty directory.
+    ///
+    /// Most tests here drive the daemon, CLI and login flow end to end, and
+    /// that code finds its files (credentials, token, cache, log) from HOME
+    /// and the VITRUVIAN_ROBOROCK_MCP_* variables in the real environment.
+    /// Passing a config directory through every one of those layers instead
+    /// would rework most of the crate, so these tests still set real
+    /// variables. Rust runs a crate's tests as threads of one process, so
+    /// this holds `ENV_LOCK` for writing: it runs while no other test that
+    /// touches the environment is running (tests that only read it take the
+    /// lock for reading), and the old values come back when it finishes.
+    /// Tests of the path and port rules themselves use the `_with_env`
+    /// functions and a private map instead, and change nothing.
     fn with_isolated_home<F: FnOnce(&Path)>(f: F) {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = ENV_LOCK.write().unwrap_or_else(|e| e.into_inner());
         let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
         let root = env::temp_dir().join(format!("roborock-rs-test-{}-{seq}", std::process::id()));
         let home = root.join("home");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&home).unwrap();
 
+        let _restore = RestoreEnv(
+            ISOLATED_VARS
+                .iter()
+                .map(|key| (*key, env::var_os(key)))
+                .collect(),
+        );
         env::set_var("HOME", &home);
-        env::remove_var("XDG_CONFIG_HOME");
-        env::remove_var(config::HOME_ENV);
-        env::remove_var(config::PORT_ENV);
-        env::remove_var(config::DEVICE_ENV);
+        for key in &ISOLATED_VARS[1..] {
+            env::remove_var(key);
+        }
 
         f(&home);
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    /// A stand-in environment holding exactly `pairs`, so a test never reads
+    /// or writes the process environment the other tests share.
+    fn fake_env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let map: std::collections::HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        move |key| map.get(key).cloned()
     }
 
     fn save_test_login() -> Credentials {
@@ -273,25 +340,30 @@ mod tests {
 
     #[test]
     fn test_default_location_is_under_xdg_config() {
-        with_isolated_home(|home| {
-            assert_eq!(
-                config::credentials_path(),
-                home.join(".config")
-                    .join("vitruvian")
-                    .join("roborock-mcp")
-                    .join("credentials.json")
-            );
-        });
+        let env = fake_env(&[("HOME", "/h")]);
+        assert_eq!(
+            config::config_dir_with_env(&env).join("credentials.json"),
+            Path::new("/h/.config/vitruvian/roborock-mcp/credentials.json")
+        );
     }
 
     #[test]
     fn test_xdg_config_home_is_honoured() {
+        let env = fake_env(&[("HOME", "/h"), ("XDG_CONFIG_HOME", "/h/xdg")]);
+        assert_eq!(
+            config::config_dir_with_env(&env),
+            Path::new("/h/xdg/vitruvian/roborock-mcp")
+        );
+    }
+
+    #[test]
+    fn test_isolated_home_is_where_credentials_go() {
+        // The end-to-end tests rely on with_isolated_home steering every
+        // config path into the throwaway directory.
         with_isolated_home(|home| {
-            let xdg = home.join("xdg");
-            env::set_var("XDG_CONFIG_HOME", &xdg);
             assert_eq!(
-                config::config_dir(),
-                xdg.join("vitruvian").join("roborock-mcp")
+                config::credentials_path(),
+                home.join(".config/vitruvian/roborock-mcp/credentials.json")
             );
         });
     }
@@ -386,15 +458,16 @@ mod tests {
 
     #[test]
     fn test_port_comes_from_env_and_is_validated() {
-        with_isolated_home(|_| {
-            assert_eq!(config::daemon_port().unwrap(), 8765);
-            env::set_var(config::PORT_ENV, "9000");
-            assert_eq!(config::daemon_port().unwrap(), 9000);
-            for bad in ["abc", "0", "70000"] {
-                env::set_var(config::PORT_ENV, bad);
-                assert!(matches!(config::daemon_port(), Err(ConfigError(_))));
-            }
-        });
+        assert_eq!(config::daemon_port_with_env(&fake_env(&[])).unwrap(), 8765);
+        let env = fake_env(&[(config::PORT_ENV, "9000")]);
+        assert_eq!(config::daemon_port_with_env(&env).unwrap(), 9000);
+        for bad in ["abc", "0", "70000"] {
+            let env = fake_env(&[(config::PORT_ENV, bad)]);
+            assert!(matches!(
+                config::daemon_port_with_env(&env),
+                Err(ConfigError(_))
+            ));
+        }
     }
 
     #[test]
@@ -752,6 +825,9 @@ mod tests {
 
     #[test]
     fn test_device_selection() {
+        // RoborockVacuum::new with no cache file works out the default cache
+        // path from HOME, so keep with_isolated_home from changing it mid-test.
+        let _env = env_read_lock();
         let v1 = DeviceCandidate {
             duid: "a".to_string(),
             name: "Rocky".to_string(),
@@ -1651,8 +1727,9 @@ mod tests {
     fn test_rust_client_end_to_end() {
         with_isolated_home(|_| {
             save_test_login();
-            env::set_var("HTTP_PROXY", "http://127.0.0.1:9");
-            env::set_var("http_proxy", "http://127.0.0.1:9");
+            // The Python original set HTTP_PROXY here to prove the client
+            // ignores proxies. DaemonClient talks to the daemon over a plain
+            // TCP socket, so no proxy setting can reach it.
             let vacuum = FakeVacuum::new();
             run_with_server(vacuum, true, |port, store, _| {
                 let api = DaemonClient::new(
@@ -1694,8 +1771,6 @@ mod tests {
                 assert_eq!(Value::Object(api.reload().unwrap()), json!({"ok": true}));
                 until(|| store.status().get("connected") == Some(&json!(true)));
             });
-            env::remove_var("HTTP_PROXY");
-            env::remove_var("http_proxy");
         });
     }
 

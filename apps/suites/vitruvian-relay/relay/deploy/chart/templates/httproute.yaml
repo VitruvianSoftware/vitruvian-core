@@ -50,6 +50,14 @@ spec:
         - path:
             type: Exact
             value: "/connect"
+        # The help pages: public, no sign-in (/help and /help/{article}). They use
+        # the dashboard's stylesheet under /static/ when that is on.
+        - path:
+            type: Exact
+            value: "/help"
+        - path:
+            type: PathPrefix
+            value: "/help/"
         {{- if .Values.appSignin.enabled }}
         # App sign-in, only when it is on (appSignin.enabled): the relay's own
         # OAuth endpoints (/oauth/register, /authorize, /callback, /consent,

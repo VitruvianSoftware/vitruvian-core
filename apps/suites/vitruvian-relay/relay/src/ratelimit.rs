@@ -108,6 +108,16 @@ impl RateLimit {
         }
     }
 
+    /// Calls a minute, once the burst is used up (what `who_am_i` reports).
+    pub fn per_minute(&self) -> u32 {
+        self.per_minute
+    }
+
+    /// Calls at once after being quiet (what `who_am_i` reports).
+    pub fn burst(&self) -> u32 {
+        self.burst
+    }
+
     /// Lets `subject`'s call through and spends a place, or says how long
     /// to wait. A refused call spends nothing.
     pub fn check(&self, subject: &str) -> Result<(), Retry> {

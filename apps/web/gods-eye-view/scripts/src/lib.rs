@@ -37,6 +37,20 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    /// A folder for one test, never shared: the process id and a per-call
+    /// counter keep copies of a test that run at once (Bazel's
+    /// --runs_per_test, or two test threads) out of each other's files.
+    fn scratch_dir(name: &str) -> std::path::PathBuf {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let base = std::env::var_os("TEST_TMPDIR")
+            .filter(|dir| !dir.is_empty())
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        base.join(format!("{name}-{}-{n}", std::process::id()))
+    }
+
     // ---- SHA-256 test vectors (FIPS 180-4) ----
 
     #[test]
@@ -233,7 +247,7 @@ mod tests {
 
     #[test]
     fn verify_mode_pass_and_mismatch() {
-        let tmp = std::env::temp_dir().join("gev_test_verify_mode");
+        let tmp = scratch_dir("gev_test_verify_mode");
         let _ = std::fs::remove_dir_all(&tmp);
         let cache = tmp.join("cache");
         let pack = tmp.join("pack");
@@ -285,7 +299,7 @@ mod tests {
 
     #[test]
     fn verify_cesium_pass() {
-        let tmp = std::env::temp_dir().join("gev_test_cesium_pass");
+        let tmp = scratch_dir("gev_test_cesium_pass");
         let _ = std::fs::remove_dir_all(&tmp);
         let cesium = tmp.join("cesium");
         std::fs::create_dir_all(cesium.join("Workers")).unwrap();
@@ -304,7 +318,7 @@ mod tests {
 
     #[test]
     fn verify_cesium_missing_cesium_js() {
-        let tmp = std::env::temp_dir().join("gev_test_cesium_missing_js");
+        let tmp = scratch_dir("gev_test_cesium_missing_js");
         let _ = std::fs::remove_dir_all(&tmp);
         let cesium = tmp.join("cesium");
         std::fs::create_dir_all(&cesium).unwrap();
@@ -317,7 +331,7 @@ mod tests {
 
     #[test]
     fn verify_cesium_missing_workers_dir() {
-        let tmp = std::env::temp_dir().join("gev_test_cesium_missing_workers");
+        let tmp = scratch_dir("gev_test_cesium_missing_workers");
         let _ = std::fs::remove_dir_all(&tmp);
         let cesium = tmp.join("cesium");
         std::fs::create_dir_all(cesium.join("Widgets")).unwrap();
@@ -332,7 +346,7 @@ mod tests {
 
     #[test]
     fn verify_cesium_empty_assets() {
-        let tmp = std::env::temp_dir().join("gev_test_cesium_empty_assets");
+        let tmp = scratch_dir("gev_test_cesium_empty_assets");
         let _ = std::fs::remove_dir_all(&tmp);
         let cesium = tmp.join("cesium");
         std::fs::create_dir_all(cesium.join("Workers")).unwrap();
@@ -1076,7 +1090,7 @@ mod tests {
 
     #[test]
     fn check_import_directions_fixture_rules() {
-        let tmp = std::env::temp_dir().join("gev_test_import_directions_fixture");
+        let tmp = scratch_dir("gev_test_import_directions_fixture");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join("src/layers/demo")).unwrap();
         std::fs::create_dir_all(tmp.join("src/standalone")).unwrap();
@@ -1129,7 +1143,7 @@ mod tests {
 
     #[test]
     fn check_package_boundaries_fixture_rules() {
-        let tmp = std::env::temp_dir().join("gev_test_pkg_boundaries_fixture");
+        let tmp = scratch_dir("gev_test_pkg_boundaries_fixture");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join("scripts")).unwrap();
 
@@ -1172,7 +1186,7 @@ mod tests {
 
     #[test]
     fn check_format_scope_fixture_rules() {
-        let tmp = std::env::temp_dir().join("gev_test_format_scope_fixture");
+        let tmp = scratch_dir("gev_test_format_scope_fixture");
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join("scripts")).unwrap();
 

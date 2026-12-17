@@ -127,7 +127,15 @@ pub fn strong_loads_of(data: &[u8], frameworks: &[&str]) -> Result<Vec<String>, 
 /// Reads the program at `TOOL_PATH` and panics if it loads any of
 /// `frameworks` strongly.
 pub fn assert_weak_loads_from_env(frameworks: &[&str]) {
-    let tool = std::env::var("TOOL_PATH").unwrap_or_else(|_| panic!("TOOL_PATH must be set"));
+    assert_weak_loads_with_env(frameworks, &|key| std::env::var(key).ok())
+}
+
+/// [`assert_weak_loads_from_env`], reading `TOOL_PATH` through `env` instead
+/// of the process environment. Tests use this: Rust runs a crate's tests as
+/// threads of one process, so setting a real variable would change it for
+/// every other test running at the same time.
+pub fn assert_weak_loads_with_env(frameworks: &[&str], env: &dyn Fn(&str) -> Option<String>) {
+    let tool = env("TOOL_PATH").unwrap_or_else(|| panic!("TOOL_PATH must be set"));
     let data = std::fs::read(&tool).expect("read bin/tool");
     let strong = strong_loads_of(&data, frameworks).unwrap_or_else(|e| panic!("{e}"));
     assert!(
@@ -273,12 +281,14 @@ mod tests {
         let dir = crate::test_support::scratch_dir("weak_env");
         let path = dir.join("tool");
         std::fs::write(&path, thin(&[(true, FM)])).unwrap();
-        // Only this test sets TOOL_PATH, so the process-wide change is safe.
-        std::env::set_var("TOOL_PATH", &path);
-        assert_weak_loads_from_env(&["/FoundationModels.framework/"]);
+        // A stand-in environment, so the test never touches the process
+        // environment the other tests share.
+        let tool_path = path.to_str().unwrap().to_string();
+        let env = |key: &str| (key == "TOOL_PATH").then(|| tool_path.clone());
+        assert_weak_loads_with_env(&["/FoundationModels.framework/"], &env);
         std::fs::write(&path, thin(&[(false, FM)])).unwrap();
         let result = std::panic::catch_unwind(|| {
-            assert_weak_loads_from_env(&["/FoundationModels.framework/"])
+            assert_weak_loads_with_env(&["/FoundationModels.framework/"], &env)
         });
         assert!(result.is_err());
     }

@@ -37,6 +37,7 @@ pub mod status;
 pub mod store;
 #[doc(hidden)]
 pub mod store_contract;
+pub mod support;
 
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
