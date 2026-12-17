@@ -547,6 +547,22 @@ pub fn check(
         }
     };
 
+    let raw_count = installations.len();
+    let installations: Vec<Value> = installations
+        .into_iter()
+        .filter(|inst| *inst != Value::Null)
+        .collect();
+    let null_count = raw_count - installations.len();
+    if null_count > 0 {
+        // GitHub can include JSON null entries in /orgs/<org>/installations
+        // (for example a removed or inaccessible installation) while
+        // total_count still counts them.
+        eprintln!(
+            "permission-drift: note: GitHub returned {} null installation entry/entries; skipping",
+            null_count
+        );
+    }
+
     // {inst.get("id"): inst}: the last installation with an id wins it.
     for inst in &installations {
         if !inst.is_obj() {
