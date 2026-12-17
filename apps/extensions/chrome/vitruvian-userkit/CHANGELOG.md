@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-userkit-v0.1.1...vitruvian-userkit-v0.1.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **vitruvian-userkit:** strip MV2-only webRequestBlocking permission and fix mirror Chromium install ([#6779](https://github.com/VitruvianSoftware/vitruvian-core/issues/6779)) ([ff3a6e3](https://github.com/VitruvianSoftware/vitruvian-core/commit/ff3a6e3c3b6a3ed5b81b182515ef391bcdd3e103))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-userkit-v0.1.0...vitruvian-userkit-v0.1.1) (2026-12-16)
 
 
