@@ -134,12 +134,41 @@ public enum ListeningFidelity {
             squashed = Self.squash(text)
             words = Set(Self.wordList(text))
             digitRuns = Set(Self.matches(text, "\\d+"))
+            names += Self.shortListItems(in: text)
             names += Self.takeEmails(&text)
             names += Self.takePaths(&text)
             dates += Self.takeDates(&text)
             names += Self.takeCodeNames(&text)
+            // A numbered list's "2." is the item's place, not a fact: said as
+            // "second", or joined into a sentence, it is not dropped. It stays
+            // in `digitRuns`, so "Step 2" in a rewrite is not made up.
+            text = text.replacingOccurrences(of: "(?m)^[ \\t]*\\d{1,2}[.)][ \\t]+", with: "", options: .regularExpression)
             numbers = Self.numbers(in: Self.digitsForWords(text))
             names += Self.capitalisedNames(in: Self.withoutTableHeaders(text))
+        }
+
+        /// A list item of a few words ("- Atrium", "- the Courier app",
+        /// "- mac-tools"): joined into one sentence it is easily left out
+        /// without trace, so it is a name the rewrite must say. A longer
+        /// item is a sentence, checked like any other, and an item holding a
+        /// number, path, address or code name is checked by those.
+        static func shortListItems(in text: String) -> [Name] {
+            let pattern = "(?m)^[ \\t]*(?:[-*+•]|\\d{1,2}[.)])[ \\t]+([^\\n]+?)[ \\t.;,]*$"
+            guard let re = try? NSRegularExpression(pattern: pattern) else { return [] }
+            let ns = text as NSString
+            return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
+                // Letters, spaces and hyphens only: a contraction, arrow or
+                // symbol is said in other words, so it cannot be looked for.
+                let item = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+                guard item.count <= 40, item.range(of: "^[A-Za-z][A-Za-z -]*[A-Za-z]$", options: .regularExpression) != nil
+                else { return nil }
+                // "the Courier app" may be said as "Courier app".
+                let name = item.replacingOccurrences(of: "^(?i:the|a|an) ", with: "", options: .regularExpression)
+                let words = name.split(whereSeparator: { $0.isWhitespace })
+                guard (1...4).contains(words.count), !commonCapitalised.contains(squash(name)),
+                      !words.contains(where: { isCodeShaped(String($0)) }) else { return nil }
+                return Name(text: name, parts: Name.parts(of: name), isListItem: true)
+            }
         }
 
         /// A table's header row names its columns ("Measured Improvement"):
@@ -471,6 +500,8 @@ public enum ListeningFidelity {
         /// Its words: "AnnouncementStylist" → announcement, stylist.
         let parts: [String]
         var isEmail = false
+        /// A short list item: said whole, never by half its words.
+        var isListItem = false
 
         static func parts(of token: String) -> [String] {
             var spaced = token.replacingOccurrences(of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
@@ -502,6 +533,7 @@ public enum ListeningFidelity {
                 return true
             }
             // A code name or path: at least half of its words.
+            guard !isListItem else { return false }
             let wordy = parts.filter { $0.count >= 2 }
             guard wordy.count >= 2 || isEmail else { return false }
             let said = wordy.filter { facts.squashed.contains($0) }.count
