@@ -64,3 +64,24 @@ rust_test(
         "@crates//:serde_json",
     ],
 )
+
+# HeadscalePinnedNodeOffline's tailnet IPs are the fedora/nuc9i5/nuc9i9 hosts
+# pinned in ../headscale/policy.hujson. That package does not export the file
+# (and its BUILD is a protected path), so, like http_route_coverage_test, this
+# reads it from the real source tree found through applicationset.yaml: never
+# cached ("external"), and it needs the tree on disk ("no-remote-exec").
+rust_test(
+    name = "pinned_node_ips_test",
+    size = "small",
+    srcs = ["src/pinned_node_ips_test.rs"],
+    data = ["applicationset.yaml"],
+    edition = "2021",
+    tags = [
+        "external",
+        "no-remote-exec",
+    ],
+    deps = [
+        ":prometheus_values_lib",
+        "@crates//:serde_json",
+    ],
+)

@@ -918,19 +918,24 @@ spec:
                   # A pinned node offline, or gone from Headscale altogether while the
                   # exporter is reading fine (absent alone would also fire when the
                   # exporter is down, which HeadscaleKeyExporterDown already reports).
+                  # Matched by tailnet IP, not name: a node that re-registers comes back
+                  # under a suffixed name (nuc9i5-lrwdubvx) while the old, offline entry
+                  # keeps the bare name, so matching by name paged for a healthy node.
+                  # The IPs are the policy's pinned hosts (headscale/policy.hujson);
+                  # prometheus_values_test fails if the two drift apart.
                   - alert: HeadscalePinnedNodeOffline
                     expr: |
-                      max by (name) (headscale_node_online{name=~"fedora|nuc9i5|nuc9i9"}) == 0
-                        or (absent(headscale_node_online{name="fedora"}) and on() (max(headscale_key_exporter_up) == 1))
-                        or (absent(headscale_node_online{name="nuc9i5"}) and on() (max(headscale_key_exporter_up) == 1))
-                        or (absent(headscale_node_online{name="nuc9i9"}) and on() (max(headscale_key_exporter_up) == 1))
+                      max by (ip) (headscale_node_online{ip=~"100.64.0.7|100.64.0.129|100.64.0.128"}) == 0
+                        or (absent(headscale_node_online{ip="100.64.0.7"}) and on() (max(headscale_key_exporter_up) == 1))
+                        or (absent(headscale_node_online{ip="100.64.0.129"}) and on() (max(headscale_key_exporter_up) == 1))
+                        or (absent(headscale_node_online{ip="100.64.0.128"}) and on() (max(headscale_key_exporter_up) == 1))
                     for: 5m
                     labels:
                       severity: page
                       pagerduty_service: tailnet
                     annotations:
-                      summary: "Control-plane node {{ $labels.name }} is off the tailnet"
-                      description: "Headscale has reported {{ $labels.name }} offline (or not listed at all) for 5m. k8s-api.lab.ipv1337.dev resolves to the control planes' tailnet addresses, so tailnet clients that pick this one cannot reach the Kubernetes API, and its node agent's ports are unreachable from CI. Check the node's tailscale node agent: bazel run //tools/gitops:logs -- -n headscale ds/headscale-node-agent, on the pod for that node."
+                      summary: "Control-plane node at tailnet IP {{ $labels.ip }} is off the tailnet"
+                      description: "Headscale has reported the node holding {{ $labels.ip }} offline (or no node holds it) for 5m. k8s-api.lab.ipv1337.dev resolves to the control planes' tailnet addresses, so tailnet clients that pick this one cannot reach the Kubernetes API, and its node agent's ports are unreachable from CI. Check the node's tailscale node agent: bazel run //tools/gitops:logs -- -n headscale ds/headscale-node-agent, on the pod for that node."
 
                 # ── 10. Monitoring self ──────────────────────────────────────
                 - name: monitoring-self
