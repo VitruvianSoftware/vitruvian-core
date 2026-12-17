@@ -1,0 +1,168 @@
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+#
+# blackbox-exporter-tailnet: probes the internal (*.lab.ipv1337.dev) services
+# and the Kubernetes API the way a device on the tailnet reaches them, so
+# Prometheus pages when the tailnet path breaks even though everything still
+# answers from inside the cluster. The public blackbox-exporter (namespace
+# monitoring) cannot see that: it never leaves the cluster network.
+#
+# Two containers:
+#   tailscale          userspace Tailscale node "homelab-synthetic-prober",
+#                      joined to Headscale with the subnet router's reusable
+#                      pre-auth key (Secret headscale-subnet-router-auth),
+#                      accepting the advertised subnet routes. It runs no
+#                      TUN device: other containers reach the tailnet only
+#                      through its HTTP proxy (127.0.0.1:1056) or SOCKS5
+#                      proxy (127.0.0.1:1055).
+#   blackbox-exporter  the prober; every module in configmap.yaml sends its
+#                      request through that HTTP proxy.
+#
+# Tailscale state lives in memory (TS_STATE_DIR on an emptyDir): no PVC and
+# nothing on the host. The cost: each new pod joins as a fresh node, and the
+# old one stays in Headscale as an offline node (Headscale names the next one
+# homelab-synthetic-prober-<suffix>) until someone deletes it in Headplane.
+# The pinned-node alert only watches fedora, nuc9i5 and nuc9i9, so these
+# leftovers never page.
+#
+# Securing it like the subnet router (headscale/deployment-subnet-router.yaml):
+# non-root, no privilege escalation, all capabilities dropped. Same namespace
+# as that router because the auth Secret lives there.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: blackbox-exporter-tailnet
+  namespace: headscale
+  labels:
+    app.kubernetes.io/name: blackbox-exporter-tailnet
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: blackbox-exporter-tailnet
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: blackbox-exporter-tailnet
+      annotations:
+        # Bump when configmap.yaml changes, to roll the pod onto it.
+        vitruvian.dev/blackbox-config-version: "1"
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # On the always-on servers, like the public prober: a laptop node that
+      # sleeps would make every probe fail.
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      securityContext:
+        fsGroup: 1000
+      containers:
+        - name: tailscale
+          image: tailscale/tailscale:v1.106.6
+          env:
+            # Keep containerboot off the Kubernetes API: state goes in
+            # TS_STATE_DIR, not a kube Secret (no service account token).
+            - name: KUBERNETES_SERVICE_HOST
+              value: ""
+            - name: TS_KUBE_SECRET
+              value: ""
+            - name: TS_USERSPACE
+              value: "true"
+            - name: TS_AUTHKEY
+              valueFrom:
+                secretKeyRef:
+                  name: headscale-subnet-router-auth
+                  key: TS_AUTHKEY
+            - name: TS_EXTRA_ARGS
+              value: "--login-server=https://headscale.ipv1337.dev --accept-routes=true --hostname=homelab-synthetic-prober"
+            - name: TS_STATE_DIR
+              value: /tmp/ts-state
+            - name: TS_OUTBOUND_HTTP_PROXY_LISTEN
+              value: 127.0.0.1:1056
+            - name: TS_SOCKS5_SERVER
+              value: 127.0.0.1:1055
+          volumeMounts:
+            - name: ts-state
+              mountPath: /tmp/ts-state
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+        - name: blackbox-exporter
+          # Same version the public prober's chart (11.26.2) runs.
+          image: quay.io/prometheus/blackbox-exporter:v0.29.1
+          args:
+            - --config.file=/etc/blackbox/blackbox.yml
+            - --web.listen-address=:9115
+          ports:
+            - name: http
+              containerPort: 9115
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          livenessProbe:
+            httpGet:
+              path: /-/healthy
+              port: http
+          volumeMounts:
+            - name: config
+              mountPath: /etc/blackbox
+              readOnly: true
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              memory: 64Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+      volumes:
+        - name: ts-state
+          emptyDir:
+            medium: Memory
+            sizeLimit: 16Mi
+        - name: config
+          configMap:
+            name: blackbox-exporter-tailnet

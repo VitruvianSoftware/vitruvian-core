@@ -95,7 +95,7 @@ const catalogItem = (id, kind, file) => ({
   size: CATALOG_FILES[file].length,
   sites: kind === "style" ? [{ domain: "127.0.0.1" }] : [{ match: `${PAGE}*` }],
   everywhere: false,
-  review: [],
+  review: id === "e2e-script" ? ["network"] : [],
 });
 const CATALOG_INDEX = Buffer.from(
   JSON.stringify({
@@ -175,6 +175,37 @@ const server = http
 const chrome = await launch({ extension, args: ["--force-dark-mode"] });
 const X = chrome.origin;
 try {
+  const sw = await chrome.serviceWorker();
+  await waitFor(() =>
+    sw.evaluate(
+      "!!(globalThis.__userkit?.views?.stylus && __userkit.views.vm)",
+    ),
+  );
+
+  // Before turning on "Allow User Scripts" and with nothing installed:
+  // the setup banner shows and a fresh install opens on the Catalog tab.
+  const firstRun = await chrome.open(`${X}/userkit/shell.html?view=popup`);
+  const firstRunState = await waitFor(
+    () =>
+      firstRun.evaluate(`(() => {
+        const selected = document.querySelector('nav button[aria-selected="true"]')?.dataset.tenant;
+        const bannerVisible = !document.querySelector('.setup-banner').hidden;
+        if (!selected) return null;
+        return JSON.stringify({ selected, bannerVisible, access: document.documentElement.dataset.userScriptsAccess });
+      })()`),
+    { timeout: 10000 },
+  );
+  check(
+    "first run: shows the Allow User Scripts setup banner and starts on Catalog when empty",
+    firstRunState ===
+      JSON.stringify({
+        selected: "catalog",
+        bannerVisible: true,
+        access: "off",
+      }),
+    firstRunState,
+  );
+
   // A person turns on "Allow User Scripts" for the extension; the test does it the same way.
   const extensions = await chrome.open("chrome://extensions/");
   // The page's private API appears once its WebUI has started, which can lag the load event.
@@ -193,22 +224,23 @@ try {
   await extensions.evaluate(
     `chrome.developerPrivate.updateExtensionConfiguration({extensionId: ${JSON.stringify(chrome.id)}, userScriptsAccess: true})`,
   );
-  const sw = await chrome.serviceWorker();
-  await waitFor(() =>
-    sw.evaluate(
-      "!!(globalThis.__userkit?.views?.stylus && __userkit.views.vm)",
-    ),
+  // Once enabled, the setup banner clears itself on reload / focus.
+  const afterAccess = await chrome.open(`${X}/userkit/shell.html?view=popup`);
+  const bannerCleared = await waitFor(
+    () =>
+      afterAccess.evaluate(
+        "document.documentElement.dataset.userScriptsAccess === 'on' && document.querySelector('.setup-banner').hidden",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "setup banner hides automatically once Allow User Scripts is enabled",
+    bannerCleared === true,
+    bannerCleared,
   );
 
-  // Install a style through Stylus's own page API, and a script through Violentmonkey's.
-  const manage = await chrome.open(`${X}/manage.html`);
-  const style = await waitFor(() =>
-    manage.evaluate(
-      `API.usercss.install({sourceCode: ${JSON.stringify(STYLE)}}).then(s => s.name)`,
-    ),
-  );
-  check("Stylus installs a style", style === "Userkit e2e", style);
-
+  // Install a script first (0 styles, 1 script) and verify a fresh popup sees
+  // the installed script and does not fall back to the empty-state Catalog tab.
   const options = await chrome.open(`${X}/options/index.html`);
   const installed = await options.evaluate(`new Promise((resolve, reject) => {
     const id = 987654;
@@ -221,6 +253,30 @@ try {
     installed === "Script installed.",
     installed,
   );
+  const scriptOnlyPopup = await chrome.open(
+    `${X}/userkit/shell.html?view=popup`,
+  );
+  const scriptOnlySelected = await waitFor(
+    () =>
+      scriptOnlyPopup.evaluate(
+        "document.querySelector('nav button[aria-selected=\"true\"]')?.dataset.tenant",
+      ),
+    { timeout: 8000 },
+  );
+  check(
+    "with a script installed (0 styles), popup opens on the tenant tab instead of Catalog",
+    scriptOnlySelected === "stylus",
+    scriptOnlySelected,
+  );
+
+  // Install a style through Stylus's own page API.
+  const manage = await chrome.open(`${X}/manage.html`);
+  const style = await waitFor(() =>
+    manage.evaluate(
+      `API.usercss.install({sourceCode: ${JSON.stringify(STYLE)}}).then(s => s.name)`,
+    ),
+  );
+  check("Stylus installs a style", style === "Userkit e2e", style);
 
   // Both apply to an ordinary web page.
   const site = await chrome.open(PAGE);
@@ -263,22 +319,30 @@ try {
     ping,
   );
 
-  // Userkit's own popup shows each tenant, then the Catalog.
+  // Userkit's own popup shows each tenant, then the Catalog, plus the Dashboard button.
   const popup = await chrome.open(`${X}/userkit/shell.html?view=popup`);
   const tabs = await popup.evaluate(
-    `[...document.querySelectorAll('nav button')].map(b => b.textContent)`,
+    `[...document.querySelectorAll('nav button .tab-label')].map(b => b.textContent)`,
   );
   check(
     "the popup has a tab per tenant, and the Catalog",
     tabs.join() === "Styles,Scripts,Catalog",
     tabs,
   );
+  const hasDashboardBtn = await popup.evaluate(
+    "getComputedStyle(document.querySelector('.open-dashboard')).display !== 'none'",
+  );
+  check(
+    "the popup header has an Open Dashboard button",
+    hasDashboardBtn === true,
+    hasDashboardBtn,
+  );
 
   // Each tenant's page fills the popup while its tab shows (its own popup is
   // sized for a narrower toolbar popup of its own).
   const fills = async (tab) => {
     await popup.evaluate(
-      `[...document.querySelectorAll('nav button')].find(b => b.textContent === ${JSON.stringify(tab)}).click()`,
+      `[...document.querySelectorAll('nav button')].find(b => b.querySelector('.tab-label').textContent === ${JSON.stringify(tab)}).click()`,
     );
     return waitFor(() =>
       popup.evaluate(`(() => {
@@ -457,20 +521,82 @@ try {
     buttons,
   );
 
-  // A file that is not the one the index lists is never handed to a tenant.
+  const catalogUx = await catalogTab.evaluate(`(() => {
+    const scriptCard = document.querySelector('.card[data-id="e2e-script"]');
+    const permVisible = !scriptCard.querySelector('.permissions').hidden;
+    const permText = scriptCard.querySelector('.perm-list li')?.textContent;
+    const manageVisible = !scriptCard.querySelector('.manage').hidden;
+    // Installed filter shows only the 2 installed items
+    document.querySelector('.kinds input[value="installed"]').click();
+    const installedIds = [...document.querySelectorAll('.card')].map(c => c.dataset.id).sort().join();
+    // Searching for nonsense shows Clear filters; clicking it restores all 3 items
+    const search = document.querySelector('.search');
+    search.value = 'no-match-xyz';
+    search.dispatchEvent(new Event('input'));
+    const clearBtn = document.querySelector('.clear-filters');
+    const hadClear = !!clearBtn;
+    if (clearBtn) clearBtn.click();
+    const restoredCount = document.querySelectorAll('.card').length;
+    return JSON.stringify({ permVisible, permText, manageVisible, installedIds, hadClear, restoredCount });
+  })()`);
+  check(
+    "catalog UX: permissions are separated, Installed/Manage work, and Clear filters resets",
+    catalogUx ===
+      JSON.stringify({
+        permVisible: true,
+        permText: "Reaches the network",
+        manageVisible: true,
+        installedIds: "e2e-script,e2e-style",
+        hadClear: true,
+        restoredCount: 3,
+      }),
+    catalogUx,
+  );
+
+  // Clicking Manage on an installed Catalog card inside the shell switches to its tenant tab.
+  const dash = await chrome.open(
+    `${X}/userkit/shell.html?view=dashboard&tenant=catalog`,
+  );
+  await waitFor(
+    () =>
+      dash.evaluate(
+        "!![...document.querySelectorAll('main iframe')].find(f => !f.hidden)?.contentDocument?.querySelector('.card[data-id=\"e2e-script\"] .manage:not([hidden])')",
+      ),
+    { timeout: 10000 },
+  );
+  await dash.evaluate(
+    "[...document.querySelectorAll('main iframe')].find(f => !f.hidden).contentDocument.querySelector('.card[data-id=\"e2e-script\"] .manage').click()",
+  );
+  const manageSwitched = await waitFor(
+    () =>
+      dash.evaluate(
+        "document.querySelector('nav button[aria-selected=\"true\"]')?.dataset.tenant === 'vm'",
+      ),
+    { timeout: 5000 },
+  );
+  check(
+    "catalog: Manage on an installed card switches to its tenant tab in Userkit",
+    manageSwitched === true,
+    manageSwitched,
+  );
+
+  // A file that is not the one the index lists is never handed to a tenant, and
+  // install.html shows recovery actions (Try again / Back to Catalog).
   const tamperedTab = await chrome.open(
     `${X}/userkit/install.html?id=e2e-tampered`,
   );
   const refused = await waitFor(
     () =>
       tamperedTab.evaluate(
-        "document.documentElement.dataset.installState === 'error' && document.querySelector('.status').textContent",
+        "document.documentElement.dataset.installState === 'error' && JSON.stringify({ text: document.querySelector('.status').textContent, retry: !document.querySelector('.install-actions').hidden && !!document.querySelector('.retry-install') && !!document.querySelector('.back-to-catalog') })",
       ),
     { timeout: 8000 },
   );
+  const refusedObj = refused ? JSON.parse(refused) : {};
   check(
-    "catalog: a file that does not match the index is refused",
-    /not the file the catalog lists/.test(refused),
+    "catalog: a file that does not match the index is refused with recovery buttons",
+    /not the file the catalog lists/.test(refusedObj.text || "") &&
+      refusedObj.retry === true,
     refused,
   );
 
@@ -528,6 +654,23 @@ try {
     return chrome.action.getBadgeText({ tabId: tab.id });
   })()`);
   check("the toolbar badge adds both tenants' counts", badge === "5", badge);
+
+  const tabCounts = await popup.evaluate(`(async () => {
+    const [tab] = await chrome.tabs.query({ url: '${PAGE}*' });
+    const withTab = await chrome.runtime.sendMessage({ __userkit: 'get-tab-badges', tabId: tab.id });
+    const noTab = await chrome.runtime.sendMessage({ __userkit: 'get-tab-badges', tabId: null });
+    window.postMessage('primitive-payload', location.origin);
+    return JSON.stringify({ withTab, noTab });
+  })()`);
+  check(
+    "the popup can read per-tenant tab counts from the host (including null tabId)",
+    tabCounts ===
+      JSON.stringify({
+        withTab: { stylus: "2", vm: "3" },
+        noTab: { stylus: "", vm: "" },
+      }),
+    tabCounts,
+  );
 
   const isolation = await sw.evaluate(`(async () => {
     const s = ${view("stylus")}.chrome, v = ${view("vm")}.chrome;

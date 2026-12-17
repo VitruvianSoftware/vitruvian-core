@@ -18,10 +18,10 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use crate::ScriptEnv;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 // The folder is "Vitruvian Code.app" (the name people see in Finder); the program
 // inside it has no space, as Swift and the brand standard (docs/standards/brand.md) name it.
@@ -86,8 +86,9 @@ fn codesign_adhoc(
     identifier: &str,
     entitlements: Option<&Path>,
     what: &str,
+    env: &ScriptEnv,
 ) -> Result<(), String> {
-    let mut cmd = Command::new("codesign");
+    let mut cmd = env.command("codesign");
     cmd.args(["--force", "--sign", "-", "--identifier", identifier]);
     if let Some(ent) = entitlements {
         cmd.arg("--entitlements").arg(ent);
@@ -165,6 +166,11 @@ pub fn release_info_plist(source: &str, version: &str) -> Result<String, String>
 }
 
 pub fn run(args: &[String]) -> i32 {
+    run_with_env(args, &ScriptEnv::process())
+}
+
+/// `run`, reading the environment and working directory from `env`.
+pub fn run_with_env(args: &[String], env: &ScriptEnv) -> i32 {
     let rest = if args.len() > 1 { &args[1..] } else { &[] };
     if rest.len() != 3 {
         eprintln!("Usage: bundle-app <executable> <version> <output_dir>");
@@ -182,17 +188,17 @@ pub fn run(args: &[String]) -> i32 {
     // Fall back to standard workspace/mirror paths when compiled to $RUNNER_TEMP.
     let script_dir = match std::env::current_exe() {
         Ok(p) => p.parent().unwrap_or(Path::new(".")).to_path_buf(),
-        Err(_) => PathBuf::from("."),
+        Err(_) => env.path("."),
     };
     // BUNDLE_RESOURCES_DIR, when set, wins (the tests use it to point elsewhere).
-    let override_dir = std::env::var_os("BUNDLE_RESOURCES_DIR").map(PathBuf::from);
+    let override_dir = env.var_os("BUNDLE_RESOURCES_DIR").map(PathBuf::from);
     let resources_candidates = [
         override_dir.unwrap_or_else(|| PathBuf::from("/nonexistent-bundle-resources-dir")),
         script_dir.join("../Resources"),
         script_dir.join("Resources"),
-        PathBuf::from("apps/desktop/vitruvian-code/macos/Resources"),
-        PathBuf::from("macos/Resources"),
-        PathBuf::from("Resources"),
+        env.path("apps/desktop/vitruvian-code/macos/Resources"),
+        env.path("macos/Resources"),
+        env.path("Resources"),
     ];
     let resources_dir = resources_candidates
         .into_iter()
@@ -357,18 +363,20 @@ pub fn run(args: &[String]) -> i32 {
     // without `--deep` so `node`'s JIT entitlements are preserved.
     println!("==> Signing {} with ad-hoc signature", app_bundle.display());
     for bot in &bot_copies {
-        if let Err(e) = codesign_adhoc(bot, BOT_SIGNING_ID, None, "helper") {
+        if let Err(e) = codesign_adhoc(bot, BOT_SIGNING_ID, None, "helper", env) {
             eprintln!("error: {}", e);
             return 1;
         }
     }
     for node in &node_copies {
-        if let Err(e) = codesign_adhoc(node, NODE_SIGNING_ID, Some(&node_entitlements), "node") {
+        if let Err(e) = codesign_adhoc(node, NODE_SIGNING_ID, Some(&node_entitlements), "node", env)
+        {
             eprintln!("error: {}", e);
             return 1;
         }
     }
-    let status = Command::new("codesign")
+    let status = env
+        .command("codesign")
         .args(["--force", "--sign", "-"])
         .arg(&app_bundle)
         .status();

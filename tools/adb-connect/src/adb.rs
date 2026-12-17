@@ -207,7 +207,7 @@ impl<'a> Tool<'a> {
         } else {
             target.item("endpoint")
         };
-        let ct = connect_target.expect_str("__fspath__").to_string();
+        let mut ct = connect_target.expect_str("__fspath__").to_string();
 
         let (mut code, mut stdout, mut stderr) = self.sys.run(&["adb", "connect", &ct], Some(5.0));
         let combined = format!("{}\n{}", stdout, stderr).to_lowercase();
@@ -215,6 +215,17 @@ impl<'a> Tool<'a> {
             // A stale macOS adb server without Local Network permission.
             self.sys.run(&["adb", "kill-server"], Some(3.0));
             (code, stdout, stderr) = self.sys.run(&["adb", "connect", &ct], Some(5.0));
+        }
+        // adb resolves the mDNS service name only through its own mDNS
+        // browser, which can miss a phone that dns-sd found (one reached over
+        // Tailscale, say): then dial the address discovery resolved instead.
+        let combined = format!("{}\n{}", stdout, stderr).to_lowercase();
+        if combined.contains("failed to resolve host") {
+            let ip = target.item("endpoint").expect_str("__fspath__").to_string();
+            if ip != ct {
+                ct = ip;
+                (code, stdout, stderr) = self.sys.run(&["adb", "connect", &ct], Some(5.0));
+            }
         }
 
         let lower = stdout.to_lowercase();
@@ -240,8 +251,8 @@ impl<'a> Tool<'a> {
         };
         let mut result = Dict::from_pairs(vec![
             ("success", Val::Bool(success)),
-            ("endpoint", connect_target.clone()),
-            ("adb_serial", connect_target.clone()),
+            ("endpoint", s(ct.clone())),
+            ("adb_serial", s(ct.clone())),
             ("device", device),
             ("serial", target.item("serial")),
             ("connection_type", connection_type),
@@ -548,6 +559,51 @@ mod tests {
             Some(&s("Device 192.168.86.31:5555 is unauthorized; accept the debugging authorization prompt on the screen."))
         );
         assert!(sys.calls().is_empty());
+    }
+
+    #[test]
+    fn connect_device_falls_back_to_the_address_when_adb_cannot_resolve_the_mdns_name() {
+        // Seen 2026-12-16 with the Fold over Tailscale: dns-sd found the
+        // phone, adb's own mDNS did not, so dialing the name failed.
+        let target = dev_with_port(
+            &[
+                ("instance", "adb-66211FDDJ000XR-DYsKrZ"),
+                ("endpoint", "100.64.0.1:34963"),
+                (
+                    "mdns_endpoint",
+                    "adb-66211FDDJ000XR-DYsKrZ._adb-tls-connect._tcp",
+                ),
+                ("target_ip", "100.64.0.1"),
+                ("given_name", "James Pixel 11 Pro Fold"),
+                ("name", "James Pixel 11 Pro Fold"),
+                ("profile_key", "fold"),
+                ("serial", "66211FDDJ000XR"),
+                ("connection_type", "tailscale"),
+            ],
+            34963,
+        );
+        let sys = MockSystem::new()
+            .run_output(
+                &["adb", "connect", "adb-66211FDDJ000XR-DYsKrZ._adb-tls-connect._tcp"],
+                1,
+                "failed to resolve host: 'adb-66211FDDJ000XR-DYsKrZ._adb-tls-connect._tcp': nodename nor servname provided, or not known",
+            )
+            .run_output(
+                &["adb", "connect", "100.64.0.1:34963"],
+                0,
+                "connected to 100.64.0.1:34963",
+            )
+            .run_output(
+                &["adb", "devices", "-l"],
+                0,
+                "List of devices attached\n100.64.0.1:34963       device product:yogi model:Pixel_11_Pro_Fold device:yogi\n",
+            );
+        let (t, _, _) = tool(&sys);
+        let r = t.connect_device(&target, None, Some(&[]));
+        assert_eq!(r.get("success"), Some(&Val::Bool(true)));
+        assert_eq!(r.get("endpoint"), Some(&s("100.64.0.1:34963")));
+        assert_eq!(r.get("connection_type"), Some(&s("tailscale")));
+        assert_eq!(sys.calls()[1], vec!["adb", "connect", "100.64.0.1:34963"]);
     }
 
     #[test]

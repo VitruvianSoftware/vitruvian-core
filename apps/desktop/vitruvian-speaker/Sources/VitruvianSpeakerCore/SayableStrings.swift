@@ -66,6 +66,13 @@ import Foundation
 ///   failed every replay of them. `!=` is "is not" and `==` "equals",
 ///   between two words: as written they came out "dictru" and
 ///   "statistic true equaled" (3 of 3 right in words).
+/// - **A bare sign on a plain number, or right after a name** (found
+///   2026-12-16): "<5%", ">90%", "<50 ms", "count<10", "x<=5", "p<0.05"
+///   were left as written, and the voice skipped the sign in some takes,
+///   saying the opposite ("Latency is now 50 milliseconds"). Now "less
+///   than 5%", "count less than 10", "x at most 5"; a sign before a
+///   negative number too ("x > -5", "x<=-5"). `sayTightComparisons` says
+///   what is still left as written, and why.
 /// - **A spaced slash between versions** is "or": "0.28 / 0.7" was "0.28
 ///   divided by 0.7" in 3 of 3 replays. Only after a version and before one
 ///   or a comparison; "8 / 10", "19/19" and "8 GB / 16 GB" stay.
@@ -210,8 +217,9 @@ public enum SayableStrings {
     ]
 
     /// A value a comparison is made with: a number or a version, or
-    /// "version" and one.
-    private static let value = "(?:version[ \\t]+|v)?[0-9]"
+    /// "version" and one, or a negative number ("-5", or "minus 5" as
+    /// `SpeakableNames` says it first).
+    private static let value = "(?:(?:version[ \\t]+|v)?[0-9]|(?:-|minus[ \\t]+)[0-9])"
     /// A number that may be a version: two numbers or more with dots, or
     /// "v" and a number.
     private static let version = "(?:v?[0-9]+(?:\\.[0-9]+)+|v[0-9]+)"
@@ -245,8 +253,108 @@ public enum SayableStrings {
         // "<3" is a heart.
         s = replace(s, "(?<![^\\s(])(>=|<=|≥|≤)(?=\(value))") { comparisons[$0[1]]! + " " }
         s = replace(s, "(?<![^\\s(])(>|<)(?=\(version)(?![0-9A-Za-z]))") { comparisons[$0[1]]! + " " }
-        return s
+        return sayTightComparisons(s)
     }
+
+    /// A plain number a sign is on: "5", "0.05", "1,200", "250ms", "5%".
+    /// Not one that goes on into a word, an address, a path, a range, a
+    /// time, a file name or a tag ("123abc@x", "5-10", "12:30", "1.txt",
+    /// "3>"), or a list closed by a ">" on no number ("3, 4>": a template;
+    /// "5, y>3" is two comparisons).
+    private static let plainNumber = "(?:[0-9]+(?:[.,][0-9]+)*|\\.[0-9]+)"
+        + "(?:%|ms|µs|us|ns|s|secs?|mins?|m|hrs?|h|d|[kKMGB]|[KMGT]i?B|kB|x|px|fps|rps|qps)?"
+        + "(?![\\w@<>/\\\\-]|[.:]\\w|[ \\t]*(?:,[ \\t]*[\\w:.]+[ \\t]*)*>(?![ \\t]*(?:-|minus[ \\t]+)?\\.?[0-9]))"
+
+    /// A bare "<" or ">" (after a space, a bracket, a quote or a colon), or
+    /// any sign right after a name; then a minus, if any; on a plain number.
+    private static let tightSign = try! NSRegularExpression(
+        pattern: "(?:(?<![^\\s(\\[\"“'‘:])(<|>)|(?<=[A-Za-z_)\\]])(<=|>=|≤|≥|<|>))"
+            + "((?:-|minus[ \\t]+)?)(?=\(plainNumber))")
+
+    /// A unit after a space that makes "<3" a number, not a heart.
+    private static let heartUnit = try! NSRegularExpression(
+        pattern: "^[ \\t]*(?:%|percent|ms|milliseconds?|s|secs?|seconds?|mins?|minutes?|h|hrs?|hours?|days?|weeks?"
+            + "|[KMGT]i?B|kB|x|times)(?!\\w)", options: .caseInsensitive)
+
+    /// A bare "<" or ">" on a plain number ("<5%", ">90%", "<50 ms") and a
+    /// sign right after a name ("count<10", "x<=5", "p<0.05"), found
+    /// 2026-12-16: the voice said these in some takes and left them out in
+    /// others, which said the opposite ("Latency is now 50 milliseconds" for
+    /// "<50 ms"). In words, the voice always says them. Left as written:
+    /// "<3" alone (a heart; "<3 seconds" and "<3%" are numbers); a sign
+    /// after a number ("2>1", "10<20": a redirect as often as a comparison)
+    /// or inside a run of signs ("<<", "->", "=>", "<-", "<=>", "~>"); a word
+    /// with another sign or "@" (a tag, a template, an address, a version
+    /// range: "<td>5</td>", "Array<3>", "requests>=2.28,<3"), which also
+    /// keeps a second clean from saying what the first left; a "<" before a
+    /// negative number ("x<-5" is R's arrow); and a ">" starting a line, a
+    /// markdown quote. Code in inline backticks is said too: the cleaner
+    /// has taken the backticks off by now, and "count<10" is a comparison
+    /// wherever it is written.
+    static func sayTightComparisons(_ text: String) -> String {
+        guard text.utf8.contains(where: { $0 == 0x3C || $0 == 0x3E || $0 == 0xE2 }) else { return text }
+        let ns = text as NSString
+        let length = ns.length
+        // How far a sign looks for the rest of its word: a longer word is
+        // not prose, and is left. Bounded, so a long run is not quadratic.
+        let window = 64
+        // "<", ">", "=", "≤", "≥" and "@": a tag, a template, a version
+        // range, an address.
+        let marks: Set<unichar> = [0x3C, 0x3E, 0x3D, 0x2264, 0x2265, 0x40]
+        var result = ""
+        var at = 0
+        for match in tightSign.matches(in: text, range: NSRange(location: 0, length: length)) {
+            let bare = match.range(at: 1).location != NSNotFound
+            let sign = ns.substring(with: match.range(at: bare ? 1 : 2))
+            let negative = match.range(at: 3).length > 0
+            let start = match.range.location, end = start + match.range.length
+            var keep = negative && sign == "<"
+            if !keep, bare, sign == ">" {
+                // A ">" starting a line is a quote.
+                var i = start - 1
+                while i >= 0, ns.character(at: i) == 0x20 || ns.character(at: i) == 0x09 { i -= 1 }
+                keep = i < 0 || ns.character(at: i) == 0x0A || ns.character(at: i) == 0x0D
+            }
+            if !keep, bare, sign == "<", !negative {
+                // "<3" (or "<33") with no unit is a heart.
+                var i = end
+                while i < length, ns.character(at: i) == 0x33 { i += 1 }
+                let digitsEnd = i
+                // Not "<3.5", "<3,000", "<35" or "<3%"; "<3." ends a sentence.
+                let next = digitsEnd < length ? ns.character(at: digitsEnd) : 0x20
+                let digit: ClosedRange<unichar> = 0x30...0x39
+                let nextDigit = digitsEnd + 1 < length && digit.contains(ns.character(at: digitsEnd + 1))
+                let continues = digit.contains(next) || next == 0x25 || ((next == 0x2E || next == 0x2C) && nextDigit)
+                if digitsEnd > end, !continues {
+                    let attached = CharacterSet.letters.contains(UnicodeScalar(next) ?? " ")
+                    let rest = NSRange(location: digitsEnd, length: min(24, length - digitsEnd))
+                    keep = !attached && heartUnit.firstMatch(in: text, range: rest) == nil
+                }
+            }
+            if !keep {
+                // The rest of the word, both ways: no other sign, address or
+                // overlong word.
+                var i = start - 1, steps = 0
+                while i >= 0, steps < window, !isSpace(ns.character(at: i)) {
+                    if marks.contains(ns.character(at: i)) { keep = true }
+                    i -= 1; steps += 1
+                }
+                var j = end, after = 0
+                while j < length, after < window, !isSpace(ns.character(at: j)) {
+                    if marks.contains(ns.character(at: j)) { keep = true }
+                    j += 1; after += 1
+                }
+                if steps == window || after == window { keep = true }
+            }
+            guard !keep else { continue }
+            result += ns.substring(with: NSRange(location: at, length: start - at))
+            result += (bare ? "" : " ") + comparisons[sign]! + " " + ns.substring(with: match.range(at: 3))
+            at = end
+        }
+        return result + ns.substring(from: at)
+    }
+
+    private static func isSpace(_ c: unichar) -> Bool { c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D }
 
     /// "1.2.3+'s" as "1.2.3 or later's", "v18+" as "v18 or later", and
     /// "v0.28+" as "version 0.28 or later", as `SpeakableNames` says a
