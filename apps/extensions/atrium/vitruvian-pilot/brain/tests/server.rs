@@ -548,14 +548,23 @@ async fn a_mode_the_client_does_not_offer_is_refused() {
 }
 
 #[tokio::test]
-async fn guide_mode_is_refused_by_name_until_it_is_ported() {
-    let fields = json!({"mode": "guide", "modes": ["dry-run", "guide"]});
-    match create_answer(Options::default(), fields).await {
-        Answer::Event(ev) => {
-            assert_eq!(ev["data"]["code"], "mode_unavailable");
-        }
-        other => panic!("expected a mode_unavailable error, got {other:?}"),
-    }
+async fn guide_mode_starts_a_session_like_dry_run() {
+    // Guide never acts, so it needs no consent; a client must still offer it.
+    created(
+        create_answer(
+            Options::default(),
+            json!({"mode": "guide", "modes": ["dry-run", "guide"]}),
+        )
+        .await,
+    );
+    refused_as(
+        create_answer(
+            Options::default(),
+            json!({"mode": "guide", "modes": ["dry-run"]}),
+        )
+        .await,
+        INVALID_CREATE,
+    );
 }
 
 /// A real model's stand-in (not a scripted one): it replies `reply` to

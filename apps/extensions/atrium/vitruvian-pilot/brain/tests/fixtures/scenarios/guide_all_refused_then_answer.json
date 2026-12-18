@@ -1,0 +1,365 @@
+{
+  "scenario": {
+    "name": "guide_all_refused_then_answer",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"]
+    },
+    "text": "make a new note",
+    "replies": [
+      "click 10 5\npress cmd+n",
+      "say \"Use File, then New Note.\"\npoint 10 5 \"File\""
+    ]
+  },
+  "app_notes_file": null,
+  "client": [
+    {
+      "type": "session.create",
+      "data": {
+        "client": "Freefall.app/0.3",
+        "displays": [
+          {
+            "id": 1,
+            "width_pt": 1512,
+            "height_pt": 982,
+            "scale": 2,
+            "origin": [0, 0]
+          }
+        ],
+        "modes": ["dry-run", "guide"],
+        "mode": "guide",
+        "input_backend": "dry-run",
+        "capabilities": ["ax.query", "ax.elements", "live", "voice.out"]
+      }
+    },
+    {
+      "binary": {
+        "kind": 1,
+        "ts": 0.5,
+        "seq": 17,
+        "jpeg_base64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCABgAIADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD3+iiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKACiiigAooooAKKKKAP//Z"
+      }
+    },
+    {
+      "type": "media.frame.meta",
+      "id": "evt_c2",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.1,
+      "data": {
+        "seq": 17,
+        "width": 128,
+        "height": 96,
+        "display": 1,
+        "scale": 2.0,
+        "changed_rect": []
+      }
+    },
+    {
+      "type": "client.state",
+      "id": "evt_c3",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.1,
+      "data": {
+        "held": [],
+        "frontmost_app": null,
+        "pointer": {
+          "x": 10,
+          "y": 10
+        }
+      }
+    },
+    {
+      "type": "input.text.append",
+      "id": "evt_c4",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.1,
+      "data": {
+        "text": "make a new note"
+      }
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c5",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000001",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 9
+    },
+    {
+      "type": "computer.command.results",
+      "id": "evt_c6",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.1,
+      "data": {
+        "results": [
+          {
+            "cmd_id": "c_000000000002",
+            "ok": true,
+            "at": 1.0,
+            "observed": {
+              "via": "dry-run",
+              "planned": []
+            }
+          }
+        ]
+      },
+      "after_brain": 13
+    }
+  ],
+  "brain": [
+    {
+      "type": "session.created",
+      "id": "evt_1ed2f3c517224c759592a6a0d6863276",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.0002756670000962913,
+      "data": {
+        "session": "s_0054585983dc4abcb238f79c7aa4496e",
+        "brain": "freefall/0.2",
+        "provider": "fake:script",
+        "decider": "fake",
+        "stt": "fake:search",
+        "voice_local": false
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_43db23f9d694412fba6748308cc51479",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.00031045899959281087,
+      "data": {
+        "label": "Listening"
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_87937ed75317480a9db2dba806c0d1d3",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.002723167010117322,
+      "data": {
+        "task_id": 1,
+        "title": "make a new note",
+        "state": "active",
+        "notes": [],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_93525f92e3dc46fc8d42f448317e8fd9",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.002820499998051673,
+      "data": {
+        "label": "Thinking"
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_39f88f80fd3f42eaab91ac508c5aa9e5",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.009374417015351355,
+      "data": {
+        "cmd_id": "c_000000000001"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_014f95b9835f4543ac9652afa88956ff",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.011083166988100857,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "say",
+      "id": "evt_51ae3a0829e5401a9cd863dbad2f0249",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.011137499997857958,
+      "data": {
+        "text": "Use File, then New Note."
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_274005021dda4c87869da8967f286922",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.011161374975927174,
+      "data": {
+        "label": "Working"
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_673680ba66314f3882b3e6286dcf37b4",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.011176583997439593,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000001",
+            "line": "say \"Use File, then New Note.\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide"
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_e558378fba5046b0b2952d1f368a0e6d",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.01158374996157363,
+      "data": {
+        "cmd_id": "c_000000000001",
+        "obs": 6.6,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.0,
+        "disp": 4.0,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "computer.safety.started",
+      "id": "evt_d2b7fce7b65d435195dd338524520509",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.01164733397308737,
+      "data": {
+        "cmd_id": "c_000000000002"
+      }
+    },
+    {
+      "type": "computer.safety.finished",
+      "id": "evt_f1d38609b929405aad0d209561336399",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.01173108397051692,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "outcome": "allow",
+        "risk": null,
+        "reason": ""
+      }
+    },
+    {
+      "type": "computer.commands",
+      "id": "evt_2c3fe70922a941e49ff4f11d48f1172b",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.011779499996919185,
+      "data": {
+        "cmds": [
+          {
+            "cmd_id": "c_000000000002",
+            "line": "point 10 5 \"File\"",
+            "seq": 17,
+            "frame_seq": 17,
+            "mode": "guide",
+            "target": {
+              "x": 10,
+              "y": 5,
+              "display": 1
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "clock.report",
+      "id": "evt_ac685c6b6294464faeb3469ce195faf5",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.013528292009141296,
+      "data": {
+        "cmd_id": "c_000000000002",
+        "obs": 6.6,
+        "net": 0.1,
+        "inf": 0.0,
+        "line": 0.1,
+        "disp": 6.1,
+        "app": null,
+        "fb": null
+      }
+    },
+    {
+      "type": "task.updated",
+      "id": "evt_684265e0264c4c778e0b1ff45e0cb587",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.016848124971147627,
+      "data": {
+        "task_id": 1,
+        "title": "make a new note",
+        "state": "done",
+        "notes": ["Use File, then New Note."],
+        "origin": "user"
+      }
+    },
+    {
+      "type": "computer.label.updated",
+      "id": "evt_aefe247fccd74e498c6d030bbc0394f8",
+      "session": "s_0054585983dc4abcb238f79c7aa4496e",
+      "ts": 0.016885833989363164,
+      "data": {
+        "label": "Listening"
+      }
+    }
+  ],
+  "model_calls": [
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 1 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    },
+    {
+      "messages": [
+        {
+          "role": "system",
+          "content": "You are Freefall in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.\n\nReply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.\n\nCommands (coordinates are pixels in the attached screenshot, origin top-left):\nsay \"short answer\"        (spoken aloud: one or two short, plain sentences)\npoint X Y \"label\"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)\ncircle X Y R              (draw a circle of radius R around X Y)\narrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)\nhighlight X Y W H         (outline a rectangle)\nclear                     (erase your drawings)\ninspect X Y W H           (zoom into a region; you get it next turn, then answer)\nnote \"text\"               (remember something for follow-up questions)\n\nHow to answer:\n- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.\n- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.\n- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.\n- Point at the centre of the target. Never guess coordinates outside the screenshot.\n- If what the user asks about is not on screen, say so and say where to look.\n"
+        },
+        {
+          "role": "user",
+          "content": "User asks: make a new note\nTasks:\n#1 [active] make a new note\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: click 10 5 (refused: guide mode never acts); press cmd+n (refused: guide mode never acts)\nFeedback: click 10 5 refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it. | press cmd+n refused: Guide mode never acts. Show it with point, circle or arrow and let the user do it.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. The user does the steps.\nTurn 2 of 6. Reply with command lines only."
+        }
+      ],
+      "images": [
+        {
+          "seq": 17,
+          "width": 128,
+          "height": 96,
+          "label": ""
+        }
+      ]
+    }
+  ],
+  "decisions": []
+}

@@ -5933,5 +5933,518 @@
     "replies": ["click 10 20\ndone \"clicked\""],
     "text": "click the start button",
     "create": { "platform": "windows" }
+  },
+  {
+    "name": "guide_say_and_point",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "how do I make a new note?",
+    "replies": [
+      "say \"Click File, then New Note.\"\npoint 10 5 \"File menu\"\ncircle 10 5 6\narrow 50 50 10 5\nhighlight 0 0 30 10"
+    ]
+  },
+  {
+    "name": "guide_answer_and_draw",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "text": "how do I make a new note?",
+    "replies": [
+      "answer \"1. Click **File**\\n2. Click **New Note**\"\npoint 10 5 \"File\"\nstep 1 10 5 \"File\"\nbox 0 0 30 10 \"menu bar\""
+    ]
+  },
+  {
+    "name": "guide_refuses_actions",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "make a new note",
+    "replies": [
+      "click 10 5\ntype \"hello\"\npress cmd+n\nopen \"Notes\"\nsay \"Click File, then New Note.\""
+    ]
+  },
+  {
+    "name": "guide_all_refused_then_answer",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "make a new note",
+    "replies": [
+      "click 10 5\npress cmd+n",
+      "say \"Use File, then New Note.\"\npoint 10 5 \"File\""
+    ]
+  },
+  {
+    "name": "guide_refused_every_turn",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "make a new note",
+    "replies": [
+      "click 10 5",
+      "click 10 5",
+      "click 10 5",
+      "click 10 5",
+      "click 10 5",
+      "click 10 5",
+      "click 10 5"
+    ]
+  },
+  {
+    "name": "guide_inspect_then_answer",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "what does the title say?",
+    "replies": ["inspect 0 0 64 48", "say \"It says Shopping.\""]
+  },
+  {
+    "name": "guide_inspect_with_done",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "what does the title say?",
+    "replies": ["inspect 0 0 64 48\ndone \"looked closer\""]
+  },
+  {
+    "name": "guide_done_summary",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "where is the menu?",
+    "replies": ["say \"Top left.\"\nwait 200\ndone \"explained the menu\""]
+  },
+  {
+    "name": "guide_pointer_lane_refused",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "where is File?",
+    "replies": ["point \"the File menu\"\nsay \"Top left.\""]
+  },
+  {
+    "name": "guide_note_only",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "remember that I like dark mode",
+    "replies": ["note \"likes dark mode\""]
+  },
+  {
+    "name": "guide_two_says",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "explain the toolbar",
+    "replies": [
+      "say \"The first button makes a note.\"\nsay \"The second searches.\"\nsay \"The third deletes.\""
+    ]
+  },
+  {
+    "name": "guide_follow_up",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "where's File?",
+    "replies": [
+      "say \"Top left.\"\npoint 10 5 \"File\"\nhold shift\nrelease shift"
+    ],
+    "then": [
+      "and then what?",
+      "he said \"File\"",
+      "é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and é and",
+      "q4",
+      "q5",
+      "q6",
+      "q7"
+    ]
+  },
+  {
+    "name": "guide_elements_draw",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "target_app": "com.apple.notes",
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "text": "which button makes a note?",
+    "replies": [
+      "answer #1 \"This one makes a note\"\npoint #1 \"New Note\"\nbox #3 \"Delete\""
+    ],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "name": "guide_elements_norm1000",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "target_app": "com.apple.notes"
+    },
+    "text": "which button makes a note?",
+    "replies": ["say \"This one.\"\npoint #1 \"New Note\"\ncircle 100 100 50"],
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "space": "norm1000"
+  },
+  {
+    "name": "guide_instant_scroll",
+    "provider": "fake:script",
+    "create": { "mode": "guide", "modes": ["dry-run", "guide"] },
+    "text": "scroll down",
+    "replies": []
+  },
+  {
+    "name": "guide_windows",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "platform": "windows"
+    },
+    "text": "how do I make a new note?",
+    "replies": ["say \"Click File.\"\npoint 10 5 \"File\""]
+  },
+  {
+    "name": "guide_drawings_over_budget",
+    "provider": "fake:script",
+    "create": {
+      "mode": "guide",
+      "modes": ["dry-run", "guide"],
+      "capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw"]
+    },
+    "text": "show me everything",
+    "replies": [
+      "box 0 0 10 10 \"a\"\nbox 10 0 10 10 \"b\"\nbox 20 0 10 10 \"c\"\nbox 30 0 10 10 \"d\"\nbox 40 0 10 10 \"e\"\nbox 50 0 10 10 \"f\"\nbox 60 0 10 10 \"g\"\nbox 70 0 10 10 \"h\"\nanswer \"Eight parts\""
+    ]
+  },
+  {
+    "name": "guide_routine_refused",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "Mail",
+      "capabilities": [
+        "ax.query",
+        "ax.elements",
+        "live",
+        "voice.out",
+        "routines"
+      ],
+      "mode": "guide",
+      "modes": ["dry-run", "guide"]
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
+    ],
+    "replies": ["done \"unused\""],
+    "routines_set": {
+      "routines": [
+        {
+          "name": "Archive",
+          "plan": {
+            "request": "search invoices then archive the first one",
+            "target": "Mail",
+            "steps": [
+              {
+                "action": "type",
+                "role": "AXSearchField",
+                "label": "Search messages",
+                "word": 2
+              },
+              { "action": "press", "role": "AXButton", "label": "Archive" },
+              { "action": "press", "role": "AXButton", "label": "Send" }
+            ]
+          }
+        }
+      ]
+    },
+    "text": "run archive",
+    "refused": true
+  },
+  {
+    "name": "guide_not_recorded",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "Mail",
+      "capabilities": [
+        "ax.query",
+        "ax.elements",
+        "live",
+        "voice.out",
+        "routines"
+      ],
+      "mode": "guide",
+      "modes": ["dry-run", "guide"]
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Archive"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 30,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Send"
+          },
+          {
+            "n": 3,
+            "role": "AXSearchField",
+            "x": 60,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "title": "Search messages"
+          },
+          {
+            "n": 4,
+            "role": "AXButton",
+            "x": 2,
+            "y": 20,
+            "w": 20,
+            "h": 10,
+            "title": "Delete",
+            "enabled": false
+          },
+          {
+            "n": 5,
+            "role": "AXStaticText",
+            "x": 2,
+            "y": 40,
+            "w": 60,
+            "h": 10,
+            "title": "Inbox"
+          }
+        ]
+      }
+    ],
+    "replies": ["type #3 \"invoices\"\nclick 12 7\ndone \"archived\""],
+    "text": "search invoices then archive the first one"
   }
 ]

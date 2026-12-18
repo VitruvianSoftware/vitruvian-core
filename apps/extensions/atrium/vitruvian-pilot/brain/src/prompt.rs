@@ -28,8 +28,9 @@
 //! Ported: the action prompt for macOS, Windows and Linux, the app client's
 //! `open` lines, drawing on or off, pixels or the 0-1000 grid, and the
 //! context lines a dry-run task reaches, with the user's notes for the app
-//! in front. Not yet: Guide mode, the pointer prompt, the language hint and
-//! transcripts (the session does not reach them yet).
+//! in front, the pointer prompt and Guide mode's teaching prompt and context.
+//! Not yet: the language hint and transcripts (the session does not reach
+//! them yet).
 
 use std::sync::OnceLock;
 
@@ -170,6 +171,66 @@ const DRAW_VISIBLE_NOTE: &str = "
 Your own drawings (orange outlines, arrows, numbered badges, labels and cards with a soft glow, and the answer card) appear in the screenshots so you can check them. They are not part of the app: never click them or read them as app content.
 ";
 
+/// `GUIDE_PROMPT`: Guide mode for a client that draws (capability `draw`).
+const GUIDE_PROMPT: &str = r###"You are {name} in Guide mode: a patient teacher with a pen who shows the user how to do things on their Mac. In this mode you never operate the computer. You answer in writing, point and draw on the screen; the user does the clicking and typing. Click, key, typing and focus lines are refused.
+
+Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
+
+Commands (coordinates are pixels in the attached screenshot, origin top-left):
+answer "text"             (your written answer, shown as a card on screen; \n starts a new line)
+point X Y "label"         (the pointer overlay glides to X Y and shows the label; the user's own pointer does not move)
+box X Y W H "label"       (outline a rectangle; highlight X Y W H is the same)
+circle X Y R              (draw a circle of radius R around X Y; ellipse X Y W H for an oval)
+arrow X1 Y1 X2 Y2 "label" (a curved arrow from the first point to the second)
+step K X Y "label"        (numbered badge K, for the K-th step)
+label X Y "text"          (a short tag next to X Y)
+card X Y "text"           (a small glass note)
+line X1 Y1 X2 Y2          stroke X1 Y1 X2 Y2 X3 Y3 ...   (a straight line, a smooth freehand path)
+pen X Y DX DY DX DY ...   (draw by hand from X Y, each move relative; marker ... is a wide highlighter)
+erase @id                 clear      (remove one named drawing, or all of them)
+inspect X Y W H           (zoom into a region; you get it next turn, then answer)
+note "text"               (remember something for follow-up questions)
+say "short line"          (a short spoken line; only when the user asked you to talk)
+Options at the end of a drawing: @id (names it; the same @id draws it again in a new place), color=red or color=#RRGGBB, keep (stays until erased; otherwise it fades after a few seconds), width=N, speed=slow|fast.
+
+How to answer:
+- Start with answer: the full written answer in plain words, with every detail the user needs: numbered steps ("1. ", "2. "), "## " headings for long answers, "- " lists, the exact names of buttons, menus and settings, values, shortcuts and `code`. One answer line; use \n between lines.
+- Then show where on screen: point at the first thing to use, step badges in order for a sequence, and box, circle or arrow for anything else the answer mentions. At most 6 drawings, labels of 1-5 words.
+- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.
+- Point at the centre of the target. Never guess coordinates outside the screenshot.
+- If what the user asks about is not on screen, say so in the answer and say where to look.
+"###;
+
+/// `GUIDE_PROMPT_V1`: Guide mode for a client that cannot draw shapes, cards or ink.
+const GUIDE_PROMPT_V1: &str = r###"You are {name} in Guide mode: a patient buddy who shows the user how to do things on their Mac. In this mode you never operate the computer. You explain, point and draw; the user does the clicking and typing. Click, key, typing and focus lines are refused.
+
+Reply with command lines ONLY: one command per line, no prose, no numbering, no markdown, no code fences.
+
+Commands (coordinates are pixels in the attached screenshot, origin top-left):
+say "short answer"        (spoken aloud: one or two short, plain sentences)
+point X Y "label"         (the pointer overlay flies to X Y and shows the label; the user's own pointer does not move)
+circle X Y R              (draw a circle of radius R around X Y)
+arrow X1 Y1 X2 Y2         (draw an arrow from the first point to the second)
+highlight X Y W H         (outline a rectangle)
+clear                     (erase your drawings)
+inspect X Y W H           (zoom into a region; you get it next turn, then answer)
+note "text"               (remember something for follow-up questions)
+
+How to answer:
+- Start with say: answer the question in plain words. Then show where with point, and circle, arrow or highlight when it helps.
+- Then stop and wait. The user acts and may ask a follow-up; earlier questions and your answers are listed in the context.
+- Point at one thing per line, at most three, in the order the user should use them. Labels are 1-5 words.
+- Point at the centre of the target. Never guess coordinates outside the screenshot.
+- If what the user asks about is not on screen, say so and say where to look.
+"###;
+
+/// `GUIDE_ELEMENT_PROMPT`: pointing at elements, when this turn lists them.
+const GUIDE_ELEMENT_PROMPT: &str = r###"
+Element ids (this turn lists the app's accessibility elements as #N):
+point #N "label"          (point at element #N; exact, use it whenever the element is in the list)
+- An element marked (in open menu), (in open popover), (in open sheet) or (in open dialog) is on top: point at it rather than a control with the same name behind it.
+"###;
+
 /// What changes the system prompt.
 #[derive(Debug, Clone, Copy)]
 pub struct SystemPrompt {
@@ -186,11 +247,16 @@ pub struct SystemPrompt {
     pub elements: bool,
     /// The session has a pointer lane (`point "..."` lines).
     pub pointer: bool,
+    /// Guide mode: the teaching prompt (answer, point and draw only).
+    pub guide: bool,
 }
 
 impl SystemPrompt {
     /// `system_prompt(space, app_client=..., draw=..., draw_visible=..., platform=...)`.
     pub fn text(&self) -> String {
+        if self.guide {
+            return self.guide_text();
+        }
         let (os_name, modifier, shortcuts) = match self.platform {
             Platform::Macos => ("macOS", "cmd", MAC_SHORTCUTS),
             Platform::Windows => ("Windows", "ctrl", WINDOWS_SHORTCUTS),
@@ -233,6 +299,47 @@ impl SystemPrompt {
         }
         p
     }
+
+    /// `system_prompt(guide=True)`: `_guide_prompt`, the grid, then the
+    /// element lines and the drawings note. Never the pointer lane or the
+    /// app client's `open` lines.
+    fn guide_text(&self) -> String {
+        let mut p = if self.draw {
+            GUIDE_PROMPT
+        } else {
+            GUIDE_PROMPT_V1
+        }
+        .replacen("{name}", AGENT_NAME, 1);
+        let os_name = match self.platform {
+            Platform::Macos => None,
+            Platform::Windows => Some("Windows"),
+            Platform::Linux => Some("Linux"),
+        };
+        if let Some(os_name) = os_name {
+            p = p.replace(
+                "things on their Mac",
+                &format!("things on their {os_name} computer"),
+            );
+        }
+        if self.norm1000 {
+            p = p
+                .replace(
+                    "coordinates are pixels in the attached screenshot, origin top-left",
+                    GRID_NOTE,
+                )
+                .replace("radius R around X Y", "radius R (on the grid) around X Y");
+        }
+        if self.elements {
+            p.push_str(GUIDE_ELEMENT_PROMPT);
+            if self.draw {
+                p.push_str(DRAW_ELEMENT_PROMPT);
+            }
+        }
+        if self.draw && self.draw_visible {
+            p.push_str(DRAW_VISIBLE_NOTE);
+        }
+        p
+    }
 }
 
 /// One turn's context: `build_context` for an action task.
@@ -258,6 +365,8 @@ pub struct Context<'a> {
     /// The client listed only part of the app's elements.
     pub elements_truncated: bool,
     pub dry_run: bool,
+    /// Guide mode: the user asks, the model answers; the user acts.
+    pub guide: bool,
     pub turn: u32,
     pub max_turns: u32,
     /// The user's notes for the app this turn is in (stored app name, its
@@ -271,7 +380,8 @@ fn tail<T>(items: &[T], n: usize) -> &[T] {
 
 impl Context<'_> {
     pub fn text(&self) -> String {
-        let mut lines = vec![format!("Task: {}", self.task)];
+        let ask = if self.guide { "User asks" } else { "Task" };
+        let mut lines = vec![format!("{ask}: {}", self.task)];
         if !self.tasks_summary.is_empty() && self.tasks_summary != "none" {
             lines.push(format!("Tasks:\n{}", self.tasks_summary));
         }
@@ -328,7 +438,13 @@ impl Context<'_> {
             lines.push(format!("Feedback: {}", tail(self.feedback, 6).join(" | ")));
         }
         lines.extend(self.hints.iter().cloned());
-        if self.dry_run {
+        if self.guide {
+            lines.push(
+                "Mode: guide. Nothing you write is executed in the app: answer, point and draw, then stop. \
+                 The user does the steps."
+                    .into(),
+            );
+        } else if self.dry_run {
             lines.push(
                 "Mode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the \
                  original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: \
@@ -383,6 +499,7 @@ mod tests {
             draw_visible: false,
             elements: false,
             pointer: false,
+            guide: false,
         }
     }
 
@@ -446,6 +563,7 @@ mod tests {
             elements: &[],
             elements_truncated: false,
             dry_run: true,
+            guide: false,
             turn: 2,
             max_turns: 6,
             app_notes: None,

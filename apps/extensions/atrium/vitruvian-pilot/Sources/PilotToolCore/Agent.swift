@@ -25,6 +25,8 @@ import Foundation
 public enum AgentMode: String, CaseIterable, Sendable {
     /// Plans every click and key, posts nothing.
     case dryRun = "dry-run"
+    /// Answers, points and draws on screen; never acts. You do the steps.
+    case guide
     /// Acts inside app windows; the person keeps their own pointer and focus.
     case background
     /// Moves the real pointer and keyboard; needs consent.
@@ -33,6 +35,7 @@ public enum AgentMode: String, CaseIterable, Sendable {
     public var title: String {
         switch self {
         case .dryRun: return "Dry run"
+        case .guide: return "Guide"
         case .background: return "Background"
         case .drive: return "Drive"
         }
@@ -41,6 +44,7 @@ public enum AgentMode: String, CaseIterable, Sendable {
     public var help: String {
         switch self {
         case .dryRun: return "Pilot shows what it would do and sends nothing to your apps."
+        case .guide: return "Pilot answers, points and draws on screen. It never clicks or types: you do the steps."
         case .background: return "Pilot clicks and types inside app windows. Your pointer and keyboard stay yours."
         case .drive: return "Pilot moves your pointer and types. Press Esc twice to take over."
         }
@@ -118,7 +122,8 @@ public struct AgentState: Equatable, Sendable {
     /// said, and the task's own row says how it ended.
     public mutating func record(line: String, via: String, ok: Bool, error: String?) {
         let verb = line.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
-        if ok, verb == "say" || verb == "done" { return }
+        // Said lines and Guide's answers show as "Pilot: ...", not as steps.
+        if ok, verb == "say" || verb == "done" || verb == "answer" { return }
         let step: String
         if !ok {
             step = "\(line): \(error ?? "failed")"

@@ -115,6 +115,18 @@ const INSTANT_ERRORS: &[(&str, &str)] = &[
         "Guide mode never acts; switch to Background or Drive to run it",
     ),
 ];
+/// Earlier question/answer pairs a Guide follow-up sees (`GUIDE_HISTORY`).
+const GUIDE_HISTORY: usize = 6;
+/// `GUIDE_VERBS` (commands.py): the lines Guide runs; the drawing verbs too.
+const GUIDE_VERBS: &[&str] = &[
+    "say", "done", "note", "task", "wait", "inspect", "point_at", "el_point",
+];
+
+/// Guide never acts: a line it does not run.
+fn guide_refuses(verb: &str) -> bool {
+    !GUIDE_VERBS.contains(&verb) && !draw_lines::is_any_draw_verb(verb)
+}
+
 /// Frames the session keeps (`ring_size`).
 const RING: usize = 8;
 /// How long a command may wait for its result (dispatch.py 312).
@@ -215,6 +227,9 @@ struct Inner {
     /// Draw reports that arrived between tasks (`draw_notes`, at most four):
     /// the next task's hints.
     draw_notes: Vec<String>,
+    /// Guide mode: (question, what was said and shown), oldest first
+    /// (`guide_history`), for follow-up questions.
+    guide_history: Vec<(String, String)>,
     /// Draw reports for the running task, not yet in its feedback.
     draw_feedback: Vec<String>,
     /// What the running task may still draw (`draw_budget`).
@@ -648,6 +663,10 @@ struct RunState {
     /// A line of this turn was refused in Background or Private Drive: the
     /// rest of the turn is skipped (`_refused_turn`).
     refused_turn: bool,
+    /// Guide: a line of this turn ran, not refused (`_showed`).
+    showed: bool,
+    /// Guide: this turn asked to inspect, so another turn follows (`_inspected`).
+    inspected: bool,
     /// The clipboard notice was said this task.
     clipboard_said: bool,
     /// The app the last `open` brought up (`_opened`).
@@ -746,6 +765,8 @@ impl RunState {
             mode: "dry-run".into(),
             private_drive: false,
             refused_turn: false,
+            showed: false,
+            inspected: false,
             clipboard_said: false,
             opened: None,
             turn_mutated: false,
@@ -973,6 +994,7 @@ impl Session {
                 pending: HashMap::new(),
                 planning: false,
                 draw_notes: vec![],
+                guide_history: vec![],
                 draw_feedback: vec![],
                 draw_budget: DrawBudget::default(),
                 last_scroll: None,
@@ -1381,16 +1403,6 @@ impl Session {
             s.modes = modes;
             s.mode = mode;
         }
-        if self.mode() == "guide" {
-            self.emit(
-                "error",
-                json!({
-                    "code": "mode_unavailable",
-                    "message": "Vitruvian Pilot's Rust brain does not run Guide mode yet",
-                }),
-            );
-            return Err(Rejected::ends("refused Guide mode, not ported yet"));
-        }
         self.inner.lock().unwrap().target_app = data
             .target_app
             .as_deref()
@@ -1481,9 +1493,10 @@ impl Session {
             } else {
                 None
             };
-            // A routine runs only in its own app, captured alone.
+            // A routine runs only in its own app, captured alone, and never
+            // in Guide (it acts).
             if let Some(r) = &routine
-                && (!private || Some(&r.target) != s.target_app.as_ref())
+                && (!private || Some(&r.target) != s.target_app.as_ref() || s.mode == "guide")
             {
                 return Err(Refused::Invalid);
             }
@@ -1508,6 +1521,7 @@ impl Session {
             let record = routine.is_none()
                 && user
                 && private
+                && s.mode != "guide"
                 && s.capabilities.iter().any(|c| c == "routines");
             let id = s.tasks.add(&text, true).id;
             if user {
@@ -1829,6 +1843,17 @@ impl Session {
                     dumps(&state).chars().take(1024).collect::<String>()
                 ));
             }
+            if s.mode == "guide" && !s.guide_history.is_empty() {
+                let earlier: Vec<String> = s.guide_history
+                    [s.guide_history.len().saturating_sub(GUIDE_HISTORY)..]
+                    .iter()
+                    .map(|(q, a)| format!("- User asked: {}; you answered: {a}", repr(q)))
+                    .collect();
+                hints.push(format!(
+                    "Earlier in this conversation (oldest first):\n{}",
+                    earlier.join("\n")
+                ));
+            }
             hints.extend(extra_hints);
             hints
         };
@@ -1883,6 +1908,8 @@ impl Session {
                     });
             st.turn_mutated = false;
             st.refused_turn = false;
+            st.showed = false;
+            st.inspected = false;
             let changes0 = self.inner.lock().unwrap().changes;
             // The turn hands these to the model and clears them; a turn
             // planned again after a model blip gets them back.
@@ -1968,6 +1995,22 @@ impl Session {
             }
             reread = false;
             blip_retried = false;
+            if st.mode == "guide" && st.showed && (out.done.is_some() || !st.inspected) {
+                // Answered (or nothing more to look at): the user acts next.
+                // Nothing changed on screen, so there is nothing to verify. A
+                // turn whose lines were all refused gets another turn, with
+                // the refusals as feedback.
+                result.status = "done";
+                result.summary = out.done.clone().unwrap_or_else(|| {
+                    let said = st.said[st.said.len().saturating_sub(2)..].join(" ");
+                    if said.is_empty() {
+                        "answered".into()
+                    } else {
+                        said
+                    }
+                });
+                break;
+            }
             let asked = out.done.is_none()
                 && out.verbs.contains("say")
                 && out
@@ -2071,6 +2114,19 @@ impl Session {
             }
         }
         self.report_updates(&mut st);
+        if mode == "guide" {
+            let shown: String = st.confirmed.join("; ").chars().take(600).collect();
+            let shown = if shown.is_empty() {
+                "(nothing)".to_string()
+            } else {
+                shown
+            };
+            let mut s = self.inner.lock().unwrap();
+            s.guide_history
+                .push((title.chars().take(300).collect(), shown));
+            let extra = s.guide_history.len().saturating_sub(GUIDE_HISTORY);
+            s.guide_history.drain(..extra);
+        }
         result.turns = turn;
         result.routine = st
             .recording
@@ -2526,7 +2582,9 @@ impl Session {
             draw,
             draw_visible,
             elements: table.is_some(),
-            pointer: self.pointer().is_some(),
+            // The pointer lane clicks: never in Guide.
+            pointer: st.mode != "guide" && self.pointer().is_some(),
+            guide: st.mode == "guide",
         }
         .text();
         let user = Context {
@@ -2544,6 +2602,7 @@ impl Session {
             elements: &element_lines,
             elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
             dry_run: st.mode == "dry-run",
+            guide: st.mode == "guide",
             turn,
             max_turns: turns_for(&st.mode),
             app_notes: app_notes
@@ -2845,6 +2904,10 @@ impl Session {
         for cmd in lines {
             out.verbs.insert(cmd.verb.clone());
             if self.refuse_in_mode(cmd, st) {
+                if st.mode == "guide" {
+                    // An instant command in Guide did not run (`guide_mode`).
+                    out.failure.get_or_insert_with(|| "guide_mode".into());
+                }
                 continue;
             }
             let drawing = draw_lines::is_any_draw_verb(&cmd.verb);
@@ -2942,6 +3005,11 @@ impl Session {
                     out.end = Some(r);
                 }
                 return;
+            }
+            // Guide: this turn showed something (loop.py `_showed`).
+            st.showed = true;
+            if cmd.verb == "inspect" {
+                st.inspected = true;
             }
             let cmd_id = {
                 let mut s = self.inner.lock().unwrap();
@@ -3111,6 +3179,9 @@ impl Session {
                 let text = text_arg(cmd);
                 self.emit("say", json!({ "text": text }));
                 st.said.push(text);
+            }
+            if cmd.verb == "answer" || cmd.verb == "el_answer" {
+                st.said.push(text_arg(cmd));
             }
             if cmd.verb == "task" {
                 self.publish_tasks();
@@ -3482,6 +3553,22 @@ impl Session {
     /// every later line of that turn. A refused line gets no command id and
     /// no events; the model hears why next turn.
     fn refuse_in_mode(&self, cmd: &Command, st: &mut RunState) -> bool {
+        if st.mode == "guide" {
+            if !guide_refuses(&cmd.verb) {
+                return false;
+            }
+            if moves_focus(cmd) {
+                st.focus = None;
+            }
+            let written = cmd.as_written();
+            st.confirmed
+                .push(format!("{written} (refused: guide mode never acts)"));
+            st.feedback.push(format!(
+                "{written} refused: Guide mode never acts. Show it with point, circle or arrow and \
+                 let the user do it."
+            ));
+            return true;
+        }
         let shortcut = if st.private_drive {
             crate::modes::private_drive_shortcut(cmd, st.platform)
         } else if st.mode == "background" {
