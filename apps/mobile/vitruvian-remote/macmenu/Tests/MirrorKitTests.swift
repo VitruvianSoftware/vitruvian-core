@@ -20,6 +20,7 @@
 
 import CryptoKit
 import Foundation
+import MacTestSupport
 import MirrorKit
 import XCTest
 
@@ -208,9 +209,9 @@ final class MirrorServerTests: XCTestCase {
 }
 
 final class MirrorWindowPreferencesTests: XCTestCase {
-    func testDefaultsAndPersistenceRoundTrip() {
+    func testDefaultsAndPersistenceRoundTrip() throws {
         let suite = "dev.vitruvian.remote.mirror.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         XCTAssertFalse(MirrorWindowPreferences.loadPinned(defaults: defaults))
@@ -222,9 +223,9 @@ final class MirrorWindowPreferencesTests: XCTestCase {
         XCTAssertEqual(MirrorWindowPreferences.loadDisplayMode(defaults: defaults), .hiddenScreen)
     }
 
-    func testDisplayModeResolutionPrecedenceAndParsing() {
+    func testDisplayModeResolutionPrecedenceAndParsing() throws {
         let suite = "dev.vitruvian.remote.mirror.tests.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
+        let defaults = try XCTUnwrap(ScratchDefaults.suite(named: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
 
         XCTAssertEqual(MirrorDisplayMode.parse("hidden"), .hiddenScreen)
