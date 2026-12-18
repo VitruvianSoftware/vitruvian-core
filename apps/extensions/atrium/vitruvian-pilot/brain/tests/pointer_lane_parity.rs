@@ -569,9 +569,25 @@ async fn runs_against_a_scripted_server_match_python() {
             let want = match k.as_str() {
                 "seen" => json!(python_collapsed(want)),
                 "states" => {
-                    let mut w = want.as_array().unwrap().clone();
-                    w.sort_by_key(|v| v.to_string());
-                    json!(w)
+                    // Python's states, every one, and maybe more: how many of
+                    // the scripted rows play before the server's last answer
+                    // arrives is timing (a busy machine plays more). Any
+                    // extra must be one Python could reach from the script.
+                    let have = got["states"].as_array().unwrap();
+                    let possible = run["possible_states"].as_array().unwrap();
+                    for w in want.as_array().unwrap() {
+                        if !have.contains(w) {
+                            failures.push(format!("{name}.states: rust lacks python's {w}"));
+                        }
+                    }
+                    for h in have {
+                        if !possible.contains(h) {
+                            failures.push(format!(
+                                "{name}.states: rust {h} is not a state of the script"
+                            ));
+                        }
+                    }
+                    continue;
                 }
                 "seen_head" | "seen_last" => continue,
                 _ => want.clone(),

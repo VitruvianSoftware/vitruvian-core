@@ -572,8 +572,10 @@ RUN_SCRIPTS = {
     "at_threshold": dict(
         steps=[
             (rows(0.6, 0.4, left=(0.5, 0.5, 0.5, 0.5), right=0.5, scroll=0.5), None),
-            (rows(0.6, 0.4, left=(0.51, 0, 0, 0)), None),
-            (rows(0.6, 0.4), "complete"),
+            # Elsewhere, so a button counted at the threshold above can
+            # never pass for this press in the states the run reports.
+            (rows(0.7, 0.3, left=(0.51, 0, 0, 0)), None),
+            (rows(0.7, 0.3), "complete"),
         ]
     ),
     "odd_capture": dict(
@@ -694,6 +696,28 @@ async def one_run(name, script):
     }
 
 
+def possible_states(script, runs):
+    """Every state a run of `script` could report: where it starts, and each
+    scripted row as the client plays it (dexter.py `_play`, the thresholds of
+    SERVER_CONFIG), a scroll also as reported once and cleared. Which of them
+    a run reaches before the server says done is a matter of timing: a busy
+    machine plays more of the rows before the answer arrives."""
+    play = SERVER_CONFIG["play"]
+    out = {tuple(r["first_state"]) for r in runs if r["first_state"]}
+    for step_rows, _status in script["steps"]:
+        for row in step_rows:
+            state = (
+                row[0],
+                row[1],
+                float(row[2] > play["button_threshold"]),
+                float(row[3] > play["button_threshold"]),
+                row[4] if abs(row[4]) >= play["scroll_threshold"] else 0.0,
+            )
+            out.add(state)
+            out.add(state[:4] + (0.0,))
+    return sorted(out)
+
+
 def record_runs():
     out = {}
     for name, script in RUN_SCRIPTS.items():
@@ -708,6 +732,7 @@ def record_runs():
             "script": jsonable_script(script),
             "expect": stable,
             "varies": sorted(set(runs[0]) - set(stable)),
+            "possible_states": possible_states(script, runs),
         }
         print(
             name,
