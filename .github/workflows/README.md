@@ -89,6 +89,19 @@ one. A marker names the run, so a run is never recorded twice. Logic:
 on `workflow_run` and only writes issues; it changes no run.
 `//tools/ci:flaky_record_test` fails when `workflows:` and the retry drift apart.
 
+### `flaky-weekly.yaml` — the merge queue's weekly flake rate
+
+**What it does:** every Monday, `//tools/ci:flaky_record weekly` counts the
+flakes the recorder filed over the last seven days, per 100 CI and Presubmit
+merge-queue runs, against the week before, and comments on the standing
+`Flaky tests: weekly report` issue, with the tests that flaked, the
+quarantined ones and the issues past their 14-day deadline. The heading starts
+with ⚠ when the rate rose or a deadline passed.
+
+**Why:** flakiness is tracked as a rate, not noticed by chance
+([flaky-tests.md](../../docs/engineering/flaky-tests.md)). It only reads runs
+and writes that issue.
+
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 
 **What it does:** on every bot-authored PR from an `image-updates/*` branch
