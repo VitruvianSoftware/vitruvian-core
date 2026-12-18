@@ -46,7 +46,7 @@ use pilot_brain::decide::local::{risk_level, risky};
 use pilot_brain::decide::{DecideError, Decider, Fake, from_spec};
 use pilot_brain::frame::Frame;
 use pilot_brain::providers::Env;
-use pilot_brain::safety::{RISK_THRESHOLD, RiskCheck, TypedLine, check};
+use pilot_brain::safety::{Plan, RISK_THRESHOLD, RiskCheck, TypedLine, check};
 use serde_json::{Value, json};
 
 #[path = "support/vendor.rs"]
@@ -181,6 +181,7 @@ fn the_gate_scores_risk_as_python_does() {
             &cmd,
             &[],
             &risk,
+            &Plan::default(),
         );
         let action = case["action"].as_str().unwrap();
         let want = json!([

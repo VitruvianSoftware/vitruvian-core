@@ -236,5 +236,761 @@
       "type \"Send\"\nclick 10 20\ntype \"save it\"\nscroll 64 48 0 -3\ndone \"ok\""
     ],
     "text": "tidy up the window"
+  },
+  {
+    "name": "elements_lines",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": [
+      "press #1\ntype #2 \"groceries\"\npress return\nfocus #5\npress return",
+      "done \"ok\""
+    ],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_risky_targets",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": ["press #3\nclick 110 7\npress #7\nclick 101 89\ndone \"ok\""],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_dialog",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "d1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 70,
+            "y": 60,
+            "w": 25,
+            "h": 12,
+            "title": "OK",
+            "dialog": "Delete \"Report 12\"? This cannot be undone.",
+            "layer": "dialog"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 40,
+            "y": 60,
+            "w": 25,
+            "h": 12,
+            "title": "Cancel",
+            "dialog": "Delete \"Report 12\"? This cannot be undone.",
+            "layer": "dialog"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Share"
+          }
+        ]
+      }
+    ],
+    "replies": ["press #2\npress #1\nclick 82 66\npress #3\ndone \"ok\""],
+    "text": "answer the dialog"
+  },
+  {
+    "name": "elements_without_target_app",
+    "provider": "fake:script",
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": ["press #1\ndone \"ok\""],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_other_frame_size",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [256, 192],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": ["press #1\nclick 12 7\ndone \"ok\""],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_norm1000",
+    "provider": "fake:script",
+    "space": "norm1000",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": ["click 859 73\ntype #4 \"eggs and bread\"\ndone \"ok\""],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_typed_space_in_area",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": [
+      "focus #4\ntype \"eggs and bread\"\nfocus #2\ntype \"x y\"\ndone \"ok\""
+    ],
+    "text": "tidy the notes window"
+  },
+  {
+    "name": "elements_nested_click",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "n1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXGroup",
+            "x": 0,
+            "y": 20,
+            "w": 128,
+            "h": 60,
+            "title": "Message list"
+          },
+          {
+            "n": 2,
+            "role": "AXButton",
+            "x": 100,
+            "y": 30,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 10,
+            "y": 30,
+            "w": 20,
+            "h": 10,
+            "title": "Open"
+          }
+        ]
+      }
+    ],
+    "replies": ["click 110 35\nclick 20 35\nclick 60 70\ndone \"ok\""],
+    "text": "tidy the message list"
+  },
+  {
+    "name": "elements_local_decider",
+    "provider": "fake:script",
+    "decider": "local",
+    "create": {
+      "target_app": "com.apple.notes"
+    },
+    "elements": [
+      {
+        "table": "t1",
+        "frame_seq": 17,
+        "frame": [128, 96],
+        "elements": [
+          {
+            "n": 1,
+            "role": "AXButton",
+            "x": 2,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "New Note"
+          },
+          {
+            "n": 2,
+            "role": "AXSearchField",
+            "x": 30,
+            "y": 2,
+            "w": 40,
+            "h": 10,
+            "placeholder": "Search"
+          },
+          {
+            "n": 3,
+            "role": "AXButton",
+            "x": 100,
+            "y": 2,
+            "w": 20,
+            "h": 10,
+            "title": "Delete"
+          },
+          {
+            "n": 4,
+            "role": "AXTextArea",
+            "x": 2,
+            "y": 20,
+            "w": 120,
+            "h": 60,
+            "label": "Note body",
+            "value": "Milk"
+          },
+          {
+            "n": 5,
+            "role": "AXTextField",
+            "x": 2,
+            "y": 84,
+            "w": 60,
+            "h": 10,
+            "title": "Title",
+            "value": "Shopping"
+          },
+          {
+            "n": 6,
+            "role": "AXButton",
+            "x": 70,
+            "y": 84,
+            "w": 20,
+            "h": 10,
+            "title": "Archive",
+            "enabled": false
+          },
+          {
+            "n": 7,
+            "role": "AXButton",
+            "x": 95,
+            "y": 84,
+            "w": 12,
+            "h": 10,
+            "id": "trash-button",
+            "help": "Move to Trash"
+          },
+          {
+            "n": 8,
+            "role": "AXButton",
+            "x": 300,
+            "y": 300,
+            "w": 10,
+            "h": 10,
+            "title": "Off screen"
+          }
+        ]
+      }
+    ],
+    "replies": ["press #1\nclick 12 7\npress #3\ndone \"ok\""],
+    "text": "tidy the notes window"
   }
 ]
