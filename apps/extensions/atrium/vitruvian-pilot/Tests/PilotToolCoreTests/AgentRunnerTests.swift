@@ -64,10 +64,25 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(runner.state.history.first?.state, "stopped")
     }
 
+    func testOnlyDriveStopsOnTheUsersInput() {
+        let url = URL(string: "ws://127.0.0.1:1/v1/session")!
+        func config(_ m: AgentMode) -> SessionConfig {
+            AgentRunner.sessionConfig(url, token: "t", mode: m, selfTest: false)
+        }
+        XCTAssertFalse(config(.dryRun).interruptsOnInput, "typing after Run stopped a dry run")
+        XCTAssertFalse(config(.background).interruptsOnInput)
+        XCTAssertTrue(config(.drive).interruptsOnInput, "Drive must stop when the user takes over")
+        XCTAssertTrue(config(.drive).driveConsent)
+        XCTAssertFalse(config(.dryRun).driveConsent)
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
         XCTAssertEqual(AgentModels.keyName(for: "google:gemini-3.1-flash"), "GEMINI_API_KEY")
+        XCTAssertEqual(AgentModels.decider(for: "ollama:gemma4:26b"), "local")
+        XCTAssertNil(AgentModels.decider(for: "openai:gpt-6"))
+        XCTAssertEqual(AgentModels.decider(for: "anthropic:claude-sonnet-5-5"), "structured:anthropic:claude-sonnet-5-5")
         XCTAssertTrue(AgentModels.valid("ollama:gemma4:26b"))
         XCTAssertFalse(AgentModels.valid("gemma4"))
         XCTAssertFalse(AgentModels.valid("ollama: gemma"))

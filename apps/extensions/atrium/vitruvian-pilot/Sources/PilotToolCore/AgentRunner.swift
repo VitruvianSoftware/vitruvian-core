@@ -152,6 +152,7 @@ public final class AgentRunner {
         p.executableURL = URL(fileURLWithPath: brainPath)
         // No provider: the brain plans with the scripted Demo model.
         p.arguments = ["--port", "0"] + (selfTest ? [] : ["--provider", state.model])
+            + (selfTest ? [] : AgentModels.decider(for: state.model).map { ["--decider", $0] } ?? [])
         p.environment = env
         let input = Pipe()
         let output = Pipe()
@@ -203,17 +204,29 @@ public final class AgentRunner {
         }
     }
 
-    private func connect(_ url: URL, token: String, mode: AgentMode) {
+    /// The session Freefall's client runs for a task in `mode`.
+    public static func sessionConfig(_ url: URL, token: String, mode: AgentMode, selfTest: Bool) -> SessionConfig {
         var config = SessionConfig()
         config.brainURL = url
         config.mode = selfTest ? .dryRun : (InputMode(rawValue: mode.rawValue) ?? .dryRun)
         config.driveConsent = mode == .drive && !selfTest
         config.ownerToken = token
+        // Dry run sends nothing to your apps, so your own typing and pointer
+        // are never a takeover: you start a task from the panel and keep
+        // working. Freefall stops a dry run on input because its tasks start
+        // hands-off (a shortcut and your voice); Background never stops on
+        // it, and Drive always does. Stop still ends a dry run.
+        if config.mode == .dryRun { config.interruptOnUserInput = false }
         if selfTest {
             config.captureEnabled = false
             config.blankFrames = true
             config.inputTap = false
         }
+        return config
+    }
+
+    private func connect(_ url: URL, token: String, mode: AgentMode) {
+        let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest)
         let overlay = selfTest ? nil : OverlayController()
         let s = ClientSession(config: config, overlay: overlay)
         s.events.connected = { [weak self] _ in

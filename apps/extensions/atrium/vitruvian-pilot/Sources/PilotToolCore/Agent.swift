@@ -127,6 +127,18 @@ public enum AgentModels {
         }
     }
 
+    /// The brain's decider (the safety gate's risk score and the done
+    /// check) for a model, as `--decider`. The brain's own default is
+    /// OpenAI's Decisions API, which needs an OpenAI key: right for an
+    /// OpenAI model, but with any other model every question would fail
+    /// over to the keyword check after a wait. A model on this Mac gets the
+    /// keyword check at once (what Freefall gives a user with no OpenAI
+    /// key, at no cost); another cloud model answers the questions itself.
+    public static func decider(for spec: String) -> String? {
+        guard let key = keyName(for: spec) else { return "local" }
+        return key == "OPENAI_API_KEY" ? nil : "structured:\(spec)"
+    }
+
     /// A spec Pilot can start the brain with: `vendor:model`, printable,
     /// no spaces, at most 200 characters.
     public static func valid(_ spec: String) -> Bool {
