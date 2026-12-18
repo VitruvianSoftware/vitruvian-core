@@ -25,7 +25,11 @@ const PIN: &str = include_str!("../../testinfra/claude_cli.bzl");
 fn fixtures() -> std::path::PathBuf {
     let base = std::env::var("TEST_SRCDIR")
         .map(|s| Path::new(&s).join(std::env::var("TEST_WORKSPACE").unwrap_or("_main".into())))
-        .unwrap_or_else(|_| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+        .unwrap_or_else(|_| {
+            option_env!("CARGO_MANIFEST_DIR")
+                .map(|d| Path::new(d).join("../.."))
+                .unwrap_or_else(|| std::path::PathBuf::from("."))
+        });
     base.join("tools/claude-cli-pin/testdata/2.1.331")
 }
 

@@ -52,27 +52,18 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      # Restore the extracted LLVM toolchain (#1039) and pair it with the
-      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
-      # owns the save, so reading the entry here adds nothing to the Actions
-      # cache budget. See the llvm-cache-restore composite for the rationale.
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-        with:
-          restore-only: "true"
-
+      # Plain rustc, standard library + vitruvian_pycompat only: no Bazel, no LLVM.
       - name: Bump the pinned Claude Code CLI
         id: update
         run: |
           set -euo pipefail
           summary="$RUNNER_TEMP/claude-cli-pin.txt"
-          bazel run //tools/claude-cli-pin:update > "$summary"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP" claude_cli_pin \
+            tools/claude-cli-pin/src/lib.rs tools/claude-cli-pin/src/main.rs
+          BUILD_WORKSPACE_DIRECTORY="$PWD" "$RUNNER_TEMP/claude_cli_pin" > "$summary"
           cat "$summary"
 
           status_lines="$(git status --porcelain=v1 -uall)"
@@ -241,13 +232,3 @@ jobs:
           else
             gh pr create --title "$title" --body-file "$body" --base main --head "$branch"
           fi
-
-      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}
