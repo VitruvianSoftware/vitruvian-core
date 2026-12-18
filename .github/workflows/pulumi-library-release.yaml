@@ -46,6 +46,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # need history for diff
+          filter: blob:none
       - id: set-matrix
         env:
           BEFORE_SHA: ${{ github.event.before }}

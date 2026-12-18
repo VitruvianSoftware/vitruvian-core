@@ -112,6 +112,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
 
       - name: Detect chart, gitops, or rule changes
         id: filter
