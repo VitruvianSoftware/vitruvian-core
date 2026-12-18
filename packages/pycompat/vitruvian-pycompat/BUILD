@@ -53,6 +53,7 @@ sh_test(
         "//catalog:srcs",
         "//packages/jq:srcs",
         "//tools/agent-app:rust_sources",
+        "//tools/claude-cli-pin:rust_sources",
         "//tools/dupcheck:rust_sources",
         "//tools/gitops/appset-render:srcs",
         "//tools/license:rust_sources",

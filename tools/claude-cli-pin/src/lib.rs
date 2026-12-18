@@ -28,6 +28,7 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
+use vitruvian_pycompat::json;
 
 /// The pin file, relative to the workspace root.
 pub const PIN_REL: &str = "tools/testinfra/claude_cli.bzl";
@@ -179,7 +180,7 @@ pub fn render_pin(text: &str, pin: &Pin) -> Result<String, String> {
     Ok(out)
 }
 
-fn field<'a>(v: &'a serde_json::Value, key: &str, what: &str) -> Result<&'a str, String> {
+fn field<'a>(v: &'a json::Value, key: &str, what: &str) -> Result<&'a str, String> {
     v.get(key)
         .and_then(|x| x.as_str())
         .ok_or_else(|| format!("{what}: no string field {key:?}"))
@@ -188,8 +189,7 @@ fn field<'a>(v: &'a serde_json::Value, key: &str, what: &str) -> Result<&'a str,
 /// Checks the main package document and returns its version. Every platform
 /// package must be one of its optional dependencies at that same version.
 pub fn parse_main(json: &str, requested: &str) -> Result<String, String> {
-    let v: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("{MAIN_PACKAGE}: invalid JSON: {e}"))?;
+    let v = json::loads(json).map_err(|e| format!("{MAIN_PACKAGE}: invalid JSON: {e}"))?;
     let name = field(&v, "name", MAIN_PACKAGE)?;
     if name != MAIN_PACKAGE {
         return Err(format!(
@@ -205,7 +205,7 @@ pub fn parse_main(json: &str, requested: &str) -> Result<String, String> {
     }
     let deps = v
         .get("optionalDependencies")
-        .and_then(|d| d.as_object())
+        .filter(|d| d.is_obj())
         .ok_or_else(|| format!("{MAIN_PACKAGE}@{version}: no optionalDependencies"))?;
     for platform in PLATFORMS {
         let pkg = platform_package(platform);
@@ -224,8 +224,7 @@ pub fn parse_main(json: &str, requested: &str) -> Result<String, String> {
 /// Checks one platform package document and returns its integrity.
 pub fn parse_platform(json: &str, platform: &str, version: &str) -> Result<String, String> {
     let pkg = platform_package(platform);
-    let v: serde_json::Value =
-        serde_json::from_str(json).map_err(|e| format!("{pkg}: invalid JSON: {e}"))?;
+    let v = json::loads(json).map_err(|e| format!("{pkg}: invalid JSON: {e}"))?;
     let name = field(&v, "name", &pkg)?;
     let got = field(&v, "version", &pkg)?;
     if name != pkg || got != version {
