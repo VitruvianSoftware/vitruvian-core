@@ -27,6 +27,7 @@
 //! Every part is held to what the Python brain does: see the parity tests.
 
 pub mod crop;
+pub mod decide;
 pub mod frame;
 pub mod planner;
 pub mod prompt;

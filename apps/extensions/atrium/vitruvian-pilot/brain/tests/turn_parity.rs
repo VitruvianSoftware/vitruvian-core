@@ -290,7 +290,16 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let escape_at = f["scenario"]["escape_at"].as_u64();
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let s = Session::new(planner.clone(), tx);
+    // The safety gate's decider, as the recording's session had it.
+    let s = match f["scenario"]["decider"].as_str() {
+        Some("local") => Session::with_decider(
+            planner.clone(),
+            Arc::new(pilot_brain::decide::Local),
+            "local",
+            tx,
+        ),
+        _ => Session::new(planner.clone(), tx),
+    };
     let id = s.id();
     let reactive =
         |c: &&Value| c["type"] == "computer.command.results" || c["type"] == "computer.input.nack";

@@ -58,6 +58,11 @@ http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 libc = "0.2"
+# Vitruvian Pilot's brain reads risk words the way Python's unicodedata and
+# str.casefold do (NFKC, NFD, the Mn category, full case folding).
+icu_casemap = "2.4"
+icu_normalizer = "2.4"
+icu_properties = "2.4"
 # Vitruvian Pilot's brain crops the screenshot for inspect (JPEG) and copy (PNG).
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 md-5 = "0.10"

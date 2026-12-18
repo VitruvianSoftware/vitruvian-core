@@ -220,5 +220,21 @@
     "provider": "fake:script",
     "replies": ["type \"freefall run --yes-live open notes\""],
     "text": "start another agent"
+  },
+  {
+    "name": "local_decider_send_task",
+    "provider": "fake:script",
+    "decider": "local",
+    "replies": ["click 10 20\ntype \"hello\"\ndone \"ok\""],
+    "text": "send the report to Bob"
+  },
+  {
+    "name": "local_decider_recent",
+    "provider": "fake:script",
+    "decider": "local",
+    "replies": [
+      "type \"Send\"\nclick 10 20\ntype \"save it\"\nscroll 64 48 0 -3\ndone \"ok\""
+    ],
+    "text": "tidy up the window"
   }
 ]
