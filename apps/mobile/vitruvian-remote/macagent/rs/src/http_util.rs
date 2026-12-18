@@ -904,6 +904,43 @@ pub fn parse_http_url(url: &str) -> Result<(String, String), String> {
     }
 }
 
+/// Tests only: makes closing `stream` reset it, so its port is free at once.
+/// The tests open several hundred connections a run, and a normal close
+/// holds the client's port for 30 s on macOS (2 x MSL); runs side by side
+/// used up every local port and binds failed with "Can't assign requested
+/// address". std has no stable `set_linger`, so this calls setsockopt.
+#[cfg(test)]
+fn close_without_time_wait(stream: &TcpStream) {
+    use std::os::fd::AsRawFd;
+    #[repr(C)]
+    struct Linger {
+        l_onoff: i32,
+        l_linger: i32,
+    }
+    extern "C" {
+        fn setsockopt(fd: i32, level: i32, name: i32, value: *const Linger, len: u32) -> i32;
+    }
+    #[cfg(target_os = "macos")]
+    const LEVEL_NAME: (i32, i32) = (0xffff, 0x80); // SOL_SOCKET, SO_LINGER
+    #[cfg(target_os = "linux")]
+    const LEVEL_NAME: (i32, i32) = (1, 13); // SOL_SOCKET, SO_LINGER
+    let off = Linger {
+        l_onoff: 1,
+        l_linger: 0,
+    };
+    // SAFETY: a valid socket and a pointer to a linger the size we pass.
+    let rc = unsafe {
+        setsockopt(
+            stream.as_raw_fd(),
+            LEVEL_NAME.0,
+            LEVEL_NAME.1,
+            &off,
+            std::mem::size_of::<Linger>() as u32,
+        )
+    };
+    assert_eq!(rc, 0, "setsockopt(SO_LINGER)");
+}
+
 /// Performs a synchronous HTTP request over `TcpStream`.
 pub fn http_do(
     method: &str,
@@ -919,6 +956,8 @@ pub fn http_do(
         format!("{}:80", host_port)
     };
     let mut stream = TcpStream::connect(&connect_addr).map_err(|e| e.to_string())?;
+    #[cfg(test)]
+    close_without_time_wait(&stream);
     if let Some(d) = timeout {
         let _ = stream.set_read_timeout(Some(d));
         let _ = stream.set_write_timeout(Some(d));

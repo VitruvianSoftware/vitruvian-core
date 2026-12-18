@@ -50,26 +50,25 @@ jobs:
           filter: blob:none
           persist-credentials: false
 
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
-
-      # Restore the extracted LLVM toolchain (#1039) and pair it with the
-      # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
-      # owns the save, so reading the entry here adds nothing to the Actions
-      # cache budget. See the llvm-cache-restore composite for the rationale.
-      - name: Restore the extracted LLVM toolchain
-        id: llvm-contents
-        uses: ./.github/actions/llvm-cache-restore
-        with:
-          restore-only: "true"
+      # Plain rustc via rustc-build.sh (standard library + vitruvian_pycompat
+      # only): no Bazel, no LLVM toolchain. The binaries go to $RUNNER_TEMP so
+      # the checkout stays clean for the git status check below.
+      - name: Build model-prices and agent-roster
+        run: |
+          set -euo pipefail
+          export RUSTC_BUILD_CACHE_DIR="$RUNNER_TEMP/rlib-cache"
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP/model-prices" model_prices \
+            tools/model-prices/src/lib.rs tools/model-prices/src/main.rs -O
+          bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$RUNNER_TEMP/agent-roster" agent_roster \
+            tools/agent-roster/src/lib.rs tools/agent-roster/src/main.rs -O
 
       - name: Refresh model prices and vendored plugin copies
         id: update
         run: |
           set -euo pipefail
           table="$RUNNER_TEMP/model-prices-table.md"
-          bazel run //tools/model-prices:update -- --markdown-out "$table"
-          bazel run //tools/agent-roster -- --write
+          BUILD_WORKSPACE_DIRECTORY="$PWD" "$RUNNER_TEMP/model-prices/model_prices" --markdown-out "$table"
+          BUILD_WORKSPACE_DIRECTORY="$PWD" "$RUNNER_TEMP/agent-roster/agent_roster" --write
 
           status_lines="$(git status --porcelain=v1 -uall | LC_ALL=C sort)"
           if [ -z "$status_lines" ]; then
@@ -240,13 +239,3 @@ jobs:
           else
             gh pr create --title "$title" --body-file "$body" --base main --head "$branch"
           fi
-
-      # Tripwire: see the llvm-cache-tripwire composite for the rationale.
-      - name: LLVM cache tripwire
-        if: always()
-        uses: ./.github/actions/llvm-cache-tripwire
-        with:
-          restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}
-          cache-hit: ${{ steps.llvm-contents.outputs.cache-hit }}
-          pre-count: ${{ steps.llvm-contents.outputs.pre-count }}
-          pin-path: ${{ steps.llvm-contents.outputs.pin-path }}

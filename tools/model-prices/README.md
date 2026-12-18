@@ -37,7 +37,7 @@ bazel run //tools/agent-roster -- --write
 
 ## Weekly workflow
 
-[`.github/workflows/model-prices.yaml`](../../.github/workflows/model-prices.yaml) runs Mondays at `13:41 UTC` (and via `workflow_dispatch`), executes `//tools/model-prices:update` followed by `//tools/agent-roster -- --write`, and opens or updates a pull request titled `chore(agents): refresh model prices` on branch `chore/model-prices` when prices change.
+[`.github/workflows/model-prices.yaml`](../../.github/workflows/model-prices.yaml) runs Mondays at `13:41 UTC` (and via `workflow_dispatch`), builds `model-prices` and `agent-roster` with plain `rustc` through [`rustc-build.sh`](../../packages/pycompat/vitruvian-pycompat/rustc-build.sh) (no Bazel; JSON goes through `vitruvian_pycompat::json`), runs the update followed by `agent-roster --write`, and opens or updates a pull request titled `chore(agents): refresh model prices` on branch `chore/model-prices` when prices change.
 
 ## Subdirectories & Boundaries
 - [src](./src/README.md): Component package providing implementation for tools/model-prices/src.

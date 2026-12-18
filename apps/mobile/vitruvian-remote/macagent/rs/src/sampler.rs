@@ -3078,14 +3078,11 @@ PID    #PORTS
         assert!((st.cache_hit_rate - 0.75).abs() < 1e-9);
 
         // 4. Unreachable loopback port -> available: false with honest reason.
-        // Bind and synchronously drop a listener on this thread rather than reusing
-        // `ts`'s port (TestServer's background accept thread drops its listener
-        // asynchronously after `drop(ts)`).
+        // Port 1: nothing listens there and the system never hands it out. A
+        // port freed a moment ago is not safe: with other tests running, one
+        // of them was given it in between and the probe reached its server.
         drop(ts);
-        let closed_port = {
-            let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
-            l.local_addr().unwrap().port()
-        };
+        let closed_port = 1;
         fs::write(
             dir.join("settings.json"),
             format!(
@@ -3206,17 +3203,29 @@ PID    #PORTS
             .and_then(|s| s.trim().parse().ok())
             .unwrap_or(0);
         assert!(mem_bytes > 0);
-        let native_mem = read_memory_native(mem_bytes).expect("native vm_statistics64");
-        assert!(native_mem.ready);
-        assert!(native_mem.used_bytes > 0);
-        let vm_out = run_cmd("/usr/bin/vm_stat", &[]).expect("vm_stat");
-        let parsed_mem = parse_vm_stat(&vm_out, mem_bytes);
-        let mem_diff = (native_mem.used_bytes - parsed_mem.used_bytes).abs();
+        // Memory in use moves between the two reads: with other tests
+        // running it moved 544 MB while vm_stat started. Read back to back
+        // the two agree within a few MB, so take a fresh pair until they
+        // agree; a parsing mistake disagrees every time.
+        let mut seen = Vec::new();
+        for attempt in 0..10 {
+            if attempt > 0 {
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            let native_mem = read_memory_native(mem_bytes).expect("native vm_statistics64");
+            assert!(native_mem.ready);
+            assert!(native_mem.used_bytes > 0);
+            let vm_out = run_cmd("/usr/bin/vm_stat", &[]).expect("vm_stat");
+            let parsed_mem = parse_vm_stat(&vm_out, mem_bytes);
+            seen.push((native_mem.used_bytes, parsed_mem.used_bytes));
+            if (native_mem.used_bytes - parsed_mem.used_bytes).abs() < 512 * 1024 * 1024 {
+                break;
+            }
+        }
+        let (native_used, parsed_used) = *seen.last().unwrap();
         assert!(
-            mem_diff < 512 * 1024 * 1024,
-            "native vs vm_stat used_bytes diverged: {} vs {}",
-            native_mem.used_bytes,
-            parsed_mem.used_bytes
+            (native_used - parsed_used).abs() < 512 * 1024 * 1024,
+            "native vs vm_stat used_bytes diverged every time (native, vm_stat): {seen:?}"
         );
 
         let disk_mount = if Path::new(DATA_VOLUME).exists() {

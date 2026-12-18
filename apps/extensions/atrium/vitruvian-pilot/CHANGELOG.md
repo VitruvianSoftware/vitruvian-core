@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.6...vitruvian-pilot-v0.1.7) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** instant commands without a model, as Freefall's brain runs them ([#6784](https://github.com/VitruvianSoftware/vitruvian-core/issues/6784)) ([106fcb8](https://github.com/VitruvianSoftware/vitruvian-core/commit/106fcb8255aa053981da80369ddefeafb85afd84))
+
 ## [0.1.6](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.5...vitruvian-pilot-v0.1.6) (2026-12-18)
 
 

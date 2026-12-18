@@ -114,6 +114,59 @@ pub fn path_with(dir: &Path) -> String {
     )
 }
 
+/// Reaps `pid` (blocking, or None if it has not exited) with wait4, which
+/// also gives the CPU time it and the children it waited for used. std's
+/// Child has no way to get that.
+fn wait4(pid: i32, block: bool) -> Option<(std::process::ExitStatus, std::time::Duration)> {
+    use std::os::unix::process::ExitStatusExt;
+    #[repr(C)]
+    struct Timeval {
+        sec: i64,
+        #[cfg(target_os = "macos")]
+        usec: i32,
+        #[cfg(not(target_os = "macos"))]
+        usec: i64,
+    }
+    #[repr(C)]
+    struct Rusage {
+        utime: Timeval,
+        stime: Timeval,
+        rest: [i64; 14],
+    }
+    extern "C" {
+        fn wait4(pid: i32, status: *mut i32, options: i32, usage: *mut Rusage) -> i32;
+    }
+    const WNOHANG: i32 = 1;
+    let mut status = 0i32;
+    // SAFETY: zeroed plain integers are a valid rusage.
+    let mut usage: Rusage = unsafe { std::mem::zeroed() };
+    loop {
+        // SAFETY: valid pointers to a status and an rusage of the right size.
+        let rc = unsafe {
+            wait4(
+                pid,
+                &mut status,
+                if block { 0 } else { WNOHANG },
+                &mut usage,
+            )
+        };
+        if rc == pid {
+            break;
+        }
+        if rc == 0 {
+            return None;
+        }
+        let err = std::io::Error::last_os_error();
+        assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait4: {err}");
+    }
+    let tv =
+        |t: &Timeval| std::time::Duration::from_micros(t.sec as u64 * 1_000_000 + t.usec as u64);
+    Some((
+        std::process::ExitStatus::from_raw(status),
+        tv(&usage.utime) + tv(&usage.stime),
+    ))
+}
+
 /// What one run of the binary did.
 #[derive(Debug)]
 pub struct Output {
@@ -195,7 +248,17 @@ impl Run {
 
     /// Like `go`, but kills the binary and returns None when it has not
     /// finished within `limit`: a hang becomes a test failure, not a stuck test.
-    pub fn go_within(mut self, limit: std::time::Duration) -> Option<Output> {
+    pub fn go_within(self, limit: std::time::Duration) -> Option<Output> {
+        self.go_within_cpu(limit).map(|(o, _)| o)
+    }
+
+    /// `go_within`, also returning the CPU time the binary and the children
+    /// it waited for used. Unlike wall time, it does not grow while the
+    /// binary waits for a CPU on a busy machine, so a time budget can use it.
+    pub fn go_within_cpu(
+        mut self,
+        limit: std::time::Duration,
+    ) -> Option<(Output, std::time::Duration)> {
         use std::io::{Read, Write};
         self.cmd
             .stdin(if self.input.is_some() {
@@ -225,22 +288,26 @@ impl Run {
             b
         });
         let start = std::time::Instant::now();
-        let status = loop {
-            if let Some(st) = child.try_wait().unwrap() {
-                break st;
+        let pid = child.id() as i32;
+        let (status, cpu) = loop {
+            if let Some(done) = wait4(pid, false) {
+                break done;
             }
             if start.elapsed() > limit {
                 let _ = child.kill();
-                let _ = child.wait();
+                let _ = wait4(pid, true);
                 return None;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
-        Some(Output {
-            code: status.code().unwrap_or(128),
-            stdout: String::from_utf8_lossy(&out_t.join().unwrap()).into_owned(),
-            stderr: String::from_utf8_lossy(&err_t.join().unwrap()).into_owned(),
-        })
+        Some((
+            Output {
+                code: status.code().unwrap_or(128),
+                stdout: String::from_utf8_lossy(&out_t.join().unwrap()).into_owned(),
+                stderr: String::from_utf8_lossy(&err_t.join().unwrap()).into_owned(),
+            },
+            cpu,
+        ))
     }
 
     pub fn go(mut self) -> Output {

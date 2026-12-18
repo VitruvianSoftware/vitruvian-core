@@ -20,6 +20,32 @@ enum ByHandRulesTests {
         keyTargets(suite)
         extensionsPage(suite)
         theRunningApp(suite)
+        typing(suite)
+    }
+
+    static func typing(_ suite: TestSuite) {
+        let task = "open a new note in Notes"
+        suite.expect(ByHandRules.typed(task, shows: task, buttonBeside: (name: "Run", isEnabled: false))
+                         == .notTaken(button: "Run"),
+                     "a field that shows the text while its Run button stays disabled has not given the text to "
+                         + "the app: what set-value did to Pilot's task box on 2026-12-18")
+        suite.expect(ByHandRules.typed(task, shows: task, buttonBeside: (name: "Run", isEnabled: true)) == .taken
+                         && ByHandRules.typed(task, shows: task, buttonBeside: nil) == .taken,
+                     "the text is taken when the field shows it and the button beside it, if any, is enabled")
+        suite.expect(ByHandRules.typed(task, shows: "", buttonBeside: nil) == .notShown("")
+                         && ByHandRules.typed(task, shows: "open a new", buttonBeside: (name: "Run", isEnabled: true))
+                             == .notShown("open a new"),
+                     "a field that does not show the whole text did not take it")
+        suite.expect(ByHandRules.typed("", shows: "", buttonBeside: (name: "Run", isEnabled: false)) == .taken
+                         && ByHandRules.typed("  ", shows: "  ", buttonBeside: (name: "Run", isEnabled: false)) == .taken,
+                     "an empty field, or one of spaces, is expected to leave its Run button disabled")
+        suite.expect(ByHandRules.appeared(before: ["20 AXTextField v=x FOCUSED", "21 AXButton d=Run", "22 Ready"],
+                                          after: ["20 AXTextField FOCUSED", "21 AXButton d=Run DISABLED",
+                                                  "22 Working", "22 Working"])
+                         == ["20 AXTextField FOCUSED", "21 AXButton d=Run DISABLED", "22 Working"]
+                         && ByHandRules.appeared(before: ["a", "b"], after: ["b", "a"]).isEmpty,
+                     "what a submit changed is the lines there after it and not before, in order, each once; "
+                         + "nothing when the window only moved its lines about")
     }
 
     static func theRunningApp(_ suite: TestSuite) {
@@ -190,6 +216,10 @@ enum ByHandRulesTests {
                          && parse("scroll-end") == .scrollEnd(window: nil) && parse("select 18") == .select(18, window: nil)
                          && parse("set-value 7 0.5") == .setValue(7, "0.5", window: nil)
                          && parse("focus-field 1") == .focusField(1, window: nil)
+                         && ByHandRules.parse(["type-into", "20", "open a new note", "--window", "Dynamic Island"])
+                             == .typeInto(20, "open a new note", submit: false, window: "Dynamic Island")
+                         && ByHandRules.parse(["submit", "20", "open a new note"])
+                             == .typeInto(20, "open a new note", submit: true, window: nil)
                          && parse("open-settings") == .openSettings && parse("quit") == .quit && parse("launch") == .launch
                          && parse("tools") == .tools(lines: 10) && parse("tools --lines 3") == .tools(lines: 3),
                      "each command that looks, presses one thing, or starts and stops the app is read from "
@@ -209,12 +239,12 @@ enum ByHandRulesTests {
                          + "told to, and removing one deletes what it saved only when told to")
         let wrong = ["", "press", "press a b", "select x", "dump --from", "dump --from -1", "tools --lines 0", "frobnicate",
                      "quit now", "add-tool", "add-tool /tmp/t --agree --agree-with X", "remove-tool Hello --delete",
-                     "set-value 7", "windows --window"]
+                     "set-value 7", "windows --window", "submit 20", "submit x text", "type-into 20 a b"]
         suite.expect(wrong.allSatisfy { parse($0) == nil },
                      "a command line with a word too many, a word too few, a flag it does not know or a "
                          + "number that is none is refused whole: nothing is pressed on a guess")
         suite.expect(["by-hand", "windows", "dump", "find", "focused", "message", "press", "select", "set-value",
-                      "focus-field", "choose", "scroll-end", "open-settings", "page", "tools", "add-tool", "remove-tool",
+                      "focus-field", "type-into", "submit", "choose", "scroll-end", "open-settings", "page", "tools", "add-tool", "remove-tool",
                       "run-command", "quit", "launch", "Exit status"].allSatisfy { ByHandRules.usage.contains($0) },
                      "the usage text names every command, and what each exit status means")
     }
