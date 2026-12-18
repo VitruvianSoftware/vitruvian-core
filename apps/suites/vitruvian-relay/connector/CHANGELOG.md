@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.17](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.16...vitruvian-relay-connector-v0.1.17) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-relay:** let the command review panel wait through a slow Allow dialog ([#6957](https://github.com/VitruvianSoftware/vitruvian-core/issues/6957)) ([12b1fc0](https://github.com/VitruvianSoftware/vitruvian-core/commit/12b1fc07c7e1641def42e80c56042ecffef97fae))
+
 ## [0.1.16](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-relay-connector-v0.1.15...vitruvian-relay-connector-v0.1.16) (2026-12-18)
 
 
