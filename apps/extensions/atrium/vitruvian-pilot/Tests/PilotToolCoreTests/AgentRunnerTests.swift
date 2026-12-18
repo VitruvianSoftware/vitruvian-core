@@ -155,7 +155,7 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
         XCTAssertEqual(AgentModels.keyName(for: "google:gemini-3.1-flash"), "GEMINI_API_KEY")
-        XCTAssertEqual(AgentModels.decider(for: "ollama:gemma4:26b"), "local")
+        XCTAssertEqual(AgentModels.decider(for: "ollama:gemma4:26b"), "structured:ollama:gemma4:26b")
         XCTAssertNil(AgentModels.decider(for: "openai:gpt-6"))
         XCTAssertEqual(AgentModels.decider(for: "anthropic:claude-sonnet-5-5"), "structured:anthropic:claude-sonnet-5-5")
         XCTAssertTrue(AgentModels.valid("ollama:gemma4:26b"))
