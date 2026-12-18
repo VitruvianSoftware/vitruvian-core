@@ -362,7 +362,48 @@ public enum AgentModels {
     /// screen, so it never confirmed a task done and the model did the work
     /// again (seen live in Atrium, 2026-12-18).
     public static func decider(for spec: String) -> String? {
-        keyName(for: spec) == "OPENAI_API_KEY" ? nil : "structured:\(spec)"
+        keyName(for: spec) == "OPENAI_API_KEY" ? nil : "structured:\(brainSpec(for: spec))"
+    }
+
+    /// oMLX (an MLX model server on this Mac): `omlx:<model>` in the Model
+    /// field. Its address and key are read from oMLX's own settings.
+    public static let omlxVendor = "omlx"
+
+    /// The spec the brain starts with: oMLX is an OpenAI-compatible server
+    /// to it; every other spec goes as typed.
+    public static func brainSpec(for spec: String) -> String {
+        guard let model = omlxModel(spec) else { return spec }
+        return "openai-compatible:\(model)"
+    }
+
+    /// What the brain needs besides the spec: for oMLX, its address
+    /// (`server.host`/`server.port` in `~/.omlx/settings.json`, else
+    /// 127.0.0.1:8000) and its API key (`~/.omlx/api-key`), when it has one.
+    public static func brainEnv(for spec: String, omlxHome: URL = defaultOMLXHome) -> [String: String] {
+        guard omlxModel(spec) != nil else { return [:] }
+        var host = "127.0.0.1", port = 8000
+        if let data = try? Data(contentsOf: omlxHome.appendingPathComponent("settings.json")),
+           let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let server = json["server"] as? [String: Any] {
+            if let h = server["host"] as? String, !h.isEmpty, h != "0.0.0.0" { host = h }
+            if let p = server["port"] as? Int, (1...65535).contains(p) { port = p }
+        }
+        var env = ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "http://\(host):\(port)/v1"]
+        if let key = try? String(contentsOf: omlxHome.appendingPathComponent("api-key"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
+            env["OPENAI_COMPATIBLE_API_KEY"] = key
+        }
+        return env
+    }
+
+    public static let defaultOMLXHome = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".omlx")
+
+    /// The model of an `omlx:<model>` spec.
+    static func omlxModel(_ spec: String) -> String? {
+        let parts = spec.split(separator: ":", maxSplits: 1)
+        guard parts.count == 2, parts[0].trimmingCharacters(in: .whitespaces).lowercased() == omlxVendor else { return nil }
+        let model = parts[1].trimmingCharacters(in: .whitespaces)
+        return model.isEmpty ? nil : model
     }
 
     /// A spec Pilot can start the brain with: `vendor:model`, printable,

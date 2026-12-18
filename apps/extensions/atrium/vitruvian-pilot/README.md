@@ -50,7 +50,13 @@ panel and Pilot plans it with a model and acts:
 - **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
   key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
   `openrouter:`, `deepseek:`) takes an API key, saved in your Keychain under
-  Pilot's own service and given only to its brain.
+  Pilot's own service and given only to its brain. `omlx:<model>` plans
+  with a model oMLX serves on this Mac (for example
+  `omlx:Qwen4-35B-A3B-oQ6e-mtp`): the brain reaches it as an
+  OpenAI-compatible server at oMLX's own address (`server.host` and
+  `server.port` in `~/.omlx/settings.json`, else 127.0.0.1:8000) with the
+  key oMLX keeps in `~/.omlx/api-key`; no key field. A thinking model there
+  reasons before each reply, so its steps are slower.
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.

@@ -114,7 +114,7 @@ public extension AgentState {
         divider()
         field(AgentBlocks.model, title: "Model", value: model, placeholder: .plain(AgentModels.defaultSpec),
               submitTitle: composer ? "Use" : nil)
-        text("vendor:model. A model on this Mac through Ollama needs no key; anthropic:, openai:, gemini: and openrouter: models need one.",
+        text("vendor:model. Models on this Mac need no key: Ollama (ollama:) and oMLX (omlx:, its key is read from oMLX). anthropic:, openai:, gemini: and openrouter: models need one.",
              style: .secondary)
         if AgentModels.keyName(for: model) != nil {
             field(AgentBlocks.key, title: .plain(hasKey ? "API key (saved)" : "API key"), kind: .secret,

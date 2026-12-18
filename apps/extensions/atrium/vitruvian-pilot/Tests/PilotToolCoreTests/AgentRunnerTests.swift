@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import FreefallClient
+import FreefallCore
 import Foundation
 import PilotToolCore
 import VitruvianToolProtocol
@@ -279,6 +280,48 @@ final class AgentRunnerTests: XCTestCase {
             XCTAssertTrue(text.contains("Pilot Under Test"), text)
             XCTAssertFalse(text.contains("Freefall"), text)
         }
+    }
+
+    func testOMLXModelsGoToTheBrainAsAnOpenAICompatibleServer() throws {
+        let spec = "omlx:Qwen4-35B-A3B-oQ6e-mtp"
+        XCTAssertEqual(AgentModels.brainSpec(for: spec), "openai-compatible:Qwen4-35B-A3B-oQ6e-mtp")
+        XCTAssertEqual(AgentModels.brainSpec(for: " OMLX : m1"), "openai-compatible:m1")
+        XCTAssertEqual(AgentModels.brainSpec(for: "ollama:gemma4:26b"), "ollama:gemma4:26b")
+        XCTAssertEqual(AgentModels.decider(for: spec), "structured:openai-compatible:Qwen4-35B-A3B-oQ6e-mtp")
+        XCTAssertNil(AgentModels.keyName(for: spec), "no key field: Pilot reads oMLX's own key")
+        XCTAssertTrue(AgentModels.valid(spec))
+
+        let fm = FileManager.default
+        let home = fm.temporaryDirectory.appendingPathComponent("omlx-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: home) }
+        try fm.createDirectory(at: home, withIntermediateDirectories: true)
+        // Nothing saved yet: oMLX's default address, and no key.
+        XCTAssertEqual(AgentModels.brainEnv(for: spec, omlxHome: home),
+                       ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "http://127.0.0.1:8000/v1"])
+        try Data(#"{"server": {"host": "localhost", "port": 8123}}"#.utf8).write(to: home.appendingPathComponent("settings.json"))
+        try Data("  sk-test-omlx\n".utf8).write(to: home.appendingPathComponent("api-key"))
+        XCTAssertEqual(AgentModels.brainEnv(for: spec, omlxHome: home),
+                       ["FREEFALL_OPENAI_COMPATIBLE_BASE_URL": "http://localhost:8123/v1",
+                        "OPENAI_COMPATIBLE_API_KEY": "sk-test-omlx"])
+        // Listening on every interface: Pilot still talks to it on this Mac.
+        try Data(#"{"server": {"host": "0.0.0.0", "port": 70000}}"#.utf8).write(to: home.appendingPathComponent("settings.json"))
+        XCTAssertEqual(AgentModels.brainEnv(for: spec, omlxHome: home)["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"],
+                       "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(AgentModels.brainEnv(for: "ollama:gemma4:26b", omlxHome: home), [:])
+
+        // The brain Pilot starts gets them, with its own token and nothing
+        // left over from the environment it was given.
+        let env = AgentRunner.brainEnvironment(model: spec, base: ["PATH": "/bin", BrainLaunch.ownerTokenEnv: "stale"],
+                                               token: "t1", key: { _ in "never asked" }, omlxHome: home)
+        XCTAssertEqual(env["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"], "http://127.0.0.1:8000/v1")
+        XCTAssertEqual(env["OPENAI_COMPATIBLE_API_KEY"], "sk-test-omlx")
+        XCTAssertEqual(env[BrainLaunch.ownerTokenEnv], "t1")
+        XCTAssertEqual(env["FREEFALL_EXIT_WITH_APP"], "1")
+        XCTAssertEqual(env["PATH"], "/bin")
+        let gemini = AgentRunner.brainEnvironment(model: "gemini:gemini-4-neon", base: [:], token: "t2",
+                                                  key: { $0 == "GEMINI_API_KEY" ? "g-key" : nil }, omlxHome: home)
+        XCTAssertEqual(gemini["GEMINI_API_KEY"], "g-key")
+        XCTAssertNil(gemini["FREEFALL_OPENAI_COMPATIBLE_BASE_URL"])
     }
 
     func testModelsAndTheirKeys() {
