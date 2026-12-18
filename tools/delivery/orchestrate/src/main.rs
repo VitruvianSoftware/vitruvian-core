@@ -58,23 +58,21 @@ fn main() {
         gostd::join(&[&root, &flags.out])
     };
 
-    // The decision engine: DEPLOY_AFFECTED_BIN when set, else the
-    // deploy_affected binary in our runfiles.
-    let script = match env.get("DEPLOY_AFFECTED_BIN") {
-        s if !s.is_empty() => s,
-        _ => match runfiles::Runfiles::create()
-            .ok()
-            .and_then(|r| runfiles::rlocation!(r, ENGINE_RLOCATION))
-        {
-            Some(p) => p.to_string_lossy().into_owned(),
-            None => {
-                eprintln!(
-                    "orchestrate: cannot find the deploy-affected engine ({}) in the runfiles; run it as: bazel run //tools/delivery/orchestrate",
-                    ENGINE_RLOCATION
-                );
-                std::process::exit(1);
-            }
-        },
+    // The decision engine: DEPLOY_AFFECTED_BIN / DEPLOY_AFFECTED when set,
+    // else the deploy_affected binary in Bazel runfiles.
+    let script = match orchestrate::resolve_engine(
+        &env,
+        std::env::current_exe().ok().as_deref(),
+        std::env::current_dir().ok().as_deref(),
+    ) {
+        Some(p) => p,
+        None => {
+            eprintln!(
+                "orchestrate: cannot find the deploy-affected engine ({}) in the runfiles; set DEPLOY_AFFECTED_BIN or run it as: bazel run //tools/delivery/orchestrate",
+                ENGINE_RLOCATION
+            );
+            std::process::exit(1);
+        }
     };
 
     let stdout = std::io::stdout();

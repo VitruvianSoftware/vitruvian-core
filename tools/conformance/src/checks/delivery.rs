@@ -1005,8 +1005,9 @@ pub fn check_deploy_durable_base(ctx: &Context) {
     for wf_path in &list_workflow_files(&ctx.workflows_dir) {
         let content = fs::read_to_string(wf_path).unwrap_or_default();
 
-        // Match: `run: bazel run //tools/ci:deploy_affected` or
-        //        `run: bazel run //tools/delivery/orchestrate`
+        // Match: `run: bazel run //tools/ci:deploy_affected`,
+        //        `run: bazel run //tools/delivery/orchestrate`, or
+        //        plain-rustc orchestrate (`rustc-build-orchestrate.sh` + `steps.orchestrate-bin.outputs.path`)
         let has_engine = content.lines().any(|l| {
             let trimmed = l.trim_start();
             if !trimmed.starts_with("run:") {
@@ -1015,7 +1016,9 @@ pub fn check_deploy_durable_base(ctx: &Context) {
             let after_run = trimmed[4..].trim_start();
             after_run.starts_with("bazel run //tools/ci:deploy_affected")
                 || after_run.starts_with("bazel run //tools/delivery/orchestrate")
-        });
+        }) || (content
+            .contains("tools/delivery/orchestrate/rustc-build-orchestrate.sh")
+            && content.contains("steps.orchestrate-bin.outputs.path"));
         if !has_engine {
             continue;
         }
@@ -1435,6 +1438,41 @@ jobs:
         check_deploy_durable_base(&ctx);
         assert_eq!(ctx.fail_count.get(), 1);
         let _ = fs::remove_dir_all(&missing_root);
+
+        let rustc_root = tmp_root("rustc-orchestrate");
+        fs::write(
+            rustc_root.join(".github/workflows/delivery-d.yaml"),
+            "\
+concurrency:
+  group: delivery-d
+jobs:
+  orchestrate:
+    steps:
+      - name: Build resolver
+        id: resolve-deploy-base-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: resolve_deploy_base
+      - name: Resolve durable base
+        env:
+          RESOLVE_DEPLOY_BASE_BIN: ${{ steps.resolve-deploy-base-bin.outputs.path }}
+        run: \"$RESOLVE_DEPLOY_BASE_BIN\"
+      - name: Build orchestrate (rustc, no Bazel)
+        id: orchestrate-bin
+        run: |
+          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh \"$RUNNER_TEMP/orchestrate\" -O
+      - name: Orchestrate
+        env:
+          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}
+        run: \"$ORCHESTRATE_BIN\" --out delivery-manifest.json
+",
+        )
+        .unwrap();
+        let ctx = Context::for_root(&rustc_root.to_string_lossy());
+        check_deploy_durable_base(&ctx);
+        assert_eq!(ctx.ok_count.get(), 1);
+        assert_eq!(ctx.fail_count.get(), 0);
+        let _ = fs::remove_dir_all(&rustc_root);
     }
 
     #[test]

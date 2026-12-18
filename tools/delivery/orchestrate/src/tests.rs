@@ -23,9 +23,39 @@
 //! repos built once per test binary.
 
 use super::*;
+use crate::json::GoValue;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
+
+fn str_arr(items: &[&str]) -> GoValue {
+    GoValue::Arr(items.iter().map(|s| GoValue::Str((*s).into())).collect())
+}
+
+fn j_obj(pairs: &[(&str, GoValue)]) -> GoValue {
+    GoValue::Obj(
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).to_string(), v.clone()))
+            .collect(),
+    )
+}
+
+fn merge_obj(base: &mut GoValue, over: GoValue) {
+    let GoValue::Obj(dst) = base else {
+        panic!("expected object");
+    };
+    let GoValue::Obj(src) = over else {
+        return;
+    };
+    for (k, v) in src {
+        if let Some((_, slot)) = dst.iter_mut().find(|(dk, _)| *dk == k) {
+            *slot = v;
+        } else {
+            dst.push((k, v));
+        }
+    }
+}
 
 struct Scratch {
     dir: String,
@@ -172,38 +202,40 @@ impl FakeBazel {
     }
 }
 
-fn decl(name: &str, over: serde_json::Value) -> serde_json::Value {
-    let mut m = serde_json::json!({
-        "schema": 1,
-        "name": name,
-        "kind": "cloud-run",
-        "run": format!("//{}/infra/app:deploy", name),
-        "build": "",
-        "environments": ["development", "nonproduction", "production"],
-        "github_environment": format!("{}-{{env}}", name),
-        "promotion": format!("release:{}-v", name),
-        "companions": [],
-        "extra_paths": [],
-        "exclude_paths": [],
-        "preflight": "",
-        "package": format!("{}/infra/app", name),
-    });
-    if let serde_json::Value::Object(o) = over {
-        for (k, v) in o {
-            m[k] = v;
-        }
-    }
+fn decl(name: &str, over: GoValue) -> GoValue {
+    let mut m = j_obj(&[
+        ("schema", GoValue::Num("1".into())),
+        ("name", GoValue::Str(name.into())),
+        ("kind", GoValue::Str("cloud-run".into())),
+        ("run", GoValue::Str(format!("//{}/infra/app:deploy", name))),
+        ("build", GoValue::Str(String::new())),
+        (
+            "environments",
+            str_arr(&["development", "nonproduction", "production"]),
+        ),
+        (
+            "github_environment",
+            GoValue::Str(format!("{}-{{env}}", name)),
+        ),
+        ("promotion", GoValue::Str(format!("release:{}-v", name))),
+        ("companions", GoValue::Arr(Vec::new())),
+        ("extra_paths", GoValue::Arr(Vec::new())),
+        ("exclude_paths", GoValue::Arr(Vec::new())),
+        ("preflight", GoValue::Str(String::new())),
+        ("package", GoValue::Str(format!("{}/infra/app", name))),
+    ]);
+    merge_obj(&mut m, over);
     m
 }
 
-fn write_meta(bin: &str, meta: &serde_json::Value) -> String {
+fn write_meta(bin: &str, meta: &GoValue) -> String {
     let pkg = meta["package"].as_str().unwrap();
     let name = meta["name"].as_str().unwrap();
     let dir = format!("{}/{}", bin, pkg);
     fs::create_dir_all(&dir).unwrap();
     fs::write(
         format!("{}/{}.delivery.json", dir, name),
-        serde_json::to_vec_pretty(meta).unwrap(),
+        json::marshal_value_indent(meta),
     )
     .unwrap();
     format!("//{}:{}.delivery_unit", pkg, name)
@@ -212,7 +244,7 @@ fn write_meta(bin: &str, meta: &serde_json::Value) -> String {
 struct Result_ {
     code: i32,
     stdout: String,
-    man: serde_json::Value,
+    man: GoValue,
     man_raw: String,
     gh_output: String,
 }
@@ -225,7 +257,7 @@ impl Result_ {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
     }
-    fn unit(&self, name: &str) -> &serde_json::Value {
+    fn unit(&self, name: &str) -> &GoValue {
         self.man["units"]
             .as_array()
             .unwrap()
@@ -302,7 +334,7 @@ impl<'a> Harness<'a> {
         let stdout = String::from_utf8_lossy(&out).into_owned();
         let man_raw = fs::read_to_string(format!("{}/delivery-manifest.json", w))
             .unwrap_or_else(|_| panic!("no manifest written (exit {}):\n{}", code, stdout));
-        let man = serde_json::from_str(&man_raw).expect("manifest is valid JSON");
+        let man = json::parse(man_raw.as_bytes()).expect("manifest is valid JSON");
         let gh_output = fs::read_to_string(&gh_out).unwrap();
         Result_ {
             code,
@@ -314,14 +346,13 @@ impl<'a> Harness<'a> {
     }
 }
 
-fn one_unit(over: serde_json::Value) -> (FakeBazel, TmpDir) {
+fn one_unit(over: GoValue) -> (FakeBazel, TmpDir) {
     let bin = TmpDir::new();
-    let mut base = serde_json::json!({"extra_paths": ["oauth-user-inspector/", "tools/deploy/"]});
-    if let serde_json::Value::Object(o) = over {
-        for (k, v) in o {
-            base[k] = v;
-        }
-    }
+    let mut base = j_obj(&[(
+        "extra_paths",
+        str_arr(&["oauth-user-inspector/", "tools/deploy/"]),
+    )]);
+    merge_obj(&mut base, over);
     let label = write_meta(&bin.path(), &decl("oauth-user-inspector", base));
     (
         FakeBazel {
@@ -339,14 +370,14 @@ fn two_units() -> (FakeBazel, TmpDir) {
         &bin.path(),
         &decl(
             "oauth-user-inspector",
-            serde_json::json!({"extra_paths": ["oauth-user-inspector/"]}),
+            j_obj(&[("extra_paths", str_arr(&["oauth-user-inspector/"]))]),
         ),
     );
     let miss = write_meta(
         &bin.path(),
         &decl(
             "vitruvian-tabs-api",
-            serde_json::json!({"extra_paths": ["apps/suites/vitruvian-tabs/api/"]}),
+            j_obj(&[("extra_paths", str_arr(&["apps/suites/vitruvian-tabs/api/"]))]),
         ),
     );
     (
@@ -359,7 +390,7 @@ fn two_units() -> (FakeBazel, TmpDir) {
     )
 }
 
-fn h1<'a>(repo: &'a Scratch, over: serde_json::Value) -> Harness<'a> {
+fn h1<'a>(repo: &'a Scratch, over: GoValue) -> Harness<'a> {
     let (f, k) = one_unit(over);
     Harness::new(repo, f, k)
 }
@@ -385,7 +416,7 @@ fn assert_fail_open(r: &Result_, want_reason: &str) {
     for u in r.man["units"].as_array().unwrap() {
         assert_eq!(
             u["affected"], true,
-            "unit {} must be affected under fail-open",
+            "unit {:?} must be affected under fail-open",
             u["name"]
         );
         assert_eq!(u["computed_by"], COMPUTED_BY_FAIL_OPEN);
@@ -403,7 +434,7 @@ fn assert_fail_open(r: &Result_, want_reason: &str) {
 #[test]
 fn path_match_affected() {
     let rp = repos();
-    let r = h1(&rp.declared, serde_json::json!({})).run();
+    let r = h1(&rp.declared, GoValue::Null).run();
     assert_eq!(r.code, 0, "{}", r.stdout);
     assert_eq!(r.man["computed_by"], COMPUTED_BY_PATHS);
     assert!(
@@ -419,18 +450,18 @@ fn path_match_affected() {
     assert!(
         u["reason"].as_str().unwrap().contains("path matched"),
         "{}",
-        u["reason"]
+        u["reason"].as_str().unwrap_or("")
     );
     assert_eq!(u["kind"], "cloud-run");
     assert_eq!(u["run"], "//oauth-user-inspector/infra/app:deploy");
     assert_eq!(
         u["environments"],
-        serde_json::json!(["development", "nonproduction", "production"])
+        str_arr(&["development", "nonproduction", "production"])
     );
     assert_eq!(u["github_environment"], "oauth-user-inspector-{env}");
     let out = r.outputs();
     assert_eq!(out["affected_oauth_user_inspector"], "true");
-    let echoed: serde_json::Value = serde_json::from_str(&out["manifest"]).unwrap();
+    let echoed = json::parse(out["manifest"].as_bytes()).unwrap();
     assert_eq!(
         echoed, r.man,
         "GITHUB_OUTPUT manifest disagrees with the file"
@@ -442,7 +473,7 @@ fn path_match_affected() {
 
 #[test]
 fn no_path_match_not_affected() {
-    let r = h1(&repos().undeclared, serde_json::json!({})).run();
+    let r = h1(&repos().undeclared, GoValue::Null).run();
     assert_eq!(r.code, 0);
     assert_eq!(r.man["computed_by"], COMPUTED_BY_PATHS);
     assert_eq!(r.unit("oauth-user-inspector")["affected"], false);
@@ -453,13 +484,19 @@ fn no_path_match_not_affected() {
 fn exclude_paths_respected() {
     let r = h1(
         &repos().excluded,
-        serde_json::json!({"extra_paths": ["oauth-user-inspector/"], "exclude_paths": ["oauth-user-inspector/infra/identity/"]}),
+        j_obj(&[
+            ("extra_paths", str_arr(&["oauth-user-inspector/"])),
+            (
+                "exclude_paths",
+                str_arr(&["oauth-user-inspector/infra/identity/"]),
+            ),
+        ]),
     )
     .run();
     let u = r.unit("oauth-user-inspector");
     assert_eq!(
         u["affected"], false,
-        "exclude_paths did not reach EXCLUDE_PATH_REGEX: {}",
+        "exclude_paths did not reach EXCLUDE_PATH_REGEX: {:?}",
         u["reason"]
     );
     assert_eq!(u["computed_by"], COMPUTED_BY_PATHS);
@@ -469,7 +506,10 @@ fn exclude_paths_respected() {
 fn graph_mode_exports_deploy_targets() {
     let r = h1(
         &repos().global_impact,
-        serde_json::json!({"build": "//oauth-user-inspector:image", "extra_paths": ["oauth-user-inspector/"]}),
+        j_obj(&[
+            ("build", GoValue::Str("//oauth-user-inspector:image".into())),
+            ("extra_paths", str_arr(&["oauth-user-inspector/"])),
+        ]),
     )
     .run();
     let u = r.unit("oauth-user-inspector");
@@ -477,7 +517,7 @@ fn graph_mode_exports_deploy_targets() {
     assert_eq!(u["affected"], true);
     assert!(
         u["reason"].as_str().unwrap().contains("global-impact"),
-        "{}",
+        "{:?}",
         u["reason"]
     );
     assert_eq!(r.man["computed_by"], COMPUTED_BY_GRAPH);
@@ -490,11 +530,21 @@ fn graph_targets_export_deploy_targets() {
         &bin.path(),
         &decl(
             "vitruvian-tabs-api",
-            serde_json::json!({
-                "build": "", "shared_build": "vitruvian-tabs",
-                "graph_targets": ["//apps/suites/vitruvian-tabs/api:image_push", "//apps/suites/vitruvian-tabs/extension:chrome_zip"],
-                "extra_paths": ["apps/suites/vitruvian-tabs/infra/app/"],
-            }),
+            j_obj(&[
+                ("build", GoValue::Str(String::new())),
+                ("shared_build", GoValue::Str("vitruvian-tabs".into())),
+                (
+                    "graph_targets",
+                    str_arr(&[
+                        "//apps/suites/vitruvian-tabs/api:image_push",
+                        "//apps/suites/vitruvian-tabs/extension:chrome_zip",
+                    ]),
+                ),
+                (
+                    "extra_paths",
+                    str_arr(&["apps/suites/vitruvian-tabs/infra/app/"]),
+                ),
+            ]),
         ),
     );
     let fake = FakeBazel {
@@ -627,7 +677,7 @@ fn unit_filter_query_failure_lists_the_named_units() {
 
 #[test]
 fn unresolvable_before_rev_fails_open() {
-    let r = h1(&repos().undeclared, serde_json::json!({}))
+    let r = h1(&repos().undeclared, GoValue::Null)
         .env("BEFORE_REV", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef")
         .run();
     assert_fail_open(&r, "does not resolve to a commit");
@@ -636,7 +686,7 @@ fn unresolvable_before_rev_fails_open() {
 
 #[test]
 fn no_base_at_all_fails_open() {
-    let r = h1(&repos().undeclared, serde_json::json!({}))
+    let r = h1(&repos().undeclared, GoValue::Null)
         .env("BEFORE_REV", "")
         .env("BASE_REF", "")
         .run();
@@ -646,7 +696,7 @@ fn no_base_at_all_fails_open() {
 #[test]
 fn base_ref_fallback_decides() {
     let rp = repos();
-    let r = h1(&rp.declared, serde_json::json!({}))
+    let r = h1(&rp.declared, GoValue::Null)
         .env("BEFORE_REV", "")
         .env("BASE_REF", &rp.declared.base)
         .run();
@@ -661,7 +711,7 @@ fn base_ref_fallback_decides() {
 
 #[test]
 fn forced_push_fails_open() {
-    let r = h1(&repos().undeclared, serde_json::json!({}))
+    let r = h1(&repos().undeclared, GoValue::Null)
         .env("FORCED_PUSH", "true")
         .run();
     assert_fail_open(&r, "forced push");
@@ -669,7 +719,7 @@ fn forced_push_fails_open() {
 
 #[test]
 fn bazel_query_fails_fails_open() {
-    let (mut f, k) = one_unit(serde_json::json!({}));
+    let (mut f, k) = one_unit(GoValue::Null);
     f.fail_query = true;
     let r = Harness::new(&repos().undeclared, f, k).run();
     assert_fail_open(&r, "bazel query");
@@ -683,7 +733,7 @@ fn bazel_query_fails_fails_open() {
 
 #[test]
 fn bazel_build_fails_fails_open() {
-    let (mut f, k) = one_unit(serde_json::json!({}));
+    let (mut f, k) = one_unit(GoValue::Null);
     f.fail_build = true;
     let r = Harness::new(&repos().undeclared, f, k).run();
     assert_fail_open(&r, "bazel build");
@@ -694,10 +744,7 @@ fn bazel_build_fails_fails_open() {
 #[test]
 fn metadata_unparsable_fails_open() {
     let bin = TmpDir::new();
-    let label = write_meta(
-        &bin.path(),
-        &decl("oauth-user-inspector", serde_json::json!({})),
-    );
+    let label = write_meta(&bin.path(), &decl("oauth-user-inspector", GoValue::Null));
     fs::write(
         format!(
             "{}/oauth-user-inspector/infra/app/oauth-user-inspector.delivery.json",
@@ -714,7 +761,7 @@ fn metadata_unparsable_fails_open() {
     let r = Harness::new(&repos().undeclared, fake, bin).run();
     assert_fail_open(
         &r,
-        "unreadable: invalid character 't' looking for beginning of object key string",
+        "unreadable: Expecting property name enclosed in double quotes",
     );
     assert_eq!(r.unit("oauth-user-inspector")["affected"], true);
 }
@@ -735,7 +782,7 @@ fn metadata_missing_fails_open() {
         u["run"], "",
         "a placeholder must not present the filegroup label as a delivery target"
     );
-    assert_eq!(u["environments"], serde_json::Value::Null);
+    assert_eq!(u["environments"], GoValue::Null);
     assert!(r.man["reason"]
         .as_str()
         .unwrap()
@@ -753,12 +800,12 @@ fn engine_non_zero_fails_open() {
         &bin.path(),
         &decl(
             "vitruvian-tabs-api",
-            serde_json::json!({"extra_paths": ["apps/suites/vitruvian-tabs/api/"]}),
+            j_obj(&[("extra_paths", str_arr(&["apps/suites/vitruvian-tabs/api/"]))]),
         ),
     );
     let broken = write_meta(
         &bin.path(),
-        &decl("no-signal", serde_json::json!({"extra_paths": []})),
+        &decl("no-signal", j_obj(&[("extra_paths", str_arr(&[]))])),
     );
     let fake = FakeBazel {
         labels: vec![fine, broken],
@@ -787,7 +834,7 @@ fn empty_universe_is_not_fail_open() {
 
 #[test]
 fn unwritable_out_exits_one() {
-    let (f, k) = one_unit(serde_json::json!({}));
+    let (f, k) = one_unit(GoValue::Null);
     let mut out: Vec<u8> = Vec::new();
     let code = {
         let mut cfg = Config {
@@ -888,7 +935,7 @@ fn engine_reason_takes_the_first_verdict_line() {
 fn per_unit_base_overrides_the_single_base() {
     let rp = repos();
     let head = must_git(&rp.declared.dir, &["rev-parse", "HEAD"]);
-    let r = h1(&rp.declared, serde_json::json!({}))
+    let r = h1(&rp.declared, GoValue::Null)
         .env(
             "UNIT_BASES_JSON",
             &format!("{{\"oauth-user-inspector\":\"{}\"}}", head),
@@ -897,7 +944,7 @@ fn per_unit_base_overrides_the_single_base() {
     let u = r.unit("oauth-user-inspector");
     assert_eq!(
         u["affected"], false,
-        "the per-unit base did not reach the engine: {}",
+        "the per-unit base did not reach the engine: {:?}",
         u["reason"]
     );
     assert_eq!(u["base"], head.as_str());
@@ -907,7 +954,7 @@ fn per_unit_base_overrides_the_single_base() {
 #[test]
 fn per_unit_base_unresolvable_falls_back() {
     let rp = repos();
-    let r = h1(&rp.declared, serde_json::json!({}))
+    let r = h1(&rp.declared, GoValue::Null)
         .env(
             "UNIT_BASES_JSON",
             "{\"oauth-user-inspector\":\"0000000000000000000000000000000000000000\"}",
@@ -921,10 +968,78 @@ fn per_unit_base_unresolvable_falls_back() {
 #[test]
 fn per_unit_base_malformed_json_is_ignored() {
     let rp = repos();
-    let r = h1(&rp.declared, serde_json::json!({}))
+    let r = h1(&rp.declared, GoValue::Null)
         .env("UNIT_BASES_JSON", "{not json")
         .run();
     let u = r.unit("oauth-user-inspector");
     assert_eq!(u["affected"], true);
     assert_eq!(u["base"], rp.declared.base.as_str());
+}
+
+#[test]
+fn resolve_engine_handles_env_and_runfiles() {
+    let tmp = TmpDir::new();
+    let root = tmp.path();
+    let runfiles_dir = format!("{}/runfiles", root);
+    let rf_bin = Path::new(&runfiles_dir).join(ENGINE_RLOCATION);
+    fs::create_dir_all(rf_bin.parent().unwrap()).unwrap();
+    fs::write(&rf_bin, b"#!/bin/sh\n").unwrap();
+
+    // DEPLOY_AFFECTED_BIN wins over DEPLOY_AFFECTED and runfiles.
+    let env = Env::from_pairs(&[
+        ("DEPLOY_AFFECTED_BIN", "/custom/bin"),
+        ("DEPLOY_AFFECTED", "/fallback/bin"),
+        ("RUNFILES_DIR", &runfiles_dir),
+    ]);
+    assert_eq!(
+        resolve_engine(&env, None, None).as_deref(),
+        Some("/custom/bin")
+    );
+
+    // DEPLOY_AFFECTED wins when DEPLOY_AFFECTED_BIN is empty.
+    let env = Env::from_pairs(&[
+        ("DEPLOY_AFFECTED", "/fallback/bin"),
+        ("RUNFILES_DIR", &runfiles_dir),
+    ]);
+    assert_eq!(
+        resolve_engine(&env, None, None).as_deref(),
+        Some("/fallback/bin")
+    );
+
+    // RUNFILES_DIR resolves ENGINE_RLOCATION.
+    let env = Env::from_pairs(&[("RUNFILES_DIR", &runfiles_dir)]);
+    assert_eq!(
+        resolve_engine(&env, None, None).as_deref(),
+        Some(rf_bin.to_string_lossy().as_ref())
+    );
+
+    // RUNFILES_MANIFEST_FILE resolves ENGINE_RLOCATION.
+    let manifest_target = format!("{}/target-bin", root);
+    fs::write(&manifest_target, b"#!/bin/sh\n").unwrap();
+    let manifest_file = format!("{}/MANIFEST", root);
+    fs::write(
+        &manifest_file,
+        format!("{} {}\n", ENGINE_RLOCATION, manifest_target),
+    )
+    .unwrap();
+    let env = Env::from_pairs(&[("RUNFILES_MANIFEST_FILE", &manifest_file)]);
+    assert_eq!(
+        resolve_engine(&env, None, None).as_deref(),
+        Some(manifest_target.as_str())
+    );
+
+    // <exe>.runfiles resolves ENGINE_RLOCATION.
+    let exe_path = Path::new(&root).join("orchestrate");
+    let exe_rf = Path::new(&root)
+        .join("orchestrate.runfiles")
+        .join(ENGINE_RLOCATION);
+    fs::create_dir_all(exe_rf.parent().unwrap()).unwrap();
+    fs::write(&exe_rf, b"#!/bin/sh\n").unwrap();
+    assert_eq!(
+        resolve_engine(&Env::default(), Some(&exe_path), None).as_deref(),
+        Some(exe_rf.to_string_lossy().as_ref())
+    );
+
+    // Absent everywhere returns None.
+    assert_eq!(resolve_engine(&Env::default(), None, None), None);
 }
