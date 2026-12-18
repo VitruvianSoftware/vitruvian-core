@@ -1171,13 +1171,27 @@ impl Wrapper {
         c
     }
 
-    /// A command that records its pid and then runs `then`.
+    /// A command that records its pid and then runs `then`. The pid is
+    /// written beside the file and moved into place, so `child.pid` exists
+    /// only once it holds the whole pid: a test that sees it and signals the
+    /// wrapper at once cannot catch the shell between creating the file and
+    /// writing to it (it then read an empty pid).
     fn recording(&self, then: &str) -> [String; 3] {
+        let d = self.dir.display();
         [
             "/bin/sh".into(),
             "-c".into(),
-            format!("echo $$ > {}/child.pid; {then}", self.dir.display()),
+            format!("echo $$ > {d}/child.pid.tmp && mv {d}/child.pid.tmp {d}/child.pid; {then}"),
         ]
+    }
+
+    /// Waits until the command has recorded its pid (it is running).
+    fn wait_for_the_command(&self) {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !self.dir.join("child.pid").exists() {
+            assert!(Instant::now() < end, "the command never started");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn calls(&self) -> Vec<String> {
@@ -1279,10 +1293,7 @@ fn the_wrapper_stops_the_command_before_it_boots_the_job_out_when_the_outer_comm
         .unwrap();
     // Wait for the command to be running, then kill the outer command (SIGKILL:
     // it gets no chance to clean up).
-    let end = Instant::now() + Duration::from_secs(20);
-    while !w.dir.join("child.pid").exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    w.wait_for_the_command();
     let started = Instant::now();
     outer.kill().unwrap();
     outer.wait().unwrap();
@@ -1345,10 +1356,7 @@ fn the_wrapper_stops_the_command_when_launchd_boots_the_job_out() {
         .stderr(std::process::Stdio::null())
         .spawn()
         .unwrap();
-    let end = Instant::now() + Duration::from_secs(20);
-    while !w.dir.join("child.pid").exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    w.wait_for_the_command();
     // SAFETY: a plain signal to a child of this test.
     unsafe { libc::kill(job.id() as i32, libc::SIGTERM) };
     let status = job.wait().unwrap();

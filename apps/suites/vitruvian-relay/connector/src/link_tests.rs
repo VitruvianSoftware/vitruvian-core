@@ -42,9 +42,14 @@ use vitruvian_relay_protocol::{
 };
 
 /// The most any step may take before a test gives up. Only a failing test
-/// waits this long; it is generous so 8 copies of the suite at once (a
-/// loaded CI runner) do not fail on a slow step.
-const WAIT: Duration = Duration::from_secs(15);
+/// waits this long; it is generous so many copies of the suite at once (a
+/// loaded CI runner, or a busy Mac) do not fail on a slow step. At 15 s, 10
+/// copies on a busy 16-core Mac timed out connecting, welcoming and writing
+/// status in most runs.
+const WAIT: Duration = Duration::from_secs(60);
+/// A window a test never expects to see out: a stop that sat it out, or a
+/// call that ran to its end, fails the test's [`WAIT`] long before.
+const NEVER: Duration = Duration::from_secs(3600);
 /// The home folder the link under test is given.
 const HOME: &str = "/Users/me";
 
@@ -377,6 +382,9 @@ struct FakeTools {
     /// If set, each call waits here before it asks whether it is still
     /// wanted, as the bridge does while desktop-commander restarts.
     restart: Mutex<Option<Gate>>,
+    /// If set, each call, once it has started, waits here before it
+    /// answers: a call the test keeps running for as long as it needs.
+    hold: Mutex<Option<Gate>>,
     /// If set, each call answers with this text (as an error if `.1`).
     reply: Mutex<Option<(String, bool)>>,
     /// If not 0, each answer also holds an image item of this many bytes.
@@ -477,6 +485,7 @@ impl FakeTools {
             .lock()
             .unwrap()
             .push((tool.to_string(), args.clone()));
+        let hold = self.hold.lock().unwrap().clone();
         let (text, is_error) = self
             .reply
             .lock()
@@ -487,6 +496,10 @@ impl FakeTools {
         let pad = *self.pad_image.lock().unwrap();
         let panel = self.panel.lock().unwrap().clone();
         async move {
+            if let Some(g) = hold {
+                g.reached.notify_one();
+                g.go.notified().await;
+            }
             tokio::time::sleep(Duration::from_millis(sleep)).await;
             let mut content = json!([{"type": "text", "text": text}]);
             if pad > 0 {
@@ -515,6 +528,11 @@ struct FakeAsker {
     summaries: Mutex<Vec<String>>,
     /// Whether each dialog offered "Allow for session".
     offered: Mutex<Vec<bool>>,
+    /// How long a dialog nobody answers stays open (8 s if not set). A test
+    /// in which something else must reach the open dialog first (a pause, a
+    /// shutdown) sets [`WAIT`]: at 8 s, a busy Mac could time the dialog out
+    /// before the pause landed.
+    patience: Mutex<Option<Duration>>,
 }
 
 impl FakeAsker {
@@ -550,7 +568,12 @@ impl Asker for FakeAsker {
             if let Some(a) = *self.answer.lock().unwrap() {
                 return a;
             }
-            if start.elapsed() > Duration::from_secs(8) {
+            let patience = self
+                .patience
+                .lock()
+                .unwrap()
+                .unwrap_or(Duration::from_secs(8));
+            if start.elapsed() > patience {
                 return Waited::TimedOut;
             }
             std::thread::sleep(Duration::from_millis(5));
@@ -704,9 +727,23 @@ fn parts() -> Parts<FakeAsker, FakeTokens> {
 struct Running {
     task: tokio::task::JoinHandle<()>,
     reload: mpsc::Sender<()>,
+    /// The reloads the link has started ([`crate::link::Hooks::reloads`]).
+    reloads: Arc<AtomicU64>,
     /// `SIGUSR1`'s nudge: read the permissions again, nothing else.
     read_permissions: Arc<tokio::sync::Notify>,
     _shutdown: watch::Sender<bool>,
+}
+
+impl Running {
+    /// The count to wait past for the next reload's answer in
+    /// `status.json` ([`crate::status::wait_for_reload`]). Read from the
+    /// link, not from `status.json`: the file is written by a task of its
+    /// own and can still be behind a reload that has already happened, and
+    /// counting from it then took that reload's answer (an error, even) for
+    /// the next one's.
+    fn reloads_so_far(&self) -> Option<u64> {
+        Some(self.reloads.load(Ordering::SeqCst))
+    }
 }
 
 impl Drop for Running {
@@ -729,6 +766,11 @@ fn start_with<A: Asker, K: TokenSource>(
     tools: Arc<impl Tools>,
 ) -> Running {
     let read_permissions = Arc::new(tokio::sync::Notify::new());
+    let mut hooks = p.hooks;
+    let reloads = hooks
+        .reloads
+        .get_or_insert_with(|| Arc::new(AtomicU64::new(0)))
+        .clone();
     let link = Link {
         dir: dir.to_path_buf(),
         log_dir: dir.join("logs"),
@@ -744,7 +786,7 @@ fn start_with<A: Asker, K: TokenSource>(
         rng: p.rng,
         log: p.log,
         tls: None,
-        hooks: p.hooks,
+        hooks,
         permissions: p.permissions,
         read_permissions: read_permissions.clone(),
         home: PathBuf::from(HOME),
@@ -754,6 +796,7 @@ fn start_with<A: Asker, K: TokenSource>(
     Running {
         task: tokio::spawn(link.run(reload_rx, shutdown_rx)),
         reload,
+        reloads,
         read_permissions,
         _shutdown: shutdown,
     }
@@ -1343,9 +1386,10 @@ async fn status_file_tracks_link_state() {
     let tokens = p.tokens.clone();
     // Slow enough retries to see "connecting" with a retry time, even on a
     // busy machine (the status writer keeps only the newest state).
-    // (3 s: under 8 copies at once the status writer has been seen to
-    // miss a 1 s window.)
-    p.timing.backoff_unit = Duration::from_millis(3000);
+    // (15 s: under 8 copies at once the status writer has been seen to
+    // miss a 1 s window, and under 10 copies on a busy Mac a 3 s one. The
+    // test waits out one window, so this is its running time too.)
+    p.timing.backoff_unit = Duration::from_secs(15);
     let _run = start(&dir, &relay.url(), p);
     let state = || link_state(&dir, now_unix());
     let mut c = relay.next_conn().await;
@@ -2099,7 +2143,7 @@ async fn a_slow_token_fetch_keeps_status_fresh_and_stops_promptly() {
         fn token(&self) -> std::result::Result<Option<String>, TokenError> {
             let first = self.n.fetch_add(1, Ordering::SeqCst) == 0;
             let at = self.reads.load(Ordering::SeqCst);
-            let end = Instant::now() + Duration::from_secs(if first { 1 } else { 60 });
+            let end = Instant::now() + if first { Duration::from_secs(1) } else { NEVER };
             while Instant::now() < end && !(self.release.load(Ordering::SeqCst) && !first) {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -2137,19 +2181,29 @@ async fn a_slow_token_fetch_keeps_status_fresh_and_stops_promptly() {
         permissions: p.permissions,
         log: p.log,
     };
+    // Ends the long fetch however the test ends, so its thread does not
+    // outlive it.
+    struct Release(Arc<Slow>);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.release.store(true, Ordering::SeqCst);
+        }
+    }
+    let _release = Release(slow.clone());
     let run = start(&dir, "http://127.0.0.1:1", parts);
     // The first fetch (1 s, status rewritten every 50 ms) is done, and the
-    // second (60 s, cut short at the end) has begun.
+    // second (an hour, cut short at the end) has begun.
     until("the second fetch", || slow.n.load(Ordering::SeqCst) == 2).await;
     let during = slow.during.lock().unwrap()[0];
     assert!(during >= 5, "{during} status writes during a 1 s fetch");
-    // Told to stop mid-fetch, it stops without waiting for the fetch.
+    // Told to stop mid-fetch, it stops without waiting for the fetch, which
+    // would not end inside [`WAIT`].
     let _ = run._shutdown.send(true);
-    let t = Instant::now();
     let task = &run.task;
-    until("the link to stop", || task.is_finished()).await;
-    assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
-    slow.release.store(true, Ordering::SeqCst);
+    until("the link to stop (it waited for the fetch)", || {
+        task.is_finished()
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2479,8 +2533,11 @@ async fn a_torn_last_line_is_dropped_but_any_other_bad_line_refuses() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_refused_id_is_not_recorded_as_started() {
     let dir = registered("l-refused-norecord");
-    // An id about to expire, so the prune timer rewrites the record below.
-    let old = json!({"id": "old", "t": now_unix() - 590});
+    // An id that expires once the test moves its clock on, so the prune timer rewrites the record below.
+    // Five minutes inside the 600 s window by the real clock: at 10 s, a
+    // busy Mac took longer than that to start the link, which then dropped
+    // the id as it loaded the record and never rewrote the file.
+    let old = json!({"id": "old", "t": now_unix() - 300});
     std::fs::write(dir.join("seen_calls.jsonl"), format!("{old}\n")).unwrap();
     let clock = Arc::new(TestClock::default());
     let mut p = parts();
@@ -2495,7 +2552,7 @@ async fn a_refused_id_is_not_recorded_as_started() {
     c.call("ok", "read_file", json!({"path": "/a"}));
     c.result().await;
     // "old" expires; the record is rewritten from memory.
-    clock.advance(20);
+    clock.advance(320);
     let seen = dir.join("seen_calls.jsonl");
     until("the rewrite", || {
         !std::fs::read_to_string(&seen)
@@ -2634,7 +2691,10 @@ async fn a_held_call_ends_at_its_deadline() {
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-held-deadline");
     let mut p = parts();
-    p.timing.reconnect_grace = Duration::from_secs(10);
+    // The grace never ends first: at 10 s, a busy machine could reach it
+    // before the call noticed its deadline, and the call then ended as
+    // cancelled by the drop instead.
+    p.timing.reconnect_grace = NEVER;
     let g = gate();
     p.hooks.before_run = Some(g.clone());
     let tools = p.tools.clone();
@@ -2664,7 +2724,10 @@ async fn a_pause_refuses_a_held_call() {
     let dir = registered("l-held-pause");
     let mut p = parts();
     p.rules = crate::rules::load(&dir).unwrap();
-    p.timing.reconnect_grace = Duration::from_secs(10);
+    // The grace never ends first: at 10 s, a busy machine could reach it
+    // before the reload landed, and the call then ended as cancelled by the
+    // drop instead of refused by the pause.
+    p.timing.reconnect_grace = NEVER;
     let g = gate();
     p.hooks.before_run = Some(g.clone());
     let tools = p.tools.clone();
@@ -3297,7 +3360,7 @@ async fn status_tells_which_rules_are_in_use() {
     crate::rules::set_paused(&dir, true).unwrap();
     let out = crate::status::render(&dir, now_unix());
     assert!(out.contains("has changed since vrelay loaded it"), "{out}");
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     assert_eq!(
         tokio::task::spawn_blocking({
@@ -3317,7 +3380,7 @@ async fn status_tells_which_rules_are_in_use() {
     }
     // A file that does not load: the agent says so and keeps its rules.
     std::fs::write(crate::rules::rules_path(&dir), "paused = [").unwrap();
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     let got = tokio::task::spawn_blocking({
         let dir = dir.clone();
@@ -3333,7 +3396,7 @@ async fn status_tells_which_rules_are_in_use() {
     // the last reload's error.
     crate::rules::set_paused(&dir, false).unwrap_err();
     std::fs::write(crate::rules::rules_path(&dir), crate::rules::DEFAULT_RULES).unwrap();
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     let got = tokio::task::spawn_blocking({
         let dir = dir.clone();
@@ -3777,6 +3840,7 @@ async fn a_pause_refuses_a_call_waiting_at_its_dialog() {
     let mut p = parts();
     p.rules = crate::rules::load(&dir).unwrap();
     p.asker = FakeAsker::answering(None);
+    *p.asker.patience.lock().unwrap() = Some(WAIT);
     let asker = p.asker.clone();
     let tools = p.tools.clone();
     let run = start(&dir, &relay.url(), p);
@@ -3843,40 +3907,32 @@ async fn a_pause_stops_a_cleared_call_but_not_a_running_one() {
     let dir = registered("l-pause-running");
     let mut p = parts();
     p.rules = crate::rules::load(&dir).unwrap();
+    // The call runs until the test lets it answer, so it is still running
+    // when the reload lands, however long a busy machine takes to get there.
+    let held = gate();
+    *p.tools.hold.lock().unwrap() = Some(held.clone());
     let tools = p.tools.clone();
     let run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    // Long enough to still be running when a loaded machine gets round to
-    // the reload.
-    c.call(
-        "running",
-        "read_file",
-        json!({"path": "/a", "sleep_ms": 4000}),
-    );
-    until("it to start", || tools.count() == 1).await;
+    c.call("running", "read_file", json!({"path": "/a"}));
+    tokio::time::timeout(WAIT, held.reached.notified())
+        .await
+        .unwrap();
     pause_now(&dir);
     run.reload.send(()).await.unwrap();
     let line = until_logged(&dir, "running when paused").await;
     assert_eq!(line["call_id"], "running");
     // Last review L2: another reload while still paused (the call still
     // running) does not log it again.
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     let d = dir.clone();
     tokio::task::spawn_blocking(move || crate::status::wait_for_reload(&d, before, WAIT))
         .await
         .unwrap()
         .unwrap();
-    // The second reload's line, if any, was queued before its status
-    // write; give the calls log writer a moment.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(tools.count(), 1);
-    let n = log_lines(&dir)
-        .iter()
-        .filter(|l| l["decision"] == "running when paused")
-        .count();
-    assert_eq!(n, 1, "logged again on a repeated reload");
     // And its result still comes.
+    held.go.notify_one();
     let r = loop {
         match c.recv().await {
             ToRelay::Result(r) => break r,
@@ -3886,6 +3942,16 @@ async fn a_pause_stops_a_cleared_call_but_not_a_running_one() {
     };
     assert_eq!(r.call_id, "running");
     assert!(!r.is_error, "{}", text(&r));
+    assert_eq!(tools.count(), 1);
+    // The second reload's line, if it wrote one, was queued before the call
+    // was let go: one writer takes the lines in order, so it is on disk by
+    // the time the call's own `ran` line is.
+    until_logged(&dir, "ran").await;
+    let n = log_lines(&dir)
+        .iter()
+        .filter(|l| l["decision"] == "running when paused")
+        .count();
+    assert_eq!(n, 1, "logged again on a repeated reload");
 }
 
 /// PR review: a rewrite of `seen_calls.jsonl` while a call's own record is
@@ -3895,8 +3961,11 @@ async fn a_pause_stops_a_cleared_call_but_not_a_running_one() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rewrite_keeps_only_calls_whose_record_succeeded() {
     let dir = registered("l-compact-pending");
-    // An id about to expire, so the prune timer rewrites the record.
-    let old = json!({"id": "old", "t": now_unix() - 590});
+    // An id that expires once the test moves its clock on, so the prune timer rewrites the record.
+    // Five minutes inside the 600 s window by the real clock: at 10 s, a
+    // busy Mac took longer than that to start the link, which then dropped
+    // the id as it loaded the record and never rewrote the file.
+    let old = json!({"id": "old", "t": now_unix() - 300});
     std::fs::write(dir.join("seen_calls.jsonl"), format!("{old}\n")).unwrap();
     let clock = Arc::new(TestClock::default());
     let mut p = parts();
@@ -3915,7 +3984,7 @@ async fn a_rewrite_keeps_only_calls_whose_record_succeeded() {
         .await
         .unwrap();
     // The rewrite happens while c1's record is pending.
-    clock.advance(20);
+    clock.advance(320);
     let seen = dir.join("seen_calls.jsonl");
     until("the rewrite", || {
         !std::fs::read_to_string(&seen)
@@ -4777,20 +4846,25 @@ async fn a_stop_does_not_wait_longer_than_it_said_for_a_call_that_will_not_end()
     let tools = p.tools.clone();
     let run = start(&dir, &relay.url(), p);
     let (c, _) = relay.welcome().await;
-    c.call("c1", "read_file", json!({"sleep_ms": 20_000}));
+    // A call that would run for an hour: a stop that waited for it would
+    // not stop inside [`WAIT`], however slow the machine.
+    c.call(
+        "c1",
+        "read_file",
+        json!({"sleep_ms": NEVER.as_millis() as u64}),
+    );
     until("c1 to start", || tools.count() == 1).await;
     let _ = run._shutdown.send(true);
     let t = Instant::now();
     let task = &run.task;
-    until("the link to stop", || task.is_finished()).await;
+    until("the link to stop (it waited for the call)", || {
+        task.is_finished()
+    })
+    .await;
     let took = t.elapsed();
     assert!(
         took >= Duration::from_millis(350),
         "{took:?}: it did not wait"
-    );
-    assert!(
-        took < Duration::from_secs(5),
-        "{took:?}: it waited for the call"
     );
 }
 
@@ -4799,14 +4873,16 @@ async fn a_stop_with_nothing_running_is_immediate() {
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-drain-idle");
     let mut p = parts();
-    p.timing.drain_wait = Duration::from_secs(30);
+    // A stop that sat out its window would not stop inside [`WAIT`].
+    p.timing.drain_wait = NEVER;
     let run = start(&dir, &relay.url(), p);
     let _c = relay.welcome().await;
     let _ = run._shutdown.send(true);
-    let t = Instant::now();
     let task = &run.task;
-    until("the link to stop", || task.is_finished()).await;
-    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    until("the link to stop (it sat out its window)", || {
+        task.is_finished()
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4817,7 +4893,9 @@ async fn a_stop_with_a_finished_call_waits_for_its_result_to_be_acknowledged() {
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-drain-unacked");
     let mut p = parts();
-    p.timing.drain_wait = Duration::from_secs(20);
+    // A stop that sat out its window after the acknowledgement would not
+    // stop inside [`WAIT`].
+    p.timing.drain_wait = NEVER;
     let tools = p.tools.clone();
     let run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
@@ -4836,9 +4914,10 @@ async fn a_stop_with_a_finished_call_waits_for_its_result_to_be_acknowledged() {
         call_id: "c1".into(),
     });
     let task = &run.task;
-    let t = Instant::now();
-    until("the link to stop", || task.is_finished()).await;
-    assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+    until("the link to stop once its result was acknowledged", || {
+        task.is_finished()
+    })
+    .await;
 }
 
 /// A socket that has stopped taking data: it is never ready to be written to.
@@ -5185,7 +5264,7 @@ async fn a_reload_sends_tools_that_appeared_without_a_rules_change() {
     );
 
     // Nothing changed since: the reload is confirmed and sends no list.
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     let d = dir.clone();
     tokio::task::spawn_blocking(move || crate::status::wait_for_reload(&d, before, WAIT))
@@ -5313,10 +5392,7 @@ impl Tools for ListHook {
 /// A reload, and the wait for the running vrelay to say it handled it
 /// (`vrelay reload` does the same).
 async fn reloaded(run: &Running, dir: &Path) {
-    // `status.json` is written by a task of its own: let it catch up with
-    // the reloads so far before counting.
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let before = crate::status::reloads(dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     assert_eq!(
         tokio::task::spawn_blocking({
@@ -5521,7 +5597,7 @@ async fn a_reload_before_the_shutdown_answer_sends_nothing_first() {
         .await
         .unwrap();
     // The file says paused and so do the rules in use: a reload now.
-    let before = crate::status::reloads(&dir, now_unix());
+    let before = run.reloads_so_far();
     run.reload.send(()).await.unwrap();
     assert_eq!(
         tokio::task::spawn_blocking({
@@ -5958,6 +6034,7 @@ async fn shutdown_closes_dialogs_and_says_paused_at_once() {
     let mut p = parts();
     p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
     p.asker = FakeAsker::answering(None);
+    *p.asker.patience.lock().unwrap() = Some(WAIT);
     let asker = p.asker.clone();
     let hook = ListHook::new(p.tools.clone());
     let tools = Arc::new(crate::shutdown::WithShutdown::new(hook.clone()));
@@ -5988,13 +6065,19 @@ async fn shutdown_closes_dialogs_and_says_paused_at_once() {
         .await
         .unwrap();
     // The reload is still waiting, yet the dialog is closed and the status
-    // says paused.
-    assert_eq!(asker.dismissed.load(Ordering::SeqCst), 1);
+    // says paused. (The dialog notices its dismissal on its next look, a
+    // moment after the link asks.)
+    until("the dialog to close", || {
+        asker.dismissed.load(Ordering::SeqCst) == 1
+    })
+    .await;
     until("status.json to say paused", || {
         crate::status::loaded_paused(&dir, now_unix()) == Some(true)
     })
     .await;
     g.go.notify_one();
+    // Lets the closed dialog's thread go.
+    asker.set(Waited::Deny);
 }
 
 /// Review 6 (round 3): two `shutdown` calls answering at once. A reload that
