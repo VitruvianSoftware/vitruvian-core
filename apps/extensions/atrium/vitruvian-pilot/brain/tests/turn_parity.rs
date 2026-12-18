@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 150,
+        out.len() >= 152,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -712,8 +712,13 @@ async fn the_sessions_match_with_a_model_over_http() {
         let sc = &f["scenario"];
         // A model server streams the reply in plain pieces that arrive
         // once: replies Python's scripted transport broke, cut or sent as
-        // set chunks are not this test's.
+        // set chunks are not this test's. Nor is the offline decider: its
+        // risk check reads the lines that already ran, and over a network
+        // the first line runs while the next is still arriving, in Python
+        // as here, where Python's scripted model handed over every line
+        // before the first ran. Its sessions replay exactly above.
         if sc["provider"] != "fake:script"
+            || sc["decider"] == "local"
             || ["provider_error", "break_after", "pieces"]
                 .iter()
                 .any(|k| sc.get(k).is_some())

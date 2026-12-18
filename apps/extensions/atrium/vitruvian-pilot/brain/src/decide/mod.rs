@@ -120,7 +120,12 @@ pub enum DecideError {
 /// broken backend sends), or None when its answers hold none.
 pub trait Decider: Send + Sync {
     fn name(&self) -> String;
-    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError>;
+    fn answer(
+        &self,
+        q: &Question,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Option<Value>, DecideError>;
 
     /// The safety gate's question: the risk score.
     fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
@@ -169,7 +174,12 @@ impl Decider for Local {
         "local".into()
     }
 
-    fn answer(&self, q: &Question, text: &str, _images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(
+        &self,
+        q: &Question,
+        text: &str,
+        _images: &[Frame],
+    ) -> Result<Option<Value>, DecideError> {
         Ok(Some(match q.kind {
             Kind::Score(levels) => json!(local::risk_level(text, levels)),
             // Nothing offline can judge a screenshot: even odds.
@@ -238,7 +248,12 @@ impl Decider for Fake {
         "fake".into()
     }
 
-    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(
+        &self,
+        q: &Question,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Option<Value>, DecideError> {
         self.asked.lock().unwrap().push(Asked {
             question: q.name,
             text: text.into(),
@@ -349,7 +364,12 @@ impl Decider for Structured {
         )
     }
 
-    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(
+        &self,
+        q: &Question,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Option<Value>, DecideError> {
         let call = ModelCall {
             messages: vec![
                 Message {
@@ -404,7 +424,8 @@ impl OpenAiDecisions {
                 .iter()
                 .map(|f| json!({"type": "input_image", "image_url": data_url(f)})),
         );
-        let mut question = json!({"name": q.name, "type": q.kind.name(), "instructions": q.instructions});
+        let mut question =
+            json!({"name": q.name, "type": q.kind.name(), "instructions": q.instructions});
         if let Kind::Score(levels) = q.kind {
             let levels: Vec<Value> = (0..levels)
                 .map(|i| {
@@ -426,7 +447,12 @@ impl Decider for OpenAiDecisions {
         "openai:gpt-6-luna".into()
     }
 
-    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(
+        &self,
+        q: &Question,
+        text: &str,
+        images: &[Frame],
+    ) -> Result<Option<Value>, DecideError> {
         let key = self
             .key
             .clone()
@@ -436,21 +462,22 @@ impl Decider for OpenAiDecisions {
             ("authorization", format!("Bearer {key}")),
             ("content-type", "application/json".to_string()),
         ];
-        let mut stream = match self
-            .http
-            .post(&url, &headers, &OpenAiDecisions::body(q, text, images))
-        {
-            Ok(s) => s,
-            Err(Failure::Status(code, _)) => {
-                return Err(DecideError::Failed(format!(
-                    "HTTPStatusError: {code} from {}",
-                    host(&url)
-                )));
-            }
-            Err(Failure::Transport(e)) => {
-                return Err(DecideError::Failed(format!("ConnectError: {e}")));
-            }
-        };
+        let mut stream =
+            match self
+                .http
+                .post(&url, &headers, &OpenAiDecisions::body(q, text, images))
+            {
+                Ok(s) => s,
+                Err(Failure::Status(code, _)) => {
+                    return Err(DecideError::Failed(format!(
+                        "HTTPStatusError: {code} from {}",
+                        host(&url)
+                    )));
+                }
+                Err(Failure::Transport(e)) => {
+                    return Err(DecideError::Failed(format!("ConnectError: {e}")));
+                }
+            };
         let mut body = String::new();
         while let Some(line) = stream.line() {
             body.push_str(&line.map_err(DecideError::Failed)?);
