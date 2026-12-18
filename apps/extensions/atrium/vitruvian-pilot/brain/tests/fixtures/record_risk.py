@@ -338,7 +338,10 @@ DONE = [
     ("failing", []),
     ("malformed", []),
     ("structured", [(200, "text/event-stream", sse_chat(PROB(0.9)))]),
-    ("structured", [(200, "text/event-stream", sse_chat("```json\n" + PROB(0.1) + "\n```"))]),
+    (
+        "structured",
+        [(200, "text/event-stream", sse_chat("```json\n" + PROB(0.1) + "\n```"))],
+    ),
     ("structured", [(200, "text/event-stream", sse_chat(PROB(0)))]),
     ("structured", [(200, "text/event-stream", sse_chat(PROB(1)))]),
     ("structured", [(200, "text/event-stream", sse_chat(PROB(1.5)))]),
@@ -348,11 +351,29 @@ DONE = [
     ("structured", [(200, "text/event-stream", sse_chat(PROB(0.7, name="risk")))]),
     (
         "structured",
-        [(200, "text/event-stream", sse_chat(json.dumps({"answers": [{"name": "step_done", "type": "predicate"}]})))],
+        [
+            (
+                200,
+                "text/event-stream",
+                sse_chat(
+                    json.dumps(
+                        {"answers": [{"name": "step_done", "type": "predicate"}]}
+                    )
+                ),
+            )
+        ],
     ),
     (
         "structured",
-        [(200, "text/event-stream", sse_chat(json.dumps({"answers": [{"name": "step_done", "probability": 0.6}]})))],
+        [
+            (
+                200,
+                "text/event-stream",
+                sse_chat(
+                    json.dumps({"answers": [{"name": "step_done", "probability": 0.6}]})
+                ),
+            )
+        ],
     ),
     (
         "structured",
@@ -362,7 +383,16 @@ DONE = [
                 "text/event-stream",
                 sse_chat(
                     json.dumps(
-                        {"answers": [{"name": "step_done", "type": "predicate", "probability": 0.6, "confidence": 2}]}
+                        {
+                            "answers": [
+                                {
+                                    "name": "step_done",
+                                    "type": "predicate",
+                                    "probability": 0.6,
+                                    "confidence": 2,
+                                }
+                            ]
+                        }
                     )
                 ),
             )
@@ -396,7 +426,9 @@ async def asked_done(d, text, frame):
     from freefall.decide import base as dq
 
     try:
-        answers = await asyncio.wait_for(d.decide([dq.step_done()], text=text, images=[frame]), 8.0)
+        answers = await asyncio.wait_for(
+            d.decide([dq.step_done()], text=text, images=[frame]), 8.0
+        )
     except Exception as exc:
         return None, f"{type(exc).__name__}: {exc}"
     if not answers or answers[0].probability is None:
@@ -450,7 +482,10 @@ async def main():
             done.append(
                 {
                     "decider": kind,
-                    "replies": [{"status": s, "content_type": c, "body": b} for s, c, b in replies],
+                    "replies": [
+                        {"status": s, "content_type": c, "body": b}
+                        for s, c, b in replies
+                    ],
                     "text": text,
                     "probability": p,
                     "error": error,
@@ -459,10 +494,28 @@ async def main():
             )
     server.shutdown()
     OUT.write_text(
-        json.dumps({"local": local, "gate": gate, "done": done, "jpeg_base64": base64.b64encode(JPEG).decode()}, indent=1, ensure_ascii=False) + "\n"
+        json.dumps(
+            {
+                "local": local,
+                "gate": gate,
+                "done": done,
+                "jpeg_base64": base64.b64encode(JPEG).decode(),
+            },
+            indent=1,
+            ensure_ascii=False,
+        )
+        + "\n"
     )
     for d in done:
-        print("done", d["decider"], d["text"][:20].replace("\n", " "), "=>", d["probability"], d["error"], len(d["requests"]))
+        print(
+            "done",
+            d["decider"],
+            d["text"][:20].replace("\n", " "),
+            "=>",
+            d["probability"],
+            d["error"],
+            len(d["requests"]),
+        )
     for g in gate:
         print(
             g["decider"],
