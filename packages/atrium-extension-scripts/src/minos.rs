@@ -63,13 +63,20 @@ pub fn minos_problems(slices: &[Slice], oldest: Version) -> Vec<String> {
 /// The whole `:minos_test`: reads `TOOL_PATH` (the built `bin/tool`) and
 /// panics if it needs a newer macOS than `catalog::bump::APP_OLDEST_MACOS`.
 pub fn assert_runs_on_apps_oldest_macos_from_env() {
+    assert_program_runs_on_apps_oldest_macos("TOOL_PATH");
+}
+
+/// The same check for another program an extension ships beside bin/tool
+/// (`var` names the environment variable holding its runfiles path).
+pub fn assert_program_runs_on_apps_oldest_macos(var: &str) {
     let oldest = catalog::bump::APP_OLDEST_MACOS;
 
-    let tool = runfile("TOOL_PATH");
-    let data = std::fs::read(&tool).expect("read bin/tool");
+    let program = runfile(var);
+    let data =
+        std::fs::read(&program).unwrap_or_else(|e| panic!("read {}: {e}", program.display()));
     let slices = macho::macho_slices(&data)
-        .expect("bin/tool is a readable Mach-O")
-        .expect("bin/tool is a Mach-O");
+        .unwrap_or_else(|e| panic!("{} is not a readable Mach-O: {e}", program.display()))
+        .unwrap_or_else(|| panic!("{} is not a Mach-O", program.display()));
     let problems = minos_problems(&slices, oldest);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

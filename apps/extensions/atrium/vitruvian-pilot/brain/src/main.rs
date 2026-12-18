@@ -62,6 +62,22 @@ fn value_of(args: &[String], flag: &str) -> Option<String> {
     }
 }
 
+/// `exit_with_app`: the app that started the brain keeps its stdin open;
+/// when the app goes away (even a crash or a force quit) stdin closes and the
+/// brain exits with it, so a brain with stale keys never outlives the app.
+fn exit_with_app() {
+    std::thread::Builder::new()
+        .name("exit-with-app".into())
+        .spawn(|| {
+            use std::io::Read;
+            let mut buf = [0u8; 4096];
+            let mut stdin = std::io::stdin();
+            while matches!(stdin.read(&mut buf), Ok(n) if n > 0) {}
+            std::process::exit(0);
+        })
+        .expect("a thread to watch the app");
+}
+
 fn main() {
     // Taken out of the environment before any other thread starts, so
     // nothing the brain starts inherits it; never logged.
@@ -71,6 +87,10 @@ fn main() {
         unsafe { std::env::remove_var(k) };
         token
     });
+    // Started by an app (`FREEFALL_EXIT_WITH_APP=1`): exit when it goes away.
+    if std::env::var("FREEFALL_EXIT_WITH_APP").as_deref() == Ok("1") {
+        exit_with_app();
+    }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

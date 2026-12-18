@@ -78,14 +78,21 @@ swift_library(
     ],
 )
 
+# With Pilot's agent against the real Rust brain: its self-test (the
+# scripted Demo model in dry-run, blank frames) needs no permission.
 swift_test(
     name = "PilotToolCoreTests",
     size = "small",
     srcs = glob(["Tests/PilotToolCoreTests/*.swift"]),
-    data = ["vitruvian-tool.json"],
+    data = [
+        "vitruvian-tool.json",
+        ":pilot-brain",
+    ],
+    env = {"PILOT_BRAIN": "$(rootpath :pilot-brain)"},
     tags = ["manual"],
     target_compatible_with = APPLE_TOOLCHAIN_ONLY,
     deps = [
+        ":FreefallClient",
         ":PilotToolCore",
         "//packages/vitruvian-sdk:VitruvianToolKit",
         "//packages/vitruvian-sdk:VitruvianToolProtocol",
@@ -115,6 +122,7 @@ filegroup(
 vitruvian_pilot_folder(
     name = "tool-folder",
     binary = ":pilot-tool",
+    brain = ":pilot-brain",
     license_file = "LICENSE",
     manifest = "vitruvian-tool.json",
     notices_file = "THIRD_PARTY_NOTICES.md",
@@ -156,10 +164,12 @@ rust_test(
     size = "small",
     srcs = ["scripts/src/minos_test.rs"],
     data = [
+        ":pilot-brain",
         ":pilot-tool",
     ],
     edition = "2021",
     env = {
+        "BRAIN_PATH": "$(rootpath :pilot-brain)",
         "TOOL_PATH": "$(rootpath :pilot-tool)",
     },
     tags = ["manual"],

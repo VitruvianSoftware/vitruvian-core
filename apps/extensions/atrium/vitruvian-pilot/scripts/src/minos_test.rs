@@ -18,7 +18,8 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
-//! The built bin/tool must run on every Mac Vitruvian Atrium runs on.
+//! The built bin/tool and the brain beside it (bin/pilot-brain) must run on
+//! every Mac Vitruvian Atrium runs on.
 //!
 //! catalog-bump reads each program's oldest macOS (LC_BUILD_VERSION minos)
 //! and refuses a release whose program needs a newer macOS than the app's
@@ -28,4 +29,9 @@
 #[test]
 fn bin_tool_runs_on_the_apps_oldest_macos() {
     atrium_extension_scripts::minos::assert_runs_on_apps_oldest_macos_from_env();
+}
+
+#[test]
+fn the_brain_runs_on_the_apps_oldest_macos() {
+    atrium_extension_scripts::minos::assert_program_runs_on_apps_oldest_macos("BRAIN_PATH");
 }

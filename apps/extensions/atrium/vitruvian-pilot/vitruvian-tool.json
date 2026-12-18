@@ -4,7 +4,7 @@
     "en": "Vitruvian Pilot"
   },
   "description": {
-    "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
+    "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
   },
   "version": "0.1.1",
   "protocol": "2",
@@ -23,6 +23,16 @@
           "en": "Pilot: Check Screen Capture"
         },
         "icon": "rectangle.dashed.badge.record",
+        "surfaces": [
+          "commandBar"
+        ]
+      },
+      {
+        "id": "selfTest",
+        "title": {
+          "en": "Pilot: Self-Test"
+        },
+        "icon": "stethoscope",
         "surfaces": [
           "commandBar"
         ]

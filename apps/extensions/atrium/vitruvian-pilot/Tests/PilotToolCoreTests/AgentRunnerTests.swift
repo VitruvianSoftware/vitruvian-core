@@ -1,0 +1,77 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import FreefallClient
+import Foundation
+import PilotToolCore
+import XCTest
+
+/// Pilot's agent against the real Rust brain (`PILOT_BRAIN` points at it):
+/// the self-test runs the scripted Demo model in dry-run with blank frames,
+/// as Freefall's app `--self-test` does, so it needs no permission.
+final class AgentRunnerTests: XCTestCase {
+    private func brainPath() throws -> String {
+        let env = ProcessInfo.processInfo.environment
+        guard let rel = env["PILOT_BRAIN"] else { throw XCTSkip("PILOT_BRAIN is not set") }
+        let base = env["TEST_SRCDIR"].map { "\($0)/_main/" } ?? ""
+        return FileManager.default.fileExists(atPath: base + rel) ? base + rel : rel
+    }
+
+    func testATaskRunsThroughTheBrainAndIsDone() throws {
+        KeychainStore.service = "dev.vitruvian.pilot.test.\(UUID().uuidString)"
+        let runner = AgentRunner(brainPath: try brainPath())
+        runner.selfTest = true
+        let done = expectation(description: "the task is done")
+        var seen: [String] = []
+        runner.changed = {
+            for t in runner.state.history where !seen.contains(t.state) { seen.append(t.state) }
+            if runner.state.history.first?.state == "done" { done.fulfill() }
+        }
+        runner.run("show me a dry run")
+        wait(for: [done], timeout: 30)
+        XCTAssertEqual(runner.state.phase, .ready)
+        XCTAssertEqual(runner.state.history.first?.title, "show me a dry run")
+        XCTAssertTrue(seen.contains("active"), "\(seen)")
+        XCTAssertEqual(runner.state.said, "This is a dry run. I plan every click and key, and post nothing.")
+        runner.changed = {}
+        runner.shutdown()
+    }
+
+    func testABrainThatCannotStartIsReported() {
+        let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
+        runner.run("anything")
+        guard case .failed(let why) = runner.state.phase else {
+            return XCTFail("\(runner.state.phase)")
+        }
+        XCTAssertTrue(why.contains("could not start its brain"), why)
+        XCTAssertEqual(runner.state.history.first?.state, "stopped")
+    }
+
+    func testModelsAndTheirKeys() {
+        XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
+        XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")
+        XCTAssertEqual(AgentModels.keyName(for: "google:gemini-3.1-flash"), "GEMINI_API_KEY")
+        XCTAssertTrue(AgentModels.valid("ollama:gemma4:26b"))
+        XCTAssertFalse(AgentModels.valid("gemma4"))
+        XCTAssertFalse(AgentModels.valid("ollama: gemma"))
+        XCTAssertEqual(BrainAddress.parse("pilot-brain: listening on ws://127.0.0.1:51234/v1/session (dry-run)")?.port, 51234)
+        XCTAssertNil(BrainAddress.parse("pilot-brain: listening on ws://10.0.0.2:5/v1/session"))
+    }
+}

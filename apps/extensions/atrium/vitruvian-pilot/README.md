@@ -16,24 +16,42 @@ client (Swift, compiled unmodified from `upstream/app/Sources/`) and replaces
 the brain with Rust behind the same contract. Atrium replaces Freefall's
 menu-bar shell. See [`UPSTREAM.md`](./UPSTREAM.md) for exactly what is kept.
 
-**This first version is a feasibility preview.** It answers whether an Atrium
-extension can do what Pilot needs, using Freefall's own code:
+**This version is a preview you can use.** Type what you want in the island
+panel and Pilot plans it with a model and acts:
 
-- **See the screen.** `Check screen capture` captures one frame with Freefall's
-  `ScreenCapturer` (ScreenCaptureKit) through Atrium's Screen Recording grant.
-- **Draw over every app.** `Show the overlay` puts Freefall's companion overlay
-  (`OverlayController`, a click-through panel at screen-saver level) on screen
-  for three seconds, then confirms the window server listed its windows.
+- **Ask Pilot.** The panel's box takes a task; Pilot starts its Rust brain
+  (`bin/pilot-brain`) the way Freefall's app starts its own (a fresh owner
+  token and the model's key in the child's environment only; the brain exits
+  when `bin/tool` goes away), connects Freefall's client session to it, and
+  sends the task. Labels (Thinking, Working, Waiting for you), what Pilot
+  says, and the last five tasks show in the panel; Stop ends a task.
+- **Modes.** Dry run (the default: Pilot shows what it would do and sends
+  nothing), Background (it clicks and types inside app windows while your
+  pointer and keyboard stay yours) and Drive (it moves your pointer and types;
+  Esc twice takes over). Changing the mode starts a new session.
+- **Model.** `vendor:model`, by default `ollama:gemma4:26b` on this Mac (no
+  key, no cost). A cloud model (`anthropic:`, `openai:`, `gemini:`,
+  `openrouter:`, `deepseek:`) takes an API key, saved in your Keychain under
+  Pilot's own service and given only to its brain.
+- **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
+  on blank frames through the real brain and session, as Freefall's app
+  `--self-test` does, so it needs no permission.
 
-It does not plan, click or type anything yet.
+The earlier checks stay: `Check screen capture` captures one frame with
+Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
+the overlay` shows Freefall's companion overlay for three seconds.
+
+Not yet: push-to-talk (typing only), Guide mode.
 
 ## Interface
 
-- **Island panel `pilot`:** both permissions (Screen Recording, Accessibility)
-  with links to their System Settings panes, the last result of each check,
-  and a button for each.
-- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `showOverlay`
-  ("Pilot: Show the Overlay"), in the command bar.
+- **Island panel `pilot`:** the task box, the mode, what Pilot is doing, the
+  last tasks, Stop, the model and its key; then both permissions (Screen
+  Recording, Accessibility) with links to their System Settings panes, the
+  last result of each check, and a button for each.
+- **Commands:** `checkScreen` ("Pilot: Check Screen Capture"), `selfTest`
+  ("Pilot: Self-Test"), `showOverlay` ("Pilot: Show the Overlay"), in the
+  command bar.
 - **Closed-island status:** busy while a check runs, attention when Atrium
   lacks a permission, failure when a check failed, otherwise ok.
 - **Activation:** `onLaunch`. The tool stays running so its status is current,
@@ -484,7 +502,8 @@ bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- notes add Mail
    models through Freefall's adapters ported to Rust.
 3. **Rust brain, part 2:** the rest of the safety gate, then the lines still
    refused (point, drawing).
-4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
-   inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
-   speech-to-text from Vitruvian Scribe's engine.
+4. **Pilot drives (in progress):** Freefall's Swift client session connected
+   to the Rust brain inside `bin/tool`, with typed tasks in Dry run,
+   Background and Drive; next, push-to-talk through Atrium's shortcut surface
+   and speech-to-text from Vitruvian Scribe's engine.
 5. **Live mode** (realtime voice and screen), which is a preview upstream.

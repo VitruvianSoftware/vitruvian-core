@@ -28,14 +28,16 @@ public enum PrivacyPane {
 }
 
 public extension PilotTool {
-    /// The island page.
-    func islandPage() -> UITree {
+    /// The island page: what to ask Pilot, then its permissions and checks.
+    func islandPage(agent: AgentState = AgentState(), composer: Bool = false) -> UITree {
         let r = readiness
         let c = checks
         return UITree {
             heading("Vitruvian Pilot")
-            text("Preview. Pilot checks that it can see your screen and draw over it. It does not act on anything yet.",
+            text("Preview. Pilot plans with a model and acts on your Mac through Vitruvian Atrium. Start in Dry run: it shows what it would do and sends nothing.",
                  style: .secondary)
+            agent.blocks(ready: r.ready, composer: composer)
+            divider()
             row(nil, "Screen Recording", subtitle: .plain(Self.permissionWords(r.screenRecording)),
                 icon: r.screenRecording ? "checkmark.circle" : "exclamationmark.triangle")
             row(nil, "Accessibility", subtitle: .plain(Self.permissionWords(r.accessibility)),

@@ -35,9 +35,26 @@ let dryRun = isDryRun()
 let tool = Tool(version: ToolVersion.current)
 let pilot = PilotTool(runner: dryRun ? DryRunChecks() : LiveChecks())
 
+/// The agent's state as the toolkit's thread last saw it.
+var agentState = AgentState()
+
+/// The agent (main thread only). None in dry-run: nothing starts a brain.
+var agent: AgentRunner?
+
+/// `bin/pilot-brain`, beside this program.
+let brainPath = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    .deletingLastPathComponent().appendingPathComponent("pilot-brain").path
+
+/// Runs `body` with the agent on the main thread.
+func withAgent(_ body: @escaping (AgentRunner) -> Void) {
+    DispatchQueue.main.async {
+        if let agent { body(agent) }
+    }
+}
+
 /// Shows what Pilot knows now: the island page and the closed island's mark.
 func show(_ app: App, _ island: Panel) {
-    _ = island.render(pilot.islandPage())
+    _ = island.render(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
     let status = pilot.islandStatus()
     do {
         try app.status(status.state, text: .plain(status.text))
@@ -46,16 +63,31 @@ func show(_ app: App, _ island: Panel) {
     }
 }
 
-let island = tool.panel(PilotTool.islandPanel, onOpen: { _, _ in
+let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
     pilot.refresh()
-    return pilot.islandPage()
+    return pilot.islandPage(agent: agentState, composer: app.supports(.composer))
 }, onEvent: { app, panel, event in
     switch event.block {
     case "checkScreen"?: startScreen(app, panel)
     case "showOverlay"?: startOverlay(app, panel)
+    case AgentBlocks.task?:
+        guard event.kind == .submit, let text = event.text else { return .keep }
+        withAgent { $0.run(text) }
+    case AgentBlocks.mode?:
+        guard let value = event.text, let mode = AgentMode(rawValue: value) else { return .keep }
+        agentState.mode = mode
+        withAgent { $0.setMode(mode) }
+    case AgentBlocks.stop?:
+        withAgent { $0.stopTask() }
+    case AgentBlocks.model?:
+        guard event.kind == .submit, let spec = event.text else { return .keep }
+        withAgent { $0.setModel(spec) }
+    case AgentBlocks.key?:
+        guard event.kind == .submit, let key = event.text else { return .keep }
+        withAgent { $0.saveKey(key) }
     default: return .keep
     }
-    return .page(pilot.islandPage())
+    return .page(pilot.islandPage(agent: agentState, composer: app.supports(.composer)))
 })
 
 /// Results come back on other threads; the toolkit's waker brings them to
@@ -87,6 +119,34 @@ func startOverlay(_ app: App, _ panel: Panel) {
 tool.command("checkScreen") { app in startScreen(app, island) }
 tool.command("showOverlay") { app in startOverlay(app, island) }
 
+/// Freefall's self-test: the scripted Demo model in dry-run on blank frames,
+/// through the real brain and session, with no permission needed.
+tool.command("selfTest") { app in
+    let waker = tool.waker
+    DispatchQueue.main.async {
+        let test = AgentRunner(brainPath: brainPath)
+        test.selfTest = true
+        var reported = false
+        test.changed = {
+            let s = test.state
+            let result: String?
+            switch (s.phase, s.history.first?.state) {
+            case (_, "done"?): result = "Self-test passed: the brain planned a dry run and the session ran it."
+            case (.failed(let why), _): result = "Self-test failed: \(why)"
+            case (_, "stopped"?): result = "Self-test failed: \(s.history.first?.note ?? "the task stopped")"
+            default: result = nil
+            }
+            guard let result, !reported else { return }
+            reported = true
+            test.changed = {}
+            test.shutdown()
+            waker.later { app in try? app.showMessage(result, icon: result.contains("passed") ? "checkmark.circle" : "xmark.octagon") }
+        }
+        test.run("show me a dry run")
+    }
+    _ = app
+}
+
 // The status goes when the program ends, so it is set each time it starts.
 tool.onStart = { app in show(app, island) }
 
@@ -100,6 +160,23 @@ tool.every(seconds: 30) { app in
 if dryRun {
     tool.run()
 } else {
+    DispatchQueue.main.async {
+        let runner = AgentRunner(brainPath: brainPath)
+        let waker = tool.waker
+        runner.changed = {
+            let snapshot = runner.state
+            waker.later { app in
+                agentState = snapshot
+                show(app, island)
+            }
+        }
+        agent = runner
+        let snapshot = runner.state
+        waker.later { app in
+            agentState = snapshot
+            show(app, island)
+        }
+    }
     let link = Thread { exit(tool.serve()) }
     link.name = "vitruvian-pilot.link"
     link.stackSize = 8 << 20

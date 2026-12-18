@@ -28,6 +28,7 @@ def _vitruvian_pilot_folder_impl(ctx):
     inputs = [
         ctx.file.manifest,
         ctx.file.binary,
+        ctx.file.brain,
         ctx.file.license_file,
         ctx.file.notices_file,
     ] + ctx.files.upstream
@@ -56,12 +57,15 @@ BIN="$3"
 LIC="$4"
 NOTICES="$5"
 MAP="$6"
+BRAIN="$7"
 
 rm -rf "$OUT"
 mkdir -p "$OUT/bin" "$OUT/upstream"
 cp -L "$MANIFEST" "$OUT/vitruvian-tool.json"
 cp -L "$BIN" "$OUT/bin/tool"
 chmod 755 "$OUT/bin/tool"
+cp -L "$BRAIN" "$OUT/bin/pilot-brain"
+chmod 755 "$OUT/bin/pilot-brain"
 cp -L "$LIC" "$OUT/LICENSE"
 cp -L "$NOTICES" "$OUT/THIRD_PARTY_NOTICES.md"
 
@@ -84,6 +88,7 @@ done < "$MAP"
             ctx.file.license_file.path,
             ctx.file.notices_file.path,
             map_file.path,
+            ctx.file.brain.path,
         ],
         mnemonic = "VitruvianPilotFolder",
         progress_message = "Assembling Vitruvian Pilot extension folder",
@@ -96,6 +101,8 @@ vitruvian_pilot_folder = rule(
         "out_name": attr.string(default = "built/vitruvian-pilot"),
         "manifest": attr.label(allow_single_file = True, mandatory = True),
         "binary": attr.label(allow_single_file = True, executable = True, cfg = "target", mandatory = True),
+        # The Rust brain bin/tool starts (bin/pilot-brain).
+        "brain": attr.label(allow_single_file = True, executable = True, cfg = "target", mandatory = True),
         "license_file": attr.label(allow_single_file = True, mandatory = True),
         "notices_file": attr.label(allow_single_file = True, mandatory = True),
         "upstream": attr.label_list(allow_files = True, mandatory = True),

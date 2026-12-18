@@ -1,0 +1,262 @@
+// Copyright (c) 2026 VitruvianSoftware
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+import AppKit
+import Foundation
+import FreefallClient
+import FreefallCore
+
+/// Runs Pilot's agent: starts the Rust brain next to `bin/tool` as Freefall's
+/// app starts its brain (a fresh owner token, the model's key from the
+/// Keychain, both in the child's environment only; the brain exits when this
+/// process closes its stdin), connects Freefall's client session to it, and
+/// sends the tasks the person types. Every method runs on the main thread;
+/// `changed` is called there after each update.
+public final class AgentRunner {
+    public private(set) var state = AgentState()
+    /// Called on the main thread whenever `state` changed.
+    public var changed: () -> Void = {}
+
+    private var brain: Process?
+    private var brainInput: Pipe?
+    private var session: ClientSession?
+    private var overlay: OverlayController?
+    private let brainPath: String
+    private let logURL: URL
+
+    /// Freefall's `--self-test`: the scripted Demo model in dry-run, a plain
+    /// gray frame twice a second instead of the screen, no input tap, no
+    /// overlay. Proves the brain and the session without any permission.
+    public var selfTest = false
+
+    /// `brainPath`: the brain binary (`bin/pilot-brain` beside `bin/tool`).
+    public init(brainPath: String) {
+        self.brainPath = brainPath
+        let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Logs/Vitruvian Pilot")
+        try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
+        logURL = logs.appendingPathComponent("brain.log")
+        KeychainStore.service = AgentRunner.keychainService
+        state.hasKey = AgentModels.keyName(for: state.model).map { KeychainStore.has(account: $0) } ?? false
+    }
+
+    /// Pilot's own Keychain service for model keys.
+    public static let keychainService = "dev.vitruvian.pilot"
+
+    /// Runs `text` as a task, starting the brain first when needed.
+    public func run(_ text: String) {
+        let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !task.isEmpty else { return }
+        state.error = nil
+        switch state.phase {
+        case .ready:
+            session?.sendText(task)
+        case .starting:
+            state.pending = task
+        case .idle, .failed:
+            state.pending = task
+            start()
+        }
+        changed()
+    }
+
+    /// Stops the running task (as Esc twice or the app's Stop do).
+    public func stopTask() {
+        session?.userStop()
+        state.pending = nil
+        changed()
+    }
+
+    /// A new mode: the session ends; the next task starts one in this mode.
+    public func setMode(_ mode: AgentMode) {
+        guard mode != state.mode else { return }
+        shutdown()
+        state.mode = mode
+        changed()
+    }
+
+    /// A new model spec: the brain restarts with it on the next task.
+    @discardableResult
+    public func setModel(_ spec: String) -> Bool {
+        let spec = spec.trimmingCharacters(in: .whitespaces)
+        guard AgentModels.valid(spec) else {
+            state.error = "A model is vendor:model, such as \(AgentModels.defaultSpec) or anthropic:claude-sonnet-5-5."
+            changed()
+            return false
+        }
+        shutdown()
+        state.model = spec
+        state.hasKey = AgentModels.keyName(for: spec).map { KeychainStore.has(account: $0) } ?? false
+        changed()
+        return true
+    }
+
+    /// Saves the model vendor's API key in the Keychain (never shown again).
+    public func saveKey(_ key: String) {
+        guard let name = AgentModels.keyName(for: state.model) else {
+            state.error = "\(state.model) runs on this Mac and needs no key."
+            changed()
+            return
+        }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !key.isEmpty, KeychainStore.save(key, account: name) else {
+            state.error = "The key was not saved in the Keychain."
+            changed()
+            return
+        }
+        shutdown()  // the next task starts the brain with the new key
+        state.hasKey = true
+        changed()
+    }
+
+    /// Ends the session and the brain.
+    public func shutdown() {
+        session?.close()
+        session = nil
+        overlay = nil
+        brainInput = nil  // closing our end of its stdin ends the brain
+        brain?.terminate()
+        brain = nil
+        state.phase = .idle
+        state.label = ""
+    }
+
+    private func start() {
+        state.phase = .starting
+        let token = BrainLaunch.newOwnerToken()
+        var env = ProcessInfo.processInfo.environment
+        env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
+        if let name = AgentModels.keyName(for: state.model), let key = KeychainStore.read(account: name) {
+            env[name] = key
+        }
+        env[BrainLaunch.ownerTokenEnv] = token
+        env["FREEFALL_EXIT_WITH_APP"] = "1"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: brainPath)
+        // No provider: the brain plans with the scripted Demo model.
+        p.arguments = ["--port", "0"] + (selfTest ? [] : ["--provider", state.model])
+        p.environment = env
+        let input = Pipe()
+        let output = Pipe()
+        p.standardInput = input
+        p.standardOutput = output
+        p.standardError = output
+        do {
+            try p.run()
+        } catch {
+            fail("Pilot could not start its brain: \(error.localizedDescription)")
+            return
+        }
+        brain = p
+        brainInput = input
+        let log = logURL
+        let mode = state.mode
+        // The first line says where it listens; the rest goes to the log.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            let sink = try? FileHandle(forWritingTo: log)
+            let handle = output.fileHandleForReading
+            var buffer = Data()
+            var address: URL?
+            let deadline = Date().addingTimeInterval(15)
+            while address == nil, Date() < deadline {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }  // the brain ended
+                sink?.write(chunk)
+                buffer.append(chunk)
+                for line in String(decoding: buffer, as: UTF8.self).split(separator: "\n") {
+                    if let url = BrainAddress.parse(String(line)) { address = url }
+                }
+            }
+            DispatchQueue.main.async {
+                guard let self, self.brain === p else { return }
+                guard let address else {
+                    self.fail("Pilot's brain did not start. See ~/Library/Logs/Vitruvian Pilot/brain.log.")
+                    return
+                }
+                self.connect(address, token: token, mode: mode)
+            }
+            // Keep draining what it prints, so it never blocks on a full pipe.
+            while true {
+                let chunk = handle.availableData
+                if chunk.isEmpty { break }
+                sink?.write(chunk)
+            }
+            try? sink?.close()
+        }
+    }
+
+    private func connect(_ url: URL, token: String, mode: AgentMode) {
+        var config = SessionConfig()
+        config.brainURL = url
+        config.mode = selfTest ? .dryRun : (InputMode(rawValue: mode.rawValue) ?? .dryRun)
+        config.driveConsent = mode == .drive && !selfTest
+        config.ownerToken = token
+        if selfTest {
+            config.captureEnabled = false
+            config.blankFrames = true
+            config.inputTap = false
+        }
+        let overlay = selfTest ? nil : OverlayController()
+        let s = ClientSession(config: config, overlay: overlay)
+        s.events.connected = { [weak self] _ in
+            guard let self else { return }
+            self.state.phase = .ready
+            if let task = self.state.pending {
+                self.state.pending = nil
+                self.session?.sendText(task)
+            }
+            self.changed()
+        }
+        s.events.disconnected = { [weak self] why in
+            guard let self, self.session === s else { return }
+            self.fail(why.isEmpty ? "Pilot lost its brain." : why)
+        }
+        s.events.label = { [weak self] l in
+            self?.state.label = l.label
+            self?.changed()
+        }
+        s.events.task = { [weak self] t in
+            self?.state.update(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last))
+            self?.changed()
+        }
+        s.events.say = { [weak self] text in
+            self?.state.said = text
+            self?.changed()
+        }
+        s.events.error = { [weak self] e in
+            self?.state.error = e.message
+            self?.changed()
+        }
+        session = s
+        self.overlay = overlay
+        s.start()
+    }
+
+    private func fail(_ why: String) {
+        let pending = state.pending
+        shutdown()
+        state.phase = .failed(why)
+        state.error = why
+        state.pending = nil
+        if let pending { state.update(AgentTask(id: "unsent-\(pending.hashValue)", title: pending, state: "stopped", note: why)) }
+        changed()
+    }
+}
