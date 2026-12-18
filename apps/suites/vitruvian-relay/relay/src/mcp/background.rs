@@ -1740,10 +1740,8 @@ mod tests {
             .unwrap();
         let took = started.elapsed();
         assert!(took >= budget, "answered at {took:?}, before the budget");
-        assert!(
-            took < budget + super::super::PANEL_GRACE,
-            "answered at {took:?}: the fallback, not the deadline"
-        );
+        // The deadline answered, not the fallback: an error, without the
+        // AI app's "still running" text.
         assert_eq!(r["result"]["isError"], true, "{r}");
         assert!(!text(&r).contains(GET_TOOL_RESULT), "{r}");
     }

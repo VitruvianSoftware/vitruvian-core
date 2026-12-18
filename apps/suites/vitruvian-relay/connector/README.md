@@ -705,9 +705,13 @@ vrelay remembers, in memory only, which command each code was issued for (the
 prepare call's own arguments, which are what desktop-commander binds the code
 to), for the code's 60 seconds. A run whose code was not issued through this
 vrelay, has expired or was already tried is refused before any dialog, since
-its dialog could show only the code. At most 10 codes live at once (a prepare
-past that is refused until one is spent or expires), so desktop-commander,
-which keeps 20 and drops the oldest, never drops one you are about to use.
+its dialog could show only the code. So is a run whose command is too long for
+the dialog to show whole (it shows 200 characters of a value, and
+desktop-commander accepts commands up to 240): a cut could hide the part that
+matters, so run that one in Terminal. At most 10 codes live at once, counting
+prepares still on their way (a prepare past that is refused until a code is
+spent or expires), so desktop-commander, which keeps 20 and drops the oldest,
+never drops one you are about to use.
 
 ### Tool panels
 
