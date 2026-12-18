@@ -80,6 +80,15 @@ public final class AgentRunner {
     public func run(_ text: String) {
         let task = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !task.isEmpty else { return }
+        // Background acts inside one app while the person keeps the front
+        // one. With no app picked, keys go to whatever is in front: a live
+        // run typed into the person's own window. Refuse it.
+        if state.mode == .background, state.targetApp == nil {
+            state.error = Self.backgroundNeedsApp
+            note("refused: \(Self.backgroundNeedsApp)")
+            changed()
+            return
+        }
         // Drive types into whatever is in front, and the client refuses keys
         // while the picked app is not (target_not_front). A task starts from
         // the island, so bring the picked app forward first; Background
@@ -101,6 +110,9 @@ public final class AgentRunner {
         }
         changed()
     }
+
+    public static let backgroundNeedsApp =
+        "Background works in one app: pick it under App first. With the whole screen, Pilot would type into whatever is in front."
 
     /// Brings the running app named `name` (or with that bundle id) to the
     /// front. False when no such app runs.

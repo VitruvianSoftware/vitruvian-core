@@ -65,6 +65,20 @@ final class AgentRunnerTests: XCTestCase {
         runner.shutdown()
     }
 
+    func testBackgroundWithTheWholeScreenIsRefused() {
+        // No brain starts and nothing is sent: the task never leaves the panel.
+        let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
+        runner.setMode(.background)
+        runner.run("type hello")
+        XCTAssertEqual(runner.state.error, AgentRunner.backgroundNeedsApp)
+        XCTAssertNil(runner.state.pending)
+        XCTAssertTrue(runner.state.history.isEmpty)
+        XCTAssertEqual(runner.state.phase, .idle)
+        runner.setTargetApp("TextEdit")
+        runner.run("type hello")
+        XCTAssertNotEqual(runner.state.error, AgentRunner.backgroundNeedsApp, "with an app picked it starts")
+    }
+
     func testABrainThatCannotStartIsReported() {
         let runner = AgentRunner(brainPath: "/nonexistent/pilot-brain")
         runner.run("anything")
