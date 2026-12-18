@@ -301,7 +301,7 @@ fn prepared_codes_live_sixty_seconds_and_only_in_the_issued_format() {
     let p = Prepared::default();
     let args = json!({"arguments": {"command": "mount", "shell": "/bin/zsh", "timeout_ms": 1}});
     let code = "A".repeat(43);
-    assert!(p.reserve("c1", 1_000));
+    assert!(p.reserve("c1", 1_000, 0));
     p.record(
         "c1",
         &args,
@@ -336,7 +336,7 @@ fn prepared_codes_live_sixty_seconds_and_only_in_the_issued_format() {
     .enumerate()
     {
         let call = format!("bad{i}");
-        assert!(p.reserve(&call, 2_000));
+        assert!(p.reserve(&call, 2_000, 0));
         p.record(&call, &args, meta.as_ref(), 2_000);
     }
     // Nothing recorded, and every reservation given back.
@@ -386,20 +386,34 @@ fn a_command_the_dialog_would_cut_is_not_shown_as_whole() {
 fn prepares_in_flight_hold_their_place_under_the_cap() {
     let p = Prepared::default();
     for i in 0..MAX_LIVE_CODES {
-        assert!(p.reserve(&format!("c{i}"), 0), "{i}");
+        assert!(p.reserve(&format!("c{i}"), 0, 0), "{i}");
     }
-    assert!(!p.reserve("one-more", 0));
+    assert!(!p.reserve("one-more", 0, 0));
     // The same call asking again (a repeat) keeps its place.
-    assert!(p.reserve("c0", 0));
+    assert!(p.reserve("c0", 0, 0));
     // Given back: room again.
     p.release("c0");
-    assert!(p.reserve("one-more", 0));
+    assert!(p.reserve("one-more", 0, 0));
     // Lapsed: room again.
-    assert!(!p.reserve("later", 1));
-    assert!(p.reserve("later", CODE_LIFE_SECS + 1));
+    assert!(!p.reserve("later", 1, 0));
+    assert!(p.reserve("later", CODE_LIFE_SECS + 1, 0));
 }
 
 /// The refusals the link sends read as every other refusal does.
+/// Review of #6967: a reservation lasts as long as its prepare can still
+/// answer (its deadline), not only a code's 61 s, so a slow prepare keeps
+/// its place.
+#[test]
+fn a_reservation_lasts_until_its_calls_deadline() {
+    let p = Prepared::default();
+    for i in 0..MAX_LIVE_CODES {
+        assert!(p.reserve(&format!("slow{i}"), 0, 90), "{i}");
+    }
+    assert!(!p.reserve("x", CODE_LIFE_SECS + 2, 0), "lapsed at 61 s");
+    assert!(!p.reserve("x", 89, 0));
+    assert!(p.reserve("x", 90, 0));
+}
+
 #[test]
 fn the_refusal_texts_match_the_link_wording() {
     assert_eq!(

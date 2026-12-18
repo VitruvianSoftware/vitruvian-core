@@ -340,9 +340,12 @@ const RECORD_LIFE_SECS: u64 = CODE_LIFE_SECS + 1;
 impl Prepared {
     /// Reserves a place for the code `prepare_call` may issue, or `false`
     /// when [`MAX_LIVE_CODES`] codes and reservations are live. A
-    /// reservation becomes the code ([`Prepared::record`]), is given back
-    /// ([`Prepared::release`]), or lapses like a code.
-    pub fn reserve(&self, prepare_call: &str, now: u64) -> bool {
+    /// reservation becomes the code ([`Prepared::record`]) or is given back
+    /// ([`Prepared::release`]) when the call ends, whichever way; failing
+    /// that, it lapses at `until` (the call's own deadline), and never before
+    /// a code's life, so a slow prepare keeps its place while it can still
+    /// issue a code.
+    pub fn reserve(&self, prepare_call: &str, now: u64, until: u64) -> bool {
         let mut inner = self.inner.lock().unwrap();
         inner.sweep(now);
         if inner.live.len() + inner.reserved.len() >= MAX_LIVE_CODES
@@ -350,10 +353,8 @@ impl Prepared {
         {
             return false;
         }
-        inner.reserved.insert(
-            prepare_call.to_string(),
-            now.saturating_add(RECORD_LIFE_SECS),
-        );
+        let lapses = until.max(now.saturating_add(RECORD_LIFE_SECS));
+        inner.reserved.insert(prepare_call.to_string(), lapses);
         true
     }
 

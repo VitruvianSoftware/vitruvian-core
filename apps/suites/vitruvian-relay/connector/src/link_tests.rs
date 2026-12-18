@@ -5929,6 +5929,88 @@ async fn a_run_whose_command_the_dialog_would_cut_is_refused() {
     assert_eq!(inner.count(), 1, "only the prepare ran");
 }
 
+/// Review of #6967: the dialog step checks the code again just before the
+/// dialog opens. A code that lapsed after the first check gets no dialog
+/// (which could show only the code): the run is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_dialog_step_refuses_a_code_that_lapsed_after_the_check() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-code-lapsed");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["prepare_reviewed_call", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let clock = Arc::new(TestClock::default());
+    p.clock = clock.clock();
+    let g = gate();
+    p.hooks.before_ask = Some(g.clone());
+    let asker = p.asker.clone();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    let code = "W".repeat(43);
+    prepare_code(&mut c, &inner, "p1", &code, "mount").await;
+    // A deadline long enough that the clock can pass the code's life
+    // without passing the call's.
+    c.send(ToConnector::Call(Call {
+        call_id: "r1".into(),
+        tool: "approve_reviewed_call".into(),
+        arguments: json!({"approval": code}),
+        deadline_ms: 90_000,
+    }));
+    tokio::time::timeout(WAIT, g.reached.notified())
+        .await
+        .unwrap();
+    clock.advance(crate::panel_tools::CODE_LIFE_SECS + 2);
+    g.go.notify_one();
+    let r = c.result().await;
+    assert!(r.is_error, "{r:?}");
+    assert!(text(&r).contains("not issued on this Mac"), "{}", text(&r));
+    assert_eq!(asker.opened.load(Ordering::SeqCst), 0, "a dialog opened");
+    assert_eq!(inner.count(), 1, "only the prepare ran");
+    until_logged(&dir, "refused at prompt").await;
+}
+
+/// Review of #6967: a prepare that ends without running (here cancelled
+/// before it starts) gives back its place under the cap at once, rather than
+/// holding it until its deadline.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prepare_cancelled_before_it_runs_gives_back_its_place() {
+    let mut relay = FakeRelay::start().await;
+    let dir = registered("l-prepare-cancelled");
+    let mut p = parts();
+    p.tools = FakeTools::with(&["prepare_reviewed_call", "approve_reviewed_call"]);
+    p.rules = toml::from_str(crate::rules::DEFAULT_RULES).unwrap();
+    let inner = p.tools.clone();
+    let tools = Arc::new(crate::panel_tools::WithPanelTools::new(inner.clone()));
+    let _run = start_with(&dir, &relay.url(), p, tools);
+    let (mut c, _) = relay.welcome().await;
+    for i in 0..crate::panel_tools::MAX_LIVE_CODES - 1 {
+        let code = format!("{i:02}{}", "h".repeat(41));
+        prepare_code(&mut c, &inner, &format!("p{i}"), &code, "ls").await;
+    }
+    let args = json!({"arguments": {"command": "ls", "shell": "/bin/zsh", "timeout_ms": 1}});
+    // The last place, held by a prepare that has not started.
+    c.call_without_start("held", "prepare_reviewed_call", args.clone());
+    assert_eq!(
+        c.recv().await,
+        ToRelay::Ack {
+            call_id: "held".into()
+        }
+    );
+    c.call("over", "prepare_reviewed_call", args.clone());
+    let r = c.result().await;
+    assert!(
+        r.is_error && text(&r).contains("too many command reviews"),
+        "{r:?}"
+    );
+    c.send(ToConnector::Cancel {
+        call_id: "held".into(),
+    });
+    until_logged(&dir, "cancelled before running").await;
+    prepare_code(&mut c, &inner, "again", &"z".repeat(43), "ls").await;
+}
+
 /// Review of #6957: `prepare_reviewed_call` asks nothing, so a burst of them
 /// could make desktop-commander (20 codes, oldest dropped) drop the one a
 /// person is about to spend. vrelay refuses a prepare while 10 codes live.

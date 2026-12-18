@@ -1743,7 +1743,8 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .lock()
             .unwrap()
             .decide_at(&tool, &arguments, (self.clock)());
-        let decision = self.check_review_codes(&call_id, &tool, &arguments, decision);
+        let decision =
+            self.check_review_codes(&call_id, &tool, &arguments, decision, deadline.unix);
         if !matches!(decision, Decision::Refuse(_)) {
             if calls.in_flight() >= self.timing.max_in_flight {
                 drop(calls);
@@ -1850,6 +1851,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 }
             };
             if let Err((log_decision, maybe_result)) = outcome {
+                me.release_unrun_prepare(&call_id, &tool);
                 me.log_call(&call_id, &tool, &arguments, log_decision, json!({}));
                 if let Some(r) = maybe_result {
                     me.deliver(r);
@@ -1858,6 +1860,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             }
             // On disk before anything can run.
             if let Err(e) = me.record(call_id.clone(), now_unix).await {
+                me.release_unrun_prepare(&call_id, &tool);
                 me.refuse_unrecorded(&call_id, &tool, &arguments, &e);
                 return;
             }
@@ -1918,12 +1921,15 @@ impl<T: Tools, A: Asker> Shared<T, A> {
         tool: &str,
         args: &Value,
         decision: Decision,
+        deadline_unix: u64,
     ) -> Decision {
         if matches!(decision, Decision::Refuse(_)) {
             return decision;
         }
         let now = (self.clock)();
-        if tool == crate::panel_tools::PREPARE && !self.prepared.reserve(call_id, now) {
+        if tool == crate::panel_tools::PREPARE
+            && !self.prepared.reserve(call_id, now, deadline_unix)
+        {
             return Decision::Refuse(crate::panel_tools::TOO_MANY_REVIEWS);
         }
         if decision == Decision::AskFirst {
@@ -1934,6 +1940,15 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             }
         }
         decision
+    }
+
+    /// A `prepare_reviewed_call` that ends without running (cancelled,
+    /// paused, timed out, not logged) issued no code: its place under the cap
+    /// is free at once.
+    fn release_unrun_prepare(&self, call_id: &str, tool: &str) {
+        if tool == crate::panel_tools::PREPARE {
+            self.prepared.release(call_id);
+        }
     }
 
     async fn ask_then_run(
@@ -2043,7 +2058,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 } else {
                     let in_time = !deadline.passed((self.clock)());
                     let refusal = match no_dialog {
-                        Some(text) if stop.is_none() => Some(("refused", text, in_time)),
+                        Some(text) if stop.is_none() => Some(("refused at prompt", text, in_time)),
                         _ => prompt_refusal(stop, waited, in_time),
                     };
                     match refusal {
@@ -2082,7 +2097,14 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 self.run_tool(call_id, tool, args, deadline, approval).await
             }
             Some((decision, text, send)) => {
-                self.log_call(&call_id, &tool, &args, decision, json!({}));
+                // A reviewed run refused before its dialog says why, as every
+                // other refusal does.
+                let detail = if no_dialog.is_some() {
+                    json!({ "reason": text })
+                } else {
+                    json!({})
+                };
+                self.log_call(&call_id, &tool, &args, decision, detail);
                 // After a cancel, a drop or the deadline the relay has
                 // already failed the call: nothing to send.
                 if send {
@@ -2213,6 +2235,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
     ) {
         let cap = self.timing.results_cap_bytes;
         if !self.until_may_start(&call_id, &tool, &args, deadline).await {
+            self.release_unrun_prepare(&call_id, &tool);
             return;
         }
         #[cfg(test)]
@@ -2236,6 +2259,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
             .await
             .unwrap_or_else(|e| Err(format!("the log task failed: {e}")));
         if let Err(e) = written {
+            self.release_unrun_prepare(&call_id, &tool);
             (self.log)(&format!("call {call_id}: not logged, so not run: {e}"));
             let r = error_result(&call_id, NOT_LOGGED);
             self.calls
@@ -2281,6 +2305,7 @@ impl<T: Tools, A: Asker> Shared<T, A> {
                 break output;
             }
             if !self.until_may_start(&call_id, &tool, &args, deadline).await {
+                self.release_unrun_prepare(&call_id, &tool);
                 return;
             }
         };
