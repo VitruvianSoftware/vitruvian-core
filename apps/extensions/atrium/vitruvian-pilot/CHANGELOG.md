@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.8...vitruvian-pilot-v0.1.9) (2026-12-18)
+
+
+### Bug Fixes
+
+* **vitruvian-pilot:** Drive brings the picked app forward; a local model judges its own done check ([#6927](https://github.com/VitruvianSoftware/vitruvian-core/issues/6927)) ([8a57f04](https://github.com/VitruvianSoftware/vitruvian-core/commit/8a57f042118b73689345ed20cbce6f6a8816461e))
+
 ## [0.1.8](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.7...vitruvian-pilot-v0.1.8) (2026-12-18)
 
 
