@@ -367,12 +367,15 @@ mod tests {
         for l in &tests {
             assert!(
                 l.trim_start()
-                    .starts_with("bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" "),
+                    .starts_with("bazel test ${test_flags[@]+\"${test_flags[@]}\"} ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} "),
                 "{l}"
             );
             let fallback = &l[l.find("bazel build").expect("build fallback")..];
             assert!(!fallback.contains("test_flags"), "{l}");
         }
+        assert!(!got.contains(" \"${test_flags[@]}\""), "{got}");
+        assert!(!got.contains(" \"${extra_flags[@]}\""), "{got}");
+        assert!(!got.contains(" \"${cache_flags[@]}\""), "{got}");
         assert_eq!(got.matches("flaky_test_attempts").count(), 3, "{got}");
     }
 
@@ -394,7 +397,7 @@ mod tests {
         assert!(got.contains("      ANDROID_NDK_HOME: \"${{ env.ANDROID_NDK_ROOT }}\"\n"));
         assert!(!got.contains("bazel info"));
         assert!(got.contains(
-            "bazel cquery \"${extra_flags[@]}\" \"${cache_flags[@]}\" --output=files '//:app.apk'"
+            "bazel cquery ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} --output=files '//:app.apk'"
         ));
         assert!(got.contains("grep -E '/app\\.apk$'"));
         assert!(got.contains("cp -L \"$f\" '.pipeline-artifacts/alpha/'"));
@@ -510,7 +513,7 @@ mod tests {
         let got = render(&[u]);
         assert!(!got.contains("bazel info"));
         assert!(got.contains(
-            "cquery_out=$(bazel cquery \"${extra_flags[@]}\" \"${cache_flags[@]}\" --output=files '//apps/mobile/vitruvian-remote:app.apk')"
+            "cquery_out=$(bazel cquery ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} --output=files '//apps/mobile/vitruvian-remote:app.apk')"
         ));
         assert!(got.contains("grep -E '/apps/mobile/vitruvian-remote/app\\.apk$'"));
         assert!(got
