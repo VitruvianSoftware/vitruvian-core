@@ -334,6 +334,44 @@ mod tests {
         );
     }
 
+    /// A model whose reply starts over with other lines, then keeps
+    /// writing: it notes whether its reader still wanted more.
+    struct StartsOver(Mutex<Option<bool>>);
+
+    impl Planner for StartsOver {
+        fn provider(&self) -> &str {
+            "fake:starts-over"
+        }
+
+        fn stream(
+            &self,
+            _call: &ModelCall,
+            sink: &mut dyn FnMut(Chunk) -> bool,
+        ) -> Result<(), String> {
+            let d = |t: &str, offset, attempt| Chunk::Delta {
+                text: t.into(),
+                offset,
+                attempt,
+            };
+            sink(d("click 1\n", 0, 0));
+            sink(d("click 2\n", 0, 1));
+            let more = sink(d("done\n", 8, 1));
+            *self.0.lock().unwrap() = Some(more);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_whole_reply_stops_reading_once_it_cannot_be_trusted() {
+        let p = StartsOver(Mutex::new(None));
+        assert!(p.plan(&call(frame(10, 10))).is_err());
+        assert_eq!(
+            *p.0.lock().unwrap(),
+            Some(false),
+            "the reader asked for more"
+        );
+    }
+
     #[test]
     fn the_whole_reply_reads_each_part_once() {
         let d = |t: &str, offset, attempt| Chunk::Delta {

@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 141,
+        out.len() >= 142,
         "the recorded scenarios are missing: {}",
         dir.display()
     );

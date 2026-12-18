@@ -5276,5 +5276,15 @@
       "1": "XML syntax error on line 3: unexpected EOF",
       "3": "XML syntax error on line 3: unexpected EOF"
     }
+  },
+  {
+    "name": "unreadable_reply_twice_long",
+    "provider": "fake:script",
+    "text": "click the button",
+    "replies": ["click 20 20"],
+    "provider_error": {
+      "1": "XML syntax error on line 1",
+      "2": "XML syntax error on line 3: unexpected EOF while reading the model's reply <tool_call0> <tool_call1> <tool_call2> <tool_call3> <tool_call4> <tool_call5> <tool_call6> <tool_call7> <tool_call8> <tool_call9> <tool_call10> <tool_call11> <tool_call12> <tool_call13> <tool_call14> <tool_call15> <tool_call16> <tool_call17> <tool_call18> <tool_call19> <tool_call20> <tool_call21> <tool_call22> <tool_call23> <tool_call24> <tool_call25> <tool_call26> <tool_call27> <tool_call28> <tool_call29>"
+    }
   }
 ]
