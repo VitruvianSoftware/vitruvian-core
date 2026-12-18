@@ -21,14 +21,24 @@
 //! The cases of plan_test.go, rdepsmap_test.go and units_test.go.
 
 use super::*;
-use crate::query::{go_deps_reach, go_deps_repo_names, has_local_replace, main_repo_refs};
+use crate::query::{
+    go_deps_reach, go_deps_repo_names, has_local_replace, main_repo_refs, query_error_line,
+};
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod scope_qa;
+
 struct Mock {
     rdeps: HashMap<String, Vec<String>>,
     should_err: bool,
+    /// For query_reaching: (from package, to package) pairs where a target
+    /// of the first depends on one of the second. None cannot tell.
+    reaching: Option<Vec<(String, String)>>,
+    /// For query_reaching: what the query printed, read the way
+    /// BazelQueryRunner reads it. Takes precedence over `reaching`.
+    printed: Option<String>,
 }
 
 impl Mock {
@@ -39,12 +49,39 @@ impl Mock {
                 .map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect()))
                 .collect(),
             should_err: false,
+            reaching: None,
+            printed: None,
         }
     }
     fn failing() -> Mock {
         Mock {
             rdeps: HashMap::new(),
             should_err: true,
+            reaching: None,
+            printed: None,
+        }
+    }
+    /// A runner whose graph at the head has these reaching edges.
+    fn reaching(pairs: &[(&str, &str)]) -> Mock {
+        Mock {
+            rdeps: HashMap::new(),
+            should_err: false,
+            reaching: Some(
+                pairs
+                    .iter()
+                    .map(|(a, b)| (a.to_string(), b.to_string()))
+                    .collect(),
+            ),
+            printed: None,
+        }
+    }
+    /// A runner whose reaching query prints `stdout`.
+    fn printing(stdout: &str) -> Mock {
+        Mock {
+            rdeps: HashMap::new(),
+            should_err: false,
+            reaching: None,
+            printed: Some(stdout.to_string()),
         }
     }
 }
@@ -60,6 +97,30 @@ impl QueryRunner for Mock {
             .flatten()
             .cloned()
             .collect())
+    }
+
+    fn query_reaching(
+        &self,
+        _: &str,
+        from: &[String],
+        to: &[String],
+    ) -> Result<Vec<String>, String> {
+        if self.should_err {
+            return Err("simulated query error".into());
+        }
+        if let Some(stdout) = &self.printed {
+            return crate::query::reaching_packages(stdout);
+        }
+        let Some(pairs) = &self.reaching else {
+            return Err("simulated: cannot tell".into());
+        };
+        let mut out: Vec<String> = from
+            .iter()
+            .filter(|f| to.contains(f) || pairs.iter().any(|(a, b)| a == *f && to.contains(b)))
+            .cloned()
+            .collect();
+        out.sort();
+        Ok(out)
     }
 }
 
@@ -3107,6 +3168,25 @@ fn plan_queue_entry_with(
     map_extra: &[(&str, &[&str])],
     go_deps_reach: Option<&[&str]>,
 ) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
+    plan_queue_entry_reaching(
+        tag,
+        at_map,
+        between,
+        map_extra,
+        go_deps_reach,
+        &Mock::failing(),
+    )
+}
+
+/// plan_queue_entry_with, where `reach` answers scope_widening's query.
+fn plan_queue_entry_reaching(
+    tag: &str,
+    at_map: &[(&str, &str)],
+    between: &[(&str, &str)],
+    map_extra: &[(&str, &[&str])],
+    go_deps_reach: Option<&[&str]>,
+    reach: &Mock,
+) -> (Vec<String>, String, Vec<String>, String, String, Plan) {
     let (d, map_commit, base, head) = queue_git_repo(tag, at_map, between);
     let root = d.to_str().unwrap().to_string();
     let map_path = d.join("rdeps-map.json");
@@ -3142,6 +3222,7 @@ fn plan_queue_entry_with(
     assert_eq!(own, v(&["apps/courier/Inbox.swift"]));
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        reach,
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3492,6 +3573,7 @@ fn a_macro_the_root_build_loads_changed_ahead_keeps_the_older_map_out() {
     let own = v(&["apps/courier/Inbox.swift"]);
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3633,6 +3715,7 @@ fn root_config_changed_ahead_still_keeps_the_older_map_out() {
     let own = v(&["apps/courier/Inbox.swift"]);
     let (files, rev, own_change, why) = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3690,12 +3773,21 @@ fn no_older_map_leaves_the_diff_alone() {
     };
     let own = v(&["apps/courier/Inbox.swift"]);
     // No map, and a map for the diff base itself: nothing to decide.
-    let got = crate::cli::plan_against_older_map(&ctx, &diff, "", 9, own.clone(), base.clone());
+    let got = crate::cli::plan_against_older_map(
+        &ctx,
+        &Mock::failing(),
+        &diff,
+        "",
+        9,
+        own.clone(),
+        base.clone(),
+    );
     assert_eq!(got, (own.clone(), base.clone(), None, String::new()));
     let map_path = d.join("same.json");
     fs::write(&map_path, format!(r#"{{"schema":1,"commit":"{base}"}}"#)).unwrap();
     let got = crate::cli::plan_against_older_map(
         &ctx,
+        &Mock::failing(),
         &diff,
         map_path.to_str().unwrap(),
         9,
@@ -3837,6 +3929,284 @@ fn a_symlinked_file_module_bazel_names_is_not_read_as_its_link() {
     assert!(
         err.contains("tools/go_deps/fix.patch is a symlink"),
         "{err}"
+    );
+}
+
+// Board #16: with the map a few commits old, a package whose BUILD file
+// changed in between (a release version bump) was planned as if this change
+// had changed it, and its dependents ran: mac-tools woke in 17 of 84 merge
+// groups for that alone. scope_widening keeps such a package only when one of
+// its targets reaches this change at the head.
+
+/// A version bump to Wand's BUILD file, ahead of a Courier entry.
+fn wand_version_bump() -> String {
+    unit_build("wand-macos", "//apps/wand:wand_test") + "# version = \"1.2.4\"\n"
+}
+
+#[test]
+fn a_build_file_changed_ahead_that_cannot_reach_the_change_is_left_out() {
+    let (files, rev, units, why, map_commit, p) = plan_queue_entry_reaching(
+        "scope-drop",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        // Nothing in apps/wand depends on apps/courier at the head.
+        &Mock::reaching(&[]),
+    );
+    assert_eq!(files, v(&["apps/courier/Inbox.swift"]), "{why}");
+    assert_eq!(rev, map_commit, "the map still answers, for its own commit");
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+    assert_eq!(p.affected_packages, Some(v(&["//apps/courier:all"])));
+    assert!(why.contains("leaves out 1 of them (apps/wand)"), "{why}");
+}
+
+/// A Courier entry behind a commit that made apps/g depend on Courier; a
+/// test in apps/t reached apps/g already when the map was built, so it
+/// reaches Courier now only through that new edge, which the map lacks.
+fn new_edge_entry(tag: &str, reach: &Mock) -> (Vec<String>, Vec<String>, String) {
+    let (files, _, units, why, _, _) = plan_queue_entry_reaching(
+        tag,
+        &[
+            ("apps/g/BUILD", "filegroup(name = \"g\")\n"),
+            ("apps/t/BUILD", &unit_build("t-tests", "//apps/t:t_test")),
+        ],
+        &[(
+            "apps/g/BUILD",
+            "filegroup(name = \"g\", srcs = [\"//apps/courier:Inbox.swift\"])\n",
+        )],
+        &[
+            ("apps/g", &["//apps/t:t_test"]),
+            ("apps/t", &["//apps/t:t_test"]),
+        ],
+        None,
+        reach,
+    );
+    (files, units, why)
+}
+
+#[test]
+fn a_build_file_changed_ahead_with_a_new_edge_to_the_change_is_kept() {
+    let (files, units, why) =
+        new_edge_entry("scope-keep", &Mock::reaching(&[("apps/g", "apps/courier")]));
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/g/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "t-tests"], "{why}");
+    assert!(
+        why.contains(
+            "has a target that depends on this change at the head, so it keeps them (apps/g)"
+        ),
+        "{why}"
+    );
+    // The proof that keeping apps/g is what plans apps/t's test: were it
+    // left out (a query that wrongly said apps/g does not reach), the map
+    // alone would miss it.
+    let (_, units, why) = new_edge_entry("scope-keep-neg", &Mock::reaching(&[]));
+    assert_eq!(units, vec!["courier-macos"], "{why}");
+}
+
+#[test]
+fn a_failed_reaching_query_keeps_the_whole_widening() {
+    let (files, _, units, why, _, _) = plan_queue_entry_reaching(
+        "scope-fail",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        &Mock::failing(),
+    );
+    assert_eq!(
+        files,
+        v(&["apps/courier/Inbox.swift", "apps/wand/BUILD"]),
+        "{why}"
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+    assert!(
+        why.contains("keeps every one of them, since which of them reach this change could not be told (simulated query error)"),
+        "{why}"
+    );
+    // A runner that cannot ask at all (the trait's default) keeps it too.
+    let (_, _, units, why, _, _) = plan_queue_entry_reaching(
+        "scope-cannot",
+        &[],
+        &[("apps/wand/BUILD", &wand_version_bump())],
+        &[],
+        None,
+        &Mock::new(&[]),
+    );
+    assert_eq!(units, vec!["courier-macos", "wand-macos"], "{why}");
+}
+
+#[test]
+fn only_build_files_changed_ahead_that_load_and_use_nothing_changed_can_be_left_out() {
+    let base = tree(&[
+        ("apps/a/BUILD", ""),
+        ("apps/gone/BUILD", ""),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", ""),
+        ("apps/u/BUILD", "load(\"//apps/m:defs.bzl\", \"x\")\n"),
+    ]);
+    let head = tree(&[
+        ("apps/a/BUILD", "# bumped\n"),
+        ("apps/m/BUILD", ""),
+        ("apps/m/defs.bzl", "# changed\n"),
+        (
+            "apps/u/BUILD",
+            "load(\"//apps/m:defs.bzl\", \"x\")\n# bumped\n",
+        ),
+    ]);
+    let between = v(&[
+        "apps/a/BUILD",
+        "apps/gone/BUILD",
+        "apps/m/defs.bzl",
+        "apps/u/BUILD",
+    ]);
+    let (w, skipped, prunable) = widening_for_scoped(&between, &[base, head], None);
+    assert_eq!(
+        w,
+        Widening::BuildFiles(v(&[
+            "apps/a/BUILD",
+            "apps/gone/BUILD",
+            "apps/m/defs.bzl",
+            "apps/u/BUILD"
+        ]))
+    );
+    assert!(!skipped);
+    // apps/u loads the changed macro (no query follows a load) and
+    // apps/gone is not at the head to be asked about: both stay.
+    assert_eq!(prunable, v(&["apps/a/BUILD"]));
+    // Whatever is not a BuildFiles widening has nothing to leave out.
+    let (w, _, prunable) = widening_for_scoped(&v(&["apps/a/BUILD", ".bazelignore"]), &[], None);
+    assert!(matches!(w, Widening::Full(_)));
+    assert!(prunable.is_empty());
+}
+
+#[test]
+fn scope_widening_keeps_everything_it_cannot_vouch_for() {
+    let d = tmp("scope-unit");
+    for p in ["apps/a/BUILD", "apps/b/BUILD", "apps/own/BUILD"] {
+        write(&d, p, "");
+    }
+    let root = d.to_str().unwrap();
+    let files = v(&["apps/a/BUILD", "apps/b/BUILD", "apps/m/defs.bzl"]);
+    let prunable = v(&["apps/a/BUILD", "apps/b/BUILD"]);
+    let own = v(&["apps/own/x.go"]);
+    // apps/b reaches the change; apps/a does not.
+    let s = scope_widening(
+        &Mock::reaching(&[("apps/b", "apps/own")]),
+        root,
+        files.clone(),
+        &prunable,
+        &own,
+    );
+    assert_eq!(
+        s.files,
+        v(&["apps/b/BUILD", "apps/m/defs.bzl"]),
+        "{}",
+        s.note
+    );
+    assert!(
+        s.note.contains("leaves out 1 of them (apps/a)"),
+        "{}",
+        s.note
+    );
+    // The change's own .bzl or lockfile reaches by loads or hubs.
+    for f in [
+        "apps/own/defs.bzl",
+        "apps/own/go.sum",
+        "apps/own/pnpm-lock.yaml",
+    ] {
+        let s = scope_widening(
+            &Mock::reaching(&[]),
+            root,
+            files.clone(),
+            &prunable,
+            &v(&[f]),
+        );
+        assert_eq!(s.files, files, "{f}");
+        assert!(s.note.contains("bazel query does not follow"), "{}", s.note);
+    }
+    // Nothing to leave out: no query, no note.
+    let s = scope_widening(&Mock::failing(), root, files.clone(), &[], &own);
+    assert_eq!((s.files, s.note), (files.clone(), String::new()));
+    // A query error or one that cannot be asked keeps them.
+    for m in [Mock::failing(), Mock::new(&[])] {
+        let s = scope_widening(&m, root, files.clone(), &prunable, &own);
+        assert_eq!(s.files, files);
+        assert!(s.note.contains("could not be told"), "{}", s.note);
+    }
+}
+
+#[test]
+fn reaching_query_shape() {
+    let q = reaching_query(&v(&["apps/g", ""]), &v(&["apps/own"]));
+    assert_eq!(
+        q,
+        "let w = set(//apps/g:* //:*) in $w intersect rdeps(deps($w), set(//apps/own:*))"
+    );
+}
+
+#[test]
+fn a_failed_reaching_query_is_logged_by_its_error_line() {
+    let e = "bazel query 'let w = ...' failed: exit status 7: Loading: 73 packages loaded\n\
+             ERROR: Evaluation of subquery \"deps($w)\" failed: no such target '@@x//:y'\n\
+             INFO: Streaming build results to: https://example.invalid";
+    assert_eq!(
+        query_error_line(e),
+        "ERROR: Evaluation of subquery \"deps($w)\" failed: no such target '@@x//:y'"
+    );
+    assert_eq!(
+        query_error_line("simulated query error"),
+        "simulated query error"
+    );
+    assert_eq!(query_error_line(&"x".repeat(400)).len(), 303);
+}
+
+#[test]
+fn reaching_output_in_any_other_form_keeps_the_whole_widening() {
+    let d = tmp("scope-printed");
+    for p in ["apps/a/BUILD", "apps/b/BUILD", "apps/own/BUILD"] {
+        write(&d, p, "");
+    }
+    let root = d.to_str().unwrap();
+    let files = v(&["apps/a/BUILD", "apps/b/BUILD"]);
+    let own = v(&["apps/own/x.go"]);
+    // Labels as --consistent_labels prints them, or any line that is not
+    // `//pkg:name`: an error, so nothing is left out.
+    for out in [
+        "@@//apps/b:b\n",
+        "@//apps/b:b\n",
+        "//apps/b:b\n@@//apps/a:a\n",
+        "apps/b\n",
+        "//apps/b\n",
+        "INFO: something\n",
+    ] {
+        let s = scope_widening(&Mock::printing(out), root, files.clone(), &files, &own);
+        assert_eq!(s.files, files, "{out:?}: {}", s.note);
+        assert!(
+            s.note.contains("could not be told") && s.note.contains("not a main-repository label"),
+            "{out:?}: {}",
+            s.note
+        );
+    }
+    // Plain labels are read by package: apps/b reaches, apps/a is left out.
+    let s = scope_widening(
+        &Mock::printing("//apps/b:b\n//apps/b:c\n\n"),
+        root,
+        files.clone(),
+        &files,
+        &own,
+    );
+    assert_eq!(s.files, v(&["apps/b/BUILD"]), "{}", s.note);
+    // Nothing printed: nothing reaches, both are left out.
+    let s = scope_widening(&Mock::printing(""), root, files.clone(), &files, &own);
+    assert!(s.files.is_empty(), "{}", s.note);
+    assert_eq!(
+        crate::query::reaching_packages("//:root\n//a/b:c\n"),
+        Ok(v(&["", "a/b"]))
     );
 }
 

@@ -158,6 +158,26 @@ fn git_output(ctx: &Ctx, dir: &str, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// The BUILD, BUILD.bazel and .bzl files with uncommitted changes in the
+/// working tree (tracked or not), as `git status --porcelain` lists them:
+/// "" when there are none. Only those, as the rest of a checkout may be
+/// dirty for reasons that do not touch the build graph (presubmit leaves
+/// MODULE.bazel.lock modified).
+pub fn dirty_build_files(ctx: &Ctx, repo_root: &str) -> Result<String, String> {
+    git_output(
+        ctx,
+        repo_root,
+        &[
+            "status",
+            "--porcelain",
+            "--",
+            "*BUILD",
+            "*BUILD.bazel",
+            "*.bzl",
+        ],
+    )
+}
+
 /// Resolves rev to a full commit SHA, or "".
 pub fn rev_parse(ctx: &Ctx, repo_root: &str, rev: &str) -> String {
     let spec = format!("{rev}^{{commit}}");
