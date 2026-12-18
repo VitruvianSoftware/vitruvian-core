@@ -168,7 +168,7 @@ func TestDiscordReadyRefreshedTokenUpdatesSessionAndPersists(t *testing.T) {
 	require.NoError(t, err)
 	defer s.Close()
 
-	h, err := host.Start(ctx, dir, "discord", s, &media.Store{Dir: filepath.Join(dir, "media")}, &discord.DiscordConnector{}, zerolog.New(zerolog.NewTestWriter(t)))
+	h, err := host.Start(ctx, dir, "discord", s, &media.Store{Dir: filepath.Join(dir, "media")}, &discord.DiscordConnector{}, zerolog.Nop())
 	require.NoError(t, err)
 	defer h.Stop()
 	waitForPostStart(t, h)
@@ -551,19 +551,23 @@ func TestDiscordReloginDisconnectsPreviousSession(t *testing.T) {
 			if err := wsjson.Read(r.Context(), conn, &frame); err != nil || frame.Op != 2 {
 				return
 			}
+			// Send RESUMED rather than READY so discordgo completes Open() and keeps the
+			// gateway WebSocket live without spawning unawaited beginFullSync goroutines
+			// that would race with bridgev2.User.NewLogin mutating UserLogin in place.
 			if err := wsjson.Write(r.Context(), conn, map[string]any{
 				"op": 0,
 				"s":  1,
-				"t":  "READY",
-				"d": map[string]any{
-					"v":                  9,
-					"session_id":         fmt.Sprintf("test-session-%d", id),
-					"resume_gateway_url": "ws://" + tsURL.Host + "/gateway",
-					"user":               map[string]any{"id": "1234567890", "username": "tester"},
-					"guilds":             []any{},
-					"private_channels":   []any{},
-				},
+				"t":  "RESUMED",
+				"d":  map[string]any{},
 			}); err != nil {
+				return
+			}
+			// Wait for discordgo's initial heartbeat frame so its heartbeat goroutine
+			// is parked on ticker/listening before Disconnect() closes the socket.
+			var hb struct {
+				Op int `json:"op"`
+			}
+			if err := wsjson.Read(r.Context(), conn, &hb); err != nil {
 				return
 			}
 			if id == 1 {
@@ -589,7 +593,7 @@ func TestDiscordReloginDisconnectsPreviousSession(t *testing.T) {
 	require.NoError(t, err)
 	defer s.Close()
 
-	h, err := host.Start(ctx, dir, "discord", s, &media.Store{Dir: filepath.Join(dir, "media")}, &discord.DiscordConnector{}, zerolog.New(zerolog.NewTestWriter(t)))
+	h, err := host.Start(ctx, dir, "discord", s, &media.Store{Dir: filepath.Join(dir, "media")}, &discord.DiscordConnector{}, zerolog.Nop())
 	require.NoError(t, err)
 	defer h.Stop()
 	waitForPostStart(t, h)
@@ -619,6 +623,7 @@ func TestDiscordReloginDisconnectsPreviousSession(t *testing.T) {
 	dc1.Session.GatewayHTTPClient = &http.Client{
 		Transport: &rewriteDiscordTransport{base: baseTransport, target: tsURL},
 	}
+	dc1.Session.ShouldReconnectOnError = false
 	dc1.Session.SetGatewayURL("ws://" + tsURL.Host + "/gateway/")
 	dc1.Connect(ctx)
 
@@ -627,6 +632,25 @@ func TestDiscordReloginDisconnectsPreviousSession(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for initial gateway connection")
 	}
+
+	require.Eventually(t, func() bool {
+		states, err := s.LoginStates(ctx, "discord")
+		if err != nil {
+			return false
+		}
+		for _, ls := range states {
+			if ls.LoginID != "discord-user-1" {
+				continue
+			}
+			var st struct {
+				StateEvent string `json:"state_event"`
+			}
+			if json.Unmarshal(ls.State, &st) == nil && st.StateEvent == "CONNECTED" {
+				return true
+			}
+		}
+		return false
+	}, 5*time.Second, 10*time.Millisecond, "initial login must finish reporting CONNECTED before relogin")
 
 	login2, err := user.NewLogin(ctx, &database.UserLogin{
 		ID:         "discord-user-1",
