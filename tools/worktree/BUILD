@@ -7,6 +7,7 @@
 
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 exports_files([
     "cleanup-worktree.sh",
@@ -60,7 +61,17 @@ rust_test(
     edition = "2021",
 )
 
+sh_test(
+    name = "bazel_wrapper_test",
+    size = "small",
+    srcs = ["bazel_wrapper_test.sh"],
+    data = ["//tools:bazel"],
+)
+
 test_suite(
     name = "worktree_test",
-    tests = [":worktree_lib_test"],
+    tests = [
+        ":bazel_wrapper_test",
+        ":worktree_lib_test",
+    ],
 )

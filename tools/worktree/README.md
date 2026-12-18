@@ -7,7 +7,7 @@ worktree** (issue #455).
 
 This tool wraps `git worktree add` and — crucially — writes a gitignored
 `user.bazelrc` into the new worktree pinning a unique `--output_user_root` and
-capping that server's idle lifetime (`--max_idle_secs=1800`), so each worktree
+capping that server's idle lifetime (`--max_idle_secs=900`), so each worktree
 runs its own Bazel server and analysis cache instead of fighting over the main
 checkout's, and idle servers do not pile up across the worktree fleet. It also
 removes worktrees again, but only when that cannot lose work.
@@ -103,7 +103,7 @@ just before deleting it.
 - The generated `user.bazelrc` is picked up via `.bazelrc`'s
   `try-import %workspace%/user.bazelrc` and is never committed (`user.bazelrc` is
   gitignored). Edit or delete it freely. It also pins `startup
-  --max_idle_secs=1800`, so an idle worktree server reaps itself after 30
+  --max_idle_secs=900`, so an idle worktree server reaps itself after 15
   minutes instead of Bazel's default 3 hours: with one server per worktree, the
   default let idle fleets hold tens of GB. The caches are on disk, so the only
   cost is the next command's JVM cold start.
