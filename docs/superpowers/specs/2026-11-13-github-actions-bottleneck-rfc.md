@@ -417,7 +417,7 @@ Push runs are a small share. The harm is that they arrive in bursts and take Mac
 - Drop `warm-macos-verify` from PRs: about 300 Mac-minutes a day. Risk: a break in Mac offline fetching shows up only after merge.
 - Run `warm-macos-save` only on a cache miss: 20–40 Mac-minutes a day (estimate).
 - A push-only concurrency group for Mac jobs: 0–100 Mac-minutes a day (estimate).
-- Move the Mach-O code out of `catalog`: about 15 fewer Mac wakes per 100 merge groups (estimate).
+- Move the Mach-O code out of `catalog`: about 15 Mac-minutes per 100 merge groups (estimate).
 - A dedicated Mac mini as a runner.
 - A rule or guard that stops agents dequeuing and re-enqueuing PRs behind a stuck head.
 
