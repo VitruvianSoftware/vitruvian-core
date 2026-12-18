@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.11](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.10...vitruvian-pilot-v0.1.11) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** Guide mode: Pilot answers, points and draws, and you do the steps ([#6963](https://github.com/VitruvianSoftware/vitruvian-core/issues/6963)) ([c7dfa0e](https://github.com/VitruvianSoftware/vitruvian-core/commit/c7dfa0ead27e3a678e80caced59fb3cb58ef9f38))
+
 ## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.9...vitruvian-pilot-v0.1.10) (2026-12-18)
 
 
