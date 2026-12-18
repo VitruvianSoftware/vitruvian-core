@@ -28,6 +28,7 @@ and `:upstream_test` with zero duplicated Rust code.
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 load(":defs.bzl", "upstream_tracking")
 
 exports_files(
@@ -40,7 +41,10 @@ exports_files(
 
 rust_library(
     name = "vitruvian_upstream_track",
-    srcs = ["src/lib.rs"],
+    srcs = [
+        "src/build_config.rs",
+        "src/lib.rs",
+    ],
     crate_name = "vitruvian_upstream_track",
     crate_root = "src/lib.rs",
     edition = "2021",
@@ -51,7 +55,49 @@ rust_test(
     name = "vitruvian_upstream_track_test",
     size = "small",
     crate = ":vitruvian_upstream_track",
+    # build_config's tests read this package's own upstream_tracking call.
+    data = ["BUILD"],
     edition = "2021",
+)
+
+# The tracker's sources and this BUILD file (its tests read it), for the
+# plain-rustc builds: run-target.sh and
+# //packages/pycompat/vitruvian-pycompat:rustc_build_test.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/*.rs"]) + ["BUILD"],
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)
+
+# run-target.sh is how the daily upstream watch runs a tracker without Bazel
+# (.github/workflows/_upstream-watch.yaml). This builds every tracker a
+# *-upstream-watch.yaml names that way, outside Bazel's environment, and runs
+# its --help and its offline check. A new watch workflow fails here until its
+# tracker's files are listed below.
+sh_test(
+    name = "run_target_test",
+    size = "medium",
+    srcs = ["run_target_test.sh"],
+    data = [
+        "run-target.sh",
+        ":rust_sources",
+        "//:workflow_files",
+        "//apps/desktop/vitruvian-atrium:upstream_rust_sources",
+        "//apps/embedded/tinkerglass:track_upstream_build_config",
+        "//apps/extensions/atrium/vitruvian-hub:track_upstream_build_config",
+        "//apps/extensions/atrium/vitruvian-pilot:track_upstream_build_config",
+        "//apps/extensions/atrium/vitruvian-scribe:track_upstream_build_config",
+        "//apps/extensions/chrome/vitruvian-userkit:track_stylus_build_config",
+        "//apps/extensions/chrome/vitruvian-userkit:track_violentmonkey_build_config",
+        "//apps/web/gods-eye-view:upstream_rust_sources",
+        "//packages/pycompat/vitruvian-pycompat:srcs",
+        "@rules_rust//rust/toolchain:current_rust_stdlib_files",
+        "@rules_rust//rust/toolchain:current_rust_toolchain",
+        "@rules_rust//rust/toolchain:current_rustc_files",
+        "@rules_rust//rust/toolchain:current_rustc_lib_files",
+    ],
+    env = {"RUSTC": "$(RUSTC)"},
+    toolchains = ["@rules_rust//rust/toolchain:current_rust_toolchain"],
 )
 
 bzl_library(

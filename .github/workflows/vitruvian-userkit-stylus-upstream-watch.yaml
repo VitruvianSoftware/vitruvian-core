@@ -50,5 +50,3 @@ jobs:
     with:
       title: "Upstream Stylus: changes to sync"
       target: //apps/extensions/chrome/vitruvian-userkit:track_stylus
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

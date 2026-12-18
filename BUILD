@@ -324,6 +324,7 @@ filegroup(
     visibility = [
         "//.github/actions/setup-go:__pkg__",
         "//catalog:__pkg__",
+        "//packages/upstream-track:__pkg__",
         "//tools/ci:__pkg__",
         "//tools/ci/actionpins:__pkg__",
         "//tools/conformance:__pkg__",

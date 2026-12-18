@@ -207,6 +207,41 @@ claude_cli_pin() {
 	echo "PASS claude_cli_pin and its tests build with plain rustc and run"
 }
 
+upstream_track() {
+	local d="$out/upstream-track"
+	bash "$build" "$d" vitruvian_upstream_track \
+		packages/upstream-track/src/lib.rs packages/upstream-track/src/main.rs
+	env -u BUILD_WORKSPACE_DIRECTORY "$d/vitruvian_upstream_track" --help 2>/dev/null
+	bash "$build" --test "$d" vitruvian_upstream_track packages/upstream-track/src/lib.rs
+	# Only build_config's tests: they read packages/upstream-track/BUILD from
+	# the working directory, which is what the plain build relies on. The rest
+	# drive hundreds of git processes and already run as
+	# //packages/upstream-track:vitruvian_upstream_track_test.
+	"$d/vitruvian_upstream_track-test" build_config:: >"$d/test.out" 2>&1 || {
+		cat "$d/test.out" >&2
+		return 1
+	}
+	grep -q 'test result: ok' "$d/test.out"
+	grep -q 'build_config::tests::sample_declaration ... ok' "$d/test.out"
+	echo "PASS upstream_track and its build_config tests build with plain rustc and run"
+}
+
+# The two packages with a tracker of their own; run-target.sh builds them
+# under these crate names (their rust_library crate_name).
+gods_eye_view_upstream() {
+	local d="$out/gev-upstream" src=apps/web/gods-eye-view/upstream/src
+	bash "$build" "$d" upstream "$src/lib.rs" "$src/main.rs"
+	env -u BUILD_WORKSPACE_DIRECTORY "$d/upstream" --help 2>/dev/null
+	echo "PASS gods_eye_view_upstream builds with plain rustc and runs"
+}
+
+vitruvian_atrium_upstream() {
+	local d="$out/atrium-upstream" src=apps/desktop/vitruvian-atrium/upstream/src
+	bash "$build" "$d" vitruvian_atrium_upstream_rs "$src/lib.rs" "$src/main.rs"
+	env -u BUILD_WORKSPACE_DIRECTORY "$d/vitruvian_atrium_upstream_rs" --help 2>/dev/null
+	echo "PASS vitruvian_atrium_upstream builds with plain rustc and runs"
+}
+
 model_prices() {
 	# As the model-prices workflow builds it, linking vitruvian_pycompat.
 	bash "$build" "$out/model-prices" model_prices \
@@ -242,7 +277,8 @@ agent_roster() {
 
 jobs_list=(sync_downloads permission_drift release_scope appset_render_lib appset_render
 	pipeline_status osv_scan catalog_bump catalog_check_downloads catalog_sign registry_trust dupcheck
-	license_verify lint_naming claude_cli_pin model_prices agent_roster)
+	license_verify lint_naming claude_cli_pin model_prices agent_roster
+	upstream_track gods_eye_view_upstream vitruvian_atrium_upstream)
 max_jobs=${RUSTC_BUILD_TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}
 logs="$out/_logs"
 mkdir -p "$logs"

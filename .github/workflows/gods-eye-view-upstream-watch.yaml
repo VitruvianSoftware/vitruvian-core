@@ -48,5 +48,3 @@ jobs:
     with:
       title: "Upstream gods-eye-view: changes to sync"
       target: //apps/web/gods-eye-view:track_upstream
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
