@@ -74,9 +74,22 @@ jobs:
               with:
                   persist-credentials: false
                   fetch-depth: 0 # full history so the conflict pre-check can reach the rev-id baseline
+                  filter: blob:none # history without old file contents; git fetches a blob only when asked
 
-            - name: Install Bazel
-              uses: ./.github/actions/setup-bazel
+            # Both tools are standard library plus vitruvian_gocompat (and, for
+            # sync, vitruvian_pycompat), so plain rustc builds them in about a
+            # second: no Bazel, no LLVM toolchain. Built outside the checkout so
+            # it stays clean. :rustc_build_test builds them the same way on
+            # every PR that touches them.
+            - name: Build Copybara tools (rustc)
+              run: |
+                  set -euo pipefail
+                  export RUSTC_BUILD_CACHE_DIR="$RUNNER_TEMP/copybara-rlib-cache"
+                  out="$RUNNER_TEMP/copybara-tools"
+                  bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$out" conflict_precheck \
+                    tools/copybara/conflict-precheck/src/lib.rs tools/copybara/conflict-precheck/src/main.rs -O
+                  bash packages/pycompat/vitruvian-pycompat/rustc-build.sh "$out" copybara_sync \
+                    tools/copybara/sync/src/lib.rs tools/copybara/sync/src/main.rs -O
 
             - name: Set up Copybara auth (SSH deploy key + HTTPS token)
               env:
@@ -98,14 +111,14 @@ jobs:
                   COMPONENT: ${{ inputs.component }}
                   STANDALONE_ONLY: ${{ inputs['standalone-only'] || inputs.standalone_only }}
               run: |
-                  # --force is a deliberate override (e.g. baseline seeding) — skip the guard.
+                  # --force is a deliberate override (e.g. baseline seeding): skip the guard.
                   case "$CB_OPTS" in *--force*) echo "skipping conflict pre-check (--force override)"; exit 0 ;; esac
                   GIT_SSH_COMMAND="ssh -i $HOME/.ssh/id_rsa -o UserKnownHostsFile=$HOME/.ssh/known_hosts" \
                     git clone --no-tags "git@github.com:${{ github.repository_owner }}/${COMPONENT}.git" \
                     "$RUNNER_TEMP/${COMPONENT}-peer"
                   # STANDALONE_ONLY is intentionally unquoted: it word-splits into separate pathspec args.
                   # shellcheck disable=SC2086
-                  bazel run //tools/copybara/conflict-precheck -- \
+                  "$RUNNER_TEMP/copybara-tools/conflict_precheck" \
                     export "$COMPONENT" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/${COMPONENT}-peer" \
                     $STANDALONE_ONLY
 
@@ -114,5 +127,7 @@ jobs:
                   CB_OPTS: ${{ inputs['copybara-options'] || inputs.copybara_options }}
                   COMPONENT: ${{ inputs.component }}
               run: |
-                  bazel run //tools/copybara/sync -- \
+                  # No BUILD_WORKSPACE_DIRECTORY outside bazel run: sync reads
+                  # tools/copybara/copy.bara.sky under GITHUB_WORKSPACE instead.
+                  "$RUNNER_TEMP/copybara-tools/copybara_sync" \
                     export "$COMPONENT" --options "$CB_OPTS"
