@@ -23,13 +23,15 @@
 use std::env;
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub const PKG: &str = "apps/mobile/vitruvian-remote/macmenu";
 pub const DEFAULT_REPO: &str = "VitruvianSoftware/vitruvian-core";
-pub const PROGRAMS: [&str; 2] = ["tool", "vitruvian-remote-agent"];
+pub const PROGRAMS: [&str; 3] = ["tool", "vitruvian-remote-agent", "vitruvian-phone-mirror"];
+/// Architecture-free files of the extension, packaged under `share/`.
+pub const SHARE_FILES: [&str; 2] = ["scrcpy-server", "scrcpy-LICENSE"];
 pub const ARCHS: [&str; 2] = ["arm64", "x86_64"];
 
 pub fn parse_args(args: &[String]) -> Result<bool, String> {
@@ -128,6 +130,30 @@ pub fn select_cquery_output(outputs: &str, program: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// A `share/` file in `bazel cquery --output=files` output.
+pub fn select_share_output(outputs: &str, name: &str) -> Option<String> {
+    let suffix = format!("/built/remote/share/{name}");
+    outputs
+        .lines()
+        .map(str::trim)
+        .find(|l| l.ends_with(&suffix))
+        .map(str::to_string)
+}
+
+/// Copies `from` to `to`, replacing a file already at `to`.
+///
+/// The share files are copied once per architecture, and Bazel's outputs are
+/// read-only. `fs::copy` keeps that mode, so the second pass cannot open the
+/// first pass's copy for writing. Remove it first.
+pub fn copy_replacing(from: &Path, to: &Path) -> std::io::Result<()> {
+    match fs::remove_file(to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    fs::copy(from, to).map(|_| ())
 }
 
 pub fn asset_name(version: &str) -> String {
@@ -233,7 +259,7 @@ pub fn run(args: &[String]) -> i32 {
         });
     let work = work_base.join("remote-tool-dist");
     let _ = fs::remove_dir_all(&work);
-    for sub in ["arm64", "x86_64", "universal", "dist"] {
+    for sub in ["arm64", "x86_64", "universal", "dist", "share"] {
         if let Err(e) = fs::create_dir_all(work.join(sub)) {
             eprintln!("error: failed to create {}: {e}", work.join(sub).display());
             return 1;
@@ -272,6 +298,17 @@ pub fn run(args: &[String]) -> i32 {
                 return 1;
             }
         };
+
+        for name in SHARE_FILES {
+            let Some(rel) = select_share_output(&cquery_out, name) else {
+                eprintln!("error: bazel left no share/{name} for {arch}");
+                return 1;
+            };
+            if let Err(e) = copy_replacing(&root.join(&rel), &work.join("share").join(name)) {
+                eprintln!("error: failed to copy share/{name}: {e}");
+                return 1;
+            }
+        }
 
         for program in PROGRAMS {
             let rel = match select_cquery_output(&cquery_out, program) {
@@ -349,6 +386,11 @@ pub fn run(args: &[String]) -> i32 {
     let zip_opts = zip_tool_lib::Options {
         tool: work.join("universal/tool"),
         agent: work.join("universal/vitruvian-remote-agent"),
+        mirror: Some(work.join("universal/vitruvian-phone-mirror")),
+        share: SHARE_FILES
+            .iter()
+            .map(|n| work.join("share").join(n))
+            .collect(),
         version: version.clone(),
         dist: work.join("dist"),
         manifest: manifest_path.clone(),
@@ -525,5 +567,44 @@ bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote
             Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-remote-agent")
         );
         assert!(select_cquery_output(outputs, "missing").is_none());
+    }
+
+    #[test]
+    fn select_share_output_finds_the_mirror_jar() {
+        let outputs = "\
+bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-phone-mirror
+bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/share/scrcpy-server
+";
+        assert_eq!(
+            select_share_output(outputs, "scrcpy-server").as_deref(),
+            Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/share/scrcpy-server")
+        );
+        assert!(select_share_output(outputs, "scrcpy-LICENSE").is_none());
+        assert_eq!(
+            select_cquery_output(outputs, "vitruvian-phone-mirror").as_deref(),
+            Some("bazel-out/darwin_arm64-opt/bin/apps/mobile/vitruvian-remote/macmenu/built/remote/bin/vitruvian-phone-mirror")
+        );
+    }
+
+    #[test]
+    fn copy_replacing_overwrites_a_read_only_copy() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::var_os("TEST_TMPDIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join(format!("copy-replacing-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let src = base.join("scrcpy-server");
+        let dst = base.join("out");
+        fs::write(&src, b"first").unwrap();
+        // Bazel outputs are read-only; the copy keeps that mode.
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o444)).unwrap();
+        copy_replacing(&src, &dst).unwrap();
+        // The second architecture's pass copies over the first pass's copy.
+        copy_replacing(&src, &dst).unwrap();
+        assert_eq!(fs::read(&dst).unwrap(), b"first");
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o644)).unwrap();
+        let _ = fs::remove_dir_all(&base);
     }
 }
