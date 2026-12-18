@@ -191,9 +191,9 @@ trap 'rm -f "${tmp_rc}" 2>/dev/null || true' EXIT
 # sibling worktrees. Safe to edit or delete. Not committed (user.bazelrc is
 # gitignored).
 startup --output_user_root=${output_root}
-# Idle servers here are reaped after 30 min (Bazel's default is 3 h); with one
+# Idle servers here are reaped after 15 min (Bazel's default is 3 h); with one
 # server per worktree, the 3 h default let idle fleets pile up in memory.
-startup --max_idle_secs=1800
+startup --max_idle_secs=900
 EOF
 	primary_rc="${primary_repo}/user.bazelrc"
 	if [ -f "${primary_rc}" ]; then
