@@ -98,6 +98,46 @@ describe("MCP auth & redirect URI configuration parity", () => {
     expect(dcrRedirects).toContain("http://127.0.0.1:*/**");
   });
 
+  it("includes Antigravity client ID and redirect URI patterns in app-config", () => {
+    const cimdClientIds: string[] =
+      appAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns;
+    const cimdRedirects: string[] =
+      appAuthConfig.clientIdMetadataDocuments.allowedRedirectUriPatterns;
+    const dcrRedirects: string[] =
+      appAuthConfig.experimentalDynamicClientRegistration
+        .allowedRedirectUriPatterns;
+
+    expect(cimdClientIds).toContain("https://antigravity.google/*");
+    expect(cimdRedirects).toContain("https://antigravity.google/**");
+    expect(cimdRedirects).toContain("https://antigravity.google/*");
+    expect(dcrRedirects).toContain("https://antigravity.google/**");
+    expect(dcrRedirects).toContain("https://antigravity.google/*");
+  });
+
+  it("includes Antigravity client ID and redirect URI patterns in gitops values", () => {
+    const cimdClientIds: string[] =
+      deployedAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns;
+    const cimdRedirects: string[] =
+      deployedAuthConfig.clientIdMetadataDocuments.allowedRedirectUriPatterns;
+    const dcrRedirects: string[] =
+      deployedAuthConfig.experimentalDynamicClientRegistration
+        .allowedRedirectUriPatterns;
+
+    expect(cimdClientIds).toContain("https://antigravity.google/*");
+    expect(cimdRedirects).toContain("https://antigravity.google/**");
+    expect(cimdRedirects).toContain("https://antigravity.google/*");
+    expect(dcrRedirects).toContain("https://antigravity.google/**");
+    expect(dcrRedirects).toContain("https://antigravity.google/*");
+  });
+
+  it("has exact parity between app-config and gitops values for allowedClientIdPatterns", () => {
+    expect(
+      deployedAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns,
+    ).toEqual(
+      appAuthConfig.clientIdMetadataDocuments.allowedClientIdPatterns,
+    );
+  });
+
   it("has exact parity between app-config and gitops values for allowedRedirectUriPatterns", () => {
     expect(
       deployedAuthConfig.clientIdMetadataDocuments.allowedRedirectUriPatterns,
