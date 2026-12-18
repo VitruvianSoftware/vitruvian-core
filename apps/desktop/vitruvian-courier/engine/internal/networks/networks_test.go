@@ -81,7 +81,7 @@ func TestRegistryFlowsMatchWhatEachBridgeOffers(t *testing.T) {
 		"telegram":  {"qr", "phone"},
 		"gmessages": {"google"}, // upstream disabled QR login; its GetLoginFlows lists only google
 		"slack":     {"email", "token", "app"},
-		"discord":   {"token", "qr", "DEBUG_USERINPUT_token", "machine"},
+		"discord":   {"qr", "machine", "token", "DEBUG_USERINPUT_token"},
 		"facebook":  {"facebook", "messenger", "messenger-lite", "messenger-lite-android"},
 		"instagram": {"instagram", "instagram-password"},
 		"twitter":   {"cookies", "password"},

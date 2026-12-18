@@ -276,7 +276,7 @@ public final class LoginFlowModel: ObservableObject {
         "whatsapp": ["qr"],
         "signal": ["qr"],
         "telegram": ["qr", "phone"],
-        "discord": ["token", "qr", "machine", "DEBUG_USERINPUT_token", "user-token"],
+        "discord": ["qr", "machine", "token", "DEBUG_USERINPUT_token", "user-token"],
         "facebook": ["facebook", "messenger", "messenger-lite", "messenger-lite-android"],
         "instagram": ["instagram", "instagram-password"],
         "twitter": ["cookies", "password"],
