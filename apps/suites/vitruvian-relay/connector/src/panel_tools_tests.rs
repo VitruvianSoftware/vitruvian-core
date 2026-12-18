@@ -291,3 +291,46 @@ fn only_run_reviewed_call_is_an_alias() {
         assert_eq!(alias_of(t), None, "{t}");
     }
 }
+
+/// A recorded code says what it runs until desktop-commander's own 60 s are
+/// up, then is gone; a result whose code is not in the issued format (or has
+/// none) records nothing; spending a code forgets it.
+#[test]
+fn prepared_codes_live_sixty_seconds_and_only_in_the_issued_format() {
+    let p = Prepared::default();
+    let args = json!({"arguments": {"command": "mount", "shell": "/bin/zsh", "timeout_ms": 1}});
+    let code = "A".repeat(43);
+    p.record(&args, Some(&json!({ APPROVAL_META_KEY: code })), 1_000);
+    let shown = p.describe(&code, 1_000).expect("recorded");
+    assert!(shown.starts_with("start_process: command="), "{shown}");
+    assert!(shown.contains("mount"), "{shown}");
+    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS - 1).is_some());
+    assert!(p.describe(&code, 1_000 + CODE_LIFE_SECS).is_none());
+
+    for meta in [
+        None,
+        Some(json!({})),
+        Some(json!({ APPROVAL_META_KEY: "short" })),
+        Some(json!({ APPROVAL_META_KEY: format!("{}\u{200b}", "B".repeat(42)) })),
+        Some(json!({ APPROVAL_META_KEY: 7 })),
+    ] {
+        p.record(&args, meta.as_ref(), 2_000);
+    }
+    assert!(p.has_room(2_000));
+    assert_eq!(p.live.lock().unwrap().len(), 0);
+
+    p.record(&args, Some(&json!({ APPROVAL_META_KEY: code })), 3_000);
+    p.forget(&code);
+    assert!(p.describe(&code, 3_000).is_none());
+}
+
+/// The code a run carries, by tool; `None` for any other tool.
+#[test]
+fn run_code_reads_approval_or_grant() {
+    let g = json!({"grant": "g1", "approval": "a1"});
+    assert_eq!(run_code(APPROVE, &g), Some("a1"));
+    assert_eq!(run_code(RUN_REVIEWED, &g), Some("g1"));
+    assert_eq!(run_code(APPROVE, &json!({})), Some(""));
+    assert_eq!(run_code(PREPARE, &g), None);
+    assert_eq!(run_code("start_process", &g), None);
+}

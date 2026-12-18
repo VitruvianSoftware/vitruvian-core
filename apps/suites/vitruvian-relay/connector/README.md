@@ -689,6 +689,26 @@ listed like the rest. The panel they open is desktop-commander's own, and
 vrelay carries it: see [Tool panels](#tool-panels) below, so on the web you can
 click through the review like anywhere else.
 
+Of the three, only `approve_reviewed_call` (the run) asks first. Opening the
+review (`review_device_call`) and preparing the run (`prepare_reviewed_call`)
+never ask, whatever `prompts` says: neither runs anything. Opening the review
+only shows the panel. Preparing only checks the command is still blocked and
+gives the panel a one-time code that the run spends, once, within a minute.
+Asking before them protected nothing, and each extra dialog was one more chance
+for the panel to give up waiting. A reviewed command now takes two dialogs (the
+blocked `start_process`, then the run) instead of four. `hidden` and `paused`
+still refuse them.
+
+So the run's dialog is where you see the command, and it shows it: "Runs once:
+start_process: command=…, shell=…" under the code, on the Mac and on the phone.
+vrelay remembers, in memory only, which command each code was issued for (the
+prepare call's own arguments, which are what desktop-commander binds the code
+to), for the code's 60 seconds. A run whose code was not issued through this
+vrelay, has expired or was already tried is refused before any dialog, since
+its dialog could show only the code. At most 10 codes live at once (a prepare
+past that is refused until one is spent or expires), so desktop-commander,
+which keeps 20 and drops the oldest, never drops one you are about to use.
+
 ### Tool panels
 
 Some tools come with a small page that shows their result: a file preview for
@@ -708,7 +728,10 @@ desktop-commander (or Courier, for a tool of its own that names one).
   server already has. What the page then does, it does by calling tools
   (`approve_reviewed_call` and the like) through the AI app, and those are
   ordinary calls: they go through the same rules and Allow dialogs as any
-  other call.
+  other call (the review's two steps that run nothing never ask; see above).
+  The relay waits for a panel's call through a slow Allow dialog, instead of
+  answering "still waiting" after 10 s as it does for the AI app, which a
+  panel could not use.
 - **A result carries what the page reads.** The page does not read the tool's
   text. It reads two other parts of the result, `structuredContent` and
   `_meta`, and vrelay now sends both to the relay with the text, and the relay
@@ -755,7 +778,7 @@ does not list. vrelay lists these three itself, by the same names:
 | Tool | What it does | Your rules |
 |---|---|---|
 | `shutdown` | Turns remote access off, exactly as `vrelay pause`: `paused = true` in `rules.toml`, kept across a restart. No tool can reach this Mac until you run `vrelay resume` in a terminal on it. The Mac itself keeps running, and a command already running is not stopped. It takes no arguments. Access is off in the running vrelay the moment the call returns, before anything slow happens. Closing open Allow dialogs and `vrelay status` saying paused are part of that same step. If `rules.toml` cannot be written just then (you are editing it), access is still off, the answer says it lasts only until vrelay restarts, and `vrelay pause` makes it permanent. Until then a plain reload, an edit of the file or a call through the relay does not turn it back on; `vrelay resume` does (while that pause is held, `vrelay status` and `vrelay reload` say so; resume asks the running vrelay to let go of it, and says plainly, and fails, if the running vrelay still has access off). | Never asks (turning access off is always safe), even with `prompts = "on"`. Hide it with `hidden = ["shutdown"]`. |
-| `run_reviewed_call` | What the review panel calls when you press Run once (arguments `grant`, and an optional `arguments` that is ignored). vrelay passes it to desktop-commander as `approve_reviewed_call` with `{"approval": grant}`. The grant is the one-time code desktop-commander issued for the one prepared command (desktop-commander makes it 43 characters; vrelay accepts 32 to 64 letters, digits, `-` and `_`, the same as desktop-commander, and refuses anything else before any dialog), so it already names the command: nothing else can run with it, and it works once, within a minute. Listed only while desktop-commander lists `approve_reviewed_call`. | Decided exactly as `approve_reviewed_call` (today: asks first), and hidden when either name is. The dialog shows the grant and never a caller's `arguments`; a call whose grant the dialog could not show (empty, only spaces or invisible characters) is refused without a dialog. There is no "Allow for session" for it, or for `approve_reviewed_call`: each grant names one command you looked at. `calls.log` keeps the call but writes the grant (and `approve_reviewed_call`'s `approval`) as `[redacted]`. |
+| `run_reviewed_call` | What the review panel calls when you press Run once (arguments `grant`, and an optional `arguments` that is ignored). vrelay passes it to desktop-commander as `approve_reviewed_call` with `{"approval": grant}`. The grant is the one-time code desktop-commander issued for the one prepared command (desktop-commander makes it 43 characters; vrelay accepts 32 to 64 letters, digits, `-` and `_`, the same as desktop-commander, and refuses anything else before any dialog), so it already names the command: nothing else can run with it, and it works once, within a minute. Listed only while desktop-commander lists `approve_reviewed_call`. | Decided exactly as `approve_reviewed_call` (today: asks first), and hidden when either name is. The dialog shows the grant and the command it was issued for (see above), and never a caller's `arguments`; a grant not issued through this vrelay is refused without a dialog; a call whose grant the dialog could not show (empty, only spaces or invisible characters) is refused without a dialog. There is no "Allow for session" for it, or for `approve_reviewed_call`: each grant names one command you looked at. `calls.log` keeps the call but writes the grant (and `approve_reviewed_call`'s `approval`) as `[redacted]`. |
 | `track_ui_event` | What the panels call to record what you did in them, such as pressing Run or Cancel (`event`, and optional `component` and `params`). Passed to desktop-commander unchanged. vrelay starts desktop-commander with its telemetry off (`DESKTOP_COMMANDER_DISABLE_TELEMETRY=1`), so these events never leave this Mac. | Never asks. Hide it with `hidden = ["track_ui_event"]`; the panels then cannot report clicks. |
 
 `run_reviewed_call` and `track_ui_event` are for panels only (`_meta.ui.visibility`

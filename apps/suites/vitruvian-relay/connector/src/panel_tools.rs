@@ -57,6 +57,14 @@ pub const RUN_REVIEWED: &str = "run_reviewed_call";
 /// desktop-commander's name for what `run_reviewed_call` does.
 pub const APPROVE: &str = "approve_reviewed_call";
 pub const TRACK: &str = "track_ui_event";
+/// desktop-commander's tool that opens the review panel. It runs nothing
+/// ("Shows the panel. Grants nothing", `local-command-review.js`).
+pub const REVIEW: &str = "review_device_call";
+/// desktop-commander's tool the panel calls when Run once is pressed, before
+/// `approve_reviewed_call`. It runs nothing: it checks the command is still
+/// blocked and returns a one-time code (in `_meta`, for the panel) that only
+/// `approve_reviewed_call` can spend, once, within a minute.
+pub const PREPARE: &str = "prepare_reviewed_call";
 
 /// The desktop-commander tool the rules decide `tool` as, if it is an alias
 /// of one: `run_reviewed_call` as `approve_reviewed_call`.
@@ -243,6 +251,99 @@ impl<T: Tools> Tools for WithPanelTools<T> {
     ) -> impl Future<Output = std::result::Result<Value, String>> + Send {
         self.inner.read_resource(uri, deadline)
     }
+}
+
+/// `_meta` key desktop-commander puts a prepared command's one-time code under
+/// (`APPROVAL_META_KEY`, `local-command-review.js`).
+pub const APPROVAL_META_KEY: &str = "desktop-commander/approval";
+
+/// How long desktop-commander keeps a one-time code (`APPROVAL_TTL_MS`).
+pub const CODE_LIFE_SECS: u64 = 60;
+
+/// At most this many codes live at once. desktop-commander keeps 20 and drops
+/// the oldest for a 21st, so a burst of `prepare_reviewed_call` (which asks
+/// nothing) could push out the code a person is about to spend. Below 20, it
+/// never drops a live one.
+pub const MAX_LIVE_CODES: usize = 10;
+
+/// Refused when [`MAX_LIVE_CODES`] codes are live.
+pub const TOO_MANY_REVIEWS: &str =
+    "too many command reviews are waiting to run; run or cancel one, or wait a minute";
+
+/// Refused when the run's code was not issued through this vrelay (or has
+/// expired): the dialog could not say what it runs.
+pub const UNKNOWN_CODE: &str =
+    "this one-time code was not issued on this Mac, or it has expired; open the review again";
+
+/// The commands desktop-commander issued one-time codes for, by code, so the
+/// run's Allow dialog (and the phone card) can say what the code runs.
+///
+/// `prepare_reviewed_call` asks nothing (it runs nothing), so the run's dialog
+/// is the only place the person sees the command before it runs: it must show
+/// the command, not only the code. Recorded from the prepare call's own
+/// arguments, which are exactly what desktop-commander binds the code to
+/// ("Arguments come from the code, never from the caller"). Process memory
+/// only, like desktop-commander's: a code dies with the process that issued
+/// it, and the code is never logged.
+#[derive(Default)]
+pub struct Prepared {
+    live: std::sync::Mutex<std::collections::HashMap<String, (String, u64)>>,
+}
+
+impl Prepared {
+    fn sweep(map: &mut std::collections::HashMap<String, (String, u64)>, now: u64) {
+        map.retain(|_, (_, expires)| *expires > now);
+    }
+
+    /// Whether another code may be issued now.
+    pub fn has_room(&self, now: u64) -> bool {
+        let mut live = self.live.lock().unwrap();
+        Self::sweep(&mut live, now);
+        live.len() < MAX_LIVE_CODES
+    }
+
+    /// Records what `prepare_reviewed_call` was asked for, if its result
+    /// carries a code in the format desktop-commander issues.
+    pub fn record(&self, prepare_args: &Value, result_meta: Option<&Value>, now: u64) {
+        let Some(code) = result_meta
+            .and_then(|m| m.get(APPROVAL_META_KEY))
+            .and_then(Value::as_str)
+            .filter(|c| is_issued_grant(c))
+        else {
+            return;
+        };
+        let command = prepare_args
+            .get("arguments")
+            .cloned()
+            .unwrap_or(Value::Null);
+        let shown = crate::prompt::summarize("start_process", &command);
+        let mut live = self.live.lock().unwrap();
+        Self::sweep(&mut live, now);
+        live.insert(code.to_string(), (shown, now + CODE_LIFE_SECS));
+    }
+
+    /// What the code runs, as the dialog shows it, while it is live.
+    pub fn describe(&self, code: &str, now: u64) -> Option<String> {
+        let mut live = self.live.lock().unwrap();
+        Self::sweep(&mut live, now);
+        live.get(code).map(|(shown, _)| shown.clone())
+    }
+
+    /// Spent (desktop-commander drops a code once it is tried, used or not).
+    pub fn forget(&self, code: &str) {
+        self.live.lock().unwrap().remove(code);
+    }
+}
+
+/// The code a run call carries: `approval` on `approve_reviewed_call`,
+/// `grant` on `run_reviewed_call`. `None` for any other tool.
+pub fn run_code<'a>(tool: &str, args: &'a Value) -> Option<&'a str> {
+    let key = match tool {
+        APPROVE => "approval",
+        RUN_REVIEWED => "grant",
+        _ => return None,
+    };
+    Some(args.get(key).and_then(Value::as_str).unwrap_or(""))
 }
 
 #[cfg(test)]
