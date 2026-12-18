@@ -49,6 +49,15 @@ panel and Pilot plans it with a model and acts:
 - **Self-test.** `Pilot: Self-Test` runs the scripted Demo model in dry-run
   on blank frames through the real brain and session, as Freefall's app
   `--self-test` does, so it needs no permission.
+- **Talk.** The panel's Talk button, or "Pilot: Talk" (give it a shortcut in
+  Atrium's settings), starts listening; press it again to send what you said
+  as the task. Speech becomes text on this Mac with Vitruvian Scribe's
+  dictation (Atrium's microphone grant, Silero VAD, transcribe.cpp in a
+  worker process, `bin/tool --transcribe-worker`), using the speech model
+  Scribe uses, from Hugging Face's shared cache first: with Scribe set up,
+  nothing more is downloaded except the transcribe.cpp runtime, once.
+- **Settings stay.** The mode, the app and the model are kept in Atrium's
+  storage for the tool and come back when Pilot starts.
 - **Session log.** `~/Library/Logs/Vitruvian Pilot/session.log` has each
   run line by line (labels, tasks, steps and how each ran, confirmations,
   errors); `brain.log` has what the brain printed.
@@ -57,7 +66,7 @@ The earlier checks stay: `Check screen capture` captures one frame with
 Freefall's `ScreenCapturer` through Atrium's Screen Recording grant, and `Show
 the overlay` shows Freefall's companion overlay for three seconds.
 
-Not yet: push-to-talk (typing only), Guide mode.
+Not yet: Guide mode, and the companion overlay (see Branding in `UPSTREAM.md`).
 
 ## Interface
 
