@@ -19,10 +19,37 @@
 // SOFTWARE.
 
 //! Offline `local-changes.tsv` validation runner compiled by `upstream_tracking`.
+//!
+//! It also holds `--from-build` to defs.bzl: the settings read from this
+//! package's BUILD file must equal the ones the macro compiles into the
+//! tracker (passed here as the same environment variables).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process;
+use vitruvian_upstream_track::build_config::{config_from_build, config_from_env, ENV_KEYS};
 use vitruvian_upstream_track::run_offline_test;
+
+/// What `--from-build` reads for this tracker, against what Bazel compiles in.
+fn check_build_config_parity() -> Result<(), String> {
+    let missing: Vec<&str> = ENV_KEYS
+        .iter()
+        .copied()
+        .filter(|k| std::env::var_os(k).is_none())
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("defs.bzl passed no {}", missing.join(", ")));
+    }
+    let want = config_from_env(|k| std::env::var(k).ok());
+    // Bazel runs the test from the runfiles root, which mirrors the repo.
+    let got = config_from_build(Path::new("."), &want.bazel_target)?;
+    if got != want {
+        return Err(format!(
+            "--from-build {} differs from what Bazel compiles in:\n  BUILD: {got:?}\n  Bazel: {want:?}",
+            want.bazel_target
+        ));
+    }
+    Ok(())
+}
 
 fn main() {
     let changes_file = match std::env::var("UPSTREAM_TRACK_CHANGES_RUNFILE") {
@@ -41,6 +68,10 @@ fn main() {
         .collect();
 
     if let Err(e) = run_offline_test(&changes_file, &local_dir, &required) {
+        eprintln!("upstream_test failed:\n{e}");
+        process::exit(1);
+    }
+    if let Err(e) = check_build_config_parity() {
         eprintln!("upstream_test failed:\n{e}");
         process::exit(1);
     }

@@ -21,8 +21,8 @@
 name: _upstream-watch
 
 # Reusable daily upstream watch, called by every *-upstream-watch.yaml.
-# It runs the caller's tracker binary (`status --markdown --previous-body`)
-# and keeps ONE tracking issue per upstream: created when there is work, its
+# It runs the caller's tracker (`status --markdown --previous-body`) and
+# keeps ONE tracking issue per upstream: created when there is work, its
 # body refreshed every run, a comment only when new upstream changes land (so
 # watchers are told once, not daily), closed when nothing is left.
 #
@@ -32,7 +32,12 @@ name: _upstream-watch
 #
 # The caller keeps the workflow `name:`, the `on:` triggers, the
 # `concurrency:` group and the `permissions:` (contents: read, issues: write).
-# BUILDBUDDY_API_KEY is passed explicitly and is optional.
+# //packages/upstream-track:run_target_test builds every caller's target this
+# way, so a tracker that stops building without Bazel fails there first.
+#
+# No Bazel: packages/upstream-track/run-target.sh builds the tracker with the
+# runner's rustc and reads its settings from the tracker's BUILD file, so
+# `target` stays a Bazel label and nothing about a tracker is copied here.
 #
 # Read-only on the repository: it changes no code and gates nothing.
 
@@ -44,7 +49,7 @@ on:
         required: true
         type: string
       target:
-        description: 'The tracker binary label, e.g. "//apps/web/gods-eye-view:track_upstream".'
+        description: 'The tracker label, e.g. "//apps/web/gods-eye-view:track_upstream" (built by run-target.sh, not Bazel).'
         required: true
         type: string
       step-name:
@@ -67,9 +72,6 @@ on:
         required: false
         type: string
         default: new upstream pull request(s) or commit(s) to sync.
-    secrets:
-      BUILDBUDDY_API_KEY:
-        required: false
 
 permissions:
   contents: read
@@ -79,15 +81,10 @@ jobs:
   watch:
     runs-on: ubuntu-26.04
     timeout-minutes: 20
-    env:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Set up Bazel
-        uses: ./.github/actions/setup-bazel
 
       - name: ${{ inputs.step-name }}
         env:
@@ -99,10 +96,6 @@ jobs:
           NEW_COMMENT: ${{ inputs.new-comment }}
         run: |
           set -euo pipefail
-          cache_flags=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache_flags=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
           existing="$(gh issue list --state open --search "\"${TITLE}\" in:title" --json number --jq '.[0].number // empty')"
           previous="${RUNNER_TEMP}/previous.md"
           : > "${previous}"
@@ -110,7 +103,7 @@ jobs:
             gh issue view "${existing}" --json body --jq .body > "${previous}"
           fi
           body="${RUNNER_TEMP}/body.md"
-          bazel run "${cache_flags[@]}" "${TARGET}" -- \
+          bash packages/upstream-track/run-target.sh "${TARGET}" -- \
             --cache "${RUNNER_TEMP}/upstream-cache" status --markdown --previous-body "${previous}" > "${body}"
 
           read -r a_name b_name <<<"${OPEN_COUNTS}"

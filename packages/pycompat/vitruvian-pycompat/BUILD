@@ -37,6 +37,7 @@ filegroup(
     name = "srcs",
     srcs = glob(["src/**/*.rs"]) + ["rustc-build.sh"],
     visibility = [
+        "//packages/upstream-track:__pkg__",
         "//tools/ci:__pkg__",
         "//tools/deploy:__pkg__",
         "//tools/preview:__pkg__",
@@ -51,8 +52,11 @@ sh_test(
     srcs = ["rustc_build_test.sh"],
     data = glob(["src/**/*.rs"]) + [
         "rustc-build.sh",
+        "//apps/desktop/vitruvian-atrium:upstream_rust_sources",
+        "//apps/web/gods-eye-view:upstream_rust_sources",
         "//catalog:srcs",
         "//packages/jq:srcs",
+        "//packages/upstream-track:rust_sources",
         "//tools/agent-app:rust_sources",
         "//tools/claude-cli-pin:rust_sources",
         "//tools/dupcheck:rust_sources",

@@ -50,5 +50,3 @@ jobs:
     with:
       title: "Upstream Violentmonkey: changes to sync"
       target: //apps/extensions/chrome/vitruvian-userkit:track_violentmonkey
-    secrets:
-      BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}

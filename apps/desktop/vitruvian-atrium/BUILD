@@ -1338,6 +1338,22 @@ rust_binary(
     deps = [":upstream_lib"],
 )
 
+# The tracker outside Bazel: packages/upstream-track/run-target.sh builds it
+# from these with plain rustc (crate_name from this file) for the daily watch.
+filegroup(
+    name = "upstream_rust_sources",
+    srcs = [
+        "BUILD",
+        "upstream/ledger.tsv",
+        "upstream/src/lib.rs",
+        "upstream/src/main.rs",
+    ],
+    visibility = [
+        "//packages/pycompat/vitruvian-pycompat:__pkg__",
+        "//packages/upstream-track:__pkg__",
+    ],
+)
+
 rust_test(
     name = "upstream_test",
     # Medium, not small: the triage and port tests drive real git repositories,

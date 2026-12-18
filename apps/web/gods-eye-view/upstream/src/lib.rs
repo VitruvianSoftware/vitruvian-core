@@ -1177,7 +1177,10 @@ pub fn repo_root(arg: Option<&str>) -> Result<PathBuf, ToolError> {
         return Ok(PathBuf::from(a));
     }
     if let Ok(env) = std::env::var("BUILD_WORKSPACE_DIRECTORY") {
-        return Ok(PathBuf::from(env));
+        // Set but empty is no workspace: outside `bazel run`, ask git.
+        if !env.is_empty() {
+            return Ok(PathBuf::from(env));
+        }
     }
     let out = git_out(&["rev-parse", "--show-toplevel"], None, None)?;
     Ok(PathBuf::from(out.trim()))

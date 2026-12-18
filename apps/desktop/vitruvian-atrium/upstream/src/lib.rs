@@ -2185,6 +2185,14 @@ pub fn status_markdown(t: &Triage, previous_body: Option<&Path>) -> String {
 
 // --- CLI ------------------------------------------------------------------------
 
+const USAGE: &str = "Usage: track_upstream [--root DIR] [--ledger PATH] [--upstream-url URL] \
+[--cache DIR] [--no-fetch] [--import-commit SHA] <command> [options]
+
+Commands:
+  check-ledger   validate upstream/ledger.tsv (offline)
+  status [--check] [--markdown] [--previous-body FILE]
+  triage | show | port   see UPSTREAM.md, \"Tracking and porting upstream\"";
+
 pub fn run_cli(args: &[String]) -> i32 {
     match run_cli_inner(args) {
         Ok(code) => code,
@@ -2233,6 +2241,10 @@ fn run_cli_inner(args: &[String]) -> Result<i32, String> {
                 "check-ledger" | "status" | "triage" | "show" | "port" => {
                     subcmd = Some(args[i].clone());
                 }
+                "--help" | "-h" => {
+                    eprintln!("{}", USAGE);
+                    return Ok(0);
+                }
                 other => return Err(format!("unknown argument: {}", other)),
             }
         } else {
@@ -2247,7 +2259,11 @@ fn run_cli_inner(args: &[String]) -> Result<i32, String> {
 
     let root = if let Some(r) = root_arg {
         r
-    } else if let Ok(ws) = env::var("BUILD_WORKSPACE_DIRECTORY") {
+    } else if let Some(ws) = env::var("BUILD_WORKSPACE_DIRECTORY")
+        .ok()
+        .filter(|ws| !ws.is_empty())
+    {
+        // Set but empty is no workspace: outside `bazel run`, ask git.
         PathBuf::from(ws)
     } else {
         PathBuf::from(out(&["rev-parse", "--show-toplevel"], None, None)?.trim())

@@ -21,6 +21,11 @@
 use std::process;
 
 fn usage() -> ! {
+    print_usage();
+    process::exit(2);
+}
+
+fn print_usage() {
     eprintln!(
         "Usage: track_upstream [--root DIR] [--changes PATH] [--upstream-url URL] \
          [--cache DIR] [--no-fetch] <command> [options]\n\
@@ -31,7 +36,6 @@ fn usage() -> ! {
          \x20 status [--check] [--markdown] [--previous-body FILE]\n\
          \x20 sync [--to REV] [--dry-run] [--report FILE] [--allow-dirty]"
     );
-    process::exit(2);
 }
 
 fn main() {
@@ -71,7 +75,10 @@ fn main() {
                 no_fetch = true;
                 i += 1;
             }
-            "--help" | "-h" => usage(),
+            "--help" | "-h" => {
+                print_usage();
+                process::exit(0);
+            }
             _ => break,
         }
     }

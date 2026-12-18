@@ -95,35 +95,51 @@ def upstream_tracking(
     if visibility != None:
         bin_kwargs["visibility"] = visibility
 
+    # The tracker's settings. src/build_config.rs derives the same values from
+    # this call in the BUILD file (`--from-build`), and `:upstream_test`
+    # checks the two agree, so a change here must be mirrored there.
+    track_env = {
+        "UPSTREAM_TRACK_NAME": upstream_name,
+        "UPSTREAM_TRACK_URL": upstream_url,
+        "UPSTREAM_TRACK_BRANCH": upstream_branch,
+        "UPSTREAM_TRACK_LOCAL_DIR": local_dir,
+        "UPSTREAM_TRACK_CHANGES_FILE": changes_file,
+        "UPSTREAM_TRACK_SYNC_DOC": sync_doc_file,
+        "UPSTREAM_TRACK_BAZEL_TARGET": bazel_target,
+        "UPSTREAM_TRACK_CACHE_SLUG": cache_slug,
+        "UPSTREAM_TRACK_STRIP_MIT_HEADER": "1" if strip_mit_header else "0",
+        "UPSTREAM_TRACK_WATCH_HINTS": encoded_hints,
+    }
+
     rust_binary(
         name = name,
         srcs = [Label("//packages/upstream-track:src/main.rs")],
         edition = "2021",
-        rustc_env = {
-            "UPSTREAM_TRACK_NAME": upstream_name,
-            "UPSTREAM_TRACK_URL": upstream_url,
-            "UPSTREAM_TRACK_BRANCH": upstream_branch,
-            "UPSTREAM_TRACK_LOCAL_DIR": local_dir,
-            "UPSTREAM_TRACK_CHANGES_FILE": changes_file,
-            "UPSTREAM_TRACK_SYNC_DOC": sync_doc_file,
-            "UPSTREAM_TRACK_BAZEL_TARGET": bazel_target,
-            "UPSTREAM_TRACK_CACHE_SLUG": cache_slug,
-            "UPSTREAM_TRACK_STRIP_MIT_HEADER": "1" if strip_mit_header else "0",
-            "UPSTREAM_TRACK_WATCH_HINTS": encoded_hints,
-        },
+        rustc_env = track_env,
         deps = [Label("//packages/upstream-track:vitruvian_upstream_track")],
         **bin_kwargs
+    )
+
+    # This package's BUILD file and changes list: what `--from-build` reads.
+    # //packages/upstream-track:run_target_test builds every watched tracker
+    # outside Bazel from them.
+    native.filegroup(
+        name = name + "_build_config",
+        srcs = native.glob(["BUILD", "BUILD.bazel"], allow_empty = True) + [changes],
+        visibility = ["//packages/upstream-track:__pkg__"],
     )
 
     rust_test(
         name = test_name,
         size = "small",
         srcs = [Label("//packages/upstream-track:src/test_main.rs")],
-        data = [changes],
+        data = [
+            changes,
+            ":" + name + "_build_config",
+        ],
         edition = "2021",
-        env = {
+        env = track_env | {
             "UPSTREAM_TRACK_CHANGES_RUNFILE": "$(rootpath %s)" % changes,
-            "UPSTREAM_TRACK_LOCAL_DIR": local_dir,
             "UPSTREAM_TRACK_REQUIRED_PATHS": "\n".join(required_paths),
         },
         use_libtest_harness = False,
