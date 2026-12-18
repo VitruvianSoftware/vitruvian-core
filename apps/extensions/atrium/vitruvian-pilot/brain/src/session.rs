@@ -1445,9 +1445,9 @@ impl Session {
         let job = {
             let mut s = self.inner.lock().unwrap();
             let job = s.job.take();
-            if job.as_ref().is_some_and(|j| !j.is_finished())
-                && let Some(id) = s.current.take()
-            {
+            // As Python: whatever runs is cancelled, and the current task,
+            // if any, is stopped (not only when its job is still running).
+            if let Some(id) = s.current.take() {
                 s.stopped.insert(id);
                 s.tasks.done(id);
             }

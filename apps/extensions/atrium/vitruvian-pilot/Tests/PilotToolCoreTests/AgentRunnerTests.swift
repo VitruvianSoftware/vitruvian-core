@@ -36,7 +36,8 @@ final class AgentRunnerTests: XCTestCase {
 
     func testATaskRunsThroughTheBrainAndIsDone() throws {
         KeychainStore.service = "dev.vitruvian.pilot.test.\(UUID().uuidString)"
-        let runner = AgentRunner(brainPath: try brainPath())
+        let logs = FileManager.default.temporaryDirectory.appendingPathComponent("pilot-logs-\(UUID().uuidString)")
+        let runner = AgentRunner(brainPath: try brainPath(), logs: logs)
         runner.selfTest = true
         let done = expectation(description: "the task is done")
         var seen: [String] = []
@@ -54,6 +55,11 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(runner.state.steps.count, 3, "\(runner.state.steps)")
         XCTAssertTrue(runner.state.steps.allSatisfy { $0.hasPrefix("Would: ") }, "\(runner.state.steps)")
         XCTAssertTrue(runner.state.steps.last?.contains("hello from Freefall") == true, "\(runner.state.steps)")
+        // The session log has the run, line by line.
+        let log = (try? String(contentsOf: runner.sessionLogURL, encoding: .utf8)) ?? ""
+        for want in ["session dry-run", "label Thinking", "step ", "via dry-run", "say: This is a dry run", " done: show me a dry run"] {
+            XCTAssertTrue(log.contains(want), "no \"\(want)\" in:\n\(log)")
+        }
         runner.changed = {}
         runner.shutdown()
     }

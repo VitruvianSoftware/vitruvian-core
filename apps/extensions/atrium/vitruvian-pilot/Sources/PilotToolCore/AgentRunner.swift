@@ -46,15 +46,30 @@ public final class AgentRunner {
     /// overlay. Proves the brain and the session without any permission.
     public var selfTest = false
 
-    /// `brainPath`: the brain binary (`bin/pilot-brain` beside `bin/tool`).
-    public init(brainPath: String) {
+    /// `brainPath`: the brain binary (`bin/pilot-brain` beside `bin/tool`);
+    /// `logs`: where brain.log and session.log go (tests pass their own).
+    public init(brainPath: String, logs: URL? = nil) {
         self.brainPath = brainPath
-        let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        let logs = logs ?? FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Logs/Vitruvian Pilot")
         try? FileManager.default.createDirectory(at: logs, withIntermediateDirectories: true)
         logURL = logs.appendingPathComponent("brain.log")
+        sessionLogURL = logs.appendingPathComponent("session.log")
         KeychainStore.service = AgentRunner.keychainService
         state.hasKey = AgentModels.keyName(for: state.model).map { KeychainStore.has(account: $0) } ?? false
+    }
+
+    /// What each session did, one line per event (labels, tasks, steps,
+    /// what Pilot said, errors and the client's own log): in
+    /// `~/Library/Logs/Vitruvian Pilot/session.log`, started afresh with
+    /// each brain. Never holds a key.
+    public let sessionLogURL: URL
+    private var sessionLog: FileHandle?
+
+    func note(_ line: String) {
+        let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current,
+                                                formatOptions: [.withFullTime, .withFractionalSeconds])
+        sessionLog?.write(Data("\(stamp) \(line)\n".utf8))
     }
 
     /// Pilot's own Keychain service for model keys.
@@ -229,6 +244,11 @@ public final class AgentRunner {
 
     private func connect(_ url: URL, token: String, mode: AgentMode) {
         let config = Self.sessionConfig(url, token: token, mode: mode, selfTest: selfTest)
+        try? sessionLog?.close()
+        FileManager.default.createFile(atPath: sessionLogURL.path, contents: nil,
+                                       attributes: [.posixPermissions: 0o600])
+        sessionLog = try? FileHandle(forWritingTo: sessionLogURL)
+        note("session \(config.mode.rawValue) model \(state.model)\(selfTest ? " (self-test)" : "")")
         let overlay = selfTest ? nil : OverlayController()
         let s = ClientSession(config: config, overlay: overlay)
         s.events.connected = { [weak self] _ in
@@ -244,23 +264,29 @@ public final class AgentRunner {
             guard let self, self.session === s else { return }
             self.fail(why.isEmpty ? "Pilot lost its brain." : why)
         }
+        s.events.log = { [weak self] line in self?.note("client: \(line)") }
         s.events.label = { [weak self] l in
+            self?.note("label \(l.label)\(l.detail.map { " (\($0))" } ?? "")")
             self?.state.label = l.label
             self?.changed()
         }
         s.events.task = { [weak self] t in
+            self?.note("task \(t.task_id) \(t.state): \(t.title)\(t.notes?.last.map { " | \($0)" } ?? "")")
             self?.state.update(AgentTask(id: t.task_id, title: t.title, state: t.state, note: t.notes?.last))
             self?.changed()
         }
         s.events.commandDone = { [weak self] cmd, out in
+            self?.note("step \(cmd.cmd_id) via \(out.via) ok=\(out.ok): \(cmd.line)\(out.error.map { " | \($0)" } ?? "")")
             self?.state.record(line: cmd.line, via: out.via, ok: out.ok, error: out.error)
             self?.changed()
         }
         s.events.say = { [weak self] text in
+            self?.note("say: \(text)")
             self?.state.said = text
             self?.changed()
         }
         s.events.error = { [weak self] e in
+            self?.note("error \(e.code): \(e.message)")
             self?.state.error = e.message
             self?.changed()
         }
