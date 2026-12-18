@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-18T08:51:57Z",
+  "generated": "2026-12-18T16:04:06Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -614,16 +614,16 @@
       "summary": {
         "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
       },
-      "version": "0.1.2",
+      "version": "0.1.7",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.2/VitruvianPilot-0.1.2-tool.zip",
-        "sha256": "bfbd06ee497440b4075c528f1e84ee9f5dd5414f1cc275d6c9182bb108b57ddc",
-        "size": 2427089
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.7/VitruvianPilot-0.1.7-tool.zip",
+        "sha256": "be376376d2acb0148d65e1b8cb5b98887d7601037d5802dc1dcbf8d791ba012a",
+        "size": 9001697
       },
-      "uses": ["notify", "open"],
+      "uses": ["notify", "open", "storage"],
       "commands": [
         {
           "id": "checkScreen",
@@ -635,6 +635,18 @@
           "id": "showOverlay",
           "title": {
             "en": "Pilot: Show the Overlay"
+          }
+        },
+        {
+          "id": "stop",
+          "title": {
+            "en": "Pilot: Stop"
+          }
+        },
+        {
+          "id": "reconnect",
+          "title": {
+            "en": "Pilot: Reconnect Brain"
           }
         }
       ],
