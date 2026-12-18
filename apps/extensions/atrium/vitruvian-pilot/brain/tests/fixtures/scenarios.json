@@ -5616,19 +5616,270 @@
     "replies": ["done \"tidied\""],
     "decider_answers": { "step_done": "not a number" }
   },
-  {"name": "bg_click_then_done", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20\ndone \"clicked\""], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}}},
-  {"name": "bg_click_changes_nothing", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20\ndone \"clicked\"", "done \"it was already done\""]},
-  {"name": "bg_return_changes_nothing", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "submit the form", "replies": ["press return", "done \"submitted\""], "confirm_answers": [true]},
-  {"name": "bg_frame_captured_before", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""], "frames_after": {"1": {"kind": "changed", "captured": 0.9, "changed_rect": [0, 0, 128, 96]}}},
-  {"name": "bg_same_frame", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""], "frames_after": {"1": {"kind": "same"}}},
-  {"name": "bg_early_done", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20", "click 30 30"], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}}, "decider_answers": {"step_done": 0.9}},
-  {"name": "bg_not_done_yet", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20\ndone \"clicked\"", "done \"clicked it\""], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}}, "decider_answers": {"step_done": 0.2}},
-  {"name": "bg_shortcut_refused", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "find my shopping list", "replies": ["press cmd+space\ntype \"notes\"\npress return", "done \"opened\""]},
-  {"name": "bg_confirm_yes", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "send the reply", "replies": ["click 20 20\npress cmd+return", "done \"sent\""], "confirm_answers": [true], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}, "2": {"kind": "changed", "captured": 1.1, "changed_rect": [0, 0, 128, 96]}}},
-  {"name": "bg_confirm_no", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "send the reply", "replies": ["click 20 20\npress cmd+return", "done \"sent\""], "confirm_answers": [false], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}}},
-  {"name": "bg_refusal_recovers", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "find my shopping list", "replies": ["open \"Notez\"", "done \"ok\""], "fail": {"1": "open_not_found: no app or folder by that name"}},
-  {"name": "bg_copy_says_so", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "copy the logo", "replies": ["copy 10 10 40 30\ncopy 20 20 30 30\ndone \"copied\""], "frames_after": {"1": {"kind": "changed", "captured": 1.05, "changed_rect": [0, 0, 128, 96]}}},
-  {"name": "bg_instant_scroll", "provider": "fake:script", "create": {"target_app": "com.apple.notes", "mode": "background", "modes": ["dry-run", "background"]}, "text": "scroll down", "replies": ["done"]},
-  {"name": "bg_without_app_scripted", "provider": "fake:script", "create": {"mode": "background", "modes": ["dry-run", "background"]}, "text": "click the button", "replies": ["click 20 20"], "refused": true},
-  {"name": "drive_scripted_refused", "provider": "fake:script", "create": {"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": true}, "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08", "text": "click the button", "replies": ["click 20 20"], "refused": true}
+  {
+    "name": "bg_click_then_done",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    }
+  },
+  {
+    "name": "bg_click_changes_nothing",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"it was already done\""]
+  },
+  {
+    "name": "bg_return_changes_nothing",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "submit the form",
+    "replies": ["press return", "done \"submitted\""],
+    "confirm_answers": [true]
+  },
+  {
+    "name": "bg_frame_captured_before",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 0.9,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    }
+  },
+  {
+    "name": "bg_same_frame",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""],
+    "frames_after": { "1": { "kind": "same" } }
+  },
+  {
+    "name": "bg_early_done",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20", "click 30 30"],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    },
+    "decider_answers": { "step_done": 0.9 }
+  },
+  {
+    "name": "bg_not_done_yet",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"clicked it\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    },
+    "decider_answers": { "step_done": 0.2 }
+  },
+  {
+    "name": "bg_shortcut_refused",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "find my shopping list",
+    "replies": [
+      "press cmd+space\ntype \"notes\"\npress return",
+      "done \"opened\""
+    ]
+  },
+  {
+    "name": "bg_confirm_yes",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "send the reply",
+    "replies": ["click 20 20\npress cmd+return", "done \"sent\""],
+    "confirm_answers": [true],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      },
+      "2": {
+        "kind": "changed",
+        "captured": 1.1,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    }
+  },
+  {
+    "name": "bg_confirm_no",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "send the reply",
+    "replies": ["click 20 20\npress cmd+return", "done \"sent\""],
+    "confirm_answers": [false],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    }
+  },
+  {
+    "name": "bg_refusal_recovers",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "find my shopping list",
+    "replies": ["open \"Notez\"", "done \"ok\""],
+    "fail": { "1": "open_not_found: no app or folder by that name" }
+  },
+  {
+    "name": "bg_copy_says_so",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "copy the logo",
+    "replies": ["copy 10 10 40 30\ncopy 20 20 30 30\ndone \"copied\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96]
+      }
+    }
+  },
+  {
+    "name": "bg_instant_scroll",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "scroll down",
+    "replies": ["done"]
+  },
+  {
+    "name": "bg_without_app_scripted",
+    "provider": "fake:script",
+    "create": { "mode": "background", "modes": ["dry-run", "background"] },
+    "text": "click the button",
+    "replies": ["click 20 20"],
+    "refused": true
+  },
+  {
+    "name": "drive_scripted_refused",
+    "provider": "fake:script",
+    "create": {
+      "mode": "drive",
+      "modes": ["dry-run", "drive"],
+      "drive_consent": true
+    },
+    "owner_proof": "103c3e2295b7b6c60e324a9c3a2288ff5d63619851644cd922059a415a300c08",
+    "text": "click the button",
+    "replies": ["click 20 20"],
+    "refused": true
+  },
+  {
+    "name": "bg_late_frame_captured_before",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 0.9,
+        "changed_rect": [0, 0, 128, 96],
+        "later": true
+      }
+    }
+  },
+  {
+    "name": "bg_late_frame_captured_after",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "click the button",
+    "replies": ["click 20 20\ndone \"clicked\"", "done \"ok\""],
+    "frames_after": {
+      "1": {
+        "kind": "changed",
+        "captured": 1.05,
+        "changed_rect": [0, 0, 128, 96],
+        "later": true
+      }
+    }
+  }
 ]

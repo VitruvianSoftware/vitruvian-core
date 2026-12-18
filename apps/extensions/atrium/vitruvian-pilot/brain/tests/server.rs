@@ -487,7 +487,6 @@ async fn a_reply_that_starts_over_with_other_lines_stops_being_read() {
     );
 }
 
-
 /// The first answer to a `session.create` with `fields`, from a brain with
 /// `options`.
 async fn create_answer(options: Options, fields: Value) -> Answer {
@@ -508,7 +507,10 @@ fn created(answer: Answer) -> Value {
 async fn drive_needs_consent_from_the_app_or_the_brains_setting() {
     let drive = |consent: Value| json!({"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": consent});
     // Any client of a brain started by hand: consent alone is not enough.
-    refused_as(create_answer(Options::default(), drive(json!(true))).await, INVALID_CREATE);
+    refused_as(
+        create_answer(Options::default(), drive(json!(true))).await,
+        INVALID_CREATE,
+    );
     // The brain's own setting lets any client that asks drive...
     let allowed = || Options {
         drive_allowed: true,
@@ -516,8 +518,14 @@ async fn drive_needs_consent_from_the_app_or_the_brains_setting() {
     };
     created(create_answer(allowed(), drive(json!(true))).await);
     // ...but only one that asks.
-    refused_as(create_answer(allowed(), drive(json!(false))).await, INVALID_CREATE);
-    refused_as(create_answer(allowed(), drive(json!("yes"))).await, INVALID_CREATE);
+    refused_as(
+        create_answer(allowed(), drive(json!(false))).await,
+        INVALID_CREATE,
+    );
+    refused_as(
+        create_answer(allowed(), drive(json!("yes"))).await,
+        INVALID_CREATE,
+    );
     // The app that started the brain asks, and drives.
     let mut app = proved(&"d".repeat(40));
     for (k, v) in drive(json!(true)).as_object().unwrap() {
@@ -530,7 +538,10 @@ async fn drive_needs_consent_from_the_app_or_the_brains_setting() {
 async fn a_mode_the_client_does_not_offer_is_refused() {
     // Background asked for but not offered.
     let fields = json!({"mode": "background", "modes": ["dry-run"]});
-    refused_as(create_answer(Options::default(), fields).await, INVALID_CREATE);
+    refused_as(
+        create_answer(Options::default(), fields).await,
+        INVALID_CREATE,
+    );
     // Offered and asked: a session.
     let fields = json!({"mode": "background", "modes": ["dry-run", "background"], "target_app": "com.apple.notes"});
     created(create_answer(Options::default(), fields).await);
@@ -545,4 +556,153 @@ async fn guide_mode_is_refused_by_name_until_it_is_ported() {
         }
         other => panic!("expected a mode_unavailable error, got {other:?}"),
     }
+}
+
+/// A real model's stand-in (not a scripted one): it replies `reply` to
+/// every turn, and counts the turns.
+struct Planning {
+    reply: &'static str,
+    calls: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl pilot_brain::planner::Planner for Planning {
+    fn provider(&self) -> &str {
+        "test:planning"
+    }
+
+    fn stream(
+        &self,
+        _call: &pilot_brain::planner::ModelCall,
+        sink: &mut dyn FnMut(pilot_brain::planner::Chunk) -> bool,
+    ) -> Result<(), String> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        sink(pilot_brain::planner::Chunk::Plain(self.reply.into()));
+        Ok(())
+    }
+}
+
+/// A Drive session of a brain that allows Drive, planning with `planner`.
+async fn drive_session(
+    planner: Arc<dyn pilot_brain::planner::Planner>,
+) -> (
+    impl futures_util::Sink<Message, Error = tokio_tungstenite::tungstenite::Error> + Unpin,
+    impl futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+    String,
+) {
+    let listener = pilot_brain::server::bind(0).await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(pilot_brain::server::serve_configured(
+        listener,
+        planner,
+        Arc::new(pilot_brain::decide::Fake::default()),
+        "fake",
+        Options {
+            drive_allowed: true,
+            ..Options::default()
+        },
+    ));
+    let url = format!("ws://{addr}{}", freefall_protocol::SESSION_PATH);
+    let (ws, _) = connect_async(&url).await.unwrap();
+    let (mut tx, mut rx) = ws.split();
+    let fields = json!({"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": true});
+    tx.send(Message::Text(create_with(fields))).await.unwrap();
+    let created = next_text(&mut rx).await.unwrap();
+    assert_eq!(created["type"], "session.created", "{created}");
+    let session = created["data"]["session"].as_str().unwrap().to_string();
+    tx.send(frame_message(17)).await.unwrap();
+    (tx, rx, session)
+}
+
+fn event(session: &str, kind: &str, data: Value) -> Message {
+    Message::Text(
+        json!({"type": kind, "id": "evt_t", "session": session, "ts": 0.2, "data": data})
+            .to_string(),
+    )
+}
+
+/// The next event of `kind`, skipping others.
+async fn next_of<S>(rx: &mut S, kind: &str) -> Value
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        let ev = tokio::time::timeout(Duration::from_secs(10), next_text(rx))
+            .await
+            .unwrap_or_else(|_| panic!("no {kind} event"))
+            .expect("the session ended");
+        if ev["type"] == kind {
+            return ev;
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn withdrawn_drive_consent_leaves_drive() {
+    // The scripted model may not act in Drive; once consent is withdrawn
+    // the session is back in dry-run, where it may.
+    let (mut tx, mut rx, session) = drive_session(Arc::new(Scripted::new(&["done \"ok\""]))).await;
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "click the button"}),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        next_of(&mut rx, "error").await["data"]["code"],
+        "dry_run_only"
+    );
+    let state = json!({"held": [], "pointer": {"x": 1, "y": 1}, "drive_consent": false});
+    tx.send(event(&session, "client.state", state))
+        .await
+        .unwrap();
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "click the button"}),
+    ))
+    .await
+    .unwrap();
+    let task = next_of(&mut rx, "task.updated").await;
+    assert_eq!(task["data"]["state"], "active", "{task}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refusal_in_drive_stops_the_task() {
+    // In Background the model would get another turn to work around an
+    // unknown app; in Drive, where the real pointer and keyboard are in
+    // play, every refusal stops the task.
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let planner = Arc::new(Planning {
+        reply: "open \"Notez\"\n",
+        calls: calls.clone(),
+    });
+    let (mut tx, mut rx, session) = drive_session(planner).await;
+    tx.send(event(
+        &session,
+        "input.text.append",
+        json!({"text": "find my shopping list"}),
+    ))
+    .await
+    .unwrap();
+    let cmds = next_of(&mut rx, "computer.commands").await;
+    assert_eq!(cmds["data"]["cmds"][0]["mode"], "drive");
+    let cmd_id = cmds["data"]["cmds"][0]["cmd_id"].clone();
+    let refused = json!({"results": [{"cmd_id": cmd_id, "ok": false, "at": 1.0,
+                                      "error": "open_not_found: no app or folder by that name"}]});
+    tx.send(event(&session, "computer.command.results", refused))
+        .await
+        .unwrap();
+    let ended = loop {
+        let t = next_of(&mut rx, "task.updated").await;
+        if t["data"]["state"] != "active" {
+            break t;
+        }
+    };
+    assert_eq!(ended["data"]["state"], "stopped", "{ended}");
+    assert_eq!(
+        calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "a second turn was planned"
+    );
 }

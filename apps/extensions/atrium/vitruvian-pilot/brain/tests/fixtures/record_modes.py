@@ -38,13 +38,60 @@ from freefall.brain.loop import global_shortcut, private_drive_shortcut
 from freefall.commands import Command, parse_line
 from freefall.server.dispatch import RECOVERY_HINTS, recoverable, type_too_long
 
-MODS = ["", "cmd+", "ctrl+", "alt+", "shift+", "cmd+shift+", "cmd+alt+", "ctrl+cmd+", "cmd+alt+shift+",
-        "ctrl+shift+", "alt+shift+", "rightcmd+", "fn+cmd+", "globe+", "win+", "super+", "option+",
-        "ctrl+alt+", "cmd+shift+ctrl+"]
-KEYS = ["space", "tab", "q", "escape", "d", "f5", "f2", "f3", "f8", "3", "4", "5", "s", "r", "c", "v",
-        "return", "w", "a", "left"]
-LONE = ["press cmd", "press win", "press super", "press ctrl+escape", "press alt+f2", "press rightalt+tab",
-        "press rightshift+cmd+tab", "press fn+ctrl+f2", "press globe+cmd+space"]
+MODS = [
+    "",
+    "cmd+",
+    "ctrl+",
+    "alt+",
+    "shift+",
+    "cmd+shift+",
+    "cmd+alt+",
+    "ctrl+cmd+",
+    "cmd+alt+shift+",
+    "ctrl+shift+",
+    "alt+shift+",
+    "rightcmd+",
+    "fn+cmd+",
+    "globe+",
+    "win+",
+    "super+",
+    "option+",
+    "ctrl+alt+",
+    "cmd+shift+ctrl+",
+]
+KEYS = [
+    "space",
+    "tab",
+    "q",
+    "escape",
+    "d",
+    "f5",
+    "f2",
+    "f3",
+    "f8",
+    "3",
+    "4",
+    "5",
+    "s",
+    "r",
+    "c",
+    "v",
+    "return",
+    "w",
+    "a",
+    "left",
+]
+LONE = [
+    "press cmd",
+    "press win",
+    "press super",
+    "press ctrl+escape",
+    "press alt+f2",
+    "press rightalt+tab",
+    "press rightshift+cmd+tab",
+    "press fn+ctrl+f2",
+    "press globe+cmd+space",
+]
 
 
 def cmd(text):
@@ -82,19 +129,56 @@ def main():
             continue  # the parser refuses it (empty, or over its own limit)
         for mode in ("dry-run", "background", "drive", "guide"):
             for platform in ("macos", "windows", "linux"):
-                typing.append({"text": text, "mode": mode, "platform": platform, "refusal": type_too_long(c, mode, platform)})
+                typing.append(
+                    {
+                        "text": text,
+                        "mode": mode,
+                        "platform": platform,
+                        "refusal": type_too_long(c, mode, platform),
+                    }
+                )
     for line in ["click 10 10", "press return"]:
-        typing.append({"line": line, "mode": "drive", "platform": "windows", "refusal": type_too_long(cmd(line), "drive", "windows")})
+        typing.append(
+            {
+                "line": line,
+                "mode": "drive",
+                "platform": "windows",
+                "refusal": type_too_long(cmd(line), "drive", "windows"),
+            }
+        )
     recovery = []
-    errors = list(RECOVERY_HINTS) + [f"{e}: some detail" for e in RECOVERY_HINTS] + ["stale_target", "denied", "", "open_not_found:x"]
+    errors = (
+        list(RECOVERY_HINTS)
+        + [f"{e}: some detail" for e in RECOVERY_HINTS]
+        + ["stale_target", "denied", "", "open_not_found:x"]
+    )
     for error in errors:
         for mode in ("dry-run", "background", "drive", "guide"):
-            recovery.append({"error": error, "mode": mode, "recoverable": recoverable(error, mode) is not None})
+            recovery.append(
+                {
+                    "error": error,
+                    "mode": mode,
+                    "recoverable": recoverable(error, mode) is not None,
+                }
+            )
     out = {"shortcuts": shortcuts, "typing": typing, "recovery": recovery}
-    Path(sys.argv[1]).write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-    print(len(shortcuts), "shortcut cases,", sum(s["global"] for s in shortcuts), "global,",
-          sum(s["private_drive"] for s in shortcuts), "private drive;", len(typing), "typing,",
-          sum(t["refusal"] is not None for t in typing), "refused;", len(recovery), "recovery")
+    Path(sys.argv[1]).write_text(
+        json.dumps(out, ensure_ascii=False, indent=1) + "\n", encoding="utf-8"
+    )
+    print(
+        len(shortcuts),
+        "shortcut cases,",
+        sum(s["global"] for s in shortcuts),
+        "global,",
+        sum(s["private_drive"] for s in shortcuts),
+        "private drive;",
+        len(typing),
+        "typing,",
+        sum(t["refusal"] is not None for t in typing),
+        "refused;",
+        len(recovery),
+        "recovery",
+    )
 
 
 main()

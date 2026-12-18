@@ -62,10 +62,16 @@ fn shortcuts_are_refused_as_python_refuses_them() {
     assert!(cases.len() >= 1100, "{} cases", cases.len());
     let mut failures = vec![];
     for c in cases {
-        let (text, p) = (c["line"].as_str().unwrap(), platform(c["platform"].as_str().unwrap()));
+        let (text, p) = (
+            c["line"].as_str().unwrap(),
+            platform(c["platform"].as_str().unwrap()),
+        );
         let cmd = line(text);
         let got = (global_shortcut(&cmd, p), private_drive_shortcut(&cmd, p));
-        let want = (c["global"].as_bool().unwrap(), c["private_drive"].as_bool().unwrap());
+        let want = (
+            c["global"].as_bool().unwrap(),
+            c["private_drive"].as_bool().unwrap(),
+        );
         if got != want {
             failures.push(format!("{text} on {p:?}: rust {got:?}, python {want:?}"));
         }
@@ -85,7 +91,11 @@ fn windows_drive_typing_is_limited_as_in_python() {
             Some(t) => format!("type {}", serde_json::to_string(t).unwrap()),
             None => c["line"].as_str().unwrap().to_string(),
         };
-        let got = type_too_long(&line(&text), c["mode"].as_str().unwrap(), platform(c["platform"].as_str().unwrap()));
+        let got = type_too_long(
+            &line(&text),
+            c["mode"].as_str().unwrap(),
+            platform(c["platform"].as_str().unwrap()),
+        );
         assert_eq!(
             serde_json::json!(got),
             c["refusal"],
@@ -96,7 +106,11 @@ fn windows_drive_typing_is_limited_as_in_python() {
         );
         refused += usize::from(got.is_some());
     }
-    assert!(cases.len() >= 130 && refused >= 6, "{} cases, {refused} refused", cases.len());
+    assert!(
+        cases.len() >= 130 && refused >= 6,
+        "{} cases, {refused} refused",
+        cases.len()
+    );
 }
 
 #[test]
@@ -107,6 +121,10 @@ fn refusals_are_recoverable_in_the_modes_python_allows() {
         let mode = c["mode"].as_str().unwrap();
         let code = error.split(':').next().unwrap_or("").trim();
         let got = may_recover(mode) && recovery_hint(code).is_some();
-        assert_eq!(got, c["recoverable"].as_bool().unwrap(), "{error:?} in {mode}");
+        assert_eq!(
+            got,
+            c["recoverable"].as_bool().unwrap(),
+            "{error:?} in {mode}"
+        );
     }
 }

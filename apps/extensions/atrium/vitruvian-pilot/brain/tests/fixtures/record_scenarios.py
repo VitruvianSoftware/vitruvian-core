@@ -51,7 +51,9 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                       confirmation requests, in order; no by default),
                   "frames_after": {"N": {"kind": "changed" | "same", "captured": t, "changed_rect": [...],
                       "windows": n}} (optional: after answering the N-th computer.commands, the client
-                      sends a new frame, its pixels changed or the same, and its metadata)}]
+                      sends a new frame, its pixels changed or the same, and its metadata; with
+                      "later": true, once the brain has reported that command's clock, so the
+                      frame arrives after the command was sent)}]
 
 Every done check the brain asks the fake decider is kept (`decisions`: the
 question, the text and the number of images).
@@ -366,6 +368,7 @@ async def record(sc):
     want, current = sc["text"], None
     commands_seen = 0
     confirm_answers = list(sc.get("confirm_answers", []))
+    later_frames = {}  # cmd_id -> a frame to send once its clock is reported
     next_seq = [18]
 
     async def new_frame(spec):
@@ -383,7 +386,12 @@ async def record(sc):
         ts = 1.0 + 0.1 * (seq - 17)
         sent.append(
             {
-                "binary": {"kind": 1, "ts": ts, "seq": seq, "jpeg_base64": base64.b64encode(data).decode()},
+                "binary": {
+                    "kind": 1,
+                    "ts": ts,
+                    "seq": seq,
+                    "jpeg_base64": base64.b64encode(data).decode(),
+                },
                 "after_brain": len(ws.text),
             }
         )
@@ -431,11 +439,20 @@ async def record(sc):
                         for c in d["cmds"]
                     ],
                 )
-                if (spec := sc.get("frames_after", {}).get(str(commands_seen))) is not None:
-                    await new_frame(spec)
+                if (
+                    spec := sc.get("frames_after", {}).get(str(commands_seen))
+                ) is not None:
+                    if spec.get("later"):
+                        later_frames[d["cmds"][0]["cmd_id"]] = spec
+                    else:
+                        await new_frame(spec)
+            elif ev["type"] == "clock.report" and d["cmd_id"] in later_frames:
+                await new_frame(later_frames.pop(d["cmd_id"]))
             elif ev["type"] == "confirm.request":
                 approved = confirm_answers.pop(0) if confirm_answers else False
-                await say("confirm.reply", confirm_id=d["confirm_id"], approved=approved)
+                await say(
+                    "confirm.reply", confirm_id=d["confirm_id"], approved=approved
+                )
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
             # A run ends when the user's task leaves active; tasks the model

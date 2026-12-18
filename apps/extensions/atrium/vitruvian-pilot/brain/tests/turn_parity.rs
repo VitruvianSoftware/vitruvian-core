@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 167,
+        out.len() >= 169,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -492,7 +492,8 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         } else if c["type"] == "confirm.reply" {
             let mut data: Value = serde_json::from_str(d.as_str().unwrap()).unwrap();
             data["confirm_id"] = json!(asked.borrow().clone().expect("a confirmation was asked"));
-            s.receive_text(&envelope("confirm.reply", &data, &id)).unwrap();
+            s.receive_text(&envelope("confirm.reply", &data, &id))
+                .unwrap();
         } else {
             s.receive_text(&envelope_text(
                 c["type"].as_str().unwrap(),
@@ -813,7 +814,9 @@ async fn the_sessions_match_with_a_model_over_http() {
         // Dry-run only: a live session holds the computer's acting lock,
         // which the replay above may hold at the same moment, and what it
         // adds (waiting for the screen) does not depend on the transport.
-        let live = sc["create"]["mode"].as_str().is_some_and(|m| m != "dry-run");
+        let live = sc["create"]["mode"]
+            .as_str()
+            .is_some_and(|m| m != "dry-run");
         if sc["provider"] != "fake:script"
             || live
             || sc["decider"] == "local"
