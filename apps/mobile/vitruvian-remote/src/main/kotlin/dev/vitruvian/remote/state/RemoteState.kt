@@ -9584,6 +9584,11 @@ public class RemoteState(
    * Applied on a button rather than per keystroke: a URL typed one character at a time is a dozen
    * unreachable hosts in a row, and each would have logged a warning.
    */
+  /** Whether two typed or saved agent addresses name the same agent, scheme and port defaulted. */
+  private fun sameAgentAddress(a: String, b: String): Boolean =
+      if (a.isBlank() || b.isBlank()) a.isBlank() == b.isBlank()
+      else AgentClient.normalize(a) == AgentClient.normalize(b)
+
   public fun applyAgentUrl() {
     val rawPrimary = agentUrlDraft.trim()
     val rawLan = agentLanUrlDraft.trim()
@@ -9596,11 +9601,15 @@ public class RemoteState(
       return
     }
     // A new primary address is a different machine until proven otherwise: the token
-    // paired with the old one would only ever come back 403.
-    val changed = next != selectedHost?.url
+    // paired with the old one would only ever come back 403. Compared normalized: the
+    // field shows "100.64.0.13:7411" while a QR-paired host is saved as
+    // "http://100.64.0.13:7411", and tapping Connect on that unchanged field must not
+    // throw away the pairing the scan just made.
+    val current = selectedHost?.url.orEmpty()
+    val changed = sameAgentAddress(next, current).not()
     updateSelected {
       it.copy(
-          url = next,
+          url = if (changed) next else it.url,
           lanBaseUrl = nextLan.ifBlank { null },
           token = if (changed) "" else it.token,
       )
