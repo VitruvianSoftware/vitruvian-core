@@ -802,6 +802,31 @@ fn an_allowlisted_tools_directory_is_not_global_impact() {
 }
 
 #[test]
+fn a_graph_scoped_tools_build_file_is_judged_on_its_content() {
+    // As the planner judges it (#6840): a graph-scoped tools/ BUILD file goes
+    // to the planner unless the checkout's copy declares a toolchain or
+    // platform; tools/bazel and a docs file next to code go to the planner.
+    for (path, content, global) in [
+        ("tools/BUILD", "exports_files([\"bazel\"])", false),
+        ("tools/remote/BUILD", "rust_binary(name = \"setup\")", false),
+        ("tools/bazel", "#!/bin/sh", false),
+        ("tools/README.md\ntools/remote/src/main.rs", "", false),
+        ("tools/BUILD", "toolchain(name = \"t\")", true),
+        ("tools/remote/BUILD", "platform(name = \"p\")", true),
+        ("tools/remote/defs.bzl", "def x(): pass", true),
+    ] {
+        let c = Case::new();
+        let before = c.head();
+        for p in path.lines() {
+            c.commit(p, content);
+        }
+        let r = c.run(LIVE_PLAN, &[("BEFORE_REV", &before)], &[]);
+        assert_eq!(swept(&r), global, "{path}: {}{}", r.out, r.calls);
+        assert_eq!(r.called("pipeline:plan"), !global, "{path}: {}", r.calls);
+    }
+}
+
+#[test]
 fn a_tools_path_the_planner_scopes_is_left_to_the_planner() {
     // The planner's inert tools and its scoped Kotlin toolchain are not
     // global: the planner decides what they reach. (This gate used to keep

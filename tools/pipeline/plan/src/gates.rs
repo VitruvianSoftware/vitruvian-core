@@ -40,7 +40,7 @@ const DOCS_PREFIXES: &[&str] = &[
     "apps/cli/vitruvian-devx/docs/",
 ];
 const DOCS_SUFFIXES: &[&str] = &[".md", ".png", ".jpg", ".jpeg", ".svg", ".txt"];
-const DOCS_NAMES: &[&str] = &["catalog-info.yaml", "OWNERS", "CODEOWNERS"];
+const DOCS_NAMES: &[&str] = &["catalog-info.yaml", "OWNERS", "OWNERS.yaml", "CODEOWNERS"];
 
 const GLOBAL_FILES: &[&str] = &[
     "MODULE.bazel",
@@ -143,6 +143,64 @@ fn is_inert_tool(f: &str) -> bool {
     INERT_TOOL_FILES.contains(&rest) || INERT_TOOLS.iter().any(|d| rest.starts_with(d))
 }
 
+/// `tools/` entries whose effect the Bazel dependency graph sees: what they
+/// change reaches exactly the tests that depend on their packages, so a
+/// change to one goes through the normal rdeps path instead of running every
+/// unit. A directory has a trailing slash; anything else is one file directly
+/// under `tools/`. Two kinds of change in them still reach everything: a
+/// `.bzl` file (the rdeps query does not follow load edges) and a BUILD file
+/// that declares a toolchain or a platform (toolchain resolution is in no
+/// dependency edge). A `tools/` path listed nowhere is global: unknown means
+/// everything.
+pub const GRAPH_SCOPED_TOOLS: &[&str] = &[
+    "BUILD",
+    "src/",
+    "package.json",
+    "agent-plugins/",
+    "apple-signing/",
+    "colab/",
+    "crates/",
+    "devtool/",
+    "dupcheck/",
+    "gomod/",
+    "maven/",
+    "packages-index/",
+    "pagerduty/",
+    "pnpm/",
+    "remote/",
+    "sentry/",
+];
+
+/// Paths inside a graph-scoped entry that still reach everything:
+/// `crates/hub` is the Cargo workspace behind the `@crates` hub, which no
+/// BUILD file in it describes.
+const GLOBAL_IN_GRAPH_SCOPED: &[&str] = &["crates/hub/"];
+
+/// Files directly under `tools/` that wrap how Bazel itself is started
+/// (`tools/bazel`, the Bazelisk wrapper). A change to one is not global:
+/// every CI bazel call on Linux already runs it, and ci.yaml's macos-build
+/// job runs on macOS for any `tools/**` change. It still maps to its package
+/// (`//tools`) like any file, so the tests that use it as data (the
+/// wrapper's own test) are the units rdeps selects.
+pub const RUNTIME_WRAPPERS: &[&str] = &["bazel"];
+
+fn is_runtime_wrapper(f: &str) -> bool {
+    clean_path(f)
+        .strip_prefix("tools/")
+        .is_some_and(|rest| RUNTIME_WRAPPERS.contains(&rest))
+}
+
+fn is_graph_scoped_tool(rest: &str) -> bool {
+    !GLOBAL_IN_GRAPH_SCOPED.iter().any(|g| rest.starts_with(g))
+        && GRAPH_SCOPED_TOOLS.iter().any(|e| {
+            if e.ends_with('/') {
+                rest.starts_with(e)
+            } else {
+                rest == *e
+            }
+        })
+}
+
 /// Every `tools/` path the planner treats as inert: each directory with a
 /// trailing slash (`tools/agent-app/`) and each single file (`tools/repin`).
 /// The other CI gates (//tools/ci affected_targets, deploy_affected and the
@@ -197,8 +255,36 @@ fn scoped_toolchain(f: &str) -> Option<&'static ScopedToolchain> {
 }
 
 /// Whether any file touches root toolchains or global build configs, and
-/// why.
+/// why, from the paths alone. Whether a BUILD file in a graph-scoped tools/
+/// package declares a toolchain or platform takes its content, which this
+/// does not read, so here such a file reaches everything: the safe answer.
+/// check_global_impact_in reads it.
 pub fn check_global_impact(files: &[String]) -> (bool, String) {
+    check_global_impact_with(files, &|_| None)
+}
+
+/// check_global_impact, reading the BUILD files of graph-scoped tools/
+/// packages (and the main-repository .bzl files they load) from the checkout
+/// at `repo_root`: the revision being planned.
+pub fn check_global_impact_in(repo_root: &str, files: &[String]) -> (bool, String) {
+    check_global_impact_with(files, &|p| {
+        fs::read_to_string(path::join(&[repo_root, p])).ok()
+    })
+}
+
+/// check_global_impact with `read`, which returns a repository file's
+/// content (path relative to the root) at the revision being planned, or
+/// None when it cannot be read. A file that cannot be read reaches
+/// everything.
+///
+/// The `tools/` classes, in order: an inert tool, a runtime wrapper or a docs
+/// file reaches nothing global; a graph-scoped entry reaches what the rdeps
+/// query finds, unless it is a `.bzl` file or a BUILD file that declares a
+/// toolchain or platform; anything else under `tools/` reaches everything.
+pub fn check_global_impact_with(
+    files: &[String],
+    read: &dyn Fn(&str) -> Option<String>,
+) -> (bool, String) {
     for f in files {
         let f = clean_path(f);
         if GLOBAL_FILES.contains(&f) {
@@ -208,11 +294,103 @@ pub fn check_global_impact(files: &[String]) -> (bool, String) {
             // Its users are found by scoped_toolchain_packages.
             continue;
         }
-        if f.starts_with("tools/") && !is_inert_tool(f) {
-            return (true, format!("core toolchain directory changed: {f}"));
+        let Some(rest) = f.strip_prefix("tools/") else {
+            continue;
+        };
+        if is_inert_tool(f) || is_runtime_wrapper(f) || is_docs_file(f) {
+            continue;
         }
+        if is_graph_scoped_tool(rest) {
+            // The rdeps query follows no load edge, so who a changed macro
+            // reaches is not what it finds.
+            if f.ends_with(".bzl") {
+                return (true, format!("core toolchain directory changed: {f}"));
+            }
+            if matches!(path::base(f).as_str(), "BUILD" | "BUILD.bazel") {
+                if let Some(why) = declares_toolchain_or_platform(f, read) {
+                    return (
+                        true,
+                        format!("core toolchain directory changed: {f} ({why})"),
+                    );
+                }
+            }
+            continue;
+        }
+        return (true, format!("core toolchain directory changed: {f}"));
     }
     (false, String::new())
+}
+
+/// Calls that declare what toolchain resolution or a platform reads. Matched
+/// as text, so a mention in a comment counts too: a wrong match runs more,
+/// never less. `toolchain(` covers `go_toolchain(`, `rust_toolchain(`, ...
+const TOOLCHAIN_OR_PLATFORM_CALLS: &[&str] = &[
+    "toolchain(",
+    "toolchain_type(",
+    "platform(",
+    "constraint_setting(",
+    "constraint_value(",
+];
+
+/// Why `build` (a BUILD file) may declare a toolchain or platform, or None
+/// when it does not: its content, or that of a main-repository .bzl it
+/// loads (directly or through other .bzl files), has one of
+/// TOOLCHAIN_OR_PLATFORM_CALLS, or one of them cannot be read. As
+/// query.rs's declares_toolchain, but from `read` rather than a git tree. A
+/// macro from another repository is not read.
+fn declares_toolchain_or_platform(
+    build: &str,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let module = crate::query::module_name(&read("MODULE.bazel").unwrap_or_default());
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut todo = vec![build.to_string()];
+    while let Some(p) = todo.pop() {
+        if !seen.insert(p.clone()) {
+            continue;
+        }
+        let what = if p == build {
+            "it".to_string()
+        } else {
+            format!("{p}, which it loads,")
+        };
+        let Some(content) = read(&p) else {
+            return Some(format!(
+                "{what} could not be read, so it may declare a toolchain or platform"
+            ));
+        };
+        if TOOLCHAIN_OR_PLATFORM_CALLS
+            .iter()
+            .any(|c| content.contains(c))
+        {
+            return Some(format!("{what} declares a toolchain or platform"));
+        }
+        let pkg = BTreeSet::from([package_dir(&p, read)]);
+        for label in crate::query::load_labels(&content) {
+            if let Some(t) = crate::query::resolve_label(&label, &p, &pkg, &module) {
+                todo.push(t);
+            }
+        }
+    }
+    None
+}
+
+/// The package a file is in: the nearest directory, its own included, with
+/// a BUILD or BUILD.bazel file `read` can read ("" for the root).
+fn package_dir(file: &str, read: &dyn Fn(&str) -> Option<String>) -> String {
+    let mut dir = path::dir(file);
+    loop {
+        if dir == "." || dir == "/" || dir.is_empty() {
+            return String::new();
+        }
+        if ["BUILD", "BUILD.bazel"]
+            .iter()
+            .any(|b| read(&path::join(&[dir.as_str(), *b])).is_some())
+        {
+            return dir;
+        }
+        dir = path::dir(&dir);
+    }
 }
 
 const FRONTEND_PREFIXES: &[&str] = &[

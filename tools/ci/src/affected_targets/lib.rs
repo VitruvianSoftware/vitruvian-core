@@ -164,24 +164,42 @@ fn jq_lines(json: &[u8], filter: &str) -> Vec<Vec<u8>> {
 
 /// Whether the change reaches everything, by the presubmit planner's own
 /// rule (`plan::check_global_impact`): root build files, and any `tools/` path
-/// that is neither one of the planner's inert tools nor a scoped toolchain.
-/// One list for the planner, this gate and the deploy gate, so they cannot
-/// drift (they did: this gate's copy was shorter than the planner's). A
-/// scoped-toolchain or inert-tool change goes on to the planner, which works
-/// out what it reaches. The reason names the file.
+/// that is not one of the planner's inert tools, runtime wrappers, docs files
+/// or scoped toolchains, nor a graph-scoped tools/ file the dependency graph
+/// accounts for. One list for the planner, this gate and the deploy gate, so
+/// they cannot drift (they did: this gate's copy was shorter than the
+/// planner's). A change that is not global goes on to the planner, which
+/// works out what it reaches. The reason names the file.
+///
+/// The change's own files are judged on the checkout (the working directory,
+/// the revision being tested), as the planner judges them: whether a
+/// graph-scoped BUILD file declares a toolchain or platform takes its
+/// content.
 fn global_impact_reason(changed_files: &[u8]) -> Option<String> {
-    let files: Vec<String> = String::from_utf8_lossy(changed_files)
+    let files = file_list(changed_files);
+    let root = std::env::current_dir()
+        .map(|d| d.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| ".".to_string());
+    let (global, reason) = plan::check_global_impact_in(&root, &files);
+    global.then_some(reason)
+}
+
+/// Whether files that changed between two older commits (the dependency
+/// map's and the diff base) reach everything. Their content at those commits
+/// is not in the checkout, so this is the path-only rule, which counts every
+/// graph-scoped tools/ BUILD file as global: the planner's own
+/// earlier_map_base does the same.
+fn is_global_impact(changed_files: &[u8]) -> bool {
+    plan::check_global_impact(&file_list(changed_files)).0
+}
+
+fn file_list(changed_files: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(changed_files)
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty())
         .map(String::from)
-        .collect();
-    let (global, reason) = plan::check_global_impact(&files);
-    global.then_some(reason)
-}
-
-fn is_global_impact(changed_files: &[u8]) -> bool {
-    global_impact_reason(changed_files).is_some()
+        .collect()
 }
 
 fn run_full_sweep(reason: &[u8], class: &[u8], bb_key: &[u8]) -> ! {
