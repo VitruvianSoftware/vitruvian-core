@@ -1004,11 +1004,24 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
         "        id: fast_stripe\n",
         "          EXTRA_PATH_REGEX: 'infrastructure/pulumi/platform/stripe/'\n",
         "      - if: steps.fast_stripe.outputs.affected != 'false'\n        uses: ./.github/actions/setup-bazel\n",
+        "      - name: Build orchestrate (rustc, no Bazel)\n        id: orchestrate-bin\n        if: steps.fast_stripe.outputs.affected != 'false'\n",
+        "          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh \"$out\" -O\n",
         "      - name: Compute the delivery manifest\n        id: manifest\n        if: steps.fast_stripe.outputs.affected != 'false'\n",
+        "          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}\n",
+        "          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}\n",
+        "        run: DEPLOY_AFFECTED_BIN=\"$DEPLOY_AFFECTED_BIN\" \"$ORCHESTRATE_BIN\" --out delivery-manifest.json\n",
         "      - name: Upload the delivery manifest\n        if: steps.fast_stripe.outputs.affected != 'false'\n",
     ] {
         assert!(orch.contains(want), "single-unit path-only orchestrate lacks {want:?}:\n{orch}");
     }
+    assert!(
+        !orch.contains("llvm-cache-restore") && !orch.contains("llvm-cache-tripwire"),
+        "path-only orchestrate must not restore LLVM:\n{orch}"
+    );
+    assert!(
+        !orch.contains("bazel run //tools/delivery/orchestrate"),
+        "path-only orchestrate must not bazel run orchestrate:\n{orch}"
+    );
     assert!(
         !orch.contains("continue-on-error:"),
         "durable-base conformance forbids continue-on-error in delivery workflows"
@@ -1037,21 +1050,25 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
             && orch_oauth.contains("affected_zitadel_apps: ${{ steps.manifest.outputs.affected_zitadel_apps || steps.fast_zitadel_apps.outputs.affected }}\n")
     );
 
-    // Removing extra_paths from one unit drops back to full Bazel mode (no
-    // blob:none, no fast path). The resolvers still build with rustc there:
-    // they only read the GitHub API, so `bazel run` would only add an
-    // analysis + link before the manifest's own Bazel build.
+    // Removing extra_paths from one unit drops back to graph/full-Bazel mode
+    // (no fast path, keeps LLVM restore for target-determinator analysis),
+    // while still using filter: blob:none and building resolvers,
+    // deploy_affected, and orchestrate with plain rustc.
     let mut no_paths = stripe;
     no_paths[0].extra_paths.clear();
     let fallback = must_render(&no_paths, 2);
-    assert!(!fallback.contains("filter: blob:none"));
-    assert!(!fallback.contains("tool: deploy_affected"));
+    assert!(fallback.contains("filter: blob:none"));
     assert!(!fallback.contains("Fast path check"));
     for want in [
         "        tool: resolve_deploy_base\n",
         "        tool: resolve_unit_bases\n",
+        "        tool: deploy_affected\n",
         "        run: \"$RESOLVE_DEPLOY_BASE_BIN\"\n",
         "        run: \"$RESOLVE_UNIT_BASES_BIN\"\n",
+        "          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh \"$out\" -O\n",
+        "          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}\n",
+        "          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}\n",
+        "        run: DEPLOY_AFFECTED_BIN=\"$DEPLOY_AFFECTED_BIN\" \"$ORCHESTRATE_BIN\" --out delivery-manifest.json\n",
     ] {
         assert!(
             fallback.contains(want),
@@ -1059,8 +1076,9 @@ fn path_only_workflows_use_no_bazel_fast_path_and_fall_through() {
         );
     }
     assert!(
-        !fallback.contains("bazel run //tools/ci:resolve_"),
-        "full-Bazel orchestrate still runs a resolver through Bazel:\n{fallback}"
+        !fallback.contains("bazel run //tools/ci:resolve_")
+            && !fallback.contains("bazel run //tools/delivery/orchestrate"),
+        "full-Bazel orchestrate still runs a resolver or orchestrate through Bazel:\n{fallback}"
     );
 }
 
@@ -1220,6 +1238,7 @@ fn linux_bazel_jobs_restore_llvm_read_only_and_end_with_the_tripwire() {
         renders.push(must_render(&g.units, 2));
     }
     let mut checked = std::collections::BTreeSet::new();
+    let mut checked_path_only_orchestrate = 0usize;
     for yaml in &renders {
         for job in rendered_jobs(yaml) {
             let setup = job
@@ -1228,6 +1247,16 @@ fn linux_bazel_jobs_restore_llvm_read_only_and_end_with_the_tripwire() {
                 .position(|s| s.contains("uses: ./.github/actions/setup-bazel\n"));
             let has_restore = job.steps.iter().any(|s| s.contains("llvm-cache-restore"));
             let has_tripwire = job.steps.iter().any(|s| s.contains("llvm-cache-tripwire"));
+            let is_path_only_orchestrate =
+                job.id == "orchestrate" && job.steps.iter().any(|s| s.contains("id: fast_"));
+            if is_path_only_orchestrate {
+                assert!(
+                    !has_restore && !has_tripwire,
+                    "path-only orchestrate must not restore LLVM (0 C++/LLVM actions on .delivery_unit)"
+                );
+                checked_path_only_orchestrate += 1;
+                continue;
+            }
             let Some(setup) = setup.filter(|_| job.runs_on.starts_with("ubuntu-")) else {
                 assert!(
                     !has_restore && !has_tripwire,
@@ -1291,4 +1320,35 @@ fn linux_bazel_jobs_restore_llvm_read_only_and_end_with_the_tripwire() {
             "no Linux Bazel job named {want}* was checked; checked {checked:?}"
         );
     }
+    assert!(
+        checked_path_only_orchestrate >= 8,
+        "expected path-only orchestrate jobs across the 8 path-only apps, got {checked_path_only_orchestrate}"
+    );
+}
+
+#[test]
+fn charts_publish_and_graph_orchestrate_use_blobless_checkouts() {
+    let charts: Vec<Unit> = fixtures()
+        .into_iter()
+        .filter(|u| u.app == "charts")
+        .collect();
+    let charts_yaml = must_render(&charts, 2);
+    let publish = job_block(&charts_yaml, "charts-publish");
+    assert!(
+        publish.contains("          fetch-depth: 0\n")
+            && publish.contains("          filter: blob:none\n"),
+        "charts-publish checkout must use filter: blob:none:\n{publish}"
+    );
+
+    let tabs: Vec<Unit> = fixtures()
+        .into_iter()
+        .filter(|u| u.app == "vitruvian-tabs")
+        .collect();
+    let tabs_yaml = must_render(&tabs, 2);
+    let orch = job_block(&tabs_yaml, "orchestrate");
+    assert!(
+        orch.contains("          fetch-depth: 0\n")
+            && orch.contains("          filter: blob:none\n"),
+        "graph-mode orchestrate checkout must use filter: blob:none:\n{orch}"
+    );
 }
