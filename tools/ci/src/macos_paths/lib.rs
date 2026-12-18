@@ -85,10 +85,12 @@ pub const FIXED_TOOLS_ENTRIES: &[&str] = &[
 
 /// A macos-build target whose own code a presubmit `pipeline_unit` already
 /// builds and tests on a Mac runner whenever the planner finds it affected.
-/// Its graph adds only its `tools/` paths (toolchain and build-rule
-/// surface) to the filter, not its app or package folders: a change to
-/// those starts the unit, and compiling it a second time in macos-build per
-/// pull request buys nothing. macos-build still builds it on an Xcode or
+/// Its graph adds everything to the filter except its unit's home packages
+/// (the unit's own package and those its test_targets name): the planner
+/// starts the unit for a change there whether or not it has a dependency
+/// map, and compiling the app a second time in macos-build per pull
+/// request buys nothing. A package outside the homes that it depends on
+/// stays (see collect_graph). macos-build still builds it on an Xcode or
 /// toolchain change (FIXED_ENTRIES, FIXED_TOOLS_ENTRIES, its `tools/`
 /// paths), which the planner does not map to the unit, and on every push to
 /// main, which warms the remote cache the unit reads.
@@ -521,6 +523,15 @@ pub fn bazel_query(bazel: &str, args: &[String]) -> Result<Vec<String>, String> 
 /// Splits macos-build's targets into the ones built from the graph and the
 /// unit-covered ones, and runs the queries the filter is built from.
 /// `query` runs `bazel query` with the given arguments.
+///
+/// A unit-covered target drops from the filter only the packages its unit
+/// treats as its own (the planner's home_packages: the unit's package and
+/// the packages its test_targets name). The planner wakes the unit for a
+/// change there on every path. A package outside them that the target
+/// depends on (packages/peripherals for Atrium) wakes the unit only when
+/// the planner has a current rdeps map; when it plans live, no affected
+/// test names it (Mac tests are manual). So such a package stays in this
+/// filter, as do the target's tools/ paths.
 pub fn collect_graph(
     targets: &[String],
     query: &mut dyn FnMut(&[String]) -> Result<Vec<String>, String>,
@@ -533,13 +544,19 @@ pub fn collect_graph(
         .filter(|t| unit_covered(t).is_none())
         .cloned()
         .collect();
-    for t in targets {
+    let covered_targets: Vec<String> = targets
+        .iter()
+        .filter(|t| unit_covered(t).is_some())
+        .cloned()
+        .collect();
+    let mut homes: BTreeSet<String> = BTreeSet::new();
+    for t in &covered_targets {
         if let Some(u) = unit_covered(t) {
-            verify_unit_covers(u, query)?;
+            homes.extend(verify_unit_covers(u, query)?);
         }
     }
     let all = format!("set({})", targets.join(" "));
-    let packages = if graph_targets.is_empty() {
+    let mut packages = if graph_targets.is_empty() {
         Vec::new()
     } else {
         query(&[
@@ -547,6 +564,17 @@ pub fn collect_graph(
             query_expression(&graph_targets),
         ])?
     };
+    if !covered_targets.is_empty() {
+        let covered = query(&[
+            "--output=package".to_string(),
+            query_expression(&covered_targets),
+        ])?;
+        packages.extend(covered.into_iter().filter(|p| {
+            let clean = p.trim();
+            let clean = clean.strip_prefix("//").unwrap_or(clean);
+            !homes.contains(clean)
+        }));
+    }
     let all_dep_packages = query(&["--output=package".to_string(), format!("deps({all})")])?;
     let build_files = query(&[
         "--output=label".to_string(),
@@ -559,12 +587,36 @@ pub fn collect_graph(
     })
 }
 
+/// The first `"key": "value"` string in a unit's metadata (backslashes
+/// already removed).
+fn meta_string(meta: &str, key: &str) -> Option<String> {
+    let start = meta.find(&format!("\"{key}\": \""))? + key.len() + 5;
+    let rest = &meta[start..];
+    Some(rest[..rest.find('"')?].to_string())
+}
+
+/// The strings in a unit's metadata list `key`.
+fn meta_list(meta: &str, key: &str) -> Vec<String> {
+    let Some(i) = meta.find(&format!("\"{key}\": [")) else {
+        return Vec::new();
+    };
+    let rest = &meta[i + key.len() + 5..];
+    let body = &rest[..rest.find(']').unwrap_or(rest.len())];
+    body.split('"')
+        .skip(1)
+        .step_by(2)
+        .map(str::to_string)
+        .collect()
+}
+
 /// Fails unless `u.unit` is a pipeline_unit in the target's package that
-/// runs on a macOS runner and lists the target.
+/// runs on a macOS runner and lists the target. Returns the unit's home
+/// packages, as the planner's home_packages computes them: its own package
+/// and the package of each `//` label in its test_targets.
 fn verify_unit_covers(
     u: &UnitCovered,
     query: &mut dyn FnMut(&[String]) -> Result<Vec<String>, String>,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     let (pkg, name) = u
         .target
         .strip_prefix("//")
@@ -579,9 +631,28 @@ fn verify_unit_covers(
         .join("\n")
         .replace('\\', "");
     let mac_runner = out.contains("\"runner\": \"xcode-") || out.contains("\"runner\": \"macos");
-    let lists = out.contains(&format!("\":{name}\"")) || out.contains(&format!("\"{}\"", u.target));
-    if out.contains(&format!("\"name\": \"{}\"", u.unit)) && mac_runner && lists {
-        return Ok(());
+    let targets = meta_list(&out, "test_targets");
+    let lists = targets
+        .iter()
+        .any(|t| t == &format!(":{name}") || t == u.target);
+    let home = meta_string(&out, "package");
+    if meta_string(&out, "name").as_deref() == Some(u.unit)
+        && mac_runner
+        && lists
+        && home.as_deref() == Some(pkg)
+    {
+        let mut homes = vec![pkg.to_string()];
+        for t in &targets {
+            let Some(rest) = t.strip_prefix("//") else {
+                continue;
+            };
+            let p = rest.split(':').next().unwrap_or("");
+            let p = p.strip_suffix("/...").unwrap_or(p);
+            if !p.is_empty() && p != "..." && !homes.iter().any(|h| h == p) {
+                homes.push(p.to_string());
+            }
+        }
+        return Ok(homes);
     }
     Err(format!(
         "`{}` is in UNIT_COVERED_TARGETS, but no pipeline_unit `{}` in //{pkg} runs on a macOS runner and lists it. \
@@ -998,7 +1069,7 @@ jobs:
     /// The metadata `bazel query --output=build` prints for Atrium's unit.
     const ATRIUM_UNIT_META: &str = r#"_write_file(
   name = "vitruvian-atrium-macos.pipeline_meta",
-  content = ["{\n  \"name\": \"vitruvian-atrium-macos\",\n  \"runner\": \"xcode-27\",\n  \"test_targets\": [\n    \":VitruvianAtrium\",\n    \":unit_tests\"\n  ]\n}", ""],
+  content = ["{\n  \"name\": \"vitruvian-atrium-macos\",\n  \"package\": \"apps/desktop/vitruvian-atrium\",\n  \"runner\": \"xcode-27\",\n  \"test_targets\": [\n    \":VitruvianAtrium\",\n    \":unit_tests\"\n  ]\n}", ""],
 )"#;
 
     fn lines(v: &[&str]) -> Vec<String> {
@@ -1010,6 +1081,7 @@ jobs:
     /// label query, `meta` the unit metadata query. Records every call.
     struct Fake {
         packages: Vec<String>,
+        covered: Vec<String>,
         deps: Vec<String>,
         files: Vec<String>,
         meta: String,
@@ -1020,6 +1092,7 @@ jobs:
         fn new(packages: &[&str], deps: &[&str], files: &[&str]) -> Self {
             Self {
                 packages: lines(packages),
+                covered: Vec::new(),
                 deps: lines(deps),
                 files: lines(files),
                 meta: ATRIUM_UNIT_META.to_string(),
@@ -1032,6 +1105,11 @@ jobs:
             match args[0].as_str() {
                 "--output=build" => Ok(self.meta.lines().map(str::to_string).collect()),
                 "--output=label" => Ok(self.files.clone()),
+                "--output=package"
+                    if args[1].contains("buildfiles") && args[1].contains("vitruvian-atrium:") =>
+                {
+                    Ok(self.covered.clone())
+                }
                 "--output=package" if args[1].contains("buildfiles") => Ok(self.packages.clone()),
                 "--output=package" => Ok(self.deps.clone()),
                 other => Err(format!("unexpected query {other}")),
@@ -1052,7 +1130,7 @@ jobs:
     /// reaches its own folder, a package only it uses, and loads
     /// tools/delivery:defs.bzl.
     fn sample_fake() -> Fake {
-        Fake::new(
+        let mut f = Fake::new(
             &[
                 "@platforms//os",
                 "apps/desktop/vitruvian-code/macos",
@@ -1082,7 +1160,16 @@ jobs:
                 "//tools/pipeline:BUILD",
                 "//tools/pipeline:defs.bzl",
             ],
-        )
+        );
+        f.covered = lines(&[
+            "@platforms//os",
+            "apps/desktop/vitruvian-atrium",
+            "packages/atrium-only",
+            "packages/sentry-lite",
+            "tools/apple",
+            "tools/delivery",
+        ]);
+        f
     }
 
     fn run_mode(wf: &str, mode: &str, fake: &mut Fake) -> (i32, String, String) {
@@ -1286,7 +1373,7 @@ jobs:
     }
 
     #[test]
-    fn atrium_adds_only_its_tools_paths() {
+    fn atrium_drops_only_its_unit_home() {
         let mut fake = sample_fake();
         let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
         let g = collect_graph(&targets, &mut |a: &[String]| fake.answer(a)).unwrap();
@@ -1307,16 +1394,21 @@ jobs:
             .unwrap();
         assert!(label_q[1].contains("//apps/desktop/vitruvian-atrium:VitruvianAtrium"));
 
-        // An edit to Atrium itself, or to a package only Atrium uses, does
-        // not start macos-build: the vitruvian-atrium-macos unit builds it.
+        // An edit to Atrium itself (its unit's home package) does not start
+        // macos-build: the vitruvian-atrium-macos unit builds it.
         for p in [
             "apps/desktop/vitruvian-atrium/Sources/VitruvianAtrium/App.swift",
             "apps/desktop/vitruvian-atrium/BUILD",
             "apps/desktop/vitruvian-atrium/bazel/sources.bzl",
-            "packages/atrium-only/Sources/x.swift",
         ] {
             assert!(!filter_matches(&globs, p), "{p}: {globs:?}");
         }
+        // A package Atrium depends on outside its unit's home stays: the
+        // planner wakes the unit for it only with a current rdeps map.
+        assert!(
+            filter_matches(&globs, "packages/atrium-only/Sources/x.swift"),
+            "{globs:?}"
+        );
         // Its toolchain and build-rule surface does.
         for p in [
             ".xcode-version",
@@ -1347,6 +1439,59 @@ jobs:
         ] {
             assert!(!filter_matches(&globs, p), "{p}");
         }
+    }
+
+    #[test]
+    fn a_unit_covered_dependency_outside_the_unit_home_stays() {
+        // The unit's homes are its own package and the packages its
+        // test_targets name; everything else Atrium depends on stays, a
+        // subpackage of the home included (the live planner matches homes
+        // exactly).
+        let mut fake = sample_fake();
+        fake.meta = ATRIUM_UNIT_META.replace(
+            "\\\":unit_tests\\\"",
+            "\\\":unit_tests\\\",\\n    \\\"//packages/peripherals:PeripheralsTests\\\"",
+        );
+        assert!(
+            fake.meta
+                .contains("//packages/peripherals:PeripheralsTests"),
+            "{}",
+            fake.meta
+        );
+        fake.covered.extend(lines(&[
+            "packages/peripherals",
+            "packages/mcp-server",
+            "apps/desktop/vitruvian-atrium/sub",
+        ]));
+        let targets = parse_macos_build_targets(SAMPLE_CI).unwrap();
+        let g = collect_graph(&targets, &mut |a: &[String]| fake.answer(a)).unwrap();
+        let globs = build_globs(&g);
+        for p in [
+            "packages/mcp-server/Sources/MCPServerKit/MCPToolServer.swift",
+            "packages/atrium-only/BUILD",
+            "apps/desktop/vitruvian-atrium/sub/x.swift",
+        ] {
+            assert!(filter_matches(&globs, p), "{p}: {globs:?}");
+        }
+        // A home named by a test_target leaves like the unit's own package.
+        for p in [
+            "packages/peripherals/Sources/GravaStarCLI/CLI.swift",
+            "apps/desktop/vitruvian-atrium/Sources/App.swift",
+        ] {
+            assert!(!filter_matches(&globs, p), "{p}: {globs:?}");
+        }
+    }
+
+    #[test]
+    fn a_unit_in_another_package_is_refused() {
+        let tf = TempFile::new("ci.yaml", SAMPLE_CI);
+        let wf = tf.path.to_string_lossy().into_owned();
+        let mut fake = sample_fake();
+        fake.meta =
+            ATRIUM_UNIT_META.replace("apps/desktop/vitruvian-atrium", "apps/desktop/elsewhere");
+        let (code, _, err) = run_mode(&wf, "--write", &mut fake);
+        assert_eq!(code, 1);
+        assert!(err.contains("UNIT_COVERED_TARGETS"), "{err}");
     }
 
     #[test]

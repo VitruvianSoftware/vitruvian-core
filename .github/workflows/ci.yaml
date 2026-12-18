@@ -470,8 +470,8 @@ jobs:
               # bazel targets (their deps, collapsed to folders, and the
               # tools/ BUILD and .bzl files they load) plus its fixed entries
               # (Xcode pin, Bazel config, and the tools/ toolchain surface in
-              # FIXED_TOOLS_ENTRIES). Atrium adds only its tools/ paths: its
-              # presubmit unit covers its own code. The '!' entry carves the
+              # FIXED_TOOLS_ENTRIES). Atrium adds all but its own folder: its
+              # presubmit unit covers that. The '!' entry carves the
               # Kotlin toolchain out of tools/toolchains/** while these targets
               # do not use it. `macos_paths --check` fails if a tools/ file
               # these targets load is not matched. Do not edit between the
@@ -487,9 +487,12 @@ jobs:
               - 'apps/desktop/vitruvian-code/**'
               - 'apps/desktop/vitruvian-speaker/**'
               - 'apps/mobile/vitruvian-remote/macmenu/**'
+              - 'packages/agent-telemetry/**'
               - 'packages/colab-gpu/**'
               - 'packages/macos-permissions/**'
               - 'packages/macos-test-support/**'
+              - 'packages/mcp-server/**'
+              - 'packages/peripherals/**'
               - 'packages/pycompat/vitruvian-pycompat/**'
               - 'packages/script-env/**'
               - 'packages/sentry-lite/**'
@@ -652,12 +655,13 @@ jobs:
           bazel test "${cache[@]}" --config=macos-app //packages/macos-permissions:MacPermissionsTests
 
           # Vitruvian desktop app (GPL fork, apps/desktop/vitruvian-atrium): build only.
-          # Changes to the app itself, and to the packages it alone uses, are
-          # built AND tested by the generated vitruvian-atrium-macos presubmit
-          # unit, so //tools/ci:macos_paths adds only this target's tools/
-          # paths to the detect-macos filter, not its folders (its
-          # UNIT_COVERED_TARGETS; building it here too would compile it twice
-          # per PR). This line covers what the unit's planner does not: an
+          # Changes to the app itself are built AND tested by the generated
+          # vitruvian-atrium-macos presubmit unit, so //tools/ci:macos_paths
+          # leaves the unit's home package out of the detect-macos filter
+          # (UNIT_COVERED_TARGETS; building it here too would compile it twice
+          # per PR). The shared packages it depends on stay in: without a
+          # current dependency map the planner wakes the unit only for its
+          # home. This line covers what the unit's planner does not: an
           # Xcode or toolchain bump (.xcode-version, select-xcode, MODULE.bazel,
           # tools/toolchains, the build rules it loads) and the push-to-main
           # run that warms the remote cache for the unit.
