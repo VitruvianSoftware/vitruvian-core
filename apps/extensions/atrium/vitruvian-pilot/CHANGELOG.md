@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.10](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.9...vitruvian-pilot-v0.1.10) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** push-to-talk, remembered settings, the companion as Vitruvian Pilot, and the Freefall 0.3.0 sync ([#6945](https://github.com/VitruvianSoftware/vitruvian-core/issues/6945)) ([d3724c5](https://github.com/VitruvianSoftware/vitruvian-core/commit/d3724c5fad46517f36487ddb2d0090883928dfc9))
+
 ## [0.1.9](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.8...vitruvian-pilot-v0.1.9) (2026-12-18)
 
 
