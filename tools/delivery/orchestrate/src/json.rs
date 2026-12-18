@@ -380,10 +380,7 @@ mod tests {
 
     #[test]
     fn unit_meta_decoding_and_errors() {
-        let m = decode_unit_meta(
-            br#"{"NAME":"a","name":"b","EXTRA_PATHS":["p/"]}"#,
-        )
-        .unwrap();
+        let m = decode_unit_meta(br#"{"NAME":"a","name":"b","EXTRA_PATHS":["p/"]}"#).unwrap();
         assert_eq!(m.name, "b");
         assert_eq!(m.extra_paths, Some(vec!["p/".to_string()]));
         assert_eq!(decode_unit_meta(b"null").unwrap().name, "");

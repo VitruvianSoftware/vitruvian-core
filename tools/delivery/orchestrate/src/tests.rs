@@ -406,7 +406,10 @@ fn assert_fail_open(r: &Result_, want_reason: &str) {
         "a detection problem must never redden CI\n{}",
         r.stdout
     );
-    assert_eq!(prop(&r.man, "computed_by").as_str(), Some(COMPUTED_BY_FAIL_OPEN));
+    assert_eq!(
+        prop(&r.man, "computed_by").as_str(),
+        Some(COMPUTED_BY_FAIL_OPEN)
+    );
     let reason = prop(&r.man, "reason").as_str().unwrap_or("");
     assert!(
         !reason.is_empty(),
@@ -442,13 +445,22 @@ fn path_match_affected() {
     let rp = repos();
     let r = h1(&rp.declared, Value::Null).run();
     assert_eq!(r.code, 0, "{}", r.stdout);
-    assert_eq!(prop(&r.man, "computed_by").as_str(), Some(COMPUTED_BY_PATHS));
+    assert_eq!(
+        prop(&r.man, "computed_by").as_str(),
+        Some(COMPUTED_BY_PATHS)
+    );
     assert!(
         r.man.get("reason").is_none(),
         "reason must be omitted on a clean decision"
     );
-    assert_eq!(prop(&r.man, "schema"), &Value::Int(SCHEMA_VERSION.to_string()));
-    assert_eq!(prop(&r.man, "before").as_str(), Some(rp.declared.base.as_str()));
+    assert_eq!(
+        prop(&r.man, "schema"),
+        &Value::Int(SCHEMA_VERSION.to_string())
+    );
+    assert_eq!(
+        prop(&r.man, "before").as_str(),
+        Some(rp.declared.base.as_str())
+    );
     assert_ne!(prop(&r.man, "commit").as_str().unwrap_or(""), "");
     let u = r.unit("oauth-user-inspector");
     assert_eq!(prop(u, "affected").as_bool(), Some(true));
@@ -487,7 +499,10 @@ fn path_match_affected() {
 fn no_path_match_not_affected() {
     let r = h1(&repos().undeclared, Value::Null).run();
     assert_eq!(r.code, 0);
-    assert_eq!(prop(&r.man, "computed_by").as_str(), Some(COMPUTED_BY_PATHS));
+    assert_eq!(
+        prop(&r.man, "computed_by").as_str(),
+        Some(COMPUTED_BY_PATHS)
+    );
     assert_eq!(
         prop(r.unit("oauth-user-inspector"), "affected").as_bool(),
         Some(false)
@@ -532,11 +547,17 @@ fn graph_mode_exports_deploy_targets() {
     assert_eq!(prop(u, "computed_by").as_str(), Some(COMPUTED_BY_GRAPH));
     assert_eq!(prop(u, "affected").as_bool(), Some(true));
     assert!(
-        prop(u, "reason").as_str().unwrap().contains("global-impact"),
+        prop(u, "reason")
+            .as_str()
+            .unwrap()
+            .contains("global-impact"),
         "{:?}",
         prop(u, "reason")
     );
-    assert_eq!(prop(&r.man, "computed_by").as_str(), Some(COMPUTED_BY_GRAPH));
+    assert_eq!(
+        prop(&r.man, "computed_by").as_str(),
+        Some(COMPUTED_BY_GRAPH)
+    );
 }
 
 #[test]
@@ -572,7 +593,10 @@ fn graph_targets_export_deploy_targets() {
     let u = r.unit("vitruvian-tabs-api");
     assert_eq!(prop(u, "computed_by").as_str(), Some(COMPUTED_BY_GRAPH));
     assert_eq!(prop(u, "affected").as_bool(), Some(true));
-    assert!(prop(u, "reason").as_str().unwrap().contains("global-impact"));
+    assert!(prop(u, "reason")
+        .as_str()
+        .unwrap()
+        .contains("global-impact"));
 }
 
 #[test]
@@ -736,7 +760,10 @@ fn base_ref_fallback_decides() {
         "BASE_REF was ignored\n{}",
         r.stdout
     );
-    assert_eq!(prop(&r.man, "before").as_str(), Some(rp.declared.base.as_str()));
+    assert_eq!(
+        prop(&r.man, "before").as_str(),
+        Some(rp.declared.base.as_str())
+    );
     assert_eq!(
         prop(r.unit("oauth-user-inspector"), "affected").as_bool(),
         Some(true)
@@ -996,7 +1023,10 @@ fn per_unit_base_overrides_the_single_base() {
         prop(u, "reason")
     );
     assert_eq!(prop(u, "base").as_str(), Some(head.as_str()));
-    assert_eq!(prop(&r.man, "before").as_str(), Some(rp.declared.base.as_str()));
+    assert_eq!(
+        prop(&r.man, "before").as_str(),
+        Some(rp.declared.base.as_str())
+    );
 }
 
 #[test]
