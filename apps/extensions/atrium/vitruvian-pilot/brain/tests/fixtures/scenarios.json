@@ -5881,5 +5881,57 @@
         "later": true
       }
     }
+  },
+  {
+    "name": "bg_refused_three_turns",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "find my shopping list",
+    "replies": [
+      "press cmd+space",
+      "press cmd+space",
+      "press cmd+space",
+      "press cmd+space",
+      "done \"found\""
+    ]
+  },
+  {
+    "name": "bg_open_stays_behind",
+    "provider": "fake:script",
+    "create": {
+      "target_app": "com.apple.notes",
+      "mode": "background",
+      "modes": ["dry-run", "background"]
+    },
+    "text": "help me with my shopping list",
+    "replies": ["open \"Notes\"", "done \"opened\""],
+    "observed": { "1": { "open": "app" } }
+  },
+  {
+    "name": "empty_reply",
+    "provider": "fake:script",
+    "text": "show me a dry run",
+    "replies": ["", "done \"ok\""]
+  },
+  {
+    "name": "model_fails_after_retry",
+    "provider": "fake:script",
+    "replies": ["click 10 20"],
+    "text": "click the button",
+    "provider_error": {
+      "1": "HTTP 503 from api.example.com: overloaded",
+      "2": "HTTP 503 from api.example.com: overloaded"
+    }
+  },
+  {
+    "name": "windows_plans",
+    "provider": "fake:script",
+    "replies": ["click 10 20\ndone \"clicked\""],
+    "text": "click the start button",
+    "create": { "platform": "windows" }
   }
 ]

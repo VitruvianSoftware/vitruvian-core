@@ -27,6 +27,53 @@ import Foundation
 // between versions, so this client only ever runs against the server version
 // in `MirrorServer.version`.
 
+/// Which Android display the mirror window streams.
+public enum MirrorDisplayMode: String, Codable, Equatable, Sendable {
+    case phoneScreen = "phone_screen"
+    case hiddenScreen = "hidden_screen"
+
+    public static func parse(_ raw: String?) -> MirrorDisplayMode {
+        switch raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "hidden", "hidden_screen", "virtual":
+            return .hiddenScreen
+        default:
+            return .phoneScreen
+        }
+    }
+}
+
+/// Persistent preferences for the phone mirror window.
+public enum MirrorWindowPreferences {
+    public static let pinnedKey = "VitruvianPhoneMirrorPinned"
+    public static let displayModeKey = "VitruvianPhoneMirrorDisplayMode"
+
+    public static func loadPinned(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: pinnedKey)
+    }
+
+    public static func savePinned(_ pinned: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(pinned, forKey: pinnedKey)
+    }
+
+    public static func loadDisplayMode(defaults: UserDefaults = .standard) -> MirrorDisplayMode {
+        MirrorDisplayMode.parse(defaults.string(forKey: displayModeKey))
+    }
+
+    public static func saveDisplayMode(_ mode: MirrorDisplayMode, defaults: UserDefaults = .standard) {
+        defaults.set(mode.rawValue, forKey: displayModeKey)
+    }
+
+    public static func resolveDisplayMode(argument: String?, env: [String: String], defaults: UserDefaults = .standard) -> MirrorDisplayMode {
+        if let argument, !argument.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return MirrorDisplayMode.parse(argument)
+        }
+        if let configured = env["VITRUVIAN_MIRROR_MODE"], !configured.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return MirrorDisplayMode.parse(configured)
+        }
+        return loadDisplayMode(defaults: defaults)
+    }
+}
+
 /// The pinned server and how it is started on the phone.
 public enum MirrorServer {
     /// Must equal the version of the `scrcpy_server` jar pinned in MODULE.bazel:
@@ -55,28 +102,32 @@ public enum MirrorServer {
         return String(repeating: "0", count: max(0, 8 - s.count)) + s
     }
 
-    /// What follows `adb shell` to start the server. The options keep the
-    /// phone locked: apps run on a hidden virtual display (`new_display=`,
-    /// the phone's own size), full screen (`vd_system_decorations=false`),
-    /// the real screen stays dark (`power_on=false`) and closing the window
-    /// hands apps back to the phone's screen (`vd_destroy_content=false`).
-    /// `keep_active` signals user activity on the hidden screen alone: it
-    /// has its own power group, which otherwise falls asleep after the
-    /// phone's screen timeout and leaves the window black.
-    public static func serverCommand(scid: UInt32, display: String = "") -> [String] {
-        [
+    /// What follows `adb shell` to start the server. `.phoneScreen` mirrors
+    /// the phone's real display (`display_id = 0`). `.hiddenScreen` creates a
+    /// hidden virtual display (`new_display=`, the phone's own size), full
+    /// screen (`vd_system_decorations=false`), keeps the real screen dark
+    /// (`power_on=false`), and hands apps back to the phone's screen on close
+    /// (`vd_destroy_content=false`). `keep_active` signals user activity on
+    /// the hidden screen alone so its power group does not fall asleep.
+    public static func serverCommand(scid: UInt32, display: String = "", mode: MirrorDisplayMode = .phoneScreen) -> [String] {
+        var args = [
             "CLASSPATH=\(devicePath)", "app_process", "/", "com.genymobile.scrcpy.Server", version,
             "scid=\(hex8(scid))",
             "log_level=info",
             "tunnel_forward=true",
             "video_codec=h264",
             "audio_codec=opus",
-            "new_display=\(display)",
-            "vd_system_decorations=false",
-            "power_on=false",
-            "vd_destroy_content=false",
-            "keep_active=true",
         ]
+        if mode == .hiddenScreen {
+            args += [
+                "new_display=\(display)",
+                "vd_system_decorations=false",
+                "power_on=false",
+                "vd_destroy_content=false",
+                "keep_active=true",
+            ]
+        }
+        return args
     }
 
     public static func pushArguments(serial: String, jar: String) -> [String] {
@@ -93,8 +144,8 @@ public enum MirrorServer {
 
     /// `display` is empty for the phone's own size and density, or
     /// `<width>x<height>/<dpi>`.
-    public static func startArguments(serial: String, scid: UInt32, display: String = "") -> [String] {
-        ["-s", serial, "shell"] + serverCommand(scid: scid, display: display)
+    public static func startArguments(serial: String, scid: UInt32, display: String = "", mode: MirrorDisplayMode = .phoneScreen) -> [String] {
+        ["-s", serial, "shell"] + serverCommand(scid: scid, display: display, mode: mode)
     }
 
     /// `adb forward tcp:0 …` prints the port it picked.

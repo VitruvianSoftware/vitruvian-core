@@ -6,11 +6,12 @@
     "replies": ["copy 127 95 5 5", "done \"tried\""],
     "frame": "pattern"
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -37,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
       "ts": 0.1,
       "data": {
         "text": "copy a dot"
@@ -74,7 +75,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c5",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
       "ts": 0.1,
       "data": {
         "results": [
@@ -88,37 +89,39 @@
             }
           }
         ]
-      }
+      },
+      "after_brain": 8
     }
   ],
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_4b0ed90a53364d8bacaaea1c2a8a697b",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.0003672499879030511,
+      "id": "evt_d9844fe380d34b4cb22e2f766a19e82e",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.00021662499057129025,
       "data": {
-        "session": "s_216f5d37d3d8465cad3ce9547db350af",
+        "session": "s_361b4fd798524cb4b16a79829498c7e3",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_e5b87ee572074b8b811a0fb3d6e551c6",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.0004190839972579852,
+      "id": "evt_bbc309060e414617b0b70802f259aa63",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.00024479199782945216,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_a992cce570da43f6be130b3f7ae3bd46",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.018991124990861863,
+      "id": "evt_1a89a71f9dde49a4b90cccad56a8d651",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.0017457919893786311,
       "data": {
         "task_id": 1,
         "title": "copy a dot",
@@ -129,27 +132,27 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b6322ab155074fe98d2ea05d61cc8efd",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.019058833990129642,
+      "id": "evt_cdf30c38a4dc4f1a874fb86c10d4a6b3",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.0017637499840930104,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_32493633dfc74aeb8b706e4e1cefdcab",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.027948333998210728,
+      "id": "evt_ee62795e78bf4cbbaa6cf6a5aedd2c1f",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.002078666992019862,
       "data": {
         "cmd_id": "c_000000000001"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_74a568dbf297453a84915604f52e8bc6",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.028101624993723817,
+      "id": "evt_877c56175a53457ca63942bafdec7d2d",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.0021153749839868397,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -159,18 +162,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_700885596aa041d199f7bd8eebdf6d0e",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.028158124987385236,
+      "id": "evt_9ab8b8978a2e4a989e482f3b9aac5b26",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.002131791989086196,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_47fe258fc1f34a5ca16b57b9e99f1850",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.028181624991702847,
+      "id": "evt_11984500291644f5b905c34bf00dc839",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.0021407499734777957,
       "data": {
         "cmds": [
           {
@@ -185,25 +188,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_3e336f74d60c48e3a694e37d4366e585",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.02835858399339486,
+      "id": "evt_1edc07f3d6bc4531b5f45492598ec74f",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.002237124979728833,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 8.9,
-        "net": 0.3,
+        "obs": 0.6,
+        "net": 0.0,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 2.4,
+        "disp": 0.2,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_059fc49db8e84c4e9357dbd6ce2cb17a",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.02947262499947101,
+      "id": "evt_b58dc485e6b14189a06a9442b6e9924d",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.0024345419951714575,
       "data": {
         "task_id": 1,
         "title": "copy a dot",
@@ -214,9 +217,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_98bc42dfdb304f019200c9b02e6a4d53",
-      "session": "s_216f5d37d3d8465cad3ce9547db350af",
-      "ts": 0.030212249999749474,
+      "id": "evt_39e4513812664bb8836baf987bde0208",
+      "session": "s_361b4fd798524cb4b16a79829498c7e3",
+      "ts": 0.002456749993143603,
       "data": {
         "label": "Listening"
       }
@@ -231,7 +234,7 @@
         },
         {
           "role": "user",
-          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.02s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
+          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 1 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -251,7 +254,7 @@
         },
         {
           "role": "user",
-          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.02s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: rejected 'copy 127 95 5 5': copy needs W and H of at least 8 | Your last reply had no valid command lines. Reply with commands only.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
+          "content": "Task: copy a dot\nTasks:\n#1 [active] copy a dot\nScreenshot: 128x96 px, captured at t=0.00s\nHeld modifiers: none\nConfirmed commands: none\nFeedback: rejected 'copy 127 95 5 5': copy needs W and H of at least 8 | Your last reply had no valid command lines. Reply with commands only.\nClient state (untrusted): {\"held\": [], \"frontmost_app\": null, \"pointer\": {\"x\": 10, \"y\": 10}}\nMode: dry-run. Commands are recorded, not executed, so the screenshot keeps showing the original screen. Assume every confirmed command worked. Do NOT repeat confirmed commands: continue with the next steps of the task, and write done \"summary\" once all steps are emitted.\nTurn 2 of 6. Reply with command lines only."
         }
       ],
       "images": [
@@ -262,6 +265,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: copy a dot\nExpected effect: tried",
+      "images": 1
     }
   ]
 }

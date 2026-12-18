@@ -53,7 +53,9 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                       "windows": n}} (optional: after answering the N-th computer.commands, the client
                       sends a new frame, its pixels changed or the same, and its metadata; with
                       "later": true, once the brain has reported that command's clock, so the
-                      frame arrives after the command was sent)}]
+                      frame arrives after the command was sent),
+                  "observed": {"N": {...}} (optional: merged into the N-th command's results'
+                      observed, as a client reports what an open opened: {"open": "app"})}]
 
 Every done check the brain asks the fake decider is kept (`decisions`: the
 question, the text and the number of images).
@@ -434,7 +436,8 @@ async def record(sc):
                             cmd_id=c["cmd_id"],
                             ok=True,
                             at=1.0,
-                            observed={"via": "dry-run", "planned": []},
+                            observed={"via": "dry-run", "planned": []}
+                            | sc.get("observed", {}).get(str(commands_seen), {}),
                         )
                         for c in d["cmds"]
                     ],

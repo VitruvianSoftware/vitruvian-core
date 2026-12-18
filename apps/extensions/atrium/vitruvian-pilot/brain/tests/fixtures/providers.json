@@ -20,7 +20,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -80,7 +80,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -140,7 +140,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -200,7 +200,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -260,7 +260,7 @@
           "method": "POST",
           "path": "/v1/messages",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -321,7 +321,7 @@
           "method": "POST",
           "path": "/v1/messages",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -382,7 +382,7 @@
           "method": "POST",
           "path": "/v1/messages",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -443,14 +443,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1144"
+            "content-length": "1145"
           },
           "body": {
             "contents": [
@@ -470,7 +470,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2,
               "thinkingConfig": {
                 "thinkingLevel": "low"
@@ -515,14 +515,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1144"
+            "content-length": "1145"
           },
           "body": {
             "contents": [
@@ -542,7 +542,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2,
               "thinkingConfig": {
                 "thinkingLevel": "low"
@@ -561,14 +561,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1103"
+            "content-length": "1104"
           },
           "body": {
             "contents": [
@@ -588,7 +588,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2
             },
             "systemInstruction": {
@@ -625,7 +625,7 @@
           "method": "POST",
           "path": "/v1/models/gemini-2.5-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -692,7 +692,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -764,7 +764,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -836,7 +836,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -904,7 +904,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -970,7 +970,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1034,7 +1034,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1094,7 +1094,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1154,7 +1154,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1214,7 +1214,7 @@
           "method": "POST",
           "path": "/v1/responses",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1288,7 +1288,7 @@
           "method": "POST",
           "path": "/v1/messages",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1349,7 +1349,7 @@
           "method": "POST",
           "path": "/v1/models/gemini-3-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1416,7 +1416,7 @@
           "method": "POST",
           "path": "/v1/models/gemini-3-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1483,14 +1483,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-3.8-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1144"
+            "content-length": "1145"
           },
           "body": {
             "contents": [
@@ -1510,7 +1510,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2,
               "thinkingConfig": {
                 "thinkingLevel": "low"
@@ -1550,14 +1550,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-2.5-pro:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1103"
+            "content-length": "1104"
           },
           "body": {
             "contents": [
@@ -1577,7 +1577,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2
             },
             "systemInstruction": {
@@ -1619,14 +1619,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1144"
+            "content-length": "1145"
           },
           "body": {
             "contents": [
@@ -1646,7 +1646,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2,
               "thinkingConfig": {
                 "thinkingLevel": "low"
@@ -1665,14 +1665,14 @@
           "method": "POST",
           "path": "/v1/models/gemini-4-flash:streamGenerateContent?alt=sse",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
             "user-agent": "freefall/0.1",
             "x-goog-api-key": "test-key-gemini",
             "content-type": "application/json",
-            "content-length": "1103"
+            "content-length": "1104"
           },
           "body": {
             "contents": [
@@ -1692,7 +1692,7 @@
               }
             ],
             "generationConfig": {
-              "maxOutputTokens": 600,
+              "maxOutputTokens": 2648,
               "temperature": 0.2
             },
             "systemInstruction": {
@@ -1757,7 +1757,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1829,7 +1829,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1901,7 +1901,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -1965,7 +1965,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -2030,7 +2030,7 @@
           "method": "POST",
           "path": "/v1/chat/completions",
           "headers": {
-            "host": "127.0.0.1:57032",
+            "host": "127.0.0.1:64086",
             "accept": "*/*",
             "accept-encoding": "gzip, deflate",
             "connection": "keep-alive",
@@ -2080,15 +2080,15 @@
   "spec_errors": [
     {
       "spec": "foo:bar",
-      "error": "ValueError: unknown provider vendor 'foo'; known: anthropic, chatgpt, claude, codex, deepseek, fake, gemini, gemini-computer-use, gemini-live, google, lmstudio, ollama, openai, openai-compatible, openai-realtime, openai-responses, openrouter, realtime, vercel, vllm"
+      "error": "ConfigError: unknown provider vendor 'foo'; known: anthropic, chatgpt, claude, codex, deepseek, fake, gemini, gemini-computer-use, gemini-live, google, lmstudio, ollama, openai, openai-compatible, openai-realtime, openai-responses, openrouter, realtime, vercel, vllm"
     },
     {
       "spec": "openai",
-      "error": "ValueError: provider spec 'openai' needs a model, e.g. openai:<model>"
+      "error": "ConfigError: provider spec 'openai' needs a model, e.g. openai:<model>"
     },
     {
       "spec": "openai:",
-      "error": "ValueError: provider spec 'openai:' needs a model, e.g. openai:<model>"
+      "error": "ConfigError: provider spec 'openai:' needs a model, e.g. openai:<model>"
     },
     {
       "spec": "vercel:openai/gpt-6",

@@ -78,6 +78,13 @@ final class PhoneMirrorTests: XCTestCase {
             ["--adb", "/opt/homebrew/bin/adb", "--serial", "100.64.0.1:34963", "--title", "Pixel 11 Pro Fold",
              "--package", "dev.vitruvian.remote"]
         )
+        XCTAssertEqual(
+            PhoneMirrorPlan.windowArguments(adb: "/opt/homebrew/bin/adb", serial: "100.64.0.1:34963",
+                                            title: "Pixel 11 Pro Fold", package: "dev.vitruvian.remote",
+                                            mode: "hidden_screen"),
+            ["--adb", "/opt/homebrew/bin/adb", "--serial", "100.64.0.1:34963", "--title", "Pixel 11 Pro Fold",
+             "--package", "dev.vitruvian.remote", "--mode", "hidden_screen"]
+        )
     }
 
     func testFindsTheWindowBesideTheProgramOrInTheAppBundle() {
@@ -105,7 +112,13 @@ final class PhoneMirrorTests: XCTestCase {
     func testReadsTheHiddenDisplayID() {
         XCTAssertEqual(PhoneMirrorPlan.displayID(inLog: "[server] INFO: New display: 1080x2342/390 (id=12)"), 12)
         XCTAssertEqual(PhoneMirrorPlan.displayID(inLog: "[server] INFO: New display: 1080x2092/420 (id=9)"), 9)
+        XCTAssertEqual(PhoneMirrorPlan.displayID(inLog: "[mirror] display: 0"), 0)
+        XCTAssertEqual(PhoneMirrorPlan.displayID(inLog: "[mirror] display: 12"), 12)
         XCTAssertNil(PhoneMirrorPlan.displayID(inLog: "INFO: Recording started"))
+    }
+
+    func testHomeKeyArguments() {
+        XCTAssertEqual(PhoneMirrorPlan.homeKeyArguments(serial: "s"), ["-s", "s", "shell", "input", "keyevent", "3"])
     }
 
     func testShowAppsTargetsTheGridOnTheHiddenDisplay() {

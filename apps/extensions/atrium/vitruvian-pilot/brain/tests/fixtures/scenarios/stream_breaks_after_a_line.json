@@ -13,7 +13,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -40,7 +40,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -54,7 +54,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -68,7 +68,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -78,31 +78,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_5613f2d9b4b54f6b8601ee10a4354085",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.0002344170061405748,
+      "id": "evt_16f4c78e96c4481caeb087b9ec68b046",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.00020591600332409143,
       "data": {
-        "session": "s_1c21a4cffbee496ea872a0d188d74129",
+        "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_285512cf8a614dfa9c7a6906959c739d",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.00026599998818710446,
+      "id": "evt_7f48e02abae447f5ba0ee120af37b174",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.0002285410009790212,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_7b1ef7780ab7457091719a4a6a822508",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.0007689170015510172,
+      "id": "evt_66a6d44dce5a41898be36e115e1523bb",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.0007021249912213534,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -113,18 +114,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_b059fe3afa134d638ba9301909077c9a",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.0007842920022085309,
+      "id": "evt_af761cb4edc54cf8b03c0cb69ccab5ef",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.0007196250080596656,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_73d848bb5a0445cabfd1009c0768f1d0",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.006899500003783032,
+      "id": "evt_e99cda76ef7946edaef9a3e68a0e5d1e",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.0015243329980876297,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): Anthropic stream ended before message_stop"
@@ -132,9 +133,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_08dd5a4fc6254dbeb047c042911f938c",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.006998625001870096,
+      "id": "evt_f06e9753d2a140c68f1bcc3318611126",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.001576999988174066,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -147,9 +148,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_400ebf33be0942309a989125b2635a65",
-      "session": "s_1c21a4cffbee496ea872a0d188d74129",
-      "ts": 0.007014458999037743,
+      "id": "evt_dd3a51626f3b4fe0b52b2a4f13281399",
+      "session": "s_4d998fbf04ad4e28a64a4ff8519d2129",
+      "ts": 0.0015891660004854202,
       "data": {
         "label": "Listening"
       }
@@ -177,5 +178,6 @@
       ],
       "pieces": ["click 2", "0 20\nty", "pe \"abc"]
     }
-  ]
+  ],
+  "decisions": []
 }

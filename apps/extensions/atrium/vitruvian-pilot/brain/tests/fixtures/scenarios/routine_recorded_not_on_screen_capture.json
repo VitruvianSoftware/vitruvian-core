@@ -76,7 +76,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -111,7 +111,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -125,7 +125,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -139,7 +139,7 @@
     {
       "type": "ax.elements",
       "id": "evt_c4",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "table": "t1",
@@ -198,7 +198,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "text": "search invoices then archive the first one"
@@ -207,7 +207,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c6",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "results": [
@@ -227,7 +227,7 @@
     {
       "type": "computer.command.results",
       "id": "evt_c7",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
       "ts": 0.1,
       "data": {
         "results": [
@@ -248,32 +248,33 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_5eeb2b0b6c5041c7a09d07aacb6457d5",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0004112080205231905,
+      "id": "evt_8a009ff71af641f982be986572b75053",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.0003730839816853404,
       "data": {
-        "session": "s_22057859fbd1453aacbfa81b05d4962f",
+        "session": "s_8d9caea37cf642b4946584c5389ae503",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false,
         "routines": true
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_161e56ba784f4955948cf2bbac22a835",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0004552080063149333,
+      "id": "evt_3c2618666de64d689b0c39cc3628a0e8",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.0004188339808024466,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_a0cd59cf3cab4cea9490b5e6639efbcc",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.001430458010872826,
+      "id": "evt_585c153c60e64a4c8b600ff97c4558df",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.0016732499934732914,
       "data": {
         "task_id": 1,
         "title": "search invoices then archive the first one",
@@ -284,18 +285,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_bf10c85e3c4b477ebbf92e781e77c034",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0014591250219382346,
+      "id": "evt_97908b5c757741a9bf97560d04d53a15",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.0017386249965056777,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_a6162985f5b04697855b26a1124ed219",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.001860749995103106,
+      "id": "evt_9d2ad28ad5004512b731c18c5ef4ea8f",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.002387374988757074,
       "data": {
         "cmd_id": "c_000000000001",
         "target": {
@@ -308,9 +309,9 @@
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_8d166a46ac874214bfe53224f6edcbf2",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.001991416997043416,
+      "id": "evt_d0e32fda392f4cd0b410aea5779f577b",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.002885750000132248,
       "data": {
         "cmd_id": "c_000000000001",
         "outcome": "allow",
@@ -320,18 +321,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_93492203a1364a46bf04e75f7d4901ae",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.002027375012403354,
+      "id": "evt_cba67fb104df43a99d54cf8e8a3dd181",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.002945083979284391,
       "data": {
         "label": "Working"
       }
     },
     {
       "type": "computer.commands",
-      "id": "evt_6962bfc1fab44201a43618d739a2ef25",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0020446669950615615,
+      "id": "evt_f7353d1d8aba4516b6bb4c72f78a52d4",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.002966917003504932,
       "data": {
         "cmds": [
           {
@@ -351,34 +352,34 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_35570f2b828040fda1be21f528c8d229",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0021647080138791353,
+      "id": "evt_4776c0b738e24cb393f5d19453076a47",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.003104292001808062,
       "data": {
         "cmd_id": "c_000000000001",
-        "obs": 0.8,
-        "net": 0.2,
+        "obs": 1.1,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.0,
-        "disp": 0.4,
+        "disp": 0.8,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "computer.safety.started",
-      "id": "evt_9d568f2bdeb34eff9e1bd4ce0de6a06c",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.002193916996475309,
+      "id": "evt_29a4ae03737e412cbe101602568b58a4",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.003139166976325214,
       "data": {
         "cmd_id": "c_000000000002"
       }
     },
     {
       "type": "computer.safety.finished",
-      "id": "evt_e247524782eb4a0f85c4b69ed918cc70",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0022134169994387776,
+      "id": "evt_8370501a17b245ab826f76cc6ba58d78",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.00315987499197945,
       "data": {
         "cmd_id": "c_000000000002",
         "outcome": "allow",
@@ -388,9 +389,9 @@
     },
     {
       "type": "computer.commands",
-      "id": "evt_55e8db9fb3e341deaa2e967d9a7c46f3",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.002237292006611824,
+      "id": "evt_c845829697784b168a8bf83bd5fe93a6",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.003183166991220787,
       "data": {
         "cmds": [
           {
@@ -405,25 +406,25 @@
     },
     {
       "type": "clock.report",
-      "id": "evt_0a5b18599165464ca6a191a107bce34a",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.002337208017706871,
+      "id": "evt_f6cb495e476a4518bc9ef9b6280a7241",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.0032835839956533164,
       "data": {
         "cmd_id": "c_000000000002",
-        "obs": 0.8,
-        "net": 0.2,
+        "obs": 1.1,
+        "net": 0.3,
         "inf": 0.0,
         "line": 0.1,
-        "disp": 0.5,
+        "disp": 1.0,
         "app": null,
         "fb": null
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_0bab5c36d1424905b62b19a235ac9537",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.002663874998688698,
+      "id": "evt_16ff832b9fe948f686f6ae317983e340",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.003604999976232648,
       "data": {
         "task_id": 1,
         "title": "search invoices then archive the first one",
@@ -434,9 +435,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_851e10c846de4b3281f8dbceab975c6d",
-      "session": "s_22057859fbd1453aacbfa81b05d4962f",
-      "ts": 0.0027012920181732625,
+      "id": "evt_86505ce914984f8cb64cbc737946e421",
+      "session": "s_8d9caea37cf642b4946584c5389ae503",
+      "ts": 0.003645374992629513,
       "data": {
         "label": "Listening"
       }
@@ -462,6 +463,13 @@
           "label": ""
         }
       ]
+    }
+  ],
+  "decisions": [
+    {
+      "questions": ["step_done"],
+      "text": "Task: search invoices then archive the first one\nExpected effect: archived\nApp state from accessibility (untrusted app text): button \"Archive\"; button \"Send\"; searchfield \"Search messages\"; button \"Delete\"; statictext \"Inbox\"",
+      "images": 1
     }
   ]
 }

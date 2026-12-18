@@ -5,9 +5,9 @@
       "cfg": {},
       "env": {},
       "resolved": {
-        "provider": "openrouter:google/gemini-3.1-flash-lite",
+        "provider": "openrouter:anthropic/claude-haiku-5.5",
         "decider": "openai:gpt-6-luna",
-        "live_provider": "gemini-live:gemini-4-live",
+        "live_provider": "gemini-live:gemini-live-1",
         "allowed_providers": [],
         "allowed_deciders": []
       }
@@ -42,7 +42,7 @@
       "resolved": {
         "provider": "anthropic:claude-opus-5-5",
         "decider": "openai:gpt-6-luna",
-        "live_provider": "gemini-live:gemini-4-live",
+        "live_provider": "gemini-live:gemini-live-1",
         "allowed_providers": ["openrouter", "gemini:gemini-4-flash", " "],
         "allowed_deciders": [
           "structured:openrouter:google/gemini-3.1-flash-lite"
@@ -57,9 +57,9 @@
       },
       "env": {},
       "resolved": {
-        "provider": "openrouter:google/gemini-3.1-flash-lite",
+        "provider": "openrouter:anthropic/claude-haiku-5.5",
         "decider": "openai:gpt-6-luna",
-        "live_provider": "gemini-live:gemini-4-live",
+        "live_provider": "gemini-live:gemini-live-1",
         "allowed_providers": ["*"],
         "allowed_deciders": ["*"]
       }
@@ -73,9 +73,9 @@
         "FREEFALL_NEMOTRON_BASE_URL": "https://nemo.example.com/v1"
       },
       "resolved": {
-        "provider": "openrouter:google/gemini-3.1-flash-lite",
+        "provider": "openrouter:anthropic/claude-haiku-5.5",
         "decider": "openai:gpt-6-luna",
-        "live_provider": "gemini-live:gemini-4-live",
+        "live_provider": "gemini-live:gemini-live-1",
         "allowed_providers": [],
         "allowed_deciders": []
       }
@@ -88,9 +88,9 @@
         "FREEFALL_LMSTUDIO_BASE_URL": "http://localhost.:1234/v1"
       },
       "resolved": {
-        "provider": "openrouter:google/gemini-3.1-flash-lite",
+        "provider": "openrouter:anthropic/claude-haiku-5.5",
         "decider": "openai:gpt-6-luna",
-        "live_provider": "gemini-live:gemini-4-live",
+        "live_provider": "gemini-live:gemini-live-1",
         "allowed_providers": [],
         "allowed_deciders": []
       }
@@ -101,43 +101,43 @@
       "config": "defaults",
       "kind": "provider",
       "spec": "anthropic:claude-opus-5-5",
-      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "anthropic",
-      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "anthropic:claude-sonnet-5-5",
-      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "openrouter:google/gemini-3.1-flash-lite",
-      "ok": "openrouter:google/gemini-3.1-flash-lite"
+      "error": "provider 'openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "openrouter",
-      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "gemini:gemini-4-flash",
-      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "provider",
       "spec": "gemini:gemini-4-pro",
-      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
@@ -185,7 +185,7 @@
       "config": "defaults",
       "kind": "provider",
       "spec": "openai:gpt-6-luna",
-      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
@@ -329,19 +329,19 @@
       "config": "defaults",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-live",
-      "ok": "gemini-live:gemini-4-live"
+      "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-flash-live",
-      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
       "kind": "live provider",
       "spec": "openai-realtime:gpt-6-realtime",
-      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "defaults",
@@ -845,19 +845,19 @@
       "config": "allow lists",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-live",
-      "ok": "gemini-live:gemini-4-live"
+      "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "allow lists",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-flash-live",
-      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-4-live', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "allow lists",
       "kind": "live provider",
       "spec": "openai-realtime:gpt-6-realtime",
-      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-4-live', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1', 'openrouter', 'gemini:gemini-4-flash' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "allow lists",
@@ -1133,43 +1133,43 @@
       "config": "ollama remote",
       "kind": "provider",
       "spec": "anthropic:claude-opus-5-5",
-      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "anthropic",
-      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "anthropic:claude-sonnet-5-5",
-      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "openrouter:google/gemini-3.1-flash-lite",
-      "ok": "openrouter:google/gemini-3.1-flash-lite"
+      "error": "provider 'openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "openrouter",
-      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "gemini:gemini-4-flash",
-      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "gemini:gemini-4-pro",
-      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1187,7 +1187,7 @@
       "config": "ollama remote",
       "kind": "provider",
       "spec": "ollama:qwen3-vl:8b",
-      "error": "provider 'ollama:qwen3-vl:8b' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'ollama:qwen3-vl:8b' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1199,7 +1199,7 @@
       "config": "ollama remote",
       "kind": "provider",
       "spec": "vllm:x",
-      "error": "provider 'vllm:x' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'vllm:x' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1211,19 +1211,19 @@
       "config": "ollama remote",
       "kind": "provider",
       "spec": "nemotron:x",
-      "error": "provider 'nemotron:x' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'nemotron:x' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "openai:gpt-6-luna",
-      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "provider",
       "spec": "  ollama:qwen3-vl  ",
-      "error": "provider 'ollama:qwen3-vl' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'ollama:qwen3-vl' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1259,7 +1259,7 @@
       "config": "ollama remote",
       "kind": "provider",
       "spec": "OLLAMA:x",
-      "error": "provider 'OLLAMA:x' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'OLLAMA:x' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1361,19 +1361,19 @@
       "config": "ollama remote",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-live",
-      "ok": "gemini-live:gemini-4-live"
+      "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-flash-live",
-      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
       "kind": "live provider",
       "spec": "openai-realtime:gpt-6-realtime",
-      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama remote",
@@ -1385,49 +1385,49 @@
       "config": "ollama remote",
       "kind": "live provider",
       "spec": "ollama:x",
-      "error": "live provider 'ollama:x' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'ollama:x' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "anthropic:claude-opus-5-5",
-      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-opus-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "anthropic",
-      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "anthropic:claude-sonnet-5-5",
-      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'anthropic:claude-sonnet-5-5' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "openrouter:google/gemini-3.1-flash-lite",
-      "ok": "openrouter:google/gemini-3.1-flash-lite"
+      "error": "provider 'openrouter:google/gemini-3.1-flash-lite' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "openrouter",
-      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openrouter' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "gemini:gemini-4-flash",
-      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-flash' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "gemini:gemini-4-pro",
-      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'gemini:gemini-4-pro' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
@@ -1475,7 +1475,7 @@
       "config": "ollama loopback",
       "kind": "provider",
       "spec": "openai:gpt-6-luna",
-      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:google/gemini-3.1-flash-lite' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "provider 'openai:gpt-6-luna' is not allowed: a caller can choose only 'openrouter:anthropic/claude-haiku-5.5' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
@@ -1619,19 +1619,19 @@
       "config": "ollama loopback",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-live",
-      "ok": "gemini-live:gemini-4-live"
+      "error": "live provider 'gemini-live:gemini-4-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "live provider",
       "spec": "gemini-live:gemini-4-flash-live",
-      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'gemini-live:gemini-4-flash-live' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",
       "kind": "live provider",
       "spec": "openai-realtime:gpt-6-realtime",
-      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-4-live' (add others to allowed_providers in your config) or one that stays on this computer"
+      "error": "live provider 'openai-realtime:gpt-6-realtime' is not allowed: a caller can choose only 'gemini-live:gemini-live-1' (add others to allowed_providers in your config) or one that stays on this computer"
     },
     {
       "config": "ollama loopback",

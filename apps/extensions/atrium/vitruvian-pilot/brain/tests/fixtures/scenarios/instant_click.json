@@ -6,11 +6,12 @@
     "text": "click",
     "then": ["double click", "right click"]
   },
+  "app_notes_file": null,
   "client": [
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -37,7 +38,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -51,7 +52,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -65,7 +66,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
       "ts": 0.1,
       "data": {
         "text": "click"
@@ -74,7 +75,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c5",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
       "ts": 0.1,
       "data": {
         "text": "double click"
@@ -84,7 +85,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c6",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
       "ts": 0.1,
       "data": {
         "text": "right click"
@@ -95,31 +96,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_cb786d25af584d168f21238059f9291c",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.00039500001003034413,
+      "id": "evt_4e6a20ffe18c4bc48cb2c73c4a0a2a60",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.000451375002739951,
       "data": {
-        "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
+        "session": "s_0623f76c81c14ac28f9e6160026016a7",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_65d0225467614a99836fecebada9917b",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.0005072079948149621,
+      "id": "evt_c2d044791736461e82393c0bb7c22dc7",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.0005168330098967999,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "error",
-      "id": "evt_8b87ee1e3e12453dbb81c8bcd2d63f2f",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.00205425001331605,
+      "id": "evt_447ba0f7c0954bf38536c5df4e0ca967",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.0014701249892823398,
       "data": {
         "code": "instant",
         "message": "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Freefall sees."
@@ -127,9 +129,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_070b1a1945bc4ca786138e0e45688a62",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.002190416998928413,
+      "id": "evt_4320c7f76fb94c7a815c26bc202d8be5",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.001622290990781039,
       "data": {
         "task_id": 1,
         "title": "click",
@@ -142,9 +144,9 @@
     },
     {
       "type": "error",
-      "id": "evt_6d138e8b0804495180d6083eb9809176",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.30373387498548254,
+      "id": "evt_5c9cb203f851421480525ecd1b54093e",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.30340883298777044,
       "data": {
         "code": "instant",
         "message": "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Freefall sees."
@@ -152,9 +154,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_fb16b336e2fa4499a16d1a1e9563ebc8",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.30379391700262204,
+      "id": "evt_ec2ddd21a3fa4cc59f0fca22175c9d47",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.30356616599601693,
       "data": {
         "task_id": 2,
         "title": "double click",
@@ -167,9 +169,9 @@
     },
     {
       "type": "error",
-      "id": "evt_b251265ecbd4431db6fea6c4ea14b5cd",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.6042434170085471,
+      "id": "evt_5fe1a576fcc94c9ba19f1df2f161901a",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.6049965829879511,
       "data": {
         "code": "instant",
         "message": "Point at what to click, then hold the talk keys and say “click”: the pointer is not over the screen Freefall sees."
@@ -177,9 +179,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_02b21cc80cd94295acb4f3f56a245943",
-      "session": "s_e8743926c0f54a13b8c0bf799f9b77c4",
-      "ts": 0.6042970000125933,
+      "id": "evt_d9755381e4ff49b981530ba4a608526c",
+      "session": "s_0623f76c81c14ac28f9e6160026016a7",
+      "ts": 0.60505241600913,
       "data": {
         "task_id": 3,
         "title": "right click",
@@ -191,5 +193,6 @@
       }
     }
   ],
-  "model_calls": []
+  "model_calls": [],
+  "decisions": []
 }

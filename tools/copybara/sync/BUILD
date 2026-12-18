@@ -41,3 +41,11 @@ test_suite(
     name = "copybara_sync_lib_test",
     tests = [":sync_test"],
 )
+
+# The sources, for //packages/pycompat/vitruvian-pycompat:rustc_build_test:
+# _copybara-export.yaml builds this tool with plain rustc, no Bazel.
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
+)

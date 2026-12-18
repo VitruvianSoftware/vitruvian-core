@@ -120,6 +120,9 @@ jobs:
           # whether this change touched a dependency manifest, which decides
           # block-vs-report when advisories are found. See tools/osv-scan.
           fetch-depth: 0
+          # Treeless (blob:none): this job runs on schedule/dispatch only, where
+          # no diff base resolves, so it scans the checkout and nothing else.
+          filter: blob:none
 
       # Shared with actionlint, gitops-validate, chart-render and
       # vitruvian-slack-mcp-image: .github/actions/install-pinned-tool.
@@ -164,6 +167,9 @@ jobs:
           persist-credentials: false
           # The scan range is resolved against the merge-base / before-rev.
           fetch-depth: 0
+          # Treeless (blob:none): gitleaks reads only the patches of the commits
+          # in the scan range, and git batch-fetches those blobs on demand.
+          filter: blob:none
 
       # Skipped on the nightly schedule: this gate is DIFF-scoped, and a schedule
       # run has no diff base at all (both vars below resolve empty), so it would

@@ -771,8 +771,11 @@ impl Model {
             parts.extend(last["parts"].as_array().cloned().unwrap_or_default());
             last["parts"] = Value::Array(parts);
         }
-        let mut generation = json!({"maxOutputTokens": max_tokens, "temperature": 0.2});
         let planned = thinking.lock().unwrap().clone();
+        let mut generation = json!({
+            "maxOutputTokens": gemini_output_budget(u64::from(max_tokens), planned.as_ref()),
+            "temperature": 0.2,
+        });
         if let Some(t) = &planned {
             generation["thinkingConfig"] = t.clone();
         }
@@ -1025,6 +1028,27 @@ fn b64(f: &Frame) -> String {
 
 pub(crate) fn data_url(f: &Frame) -> String {
     format!("data:image/jpeg;base64,{}", b64(f))
+}
+
+/// Gemini counts thinking tokens against maxOutputTokens: with a budget below
+/// what a thinking model spent it returned no text (MAX_TOKENS). A model that
+/// may think gets this much room on top of the turn's own max_tokens
+/// (gemini.py `THINKING_HEADROOM`); unused room costs nothing.
+const GEMINI_THINKING_HEADROOM: u64 = 2048;
+/// The lowest output cap among current Gemini models (`MAX_OUTPUT_CAP`).
+const GEMINI_MAX_OUTPUT_CAP: u64 = 32768;
+
+/// gemini.py `output_budget`: maxOutputTokens for a turn of `max_tokens`
+/// visible tokens. No headroom when thinking is off (thinkingBudget 0) or
+/// minimal; otherwise the model may think, at the level asked or its own.
+fn gemini_output_budget(max_tokens: u64, thinking: Option<&Value>) -> u64 {
+    if let Some(t) = thinking
+        && (t.get("thinkingBudget").and_then(Value::as_i64) == Some(0)
+            || t.get("thinkingLevel").and_then(Value::as_str) == Some("minimal"))
+    {
+        return max_tokens;
+    }
+    max_tokens.max((max_tokens + GEMINI_THINKING_HEADROOM).min(GEMINI_MAX_OUTPUT_CAP))
 }
 
 #[cfg(test)]

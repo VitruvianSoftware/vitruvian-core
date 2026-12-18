@@ -6,17 +6,29 @@
   "description": {
     "en": "Preview of a screen agent for your Mac, built on the open-source Freefall project: type what to do and Pilot plans it with a model and acts through Vitruvian Atrium, in Dry run, Background or Drive."
   },
-  "version": "0.1.9",
+  "version": "0.1.10",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",
   "icon": "scope",
   "uses": [
     "notify",
-    "open"
+    "open",
+    "storage"
   ],
   "contributes": {
     "commands": [
+      {
+        "id": "talk",
+        "title": {
+          "en": "Pilot: Talk"
+        },
+        "icon": "mic",
+        "surfaces": [
+          "commandBar",
+          "shortcut"
+        ]
+      },
       {
         "id": "checkScreen",
         "title": {
@@ -90,5 +102,22 @@
   "runtime": {
     "kind": "external",
     "exec": "bin/tool"
-  }
+  },
+  "preferences": [
+    {
+      "id": "mode",
+      "type": "string",
+      "default": "dry-run"
+    },
+    {
+      "id": "targetApp",
+      "type": "string",
+      "default": ""
+    },
+    {
+      "id": "model",
+      "type": "string",
+      "default": "ollama:gemma4:26b"
+    }
+  ]
 }

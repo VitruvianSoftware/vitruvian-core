@@ -14,7 +14,7 @@
     {
       "type": "session.create",
       "data": {
-        "client": "Freefall.app/0.2",
+        "client": "Freefall.app/0.3",
         "displays": [
           {
             "id": 1,
@@ -41,7 +41,7 @@
     {
       "type": "media.frame.meta",
       "id": "evt_c2",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
+      "session": "s_090f72185e03498ca74c395882247d67",
       "ts": 0.1,
       "data": {
         "seq": 17,
@@ -55,7 +55,7 @@
     {
       "type": "client.state",
       "id": "evt_c3",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
+      "session": "s_090f72185e03498ca74c395882247d67",
       "ts": 0.1,
       "data": {
         "held": [],
@@ -69,7 +69,7 @@
     {
       "type": "input.text.append",
       "id": "evt_c4",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
+      "session": "s_090f72185e03498ca74c395882247d67",
       "ts": 0.1,
       "data": {
         "text": "click the button"
@@ -79,31 +79,32 @@
   "brain": [
     {
       "type": "session.created",
-      "id": "evt_4d903f23664849358600dbae8796a96c",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.00026895798509940505,
+      "id": "evt_8b8af17e500948ffa1828582aeaa1e31",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.00020012498134747148,
       "data": {
-        "session": "s_a87e70b6c4554cf09e48e502b341b673",
+        "session": "s_090f72185e03498ca74c395882247d67",
         "brain": "freefall/0.2",
         "provider": "fake:script",
         "decider": "fake",
+        "stt": "fake:search",
         "voice_local": false
       }
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_7d393793964b4f35bb53d8fee19e78c6",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.00029887500568293035,
+      "id": "evt_5fae87540f7545a697359445b28a7d0b",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.00022433398407883942,
       "data": {
         "label": "Listening"
       }
     },
     {
       "type": "task.updated",
-      "id": "evt_66abc9a9665143f982131a65461754fe",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.0009170830016955733,
+      "id": "evt_9c8685610db047f2b3eab00f88825540",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.0007447499956469983,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -114,18 +115,18 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_6056b1f15a7e44de8356f5cc6a692b93",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.0009517910075373948,
+      "id": "evt_d270a83f5ada43e4ba057ef1a530523b",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.0007783749897498637,
       "data": {
         "label": "Thinking"
       }
     },
     {
       "type": "error",
-      "id": "evt_782e6f29a3c14c50bc73fb135437ae74",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.002561832981882617,
+      "id": "evt_ef9fc51dd70946479f1bcee53c153433",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.0032369169930461794,
       "data": {
         "code": "error",
         "message": "Model call failed (fake:script): the model server could not read the model's reply twice in a row, so the task stopped (ollama error: qwen tool call parsing failed). Try again, or pick another model."
@@ -133,9 +134,9 @@
     },
     {
       "type": "task.updated",
-      "id": "evt_458f4778dae1462fbcbcf4606a126258",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.0026415409811306745,
+      "id": "evt_3d98e4396bce47748d52e48e86002ef7",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.003333000000566244,
       "data": {
         "task_id": 1,
         "title": "click the button",
@@ -148,9 +149,9 @@
     },
     {
       "type": "computer.label.updated",
-      "id": "evt_a113f1a71b1442e89f23589b42fd5e17",
-      "session": "s_a87e70b6c4554cf09e48e502b341b673",
-      "ts": 0.0026576249802019447,
+      "id": "evt_517df0cbc2f847ff845fe9bcf0280317",
+      "session": "s_090f72185e03498ca74c395882247d67",
+      "ts": 0.0033491249778307974,
       "data": {
         "label": "Listening"
       }
@@ -197,5 +198,6 @@
         }
       ]
     }
-  ]
+  ],
+  "decisions": []
 }

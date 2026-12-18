@@ -1846,7 +1846,7 @@
     {
       "platform": "macos",
       "text": "$'\\x73'h -c id",
-      "rule": null
+      "rule": ["confirm", "types text spelled in escape codes"]
     },
     {
       "platform": "macos",
@@ -2011,7 +2011,7 @@
     {
       "platform": "windows",
       "text": "$'\\x73'h -c id",
-      "rule": null
+      "rule": ["confirm", "types text spelled in escape codes"]
     },
     {
       "platform": "windows",
