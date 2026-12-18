@@ -163,6 +163,12 @@ fn still_queued_keeps_waiting_and_shows_the_position() {
         run.stdout, run.stderr
     );
     assert!(run.stdout.contains("position 7"), "{}", run.stdout);
+    // Behind the head it only reports, and says to leave the PR queued.
+    assert!(
+        run.stdout.contains("do not dequeue or re-enqueue it"),
+        "{}",
+        run.stdout
+    );
 }
 
 #[test]

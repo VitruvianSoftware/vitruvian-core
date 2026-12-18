@@ -266,6 +266,10 @@ Run every change to completion — an unmerged branch is unfinished work, not a 
    `pr-enqueue` refuses a held PR, including one a release gate holds (`dev-deploy-red`,
    `beta-not-built`): that gate re-arms it itself once its condition clears. `pr-unhold <pr#>` removes the label only; run `pr-enqueue`
    again when it should land.
+   **Don't dequeue or re-enqueue a PR that is waiting behind the head; let the queue decide.**
+   Each removal rebuilds every merge group behind it, and a red check there ejects nothing until
+   the PR reaches the head or its own group fails. `pr-hold` refuses such a PR unless
+   `--force --reason "..."` (posted on the PR).
    **Never merge past the merge queue.** No `gh pr merge --admin`, no direct merge through the
    API, no push to `main`. If the queue removes your PR, a check failed on the queue's trial
    commit (your change plus the latest `main`); that run is under Actions, not on the PR's Checks
