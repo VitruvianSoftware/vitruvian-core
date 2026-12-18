@@ -105,6 +105,15 @@ pub const STEP_DONE: Question = Question {
     instructions: STEP_DONE_INSTRUCTIONS,
 };
 
+/// `decide.base.needs_replan()`: the replan watch's question.
+pub const NEEDS_REPLAN: Question = Question {
+    name: "needs_replan",
+    kind: Kind::Predicate,
+    instructions: "Given the latest screenshot and the plan in the text, is the plan stale \
+(the screen changed in a way that makes the remaining steps wrong, e.g. a \
+dialog, error, login wall or a different app appeared)?",
+};
+
 /// Why a decider gave no answer.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DecideError {
@@ -182,7 +191,9 @@ impl Decider for Local {
     ) -> Result<Option<Value>, DecideError> {
         Ok(Some(match q.kind {
             Kind::Score(levels) => json!(local::risk_level(text, levels)),
-            // Nothing offline can judge a screenshot: even odds.
+            // Nothing offline can judge a screenshot: even odds, and a plan
+            // rarely goes stale.
+            Kind::Predicate if q.name == NEEDS_REPLAN.name => json!(0.1),
             Kind::Predicate => json!(0.5),
         }))
     }
@@ -204,6 +215,8 @@ pub struct Asked {
 pub struct Fake {
     pub score: Value,
     pub done: Value,
+    /// The replan watch's answer (0.5 by default, below its threshold).
+    pub replan: Value,
     pub asked: std::sync::Mutex<Vec<Asked>>,
 }
 
@@ -225,6 +238,9 @@ impl Fake {
         if let Some(v) = answers.get(STEP_DONE.name) {
             f.done = v.clone();
         }
+        if let Some(v) = answers.get(NEEDS_REPLAN.name) {
+            f.replan = v.clone();
+        }
         f
     }
 
@@ -238,6 +254,7 @@ impl Default for Fake {
         Fake {
             score: json!(0.0),
             done: json!(0.5),
+            replan: json!(0.5),
             asked: std::sync::Mutex::new(vec![]),
         }
     }
@@ -261,6 +278,7 @@ impl Decider for Fake {
         });
         Ok(Some(match q.kind {
             Kind::Score(_) => self.score.clone(),
+            Kind::Predicate if q.name == NEEDS_REPLAN.name => self.replan.clone(),
             Kind::Predicate => self.done.clone(),
         }))
     }
