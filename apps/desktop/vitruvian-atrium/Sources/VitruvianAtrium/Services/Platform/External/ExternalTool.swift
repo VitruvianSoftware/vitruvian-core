@@ -400,7 +400,8 @@ package final class ExternalTool: HostedTool {
     /// asked of it, or by it, for a while. One that starts with the app
     /// keeps running.
     private func restartIdleTimer() {
-        guard !startsAtLaunch, openPanels.isEmpty, link?.state == .ready else { return }
+        guard !startsAtLaunch, openPanels.isEmpty else { return }
+        guard link?.state == .ready else { return }
         idleTimer?.cancel()
         let timeout = lowPower ? limits.lowPowerIdleStop : limits.idleStop
         idleTimer = clock.after(timeout) { [weak self] in
