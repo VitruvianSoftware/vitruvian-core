@@ -668,24 +668,127 @@ fn queued_misses_on_300_or_more_changed_files() {
     );
 }
 
+// --- queued: a main-only cache key moved (hit-cache-key)
+
+#[track_caller]
+fn assert_hit_cache_key(o: &Output, what: &str) {
+    assert!(
+        o.code == 0
+            && said(o, "verdict=hit-cache-key")
+            && said(o, "skip_mac=true")
+            && said(o, "run=300"),
+        "{what}: got {o:?}"
+    );
+}
+
+#[track_caller]
+fn assert_no_mac_skip(o: &Output, what: &str) {
+    assert!(
+        !o.stdout.contains("skip_mac="),
+        "{what}: printed skip_mac: {o:?}"
+    );
+}
+
+/// The tree matches and the push moved a key of a cache Presubmit or CI saves
+/// on main: those jobs still run (it is not "hit"), the macOS ones do not.
 #[test]
-fn queued_misses_when_the_push_changed_a_file_a_main_only_cache_is_keyed_on() {
+fn a_tree_match_that_moved_a_main_only_cache_key_skips_only_the_mac_jobs() {
     for f in [
         "MODULE.bazel",
-        "MODULE.bazel.lock",
-        ".bazelversion",
-        ".bazelrc",
+        "go.mod",
         "go.sum",
         "apps/cli/vitruvian-devx/go.mod",
-        "go.work.sum",
-        ".xcode-version",
+        "apps/cli/vitruvian-devx/go.sum",
         "apps/cli/vitruvian-devx/.golangci.yml",
+        "apps/web/oauth-user-inspector/infra/app/go.sum",
+        "infrastructure/pulumi/platform/dev-local/go.sum",
+        "packages/pulumi/examples/foundation/go.sum",
     ] {
         let q = Queued::new();
         q.changed(&["docs/a.md", f]);
         q.queue_runs(&q.matching(300));
-        assert_miss(&q.run(&[]), &format!("the push changed {f}"));
+        let o = q.run(&[]);
+        assert_hit_cache_key(&o, &format!("the push changed {f}"));
+        assert!(o.stdout.contains(f), "the reason does not name {f}: {o:?}");
     }
+}
+
+/// The 8:20 PM push of 2026-12-17 (Presubmit run 50223943610) moved only
+/// MODULE.bazel.lock among these. Each file here keys no cache that Presubmit
+/// or CI saves: MODULE.bazel.lock and .bazelversion only the repository cache,
+/// go.work(.sum) and the other go.sum files only the bazel-gomod cache, both
+/// saved by bazel-repo-cache.yaml alone, on its own push trigger; .bazelrc
+/// and .xcode-version no key at all. A tree match is a plain hit.
+#[test]
+fn files_no_main_only_cache_of_these_workflows_is_keyed_on_do_not_stop_a_hit() {
+    for f in [
+        "MODULE.bazel.lock",
+        ".bazelversion",
+        ".bazelrc",
+        ".xcode-version",
+        "go.work",
+        "go.work.sum",
+        "apps/desktop/vitruvian-courier/engine/go.sum",
+        "apps/mcp/vitruvian-tesla-mcp/go.mod",
+        "packages/vitruvian-sdk/samples/hello-go/go.mod",
+        "tools/crates/hub/Cargo.toml",
+    ] {
+        let q = Queued::new();
+        q.changed(&["docs/a.md", f]);
+        q.queue_runs(&q.matching(300));
+        let o = q.run(&[]);
+        assert!(
+            said(&o, "verdict=hit") && said(&o, "run=300"),
+            "the push changed {f}: {o:?}"
+        );
+        assert_no_mac_skip(&o, f);
+    }
+}
+
+/// The tree comes first: a cache key that moved never turns a run on other
+/// code, or no run at all, into anything but a miss.
+#[test]
+fn a_moved_cache_key_without_a_tree_match_is_a_plain_miss() {
+    let q = Queued::new();
+    q.changed(&["MODULE.bazel", "MODULE.bazel.lock"]);
+    q.queue_runs(&Queued::queue_run(
+        300,
+        OTHER_TREE,
+        "merge_group",
+        "success",
+        "o/r",
+        ".github/workflows/presubmit.yaml",
+    ));
+    let o = q.run(&[]);
+    assert_miss(&o, "the queue tested different code");
+    assert_no_mac_skip(&o, "tree mismatch");
+    q.queue_runs("");
+    let o = q.run(&[]);
+    assert_miss(&o, "no queue run at all");
+    assert_no_mac_skip(&o, "no queue run");
+}
+
+/// A tree match whose changed files cannot be read is a miss, never a skip.
+#[test]
+fn a_tree_match_whose_changed_files_cannot_be_read_is_a_miss() {
+    let q = Queued::new();
+    q.queue_runs(&q.matching(300));
+    let o = q.run(&[]);
+    assert_miss(&o, "no compare answer");
+    assert_no_mac_skip(&o, "no compare answer");
+    q.compare("not json");
+    let o = q.run(&[]);
+    assert_miss(&o, "a compare answer that is not JSON");
+    assert_no_mac_skip(&o, "bad compare answer");
+}
+
+#[test]
+fn cache_key_regex_still_overrides_the_list() {
+    let q = Queued::new();
+    q.changed(&["docs/a.md", "MODULE.bazel.lock"]);
+    q.queue_runs(&q.matching(300));
+    let o = q.run(&[("CACHE_KEY_REGEX", "^MODULE\\.bazel\\.lock$")]);
+    assert_hit_cache_key(&o, "MODULE.bazel.lock named by CACHE_KEY_REGEX");
 }
 
 #[test]
@@ -751,6 +854,81 @@ fn every_ci_yaml_job_skips_on_a_hit_and_runs_when_the_lookup_is_skipped() {
         count >= 10,
         "read only {count} ci.yaml jobs; the parser is out of date"
     );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// --- the macOS jobs skip on skip_mac, and only they do
+
+fn is_mac_job(text: &str) -> bool {
+    text.lines().any(|l| {
+        let l = l.trim_start();
+        l.starts_with("runs-on: xcode") || l.starts_with("runs-on: macos")
+    })
+}
+
+/// Every macOS unit in Presubmit is off exactly when a successful plan says
+/// skip_mac == 'true', and no Linux unit reads it, so the Linux units that save
+/// main-only caches still run on hit-cache-key. The plan job's output is true
+/// only for skip_mac=true, so an empty or broken lookup runs every macOS unit.
+#[test]
+fn presubmit_skips_mac_units_and_only_them_on_skip_mac() {
+    let p = std::fs::read_to_string(".github/workflows/presubmit.yaml").unwrap();
+    let plan = workflow_job_text(&p, "plan");
+    assert!(
+        plan.contains("\n      skip_mac: ${{ steps.queued.outputs.skip_mac == 'true' }}\n"),
+        "plan's skip_mac output must be exactly skip_mac == 'true':\n{plan}"
+    );
+    let clause = "!(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true')";
+    let (mut mac, mut linux) = (0, 0);
+    let mut bad = Vec::new();
+    for j in workflow_jobs(&p) {
+        if !j.id.starts_with("unit-") {
+            continue;
+        }
+        let text = workflow_job_text(&p, &j.id);
+        if is_mac_job(&text) {
+            mac += 1;
+            if !j.cond.contains(clause) {
+                bad.push(format!("{} (macOS) does not skip on skip_mac", j.id));
+            }
+        } else {
+            linux += 1;
+            if j.cond.contains("skip_mac") {
+                bad.push(format!("{} (Linux) reads skip_mac", j.id));
+            }
+        }
+    }
+    assert!(
+        mac >= 5 && linux >= 10,
+        "read {mac} macOS and {linux} Linux units"
+    );
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// In CI only macos-build reads mac_skip, and queued sets it true only for
+/// skip_mac=true.
+#[test]
+fn ci_yaml_skips_only_macos_build_on_mac_skip() {
+    let ci = std::fs::read_to_string(".github/workflows/ci.yaml").unwrap();
+    let q = workflow_job_text(&ci, "queued");
+    assert!(
+        q.contains("\n      mac_skip: ${{ steps.lookup.outputs.skip_mac == 'true' }}\n"),
+        "queued's mac_skip output must be exactly skip_mac == 'true':\n{q}"
+    );
+    let mut bad = Vec::new();
+    let mut seen = false;
+    for j in workflow_jobs(&ci) {
+        let reads = j.cond.contains("needs.queued.outputs.mac_skip != 'true'");
+        if j.id == "macos-build" {
+            seen = true;
+            if !reads {
+                bad.push("macos-build does not skip on mac_skip".to_string());
+            }
+        } else if j.cond.contains("mac_skip") {
+            bad.push(format!("{} reads mac_skip", j.id));
+        }
+    }
+    assert!(seen, "no macos-build job in ci.yaml");
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 

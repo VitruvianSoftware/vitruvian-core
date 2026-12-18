@@ -44,6 +44,7 @@ jobs:
       units: ${{ steps.plan.outputs.units }}
       degraded: ${{ steps.plan.outputs.degraded }}
       tree: ${{ steps.fastpass.outputs.tree }}
+      skip_mac: ${{ steps.queued.outputs.skip_mac == 'true' }}
     permissions:
       contents: read
       actions: read
@@ -607,7 +608,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 30
     needs: [plan, unit-vitruvian-code-src]
-    if: ${{ always() && !cancelled() && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-code-macos')) }}
+    if: ${{ always() && !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.skip_mac == 'true') && (needs.plan.result != 'success' || contains(fromJSON(needs.plan.outputs.units || '[]'), 'vitruvian-code-macos')) }}
     env:
       BUILDBUDDY_API_KEY: ${{ secrets.BUILDBUDDY_API_KEY }}
     steps:
