@@ -21,5 +21,13 @@
 //! //tools/ci:flaky_record -- see lib.rs.
 
 fn main() {
-    std::process::exit(flaky_record::run());
+    let mode = std::env::args().nth(1);
+    std::process::exit(match mode.as_deref() {
+        None => flaky_record::run(),
+        Some("nightly") => flaky_record::run_nightly(),
+        Some(other) => {
+            eprintln!("flaky_record: unknown mode '{other}' (none: a merge-queue run; nightly: the quarantined tests)");
+            2
+        }
+    });
 }

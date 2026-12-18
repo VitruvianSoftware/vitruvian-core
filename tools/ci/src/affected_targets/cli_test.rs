@@ -415,10 +415,11 @@ fn only_a_merge_queue_run_retries_a_failing_test() {
 }
 
 /// A change to a Pulumi project alone leaves build-test only go-module-cache
-/// tests, which the skip removes: Bazel exits 4. That ends green with a
-/// notice, on either plan, instead of a full sweep or a red job.
+/// tests, which the skip removes: Bazel exits 4. So does a change whose only
+/// tests are quarantined. That ends green with a notice, on either plan,
+/// instead of a full sweep or a red job.
 #[test]
-fn only_go_module_cache_tests_affected_ends_green_without_a_sweep() {
+fn only_go_module_cache_or_quarantined_tests_affected_ends_green_without_a_sweep() {
     for (plan, env) in [(MAP_PLAN, true), (LIVE_PLAN, false)] {
         let c = Case::new();
         let map = c.work.join("map.json");
@@ -432,13 +433,13 @@ fn only_go_module_cache_tests_affected_ends_green_without_a_sweep() {
         assert!(!swept(&r), "swept: {}", r.calls);
         assert!(
             r.out
-                .contains("the only affected tests are tagged go-module-cache"),
+                .contains("the only affected tests are tagged go-module-cache (each runs in its own presubmit unit with the warm Go module cache) or quarantine"),
             "{}",
             r.out
         );
         let q = r.lines_starting("query ").join("\n");
         assert!(
-            q.contains("attr(tags, \"go-module-cache\", tests(set("),
+            q.contains(r#"attr(tags, "[\[ ](go-module-cache|quarantine)[,\]]", tests(set("#),
             "{q}"
         );
     }

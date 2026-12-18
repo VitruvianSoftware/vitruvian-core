@@ -159,6 +159,27 @@ impl Fr {
             .go();
         Ran { o, log: read(&log) }
     }
+    /// `flaky_record nightly` over the given `bazel test --config=quarantine`
+    /// output.
+    fn go_nightly(&self, bazel_log: &str) -> Ran {
+        let log = self.dir.join("gh.log");
+        write(&log, "");
+        let bazel = self.dir.join("quarantine.log");
+        write(&bazel, bazel_log);
+        let o = Run::new(&bin("BIN"))
+            .arg("nightly")
+            .path_first(&self.dir.join("bin"))
+            .env("FAKE_GH_LOG", &log)
+            .env("FX", self.dir.join("fx"))
+            .env("REPO", "o/r")
+            .env("RUN_ID", "77")
+            .env("RUN_URL", "https://github.com/o/r/actions/runs/77")
+            .env("LOG", &bazel)
+            .env("FLAKY_RECORD_NOW", "1797573600")
+            .env("GITHUB_STEP_SUMMARY", self.dir.join("summary.md"))
+            .go();
+        Ran { o, log: read(&log) }
+    }
 }
 
 #[test]
@@ -373,4 +394,125 @@ fn the_workflow_watches_the_runs_that_retry() {
         "Presubmit retries",
     );
     assert_has(&presubmit, "name: Presubmit\n", "the workflow name");
+}
+
+// --- nightly: the quarantined tests ------------------------------------------
+
+/// What `bazel test --config=quarantine //...` prints for two quarantined
+/// tests run five times each, as the step log holds it.
+const NIGHTLY: &str = "(06:40:00) INFO: Found 2 test targets...\n\
+    //a:fixed_test           \u{1b}[32mPASSED\u{1b}[0m in 0.4s\n\
+      Stats over 5 runs: max = 0.4s, min = 0.1s, avg = 0.2s, dev = 0.1s\n\
+    //a:still_test           \u{1b}[31mFAILED\u{1b}[0m in 2 out of 5 in 3.0s\n\
+    Executed 2 out of 2 tests: 1 test passes and 1 fails locally.\n";
+
+#[test]
+fn each_quarantined_tests_result_goes_on_its_issue() {
+    let f = Fr::new();
+    f.fx(
+        "issues",
+        "8\tFlaky test: //a:fixed_test\n9\tFlaky test: //a:still_test\n",
+    );
+    let r = f.go_nightly(NIGHTLY);
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    // The fake keeps the last comment; both were posted, one per test.
+    assert_eq!(r.calls("issue comment"), 2, "{}", r.show());
+    assert_eq!(r.calls("issue create"), 0, "{}", r.show());
+    assert!(
+        r.log.contains("issue comment 8 -R o/r --body"),
+        "{}",
+        r.show()
+    );
+    assert_eq!(f.fx_read("commented.n"), "9", "{}", r.show());
+    let c = f.fx_read("commented.body");
+    assert_has(&c, "<!-- flaky-record nightly=77 -->", "the nightly marker");
+    assert_has(
+        &c,
+        "Nightly quarantine run, 2026-12-18 ([run](https://github.com/o/r/actions/runs/77)): `//a:still_test` failed 2 of 5 runs.",
+        "the result",
+    );
+    assert_has(
+        &r.o.stdout,
+        "//a:fixed_test: passed all 5 runs; posted on #8",
+        "the other result",
+    );
+}
+
+#[test]
+fn a_quarantined_test_without_an_issue_gets_one() {
+    let f = Fr::new();
+    let r = f.go_nightly(NIGHTLY);
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(r.calls("issue create"), 2, "{}", r.show());
+    let b = f.fx_read("created.body");
+    assert_has(&b, "`//a:still_test` is quarantined", "why it was filed");
+    assert_has(&b, "failed 2 of 5 runs", "the result");
+    assert_has(&b, "by **2027-01-01**", "the deadline");
+}
+
+#[test]
+fn a_nightly_run_already_posted_posts_nothing() {
+    let f = Fr::new();
+    f.fx(
+        "issues",
+        "9\tFlaky test: //a:still_test\n8\tFlaky test: //a:fixed_test\n",
+    );
+    f.fx("issue", "filed earlier");
+    // A merge-queue run's marker is not this nightly run's.
+    f.fx(
+        "comments",
+        "<!-- flaky-record run=77 -->\n<!-- flaky-record nightly=77 -->\n",
+    );
+    let r = f.go_nightly(NIGHTLY);
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_eq!(
+        r.calls("issue comment") + r.calls("issue create"),
+        0,
+        "{}",
+        r.show()
+    );
+    assert_has(&r.o.stdout, "already posted on #", "why nothing was posted");
+}
+
+#[test]
+fn nothing_quarantined_is_green_and_a_log_without_results_is_red() {
+    let f = Fr::new();
+    let r =
+        f.go_nightly("(06:40:00) ERROR: No test targets were found, yet testing was requested\n");
+    assert_eq!(r.o.code, 0, "{}", r.show());
+    assert_has(&r.o.stdout, "nothing is quarantined", "the verdict");
+    assert_eq!(r.calls("issue "), 0, "{}", r.show());
+
+    let f = Fr::new();
+    let r = f.go_nightly("(06:40:00) ERROR: //a:BUILD: analysis of target failed\n");
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(&r.o.stderr, "holds no test result", "why the run is red");
+
+    let f = Fr::new();
+    f.fail("create");
+    let r = f.go_nightly(NIGHTLY);
+    assert_eq!(r.o.code, 1, "{}", r.show());
+    assert_has(&r.o.stderr, "could not post its result", "the failure");
+}
+
+/// The nightly sweep runs the quarantined tests and posts their results,
+/// and neither step can fail the sweep or file its P0 issue.
+#[test]
+fn the_sweep_runs_and_reports_the_quarantined_tests() {
+    let wf = read(workflows_dir().join("periodic-full-sweep.yaml"));
+    assert_has(&wf, "--config=quarantine //...", "the quarantine run");
+    assert_has(&wf, "tool: flaky_record", "the tool it builds");
+    assert_has(&wf, "\"$TOOL\" nightly", "the nightly mode");
+    let steps: Vec<&str> = wf.split("\n      - name: ").collect();
+    for name in [
+        "Run the quarantined tests",
+        "Post each quarantined test's result",
+    ] {
+        let step = steps
+            .iter()
+            .find(|s| s.starts_with(name))
+            .unwrap_or_else(|| panic!("no step {name:?}"));
+        assert_has(step, "continue-on-error: true", name);
+        assert_has(step, "if: ${{ !cancelled() }}", name);
+    }
 }

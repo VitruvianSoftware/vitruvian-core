@@ -207,7 +207,8 @@ pub fn issue_body(label: &str, seen: &[Seen], ctx: &Context, deadline: &str) -> 
          **What to do** ([flaky tests](https://github.com/VitruvianSoftware/vitruvian-core/blob/main/docs/engineering/flaky-tests.md)): \
          find the cause and fix the test, or delete it, by **{deadline}** (14 days). \
          The queue retries it meanwhile, so it does not block merges, but a test that flakes can hide a real failure. \
-         Each further flake is added below as a comment.\n\n\
+         If it cannot be fixed at once, quarantine it: tag it `quarantine` with a comment naming this issue; it then runs only nightly, \
+         with each result posted here. Each further flake is added below as a comment.\n\n\
          Filed by `//tools/ci:flaky_record`.\n",
         marker = marker(&ctx.run_id),
         where_ = where_seen(seen, ctx),
@@ -283,16 +284,15 @@ fn open_issue(repo: &str, title: &str) -> Result<Option<u64>, String> {
     }))
 }
 
-/// Whether issue `n` already records `run_id`, in its body or a comment.
-fn recorded(repo: &str, n: u64, run_id: &str) -> Result<bool, String> {
-    let mark = marker(run_id);
+/// Whether issue `n` already carries `mark`, in its body or a comment.
+fn recorded(repo: &str, n: u64, mark: &str) -> Result<bool, String> {
     let body = gh(&[
         "api",
         &format!("repos/{repo}/issues/{n}"),
         "--jq",
         ".body // \"\"",
     ])?;
-    if body.contains(&mark) {
+    if body.contains(mark) {
         return Ok(true);
     }
     let comments = gh(&[
@@ -302,7 +302,7 @@ fn recorded(repo: &str, n: u64, run_id: &str) -> Result<bool, String> {
         "--jq",
         ".[].body",
     ])?;
-    Ok(comments.contains(&mark))
+    Ok(comments.contains(mark))
 }
 
 pub fn run() -> i32 {
@@ -389,7 +389,7 @@ pub fn run() -> i32 {
         let title = issue_title(label);
         let outcome = match open_issue(&repo, &title) {
             Err(e) => Err(e),
-            Ok(Some(n)) => match recorded(&repo, n, &run_id) {
+            Ok(Some(n)) => match recorded(&repo, n, &marker(&run_id)) {
                 Err(e) => Err(e),
                 Ok(true) => Ok(format!("already recorded on #{n}")),
                 Ok(false) => gh(&[
@@ -432,6 +432,241 @@ pub fn run() -> i32 {
     }
     summary(&report);
     i32::from(failed || unread > 0)
+}
+
+// --- nightly: the quarantined tests ------------------------------------------
+
+/// What marks a nightly quarantine run as posted on an issue.
+pub fn nightly_marker(run_id: &str) -> String {
+    format!("<!-- flaky-record nightly={run_id} -->")
+}
+
+/// One test's result in Bazel's test summary.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outcome {
+    pub label: String,
+    /// Bazel's word for it: PASSED, FAILED, TIMEOUT, NO STATUS, ...
+    pub status: String,
+    /// "in N out of M": the runs that did not pass, and all runs.
+    pub failed: Option<u32>,
+    pub runs: Option<u32>,
+}
+
+/// The per-test results in a `bazel test` log, each test once, in order.
+/// A passing test's run count comes from the "Stats over N runs" line that
+/// follows it (`--runs_per_test`).
+pub fn outcomes(log: &str) -> Vec<Outcome> {
+    let lines: Vec<String> = log.lines().map(plain).collect();
+    let mut found: Vec<Outcome> = Vec::new();
+    for (i, line) in lines.iter().enumerate() {
+        let line = line.trim_start();
+        if !(line.starts_with("//") || line.starts_with('@')) {
+            continue;
+        }
+        let Some((label, rest)) = line.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix("(cached) ").unwrap_or(rest);
+        // The status: the upper-case words before " in ", "," or the end.
+        let end = rest
+            .find(|c: char| !(c.is_ascii_uppercase() || c == ' '))
+            .unwrap_or(rest.len());
+        let mut status = rest[..end].trim().to_string();
+        if let Some(s) = status.strip_suffix(" IN") {
+            status = s.to_string();
+        }
+        if ![
+            "PASSED",
+            "FAILED",
+            "FLAKY",
+            "TIMEOUT",
+            "NO STATUS",
+            "INCOMPLETE",
+            "REMOTE FAILURE",
+        ]
+        .iter()
+        .any(|w| status.starts_with(w))
+        {
+            continue;
+        }
+        let (mut failed, mut runs) = (None, None);
+        if let Some(at) = rest.find(" out of ") {
+            let before: Vec<&str> = rest[..at].split_whitespace().collect();
+            failed = before.last().and_then(|w| w.parse().ok());
+            runs = rest[at + 8..]
+                .split_whitespace()
+                .next()
+                .and_then(|w| w.parse().ok());
+        }
+        if runs.is_none() {
+            if let Some(next) = lines.get(i + 1) {
+                if let Some(at) = next.find("Stats over ") {
+                    runs = next[at + 11..]
+                        .split_whitespace()
+                        .next()
+                        .and_then(|w| w.parse().ok());
+                }
+            }
+        }
+        if !found.iter().any(|o| o.label == label) {
+            found.push(Outcome {
+                label: label.to_string(),
+                status,
+                failed,
+                runs,
+            });
+        }
+    }
+    found
+}
+
+/// The result in words: "passed all 5 runs", "failed 2 of 5 runs", ...
+pub fn in_words(o: &Outcome) -> String {
+    let of = |n: Option<u32>, verb: &str| match (n, o.runs) {
+        (Some(n), Some(r)) => format!("{verb} {n} of {r} runs"),
+        _ => verb.to_string(),
+    };
+    match o.status.as_str() {
+        "PASSED" => match o.runs {
+            Some(r) if r > 1 => format!("passed all {r} runs"),
+            _ => "passed".to_string(),
+        },
+        "FAILED" => of(o.failed, "failed"),
+        "TIMEOUT" => of(o.failed, "timed out in"),
+        "FLAKY" => of(o.failed, "was flaky, failed"),
+        "NO STATUS" => "did not run (NO STATUS: the build stopped before it)".to_string(),
+        s if s.starts_with("FAILED TO BUILD") => "failed to build".to_string(),
+        s => format!("ended {s}"),
+    }
+}
+
+/// The nightly comment on a quarantined test's open issue.
+pub fn nightly_comment(o: &Outcome, run_id: &str, run_url: &str, date: &str) -> String {
+    format!(
+        "{}\nNightly quarantine run, {date} ([run]({run_url})): `{}` {}.\n",
+        nightly_marker(run_id),
+        o.label,
+        in_words(o)
+    )
+}
+
+/// The issue for a quarantined test that has no open "Flaky test:" issue.
+pub fn nightly_issue_body(
+    o: &Outcome,
+    run_id: &str,
+    run_url: &str,
+    date: &str,
+    deadline: &str,
+) -> String {
+    format!(
+        "{marker}\n`{label}` is quarantined (Bazel tag `quarantine`), so no merge waits on it, but it had no open issue: this one tracks it.\n\n\
+         Nightly quarantine run, {date} ([run]({run_url})): {words}.\n\n\
+         **What to do** ([flaky tests](https://github.com/VitruvianSoftware/vitruvian-core/blob/main/docs/engineering/flaky-tests.md)): \
+         find the cause and fix the test, or delete it, by **{deadline}**; the fix removes the `quarantine` tag. \
+         Each nightly run adds its result below.\n\n\
+         Filed by `//tools/ci:flaky_record nightly`.\n",
+        marker = nightly_marker(run_id),
+        label = o.label,
+        words = in_words(o),
+    )
+}
+
+/// `flaky_record nightly`: post each quarantined test's result from the
+/// nightly `bazel test --config=quarantine //...` log ($LOG) on the test's
+/// "Flaky test:" issue, opening one when there is none. Exits 1 when the log
+/// holds no result and does not say nothing is quarantined, or a post fails.
+pub fn run_nightly() -> i32 {
+    let (Some(repo), Some(run_id), Some(log_path)) = (env("REPO"), env("RUN_ID"), env("LOG"))
+    else {
+        eprintln!("REPO, RUN_ID and LOG must be set");
+        return 1;
+    };
+    let run_url = env("RUN_URL")
+        .unwrap_or_else(|| format!("https://github.com/{repo}/actions/runs/{run_id}"));
+    let now = env("FLAKY_RECORD_NOW")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() as i64)
+        });
+    let log = match std::fs::read(&log_path) {
+        Ok(b) => String::from_utf8_lossy(&b).into_owned(),
+        Err(e) => {
+            eprintln!("cannot read {log_path}: {e}");
+            return 1;
+        }
+    };
+    let results = outcomes(&log);
+    if results.is_empty() {
+        if plain_text(&log).contains("No test targets were found") {
+            println!("flaky-record: nothing is quarantined");
+            summary("### Quarantined tests\n\nNothing is quarantined.\n");
+            return 0;
+        }
+        eprintln!("flaky-record: the quarantine run's log holds no test result; its build likely failed (see the step above)");
+        return 1;
+    }
+    let date = date_after(now, 0);
+    let deadline = date_after(now, 14);
+    let mark = nightly_marker(&run_id);
+    let mut failed = false;
+    let mut report = format!("### Quarantined tests, nightly run {date}\n\n");
+    for o in &results {
+        let title = issue_title(&o.label);
+        let outcome = match open_issue(&repo, &title) {
+            Err(e) => Err(e),
+            Ok(Some(n)) => match recorded(&repo, n, &mark) {
+                Err(e) => Err(e),
+                Ok(true) => Ok(format!("already posted on #{n}")),
+                Ok(false) => gh(&[
+                    "issue",
+                    "comment",
+                    &n.to_string(),
+                    "-R",
+                    &repo,
+                    "--body",
+                    &nightly_comment(o, &run_id, &run_url, &date),
+                ])
+                .map(|_| format!("posted on #{n}")),
+            },
+            Ok(None) => gh(&[
+                "issue",
+                "create",
+                "-R",
+                &repo,
+                "--title",
+                &title,
+                "--body",
+                &nightly_issue_body(o, &run_id, &run_url, &date, &deadline),
+            ])
+            .map(|url| format!("had no open issue; filed {}", url.trim())),
+        };
+        match outcome {
+            Ok(what) => {
+                println!("flaky-record: {}: {}; {what}", o.label, in_words(o));
+                report.push_str(&format!("- `{}`: {}; {what}\n", o.label, in_words(o)));
+            }
+            Err(e) => {
+                failed = true;
+                eprintln!("flaky-record: {}: could not post its result: {e}", o.label);
+                report.push_str(&format!(
+                    "- `{}`: {}; NOT posted ({})\n",
+                    o.label,
+                    in_words(o),
+                    e.replace('\n', " ")
+                ));
+            }
+        }
+    }
+    summary(&report);
+    i32::from(failed)
+}
+
+/// The whole log without timestamps and terminal escapes.
+fn plain_text(log: &str) -> String {
+    log.lines().map(plain).collect::<Vec<_>>().join("\n")
 }
 
 #[cfg(test)]
@@ -529,5 +764,66 @@ mod tests {
         );
         assert!(!c.contains("2027"), "{c}");
         assert_eq!(issue_title("//a:b"), "Flaky test: //a:b");
+    }
+
+    #[test]
+    fn reads_each_tests_result_from_a_nightly_log() {
+        let log = "2026-12-19T06:40:01.0000000Z //a:pass_test                \u{1b}[32mPASSED\u{1b}[0m in 0.4s\n\
+                   2026-12-19T06:40:01.1000000Z   Stats over 5 runs: max = 0.4s, min = 0.1s, avg = 0.2s, dev = 0.1s\n\
+                   2026-12-19T06:40:01.2000000Z //a:fail_test                \u{1b}[31mFAILED\u{1b}[0m in 2 out of 5 in 3.0s\n\
+                   2026-12-19T06:40:01.3000000Z //a:slow_test                TIMEOUT in 5 out of 5 in 300.0s\n\
+                   2026-12-19T06:40:01.4000000Z //a:broken_test              NO STATUS\n\
+                   2026-12-19T06:40:01.5000000Z //a:nobuild_test             FAILED TO BUILD\n\
+                   2026-12-19T06:40:01.6000000Z //a:one_test                 FAILED in 1.0s\n\
+                   2026-12-19T06:40:01.7000000Z //a:cached_test     (cached) PASSED in 0.1s\n\
+                   2026-12-19T06:40:01.8000000Z Executed 6 out of 7 tests: 1 test passes and 5 fail locally.\n";
+        let got: Vec<(String, String)> = outcomes(log)
+            .iter()
+            .map(|o| (o.label.clone(), in_words(o)))
+            .collect();
+        let want: Vec<(String, String)> = [
+            ("//a:pass_test", "passed all 5 runs"),
+            ("//a:fail_test", "failed 2 of 5 runs"),
+            ("//a:slow_test", "timed out in 5 of 5 runs"),
+            (
+                "//a:broken_test",
+                "did not run (NO STATUS: the build stopped before it)",
+            ),
+            ("//a:nobuild_test", "failed to build"),
+            ("//a:one_test", "failed"),
+            ("//a:cached_test", "passed"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn nightly_texts_carry_their_marker_and_result() {
+        let o = Outcome {
+            label: "//a:b".into(),
+            status: "FAILED".into(),
+            failed: Some(2),
+            runs: Some(5),
+        };
+        let c = nightly_comment(&o, "77", "https://example/runs/77", "2026-12-19");
+        assert_eq!(
+            c,
+            "<!-- flaky-record nightly=77 -->\nNightly quarantine run, 2026-12-19 ([run](https://example/runs/77)): `//a:b` failed 2 of 5 runs.\n"
+        );
+        let b = nightly_issue_body(
+            &o,
+            "77",
+            "https://example/runs/77",
+            "2026-12-19",
+            "2027-01-02",
+        );
+        assert!(
+            b.starts_with("<!-- flaky-record nightly=77 -->\n`//a:b` is quarantined"),
+            "{b}"
+        );
+        assert!(b.contains("by **2027-01-02**"), "{b}");
+        assert_ne!(nightly_marker("77"), marker("77"));
     }
 }
