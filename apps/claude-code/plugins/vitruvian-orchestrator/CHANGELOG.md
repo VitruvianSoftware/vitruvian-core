@@ -2,6 +2,13 @@
 
 All notable changes to the vitruvian-orchestrator Claude Code plugin are recorded here.
 
+## [0.2.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-claude-code-v0.2.2...vitruvian-orchestrator-claude-code-v0.2.3) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-orchestrator:** add standalone directory-plugin for Anthropic directory ([#6939](https://github.com/VitruvianSoftware/vitruvian-core/issues/6939)) ([1075da0](https://github.com/VitruvianSoftware/vitruvian-core/commit/1075da0ce8571ec6bdbc9dc74ca4d1af18346847))
+
 ## [0.2.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-orchestrator-claude-code-v0.2.1...vitruvian-orchestrator-claude-code-v0.2.2) (2026-12-07)
 
 
