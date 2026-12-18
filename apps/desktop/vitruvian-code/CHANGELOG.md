@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.59.0...vitruvian-code-v1.59.1) (2026-12-18)
+
+
+### Performance Improvements
+
+* **extensions:** eliminate idle CPU wakeups in code, remote-agent, and scribe ([#6838](https://github.com/VitruvianSoftware/vitruvian-core/issues/6838)) ([93a97e6](https://github.com/VitruvianSoftware/vitruvian-core/commit/93a97e612cebf345f1cd6e24f47ad342efe064c5))
+
 ## [1.59.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-code-v1.58.0...vitruvian-code-v1.59.0) (2026-12-12)
 
 

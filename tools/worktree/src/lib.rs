@@ -18,6 +18,7 @@
 // OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 // SOFTWARE.
 
+use std::collections::HashSet;
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, OpenOptions};
@@ -1581,46 +1582,112 @@ impl Context {
         }
     }
 
-    fn server_pids(&self, wt_path: &[u8], output_root: &[u8]) -> Vec<u8> {
+    fn live_server_bases(
+        &self,
+        wt_path: &[u8],
+        output_root: &[u8],
+    ) -> Result<Vec<(Vec<u8>, Vec<u8>)>, ()> {
         let h = self.md5_of(wt_path);
         if h.is_empty() {
-            return b"unknown(no md5 tool)".to_vec();
+            return Err(());
         }
-        let mut files = vec![bcat!(&self.bazel_root, "/", &h, "/server/server.pid.txt")];
+        let mut bases = vec![bcat!(&self.bazel_root, "/", &h)];
         if !output_root.is_empty() {
-            files.push(bcat!(output_root, "/", &h, "/server/server.pid.txt"));
+            bases.push(bcat!(output_root, "/", &h));
         }
-        let mut out = Vec::new();
-        for f in files {
-            let p = bytes_to_path(&f);
+        let mut live = Vec::new();
+        for base in bases {
+            let pid_file = bcat!(&base, "/server/server.pid.txt");
+            let p = bytes_to_path(&pid_file);
             if !p.is_file() {
                 continue;
             }
             let raw = fs::read(p).unwrap_or_default();
             let pid = comsub_bytes(&raw, &self.argv0, 172);
             if !pid.is_empty() && kill_check(&pid) {
-                out.extend_from_slice(&pid);
-                out.push(b'\n');
+                live.push((base, pid));
             }
+        }
+        Ok(live)
+    }
+
+    fn server_pids(&self, wt_path: &[u8], output_root: &[u8]) -> Vec<u8> {
+        let Ok(live) = self.live_server_bases(wt_path, output_root) else {
+            return b"unknown(no md5 tool)".to_vec();
+        };
+        let mut out = Vec::new();
+        for (_, pid) in live {
+            out.extend_from_slice(&pid);
+            out.push(b'\n');
         }
         trim_trailing_newlines(&out).to_vec()
     }
 
     fn stop_servers(&self, wt_path: &[u8], output_root: &[u8]) -> bool {
-        let mut pids = self.server_pids(wt_path, output_root);
-        if pids.is_empty() {
+        let bazel_bin = env::var_os("BAZEL_REAL")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| OsString::from("bazel"));
+        self.stop_servers_with_bazel(wt_path, output_root, &bazel_bin)
+    }
+
+    fn stop_servers_with_bazel(
+        &self,
+        wt_path: &[u8],
+        output_root: &[u8],
+        bazel_bin: &OsStr,
+    ) -> bool {
+        let live = match self.live_server_bases(wt_path, output_root) {
+            Ok(v) => v,
+            Err(()) => {
+                let _ = echo_err_ln!(
+                    &self.argv0,
+                    185,
+                    "worktree: cannot tell whether a Bazel server runs for ",
+                    wt_path,
+                    " (no md5 tool)"
+                );
+                return false;
+            }
+        };
+        if live.is_empty() {
             return true;
         }
-        if pids.starts_with(b"unknown") {
-            let _ = echo_err_ln!(
-                &self.argv0,
-                185,
-                "worktree: cannot tell whether a Bazel server runs for ",
-                wt_path,
-                " (no md5 tool)"
-            );
-            return false;
+
+        // Try graceful `bazel shutdown` first for each base with a live server,
+        // preferring BAZEL_REAL so we never re-enter tools/bazel or .bazelversion.
+        let shutdown_dir = if bytes_to_path(&self.repo).is_dir() {
+            bytes_to_os(&self.repo)
+        } else {
+            OsStr::new(".")
+        };
+        let mut seen_bases: HashSet<Vec<u8>> = HashSet::new();
+        for (base, _) in &live {
+            if !seen_bases.insert(base.clone()) {
+                continue;
+            }
+            let _ = Command::new(bazel_bin)
+                .current_dir(shutdown_dir)
+                .arg("--ignore_all_rc_files")
+                .arg("--connect_timeout_secs=5")
+                .arg(OsStr::from_bytes(&bcat!("--output_base=", base)))
+                .arg("shutdown")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
+
+        let mut pids = self.server_pids(wt_path, output_root);
+        if pids.is_empty() {
+            let _ = echo_ln!(
+                &self.argv0,
+                189,
+                "worktree: stopped the Bazel server(s) for ",
+                wt_path
+            );
+            return true;
+        }
+
         for pid in pids
             .split(|&b| b == b' ' || b == b'\t' || b == b'\n')
             .filter(|s| !s.is_empty())
@@ -3113,7 +3180,7 @@ impl Context {
 /// an idle server lives. With one dedicated server per worktree, Bazel's 3-hour
 /// idle default (`--max_idle_secs=10800`) let a fleet of worktrees leave dozens
 /// of idle servers holding tens of GB of memory next to whatever else the
-/// machine runs. 30 minutes survives a coffee break and stops the pile-up; the
+/// machine runs. 15 minutes survives short breaks and stops the pile-up; the
 /// analysis and output caches are on disk, so a reaped server only costs its
 /// next command a JVM cold start.
 fn worktree_rc_initial(output_root: &[u8]) -> Vec<u8> {
@@ -3125,9 +3192,9 @@ fn worktree_rc_initial(output_root: &[u8]) -> Vec<u8> {
          startup --output_user_root=",
         output_root,
         "\n\
-         # Idle servers here are reaped after 30 min (Bazel's default is 3 h); with one\n\
+         # Idle servers here are reaped after 15 min (Bazel's default is 3 h); with one\n\
          # server per worktree, the 3 h default let idle fleets pile up in memory.\n\
-         startup --max_idle_secs=1800\n"
+         startup --max_idle_secs=900\n"
     )
 }
 
@@ -3873,8 +3940,8 @@ mod tests {
         let rc = String::from_utf8(worktree_rc_initial(b"/root/wt")).unwrap();
         assert!(rc.contains("startup --output_user_root=/root/wt\n"), "{rc}");
         // One dedicated server per worktree × Bazel's 3 h idle default let idle
-        // servers pile up to tens of GB; the generated rc must cap it at 30 min.
-        assert!(rc.contains("startup --max_idle_secs=1800\n"), "{rc}");
+        // servers pile up to tens of GB; the generated rc must cap it at 15 min.
+        assert!(rc.contains("startup --max_idle_secs=900\n"), "{rc}");
         // The extra startup line must not disturb the output-root parser that
         // --remove/--prune use to find (and clean up) the worktree's server.
         assert_eq!(
@@ -4253,7 +4320,7 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
             )),
             "{rc}"
         );
-        assert!(rc.contains("startup --max_idle_secs=1800\n"), "{rc}");
+        assert!(rc.contains("startup --max_idle_secs=900\n"), "{rc}");
         assert!(
             rc.contains("build --remote_cache=grpcs://example.com\n"),
             "{rc}"
@@ -4417,7 +4484,7 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
             "startup --output_user_root={}\n",
             expected_root.display()
         )));
-        assert!(rc.contains("startup --max_idle_secs=1800\n"));
+        assert!(rc.contains("startup --max_idle_secs=900\n"));
         assert!(rc.contains("build --remote_cache=grpcs://example.com\n"));
         assert_eq!(
             fs::metadata(&rc_path).unwrap().permissions().mode() & 0o777,
@@ -4545,7 +4612,106 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
             .unwrap();
         assert!(out3.status.success());
         assert!(victim.is_dir());
+    }
 
+    fn test_context(root: &Path) -> Context {
+        Context {
+            argv0: b"worktree".to_vec(),
+            start_pwd: root.as_os_str().as_bytes().to_vec(),
+            here: root.as_os_str().as_bytes().to_vec(),
+            repo: root.as_os_str().as_bytes().to_vec(),
+            repo_name: b"repo".to_vec(),
+            wt_root: root.join("wts").as_os_str().as_bytes().to_vec(),
+            cache_root: root.join("cache").as_os_str().as_bytes().to_vec(),
+            bazel_root: root.join("bazel").as_os_str().as_bytes().to_vec(),
+            user: b"tester".to_vec(),
+            scratch_ttl_hours: b"24".to_vec(),
+            base_ref: b"origin/main".to_vec(),
+            landed_says: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_stop_servers_no_live_servers_returns_true() {
+        let base = std::env::temp_dir().join(format!("wt-stop-idle-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let ctx = test_context(&base);
+        assert!(ctx.stop_servers(
+            base.join("wt").as_os_str().as_bytes(),
+            base.join("out").as_os_str().as_bytes(),
+        ));
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn test_stop_servers_graceful_shutdown_and_sigterm_fallback() {
+        let root = std::env::temp_dir().join(format!("wt-stop-live-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let repo = root.join("repo");
+        let wt = root.join("wt");
+        let out_root = root.join("out");
+        fs::create_dir_all(&repo).unwrap();
+        fs::create_dir_all(&wt).unwrap();
+        let ctx = test_context(&repo);
+        let hash = ctx.md5_of(wt.as_os_str().as_bytes());
+        assert!(!hash.is_empty());
+
+        let output_base = out_root.join(OsStr::from_bytes(&hash));
+        let server_dir = output_base.join("server");
+        fs::create_dir_all(&server_dir).unwrap();
+        let pid_file = server_dir.join("server.pid.txt");
+
+        // 1. Graceful `bazel shutdown` invocation kills server PID cleanly.
+        let mut child1 = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid1 = child1.id();
+        fs::write(&pid_file, format!("{pid1}\n")).unwrap();
+        let reaper1 = std::thread::spawn(move || child1.wait());
+
+        let args_log = root.join("shutdown-args.txt");
+        let fake_bazel = root.join("fake-bazel");
+        let script = format!(
+            "#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > \"{}\"\nkill -TERM {}\n",
+            args_log.display(),
+            pid1
+        );
+        fs::write(&fake_bazel, script).unwrap();
+        fs::set_permissions(&fake_bazel, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(ctx.stop_servers_with_bazel(
+            wt.as_os_str().as_bytes(),
+            out_root.as_os_str().as_bytes(),
+            fake_bazel.as_os_str(),
+        ));
+        let _ = reaper1.join();
+        let logged = fs::read_to_string(&args_log).unwrap();
+        let lines: Vec<&str> = logged.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "--ignore_all_rc_files",
+                "--connect_timeout_secs=5",
+                &format!("--output_base={}", output_base.display()),
+                "shutdown",
+            ]
+        );
+
+        // 2. Fallback to SIGTERM when shutdown binary fails without stopping PID.
+        let mut child2 = Command::new("sleep").arg("30").spawn().unwrap();
+        let pid2 = child2.id();
+        fs::write(&pid_file, format!("{pid2}\n")).unwrap();
+        let reaper2 = std::thread::spawn(move || child2.wait());
+
+        let failing_bazel = root.join("failing-bazel");
+        fs::write(&failing_bazel, "#!/usr/bin/env bash\nexit 1\n").unwrap();
+        fs::set_permissions(&failing_bazel, fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert!(ctx.stop_servers_with_bazel(
+            wt.as_os_str().as_bytes(),
+            out_root.as_os_str().as_bytes(),
+            failing_bazel.as_os_str(),
+        ));
+        let _ = reaper2.join();
         let _ = fs::remove_dir_all(&root);
     }
 }

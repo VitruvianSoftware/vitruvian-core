@@ -203,3 +203,9 @@ exports_files(
     ["release_approvals.sh"],
     visibility = ["//tools/ci:__pkg__"],
 )
+
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//tools/deploy:__pkg__"],
+)

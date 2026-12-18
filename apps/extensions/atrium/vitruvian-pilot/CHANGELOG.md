@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.3...vitruvian-pilot-v0.1.4) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** the acting lock and the provider allow-list, as Freefall's safety does ([#6753](https://github.com/VitruvianSoftware/vitruvian-core/issues/6753)) ([2e240f1](https://github.com/VitruvianSoftware/vitruvian-core/commit/2e240f1ced158c27db146317de20f35838b98b42))
+
 ## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.2...vitruvian-pilot-v0.1.3) (2026-12-18)
 
 
