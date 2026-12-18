@@ -459,7 +459,7 @@ pub fn render_presubmit_workflow(
     b.push_str("            if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
     b.push_str("              cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
     b.push_str("            fi\n");
-    b.push_str("            if ! (bazel build \"${cache_flags[@]}\" //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan \"$planner\" && chmod +x \"$planner\") 2>/tmp/plan-build.err; then\n");
+    b.push_str("            if ! (bazel build ${cache_flags[@]+\"${cache_flags[@]}\"} //tools/pipeline/plan && cp -f bazel-bin/tools/pipeline/plan/plan \"$planner\" && chmod +x \"$planner\") 2>/tmp/plan-build.err; then\n");
     b.push_str(
         "              echo \"::warning::Could not build the planner; running every unit.\"\n",
     );
@@ -751,9 +751,9 @@ pub fn render_presubmit_workflow(
         b.push_str("            test_flags=(--flaky_test_attempts=2)\n");
         b.push_str("          fi\n");
         let targets_str = u.targets().join(" ");
-        b.push_str("          bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
+        b.push_str("          bazel test ${test_flags[@]+\"${test_flags[@]}\"} ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
-        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build \"${extra_flags[@]}\" \"${cache_flags[@]}\" ");
+        b.push_str(" || { rc=$?; if [ $rc -eq 4 ]; then bazel build ${extra_flags[@]+\"${extra_flags[@]}\"} ${cache_flags[@]+\"${cache_flags[@]}\"} ");
         b.push_str(&targets_str);
         b.push_str("; else exit $rc; fi; }\n");
 
@@ -778,7 +778,7 @@ pub fn render_presubmit_workflow(
                 let dest_dir = shell_quote(&format!(".pipeline-artifacts/{n}"));
                 let dest_dir_slash = shell_quote(&format!(".pipeline-artifacts/{n}/"));
                 b.push_str(&format!(
-                    "          cquery_out=$(bazel cquery \"${{extra_flags[@]}}\" \"${{cache_flags[@]}}\" --output=files {label})\n"
+                    "          cquery_out=$(bazel cquery ${{extra_flags[@]+\"${{extra_flags[@]}}\"}} ${{cache_flags[@]+\"${{cache_flags[@]}}\"}} --output=files {label})\n"
                 ));
                 b.push_str(&format!(
                     "          f=$(printf '%s\\n' \"$cquery_out\" | grep -E {pattern} || true)\n"
@@ -870,7 +870,9 @@ pub fn render_presubmit_workflow(
     b.push_str("          if [ -n \"${BUILDBUDDY_API_KEY:-}\" ]; then\n");
     b.push_str("            cache_flags=(--config=remotecache-ci \"--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}\")\n");
     b.push_str("          fi\n");
-    b.push_str("          bazel build \"${cache_flags[@]}\" //tools/pipeline/plan\n");
+    b.push_str(
+        "          bazel build ${cache_flags[@]+\"${cache_flags[@]}\"} //tools/pipeline/plan\n",
+    );
     b.push_str(
         "          cp -f bazel-bin/tools/pipeline/plan/plan \"$RUNNER_TEMP/pipeline-plan\"\n",
     );
