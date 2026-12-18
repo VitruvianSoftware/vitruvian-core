@@ -51,6 +51,13 @@ SOCK=%q
 FAIL_FILE="$HOME/.devx/node-vm-keeper.degraded"
 HA_LOG="$HOME/.lima/$VM/ha.stdout.log"
 SSH_CFG="$HOME/.lima/$VM/ssh.config"
+LOG="$HOME/.devx/node-vm-keeper.log"
+if [ -f "$LOG" ]; then
+  log_bytes=$(wc -c < "$LOG" 2>/dev/null || echo 0)
+  if [ "${log_bytes//[[:space:]]/}" -gt 2097152 ] 2>/dev/null; then
+    cp -f "$LOG" "${LOG}.1" && : > "$LOG"
+  fi
+fi
 for _ in $(seq 1 30); do [ -S "$SOCK" ] && break; sleep 2; done
 status="$("$LIMACTL" list "$VM" --format '{{.Status}}' 2>/dev/null)"
 if [ "$status" != "Running" ]; then

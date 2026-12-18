@@ -39,7 +39,10 @@ rust_library(
     crate_root = "src/lib.rs",
     edition = "2021",
     visibility = ["//visibility:public"],
-    deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
+    deps = [
+        "//packages/log-cap:vitruvian_log_cap",
+        "//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat",
+    ],
 )
 
 # One binary for every entry point: `setup`, `status`, `emit`, `export`,

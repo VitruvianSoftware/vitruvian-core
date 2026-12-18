@@ -294,6 +294,44 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertTrue(String(decoding: try JSONEncoder().encode(off), as: UTF8.self).contains("\"phone_banners\":false"))
     }
 
+    func testBoundedLogFileSetsOAppendAndRotatesPastLimit() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitruvian-bounded-log-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let logURL = dir.appendingPathComponent("agent.log")
+        try Data(repeating: UInt8(ascii: "x"), count: 120).write(to: logURL)
+
+        let opened = try XCTUnwrap(BoundedLogFile.openAppend(at: logURL, maxBytes: 100))
+        let flags = Darwin.fcntl(opened.fileDescriptor, F_GETFL)
+        XCTAssertNotEqual(flags & O_APPEND, 0, "supervised log must be opened with O_APPEND")
+        try? opened.close()
+
+        let backup = try Data(contentsOf: dir.appendingPathComponent("agent.log.1"))
+        XCTAssertEqual(backup.count, 120)
+        XCTAssertEqual((try Data(contentsOf: logURL)).count, 0)
+    }
+
+    func testRotatingLogHandleBoundsStreamingMirrorOutput() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("vitruvian-mirror-log-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let logURL = dir.appendingPathComponent("vitruvian-remote-mirror.log")
+        let handle = try XCTUnwrap(RotatingLogHandle(url: logURL, maxBytes: 1024))
+        for _ in 0..<10 {
+            handle.write(Data(repeating: UInt8(ascii: "m"), count: 300))
+        }
+        handle.close()
+
+        let active = try Data(contentsOf: logURL)
+        let backup = try Data(contentsOf: dir.appendingPathComponent("vitruvian-remote-mirror.log.1"))
+        XCTAssertLessThanOrEqual(active.count, 1024)
+        XCTAssertGreaterThan(backup.count, 1024)
+    }
+
     static func repoFile(_ path: String) -> URL {
         if let srcdir = ProcessInfo.processInfo.environment["TEST_SRCDIR"],
            let ws = ProcessInfo.processInfo.environment["TEST_WORKSPACE"] {
