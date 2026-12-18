@@ -146,6 +146,23 @@ public final class AgentRunner {
         changed()
     }
 
+    /// The brain's environment: Pilot's own, the model vendor's key from the
+    /// Keychain, a model server on this Mac (oMLX: its address and key), the
+    /// owner token, and exit-with-app.
+    public static func brainEnvironment(model: String, base: [String: String], token: String,
+                                        key: (String) -> String?,
+                                        omlxHome: URL = AgentModels.defaultOMLXHome) -> [String: String] {
+        var env = base
+        env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
+        if let name = AgentModels.keyName(for: model), let value = key(name) {
+            env[name] = value
+        }
+        env.merge(AgentModels.brainEnv(for: model, omlxHome: omlxHome)) { _, new in new }
+        env[BrainLaunch.ownerTokenEnv] = token
+        env["FREEFALL_EXIT_WITH_APP"] = "1"
+        return env
+    }
+
     public static let backgroundNeedsApp =
         "Background works in one app: pick it under App first. With the whole screen, Pilot would type into whatever is in front."
 
@@ -258,17 +275,12 @@ public final class AgentRunner {
     private func start() {
         state.phase = .starting
         let token = BrainLaunch.newOwnerToken()
-        var env = ProcessInfo.processInfo.environment
-        env.removeValue(forKey: BrainLaunch.ownerTokenEnv)
-        if let name = AgentModels.keyName(for: state.model), let key = KeychainStore.read(account: name) {
-            env[name] = key
-        }
-        env[BrainLaunch.ownerTokenEnv] = token
-        env["FREEFALL_EXIT_WITH_APP"] = "1"
+        let env = Self.brainEnvironment(model: state.model, base: ProcessInfo.processInfo.environment, token: token,
+                                        key: { KeychainStore.read(account: $0) })
         let p = Process()
         p.executableURL = URL(fileURLWithPath: brainPath)
         // No provider: the brain plans with the scripted Demo model.
-        p.arguments = ["--port", "0"] + (selfTest ? [] : ["--provider", state.model])
+        p.arguments = ["--port", "0"] + (selfTest ? [] : ["--provider", AgentModels.brainSpec(for: state.model)])
             + (selfTest ? [] : AgentModels.decider(for: state.model).map { ["--decider", $0] } ?? [])
         p.environment = env
         let input = Pipe()
