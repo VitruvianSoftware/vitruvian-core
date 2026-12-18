@@ -40,20 +40,44 @@ pub async fn bind(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).await
 }
 
-/// Serves sessions until the listener fails.
+/// Serves sessions until the listener fails, with Freefall's fake decider.
 pub async fn serve(listener: TcpListener, planner: Arc<dyn Planner>) -> std::io::Result<()> {
+    serve_with(
+        listener,
+        planner,
+        Arc::new(crate::decide::Fake::default()),
+        "fake",
+    )
+    .await
+}
+
+/// Serves sessions until the listener fails; each session's safety gate
+/// scores risk with `decider` (made from `spec`).
+pub async fn serve_with(
+    listener: TcpListener,
+    planner: Arc<dyn Planner>,
+    decider: Arc<dyn crate::decide::Decider>,
+    spec: &str,
+) -> std::io::Result<()> {
     loop {
         let (stream, _) = listener.accept().await?;
         let planner = Arc::clone(&planner);
+        let decider = Arc::clone(&decider);
+        let spec = spec.to_string();
         tokio::spawn(async move {
-            if let Err(e) = connection(stream, planner).await {
+            if let Err(e) = connection(stream, planner, decider, &spec).await {
                 eprintln!("pilot-brain: session ended: {e}");
             }
         });
     }
 }
 
-async fn connection(stream: TcpStream, planner: Arc<dyn Planner>) -> Result<(), String> {
+async fn connection(
+    stream: TcpStream,
+    planner: Arc<dyn Planner>,
+    decider: Arc<dyn crate::decide::Decider>,
+    spec: &str,
+) -> Result<(), String> {
     let only_session_path = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
         if req.uri().path() == freefall_protocol::SESSION_PATH {
             Ok(resp)
@@ -69,7 +93,7 @@ async fn connection(stream: TcpStream, planner: Arc<dyn Planner>) -> Result<(), 
         .map_err(|e| e.to_string())?;
     let (mut sink, mut source) = ws.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let session = Session::new(planner, tx);
+    let session = Session::with_decider(planner, decider, spec, tx);
     // Sends what the session says, in order. When the session is gone (every
     // sender dropped), what it said last (a refusal) is still sent, then a close.
     let writer = tokio::spawn(async move {

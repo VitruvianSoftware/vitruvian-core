@@ -71,16 +71,35 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertEqual(PhoneMirrorPlan.parseConnectTargets(out), ["192.168.86.40:34963"])
     }
 
-    func testScrcpyArgumentsKeepThePhoneLocked() {
-        let args = PhoneMirrorPlan.scrcpyArguments(serial: "100.64.0.1:34963", title: "Pixel 11 Pro Fold")
-        XCTAssertEqual(args, [
-            "--serial=100.64.0.1:34963",
-            "--new-display",
-            "--no-vd-system-decorations",
-            "--no-power-on",
-            "--no-vd-destroy-content",
-            "--window-title=Pixel 11 Pro Fold",
+    func testStartsRemotesOwnWindowForThePhone() {
+        XCTAssertEqual(
+            PhoneMirrorPlan.windowArguments(adb: "/opt/homebrew/bin/adb", serial: "100.64.0.1:34963",
+                                            title: "Pixel 11 Pro Fold", package: "dev.vitruvian.remote"),
+            ["--adb", "/opt/homebrew/bin/adb", "--serial", "100.64.0.1:34963", "--title", "Pixel 11 Pro Fold",
+             "--package", "dev.vitruvian.remote"]
+        )
+    }
+
+    func testFindsTheWindowBesideTheProgramOrInTheAppBundle() {
+        let found = PhoneMirrorPlan.windowCandidates(
+            executableDirectory: URL(fileURLWithPath: "/ext/bin"),
+            bundleURL: URL(fileURLWithPath: "/Applications/VitruvianRemote.app"),
+            env: ["VITRUVIAN_PHONE_MIRROR": "/dev/build/vitruvian-phone-mirror"]
+        ).map(\.path)
+        XCTAssertEqual(found, [
+            "/dev/build/vitruvian-phone-mirror",
+            "/ext/bin/vitruvian-phone-mirror",
+            "/Applications/VitruvianRemote.app/Contents/Helpers/vitruvian-phone-mirror",
         ])
+    }
+
+    func testADevelopmentPhoneAppIsReachedByItsOwnID() {
+        XCTAssertEqual(PhoneMirrorPlan.phonePackage(env: [:]), "dev.vitruvian.remote")
+        XCTAssertEqual(PhoneMirrorPlan.phonePackage(env: ["VITRUVIAN_REMOTE_PHONE_PACKAGE": "dev.vitruvian.remote.dev"]),
+                       "dev.vitruvian.remote.dev")
+        XCTAssertEqual(PhoneMirrorPlan.gridComponent(package: "dev.vitruvian.remote"), PhoneMirrorPlan.gridComponent)
+        XCTAssertEqual(PhoneMirrorPlan.gridComponent(package: "dev.vitruvian.remote.dev"),
+                       "dev.vitruvian.remote.dev/dev.vitruvian.remote.mirror.MirrorHomeActivity")
     }
 
     func testReadsTheHiddenDisplayID() {
@@ -104,14 +123,6 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertTrue(kotlin.contains("COMPONENT: String = \"\(PhoneMirrorPlan.gridComponent)\""))
     }
 
-    func testParsesScrcpyVersions() {
-        XCTAssertEqual(ScrcpyVersion.parse("scrcpy 5.1 <https://github.com/Genymobile/scrcpy>\n\nDependencies"), ScrcpyVersion(major: 5, minor: 1))
-        XCTAssertEqual(ScrcpyVersion.parse("scrcpy 5.0.1 <https://github.com/Genymobile/scrcpy>"), ScrcpyVersion(major: 5, minor: 0))
-        XCTAssertNil(ScrcpyVersion.parse("command not found"))
-        XCTAssertTrue(ScrcpyVersion(major: 2, minor: 7) < PhoneMirrorPlan.minimumScrcpy)
-        XCTAssertFalse(ScrcpyVersion(major: 3, minor: 0) < PhoneMirrorPlan.minimumScrcpy)
-    }
-
     func testParsesThePairingScreen() {
         let p = PhoneMirrorPlan.parsePairing("192.168.86.40:41001 482913")
         XCTAssertEqual(p?.hostPort, "192.168.86.40:41001")
@@ -129,7 +140,7 @@ final class PhoneMirrorTests: XCTestCase {
         )
         let found = PhoneMirrorPlan.locate(tool: "adb", home: "/Users/x", env: env) { $0 == "/sdk/platform-tools/adb" }
         XCTAssertEqual(found?.path, "/sdk/platform-tools/adb")
-        XCTAssertNil(PhoneMirrorPlan.locate(tool: "scrcpy", home: "/Users/x", env: env) { _ in false })
+        XCTAssertNil(PhoneMirrorPlan.locate(tool: "adb", home: "/Users/x", env: env) { _ in false })
     }
 
     /// `adb shell dumpsys activity activities` on the Fold with Settings on
@@ -156,6 +167,104 @@ final class PhoneMirrorTests: XCTestCase {
         XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 10, inActivities: activities), "a display showing nothing")
         XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 1, inActivities: activities), "nor a display that isn't there")
         XCTAssertNil(PhoneMirrorPlan.topPackage(onDisplay: 16, inActivities: ""))
+    }
+
+    /// The refusal seen on the Fold (Android 17) on 2026-12-16, verbatim apart from the pid.
+    let denial = """
+    Starting: Intent { cmp=dev.vitruvian.remote/.mirror.MirrorHomeActivity }
+    Exception occurred while executing 'start':
+    java.lang.SecurityException: Permission Denial: starting Intent { flg=0x10000000 cmp=dev.vitruvian.remote/.mirror.MirrorHomeActivity } from null (pid=24312, uid=2000) with launchDisplayId=36
+    	at com.android.server.wm.SafeActivityOptions.checkPermissions(SafeActivityOptions.java:401)
+    """
+
+    /// `dumpsys activity activities` is bigger than a pipe holds; reading
+    /// only after the command exits left adb blocked until the 15 s timeout,
+    /// so every on-top check came back "timed out" (seen on the Fold).
+    func testARunnerReadsOutputBiggerThanAPipe() {
+        let began = Date()
+        let res = Runner.runSync(URL(fileURLWithPath: "/bin/sh"), ["-c", "head -c 300000 /dev/zero | tr '\\0' a"])
+        XCTAssertTrue(res.succeeded, res.output)
+        XCTAssertEqual(res.output.count, 300_000)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 10)
+    }
+
+    func testFindsAndClearsGridsLeftOnThePhonesScreen() {
+        let dump = """
+        Display #55 (activities from top to bottom):
+          * Task{aaa #5349 type=standard A=10545:dev.vitruvian.remote.mirror U=0 visible=true sz=1}
+        Display #0 (activities from top to bottom):
+          * Task{692db5e #5343 type=standard A=10219:com.google.android.calculator U=0 visible=true sz=1}
+          * Task{c5cd6e7 #5347 type=standard A=10545:dev.vitruvian.remote.mirror U=0 visible=false sz=1}
+          * Task{118fc3d #5344 type=standard A=10543:dev.vitruvian.remote.mirror U=0 visible=false sz=1}
+          * Task{d1 #5350 type=standard A=10545:dev.vitruvian.remote.mirror.drop U=0 visible=false sz=1}
+        Display #10 (activities from top to bottom):
+        """
+        XCTAssertEqual(PhoneMirrorPlan.gridTasks(onDisplay: 0, inActivities: dump), [5347, 5344])
+        XCTAssertEqual(PhoneMirrorPlan.gridTasks(onDisplay: 55, inActivities: dump), [5349])
+        var removed: [[String]] = []
+        let cleared = PhoneMirrorPlan.clearGrids(serial: "s", displayID: 0) { args in
+            if args.contains("remove") { removed.append(args) }
+            return dump
+        }
+        XCTAssertEqual(cleared, [5347, 5344])
+        XCTAssertEqual(removed, [["-s", "s", "shell", "am", "stack", "remove", "5347"],
+                                 ["-s", "s", "shell", "am", "stack", "remove", "5344"]])
+    }
+
+    func testReadsWhyALaunchWasRefused() {
+        XCTAssertEqual(PhoneMirrorPlan.launchRefusal(denial),
+                       "Permission Denial: starting Intent { flg=0x10000000 cmp=dev.vitruvian.remote/.mirror.MirrorHomeActivity } from null (pid=24312, uid=2000) with launchDisplayId=36")
+        XCTAssertNil(PhoneMirrorPlan.launchRefusal("Starting: Intent { cmp=a/.B }\nWarning: Activity not started, intent has been delivered to currently running top-most instance."))
+        XCTAssertEqual(PhoneMirrorPlan.launchRefusal("Starting: Intent { cmp=a/.B }\nError type 3\nError: Activity class {a/a.B} does not exist."),
+                       "Error: Activity class {a/a.B} does not exist.")
+    }
+
+    /// A stand-in adb: answers `am start` from `starts` in turn and every
+    /// `dumpsys` with the screen showing `top` on hidden display 36.
+    final class FakeAdb {
+        var starts: [String]
+        var top: String
+        var startCalls = 0
+        init(starts: [String], top: String) { self.starts = starts; self.top = top }
+        func run(_ args: [String]) -> String {
+            if args.contains("am") {
+                startCalls += 1
+                if starts.count > 1 { return starts.removeFirst() }
+                return starts.first ?? ""
+            }
+            return """
+            Display #36 (activities from top to bottom):
+              * Task{1 #1 type=standard U=0 visible=true sz=1}
+                topResumedActivity=ActivityRecord{1 u0 \(top) t1}
+            Display #0 (activities from top to bottom):
+            """
+        }
+    }
+
+    func testAGridLaunchIsCheckedOnTheHiddenScreenAndRetried() {
+        let grid = "dev.vitruvian.remote/.mirror.MirrorHomeActivity"
+        let ok = "Starting: Intent { cmp=\(grid) }"
+        let landed = FakeAdb(starts: [denial, ok], top: "dev.vitruvian.remote/.mirror.MirrorHomeActivity")
+        XCTAssertEqual(PhoneMirrorPlan.launchOnHiddenScreen(serial: "s", displayID: 36, component: grid, run: landed.run, pause: {}), .landed)
+        XCTAssertEqual(landed.startCalls, 2, "a refusal is retried")
+
+        let refused = FakeAdb(starts: [denial], top: "com.example.chat/.MainActivity")
+        guard case .refused(let why) = PhoneMirrorPlan.launchOnHiddenScreen(serial: "s", displayID: 36, component: grid,
+                                                                            run: refused.run, pause: {}) else {
+            return XCTFail("three refusals are a refusal")
+        }
+        XCTAssertTrue(why.hasPrefix("Permission Denial"))
+        XCTAssertEqual(refused.startCalls, 3)
+        XCTAssertEqual(PhoneMirrorPlan.gridFailure(.refused(why)), "Android wouldn't open the phone's apps on the mirror screen (\(why)).")
+
+        let elsewhere = FakeAdb(starts: [ok], top: "com.example.chat/.MainActivity")
+        XCTAssertEqual(PhoneMirrorPlan.launchOnHiddenScreen(serial: "s", displayID: 36, component: grid, run: elsewhere.run, pause: {}),
+                       .notOnTop("com.example.chat"), "started is not enough: it must be on top of the hidden screen")
+
+        let missing = FakeAdb(starts: ["Error type 3\nError: Activity class {x} does not exist."], top: "")
+        let launch = PhoneMirrorPlan.launchOnHiddenScreen(serial: "s", displayID: 36, component: grid, run: missing.run, pause: {})
+        XCTAssertEqual(missing.startCalls, 1, "an app without the grid is not retried")
+        XCTAssertEqual(PhoneMirrorPlan.gridFailure(launch), "The phone's app grid needs the latest Vitruvian Remote on the phone; update it there.")
     }
 
     func testReadsTheLauncherActivity() {

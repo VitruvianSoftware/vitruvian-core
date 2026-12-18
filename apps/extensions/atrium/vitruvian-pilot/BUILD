@@ -380,6 +380,10 @@ PILOT_BRAIN_DEPS = [
     "@crates//:image",
     "@crates//:serde_json",
     "@crates//:fancy-regex",
+    "@crates//:icu_casemap",
+    "@crates//:icu_normalizer",
+    "@crates//:icu_properties",
+    "@crates//:libc",
     "@crates//:tokio",
     "@crates//:tokio-tungstenite",
     "@crates//:ureq",
@@ -433,9 +437,45 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_risk_parity_test",
+    size = "small",
+    srcs = [
+        "brain/tests/risk_parity.rs",
+        "brain/tests/support/vendor.rs",
+    ],
+    crate_root = "brain/tests/risk_parity.rs",
+    data = ["brain/tests/fixtures/risk.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"RISK": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/risk.json"},
+    deps = [
+        ":freefall_gate",
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
+    name = "pilot_brain_egress_parity_test",
+    size = "small",
+    srcs = ["brain/tests/egress_parity.rs"],
+    data = ["brain/tests/fixtures/egress.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"EGRESS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/egress.json"},
+    deps = [
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_provider_parity_test",
     size = "small",
-    srcs = ["brain/tests/provider_parity.rs"],
+    srcs = [
+        "brain/tests/provider_parity.rs",
+        "brain/tests/support/vendor.rs",
+    ],
+    crate_root = "brain/tests/provider_parity.rs",
     data = ["brain/tests/fixtures/providers.json"],
     edition = FREEFALL_RUST_EDITION,
     env = {"PROVIDERS": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/providers.json"},

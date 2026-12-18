@@ -29,11 +29,8 @@
 //! ("Vitruvian Pilot", not "Freefall"). Unported vendors (realtime, live,
 //! computer use, Vercel, ChatGPT sign-in) are refused by name.
 
-use std::collections::{BTreeMap, VecDeque};
-use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpListener;
+use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use pilot_brain::frame::Frame;
@@ -47,74 +44,9 @@ fn fixture() -> Value {
     serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
 }
 
-#[derive(Debug)]
-struct Seen {
-    method: String,
-    path: String,
-    headers: BTreeMap<String, String>,
-    body: Value,
-}
-
-#[derive(Default)]
-struct Vendor {
-    replies: VecDeque<(u16, String, String)>,
-    seen: Vec<Seen>,
-}
-
-/// A vendor on 127.0.0.1: each request is kept and answered with the next
-/// canned reply, then the connection closes.
-fn serve() -> (u16, Arc<Mutex<Vendor>>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    let vendor = Arc::new(Mutex::new(Vendor::default()));
-    let shared = vendor.clone();
-    std::thread::spawn(move || {
-        for conn in listener.incoming() {
-            let Ok(mut conn) = conn else { continue };
-            let mut reader = BufReader::new(conn.try_clone().unwrap());
-            let mut first = String::new();
-            reader.read_line(&mut first).unwrap();
-            let mut parts = first.split_whitespace();
-            let method = parts.next().unwrap_or("").to_string();
-            let path = parts.next().unwrap_or("").to_string();
-            let mut headers = BTreeMap::new();
-            loop {
-                let mut line = String::new();
-                reader.read_line(&mut line).unwrap();
-                let line = line.trim_end();
-                if line.is_empty() {
-                    break;
-                }
-                if let Some((k, v)) = line.split_once(':') {
-                    headers.insert(k.trim().to_lowercase(), v.trim().to_string());
-                }
-            }
-            let length: usize = headers
-                .get("content-length")
-                .map_or(0, |l| l.parse().unwrap());
-            let mut body = vec![0; length];
-            reader.read_exact(&mut body).unwrap();
-            let reply = {
-                let mut v = shared.lock().unwrap();
-                v.seen.push(Seen {
-                    method,
-                    path,
-                    headers,
-                    body: serde_json::from_slice(&body).unwrap_or(Value::Null),
-                });
-                v.replies.pop_front().expect("a reply for every request")
-            };
-            let (status, ctype, body) = reply;
-            let head = format!(
-                "HTTP/1.1 {status} Reply\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
-                body.len()
-            );
-            let _ = conn.write_all(head.as_bytes());
-            let _ = conn.write_all(body.as_bytes());
-        }
-    });
-    (port, vendor)
-}
+#[path = "support/vendor.rs"]
+mod vendor;
+use vendor::serve;
 
 fn call(jpeg: &[u8]) -> ModelCall {
     ModelCall {

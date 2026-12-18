@@ -160,7 +160,8 @@ prints the command to use instead. If no target fits, stop and say which one is 
 
 | To | Run |
 |---|---|
-| Start work on a branch | `bazel run //tools/worktree -- <branch>`, then work inside it |
+| Start work on a branch (from primary checkout, or for extra parallel trees) | `bazel run //tools/worktree -- <branch>`, then work inside it |
+| Initialize Bazel isolation in a harness-created worktree | Stay in the linked worktree; run `./tools/worktree/init-worktree.sh` (or `bazel run //tools/worktree -- --init`) if `user.bazelrc` is missing |
 | Look at a commit without a branch | `bazel run //tools/worktree -- --detach <ref> <name>` |
 | Keep a worktree safe from pruners | `bazel run //tools/worktree -- --lock [reason]` (and `--unlock`) |
 | Commit | `bazel run //tools/git:commit -- --agent <you> -m "fix(scope): …" <paths>` (or `--all`; `--fixup <sha>`) |

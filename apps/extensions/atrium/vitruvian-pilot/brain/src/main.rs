@@ -25,15 +25,18 @@
 //! `providers`), its key read from the vendor's usual variable, or with
 //! Freefall's scripted demo model when none is named. `--coordinates pixels`
 //! or `norm1000` says how the model writes X Y when its id does not
-//! (Freefall's `coordinate_space` setting; default auto).
+//! (Freefall's `coordinate_space` setting; default auto). `--decider SPEC`
+//! scores each line's risk for the safety gate (`local`, `openai`,
+//! `structured:<provider>`, `fake`; see `decide`): by default Freefall's
+//! own, OpenAI's Decisions API, with a real model (with no OpenAI key every
+//! call falls back to the offline check), and the fake one with the demo.
 
 use std::sync::Arc;
 
 use pilot_brain::planner::{Planner, Scripted};
 use pilot_brain::providers::{Env, Model};
 
-const USAGE: &str =
-    "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000]";
+const USAGE: &str = "usage: pilot-brain [--port N] [--provider VENDOR:MODEL] [--coordinates auto|pixels|norm1000] [--decider SPEC]";
 
 /// The value after `flag`, if the flag is given; exits when it has none.
 fn value_of(args: &[String], flag: &str) -> Option<String> {
@@ -74,6 +77,20 @@ async fn main() {
             }
         },
     };
+    let default_decider = if value_of(&args, "--provider").is_some() {
+        "openai:gpt-6-luna"
+    } else {
+        "fake"
+    };
+    let decider_spec = value_of(&args, "--decider").unwrap_or(default_decider.into());
+    let decider: Arc<dyn pilot_brain::decide::Decider> =
+        match pilot_brain::decide::from_spec(&decider_spec, &Env::from_process()) {
+            Ok(d) => Arc::from(d),
+            Err(e) => {
+                eprintln!("pilot-brain: {e}");
+                std::process::exit(2);
+            }
+        };
     let listener = match pilot_brain::server::bind(port).await {
         Ok(l) => l,
         Err(e) => {
@@ -83,11 +100,12 @@ async fn main() {
     };
     let addr = listener.local_addr().expect("a bound address");
     println!(
-        "pilot-brain: listening on ws://{addr}{} (dry-run, {})",
+        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec})",
         freefall_protocol::SESSION_PATH,
         planner.provider()
     );
-    if let Err(e) = pilot_brain::server::serve(listener, planner).await {
+    if let Err(e) = pilot_brain::server::serve_with(listener, planner, decider, &decider_spec).await
+    {
         eprintln!("pilot-brain: {e}");
         std::process::exit(1);
     }

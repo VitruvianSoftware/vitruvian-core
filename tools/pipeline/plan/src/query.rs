@@ -36,7 +36,7 @@ use unitfile::gocompat::json::{self, Dec};
 use unitfile::gocompat::oserr;
 use unitfile::gocompat::quote::quote;
 
-use crate::{check_global_impact, QueryRunner, RevGraph};
+use crate::{check_global_impact, check_global_impact_with, QueryRunner, RevGraph};
 
 /// Bumped whenever the map's meaning changes.
 pub const RDEPS_MAP_SCHEMA: i64 = 1;
@@ -1027,12 +1027,16 @@ fn widening(
     // a changed macro is not.)
     // Each .bzl on its own, so the message names the one, and every loader,
     // even of a .bzl MODULE.bazel reads (loaders() refuses those).
-    for g in &graphs {
+    // Whether a loader is a root config file is judged on the tree's content
+    // (a graph-scoped tools/ BUILD file is one only when it declares a
+    // toolchain or platform), as the plan itself judges it on the checkout.
+    for (g, tree) in graphs.iter().zip(trees) {
+        let read = |p: &str| tree.iter().find(|(q, _)| q == p).map(|(_, c)| c.clone());
         for b in &bzl {
             let users = g.all_loaders(std::slice::from_ref(b));
             if let Some(f) = users
                 .iter()
-                .find(|f| check_global_impact(&[f.to_string()]).0)
+                .find(|f| check_global_impact_with(&[f.to_string()], &read).0)
             {
                 return Widening::RootRewritten(format!("{f} loads {b}, which changed since then"));
             }
@@ -2074,7 +2078,7 @@ fn package_of<'a>(file: &'a str, packages: &BTreeSet<String>) -> &'a str {
 
 /// `module(name = "...")` in MODULE.bazel, or "": the top-level call
 /// itself, not one in a comment or a call whose name ends in `module`.
-fn module_name(module: &str) -> String {
+pub(crate) fn module_name(module: &str) -> String {
     module_calls(module)
         .iter()
         .find(|c| c.callee == "module")
@@ -2084,7 +2088,7 @@ fn module_name(module: &str) -> String {
 
 /// The path of the main-repository file a label names, or None for another
 /// repository's. `from` is the file the label is written in.
-fn resolve_label(
+pub(crate) fn resolve_label(
     label: &str,
     from: &str,
     packages: &BTreeSet<String>,
@@ -2123,7 +2127,7 @@ fn resolve_label(
 
 /// The first argument of every `load(` call: the file it loads. A `load(`
 /// inside a comment or string counts too, which can only add a loader.
-fn load_labels(content: &str) -> Vec<String> {
+pub(crate) fn load_labels(content: &str) -> Vec<String> {
     let b = content.as_bytes();
     let mut out = Vec::new();
     let mut at = 0;

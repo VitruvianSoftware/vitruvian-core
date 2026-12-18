@@ -211,6 +211,8 @@ fn labels_name_the_pool() {
     let of = |labels: &[&str]| pool(&labels.iter().map(|l| l.to_string()).collect::<Vec<_>>());
     assert_eq!(of(&["vitruvian-queue"]), HOMELAB);
     assert_eq!(of(&["self-hosted", "vitruvian-queue"]), HOMELAB);
+    assert_eq!(of(&["vitruvian-queue-light"]), HOMELAB);
+    assert_eq!(of(&["self-hosted", "vitruvian-queue-light"]), HOMELAB);
     assert_eq!(of(&["ubuntu-26.04"]), LINUX);
     assert_eq!(of(&["ubuntu-latest"]), LINUX);
     assert_eq!(of(&["xcode-27"]), MAC);

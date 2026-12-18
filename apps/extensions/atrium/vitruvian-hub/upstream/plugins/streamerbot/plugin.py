@@ -9,6 +9,7 @@ import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, field
+from dashhub.net import client_session
 
 ALERTS = {"Follow", "Cheer", "Sub", "ReSub", "GiftSub", "GiftBomb", "Raid", "HypeChat", "CharityDonation", "Donation", "Tip", "Merch",
           "Merchandise", "Subscription", "Resubscription", "GiftSubscription", "MassGiftSubscription", "KicksGifted", "ShopOrder",
@@ -106,7 +107,7 @@ class Streamerbot(Plugin):
     async def _session(self):
         host = str(self.config.get("host") or "127.0.0.1").strip()
         url = f"ws://{'[' + host + ']' if ':' in host else host}:{int(self.config.get('port') or 8080)}/"
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
+        async with client_session(timeout=aiohttp.ClientTimeout(total=None, connect=5)) as session, \
                 session.ws_connect(url, heartbeat=20) as ws:
             hello = await ws.receive_json(timeout=5)
             reader = asyncio.create_task(self._read(ws))

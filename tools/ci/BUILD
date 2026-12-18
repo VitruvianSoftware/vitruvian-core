@@ -145,11 +145,13 @@ rust_test(
         "$(rootpath //apps/desktop/vitruvian-code:release_workflow)",
         "$(rootpath //:.github/workflows/vitruvian-code-mirror-toolchain.yaml)",
         "$(rootpath //:.github/actions/rust-cache-dir/action.yml)",
+        "$(rootpath //tools/copybara:copy.bara.sky)",
     ],
     data = [
         "//:.github/actions/rust-cache-dir/action.yml",
         "//:.github/workflows/vitruvian-code-mirror-toolchain.yaml",
         "//apps/desktop/vitruvian-code:release_workflow",
+        "//tools/copybara:copy.bara.sky",
     ],
     edition = "2021",
     use_libtest_harness = False,

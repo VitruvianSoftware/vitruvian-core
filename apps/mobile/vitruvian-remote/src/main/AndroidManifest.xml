@@ -114,6 +114,12 @@
     -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <!--
+      Phone mirroring's drop strips (docs/phone-mirror.md) are overlay windows on
+      the mirror's hidden screen. Nothing asks the user for it: the Mac grants it
+      over ADB with appops when a mirror session starts.
+    -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
@@ -217,9 +223,13 @@
           exported="true" because ADB's shell user can only start exported
           activities; it only lists and opens launchable apps. No LAUNCHER
           entry: it is not an app of its own on the phone.
+          allowEmbedded lets it start on a screen Android does not count as
+          trusted; the grid closes itself if it ever lands on the phone's own
+          screen (docs/phone-mirror.md).
         -->
         <activity
             android:name=".mirror.MirrorHomeActivity"
+            android:allowEmbedded="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|keyboardHidden|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
@@ -227,6 +237,29 @@
             android:resizeableActivity="true"
             android:taskAffinity="dev.vitruvian.remote.mirror"
             android:windowSoftInputMode="adjustResize" />
+
+        <!--
+          Phone mirroring's bridge for dragging files out to the Mac
+          (docs/phone-mirror.md). The Mac starts it over ADB, so it is exported;
+          DUMP, which the shell and the system hold and apps cannot, keeps every
+          app on the phone from starting it.
+        -->
+        <service
+            android:name=".mirror.MirrorBridgeService"
+            android:exported="true"
+            android:foregroundServiceType="connectedDevice"
+            android:permission="android.permission.DUMP" />
+
+        <!--
+          Reads what a drag handed to the Mac dropped; started only by the bridge.
+        -->
+        <activity
+            android:name=".mirror.MirrorDropActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity="dev.vitruvian.remote.mirror.drop"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!--
           Android Share Sheet target: shares files to ~/Downloads, opens

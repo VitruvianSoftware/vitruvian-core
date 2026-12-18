@@ -63,6 +63,16 @@ const DEFAULT_IGNORE: &[u8] =
     b"^(gitops/|docs/|\\.agents/(agents|skills|rules)/|apps/web/vitruviansoftware-dev/)|\\.(\
 md|png|jpg|jpeg|svg|txt)$|(^|/)(catalog-info\\.yaml|OWNERS|CODEOWNERS)$";
 
+/// Whether a changed path is a pip lock: `requirements*.txt`, or a `.txt`
+/// file in a `requirements/` directory. Kept equal to the presubmit planner's
+/// `plan::is_pip_lock` (tools/pipeline/plan/src/gates.rs).
+fn is_pip_lock(f: &str) -> bool {
+    let mut parts = f.rsplit('/');
+    let name = parts.next().unwrap_or(f);
+    name.ends_with(".txt")
+        && (name.starts_with("requirements") || parts.next() == Some("requirements"))
+}
+
 fn emit(value: &[u8], reason: &[u8]) -> i32 {
     out(&cat(&[
         b"relevant-paths: relevant=",
@@ -203,6 +213,22 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
     ]));
     out(&indent(&changed_files));
     out(b"\n");
+
+    // A pip lock (requirements/all.txt, requirements*.txt) ends in .txt but is
+    // a lockfile that every Python target resolves through, never docs. The
+    // ERE cannot except it from `\.txt$`, so it is checked here, as the
+    // presubmit planner's is_pip_lock does (this tool is built with plain
+    // rustc and cannot link the planner).
+    if let Some(f) = changed_files
+        .split(|b| *b == b'\n')
+        .map(|l| String::from_utf8_lossy(l).trim().to_string())
+        .find(|l| is_pip_lock(l))
+    {
+        return emit(
+            b"true",
+            &cat(&[f.as_bytes(), b" is a pip lock, not docs -> run"]),
+        );
+    }
 
     let ignore_regex = env_or("IGNORE_REGEX", DEFAULT_IGNORE);
     let count = match grep_evc(&changed_files, &ignore_regex) {

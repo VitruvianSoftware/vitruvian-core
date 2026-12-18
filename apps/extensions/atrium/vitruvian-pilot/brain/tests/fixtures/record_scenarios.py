@@ -31,9 +31,7 @@ same events and the same model calls.
 scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies": [...], "text": ...,
                   "escape_at": N (optional: answer the N-th computer.commands with Esc twice instead),
                   "frame": "pattern" (optional: a coloured screen instead of a white one),
-                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error),
-                  "provider_error": {"N": "text"} (optional: the N-th model call raises ProviderError(text)),
-                  "space": "norm1000" (optional: the model writes 0-1000 grid coordinates)}]
+                  "fail": {"N": "error"} (optional: the N-th computer.commands fails with this error)}]
 """
 
 import asyncio
@@ -134,10 +132,11 @@ async def record(sc):
     FAIL_AT.clear()
     FAIL_AT.update({int(k): v for k, v in sc.get("provider_error", {}).items()})
     space = sc.get("space", "auto")
+    decider = sc.get("decider", "fake")
     s = Session(
         Config(
             provider=sc["provider"],
-            decider="fake",
+            decider=decider,
             stt="fake:search",
             coordinate_space=space,
         ),
