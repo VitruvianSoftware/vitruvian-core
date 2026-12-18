@@ -14,6 +14,37 @@ flowchart LR
     RC -->|"30 days with no activity"| ESC["escalate: fix it or delete the test"]
 ```
 
+## Bazel tests in the merge queue: retried once, never passed silently
+
+The rule, decided on 2026-11-13 (the
+[Actions bottleneck RFC](../superpowers/specs/2026-11-13-github-actions-bottleneck-rfc.md),
+"Maintainer answers"): flakiness is a measured, owned defect, not noise.
+
+- **Retry once, in the queue only.** A merge-queue run reruns a failing Bazel
+  test one time (`--flaky_test_attempts=2`, in CI's build-test through
+  `//tools/ci:affected_targets` and in every generated Presubmit unit). A test
+  that fails twice fails the run as before. Pull-request runs do not retry:
+  a failure there stays red at once. The retry changes no cache key, so the
+  queue still reuses the pull request's results.
+- **Every flake is recorded.** A test that fails and then passes on the same
+  code passes the run, and Bazel's summary marks it `FLAKY, failed in 1 out
+  of 2`. After each CI or Presubmit merge-queue run, `flaky-record.yaml`
+  (`//tools/ci:flaky_record`) reads the run's job logs and opens one issue per
+  flaky test, titled `Flaky test: <label>`, or adds a comment to the open one.
+  Search open issues for `Flaky test:` to see them all.
+- **Fix it or delete it within 14 days.** The issue names the deadline. Take
+  the issue, assign yourself, and either fix the cause (most flakes here are
+  timing: wait on events, not the clock) or delete the test. Bazel's
+  `flaky = True` is a last resort, not a fix: it hides the test's next
+  failure as well.
+- **Never retried away:** a test that guards signing, notarizing, release
+  packaging, security or migration safety is fixed, never left to flake.
+
+Not done yet (phase 1 of the CI/CD plan, action 1.3): a non-blocking set
+that a flaky test moves into while it is fixed, a conformance check that keeps
+those five kinds of test out of it, owners assigned from the package, and a
+weekly flake rate with an alert when it rises.
+
 ## Quarantine (Playwright e2e specs)
 
 The flaky unit in this repo's e2e suite is a *spec* inside one Bazel target

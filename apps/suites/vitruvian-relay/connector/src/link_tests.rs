@@ -3514,7 +3514,17 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
     let mut p = parts();
     p.timing.status_every = Duration::from_secs(60);
     p.log = Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string()));
-    p.permissions = Some(counting_check(n.clone()));
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let count = counting_check(n.clone());
+    let held = hold.clone();
+    // Counts the read, then stays in it while `hold` is set.
+    p.permissions = Some(Arc::new(move |x| {
+        let report = count(x);
+        while held.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        report
+    }));
     let tokens = p.tokens.clone();
     let run = start(&dir, &relay.url(), p);
     let (_c, _) = relay.welcome().await;
@@ -3541,14 +3551,29 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
         "{:?}",
         logged.lock().unwrap()
     );
-    // A burst makes at most one read more, not one each.
+    // A burst while a read runs makes one read more, not one each. The read
+    // is held open until the whole burst is sent: with a free-running read,
+    // a busy machine could pause this loop between nudges, let a read finish
+    // and take the next nudge, and count more reads than the code ever makes
+    // for one burst (CI saw "4 -> 7").
     let before = n.load(Ordering::SeqCst);
+    hold.store(true, Ordering::SeqCst);
+    run.read_permissions.notify_one();
+    until("a read in progress", || {
+        n.load(Ordering::SeqCst) == before + 1
+    })
+    .await;
     for _ in 0..20 {
         run.read_permissions.notify_one();
     }
+    hold.store(false, Ordering::SeqCst);
+    until("the one read the burst makes", || {
+        n.load(Ordering::SeqCst) == before + 2
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let after = n.load(Ordering::SeqCst);
-    assert!(after - before <= 2, "{before} -> {after}");
+    assert_eq!(after - before, 2, "{before} -> {after}");
 }
 
 /// ... and on a tick of its own, with no reload.
@@ -4216,23 +4241,28 @@ async fn a_command_running_when_the_link_drops_keeps_running_and_its_result_foll
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_result_past_its_calls_deadline_is_not_resent() {
+    // The deadline passes on the injected wall clock, not the real one. A
+    // 300 ms deadline on the real clock ran out on a busy Mac before the
+    // call started: it was refused unsent, and the wait for its result
+    // failed.
     let mut relay = FakeRelay::start().await;
     let dir = registered("l-resend-late");
-    let p = parts();
+    let clock = Arc::new(TestClock::default());
+    let mut p = parts();
+    p.clock = clock.clock();
     let _run = start(&dir, &relay.url(), p);
     let (mut c, _) = relay.welcome().await;
-    c.send(ToConnector::Call(Call {
-        call_id: "c1".into(),
-        tool: "read_file".into(),
-        arguments: json!({"path": "/a"}),
-        deadline_ms: 300,
-    }));
+    c.call("c1", "read_file", json!({"path": "/a"}));
     assert_eq!(c.result().await.call_id, "c1");
     drop(c);
-    // The relay has given up on the call by now: nobody wants the result.
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Past the call's 30 s deadline: the relay has given up on it, and
+    // nobody wants the result.
+    clock.advance(60);
     let (mut c, _) = relay.welcome().await;
-    c.quiet_for(Duration::from_millis(300)).await;
+    // A resend goes out as the welcome is handled, before the connector
+    // reads this call: c2's result coming first means c1's never went.
+    c.call("c2", "read_file", json!({"path": "/b"}));
+    assert_eq!(c.result().await.call_id, "c2");
 }
 
 #[tokio::test(flavor = "multi_thread")]

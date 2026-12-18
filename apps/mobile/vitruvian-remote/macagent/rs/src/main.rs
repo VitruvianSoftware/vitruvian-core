@@ -34,7 +34,7 @@ use vitruvian_remote_macagent::finder_service;
 use vitruvian_remote_macagent::hook::{
     repair_claude_hooks, run_install_claude_hook, run_permission_hook,
 };
-use vitruvian_remote_macagent::http_util::{log_line, serve_listener, CancelToken};
+use vitruvian_remote_macagent::http_util::{cap_agent_logs, log_line, serve_listener, CancelToken};
 use vitruvian_remote_macagent::notify::Notifier;
 use vitruvian_remote_macagent::pair::{default_config_dir, expand_home, Store, PAIR_TTL};
 use vitruvian_remote_macagent::permission::{
@@ -367,6 +367,8 @@ fn main() {
     } else {
         PathBuf::from(&config_dir)
     };
+    let log_cap_dir = store_path.clone();
+    cap_agent_logs(&log_cap_dir);
     let store = Arc::new(Store::new(store_path));
     if let Err(e) = store.ensure_token() {
         log_line(&format!("token: {}", e));
@@ -418,6 +420,13 @@ fn main() {
     let sampler_bg = Arc::clone(&sampler);
     let cancel_bg = cancel.clone();
     thread::spawn(move || sampler_bg.run(cancel_bg));
+
+    let cancel_log_cap = cancel.clone();
+    thread::spawn(move || {
+        while !cancel_log_cap.wait_timeout(Duration::from_secs(60)) {
+            cap_agent_logs(&log_cap_dir);
+        }
+    });
 
     let srv = Server::new(sampler, store, prom_url, read_token_file(&prom_tok))
         .with_lan(lan)

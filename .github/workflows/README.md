@@ -73,6 +73,22 @@ jobs, each re-queued by hand (#5827 after two and a half hours). Re-queuing skip
 again. `workflows:` must list every workflow with a `merge_group` trigger, and
 `//tools/ci:queue_requeue_test` fails when one is missing.
 
+### `flaky-record.yaml` — file every test that flaked in the merge queue
+
+**What it does:** in the merge queue a failing Bazel test runs once more
+(`--flaky_test_attempts=2`, in CI's build-test and every Presubmit unit). A
+test that fails and then passes on the same code passes the run, and Bazel
+marks it `FLAKY`. After each CI or Presubmit merge-queue run, this reads the
+run's job logs and opens one issue per flaky test, titled `Flaky test:
+<label>`, with a 14-day deadline to fix or delete it, or comments on the open
+one. A marker names the run, so a run is never recorded twice. Logic:
+`//tools/ci:flaky_record`.
+
+**Why:** a retry that passes must not pass silently
+([flaky-tests.md](../../docs/engineering/flaky-tests.md)). It runs from `main`
+on `workflow_run` and only writes issues; it changes no run.
+`//tools/ci:flaky_record_test` fails when `workflows:` and the retry drift apart.
+
 ### `image-update-pr-automerge.yaml` — auto-merge image digest bump PRs
 
 **What it does:** on every bot-authored PR from an `image-updates/*` branch

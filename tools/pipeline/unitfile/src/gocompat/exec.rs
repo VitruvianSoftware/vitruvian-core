@@ -70,6 +70,19 @@ impl Ctx {
         }
     }
 
+    /// A child of this context that also expires `secs` seconds from now:
+    /// `context.WithTimeout(ctx, ...)`, whichever deadline comes first.
+    pub fn capped_secs(&self, secs: i64) -> Ctx {
+        let own = Ctx::with_timeout_secs(secs).deadline;
+        Ctx {
+            deadline: match (self.deadline, own) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            },
+            cancel: self.cancel,
+        }
+    }
+
     /// A context cancelled when `flag` is set.
     pub fn with_cancel(flag: &'static AtomicBool) -> Ctx {
         Ctx {
@@ -533,6 +546,26 @@ mod tests {
         let c = Cmd::new("true", &[]);
         let (r, _) = run(&c, &Ctx::with_timeout_secs(0));
         assert_eq!(r, Err(ExecError::Ctx("context deadline exceeded")));
+    }
+
+    #[test]
+    fn a_capped_context_expires_at_the_earlier_deadline() {
+        // The cap is earlier: it expires.
+        assert_eq!(
+            Ctx::with_timeout_secs(3600).capped_secs(0).err(),
+            Some("context deadline exceeded")
+        );
+        // The parent is earlier: the cap does not extend it.
+        assert_eq!(
+            Ctx::with_timeout_secs(0).capped_secs(3600).err(),
+            Some("context deadline exceeded")
+        );
+        // No parent deadline: the cap alone.
+        assert_eq!(Ctx::background().capped_secs(3600).err(), None);
+        assert_eq!(
+            Ctx::background().capped_secs(0).err(),
+            Some("context deadline exceeded")
+        );
     }
 
     #[test]

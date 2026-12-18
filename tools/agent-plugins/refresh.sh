@@ -98,10 +98,22 @@ changed=0
 # is stale or failed, so a scheduled run that finds nothing to do logs nothing.
 # An unexpected error (set -e) also prints it, from the EXIT trap.
 REPORT=""
+cap_quiet_log() {
+  local log="${AGENT_PLUGINS_LOG_FILE:-}"
+  [[ -n "$log" && -f "$log" ]] || return 0
+  local max="${AGENT_PLUGINS_LOG_MAX_BYTES:-2097152}"
+  local size
+  size="$(wc -c < "$log" 2>/dev/null || echo 0)"
+  size="${size//[[:space:]]/}"
+  if [[ "${size:-0}" -gt "$max" ]]; then
+    cp -f "$log" "${log}.1" && : > "$log"
+  fi
+}
 flush_report() {
   local rc="${1:-0}"
   [[ -n "$REPORT" ]] || return 0
   exec 1>&3
+  cap_quiet_log
   if [[ "$rc" -ne 0 || "$changed" -ne 0 || "$stale" -ne 0 || "$failed" -ne 0 ]]; then cat "$REPORT"; fi
   rm -f "$REPORT"
   REPORT=""

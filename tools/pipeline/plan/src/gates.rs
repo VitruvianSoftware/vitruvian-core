@@ -206,7 +206,8 @@ const GLOBAL_IN_GRAPH_SCOPED: &[&str] = &["crates/hub/"];
 /// Files directly under `tools/` that wrap how Bazel itself is started
 /// (`tools/bazel`, the Bazelisk wrapper). A change to one is not global:
 /// every CI bazel call on Linux already runs it, and ci.yaml's macos-build
-/// job runs on macOS for any `tools/**` change. It still maps to its package
+/// job runs on macOS for a `tools/bazel` change (it is in
+/// //tools/ci:macos_paths' FIXED_TOOLS_ENTRIES). It still maps to its package
 /// (`//tools`) like any file, so the tests that use it as data (the
 /// wrapper's own test) are the units rdeps selects.
 pub const RUNTIME_WRAPPERS: &[&str] = &["bazel"];

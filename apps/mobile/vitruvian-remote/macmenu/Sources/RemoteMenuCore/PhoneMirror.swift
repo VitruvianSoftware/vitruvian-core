@@ -433,7 +433,7 @@ public final class PhoneMirror: @unchecked Sendable {
             self?.consume(String(decoding: data, as: UTF8.self))
         }
         p.terminationHandler = { [weak self] _ in
-            try? log?.close()
+            log?.close()
             self?.clearSession()
         }
 
@@ -605,18 +605,13 @@ public final class PhoneMirror: @unchecked Sendable {
 
     /// A line in the mirror's log, beside the window's own output.
     private func appendLog(_ line: String) {
-        guard let h = try? FileHandle(forWritingTo: logURL) else { return }
-        _ = try? h.seekToEnd()
-        h.write(Data((line + "\n").utf8))
-        try? h.close()
+        let h = RotatingLogHandle(url: logURL)
+        h?.write(Data((line + "\n").utf8))
+        h?.close()
     }
 
-    private func openLog() -> FileHandle? {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if !fm.fileExists(atPath: logURL.path) { fm.createFile(atPath: logURL.path, contents: nil) }
-        let h = try? FileHandle(forWritingTo: logURL)
-        _ = try? h?.seekToEnd()
+    private func openLog() -> RotatingLogHandle? {
+        let h = RotatingLogHandle(url: logURL)
         h?.write(Data("--- \(Date()) mirror session\n".utf8))
         return h
     }

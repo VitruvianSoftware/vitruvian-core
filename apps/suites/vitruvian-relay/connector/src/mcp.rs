@@ -35,8 +35,19 @@
 //! The protocol is the stdio transport: one JSON-RPC message per line on
 //! stdin, one per line on stdout. Nothing else may be written to stdout, so
 //! anything vrelay has to say goes to stderr.
+//!
+//! The agent that starts this server may keep it for days, and vrelay updates
+//! itself every 6 hours. So before each message the server looks at the
+//! program it was started from: once an update has replaced it, the server
+//! hands over to the new program, in the same process (`exec`), with the same
+//! stdin and stdout. What it had read but not answered goes along in
+//! [`CARRY_ENV`], so nothing is lost and the agent never notices. Without
+//! this, a server started on 0.1.7 still answered as 0.1.7, and said an
+//! update was waiting, long after the Mac had installed 0.1.15. See
+//! [`Successor`].
 
-use std::io::{BufRead, Write};
+use std::io::{BufRead, BufReader, Chain, Cursor, Read as _, Write};
+use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
@@ -118,16 +129,227 @@ impl Backend for System {
     }
 }
 
+/// Where a server that hands over puts what it had read and not yet
+/// answered, for the program that takes over to answer first.
+pub const CARRY_ENV: &str = "VRELAY_MCP_CARRY";
+
 /// `vrelay mcp`: serves stdin and stdout until the agent closes them.
 pub fn serve_stdio(cfg: &Config) -> Result<()> {
-    let stdin = std::io::stdin();
+    // Taken out of the environment, so nothing this server starts sees it.
+    let carry = std::env::var_os(CARRY_ENV);
+    std::env::remove_var(CARRY_ENV);
+    let carry = carry.map(|c| c.into_encoded_bytes()).unwrap_or_default();
+    let mut input = BufReader::new(Cursor::new(carry).chain(std::io::stdin()));
     let stdout = std::io::stdout();
     let backend = System::new(cfg.clone());
-    match serve(&mut stdin.lock(), &mut stdout.lock(), &backend) {
+    let mut successor = match Successor::of_this_program() {
+        Some(s) => s,
+        None => {
+            eprintln!("vrelay mcp: cannot find this program's file, so it will not follow updates");
+            Successor::never()
+        }
+    };
+    match serve_handing_over(&mut input, &mut stdout.lock(), &backend, &mut successor) {
         Ok(()) => Ok(()),
         // The agent went away while we were answering.
         Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Ok(()),
         Err(e) => Err(format!("mcp: {e}")),
+    }
+}
+
+/// Input that can give back what it has read ahead and not handed out yet:
+/// it goes to the program that takes over, which answers it first.
+pub trait ReadAhead: BufRead {
+    fn read_ahead(&self) -> Vec<u8>;
+}
+
+impl ReadAhead for &[u8] {
+    fn read_ahead(&self) -> Vec<u8> {
+        self.to_vec()
+    }
+}
+
+/// [`serve_stdio`]'s input: the carried bytes, then stdin.
+impl<R: std::io::Read> ReadAhead for BufReader<Chain<Cursor<Vec<u8>>, R>> {
+    fn read_ahead(&self) -> Vec<u8> {
+        // The buffer holds the oldest bytes; anything still in the cursor
+        // comes after them (the chain reaches the second reader only once the
+        // cursor is empty). Bytes still in the second reader stay there: the
+        // program that takes over reads them from the same stdin.
+        let mut out = self.buffer().to_vec();
+        let cursor = self.get_ref().get_ref().0;
+        let data = cursor.get_ref();
+        let at = usize::try_from(cursor.position()).map_or(data.len(), |p| p.min(data.len()));
+        out.extend_from_slice(&data[at..]);
+        out
+    }
+}
+
+/// How a handover went, when it came back at all.
+pub enum Handover {
+    /// The other program has the conversation: stop serving. (A real `exec`
+    /// never comes back to say so; tests use this.)
+    Done,
+    /// It could not start: keep serving with this program.
+    Failed(String),
+}
+
+/// Watches the file this server was started from, and hands over to it once
+/// an update has put a new program there.
+pub trait Takeover {
+    /// Whether the file is now a different program than the one running.
+    fn replaced(&mut self) -> bool;
+    /// Starts the new program in this process, with `carry` for it to answer
+    /// first. Comes back only if that fails.
+    fn hand_over(&mut self, carry: Vec<u8>) -> Handover;
+}
+
+/// What tells two programs at one path apart: an update writes a new file
+/// (a new inode) and renames it into place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    dev: u64,
+    ino: u64,
+    len: u64,
+    mtime: i64,
+    mtime_nsec: i64,
+}
+
+impl Identity {
+    /// The program at `path`, links followed, if it is one this server could
+    /// run: a file with an execute bit.
+    pub fn of(path: &Path) -> Option<Identity> {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let m = std::fs::metadata(path).ok()?;
+        if !m.is_file() || m.permissions().mode() & 0o111 == 0 {
+            return None;
+        }
+        Some(Identity {
+            dev: m.dev(),
+            ino: m.ino(),
+            len: m.len(),
+            mtime: m.mtime(),
+            mtime_nsec: m.mtime_nsec(),
+        })
+    }
+}
+
+/// The real [`Takeover`]: the path the agent started this server with, and
+/// what was there when it started.
+pub struct Successor {
+    path: PathBuf,
+    started_as: Option<Identity>,
+    /// Set after a handover failed, so a broken file is not tried again on
+    /// every message.
+    gave_up: bool,
+}
+
+impl Successor {
+    /// Watches `path`, which holds the running program now.
+    pub fn at(path: PathBuf) -> Successor {
+        let started_as = Identity::of(&path);
+        Successor {
+            gave_up: started_as.is_none(),
+            path,
+            started_as,
+        }
+    }
+
+    /// The path the agent ran. That is the name it will keep using (the
+    /// plugin runs `~/.local/share/vrelay/vrelay`, a link into the app an
+    /// update replaces), so it is the one to watch; `current_exe` may name
+    /// the old app's file instead.
+    pub fn of_this_program() -> Option<Successor> {
+        let ran = std::env::args_os().next().map(PathBuf::from);
+        let path = match ran {
+            Some(p) if p.is_absolute() => p,
+            _ => std::env::current_exe().ok()?,
+        };
+        Some(Successor::at(path))
+    }
+
+    /// Follows nothing.
+    pub fn never() -> Successor {
+        Successor {
+            path: PathBuf::new(),
+            started_as: None,
+            gave_up: true,
+        }
+    }
+}
+
+impl Takeover for Successor {
+    fn replaced(&mut self) -> bool {
+        if self.gave_up {
+            return false;
+        }
+        match Identity::of(&self.path) {
+            // Mid-update the file can be missing for a moment: wait.
+            None => false,
+            Some(now) => Some(now) != self.started_as,
+        }
+    }
+
+    fn hand_over(&mut self, carry: Vec<u8>) -> Handover {
+        use std::os::unix::ffi::OsStringExt;
+        use std::os::unix::process::CommandExt;
+        self.gave_up = true;
+        // `exec` keeps this process, its stdin and its stdout; the agent sees
+        // the same server, now answering from the new program.
+        let err = std::process::Command::new(&self.path)
+            .arg("mcp")
+            .env(CARRY_ENV, std::ffi::OsString::from_vec(carry))
+            .exec();
+        Handover::Failed(err.to_string())
+    }
+}
+
+/// [`serve`] for the real server: before answering each message it checks
+/// `takeover`, and once the program on disk is a new one, hands this message
+/// and anything read after it over to that program.
+pub fn serve_handing_over<R: ReadAhead>(
+    input: &mut R,
+    output: &mut dyn Write,
+    backend: &dyn Backend,
+    takeover: &mut dyn Takeover,
+) -> std::io::Result<()> {
+    let mut buf = Vec::new();
+    loop {
+        let reply = match read_line(input, &mut buf)? {
+            Read::Eof => return Ok(()),
+            Read::TooLong => Some(error(Value::Null, -32600, "the message is too long")),
+            Read::Line => {
+                if takeover.replaced() {
+                    let mut carry = buf.clone();
+                    carry.push(b'\n');
+                    carry.extend(input.read_ahead());
+                    output.flush()?;
+                    eprintln!(
+                        "vrelay mcp {}: an update replaced this program; handing over to the new one",
+                        crate::version::VERSION
+                    );
+                    match takeover.hand_over(carry) {
+                        Handover::Done => return Ok(()),
+                        Handover::Failed(e) => eprintln!(
+                            "vrelay mcp: could not start the updated program ({e}); carrying on as {}",
+                            crate::version::VERSION
+                        ),
+                    }
+                }
+                match std::str::from_utf8(&buf) {
+                    Ok(text) if text.trim().is_empty() => None,
+                    Ok(text) => handle(text, backend),
+                    Err(_) => Some(error(Value::Null, -32700, "the message is not UTF-8")),
+                }
+            }
+        };
+        if let Some(r) = reply {
+            // One write, so a reader never sees half a message.
+            let mut line = r.to_string();
+            line.push('\n');
+            output.write_all(line.as_bytes())?;
+            output.flush()?;
+        }
     }
 }
 
@@ -171,31 +393,13 @@ fn read_line(r: &mut dyn BufRead, buf: &mut Vec<u8>) -> std::io::Result<Read> {
 }
 
 /// Reads requests from `input` and writes answers to `output`, one JSON
-/// message per line, until `input` ends.
-pub fn serve(
-    input: &mut dyn BufRead,
+/// message per line, until `input` ends. Never hands over.
+pub fn serve<R: ReadAhead>(
+    input: &mut R,
     output: &mut dyn Write,
     backend: &dyn Backend,
 ) -> std::io::Result<()> {
-    let mut buf = Vec::new();
-    loop {
-        let reply = match read_line(input, &mut buf)? {
-            Read::Eof => return Ok(()),
-            Read::TooLong => Some(error(Value::Null, -32600, "the message is too long")),
-            Read::Line => match std::str::from_utf8(&buf) {
-                Ok(text) if text.trim().is_empty() => None,
-                Ok(text) => handle(text, backend),
-                Err(_) => Some(error(Value::Null, -32700, "the message is not UTF-8")),
-            },
-        };
-        if let Some(r) = reply {
-            // One write, so a reader never sees half a message.
-            let mut line = r.to_string();
-            line.push('\n');
-            output.write_all(line.as_bytes())?;
-            output.flush()?;
-        }
-    }
+    serve_handing_over(input, output, backend, &mut Successor::never())
 }
 
 fn error(id: Value, code: i64, message: &str) -> Value {
