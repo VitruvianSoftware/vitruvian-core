@@ -6,7 +6,7 @@
   "description": {
     "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
   },
-  "version": "0.1.5",
+  "version": "0.1.6",
   "protocol": "2",
   "publisher": "VitruvianSoftware",
   "license": "MIT",

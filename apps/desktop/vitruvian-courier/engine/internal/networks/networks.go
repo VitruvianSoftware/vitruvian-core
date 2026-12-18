@@ -85,7 +85,7 @@ func All() []Network {
 		{
 			Name: "discord", DisplayName: "Discord",
 			ModulePath: "go.mau.fi/mautrix-discord",
-			Flows:      []string{"token", "qr", "DEBUG_USERINPUT_token", "machine"},
+			Flows:      []string{"qr", "machine", "token", "DEBUG_USERINPUT_token"},
 			Spec:       simpleSpec("discord", "Discord", "go.mau.fi/mautrix-discord", func() bridgev2.NetworkConnector { return &discord.DiscordConnector{} }),
 		},
 		{

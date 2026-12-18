@@ -1099,6 +1099,54 @@ impl CommsState {
         }
     }
 
+    /// `GET /v1/phone/contacts/vcard` (act tier)
+    pub fn handle_contacts_vcard(&self, phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
+        let dev = req.query_param("device_id");
+        let dev_ref = dev.as_deref().map(str::trim).filter(|s| !s.is_empty());
+        const PAGE_SIZE: i64 = 200;
+        const MAX_PAGES: usize = 10;
+        let mut all_contacts: Vec<JsonValue> = Vec::new();
+        for page in 0..MAX_PAGES {
+            let offset = (page as i64) * PAGE_SIZE;
+            let mut a = JsonObject::new();
+            a.push("limit", JsonValue::Int(PAGE_SIZE));
+            a.push("offset", JsonValue::Int(offset));
+            let parsed = match Self::dispatch_phone_json(
+                phone,
+                dev_ref,
+                "contacts.list",
+                a.into_value(),
+                PHONE_TOOL_TIMEOUT,
+                "could not export contacts",
+            ) {
+                Ok(p) => p,
+                Err(resp) => return resp,
+            };
+            let batch_len = match parsed.get("contacts").and_then(|v| v.as_array()) {
+                Some(arr) => {
+                    all_contacts.extend(arr.iter().cloned());
+                    arr.len()
+                }
+                None => 0,
+            };
+            if (batch_len as i64) < PAGE_SIZE {
+                break;
+            }
+        }
+        let body = render_contacts_vcard(&all_contacts);
+        log_act(
+            "phone-contacts-vcard",
+            &format!("contacts={}", all_contacts.len()),
+        );
+        HttpResponse::new(200, body.into_bytes())
+            .with_header("Content-Type", "text/vcard; charset=utf-8")
+            .with_header(
+                "Content-Disposition",
+                "attachment; filename=\"vitruvian-phone-contacts.vcf\"",
+            )
+            .with_header("Cache-Control", "no-store")
+    }
+
     /// `GET /v1/pausemusic` (read tier)
     pub fn handle_pausemusic_get(&self) -> HttpResponse {
         HttpResponse::json(200, &self.pause_music.status().to_json_value())
@@ -1650,4 +1698,143 @@ mod tests {
 
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn test_contacts_vcard_escaping_pagination_and_http_response() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("vr-vcard-{nanos}"));
+        fs::create_dir_all(&dir).unwrap();
+        let store = Store::new(&dir);
+        let tok = store.ensure_token().unwrap();
+        let sampler =
+            crate::sampler::Sampler::new(Duration::from_secs(60), "", "", Vec::new(), None);
+        let srv = Server::new(sampler, Arc::new(store), "", "");
+        let auth = format!("Bearer {tok}");
+
+        let page1: Vec<String> = (0..200)
+            .map(|i| {
+                if i == 0 {
+                    r#"{"id":"1","name":"Doe; Jane, MD\nVIP","numbers":["+15550001111"],"emails":["jane@example.com"]}"#.to_string()
+                } else {
+                    format!(
+                        r#"{{"id":"{}","name":"User {}","numbers":["+1555{:07}"],"emails":[]}}"#,
+                        i + 1,
+                        i + 1,
+                        i
+                    )
+                }
+            })
+            .collect();
+        let page1_json = format!(r#"{{"contacts":[{}],"count":200}}"#, page1.join(","));
+        let page2_json = r#"{"contacts":[{"id":"201","name":"Last Contact","numbers":[],"emails":["last@example.org"]}],"count":1}"#.to_string();
+
+        let offsets = Arc::new(Mutex::new(Vec::<i64>::new()));
+        let offsets_c = Arc::clone(&offsets);
+        let _link = srv
+            .phone
+            .attach_fake_phone_for_test(move |call: &PhoneCall| {
+                assert_eq!(call.tool, "contacts.list");
+                let off = call.arguments.get_i64("offset");
+                offsets_c.lock().unwrap().push(off);
+                if off == 0 {
+                    (page1_json.clone(), false)
+                } else {
+                    (page2_json.clone(), false)
+                }
+            });
+
+        let resp = srv.handle(
+            &HttpRequest::new_test("GET", "/v1/phone/contacts/vcard", "")
+                .with_header("Authorization", &auth),
+        );
+        assert_eq!(resp.status, 200);
+        assert_eq!(
+            resp.header("Content-Type"),
+            Some("text/vcard; charset=utf-8")
+        );
+        assert_eq!(
+            resp.header("Content-Disposition"),
+            Some("attachment; filename=\"vitruvian-phone-contacts.vcf\"")
+        );
+        assert_eq!(*offsets.lock().unwrap(), vec![0, 200]);
+
+        let text = resp.body_string();
+        assert!(text.contains("FN:Doe\\; Jane\\, MD\\nVIP\r\n"));
+        assert!(text.contains("TEL;TYPE=CELL:+15550001111\r\n"));
+        assert!(text.contains("EMAIL;TYPE=INTERNET:jane@example.com\r\n"));
+        assert!(text
+            .contains("FN:Last Contact\r\nEMAIL;TYPE=INTERNET:last@example.org\r\nEND:VCARD\r\n"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+fn escape_vcard_value(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '\r' | '\0' => {}
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn render_contacts_vcard(contacts: &[JsonValue]) -> String {
+    let mut out = String::new();
+    for item in contacts {
+        let name = item.get_str("name").trim();
+        let numbers: Vec<String> = item
+            .get("numbers")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| s.replace(['\r', '\n', '\0'], "").trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let emails: Vec<String> = item
+            .get("emails")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str())
+                    .map(|s| s.replace(['\r', '\n', '\0'], "").trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        if name.is_empty() && numbers.is_empty() && emails.is_empty() {
+            continue;
+        }
+        let fn_val = if !name.is_empty() {
+            name
+        } else if let Some(first_num) = numbers.first() {
+            first_num.as_str()
+        } else {
+            emails.first().map(|s| s.as_str()).unwrap_or("")
+        };
+        out.push_str("BEGIN:VCARD\r\nVERSION:3.0\r\n");
+        out.push_str(&format!("FN:{}\r\n", escape_vcard_value(fn_val)));
+        for num in &numbers {
+            out.push_str(&format!("TEL;TYPE=CELL:{}\r\n", escape_vcard_value(num)));
+        }
+        for email in &emails {
+            out.push_str(&format!(
+                "EMAIL;TYPE=INTERNET:{}\r\n",
+                escape_vcard_value(email)
+            ));
+        }
+        out.push_str("END:VCARD\r\n");
+    }
+    out
 }

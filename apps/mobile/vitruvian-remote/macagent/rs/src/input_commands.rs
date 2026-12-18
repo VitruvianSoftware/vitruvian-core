@@ -38,6 +38,18 @@ use crate::phone::{first_text_content, PhoneBridge, PHONE_TOOL_TIMEOUT};
 pub const MAX_INPUT_TEXT_BYTES: usize = 4096;
 pub const MAX_POINTER_DELTA: f64 = 4096.0;
 pub const MAX_SCROLL_DELTA: f64 = 2000.0;
+pub const MAX_PHONE_POINTER_COORD: i64 = 16384;
+pub const MIN_PHONE_SWIPE_MS: i64 = 20;
+pub const MAX_PHONE_SWIPE_MS: i64 = 10_000;
+
+pub const ALLOWED_PHONE_SCREEN_KEYS: &[&str] = &[
+    "back",
+    "home",
+    "recents",
+    "notifications",
+    "quick_settings",
+    "lock",
+];
 
 pub const ALLOWED_PHONE_KEYBOARD_KEYS: &[&str] = &[
     "enter",
@@ -1261,6 +1273,212 @@ pub fn handle_phone_keyboard(phone: &PhoneBridge, req: &HttpRequest) -> HttpResp
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PhonePointerAction {
+    Tap {
+        x: i64,
+        y: i64,
+        long_press: bool,
+    },
+    Swipe {
+        x1: i64,
+        y1: i64,
+        x2: i64,
+        y2: i64,
+        ms: Option<i64>,
+    },
+    Key(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhonePointerCommand {
+    pub action: PhonePointerAction,
+    pub device_id: Option<String>,
+}
+
+fn req_phone_coord(obj: &JsonObject, key: &str) -> Result<i64, String> {
+    let val = obj
+        .get(key)
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| format!("{key} must be an integer"))?;
+    if !(0..=MAX_PHONE_POINTER_COORD).contains(&val) {
+        return Err(format!("{key} must be in 0..={MAX_PHONE_POINTER_COORD}"));
+    }
+    Ok(val)
+}
+
+pub fn parse_phone_pointer_command(v: &JsonValue) -> Result<PhonePointerCommand, String> {
+    let obj = v
+        .as_object()
+        .ok_or_else(|| "invalid JSON object".to_string())?;
+    let device_id = match obj.get("device_id") {
+        Some(val) if !val.is_null() => {
+            let s = val
+                .as_str()
+                .ok_or_else(|| "device_id must be a string".to_string())?;
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        }
+        _ => None,
+    };
+
+    let explicit_action = match obj.get("action") {
+        Some(val) if !val.is_null() => {
+            let s = val
+                .as_str()
+                .ok_or_else(|| "action must be a string".to_string())?;
+            Some(s.trim().to_ascii_lowercase())
+        }
+        _ => None,
+    };
+
+    if let Some(key_val) = obj.get("key").filter(|val| !val.is_null()) {
+        let raw_key = key_val
+            .as_str()
+            .ok_or_else(|| "key must be a string".to_string())?;
+        let canonical = raw_key.trim().to_ascii_lowercase();
+        if !ALLOWED_PHONE_SCREEN_KEYS.contains(&canonical.as_str()) {
+            return Err(format!(
+                "unsupported key {raw_key:?} (allowed: {})",
+                ALLOWED_PHONE_SCREEN_KEYS.join(", ")
+            ));
+        }
+        if matches!(
+            explicit_action.as_deref(),
+            Some("tap") | Some("long_press") | Some("swipe")
+        ) {
+            return Err("key cannot be combined with tap/long_press/swipe action".to_string());
+        }
+        return Ok(PhonePointerCommand {
+            action: PhonePointerAction::Key(canonical),
+            device_id,
+        });
+    }
+
+    let is_swipe = explicit_action.as_deref() == Some("swipe")
+        || obj.get("x1").is_some_and(|x| !x.is_null())
+        || obj.get("y1").is_some_and(|x| !x.is_null())
+        || obj.get("x2").is_some_and(|x| !x.is_null())
+        || obj.get("y2").is_some_and(|x| !x.is_null());
+
+    if is_swipe {
+        let x1 = req_phone_coord(obj, "x1")?;
+        let y1 = req_phone_coord(obj, "y1")?;
+        let x2 = req_phone_coord(obj, "x2")?;
+        let y2 = req_phone_coord(obj, "y2")?;
+        let ms = match obj.get("ms") {
+            Some(val) if !val.is_null() => {
+                let raw = val
+                    .as_i64()
+                    .ok_or_else(|| "ms must be an integer".to_string())?;
+                Some(raw.clamp(MIN_PHONE_SWIPE_MS, MAX_PHONE_SWIPE_MS))
+            }
+            _ => None,
+        };
+        return Ok(PhonePointerCommand {
+            action: PhonePointerAction::Swipe { x1, y1, x2, y2, ms },
+            device_id,
+        });
+    }
+
+    if explicit_action.as_deref() == Some("key") {
+        return Err("key is required for action=key".to_string());
+    }
+
+    if obj.get("x").is_some_and(|v| !v.is_null())
+        || obj.get("y").is_some_and(|v| !v.is_null())
+        || matches!(explicit_action.as_deref(), Some("tap") | Some("long_press"))
+    {
+        let x = req_phone_coord(obj, "x")?;
+        let y = req_phone_coord(obj, "y")?;
+        let long_press_flag = match obj.get("long_press") {
+            Some(JsonValue::Bool(b)) => *b,
+            Some(JsonValue::Null) | None => false,
+            _ => return Err("long_press must be a boolean".to_string()),
+        };
+        let long_press = long_press_flag || explicit_action.as_deref() == Some("long_press");
+        return Ok(PhonePointerCommand {
+            action: PhonePointerAction::Tap { x, y, long_press },
+            device_id,
+        });
+    }
+
+    Err("provide key, x/y tap coordinates, or x1/y1/x2/y2 swipe coordinates".to_string())
+}
+
+pub fn handle_phone_pointer(phone: &PhoneBridge, req: &HttpRequest) -> HttpResponse {
+    let v = match req.json() {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::json_error(400, &e),
+    };
+    let cmd = match parse_phone_pointer_command(&v) {
+        Ok(c) => c,
+        Err(e) => return HttpResponse::json_error(400, &e),
+    };
+
+    let (tool, args, summary) = match &cmd.action {
+        PhonePointerAction::Key(k) => {
+            let mut m = JsonObject::new();
+            m.push("key", JsonValue::Str(k.clone()));
+            ("screen.key", m.into_value(), format!("key={k}"))
+        }
+        PhonePointerAction::Tap { x, y, long_press } => {
+            let mut m = JsonObject::new();
+            m.push("x", JsonValue::Int(*x));
+            m.push("y", JsonValue::Int(*y));
+            let tool = if *long_press {
+                "screen.long_press"
+            } else {
+                "screen.tap"
+            };
+            (tool, m.into_value(), format!("{tool} {x},{y}"))
+        }
+        PhonePointerAction::Swipe { x1, y1, x2, y2, ms } => {
+            let mut m = JsonObject::new();
+            m.push("x1", JsonValue::Int(*x1));
+            m.push("y1", JsonValue::Int(*y1));
+            m.push("x2", JsonValue::Int(*x2));
+            m.push("y2", JsonValue::Int(*y2));
+            if let Some(dur) = ms {
+                m.push("ms", JsonValue::Int(*dur));
+            }
+            (
+                "screen.swipe",
+                m.into_value(),
+                format!("swipe {x1},{y1}->{x2},{y2}"),
+            )
+        }
+    };
+
+    match phone.call_target(cmd.device_id.as_deref(), tool, args, PHONE_TOOL_TIMEOUT) {
+        Ok(res) => {
+            let text = first_text_content(&res);
+            if res.is_error {
+                let msg = if text.is_empty() {
+                    "phone pointer action failed"
+                } else {
+                    &text
+                };
+                return HttpResponse::json_error(502, msg);
+            }
+            log_act("phone-pointer", &summary);
+            let parsed = JsonValue::parse(&text).unwrap_or_else(|_| {
+                let mut out = JsonObject::new();
+                out.push("ok", JsonValue::Bool(true));
+                out.push("tool", JsonValue::Str(tool.to_string()));
+                out.into_value()
+            });
+            HttpResponse::json(200, &parsed)
+        }
+        Err(e) if e == "phone not connected" => HttpResponse::json_error(503, &e),
+        Err(e) => HttpResponse::json_error(502, &e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1585,6 +1803,101 @@ mod tests {
         let err_resp = handle_phone_keyboard(
             &b_err,
             &HttpRequest::new_test("POST", "/v1/phone/keyboard", r#"{"key":"esc"}"#),
+        );
+        assert_eq!(err_resp.status, 502);
+    }
+
+    #[test]
+    fn test_handle_phone_pointer_validates_and_dispatches() {
+        let bridge = Arc::new(PhoneBridge::new());
+
+        for bad in [
+            "{}",
+            r#"{"key":"power"}"#,
+            r#"{"x":10}"#,
+            r#"{"x":-1,"y":10}"#,
+            r#"{"x1":1,"y1":2,"x2":3}"#,
+            r#"{"action":"key"}"#,
+            r#"{"action":"tap","key":"back"}"#,
+        ] {
+            let r = handle_phone_pointer(
+                &bridge,
+                &HttpRequest::new_test("POST", "/v1/phone/pointer", bad),
+            );
+            assert_eq!(r.status, 400, "bad payload {bad} gave {}", r.status);
+        }
+
+        let disc = handle_phone_pointer(
+            &bridge,
+            &HttpRequest::new_test("POST", "/v1/phone/pointer", r#"{"key":"back"}"#),
+        );
+        assert_eq!(disc.status, 503);
+
+        let b_ok = Arc::new(PhoneBridge::new());
+        let seen = Arc::new(Mutex::new(Vec::<(String, JsonValue)>::new()));
+        let seen_c = Arc::clone(&seen);
+        b_ok.attach_fake_phone_for_test(move |call| {
+            seen_c
+                .lock()
+                .unwrap()
+                .push((call.tool.clone(), call.arguments.clone()));
+            match call.tool.as_str() {
+                "screen.tap" => (r#"{"did":true}"#.to_string(), false),
+                "screen.long_press" => (r#"{"did":true}"#.to_string(), false),
+                "screen.swipe" => (r#"{"did":true}"#.to_string(), false),
+                "screen.key" => (r#"{"pressed":"home"}"#.to_string(), false),
+                _ => ("unexpected tool".to_string(), true),
+            }
+        });
+
+        let tap_resp = handle_phone_pointer(
+            &b_ok,
+            &HttpRequest::new_test("POST", "/v1/phone/pointer", r#"{"x":120,"y":240}"#),
+        );
+        assert_eq!(tap_resp.status, 200);
+
+        let lp_resp = handle_phone_pointer(
+            &b_ok,
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/pointer",
+                r#"{"x":300,"y":400,"long_press":true}"#,
+            ),
+        );
+        assert_eq!(lp_resp.status, 200);
+
+        let swipe_resp = handle_phone_pointer(
+            &b_ok,
+            &HttpRequest::new_test(
+                "POST",
+                "/v1/phone/pointer",
+                r#"{"x1":10,"y1":500,"x2":10,"y2":100,"ms":250}"#,
+            ),
+        );
+        assert_eq!(swipe_resp.status, 200);
+
+        let key_resp = handle_phone_pointer(
+            &b_ok,
+            &HttpRequest::new_test("POST", "/v1/phone/pointer", r#"{"key":"Home"}"#),
+        );
+        assert_eq!(key_resp.status, 200);
+
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 4);
+        assert_eq!(calls[0].0, "screen.tap");
+        assert_eq!(calls[0].1.get_i64("x"), 120);
+        assert_eq!(calls[0].1.get_i64("y"), 240);
+        assert_eq!(calls[1].0, "screen.long_press");
+        assert_eq!(calls[2].0, "screen.swipe");
+        assert_eq!(calls[2].1.get_i64("ms"), 250);
+        assert_eq!(calls[3].0, "screen.key");
+        assert_eq!(calls[3].1.get_str("key"), "home");
+
+        let b_err = Arc::new(PhoneBridge::new());
+        b_err.attach_fake_phone_for_test(|_| ("accessibility service off".to_string(), true));
+        let err_resp = handle_phone_pointer(
+            &b_err,
+            &HttpRequest::new_test("POST", "/v1/phone/pointer", r#"{"key":"back"}"#),
         );
         assert_eq!(err_resp.status, 502);
     }

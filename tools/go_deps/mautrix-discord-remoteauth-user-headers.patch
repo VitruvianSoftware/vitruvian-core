@@ -1,0 +1,37 @@
+Vitruvian Courier (apps/desktop/vitruvian-courier): send Chrome web user
+headers (User-Agent, Sec-Ch-Ua, X-Super-Properties) when redeeming Discord
+RemoteAuth QR login tickets instead of DiscordBot User-Agent.
+
+pkg/remoteauth/serverpackets.go previously called discordgo.New(""), leaving
+IsUser=false so POST /users/@me/remote-auth/login identified as DiscordBot.
+
+--- a/pkg/remoteauth/serverpackets.go	2026-12-18 06:59:00
++++ b/pkg/remoteauth/serverpackets.go	2026-12-18 06:59:00
+@@ -1,6 +1,7 @@
+ package remoteauth
+ 
+ import (
++	"context"
+ 	"crypto/sha256"
+ 	"encoding/base64"
+ 	"encoding/json"
+@@ -211,11 +212,18 @@
+ }
+ 
+ func (p *serverPendingLogin) process(client *Client) error {
+-	sess, err := discordgo.New("")
++	// Initialize user-session browser headers without sending an Authorization header.
++	sess, err := discordgo.New("user")
+ 	if err != nil {
+ 		return err
+ 	}
++	sess.Token = ""
++	sess.Identify.Token = ""
+ 	sess.Client = client.restHTTPClient
++
++	loadCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
++	_ = sess.LoadMainPage(loadCtx)
++	cancel()
+ 	encryptedToken, err := sess.RemoteAuthLogin(p.Ticket)
+ 	if err != nil {
+ 		return err
