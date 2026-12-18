@@ -97,18 +97,33 @@ async fn any_other_path_is_refused() {
 }
 
 #[tokio::test]
-async fn a_drive_session_is_refused_and_closed() {
+async fn a_drive_session_without_consent_is_closed() {
     let url = brain().await;
     let (mut ws, _) = connect_async(format!("{url}{}", freefall_protocol::SESSION_PATH))
         .await
         .unwrap();
     ws.send(Message::Text(create("drive"))).await.unwrap();
-    let error = next_text(&mut ws).await.unwrap();
-    assert_eq!(error["data"]["code"], "dry_run_only");
-    assert!(
-        next_text(&mut ws).await.is_none(),
-        "the connection ends after the refusal"
-    );
+    refused_as(first_answer_after(&mut ws).await, INVALID_CREATE);
+}
+
+/// The next thing the brain sends: an event, or how it closed.
+async fn first_answer_after<S>(ws: &mut S) -> Answer
+where
+    S: futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        match tokio::time::timeout(Duration::from_secs(5), ws.next()).await {
+            Ok(Some(Ok(Message::Text(t)))) => {
+                return Answer::Event(serde_json::from_str(&t).unwrap());
+            }
+            Ok(Some(Ok(Message::Close(Some(c))))) => {
+                return Answer::Closed(Some((c.code, c.reason.to_string())));
+            }
+            Ok(Some(Ok(Message::Close(None)))) | Ok(None) => return Answer::Closed(None),
+            Ok(Some(Ok(_))) => continue,
+            other => panic!("no answer: {other:?}"),
+        }
+    }
 }
 
 // The owner token (Freefall public #958): a brain the app started serves
@@ -153,6 +168,7 @@ fn proved(nonce: &str) -> Value {
     json!({"owner_nonce": nonce, "owner_proof": owner::proof(TOKEN, APP_ROLE, nonce)})
 }
 
+#[derive(Debug)]
 enum Answer {
     Event(Value),
     Closed(Option<(CloseCode, String)>),
@@ -469,4 +485,64 @@ async fn a_reply_that_starts_over_with_other_lines_stops_being_read() {
         !still_read.load(std::sync::atomic::Ordering::SeqCst),
         "the brain kept reading a reply it no longer trusts"
     );
+}
+
+
+/// The first answer to a `session.create` with `fields`, from a brain with
+/// `options`.
+async fn create_answer(options: Options, fields: Value) -> Answer {
+    let url = brain_with(options, &["done"]).await;
+    let (mut ws, _) = connect_async(&url).await.unwrap();
+    ws.send(Message::Text(create_with(fields))).await.unwrap();
+    first_answer_after(&mut ws).await
+}
+
+fn created(answer: Answer) -> Value {
+    match answer {
+        Answer::Event(ev) if ev["type"] == "session.created" => ev,
+        other => panic!("expected session.created, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn drive_needs_consent_from_the_app_or_the_brains_setting() {
+    let drive = |consent: Value| json!({"mode": "drive", "modes": ["dry-run", "drive"], "drive_consent": consent});
+    // Any client of a brain started by hand: consent alone is not enough.
+    refused_as(create_answer(Options::default(), drive(json!(true))).await, INVALID_CREATE);
+    // The brain's own setting lets any client that asks drive...
+    let allowed = || Options {
+        drive_allowed: true,
+        ..Options::default()
+    };
+    created(create_answer(allowed(), drive(json!(true))).await);
+    // ...but only one that asks.
+    refused_as(create_answer(allowed(), drive(json!(false))).await, INVALID_CREATE);
+    refused_as(create_answer(allowed(), drive(json!("yes"))).await, INVALID_CREATE);
+    // The app that started the brain asks, and drives.
+    let mut app = proved(&"d".repeat(40));
+    for (k, v) in drive(json!(true)).as_object().unwrap() {
+        app[k] = v.clone();
+    }
+    created(create_answer(apps_brain(), app).await);
+}
+
+#[tokio::test]
+async fn a_mode_the_client_does_not_offer_is_refused() {
+    // Background asked for but not offered.
+    let fields = json!({"mode": "background", "modes": ["dry-run"]});
+    refused_as(create_answer(Options::default(), fields).await, INVALID_CREATE);
+    // Offered and asked: a session.
+    let fields = json!({"mode": "background", "modes": ["dry-run", "background"], "target_app": "com.apple.notes"});
+    created(create_answer(Options::default(), fields).await);
+}
+
+#[tokio::test]
+async fn guide_mode_is_refused_by_name_until_it_is_ported() {
+    let fields = json!({"mode": "guide", "modes": ["dry-run", "guide"]});
+    match create_answer(Options::default(), fields).await {
+        Answer::Event(ev) => {
+            assert_eq!(ev["data"]["code"], "mode_unavailable");
+        }
+        other => panic!("expected a mode_unavailable error, got {other:?}"),
+    }
 }

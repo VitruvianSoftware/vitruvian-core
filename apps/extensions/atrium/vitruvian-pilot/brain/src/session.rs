@@ -151,7 +151,9 @@ const RECOVERY_HINTS: &[(&str, &str)] = &[
 ];
 const MAX_RECOVERIES: u32 = 2;
 
-fn recovery_hint(code: &str) -> Option<&'static str> {
+/// `RECOVERY_HINTS`: the planner hint for a client refusal it may work
+/// around, by its code (whether the mode allows it: `modes::may_recover`).
+pub fn recovery_hint(code: &str) -> Option<&'static str> {
     RECOVERY_HINTS
         .iter()
         .find(|(c, _)| *c == code)
@@ -239,14 +241,46 @@ struct Inner {
     owner: bool,
     /// The brain's half of the owner proof, sent back in session.created.
     owner_proof: Option<String>,
+    /// The modes this client offers (`self.modes`), dry-run always among them.
+    modes: Vec<String>,
+    /// The mode tasks run in (`self.mode`).
+    mode: String,
+    /// The client may be driven (`consent`): it asked, and the brain lets it.
+    consent: bool,
+    /// The brain's own `drive_allowed`: Drive for a client other than the
+    /// app that started the brain.
+    drive_allowed: bool,
 }
 
-/// Why `start` took no task: busy (another runs), or an event Python
-/// answers with bad_event (blank text, a routine outside its app).
+impl Inner {
+    /// `drive_consent`: a client's drive_consent is a request (public #958).
+    /// The app that started the brain sets it; any other client gets Drive
+    /// only when the brain's own config allows it; every client can withhold it.
+    fn drive_consent(s: &Inner, asked: Option<bool>) -> bool {
+        asked == Some(true) && (s.owner || s.drive_allowed)
+    }
+
+    /// `validate_mode`: a mode this client offers, and Drive only with consent.
+    fn mode_ok(&self, mode: &str) -> bool {
+        self.modes.iter().any(|m| m == mode) && (mode != "drive" || self.consent)
+    }
+
+    /// `scripted_ok`: may a scripted model send input in `mode`? Dry-run and
+    /// Guide always (Guide never sends input). Otherwise only Background for
+    /// a client that limits capture and input to one declared app.
+    fn scripted_ok(&self, mode: &str) -> bool {
+        mode == "dry-run" || mode == "guide" || (mode == "background" && self.target_app.is_some())
+    }
+}
+
+/// Why `start` took no task: busy (another runs), an event Python answers
+/// with bad_event (blank text, a routine outside its app, a mode the client
+/// may not use), or a scripted model asked to act (`dry_run_only`).
 #[derive(Debug)]
 enum Refused {
     Busy(String),
     Invalid,
+    DryRunOnly,
 }
 
 /// Why a client message was not taken.
@@ -255,6 +289,9 @@ pub struct Rejected {
     /// The session cannot go on (a refused mode, no session.create first).
     pub ends_session: bool,
     pub why: String,
+    /// The connection closes with this policy reason (1008), as Python's
+    /// hub closes a session.create it cannot take.
+    pub close: Option<&'static str>,
 }
 
 impl Rejected {
@@ -262,12 +299,21 @@ impl Rejected {
         Rejected {
             ends_session: true,
             why: why.into(),
+            close: None,
+        }
+    }
+    fn closes(reason: &'static str) -> Rejected {
+        Rejected {
+            ends_session: true,
+            why: reason.into(),
+            close: Some(reason),
         }
     }
     fn skipped(why: impl Into<String>) -> Rejected {
         Rejected {
             ends_session: false,
             why: why.into(),
+            close: None,
         }
     }
 }
@@ -398,6 +444,8 @@ struct RunState {
     strokes: StrokeLimit,
     /// The task's steps as they run, to save as a routine (`recording`).
     recording: Option<Recording>,
+    /// The mode this run acts in, fixed when it starts (`BrainConfig`).
+    mode: String,
 }
 
 impl RunState {
@@ -419,6 +467,7 @@ impl RunState {
             plan_app: None,
             strokes: StrokeLimit::default(),
             recording: None,
+            mode: "dry-run".into(),
             rules: Rules::new(match platform {
                 Platform::Macos => GatePlatform::Macos,
                 Platform::Windows => GatePlatform::Windows,
@@ -518,8 +567,30 @@ impl<T> Drop for AbortOnDrop<T> {
     }
 }
 
-/// The mode this brain plans in: dry-run only (session.create refuses others).
-pub const SESSION_MODE: &str = "dry-run";
+/// The modes a client may ask for (`MODES`). Guide is Freefall's too, but
+/// not ported yet: a client that asks for it is told so.
+pub const MODES: [&str; 4] = ["dry-run", "background", "drive", "guide"];
+
+/// `DryRunOnly.MESSAGE`: a scripted model asked to act outside dry-run.
+pub const DRY_RUN_ONLY: &str = "The Demo model is scripted and runs in dry-run only. \
+Switch to Dry-run, or pick a real model for Background or Drive.";
+
+/// `DRIVE_MAX_TURNS`: Drive gets more turns than the other modes.
+pub const DRIVE_MAX_TURNS: u32 = 10;
+
+/// `Config.turns_for`: the turn limit for a run in `mode`.
+pub fn turns_for(mode: &str) -> u32 {
+    if mode == "drive" { DRIVE_MAX_TURNS } else { MAX_TURNS }
+}
+
+/// `scripted`: a provider that replays a fixed script instead of looking
+/// at the screen (`fake:`).
+pub fn scripted(provider: &str) -> bool {
+    provider
+        .split(':')
+        .next()
+        .is_some_and(|v| v.trim().eq_ignore_ascii_case("fake"))
+}
 
 /// Whether a mode posts real input, and so must hold the acting lock
 /// (loop.py: not dry-run, not guide).
@@ -605,6 +676,10 @@ impl Session {
                 confirmations: true,
                 owner: false,
                 owner_proof: None,
+                modes: vec!["dry-run".into()],
+                mode: "dry-run".into(),
+                consent: false,
+                drive_allowed: false,
             }),
             out,
             decider,
@@ -649,6 +724,16 @@ impl Session {
         let mut s = self.inner.lock().unwrap();
         s.owner = proof.is_some();
         s.owner_proof = proof;
+    }
+
+    /// The brain's own `drive_allowed` setting (`FREEFALL_DRIVE_ALLOWED`).
+    pub fn set_drive_allowed(&self, on: bool) {
+        self.inner.lock().unwrap().drive_allowed = on;
+    }
+
+    /// The mode tasks run in.
+    pub fn mode(&self) -> String {
+        self.inner.lock().unwrap().mode.clone()
     }
 
     /// Whether the gate asks before what cannot be undone, as session.create
@@ -722,7 +807,13 @@ impl Session {
             }
             return Ok(());
         }
-        let incoming = Incoming::parse(text).map_err(Rejected::skipped)?;
+        let incoming = match Incoming::parse(text) {
+            Ok(incoming) => incoming,
+            // A first event that cannot be read (a session.create with a
+            // field of the wrong type) ends the session as Python's hub does.
+            Err(_) if !created => return Err(Rejected::closes(crate::server::INVALID_CREATE)),
+            Err(why) => return Err(Rejected::skipped(why)),
+        };
         match incoming.event {
             ClientEvent::SessionCreate(data) => self.create(data),
             _ if !created => Err(Rejected::ends("the first event must be session.create")),
@@ -739,11 +830,27 @@ impl Session {
                 // Python keeps the report as sent, keys in order; a report
                 // without ax_focus or frontmost_bundle clears the older one.
                 let data = envelope_data(text).unwrap_or(Ordered::Object(vec![]));
-                let mut s = self.inner.lock().unwrap();
-                s.held = state.held;
-                s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
-                s.state.update(&data);
-                s.state_t = Some(Instant::now());
+                let revoked = {
+                    let mut s = self.inner.lock().unwrap();
+                    s.held = state.held;
+                    s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
+                    s.state.update(&data);
+                    s.state_t = Some(Instant::now());
+                    match data.get("drive_consent") {
+                        Some(asked) => {
+                            let asked = matches!(asked, Ordered::Bool(true)).then_some(true);
+                            s.consent = Inner::drive_consent(&s, asked);
+                            !s.consent && s.mode == "drive"
+                        }
+                        None => false,
+                    }
+                };
+                if revoked {
+                    // Consent withdrawn while driving: stop, and plan no more
+                    // real input until a new session asks again.
+                    self.stop();
+                    self.inner.lock().unwrap().mode = "dry-run".into();
+                }
                 Ok(())
             }
             ClientEvent::InputTextAppend(input) => {
@@ -765,6 +872,13 @@ impl Session {
                     Err(Refused::Busy(why)) => Err(Rejected::skipped(why)),
                     Err(Refused::Invalid) => {
                         self.bad_event();
+                        Ok(())
+                    }
+                    Err(Refused::DryRunOnly) => {
+                        self.emit(
+                            "error",
+                            json!({ "code": "dry_run_only", "message": DRY_RUN_ONLY }),
+                        );
                         Ok(())
                     }
                 }
@@ -863,17 +977,39 @@ impl Session {
     }
 
     fn create(&self, data: SessionCreate) -> Result<(), Rejected> {
-        let wants =
-            |m: &freefall_protocol::Mode| serde_json::to_value(m).ok() != Some(json!("dry-run"));
-        if wants(&data.mode) || data.modes.iter().any(wants) {
+        let name = |m: &freefall_protocol::Mode| {
+            serde_json::to_value(m)
+                .ok()
+                .and_then(|v| v.as_str().map(String::from))
+                .unwrap_or_default()
+        };
+        {
+            // The modes the client offers, dry-run always; the mode it asks
+            // for must be one of them, and Drive needs consent.
+            let mut s = self.inner.lock().unwrap();
+            let mut modes: Vec<String> = vec!["dry-run".into()];
+            for m in data.modes.iter().map(name) {
+                if MODES.contains(&m.as_str()) && !modes.contains(&m) {
+                    modes.push(m);
+                }
+            }
+            s.consent = Inner::drive_consent(&s, data.drive_consent);
+            let mode = name(&data.mode);
+            if !modes.contains(&mode) || (mode == "drive" && !s.consent) {
+                return Err(Rejected::closes(crate::server::INVALID_CREATE));
+            }
+            s.modes = modes;
+            s.mode = mode;
+        }
+        if self.mode() == "guide" {
             self.emit(
                 "error",
                 json!({
-                    "code": "dry_run_only",
-                    "message": "Vitruvian Pilot's Rust brain plans in dry-run only for now",
+                    "code": "mode_unavailable",
+                    "message": "Vitruvian Pilot's Rust brain does not run Guide mode yet",
                 }),
             );
-            return Err(Rejected::ends("refused a mode other than dry-run"));
+            return Err(Rejected::ends("refused Guide mode, not ported yet"));
         }
         self.inner.lock().unwrap().target_app = data
             .target_app
@@ -947,14 +1083,14 @@ impl Session {
     /// History replay): only then is it a user task, may it run a routine,
     /// and may it be recorded as one.
     fn start(self: &Arc<Self>, text: String, user: bool) -> Result<(), Refused> {
-        let (task, routine, record) = {
-            let mut s = self.inner.lock().unwrap();
+        let (routine, private) = {
+            let s = self.inner.lock().unwrap();
             if s.job.as_ref().is_some_and(|j| !j.is_finished()) {
                 return Err(Refused::Busy(
                     "a task is already running; this brain runs one at a time".into(),
                 ));
             }
-            if freefall_pycompat::text::strip(&text).is_empty() {
+            if freefall_pycompat::text::strip(&text).is_empty() || !s.mode_ok(&s.mode) {
                 return Err(Refused::Invalid);
             }
             let private = s.target_app.is_some() && s.capture_mode == "app";
@@ -968,6 +1104,21 @@ impl Session {
                 && (!private || Some(&r.target) != s.target_app.as_ref())
             {
                 return Err(Refused::Invalid);
+            }
+            (routine, private)
+        };
+        // Instant commands ("scroll down", "next tab") run without a model.
+        let intent = routine.is_none().then(|| self.instant_intent(&text)).flatten();
+        let (task, routine, record) = {
+            let mut s = self.inner.lock().unwrap();
+            // A scripted planner replays fixed clicks and keys without
+            // looking at the screen: never let it reach a real app.
+            if routine.is_none()
+                && intent.is_none()
+                && scripted(self.planner.provider())
+                && !s.scripted_ok(&s.mode)
+            {
+                return Err(Refused::DryRunOnly);
             }
             let record = routine.is_none()
                 && user
@@ -983,13 +1134,10 @@ impl Session {
             (id, routine, record)
         };
         let me = Arc::clone(self);
-        let job = match routine {
-            Some(r) => tokio::spawn(async move { me.run_routine(task, r).await }),
-            // Instant commands ("scroll down", "next tab") run without a model.
-            None => match self.instant_intent(&text) {
-                Some(intent) => tokio::spawn(async move { me.instant(task, text, intent).await }),
-                None => tokio::spawn(async move { me.plan(task, text, record).await }),
-            },
+        let job = match (routine, intent) {
+            (Some(r), _) => tokio::spawn(async move { me.run_routine(task, r).await }),
+            (None, Some(intent)) => tokio::spawn(async move { me.instant(task, text, intent).await }),
+            (None, None) => tokio::spawn(async move { me.plan(task, text, record).await }),
         };
         self.inner.lock().unwrap().job = Some(job);
         Ok(())
@@ -1237,8 +1385,8 @@ impl Session {
         self.publish_tasks();
         self.label("Thinking");
         // A run that posts real input holds the acting lock throughout
-        // (loop.py `acting`); dry-run, the only mode this brain takes, never does.
-        let _acting = if posts_input(SESSION_MODE) {
+        // (loop.py `acting`); dry-run never does.
+        let _acting = if posts_input(&self.mode()) {
             match crate::acting::acting() {
                 Ok(lock) => Some(lock),
                 Err(e) => {
@@ -1274,9 +1422,14 @@ impl Session {
         // Built once, when the task starts, as Python's brain hints are.
         let hints = {
             let mut s = self.inner.lock().unwrap();
+            // Background on macOS: keys reach only the app in front.
+            let mut hints: Vec<String> = vec![];
+            if s.mode == "background" && s.platform == Platform::Macos {
+                hints.push(crate::prompt::BACKGROUND_HINT.into());
+            }
             // The task's brain starts: draw reports from between tasks are
             // its hints, and later ones its feedback.
-            let mut hints = std::mem::take(&mut s.draw_notes);
+            hints.append(&mut s.draw_notes);
             s.planning = true;
             s.draw_feedback.clear();
             s.draw_budget = DrawBudget::default();
@@ -1292,16 +1445,21 @@ impl Session {
             hints.extend(extra_hints);
             hints
         };
-        let platform = self.inner.lock().unwrap().platform;
+        let (platform, mode) = {
+            let s = self.inner.lock().unwrap();
+            (s.platform, s.mode.clone())
+        };
         let mut st = RunState::new(platform);
         st.recording = record;
+        let max_turns = turns_for(&mode);
+        st.mode = mode;
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
         // This turn is planned once more because the model server could
         // not read the model's reply (`reread`, public #1060).
         let mut reread = false;
-        while turn < MAX_TURNS {
+        while turn < max_turns {
             if self.now() - start > MAX_SECONDS.as_secs_f64() {
                 result.status = "timeout";
                 break;
@@ -1529,9 +1687,9 @@ impl Session {
             hints,
             elements: &element_lines,
             elements_truncated: table.as_ref().is_some_and(|t| t.truncated),
-            dry_run: true,
+            dry_run: st.mode == "dry-run",
             turn,
-            max_turns: MAX_TURNS,
+            max_turns: turns_for(&st.mode),
             app_notes: app_notes
                 .as_ref()
                 .map(|(app, lines)| (app.as_str(), lines.as_slice())),
@@ -1992,7 +2150,7 @@ impl Session {
                         "line": cmd.raw,
                         "seq": frame.seq,
                         "frame_seq": frame.seq,
-                        "mode": "dry-run",
+                        "mode": st.mode,
                     });
                     if let Some(t) = target {
                         item["target"] = t;
@@ -2164,6 +2322,8 @@ impl Session {
         let stop = stopped.clone();
         let (tx, mut rx) = mpsc::channel(1);
         let instruction = text_arg(cmd);
+        // In dry-run the lane stops after a press: nothing really pressed.
+        let dry_run = self.mode() == "dry-run";
         let mut lane = {
             let frames = frames.clone();
             let instruction = instruction.clone();
@@ -2174,7 +2334,7 @@ impl Session {
                         frames,
                         tx,
                         Arc::new(move || stop.load(Ordering::SeqCst)),
-                        SESSION_MODE == "dry-run",
+                        dry_run,
                     )
                     .await
             }))

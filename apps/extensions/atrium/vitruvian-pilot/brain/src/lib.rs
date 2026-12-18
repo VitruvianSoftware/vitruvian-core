@@ -35,6 +35,7 @@ pub mod egress;
 pub mod element_gate;
 pub mod frame;
 pub mod instant;
+pub mod modes;
 pub mod owner;
 pub mod planner;
 pub mod point;

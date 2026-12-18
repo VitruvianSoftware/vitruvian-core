@@ -449,6 +449,21 @@ rust_test(
 )
 
 rust_test(
+    name = "pilot_brain_modes_parity_test",
+    size = "small",
+    srcs = ["brain/tests/modes_parity.rs"],
+    crate_root = "brain/tests/modes_parity.rs",
+    data = ["brain/tests/fixtures/modes.json"],
+    edition = FREEFALL_RUST_EDITION,
+    env = {"MODES": "apps/extensions/atrium/vitruvian-pilot/brain/tests/fixtures/modes.json"},
+    deps = [
+        ":freefall_lines",
+        ":pilot_brain",
+        "@crates//:serde_json",
+    ],
+)
+
+rust_test(
     name = "pilot_brain_risk_parity_test",
     size = "small",
     srcs = [

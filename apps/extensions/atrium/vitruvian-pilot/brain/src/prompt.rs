@@ -40,6 +40,13 @@ use freefall_pycompat::text;
 /// What the model is told it is.
 pub const AGENT_NAME: &str = "Vitruvian Pilot";
 
+/// `BACKGROUND_HINT`: Background on macOS, where keys reach only the app in
+/// front.
+pub const BACKGROUND_HINT: &str = "Mode: background. You act inside app windows while the user keeps their own pointer and keyboard focus. \
+Keys go to the app you last opened or clicked in, so system-wide shortcuts (Spotlight, the app switcher, \
+Mission Control) do nothing: open or switch apps with open \"Name\", and click inside a window before \
+typing or pressing keys there.";
+
 /// Marker sequences a note could use to pass for something other than the
 /// user's words: code fences, chat-template tokens and role tags, headings
 /// and quote marks at the start, rules. Freefall's `_NOTE_MARKERS`.

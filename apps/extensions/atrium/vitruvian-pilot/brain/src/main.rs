@@ -155,8 +155,11 @@ async fn run(owner: Option<String>) {
     let confirmations = pilot_brain::server::confirmations_from(
         std::env::var_os("FREEFALL_CONFIRMATIONS").as_deref(),
     );
+    let drive_allowed = pilot_brain::server::drive_allowed_from(
+        std::env::var_os("FREEFALL_DRIVE_ALLOWED").as_deref(),
+    );
     println!(
-        "pilot-brain: listening on ws://{addr}{} (dry-run, {}, decider {decider_spec}{}{}{})",
+        "pilot-brain: listening on ws://{addr}{} ({}, decider {decider_spec}{}{}{})",
         freefall_protocol::SESSION_PATH,
         planner.provider(),
         if pointer.is_some() {
@@ -180,6 +183,7 @@ async fn run(owner: Option<String>) {
         pointer,
         owner: owner.map(|t| Arc::new(pilot_brain::owner::Owner::new(t))),
         confirmations,
+        drive_allowed,
     };
     if let Err(e) =
         pilot_brain::server::serve_configured(listener, planner, decider, &decider_spec, options)

@@ -59,6 +59,16 @@ pub struct Options {
     pub owner: Option<Arc<Owner>>,
     /// The brain's own `confirmations` setting (`FREEFALL_CONFIRMATIONS`).
     pub confirmations: bool,
+    /// Drive for a client other than the app that started the brain, when
+    /// it asks (`FREEFALL_DRIVE_ALLOWED`). Off unless set.
+    pub drive_allowed: bool,
+}
+
+/// The brain's `drive_allowed` setting from `FREEFALL_DRIVE_ALLOWED`, read
+/// as Freefall reads its boolean settings (`_coerce`): off when unset, else
+/// on only for 1, true, yes or on.
+pub fn drive_allowed_from(raw: Option<&std::ffi::OsStr>) -> bool {
+    raw.is_some_and(|v| crate::point::env_true(&v.to_string_lossy()))
 }
 
 /// The brain's `confirmations` setting from `FREEFALL_CONFIRMATIONS`, read
@@ -75,6 +85,7 @@ impl Default for Options {
             pointer: None,
             owner: None,
             confirmations: true,
+            drive_allowed: false,
         }
     }
 }
@@ -230,15 +241,23 @@ async fn connection(
     session.set_pointer(options.pointer);
     session.set_confirmations(options.confirmations);
     session.set_owner(proof);
+    session.set_drive_allowed(options.drive_allowed);
     // Sends what the session says, in order. When the session is gone (every
-    // sender dropped), what it said last (a refusal) is still sent, then a close.
+    // sender dropped), what it said last (a refusal) is still sent, then a
+    // close: with a policy reason when the session could not be taken.
+    let close_reason: Arc<std::sync::Mutex<Option<&'static str>>> = Arc::default();
+    let reason = close_reason.clone();
     let writer = tokio::spawn(async move {
         while let Some(text) = rx.recv().await {
             if sink.send(Message::Text(text)).await.is_err() {
                 return;
             }
         }
-        let _ = sink.send(Message::Close(None)).await;
+        let close = reason.lock().unwrap().take().map(|r| CloseFrame {
+            code: CloseCode::Policy,
+            reason: r.into(),
+        });
+        let _ = sink.send(Message::Close(close)).await;
         let _ = sink.close().await;
     });
     let mut first = Some(first);
@@ -257,7 +276,10 @@ async fn connection(
             _ => Ok(()),
         };
         match handled {
-            Err(e) if e.ends_session => break Err(e.why),
+            Err(e) if e.ends_session => {
+                *close_reason.lock().unwrap() = e.close;
+                break Err(e.why);
+            }
             Err(e) => eprintln!("pilot-brain: {e}"),
             Ok(()) => {}
         }

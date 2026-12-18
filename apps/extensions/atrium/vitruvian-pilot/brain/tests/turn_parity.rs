@@ -749,21 +749,19 @@ async fn the_sessions_match_with_a_model_over_http() {
 }
 
 #[tokio::test]
-async fn a_mode_other_than_dry_run_is_refused() {
+async fn drive_without_consent_is_refused_and_nothing_is_planned() {
     let (_, f) = scenarios().into_iter().next().unwrap();
     let mut create = f["client"][0]["data"].clone();
     create["mode"] = json!("drive");
     create["modes"] = json!(["dry-run", "drive"]);
     let (tx, mut rx) = mpsc::unbounded_channel();
     let s = Session::new(Arc::new(Scripted::demo()), tx);
-    assert!(
-        s.receive_text(&envelope("session.create", &create, &s.id()))
-            .is_err()
-    );
-    let ev = next(&mut rx, "refusal").await;
-    assert_eq!(ev["type"], "error");
-    assert_eq!(ev["data"]["code"], "dry_run_only");
-    // Nothing is planned after a refusal.
+    let refused = s
+        .receive_text(&envelope("session.create", &create, &s.id()))
+        .unwrap_err();
+    assert_eq!(refused.close, Some(pilot_brain::server::INVALID_CREATE));
+    // No session.created, and nothing is planned after a refusal.
+    assert!(rx.try_recv().is_err(), "the brain said something");
     assert!(
         s.receive_text(&envelope(
             "input.text.append",
