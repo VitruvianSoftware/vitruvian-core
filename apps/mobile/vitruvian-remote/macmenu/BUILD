@@ -103,6 +103,7 @@ swift_test(
         ":MirrorKit",
         ":RemoteMenuCore",
         "//packages/macos-permissions:MacPermissions",
+        "//packages/macos-test-support:MacTestSupport",
     ],
 )
 

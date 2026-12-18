@@ -1,10 +1,14 @@
 # Phone mirroring
 
-Use the phone from the Mac in a window, the way iPhone Mirroring works for an
-iPhone: the phone stays locked in your pocket while its apps run on the Mac's
-screen, with sound, keyboard, trackpad and clipboard. Files go both ways by
-dragging: onto the window to send them to the phone, and out of the window to
-bring them to the Mac.
+Use the phone from the Mac in a window, with sound, keyboard, trackpad and
+clipboard. By default, **Phone Screen** mode mirrors the phone's real display
+(`display_id = 0`) so you see your actual home screen, widgets, and active app.
+Switch to **Hidden Screen** mode from the window's title bar or **Phone** menu
+(`⌥⌘M`) to run apps on a hidden virtual display while the phone stays locked in
+your pocket, the way iPhone Mirroring works. Files go both ways by dragging:
+onto the window to send them to the phone, and out of the window to bring them
+to the Mac. You can also pin the window **Keep on Top** from the title bar or
+**Window** menu (`⌥⌘P`).
 
 The window is Remote's own (Swift, AppKit). On the phone it runs the server
 half of [scrcpy](https://github.com/Genymobile/scrcpy) 5.1 (Apache 2.0), which
@@ -29,26 +33,33 @@ Phone Mirror window                               scrcpy-server 5.1 (runs as ADB
    (`vitruvian-phone-mirror`). It ships next to the menu app's binary and in
    the extension's `bin/`, with the pinned `scrcpy-server` jar beside it.
 2. The window pushes the jar to `/data/local/tmp/vitruvian-scrcpy-server.jar`,
-   opens an `adb forward` to the server's socket, and starts the server with
-   the same choices as before:
-   - `new_display`: the phone's apps run on a hidden second screen, so the
-     real screen stays off and locked. Verified on a Pixel 11 Pro Fold
-     (Android 17): the keyguard stayed up the whole session while Settings ran
-     and took taps on the hidden screen.
-   - `vd_system_decorations=false`: apps open full screen. With decorations,
-     Android 17 put them in floating desktop windows on the hidden screen.
-   - `power_on=false`: starting a session doesn't light the phone's screen.
-   - `vd_destroy_content=false`: closing the window moves its apps to the
-     phone's own screen instead of killing them, as on iPhone.
-   - `keep_active`: keeps the hidden screen awake. It has its own power
-     group, separate from the phone's screen, and without this it fell asleep
-     after the phone's screen timeout and the window went black (seen on the
-     Fold on 2026-12-16; scrcpy's own window had the same gap). It signals
-     activity to the hidden screen only, so the phone's own screen stays off.
-3. The server reports the hidden screen's id in its log (`New display: …
-   (id=12)`). The window passes that line through, the launcher reads it and
-   opens Remote's **app grid** there (`am start --display <id>`): the Pixel
-   launcher shows only wallpaper on a second screen.
+   opens an `adb forward` to the server's socket, and starts the server:
+   - **Phone Screen (default):** omits `new_display=` so scrcpy mirrors the
+     phone's live display (`display_id = 0`) directly. The window logs
+     `[mirror] display: 0`, and Home sends Android's real Home key.
+   - **Hidden Screen (optional, `⌥⌘M`):** passes these flags so the phone's
+     real screen stays off and locked:
+     - `new_display`: the phone's apps run on a hidden second screen, so the
+       real screen stays off and locked. Verified on a Pixel 11 Pro Fold
+       (Android 17): the keyguard stayed up the whole session while Settings ran
+       and took taps on the hidden screen.
+     - `vd_system_decorations=false`: apps open full screen. With decorations,
+       Android 17 put them in floating desktop windows on the hidden screen.
+     - `power_on=false`: starting a session doesn't light the phone's screen.
+     - `vd_destroy_content=false`: closing the window moves its apps to the
+       phone's own screen instead of killing them, as on iPhone.
+     - `keep_active`: keeps the hidden screen awake. It has its own power
+       group, separate from the phone's screen, and without this it fell asleep
+       after the phone's screen timeout and the window went black (seen on the
+       Fold on 2026-12-16; scrcpy's own window had the same gap). It signals
+       activity to the hidden screen only, so the phone's own screen stays off.
+   Both the display mode and the **Keep on Top** pin state persist in
+   `UserDefaults` (override mode at launch with `--mode phone_screen|hidden_screen`
+   or `VITRUVIAN_MIRROR_MODE`).
+3. In Hidden Screen mode, the server reports the hidden screen's id in its log
+   (`New display: … (id=12)`). The window passes that line through, the launcher
+   reads it and opens Remote's **app grid** there (`am start --display <id>`):
+   the Pixel launcher shows only wallpaper on a second screen.
 4. The window then starts Remote's **mirror bridge** on the phone for
    dragging files out (below).
 
@@ -67,8 +78,10 @@ is pinned in two places that a test keeps equal: the jar's checksum in
 | Tap, drag, long-press | Click and drag with the trackpad or mouse |
 | Scroll | Two-finger scroll or the wheel |
 | Back | Right-click, ⌘B, ⌘[ or the ‹ button in the title bar |
-| Home (the app grid) | Middle-click, ⌘H, ⌘1 or the ⌂ button |
+| Home / Phone apps | Middle-click, ⌘H, ⌘1 or the title bar button (Home in Phone Screen mode, app grid in Hidden Screen mode) |
 | Recent apps | ⌘S, ⌘2 or the ▢ button |
+| Switch display mode | ⌥⌘M, **Phone** menu, or the phone/eye button in the title bar |
+| Keep on top (pin) | ⌥⌘P, **Window → Keep on Top**, or the pin button in the title bar |
 | Type | Just type; ⌘A, ⌘Z and the arrow keys work as on a keyboard |
 | Copy, paste | ⌘C and ⌘X copy on the phone and land on the Mac's clipboard; ⌘V pastes the Mac's clipboard on the phone |
 | Send files to the phone | Drag them onto the window: APKs install, anything else goes to Download |

@@ -63,6 +63,7 @@ struct Adb: Sendable {
 final class MirrorSession: @unchecked Sendable {
     let adb: Adb
     let jar: URL
+    var mode: MirrorDisplayMode = .phoneScreen
     var display = ""
 
     var onLog: (String) -> Void = { _ in }
@@ -84,9 +85,10 @@ final class MirrorSession: @unchecked Sendable {
     private var ended = false
     private var displaySeen = false
 
-    init(adb: Adb, jar: URL) {
+    init(adb: Adb, jar: URL, mode: MirrorDisplayMode = .phoneScreen) {
         self.adb = adb
         self.jar = jar
+        self.mode = mode
     }
 
     struct StartError: Error {
@@ -107,7 +109,7 @@ final class MirrorSession: @unchecked Sendable {
 
         let p = Process()
         p.executableURL = adb.url
-        p.arguments = MirrorServer.startArguments(serial: adb.serial, scid: scid, display: display)
+        p.arguments = MirrorServer.startArguments(serial: adb.serial, scid: scid, display: display, mode: mode)
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = pipe
@@ -149,7 +151,14 @@ final class MirrorSession: @unchecked Sendable {
         self.video = video
         self.audio = audio
         self.control = control
+        let shouldReportPhoneDisplay = (mode == .phoneScreen && !displaySeen)
+        if shouldReportPhoneDisplay { displaySeen = true }
         lock.unlock()
+
+        if shouldReportPhoneDisplay {
+            onLog("[mirror] display: \(PhoneMirrorPlan.phoneDisplay)")
+            onDisplayID(PhoneMirrorPlan.phoneDisplay)
+        }
 
         thread("mirror.video") { [weak self] in self?.readVideo(video) }
         thread("mirror.audio") { [weak self] in self?.readAudio(audio) }
@@ -172,6 +181,7 @@ final class MirrorSession: @unchecked Sendable {
         onLog(line)
         if !displaySeen, let id = PhoneMirrorPlan.displayID(inLog: line) {
             displaySeen = true
+            onLog("[mirror] display: \(id)")
             onDisplayID(id)
         }
     }

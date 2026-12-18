@@ -64,8 +64,12 @@ public enum PhoneMirrorPlan {
     }
 
     /// The window's arguments.
-    public static func windowArguments(adb: String, serial: String, title: String, package: String) -> [String] {
-        ["--adb", adb, "--serial", serial, "--title", title, "--package", package]
+    public static func windowArguments(adb: String, serial: String, title: String, package: String, mode: String? = nil) -> [String] {
+        var args = ["--adb", adb, "--serial", serial, "--title", title, "--package", package]
+        if let mode, !mode.isEmpty {
+            args += ["--mode", mode]
+        }
+        return args
     }
 
     /// Where adb usually lives. A GUI app doesn't get the shell's
@@ -139,14 +143,27 @@ public enum PhoneMirrorPlan {
         model.replacingOccurrences(of: "_", with: " ")
     }
 
-    /// The hidden display's id from the mirror server's log line
-    /// `[server] INFO: New display: 1080x2342/390 (id=12)`.
+    /// The active display's id from the mirror server's log line
+    /// (`[server] INFO: New display: 1080x2342/390 (id=12)`) or the window's
+    /// log line (`[mirror] display: 0`).
     public static func displayID(inLog line: String) -> Int? {
-        guard let range = line.range(of: "New display:") else { return nil }
-        let rest = line[range.upperBound...]
-        guard let idRange = rest.range(of: "(id=") else { return nil }
-        let digits = rest[idRange.upperBound...].prefix { $0.isNumber }
-        return Int(digits)
+        if let range = line.range(of: "New display:") {
+            let rest = line[range.upperBound...]
+            if let idRange = rest.range(of: "(id=") {
+                let digits = rest[idRange.upperBound...].prefix { $0.isNumber }
+                return Int(digits)
+            }
+        }
+        if let range = line.range(of: "[mirror] display:") {
+            let trimmed = line[range.upperBound...].drop(while: { $0.isWhitespace })
+            let digits = trimmed.prefix { $0.isNumber }
+            return Int(digits)
+        }
+        return nil
+    }
+
+    public static func homeKeyArguments(serial: String) -> [String] {
+        ["-s", serial, "shell", "input", "keyevent", "3"]
     }
 
     public static func showAppsArguments(serial: String, displayID: Int) -> [String] {
@@ -450,10 +467,13 @@ public final class PhoneMirror: @unchecked Sendable {
         }
         lock.lock(); process = p; lock.unlock()
 
-        // Wait for the hidden screen (or an early exit) so the result is honest.
+        // Wait for the display id (or an early exit) so the result is honest.
         let deadline = Date().addingTimeInterval(20)
         while Date() < deadline {
             if let id = currentDisplayID() {
+                if id == PhoneMirrorPlan.phoneDisplay {
+                    return .started("Mirroring \(title).")
+                }
                 switch showApps(displayID: id) {
                 case .failed(let m): return .started("Mirroring \(title). \(m)")
                 default: return .started("Mirroring \(title) while it stays locked.")
@@ -468,10 +488,18 @@ public final class PhoneMirror: @unchecked Sendable {
         return .started("Mirroring \(title).")
     }
 
-    /// Bring the phone app's grid back on the hidden screen (Home there shows
-    /// only wallpaper).
+    /// Bring the phone app's grid back on the hidden screen, or press Home on
+    /// the phone's own screen.
     public func showApps() -> Outcome {
         guard let id = currentDisplayID() else { return .failed("Phone mirroring isn't open.") }
+        if id == PhoneMirrorPlan.phoneDisplay {
+            lock.lock()
+            let adb = adbURL, serial = serial
+            lock.unlock()
+            guard let adb, let serial else { return .failed("Phone mirroring isn't open.") }
+            let res = Runner.runSync(adb, PhoneMirrorPlan.homeKeyArguments(serial: serial))
+            return res.succeeded ? .started("Went to the phone's Home screen.") : .failed("Couldn't go Home on the phone.")
+        }
         return showApps(displayID: id)
     }
 
@@ -575,7 +603,7 @@ public final class PhoneMirror: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         for line in chunk.split(whereSeparator: \.isNewline) {
             let s = String(line)
-            if displayID == nil, let id = PhoneMirrorPlan.displayID(inLog: s) { displayID = id }
+            if let id = PhoneMirrorPlan.displayID(inLog: s) { displayID = id }
             lastLogLines.append(s)
         }
         if lastLogLines.count > 40 { lastLogLines.removeFirst(lastLogLines.count - 40) }
