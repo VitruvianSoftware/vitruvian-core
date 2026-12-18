@@ -109,6 +109,9 @@ jobs:
       # One Bazel invocation builds both checkers (one server round-trip, one
       # analysis, one fetch of the shared toolchain), then each runs as a plain
       # binary. `bazel run` would only add a second analysis pass per checker.
+      # `--build_runfile_links` overrides `tools/preset.bazelrc`'s
+      # `--nobuild_runfile_links` so `check.runfiles` is materialized for
+      # direct execution of //tools/conformance:check.
       - name: Build conformance and macos_paths binaries
         if: steps.gate.outputs.relevant != 'false'
         run: |
@@ -116,7 +119,7 @@ jobs:
           if [ -n "${BUILDBUDDY_API_KEY}" ]; then
             cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
           fi
-          bazel build "${cache[@]}" //tools/conformance:check //tools/ci:macos_paths
+          bazel build --build_runfile_links "${cache[@]}" //tools/conformance:check //tools/ci:macos_paths
 
       # Same output and exit code as `bazel run //tools/conformance:check`
       # (the remediation command). `bazel run` only supplies the workspace root;
