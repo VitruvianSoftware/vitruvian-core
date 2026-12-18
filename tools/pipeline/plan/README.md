@@ -19,8 +19,9 @@ listed below is global: an unknown path runs everything.
   a toolchain reads, so it stays global. A pip lock (`requirements*.txt`,
   `requirements/*.txt`) is a lockfile, never docs, anywhere (`is_docs_only` included).
 - **Runtime wrappers (`RUNTIME_WRAPPERS`: `tools/bazel`):** not global. Every CI bazel
-  call on Linux runs the wrapper, and ci.yaml's `macos-build` job runs on macOS for any
-  `tools/**` change. The file still maps to `//tools`, so the units are whatever rdeps
+  call on Linux runs the wrapper, and ci.yaml's `macos-build` job runs on macOS for a
+  `tools/bazel` change (it is in `//tools/ci:macos_paths`' `FIXED_TOOLS_ENTRIES`). The file
+  still maps to `//tools`, so the units are whatever rdeps
   finds there (the wrapper's own test, which uses it as data).
 - **Graph-scoped (`GRAPH_SCOPED_TOOLS`):** `tools/BUILD`, `src/`, `package.json` and the
   `agent-plugins/`, `apple-signing/`, `colab/`, `crates/` (not `crates/hub/`), `devtool/`,
