@@ -19,6 +19,7 @@
 // SOFTWARE.
 
 import AppKit
+import CoreServices
 import Foundation
 
 /// The modes Pilot offers, as Freefall names them on the wire.
@@ -86,6 +87,8 @@ public struct AgentState: Equatable, Sendable {
     public var error: String?
     /// A task typed before the brain was ready.
     public var pending: String?
+    /// The picked app Pilot is opening before the task runs.
+    public var opening: String?
     public var history: [AgentTask] = []
     /// The last task's steps, oldest first, at most `maxSteps`: each line
     /// the brain planned and what came of it.
@@ -134,6 +137,13 @@ public struct AgentState: Equatable, Sendable {
         }
         steps.append(String(step.prefix(200)))
         if steps.count > Self.maxSteps { steps.removeFirst(steps.count - Self.maxSteps) }
+    }
+
+    /// What the panel says under App while it is Whole screen.
+    public static func wholeScreenHint(_ mode: AgentMode) -> String {
+        mode == .background
+            ? "Background needs an app: pick the one Pilot works in."
+            : "Pick an app: Pilot then reads its buttons and fields, so it asks you less, and the rest of your screen can't throw it off."
     }
 
     /// Something runs now: Pilot is thinking or acting for a task.
@@ -188,6 +198,137 @@ public enum AgentApps {
             .filter { !$0.isEmpty && $0.count <= 128 })
         if let keeping { names.insert(keeping) }
         return Array(names.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }.prefix(limit))
+    }
+
+    /// Where Pilot looks for apps that are not running (top level only).
+    public static let folders: [URL] = [
+        "/Applications", "/System/Applications", "/System/Applications/Utilities",
+        NSHomeDirectory() + "/Applications",
+    ].map { URL(fileURLWithPath: $0, isDirectory: true) }
+
+    /// The apps in `folders`, by name (the bundle's file name), the first
+    /// folder winning a name found twice.
+    public static func installed(in folders: [URL] = folders) -> [String: URL] {
+        var out: [String: URL] = [:]
+        for folder in folders {
+            let items = (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+            for url in items where url.pathExtension == "app" {
+                let name = url.deletingPathExtension().lastPathComponent
+                if !name.isEmpty, name.count <= 128, out[name] == nil { out[name] = url }
+            }
+        }
+        return out
+    }
+
+    /// One App choice: an app by name, and whether it runs now.
+    public struct Choice: Equatable, Sendable {
+        public var name: String
+        public var running: Bool
+        public init(name: String, running: Bool) {
+            self.name = name
+            self.running = running
+        }
+
+        /// What the picker shows: an app that is not running is opened when
+        /// a task starts.
+        public var title: String { running ? name : "\(name) (not open)" }
+    }
+
+    /// Apps the picker lists besides Whole screen: Atrium shows at most 64
+    /// options in one.
+    public static let maxChoices = 63
+
+    /// The App picker: `keeping` (the current choice) first when it is not
+    /// running, then running apps by name, then installed apps that are not
+    /// running (Pilot opens them when a task starts) in the order given
+    /// (most recently used first), at most `limit`.
+    public static func choices(running: [String], installed: [String], keeping: String?,
+                               limit: Int = maxChoices) -> [Choice] {
+        let up = running.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            .sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+        var out: [Choice] = []
+        if let keeping, !up.contains(keeping) { out.append(Choice(name: keeping, running: false)) }
+        out += up.map { Choice(name: $0, running: true) }
+        for name in installed where !out.contains(where: { $0.name == name }) {
+            out.append(Choice(name: name, running: false))
+        }
+        return Array(out.prefix(limit))
+    }
+
+    /// The App picker for this Mac now.
+    public static func choices(keeping: String?) -> [Choice] {
+        choices(running: running(limit: maxChoices), installed: installedNow().recent, keeping: keeping)
+    }
+
+    /// App names, most recently used first (Spotlight's last-used date),
+    /// then never-used ones by name.
+    public static func byRecentUse(_ apps: [String: URL]) -> [String] {
+        let used = apps.mapValues { url -> Date? in
+            guard let item = MDItemCreateWithURL(nil, url as CFURL) else { return nil }
+            return MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date
+        }
+        return apps.keys.sorted { a, b in
+            switch (used[a] ?? nil, used[b] ?? nil) {
+            case let (x?, y?) where x != y: return x > y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.localizedCaseInsensitiveCompare(b) == .orderedAscending
+            }
+        }
+    }
+
+    nonisolated(unsafe) private static var cache: (at: Date, apps: [String: URL], recent: [String])?
+
+    /// `installed()` and its names by recent use, read again at most once a
+    /// minute (the panel redraws often).
+    public static func installedNow() -> (apps: [String: URL], recent: [String]) {
+        if let c = cache, Date().timeIntervalSince(c.at) < 60 { return (c.apps, c.recent) }
+        let apps = installed()
+        let recent = byRecentUse(apps)
+        cache = (Date(), apps, recent)
+        return (apps, recent)
+    }
+
+    /// Whether `name` (an app's name or bundle id) is running.
+    public static func isRunning(_ name: String) -> Bool {
+        NSWorkspace.shared.runningApplications.contains { $0.localizedName == name || $0.bundleIdentifier == name }
+    }
+
+    /// Whether the process has an ordinary window on screen.
+    public static func hasWindow(pid: pid_t) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains { w in
+            guard (w[kCGWindowOwnerPID as String] as? pid_t) == pid, (w[kCGWindowLayer as String] as? Int) == 0,
+                  let b = w[kCGWindowBounds as String] as? [String: CGFloat] else { return false }
+            return (b["Width"] ?? 0) >= 100 && (b["Height"] ?? 0) >= 100
+        }
+    }
+
+    /// Opens the app at `url` (to the front only when `activate`), then waits
+    /// up to `timeout` for a window, which Pilot needs to see it. `done` runs
+    /// on the main queue: false when the app did not open.
+    public static func open(_ url: URL, activate: Bool, timeout: TimeInterval = 15,
+                            done: @escaping @Sendable (Bool) -> Void) {
+        let config = NSWorkspace.OpenConfiguration()
+        config.activates = activate
+        NSWorkspace.shared.openApplication(at: url, configuration: config) { app, error in
+            guard let app, error == nil else {
+                DispatchQueue.main.async { done(false) }
+                return
+            }
+            let pid = app.processIdentifier
+            let deadline = Date().addingTimeInterval(timeout)
+            @Sendable func poll() {
+                // No window in time: go on; the brain says if it sees nothing.
+                if hasWindow(pid: pid) || Date() > deadline {
+                    done(true)
+                    return
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { poll() }
+            }
+            DispatchQueue.main.async { poll() }
+        }
     }
 }
 
