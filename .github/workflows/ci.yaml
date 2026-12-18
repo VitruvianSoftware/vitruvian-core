@@ -98,6 +98,10 @@ jobs:
       actions: read
     outputs:
       hit: ${{ steps.lookup.outputs.verdict == 'hit' }}
+      # 'true' only with verdict hit-cache-key: the queue passed this exact
+      # tree but the push moved a main-only cache key. The Linux jobs run (they
+      # save those caches); macos-build, which saves none, does not.
+      mac_skip: ${{ steps.lookup.outputs.skip_mac == 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -566,7 +570,10 @@ jobs:
     # safe); on a PR only when the filter matched. When it does not run it is
     # `skipped`, which build-macos treats as a pass. Not a required check itself.
     # A release-bot PR never builds here: the merge queue builds the exact
-    # commit that lands (see build-test).
+    # commit that lands (see build-test). Nor does a push to main whose exact
+    # tree the queue already passed when only a main-only cache key moved
+    # (queued's mac_skip): this job saves no Actions cache, and its BuildBuddy
+    # results are content-addressed and were uploaded by the queue run.
     #
     # The explicit `needs.detect-macos.result == 'success'` is what the implicit
     # success() used to give. It has to be spelled out now that `queued` sits
@@ -575,7 +582,7 @@ jobs:
     # too, although detect-macos ran.
     needs: [queued, detect-macos]
     if: >-
-      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.detect-macos.result == 'success' && (
+      ${{ !cancelled() && needs.queued.outputs.hit != 'true' && needs.queued.outputs.mac_skip != 'true' && needs.detect-macos.result == 'success' && (
       (github.event_name == 'push' && needs.detect-macos.outputs.relevant != 'false') ||
       (github.event_name == 'merge_group' && needs.detect-macos.outputs.macos != 'false') ||
       (github.event_name == 'pull_request' && needs.detect-macos.outputs.macos == 'true' &&
