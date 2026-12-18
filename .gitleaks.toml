@@ -194,3 +194,16 @@ regexes = [
   '''^\s*- key: [a-z][a-z0-9-]{0,38}[a-z0-9]\s*$''',
   '''^\s*\{%- include donate-app\.html key="[a-z][a-z0-9-]{0,38}[a-z0-9]" -%\}\s*$''',
 ]
+
+# `bazel mod tidy` keeps `use_repo(go_deps, ...)` on a single line of sorted Bazel repo names,
+# so `"com_github_bwmarrin_discordgo"` sits directly before `"com_github_charmbracelet_bubbles"`
+# (32 lowercase+underscore characters), which trips `discord-client-secret`. Scoped to `MODULE.bazel`
+# lines that contain strictly `use_repo(go_deps, ...)` with `[a-z0-9_]+` identifiers so a real secret
+# anywhere else in `MODULE.bazel` still trips.
+[[allowlists]]
+description = "use_repo(go_deps, ...) in MODULE.bazel lists Bazel repo names, not a Discord secret"
+targetRules = ["discord-client-secret"]
+condition = "AND"
+regexTarget = "line"
+paths = ['''^MODULE\.bazel$''']
+regexes = ['''^use_repo\(go_deps,\s*"[a-z0-9_]+"(?:,\s*"[a-z0-9_]+")*\)\s*$''']

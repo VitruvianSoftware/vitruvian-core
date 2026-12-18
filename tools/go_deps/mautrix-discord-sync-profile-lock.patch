@@ -1,0 +1,26 @@
+Vitruvian Courier (apps/desktop/vitruvian-courier): serialize DiscordClient.syncRemoteProfile
+so READY's handleDiscordStateEvent -> pokeVitals -> beginFullSync goroutine and
+handleDiscordEvent (and UserUpdate) do not concurrently call Ghost.UpdateInfo on
+the same own ghost/UserLogin (detected by go-race).
+
+--- a/pkg/connector/client.go	2026-12-17 09:34:52
++++ b/pkg/connector/client.go	2026-12-17 09:34:52
+@@ -83,6 +83,8 @@
+ 	vitalsMu  sync.Mutex // guards vitals and safetyHub
+ 	vitals    *vitals
+ 	safetyHub *discordgo.SafetyHub // last fetched safety hub information when permitted
++
++	syncProfileLock sync.Mutex
+ }
+ 
+ func (d *DiscordConnector) LoadUserLogin(ctx context.Context, login *bridgev2.UserLogin) error {
+@@ -1141,6 +1143,9 @@
+ }
+ 
+ func (d *DiscordClient) syncRemoteProfile(ctx context.Context) bool {
++	d.syncProfileLock.Lock()
++	defer d.syncProfileLock.Unlock()
++
+ 	if !d.IsLoggedIn() {
+ 		return false
+ 	}

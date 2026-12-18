@@ -1,0 +1,49 @@
+Vitruvian Courier (apps/desktop/vitruvian-courier): identify Discord sessions with
+the current web build number, capabilities, and IDENTIFY properties from
+beeper/discordgo#13 (backport of mautrix/discord#316, 78d58a94).
+
+Pinned mautrix-discord v0.7.6-0.20260926144058-6c79932f943e never calls
+LoadMainPage on user connects and hardcodes stale build 497254 (Feb 2026) in
+machine login.
+
+--- a/pkg/connector/client.go	2026-12-17 08:26:32
++++ b/pkg/connector/client.go	2026-12-17 08:26:32
+@@ -342,6 +342,15 @@
+ 
+ 	d.Session.EventHandler = d.handleDiscordEventSync
+ 
++	if d.Session.IsUser {
++		loadCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
++		err := d.Session.LoadMainPage(loadCtx)
++		cancel()
++		if err != nil {
++			log.Warn().Err(err).Msg("Failed to load Discord main page, using fallback build number")
++		}
++	}
++
+ 	// Open() returns once the first frame after IDENTIFY has been processed.
+ 	// In the common case that's READY (or RESUMED), which is dispatched to our
+ 	// synchronous handler before Open() returns, so State is populated by the
+
+--- a/pkg/connector/login_machine.go	2026-12-17 08:26:32
++++ b/pkg/connector/login_machine.go	2026-12-17 08:26:32
+@@ -175,7 +175,7 @@
+ 			BrowserVersion:    discordgo.DroidBrowserVersion,
+ 			OSVersion:         "10",
+ 			ReleaseChannel:    "stable",
+-			ClientBuildNumber: 497254,
++			ClientBuildNumber: discordgo.DroidClientBuildNumber(),
+ 			ClientLaunchID:    uuid.NewString(),
+ 			LaunchSignature:   launchSig,
+ 			ClientAppState:    "focused",
+
+--- a/pkg/discordauth/personality.go	2026-12-17 08:26:32
++++ b/pkg/discordauth/personality.go	2026-12-17 08:26:32
+@@ -74,6 +74,7 @@
+ 	OS                     string                    `json:"os"`
+ 	Browser                string                    `json:"browser"`
+ 	Device                 string                    `json:"device"`
++	DeviceModelName        string                    `json:"device_model_name"`
+ 	SystemLocale           string                    `json:"system_locale"`
+ 	HasClientMods          bool                      `json:"has_client_mods"`
+ 	BrowserUserAgent       string                    `json:"browser_user_agent"`

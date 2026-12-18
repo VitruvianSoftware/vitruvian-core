@@ -6,10 +6,11 @@ on a single Bazel server / `output_base`. **Branch work must happen in a git
 worktree** (issue #455).
 
 This tool wraps `git worktree add` and — crucially — writes a gitignored
-`user.bazelrc` into the new worktree pinning a unique `--output_user_root`, so
-each worktree runs its own Bazel server and analysis cache instead of fighting
-over the main checkout's. It also removes worktrees again, but only when that
-cannot lose work.
+`user.bazelrc` into the new worktree pinning a unique `--output_user_root` and
+capping that server's idle lifetime (`--max_idle_secs=1800`), so each worktree
+runs its own Bazel server and analysis cache instead of fighting over the main
+checkout's, and idle servers do not pile up across the worktree fleet. It also
+removes worktrees again, but only when that cannot lose work.
 
 ## Usage
 
@@ -101,7 +102,11 @@ just before deleting it.
   inside it; run that from the primary checkout.
 - The generated `user.bazelrc` is picked up via `.bazelrc`'s
   `try-import %workspace%/user.bazelrc` and is never committed (`user.bazelrc` is
-  gitignored). Edit or delete it freely.
+  gitignored). Edit or delete it freely. It also pins `startup
+  --max_idle_secs=1800`, so an idle worktree server reaps itself after 30
+  minutes instead of Bazel's default 3 hours: with one server per worktree, the
+  default let idle fleets hold tens of GB. The caches are on disk, so the only
+  cost is the next command's JVM cold start.
 - The per-worktree output root (`~/.cache/bazel/worktrees/<repo>-<branch>`) gets a
   `.vitruvian-worktree` file naming the worktree. `//tools/bazel-cache:gc` uses
   it to tell an orphaned root from a live one.
