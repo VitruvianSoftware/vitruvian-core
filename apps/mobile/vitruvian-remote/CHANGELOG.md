@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.93](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.92...vitruvian-remote-v0.1.93) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-remote:** default phone mirror to live screen and add pin-on-top toggle ([#6952](https://github.com/VitruvianSoftware/vitruvian-core/issues/6952)) ([d5343ea](https://github.com/VitruvianSoftware/vitruvian-core/commit/d5343ea6ae8e8f9a6276f1b449f6d0881740a05f))
+
+
+### Bug Fixes
+
+* **vitruvian-remote:** keep the pairing when Connect is tapped on the same Mac ([#6954](https://github.com/VitruvianSoftware/vitruvian-core/issues/6954)) ([b08e6b5](https://github.com/VitruvianSoftware/vitruvian-core/commit/b08e6b5f87ce3120e48aafe17b15bd9b87e37e25))
+
 ## [0.1.92](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-remote-v0.1.91...vitruvian-remote-v0.1.92) (2026-12-18)
 
 
