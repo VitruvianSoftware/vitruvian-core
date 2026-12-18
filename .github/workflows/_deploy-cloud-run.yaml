@@ -232,25 +232,31 @@ jobs:
           persist-credentials: false
 
       - name: Set up Bazel
+        if: ${{ inputs.image-digest == '' || inputs.run-migrations || contains(inputs.custom-smoke-script, 'bazel') || inputs.custom-smoke-script-file != '' }}
         uses: ./.github/actions/setup-bazel
 
       # Restore the extracted LLVM toolchain (#1039) and pair it with the
       # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
       # owns the save, so reading the entry here adds nothing to the Actions
       # cache budget. See the llvm-cache-restore composite for the rationale.
-      # Every path through this job runs Bazel (at minimum the preflight or
-      # //tools/deploy:cloud-run, both of which link serde_json through
-      # //tools/deploy:deploy_lib and so cannot be built with plain rustc), so
-      # the restore is never wasted. The std-only helpers below
-      # (gcp_secret_or_fail, ensure_site_verification) are built with the
-      # runner's rustc instead, through build-ci-tool, each only when a step
-      # below will call it: about a second each, and a build that breaks fails
-      # here, before anything touches the cloud.
+      # Bazel and LLVM are only set up when building an image from source,
+      # running Prisma migrations, or running a Bazel/file custom smoke script.
+      # Digest-only deploys build the deploy tools with the runner's rustc and
+      # skip Bazel and LLVM completely.
       - name: Restore the extracted LLVM toolchain
         id: llvm-contents
+        if: ${{ inputs.image-digest == '' || inputs.run-migrations || contains(inputs.custom-smoke-script, 'bazel') || inputs.custom-smoke-script-file != '' }}
         uses: ./.github/actions/llvm-cache-restore
         with:
           restore-only: "true"
+
+      - name: Build deploy tools (rustc, no Bazel)
+        id: deploy-tools
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/deploy-tools"
+          bash tools/deploy/rustc-build-deploy.sh "$out" -O
+          echo "dir=$out" >> "$GITHUB_OUTPUT"
 
       - name: Build the Secret Manager helper (rustc, no Bazel)
         id: gcp-secret-bin
@@ -302,15 +308,10 @@ jobs:
           PULUMI_DIR: ${{ inputs.pulumi-dir }}
           CONFIG_FILE: Pulumi.${{ inputs.environment }}.yaml
           GOWORK: off
-        # Cache-only BuildBuddy access, like every other bazel step in this
-        # job; guarded so an absent key builds locally instead of failing.
+          DEPLOY_TOOLS_DIR: ${{ steps.deploy-tools.outputs.dir }}
         run: |
           set -euo pipefail
-          cache=()
-          if [ -n "${BUILDBUDDY_API_KEY}" ]; then
-            cache=(--config=remotecache-ci "--remote_header=x-buildbuddy-api-key=${BUILDBUDDY_API_KEY}")
-          fi
-          bazel run "${cache[@]}" //tools/ci:vitruvian_tabs_deploy_preflight
+          "$DEPLOY_TOOLS_DIR/vitruvian_tabs_deploy_preflight"
 
       - name: Configure docker for Artifact Registry
         if: ${{ inputs.image-digest == '' }}
@@ -446,19 +447,18 @@ jobs:
       # Blue-green rollout (issue #204): deploy the new revision with NO
       # traffic, smoke its dedicated candidate URL, then shift 100% only on
       # success.
-      # Blue-green rollout via //tools/deploy:cloud-run -- the SAME tool a local
-      # break-glass deploy runs, so CI and a laptop execute identical code (single
-      # source of truth; #1116). On a migrated workload the foundation leaf owns
-      # the service, so only the 0%-traffic candidate is published (--phase
-      # candidate); otherwise the tool runs candidate -> smoke -> promote (--phase
-      # all), including the #808 fail-closed smoke and the candidate-only --refresh.
-      # Auth is ambient (WIF) here and the pinned identity locally -- the pulumi
-      # wrapper chooses (ambient-first, #1119). Launched from the repo root, but
-      # `bazel run` starts the tool in its runfiles tree and the tool never
-      # changes directory: only its pulumi child runs in --pulumi-dir. A
-      # custom-smoke-script therefore runs OUTSIDE the checkout; one that calls
-      # Bazel must `cd "$BUILD_WORKSPACE_DIRECTORY"` first (see
-      # apps/web/oauth-user-inspector/infra/app/smoke.bzl).
+      # Blue-green rollout via cloud-run (the same sequencer //tools/deploy:cloud-run
+      # builds locally, compiled here with plain rustc; #1116). On a migrated
+      # workload the foundation leaf owns the service, so only the 0%-traffic
+      # candidate is published (--phase candidate); otherwise the tool runs
+      # candidate -> smoke -> promote (--phase all), including the #808
+      # fail-closed smoke and the candidate-only --refresh. Auth is ambient
+      # (WIF) here and the pinned identity locally -- the pulumi wrapper chooses
+      # (ambient-first, #1119). Invoked directly from the checkout root with
+      # BUILD_WORKSPACE_DIRECTORY, VITRUVIAN_PULUMI_CMD_BIN, and
+      # VITRUVIAN_GCP_TOKEN_BIN exported so custom smoke scripts that cd into
+      # "$BUILD_WORKSPACE_DIRECTORY" (see apps/web/oauth-user-inspector/infra/app/smoke.bzl)
+      # continue to work identically.
       - name: Blue-green rollout (candidate → smoke → promote)
         if: ${{ steps.preflight.outputs.unchanged != 'true' }}
         env:
@@ -466,6 +466,10 @@ jobs:
           # CLOUDFLARE_API_TOKEN (customDomain apps) is job-wide env from the
           # Secret Manager fetch step; GOWORK=off because Pulumi shells to go build.
           GOWORK: off
+          DEPLOY_TOOLS_DIR: ${{ steps.deploy-tools.outputs.dir }}
+          BUILD_WORKSPACE_DIRECTORY: ${{ github.workspace }}
+          VITRUVIAN_PULUMI_CMD_BIN: ${{ steps.deploy-tools.outputs.dir }}/pulumi-cmd
+          VITRUVIAN_GCP_TOKEN_BIN: ${{ steps.deploy-tools.outputs.dir }}/gcp-token
           PHASE: ${{ inputs.workload-migrated && 'candidate' || 'all' }}
           PULUMI_DIR: ${{ inputs.pulumi-dir }}
           SERVICE_NAME: ${{ inputs.service-name }}
@@ -495,19 +499,11 @@ jobs:
           if [ -n "$CUSTOM_SMOKE_SCRIPT" ]; then args+=(--custom-smoke-script "$CUSTOM_SMOKE_SCRIPT"); fi
           if [ -n "$CUSTOM_SMOKE_SCRIPT_FILE" ]; then args+=(--custom-smoke-script-file "$CUSTOM_SMOKE_SCRIPT_FILE"); fi
           if [ -n "$REFRESH_FLAG" ]; then args+=(--refresh); fi
-          # --config=remotecache-ci + the BuildBuddy header, matching every
-          # other bazel step in this job (image push, migrations, preflight).
-          # Run bare, it went cold against
-          # an empty local cache on every deploy and re-built
-          # //tools/deploy:cloud-run's dependencies from scratch -- on the deploy
-          # critical path, in every environment, for both apps. BUILDBUDDY_API_KEY
-          # is job-level env, already in scope here.
-          bazel run --config=remotecache-ci --remote_header=x-buildbuddy-api-key="$BUILDBUDDY_API_KEY" \
-            //tools/deploy:cloud-run -- "${args[@]}"
+          "$DEPLOY_TOOLS_DIR/cloud-run" "${args[@]}"
 
       # Tripwire: see the llvm-cache-tripwire composite for the rationale.
       - name: LLVM cache tripwire
-        if: always()
+        if: ${{ always() && (inputs.image-digest == '' || inputs.run-migrations || contains(inputs.custom-smoke-script, 'bazel') || inputs.custom-smoke-script-file != '') }}
         uses: ./.github/actions/llvm-cache-tripwire
         with:
           restore-outcome: ${{ steps.llvm-contents.outputs.outcome }}

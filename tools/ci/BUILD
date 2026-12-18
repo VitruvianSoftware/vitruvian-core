@@ -1911,6 +1911,15 @@ rust_binary(
     ],
 )
 
+filegroup(
+    name = "vitruvian_tabs_deploy_preflight_srcs",
+    srcs = [
+        "src/vitruvian_tabs_deploy_preflight/lib.rs",
+        "src/vitruvian_tabs_deploy_preflight/main.rs",
+    ],
+    visibility = ["//tools/deploy:__pkg__"],
+)
+
 # Black-box: runs the REAL binary as CI does, with fake gh/gcloud/curl on
 # PATH and throwaway git repos. Ported case for case from the shell suite.
 rust_test(

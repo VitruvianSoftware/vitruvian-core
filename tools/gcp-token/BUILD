@@ -61,3 +61,9 @@ test_suite(
     name = "gcp_token_test",
     tests = [":gcp_token_lib_test"],
 )
+
+filegroup(
+    name = "rust_sources",
+    srcs = glob(["src/**/*.rs"]),
+    visibility = ["//tools/deploy:__pkg__"],
+)
