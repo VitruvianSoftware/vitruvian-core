@@ -851,11 +851,55 @@ bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- remove-t
 
 Run it with no command for the whole list: `windows`, `dump`, `find`,
 `focused` and `message` only look; `press`, `select`, `set-value`,
-`focus-field`, `choose` and `scroll-end` do one thing; `open-settings`,
+`focus-field`, `type-into`, `submit`, `choose` and `scroll-end` do one
+thing; `open-settings`,
 `page`, `tools`, `add-tool`, `remove-tool`, `run-command`, `quit` and
 `launch` each do one step of a check. It exits with 0 when done, 1 when
 what was asked for is not there, 2 when the app is not running, 3 when the
 terminal has no Accessibility.
+
+### Typing into a field and submitting it
+
+`type-into N TEXT` writes TEXT into text field N (its number in `dump`) of
+any window, the island's included, so the app takes it as if it were typed.
+`submit N TEXT` does that and then presses Return in the field, and lists
+what changed on screen. Neither sends a key or brings any app forward, so
+they work while the person goes on using another app. Asking Vitruvian
+Pilot from its island panel:
+
+```sh
+bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- press 'Open Dynamic Island' --window 'Dynamic Island'
+bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- press Explore --window 'Dynamic Island'
+bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- press Pilot --window 'Dynamic Island'
+bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- dump --window 'Dynamic Island'   # the task box is the AXTextField before "Run"
+bazel run --config=macos-app //apps/desktop/vitruvian-atrium:by-hand -- submit 20 'open a new note in Notes' --window 'Dynamic Island'
+```
+
+Why it is done this way, found on 2026-12-18 against the installed app:
+
+- **The field must have the keyboard before its text is set.** A SwiftUI
+  field keeps its own copy of the text, and hears of a change only from the
+  text editor macOS lends a field while it has the keyboard. `set-value` on
+  Pilot's task box, with the keyboard elsewhere, made the box show the task
+  while Run stayed disabled: SwiftUI's copy was still empty, and Return
+  would have sent nothing. `type-into` sets the field's `AXFocused` first,
+  waits until the field says it is focused, and only then sets its value.
+  That needs no key and does not make Vitruvian Atrium the app in front:
+  with Freelens in front, it stayed in front.
+- **Return is the field's Confirm action** (`AXConfirm`), which runs the
+  field's `onSubmit` as the key does, with no key sent. Keys through System
+  Events go to whichever app is in front; on 2026-12-18 that was the
+  person's Claude window.
+- **It checks the app took the text.** When the field shows the text but
+  the button beside it (a tool field's own submit button, Pilot's Run) is
+  still disabled, it stops with exit 1 and submits nothing
+  (`ByHandRules.typed`). `submit` also fails when nothing in the window
+  changed within 3 seconds of Return. Proven both ways: with the focus step
+  taken out, `submit` stopped with "Run beside it is still disabled"; with
+  it, Pilot's box emptied and Pilot went to Starting the brain, then
+  Thinking, then Working, in Dry run.
+- Setting the text through `AXSelectedText` instead of `AXValue` worked the
+  same once the field had the keyboard, and did nothing without it.
 
 Before you use it:
 
@@ -874,7 +918,8 @@ Before you use it:
   The app must be in English: it presses buttons by their English names
   (`ByHandRules.Words`).
 - **Keys go through System Events** (`osascript`), as the terminal's own
-  would. Posting raw key events was tried first: a folder picker took
+  would, in `add-tool` and `run-command`; `type-into` and
+  `submit` send none. Posting raw key events was tried first: a folder picker took
   neither Command-Shift-G nor the typed path that way, and chose whatever
   folder it was showing. Run against the released app (3.42.0) on
   2026-10-12: `open-settings`, `page`, `tools`, `add-tool` with a path that

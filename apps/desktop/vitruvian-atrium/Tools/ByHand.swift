@@ -533,6 +533,85 @@ func launchApp() {
     say("launch: started \(url.path)")
 }
 
+// MARK: - Typing into a field
+
+/// The app the person is using, by name and process id.
+func frontmost() -> String {
+    NSWorkspace.shared.frontmostApplication.map { "\($0.localizedName ?? "an app") (\($0.processIdentifier))" } ?? "none"
+}
+
+/// The control right after a field under its parent, when it is a button: a
+/// SwiftUI field's own submit button sits there, as Pilot's Run does.
+func buttonBeside(_ field: AXUIElement) -> Control? {
+    guard let parent = attribute(field, kAXParentAttribute) else { return nil }
+    let siblings = elements(parent as! AXUIElement, kAXChildrenAttribute)
+    guard let at = siblings.firstIndex(where: { CFEqual($0, field) }), at + 1 < siblings.count else { return nil }
+    let next = Control(siblings[at + 1])
+    return next.role == "AXButton" ? next : nil
+}
+
+/// Writes `wanted` into text field `number` of `dump`, in any window, the way
+/// the app takes typing, and with `submit` presses Return in it. It sends no
+/// key and brings no app forward, so it works while the person uses another
+/// app: on 2026-12-18 Claude's own window had the keyboard, and keys through
+/// System Events would have gone there.
+///
+/// The field is given the keyboard first, then its value. A SwiftUI field
+/// keeps its own copy of the text and hears of a change only from the text
+/// editor that macOS lends a field while it has the keyboard; a value set
+/// with no keyboard on the field changes what it shows under SwiftUI, which
+/// never hears of it (`ByHandRules.typed`). Return is the field's Confirm
+/// action, which runs its `onSubmit` like the key, with no key sent.
+func typeInto(_ number: Int, _ wanted: String, submit: Bool, window: String?,
+              app: (process: NSRunningApplication, element: AXUIElement)) {
+    let step = submit ? "submit" : "type-into"
+    let field = numbered(number, in: app.element, window: window)
+    guard ["AXTextField", "AXTextArea", "AXComboBox"].contains(field.role) else {
+        stop(.notFound, "\(step): control \(number) is no text field: \(field.line.prefix(80)). Nothing was typed.")
+    }
+    let front = frontmost()
+    let focus = AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+    guard focus == .success, appears(within: 2, { Control(field.element).isFocused }) else {
+        stop(.notFound, "\(step): field \(number) would not take the keyboard (error \(focus.rawValue)). Nothing was typed.")
+    }
+    let written = AXUIElementSetAttributeValue(field.element, kAXValueAttribute as CFString, wanted as NSString)
+    guard written == .success else {
+        stop(.notFound, "\(step): the app refused the text (error \(written.rawValue)).")
+    }
+    pause(0.3)
+    let beside = buttonBeside(field.element)
+    switch ByHandRules.typed(wanted, shows: Control(field.element).value,
+                             buttonBeside: beside.map { (name: $0.description.isEmpty ? $0.title : $0.description, isEnabled: $0.isEnabled) }) {
+    case .notShown(let shown):
+        stop(.notFound, "\(step): field \(number) shows \"\(shown.prefix(80))\", not the text. Nothing was submitted.")
+    case .notTaken(let button):
+        stop(.notFound, "\(step): field \(number) shows the text, but \"\(button)\" beside it is still disabled: "
+            + "the app did not take it. Nothing was submitted.")
+    case .taken:
+        say("\(step): field \(number) holds \"\(wanted.prefix(80))\""
+            + (beside.map { ", and \"\($0.description.isEmpty ? $0.title : $0.description)\" beside it is enabled" } ?? ""))
+    }
+    if submit {
+        let before = controls(of: app.element, window: window).map(\.line)
+        let confirmed = AXUIElementPerformAction(field.element, kAXConfirmAction as CFString)
+        guard confirmed == .success else {
+            stop(.notFound, "submit: the field refused Return (error \(confirmed.rawValue)).")
+        }
+        var changed: [String] = []
+        _ = appears(within: 3) {
+            changed = ByHandRules.appeared(before: before, after: controls(of: app.element, window: window).map(\.line))
+            return !changed.isEmpty
+        }
+        guard !changed.isEmpty else {
+            stop(.notFound, "submit: pressed Return in field \(number), and nothing in the window changed within 3 s.")
+        }
+        for line in changed.prefix(8) { say("submit: now shown: \(line.prefix(160))") }
+    }
+    // Said, not just done: a step that took the person's app away from them
+    // is a fault of this command's.
+    say("\(step): the app in front is \(frontmost())" + (frontmost() == front ? ", as before" : ", and was \(front)"))
+}
+
 // MARK: - The command
 
 guard let command = ByHandRules.parse(target.words) else {
@@ -603,6 +682,8 @@ case .focusField(let number, let window):
     let field = fields[fields.startIndex + number]
     report("focus-field \(number) of \(fields.count), holding \"\(field.value.prefix(60))\"",
            AXUIElementSetAttributeValue(field.element, kAXFocusedAttribute as CFString, kCFBooleanTrue))
+case .typeInto(let number, let wanted, let submit, let window):
+    typeInto(number, wanted, submit: submit, window: window, app: theApp())
 case .choose(let menu, let item, let window):
     let app = theApp().element
     let popups = controls(of: app, window: window).filter { $0.role == "AXPopUpButton" && $0.description == menu }
