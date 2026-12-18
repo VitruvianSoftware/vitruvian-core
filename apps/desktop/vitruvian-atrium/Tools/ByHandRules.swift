@@ -169,6 +169,43 @@ enum ByHandRules {
         return controls.indices.filter { $0 >= start && controls[$0].isFocused && keyRoles.contains(controls[$0].role) }
     }
 
+    /// What writing into a field came to.
+    enum Typed: Equatable {
+        /// The field shows the text, and the button beside it, if any, is
+        /// enabled.
+        case taken
+        /// The field does not show the text: it shows this.
+        case notShown(String)
+        /// The field shows the text but the button beside it, named this, is
+        /// still disabled: the app's own copy of the text is still empty.
+        case notTaken(button: String)
+    }
+
+    /// Whether the app took text written into a field. A SwiftUI field keeps
+    /// its own copy of the text, and its submit button (a tool's `field` with
+    /// a `submitTitle`, Pilot's Run) is enabled from that copy, not from what
+    /// the field shows. On 2026-12-18 `set-value` made Pilot's task box show
+    /// the task while Run stayed disabled: the field had changed under
+    /// SwiftUI, which never heard of it. So the field showing the text is not
+    /// enough; a button beside it that is still disabled says the app did not
+    /// take it. Only a text with more than spaces is expected to enable one.
+    static func typed(_ wanted: String, shows value: String,
+                      buttonBeside: (name: String, isEnabled: Bool)?) -> Typed {
+        guard value == wanted else { return .notShown(value) }
+        if let buttonBeside, !buttonBeside.isEnabled,
+           !wanted.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .notTaken(button: buttonBeside.name)
+        }
+        return .taken
+    }
+
+    /// The lines of a `dump` there after a step and not before it, in order,
+    /// each once: what the step changed on screen. Empty when nothing did.
+    static func appeared(before: [String], after: [String]) -> [String] {
+        var seen = Set(before)
+        return after.filter { seen.insert($0).inserted }
+    }
+
     /// What was asked for on the command line.
     enum Command: Equatable {
         case windows
@@ -179,6 +216,7 @@ enum ByHandRules {
         case select(Int, window: String?)
         case setValue(Int, String, window: String?)
         case focusField(Int, window: String?)
+        case typeInto(Int, String, submit: Bool, window: String?)
         case choose(menu: String, item: String, window: String?)
         case scrollEnd(window: String?)
         case openSettings
@@ -242,6 +280,11 @@ enum ByHandRules {
           set-value N VALUE [--window W]
                                         set control N to a number or a text
           focus-field N [--window W]    put the keyboard on field N of the last sheet
+          type-into N TEXT [--window W] write TEXT into text field N of `dump`, in
+                                        any window, so the app takes it as typed;
+                                        no key is sent, no app is brought forward
+          submit N TEXT [--window W]    type-into, then Return in that field, and
+                                        say what changed on screen
           choose MENU ITEM [--window W] open the pop-up described MENU, pick ITEM
           scroll-end [--window W]       scroll every list to its end
 
@@ -335,6 +378,11 @@ enum ByHandRules {
         case "focus-field":
             let window = value(of: "--window")
             return with(1) { words in Int(words[0]).map { Command.focusField($0, window: window) } }
+        case "type-into", "submit":
+            let window = value(of: "--window")
+            return with(2) { words in
+                Int(words[0]).map { Command.typeInto($0, words[1], submit: name == "submit", window: window) }
+            }
         case "choose":
             let window = value(of: "--window")
             return with(2) { .choose(menu: $0[0], item: $0[1], window: window) }
