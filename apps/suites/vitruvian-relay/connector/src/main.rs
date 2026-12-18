@@ -333,6 +333,12 @@ fn cmd_update(cfg: &Config, args: &[String]) -> Result<()> {
         }
         _ => return Err("usage: vrelay update [--check|--disable|--enable]".into()),
     };
+    let update_agent_log = cfg.log_dir.join("update-agent.log");
+    for fd in [1, 2] {
+        if let Err(e) = state::cap_log(fd, &update_agent_log, state::DEFAULT_LOG_MAX_BYTES) {
+            eprintln!("vrelay: {e}");
+        }
+    }
     let current = Version::current();
     let opts = system_options(cfg);
     let result = run(&opts, &SystemHost::new(), mode);

@@ -32,6 +32,7 @@ package(default_visibility = ["//apps/suites/vitruvian-relay:__subpackages__"])
 
 _CRATES = [
     "//apps/suites/vitruvian-relay/protocol:vitruvian_relay_protocol",
+    "//packages/log-cap:vitruvian_log_cap",
     "//packages/macos-permissions/rust:macos_permissions",
     "//packages/mcp-auth:vitruvian_mcp_auth",
     "@crates//:base64",
@@ -260,6 +261,8 @@ rust_clippy(
         ":vrelay",
         ":vrelay_probe_test",
         ":vrelay_stop_test",
+        "//packages/log-cap:vitruvian_log_cap",
+        "//packages/log-cap:vitruvian_log_cap_test",
         "//packages/macos-permissions/rust:macos_permissions",
         "//packages/macos-permissions/rust:macos_permissions_test",
     ] + select({
@@ -275,6 +278,7 @@ test_suite(
         ":vitruvian_relay_connector_test",
         ":vrelay_probe_test",
         ":vrelay_stop_test",
+        "//packages/log-cap:vitruvian_log_cap_test",
         # The shared macOS permissions crate has no CI unit of its own: its
         # tests run here, in the Linux unit and on a Mac.
         "//packages/macos-permissions/rust:macos_permissions_test",

@@ -18,6 +18,7 @@ exports_files(
     ["src/lib.rs"],
     visibility = [
         "//tools/ci:__pkg__",
+        "//tools/deploy:__pkg__",
         "//tools/preview:__pkg__",
     ],
 )

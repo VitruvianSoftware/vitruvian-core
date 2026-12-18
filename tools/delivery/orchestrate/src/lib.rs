@@ -48,12 +48,12 @@ pub mod tabwriter;
 
 use gostd::{quote, GoCmd};
 use json::UnitMeta;
-use serde::Serialize;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 pub const SCHEMA_VERSION: i64 = 1;
@@ -69,7 +69,7 @@ const UNIT_TARGET_SUFFIX: &str = ".delivery_unit";
 const META_FILE_SUFFIX: &str = ".delivery.json";
 
 /// One row of the manifest (spec §4.2, plus per-unit computed_by and base).
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ManifestUnit {
     pub name: String,
     pub affected: bool,
@@ -83,15 +83,76 @@ pub struct ManifestUnit {
 }
 
 /// delivery-manifest.json.
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Manifest {
     pub schema: i64,
     pub commit: String,
     pub before: String,
     pub computed_by: String,
-    #[serde(skip_serializing_if = "String::is_empty")]
     pub reason: String,
     pub units: Vec<ManifestUnit>,
+}
+
+/// Resolves the `deploy_affected` binary without `@rules_rust//rust/runfiles`:
+/// checks `DEPLOY_AFFECTED_BIN`, `DEPLOY_AFFECTED`, `RUNFILES_DIR`,
+/// `TEST_SRCDIR`, `RUNFILES_MANIFEST_FILE`, `<exe>.runfiles`, and `cwd`.
+pub fn resolve_engine(env: &Env, current_exe: Option<&Path>, cwd: Option<&Path>) -> Option<String> {
+    for key in ["DEPLOY_AFFECTED_BIN", "DEPLOY_AFFECTED"] {
+        let v = env.get(key);
+        if !v.is_empty() {
+            return Some(v);
+        }
+    }
+    for key in ["RUNFILES_DIR", "TEST_SRCDIR"] {
+        let dir = env.get(key);
+        if !dir.is_empty() {
+            let p = Path::new(&dir).join(ENGINE_RLOCATION);
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+    let manifest = env.get("RUNFILES_MANIFEST_FILE");
+    if !manifest.is_empty() {
+        if let Ok(raw) = fs::read_to_string(&manifest) {
+            for line in raw.lines() {
+                if let Some((k, target)) = line.split_once(' ') {
+                    if k == ENGINE_RLOCATION && Path::new(target).is_file() {
+                        return Some(target.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if let Some(exe) = current_exe {
+        let mut runfiles_os = exe.as_os_str().to_os_string();
+        runfiles_os.push(".runfiles");
+        let candidate = PathBuf::from(runfiles_os).join(ENGINE_RLOCATION);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().into_owned());
+        }
+        for anc in exe.ancestors() {
+            if anc
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.ends_with(".runfiles"))
+            {
+                let p = anc.join(ENGINE_RLOCATION);
+                if p.is_file() {
+                    return Some(p.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    if let Some(dir) = cwd {
+        for rel in [ENGINE_RLOCATION, "tools/ci/deploy_affected"] {
+            let p = dir.join(rel);
+            if p.is_file() {
+                return Some(p.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
 }
 
 /// The orchestrator's environment. Values are kept as the OS gave them, so

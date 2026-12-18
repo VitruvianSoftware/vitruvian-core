@@ -156,6 +156,8 @@ runs:
         CACHE_HIT: ${{ steps.cache-restore.outputs.cache-hit == 'true' || steps.cache-save.outputs.cache-hit == 'true' }}
         WHEEL_DIR: ${{ steps.cache-key.outputs.path }}
         REQ_FILE: ${{ steps.cache-key.outputs.req-file }}
+        # Ubuntu 26.04 system Python on ephemeral homelab runners enforces PEP 668.
+        PIP_BREAK_SYSTEM_PACKAGES: "1"
       run: |
         set -euo pipefail
         # No positional arguments are passed to pip (all requirements come from

@@ -172,6 +172,24 @@ run --quiet || true
 run --check || true
 [[ ! -e "$T/pwned" ]] && pass "a malicious plugin key runs no code" || fail "a malicious plugin key ran code"
 grep -q "pwned" "$T/claude.calls" && fail "a malicious plugin key reached claude: $(grep pwned "$T/claude.calls")" || pass "a malicious plugin key is skipped"
+
+# Quiet scheduled runs rotate AGENT_PLUGINS_LOG_FILE -> .1 once past 2 MiB while preserving O_APPEND writes.
+: >"$T/opencode/plugins/$P/tui.tsx"
+python3 - "$T/scheduled.log" <<'PY'
+import sys
+with open(sys.argv[1], "wb") as f:
+    f.write(b"x" * (2 * 1024 * 1024 + 128))
+PY
+AGENT_PLUGINS_LOG_FILE="$T/scheduled.log" AGENT_PLUGINS_MAIN_CHECKOUT="$MAIN" \
+  AGENT_PLUGINS_CLAUDE="$T/claude" AGENT_PLUGINS_AGY="$T/agy" \
+  AGENT_PLUGINS_CLAUDE_FILE="$T/installed.json" \
+  bash "$REFRESH" --plugin "$P" --quiet >>"$T/scheduled.log" 2>&1
+[[ -f "$T/scheduled.log.1" ]] && [[ "$(wc -c < "$T/scheduled.log.1" | tr -d '[:space:]')" -eq 2097280 ]] \
+  && pass "oversized quiet log moves to .1" || fail "missing/wrong .1 backup"
+[[ "$(wc -c < "$T/scheduled.log" | tr -d '[:space:]')" -lt 4096 ]] \
+  && pass "quiet log truncated before appending new report" || fail "quiet log still oversized"
+grep -q "loaders rewritten" "$T/scheduled.log" \
+  && pass "new report lands cleanly after truncation" || fail "missing report in rotated log: $(cat "$T/scheduled.log")"
 # The json_field helper itself takes data as arguments, never inside the expression.
 JF="$(sed -n '/^json_field() {/,/^}/p' "$REFRESH")"
 eval "$JF"

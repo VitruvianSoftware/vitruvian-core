@@ -54,6 +54,20 @@ pub fn expected_line(expect: &str, value: &str) -> String {
     expect.replace("{v}", value.rsplit('@').next().unwrap_or(value))
 }
 
+/// `v` without leading or trailing ASCII whitespace (compatible with the
+/// homelab CI runner's rustc 1.75, where `[u8]::trim_ascii` is unstable).
+fn trim_ascii_bytes(v: &[u8]) -> &[u8] {
+    let start = v
+        .iter()
+        .position(|c| !c.is_ascii_whitespace())
+        .unwrap_or(v.len());
+    let end = v
+        .iter()
+        .rposition(|c| !c.is_ascii_whitespace())
+        .map_or(start, |i| i + 1);
+    &v[start..end]
+}
+
 /// Whether `rendered` has `line` as a line, trimmed of surrounding whitespace.
 /// `line` may hold several lines (`\n`-separated, e.g. an env var's `name:`
 /// then its `value:`): then they must appear next to each other, in order, so a
@@ -62,7 +76,7 @@ pub fn has_exact_line(rendered: &[u8], line: &str) -> bool {
     let want: Vec<&[u8]> = line.split('\n').map(|l| l.as_bytes()).collect();
     let have: Vec<&[u8]> = rendered
         .split(|&c| c == b'\n')
-        .map(|l| l.trim_ascii())
+        .map(trim_ascii_bytes)
         .collect();
     have.windows(want.len()).any(|w| w == want.as_slice())
 }
@@ -843,5 +857,13 @@ mod tests {
             assert!(!dir.is_empty(), "STRING_REJECT_CONTROLS has empty dir");
             assert!(!path.is_empty(), "STRING_REJECT_CONTROLS has empty path");
         }
+    }
+
+    #[test]
+    fn trim_ascii_bytes_handles_whitespace_and_empty() {
+        assert_eq!(trim_ascii_bytes(b" \t\r hello world \n "), b"hello world");
+        assert_eq!(trim_ascii_bytes(b"   \t\r\n  "), b"");
+        assert_eq!(trim_ascii_bytes(b""), b"");
+        assert_eq!(trim_ascii_bytes(b"plain"), b"plain");
     }
 }

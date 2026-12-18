@@ -2,14 +2,17 @@
   "kind": "vitruvian-android-update",
   "schema": 1,
   "packageName": "dev.vitruvian.remote",
-  "version": "0.1.88",
-  "versionCode": 188,
+  "version": "0.1.91",
+  "versionCode": 191,
   "minSdk": 26,
-  "published": "2026-12-16",
+  "published": "2026-12-18",
   "apk": {
-    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.88/VitruvianRemote-0.1.88.apk",
-    "size": 17192833,
-    "sha256": "ec1f2bec73941462e9596c0d8d9d49facce4ddf6af7fa907c4dfbaf6eb64c060"
+    "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-remote-v0.1.91/VitruvianRemote-0.1.91.apk",
+    "size": 17213313,
+    "sha256": "66b518529c31fea6c18ed1b00fb82f5f4c1aff0698d6f1bad213005bc959b8e7"
   },
-  "notes": ["mirror the phone on the Mac while it stays locked"]
+  "notes": [
+    "native phone mirror window, with dragging files both ways",
+    "eliminate idle CPU wakeups in code, remote-agent, and scribe"
+  ]
 }

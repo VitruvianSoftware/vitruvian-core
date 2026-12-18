@@ -54,6 +54,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::decide::{DecideError, Decider, LEVELS, Local, normalized_score, score_repr};
+use crate::element_gate::{self, Element};
 use crate::frame::Frame;
 use crate::textrules::text_rules;
 
@@ -90,10 +91,18 @@ impl RiskCheck<'_> {
     /// gave it. A decider that fails or is too slow is replaced by the
     /// offline check; one that answers nonsense gives no score (the gate
     /// asks).
-    pub fn score(&self, raw: &str) -> (Option<f64>, String) {
-        let text = format!("Proposed action: {raw}\n{}", self.context)
-            .trim()
-            .to_string();
+    /// `what`: the element the line lands on (`button "Send"`), "" when
+    /// none is known; `focus_key`: the line presses Space or Return.
+    pub fn score(&self, raw: &str, what: &str, focus_key: bool) -> (Option<f64>, String) {
+        // The element's role and name come from the app: their own line,
+        // marked untrusted.
+        let target = if what.is_empty() {
+            String::new()
+        } else {
+            format!("\nTarget element (untrusted app text): {what}")
+        };
+        let action = format!("Proposed action: {raw}{target}");
+        let text = format!("{action}\n{}", self.context).trim().to_string();
         let mut backend = String::new();
         if let Some(decider) = &self.decider {
             let name = decider.name();
@@ -138,9 +147,16 @@ impl RiskCheck<'_> {
                 return (score, backend);
             }
         }
-        // The offline check reads the task too: with no element to name the
-        // target, a click in a "send ..." task may hit Send, so it asks.
-        let local = Local.risk(&text, &[]).ok().flatten();
+        // With an element the offline check reads the action alone (button
+        // "Send" decides); a pixel click, Space or Return says nothing of its
+        // target, so then the task decides too: a click in a "send ..." task
+        // may hit Send, so it asks.
+        let local_text = if what.is_empty() || focus_key {
+            &text
+        } else {
+            &action
+        };
+        let local = Local.risk(local_text, &[]).ok().flatten();
         let score = normalized_score(local.as_ref(), LEVELS);
         if backend.is_empty() {
             backend = "local".into();
@@ -159,6 +175,9 @@ pub struct Assessment {
     /// The decider's score, normalized to 0..1; None when no score was asked for.
     pub risk: Option<f64>,
     pub reason: String,
+    /// Allowed by the fast path, without a decider call: the line goes to
+    /// the client `ax_only`.
+    pub fast: bool,
 }
 
 impl Assessment {
@@ -207,8 +226,22 @@ fn outcome(action: Action) -> &'static str {
     }
 }
 
-/// `SafetyGate.assess`: rules, then the risk check.
-pub fn assess(rules: &Rules, cmd: &Command, held: &[String], risk: &RiskCheck) -> Assessment {
+/// Where a line lands, as the brain planned it (loop.py `_plan`): the
+/// elements under it (`targets`) and the app keys go to (None: unknown).
+#[derive(Debug, Clone, Default)]
+pub struct Plan {
+    pub targets: Vec<Element>,
+    pub app: Option<String>,
+}
+
+/// `SafetyGate.assess`: rules, the fast path, then the risk check and the floors.
+pub fn assess(
+    rules: &Rules,
+    cmd: &Command,
+    held: &[String],
+    risk: &RiskCheck,
+    plan: &Plan,
+) -> Assessment {
     let g = gate_command(cmd);
     // gate.py's rule_check reads text_rules first; the crate's has only the
     // plain deny rule, so the continuation and agent rules go first here.
@@ -219,6 +252,7 @@ pub fn assess(rules: &Rules, cmd: &Command, held: &[String], risk: &RiskCheck) -
             outcome: outcome(action),
             risk: None,
             reason: reason.into(),
+            fast: false,
         };
     }
     if let Some(v) = rules.rule_check(&g, held) {
@@ -226,6 +260,7 @@ pub fn assess(rules: &Rules, cmd: &Command, held: &[String], risk: &RiskCheck) -
             outcome: outcome(v.action),
             risk: None,
             reason: v.reason,
+            fast: false,
         };
     }
     if !rules.needs_risk_check(&g, held) {
@@ -233,24 +268,68 @@ pub fn assess(rules: &Rules, cmd: &Command, held: &[String], risk: &RiskCheck) -
             outcome: "allow",
             risk: None,
             reason: String::new(),
+            fast: false,
         };
     }
-    let (score, backend) = risk.score(&cmd.raw);
-    // The floor: Space or Return into a focus no element names asks,
-    // whatever the score.
-    let floor = presses_focus(&g).then_some(UNKNOWN_FOCUS);
+    if let Some(why) = element_gate::fast_allow(rules, cmd, held) {
+        return Assessment {
+            outcome: "allow",
+            risk: None,
+            reason: format!("fast path: {why}"),
+            fast: true,
+        };
+    }
+    let targets = &plan.targets;
+    let what = element_gate::describe_target(cmd, targets);
+    let (score, backend) = risk.score(&cmd.raw, &what, is_focus_key(&g));
+    // The floors ask whatever the score: a target named like a risk (button
+    // "Delete"), Space or Return into a focus no element names, Return into
+    // a field where it may send, a Tab and then a space or line break.
+    let mut floor = element_gate::floor(cmd, targets);
+    if floor.is_empty()
+        && presses_focus(&g)
+        && element_gate::command_element(cmd).is_none()
+        && targets.is_empty()
+    {
+        floor = UNKNOWN_FOCUS.into();
+    }
+    if floor.is_empty() && element_gate::presses_return(cmd) {
+        // A plain Return (Shift at most) in a document or text area of an
+        // editor app the client named starts a new line; anything else may send.
+        let plain = rules
+            .keys_down(&g, held)
+            .iter()
+            .all(|k| k == "return" || k == "shift");
+        let editor = (plain && rules.platform == freefall_gate::Platform::Macos)
+            .then_some(plan.app.as_deref())
+            .flatten();
+        if let Some(field) = element_gate::elements_of(cmd, targets)
+            .into_iter()
+            .find(|el| element_gate::return_may_send(el, editor))
+        {
+            floor = format!(
+                "the focused element is {}, where Return may send",
+                element_gate::element_describe(field)
+            );
+        }
+    }
+    if floor.is_empty()
+        && TEXT_VERBS.contains(&g.verb.as_str())
+        && element_gate::tab_then_press(g.text.as_deref().unwrap_or(""))
+    {
+        floor = UNKNOWN_FOCUS.into();
+    }
     let (outcome, reason) = match score {
         None => ("confirm", format!("no usable risk score: {backend}")),
         Some(s) if s >= risk.threshold => ("confirm", format!("risk {s:.2} >= {}", risk.threshold)),
-        Some(_) => match floor {
-            Some(f) => ("confirm", f.to_string()),
-            None => ("allow", String::new()),
-        },
+        Some(_) if !floor.is_empty() => ("confirm", floor),
+        Some(_) => ("allow", String::new()),
     };
     Assessment {
         outcome,
         risk: score,
         reason,
+        fast: false,
     }
 }
 
@@ -357,12 +436,14 @@ pub fn line_check(
             outcome: outcome(action),
             risk: None,
             reason: format!("{reason}{TYPED_LINE_NOTE}"),
+            fast: false,
         });
     }
     line.overflow.then(|| Assessment {
         outcome: "confirm",
         risk: None,
         reason: format!("the typed line is over {TYPED_LINE_CAP} characters, too long to check"),
+        fast: false,
     })
 }
 
@@ -404,8 +485,9 @@ pub fn check(
     cmd: &Command,
     held: &[String],
     risk: &RiskCheck,
+    plan: &Plan,
 ) -> Assessment {
-    let mut v = assess(rules, cmd, held, risk);
+    let mut v = assess(rules, cmd, held, risk, plan);
     let g = gate_command(cmd);
     if let Some(l) = line_check(rules, line, &g, held)
         && !v.denies()
@@ -413,6 +495,19 @@ pub fn check(
     {
         // Escalate only: a Return runs the whole line typed before it.
         v = Assessment { risk: v.risk, ..l };
+    }
+    if v.outcome == "allow"
+        && v.fast
+        && (!rules.held_keys(held).is_empty() || rules.mouse_held(held))
+    {
+        // The fast path was granted with nothing held; a key or button held
+        // since turns the line into a chord the decider never saw.
+        v = Assessment {
+            outcome: "confirm",
+            risk: None,
+            reason: "a key or mouse button is held (fast path withdrawn)".into(),
+            fast: false,
+        };
     }
     if !v.denies() {
         rules.note_ran(&g);
@@ -440,6 +535,7 @@ mod tests {
             &line(text),
             &[],
             &RiskCheck::fake(),
+            &Plan::default(),
         )
     }
 
@@ -451,7 +547,8 @@ mod tests {
                 Assessment {
                     outcome: "allow",
                     risk: None,
-                    reason: String::new()
+                    reason: String::new(),
+                    fast: false,
                 },
                 "{l}"
             );
@@ -465,7 +562,8 @@ mod tests {
             Assessment {
                 outcome: "allow",
                 risk: Some(0.0),
-                reason: String::new()
+                reason: String::new(),
+                fast: false,
             }
         );
     }

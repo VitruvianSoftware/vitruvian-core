@@ -146,6 +146,37 @@ across the session's tasks, so a command typed in pieces (`type "su"`,
 and a line continued with a backslash is read joined, as the shell reads
 it.
 
+**Accessibility elements:** a client bound to one app (session.create
+`target_app`) sends that app's elements (`ax.elements`): buttons, fields,
+links, with their names and where they are. The model gets them next to the
+screenshot and may act on one by number (`press #12`, `type #7 "Jev"`,
+`focus #3`) instead of guessing pixels. A table from a client without a
+target app is refused, and elements outside the frame never reach the model.
+The gate reads them too:
+
+- a target whose name says delete, send, pay, buy, sign in and the like, in
+  any of eight languages, by title, label, id or tooltip, always asks first,
+  whether the line names it (`press #3`) or clicks on it (`click 110 7`);
+- so does OK in a dialog that says "Delete ...?", but not its Cancel;
+- Return into a field where it may send (a message box, a form) asks; a
+  search or address field does not;
+- typing one plain line into an ordinary named field takes Freefall's fast
+  path (no decider call, and the client acts only through accessibility),
+  unless the field's name could be for a password, a card, a code or
+  identity details, in any language Freefall's lists cover.
+
+The client also reports which element has keyboard focus and which app is
+in front (client.state `ax_focus`, `frontmost_bundle`). The gate reads both
+as Freefall does: Space or Return checks the focused element it names
+(button "Delete selected" asks, a search field does not), and a plain
+Return in a Notes document or in a code editor's own text area starts a new
+line instead of asking. A report counts only when it can be trusted: not
+while a line planned this turn may have moved focus, not until 1.2 s after
+a line that moved it ran, not when it names a command older than that line
+or one never sent; the front app counts only from a report read after the
+last command, and only until a planned line (a click, a shortcut, a move
+over no known element) may have sent keys elsewhere.
+
 **Risk scores:** every line that could change something (a click, a key,
 typing, a drag) is scored for risk from 0 to 4 by a decider, which sees the
 action, the task, the last four confirmed lines and the screenshot. At 0.6
@@ -181,7 +212,7 @@ Freefall's safety are ported ahead of the modes that need them:
   server at a loopback address). Pilot has no such caller yet; this is
   ready for the first.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays thirty
+**How it is held to Python:** `:pilot_brain_parity_test` replays fifty
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -196,7 +227,8 @@ agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
 Python's in 45 decider cases, with the requests the JSON and Decisions
-deciders send. `:pilot_brain_egress_parity_test` holds the allow-list to
+deciders send. `:pilot_brain_element_gate_parity_test` holds the element checks to
+Python's on 407 lines against one element table. `:pilot_brain_egress_parity_test` holds the allow-list to
 Python's on 258 checks and the acting lock to Python's file, permissions
 and refusals, with another process holding it. `:pilot_brain_provider_parity_test` holds each adapter to Python's:
 for 32 recorded calls (replies, refusals, broken streams, keys echoed in
@@ -218,8 +250,7 @@ answers.
   reply that breaks off part way runs none of its lines. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
 - Lines not ported yet end the task with an error rather than run
-  differently from Python: point, focus, and element and drawing lines. Also not yet: accessibility
-  elements, instant commands ("scroll down" without a model), voice, Live
+  differently from Python: point and drawing lines. Also not yet: instant commands ("scroll down" without a model), voice, Live
   mode, routines, a real done check (a decider looking at the screen).
 
 ```sh
@@ -241,7 +272,7 @@ bazel test //apps/extensions/atrium/vitruvian-pilot:pilot_brain_parity_test \
    notes, the task list, inspect, copy and refused commands, planned by real
    models through Freefall's adapters ported to Rust.
 3. **Rust brain, part 2:** the rest of the safety gate, then the lines still
-   refused (point, focus, elements, drawing).
+   refused (point, drawing).
 4. **Pilot drives:** connect Freefall's Swift client session to the Rust brain
    inside `bin/tool`, with push-to-talk through Atrium's shortcut surface and
    speech-to-text from Vitruvian Scribe's engine.

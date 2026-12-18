@@ -152,9 +152,17 @@ async def record(sc):
             "data": data,
         }
         sent.append(env)
-        await s.receive(json.dumps(env))
+        try:
+            await s.receive(json.dumps(env))
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            # As freefall/server/__init__.py answers an event the session refuses.
+            if type(exc).__name__ in ("DryRunOnly", "MissingKey"):
+                raise
+            await s.emit(
+                "error", code="bad_event", message="Invalid event or busy session"
+            )
 
-    create = SPEC["$defs"]["SessionCreate"]["examples"][0]
+    create = dict(SPEC["$defs"]["SessionCreate"]["examples"][0]) | sc.get("create", {})
     sent.append({"type": "session.create", "data": create})
     await s.create(create)
     frame = jpeg(pattern=sc.get("frame") == "pattern")
@@ -178,7 +186,15 @@ async def record(sc):
         scale=2.0,
         changed_rect=[],
     )
-    await say("client.state", held=[], frontmost_app=None, pointer={"x": 10, "y": 10})
+    await say(
+        "client.state",
+        **(
+            {"held": [], "frontmost_app": None, "pointer": {"x": 10, "y": 10}}
+            | sc.get("state", {})
+        ),
+    )
+    for table in sc.get("elements", []):
+        await say("ax.elements", **table)
     await say("input.text.append", text=sc["text"])
     commands_seen = 0
     async with asyncio.timeout(60):

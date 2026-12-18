@@ -48,7 +48,7 @@ Then open <http://localhost:4000>.
 | `tools/` | The Tools section. `index.html` is written by hand. `guide.md`, `protocol.md` and `examples/*.md` are copies of `packages/vitruvian-sdk`'s docs and samples, written by `bazel run //tools/sync-site-tools:sync`: do not edit them, and `//tools/sync-site-tools:in_sync_test` fails until they match their sources |
 | `_layouts/`, `_includes/` | Page, post and card templates, header, footer, brand mark |
 | `assets/css/main.css` | The stylesheet, built on the Vitruvian design tokens |
-| `assets/js/main.js` | Theme toggle, mobile menu and the image lightbox |
+| `assets/js/main.js` | Theme toggle, mobile menu, image lightbox, ecosystem filter, and article feedback / read-time tracking |
 | `images/` | Blog images and SVG diagrams |
 | `_config.yml` | Site title, navigation and plugins |
 | `AGENTS.md` | Conventions for agents editing the site, including the image standard |

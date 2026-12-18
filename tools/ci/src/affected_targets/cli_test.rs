@@ -388,6 +388,32 @@ fn every_test_run_skips_the_go_module_cache_tests() {
     }
 }
 
+/// Only a merge-queue run retries a failing test, in every test run it makes
+/// (the affected targets or a full sweep); a pull-request run, a push and a
+/// run with no event never do, and no build takes the flag.
+#[test]
+fn only_a_merge_queue_run_retries_a_failing_test() {
+    let sweep = r#"{"plan_source":"live-query","targets":[]}"#;
+    for event in ["merge_group", "pull_request", "push", ""] {
+        for plan in [LIVE_PLAN, sweep] {
+            let c = Case::new();
+            let r = c.run(plan, &[("GITHUB_EVENT_NAME", event)], &[]);
+            let tests = r.lines_starting("test ");
+            assert!(!tests.is_empty(), "{event} {plan}: {}", r.calls);
+            for l in &tests {
+                assert_eq!(
+                    l.contains(" --flaky_test_attempts=2"),
+                    event == "merge_group",
+                    "{event} {plan}: {l}"
+                );
+            }
+            for l in r.lines_starting("build ") {
+                assert!(!l.contains("flaky_test_attempts"), "{event}: {l}");
+            }
+        }
+    }
+}
+
 /// A change to a Pulumi project alone leaves build-test only go-module-cache
 /// tests, which the skip removes: Bazel exits 4. That ends green with a
 /// notice, on either plan, instead of a full sweep or a red job.

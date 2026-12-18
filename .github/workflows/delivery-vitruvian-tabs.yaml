@@ -221,6 +221,9 @@ jobs:
           # perfectly healthy. That is exactly #1763: the gate was not
           # broken, it could not see.
           fetch-depth: 0
+          # Commits and trees only; diffing paths with --no-renames needs
+          # no historical blobs, and target-determinator fetches on demand.
+          filter: blob:none
       - uses: ./.github/actions/setup-bazel
       # Restore the extracted LLVM toolchain (#1039) and pair it with the
       # tripwire at the end of this job. RESTORE-ONLY: ci.yaml's build-test
@@ -241,6 +244,11 @@ jobs:
         uses: ./.github/actions/build-ci-tool
         with:
           tool: resolve_unit_bases
+      - name: Build deploy_affected (rustc, no Bazel)
+        id: deploy-affected-bin
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: deploy_affected
       - name: Resolve the durable diff base (#1351)
         id: durable-base
         env:
@@ -271,9 +279,18 @@ jobs:
         # Always exits 0; an empty object means every unit keeps the single
         # base, which is exactly the previous behaviour.
         run: "$RESOLVE_UNIT_BASES_BIN"
+      - name: Build orchestrate (rustc, no Bazel)
+        id: orchestrate-bin
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/orchestrate"
+          bash tools/delivery/orchestrate/rustc-build-orchestrate.sh "$out" -O
+          echo "path=$out/orchestrate" >> "$GITHUB_OUTPUT"
       - name: Compute the delivery manifest
         id: manifest
         env:
+          ORCHESTRATE_BIN: ${{ steps.orchestrate-bin.outputs.path }}
+          DEPLOY_AFFECTED_BIN: ${{ steps.deploy-affected-bin.outputs.path }}
           # Durable base first, github.event.before only as the fallback
           # (empty is falsy in a GitHub Actions expression). The engine
           # itself fails open if BOTH are unusable.
@@ -291,7 +308,7 @@ jobs:
           # one app's workflow never pays for another app's target-determinator
           # sweep. A name the engine cannot find fails the manifest open.
           ORCHESTRATE_UNITS: vitruvian-tabs-api vitruvian-tabs-build-stack vitruvian-tabs-dev-latest vitruvian-tabs-identity vitruvian-tabs-web
-        run: bazel run //tools/delivery/orchestrate -- --out delivery-manifest.json
+        run: DEPLOY_AFFECTED_BIN="$DEPLOY_AFFECTED_BIN" "$ORCHESTRATE_BIN" --out delivery-manifest.json
       - name: Upload the delivery manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
