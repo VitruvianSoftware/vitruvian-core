@@ -68,6 +68,10 @@ func Apply(ctx context.Context, cfg *config.Config, nonInteractive, dryRun bool)
 	desiredMounts := lima.ResolveMounts(cfg.Cluster.Mounts)
 
 	for _, node := range cfg.Nodes {
+		if node.GetKind() != "lima" {
+			slog.Info("skipping native node (no Lima VM)", "host", node.Host)
+			continue
+		}
 		runner := util.NewRunner(node)
 		limaMgr := lima.NewManager(runner, node)
 		vm := node.GetVMName()
@@ -76,6 +80,15 @@ func Apply(ctx context.Context, cfg *config.Config, nonInteractive, dryRun bool)
 		if err != nil || status == lima.VMStatusNotCreated {
 			slog.Info("skipping node (not provisioned)", "host", node.Host)
 			continue
+		}
+
+		desiredVM, hostRAM, err := lima.ResolveVM(ctx, runner, node.VM)
+		if err != nil {
+			return fmt.Errorf("[%s] resolving VM sizing: %w", node.Host, err)
+		}
+		if warn, over := lima.CheckHostMemoryBudget(desiredVM.Memory, hostRAM); over {
+			slog.Warn(warn, "host", node.Host)
+			fmt.Printf("  [%s] ⚠️  %s\n", node.Host, warn)
 		}
 
 		// Read the live lima.yaml (the file devx itself wrote) and diff.
@@ -88,7 +101,7 @@ func Apply(ctx context.Context, cfg *config.Config, nonInteractive, dryRun bool)
 			return fmt.Errorf("[%s] parsing lima.yaml: %w", node.Host, err)
 		}
 
-		hwChanged, mountsChanged := nodeChanges(spec, node.VM, desiredMounts)
+		hwChanged, mountsChanged := nodeChanges(spec, desiredVM, desiredMounts)
 
 		if !hwChanged && !mountsChanged {
 			fmt.Printf("  [%s] up to date, skipping\n", node.Host)
@@ -97,7 +110,7 @@ func Apply(ctx context.Context, cfg *config.Config, nonInteractive, dryRun bool)
 
 		fmt.Printf("\n🔄 Changes for %s:\n", node.Host)
 		if hwChanged {
-			fmt.Printf("    hardware: cpus=%d memory=%s disk=%s\n", node.VM.CPUs, node.VM.Memory, node.VM.Disk)
+			fmt.Printf("    hardware: cpus=%d memory=%s disk=%s\n", desiredVM.CPUs, desiredVM.Memory, desiredVM.Disk)
 		}
 		if mountsChanged {
 			fmt.Printf("    mounts:   %d configured (was %d)\n", len(desiredMounts), len(spec.Mounts))
@@ -129,14 +142,14 @@ func Apply(ctx context.Context, cfg *config.Config, nonInteractive, dryRun bool)
 
 			// Hardware limits (sed) + disk resize.
 			if hwChanged {
-				fmt.Printf("  [%s] Applying hardware limits (CPU=%d, Memory=%s, Disk=%s)...\n", node.Host, node.VM.CPUs, node.VM.Memory, node.VM.Disk)
+				fmt.Printf("  [%s] Applying hardware limits (CPU=%d, Memory=%s, Disk=%s)...\n", node.Host, desiredVM.CPUs, desiredVM.Memory, desiredVM.Disk)
 				sedCmd := fmt.Sprintf("sed -i.bak -e 's/^cpus: .*/cpus: %d/' -e 's/^memory: .*/memory: \"%s\"/' -e 's/^disk: .*/disk: \"%s\"/' ~/.lima/%s/lima.yaml",
-					node.VM.CPUs, node.VM.Memory, node.VM.Disk, vm)
+					desiredVM.CPUs, desiredVM.Memory, desiredVM.Disk, vm)
 				if _, err := runner.RunShell(ctx, sedCmd); err != nil {
 					return fmt.Errorf("updating lima.yaml hardware: %w", err)
 				}
 				fmt.Printf("  [%s] Resizing VM disk...\n", node.Host)
-				if _, err := runner.RunShell(ctx, fmt.Sprintf("limactl disk resize %s --size %s", vm, node.VM.Disk)); err != nil {
+				if _, err := runner.RunShell(ctx, fmt.Sprintf("limactl disk resize %s --size %s", vm, desiredVM.Disk)); err != nil {
 					slog.Warn("disk resize failed", "host", node.Host, "error", err)
 				}
 			}

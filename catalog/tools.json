@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "generated": "2026-12-17T06:03:08Z",
+  "generated": "2026-12-18T07:29:15Z",
   "tools": [
     {
       "id": "dev.vitruvian.reference",
@@ -147,14 +147,14 @@
       "summary": {
         "en": "Speaks what you type, or the clipboard, on your Google Home speakers, and keeps broadcasting, quiet hours and the volume at hand."
       },
-      "version": "1.56.1",
+      "version": "1.56.2",
       "protocol": "2",
       "minimumAppVersion": "3.90.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/desktop/vitruvian-speaker",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.56.1/VitruvianSpeaker-1.56.1-tool.zip",
-        "sha256": "587df8d2a5fd1211883795279333b939eaa6cbe5ac18a2c9eefe5b7c8533fe5e",
-        "size": 8473133
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-speaker-v1.56.2/VitruvianSpeaker-1.56.2-tool.zip",
+        "sha256": "c202f883c9b2264f9e5529ff9c5c1dbcf1c1d78a6f1231c50ff307ab5e6f37c3",
+        "size": 8481120
       },
       "uses": ["notify", "clipboard.read", "open"],
       "commands": [
@@ -555,14 +555,14 @@
       "summary": {
         "en": "Offline macOS speech-to-text: dictation with live preview and auto-paste, and meeting transcription (your microphone and the call, speakers told apart, notes, Markdown, MCP) powered by transcribe.cpp."
       },
-      "version": "0.1.7",
+      "version": "0.1.8",
       "protocol": "2",
       "minimumAppVersion": "3.58.0",
       "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-scribe",
       "download": {
-        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.7/VitruvianScribe-0.1.7-tool.zip",
-        "sha256": "21eb8925a8f6e72aa5e6d948661dbcd33e4c09a4225ffcc274d830fe9bc432e9",
-        "size": 3069363
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-scribe-v0.1.8/VitruvianScribe-0.1.8-tool.zip",
+        "sha256": "a8f735dbdc5151bc111b28c99fcaecc3576c487b1d10e9fc24f8a6f331b5464f",
+        "size": 3092541
       },
       "uses": ["clipboard.write", "keystrokes", "notify", "open", "storage"],
       "commands": [
@@ -604,6 +604,41 @@
         }
       ],
       "panels": ["island", "settings", "window"]
+    },
+    {
+      "id": "dev.vitruvian.pilot",
+      "name": {
+        "en": "Vitruvian Pilot"
+      },
+      "publisher": "VitruvianSoftware",
+      "summary": {
+        "en": "Preview of a voice and screen agent for your Mac, built on the open-source Freefall project: checks that it can see your screen and draw over it through Vitruvian Atrium."
+      },
+      "version": "0.1.2",
+      "protocol": "2",
+      "minimumAppVersion": "3.58.0",
+      "source": "https://github.com/VitruvianSoftware/vitruvian-core/tree/main/apps/extensions/atrium/vitruvian-pilot",
+      "download": {
+        "url": "https://github.com/VitruvianSoftware/vitruvian-core/releases/download/vitruvian-pilot-v0.1.2/VitruvianPilot-0.1.2-tool.zip",
+        "sha256": "bfbd06ee497440b4075c528f1e84ee9f5dd5414f1cc275d6c9182bb108b57ddc",
+        "size": 2427089
+      },
+      "uses": ["notify", "open"],
+      "commands": [
+        {
+          "id": "checkScreen",
+          "title": {
+            "en": "Pilot: Check Screen Capture"
+          }
+        },
+        {
+          "id": "showOverlay",
+          "title": {
+            "en": "Pilot: Show the Overlay"
+          }
+        }
+      ],
+      "panels": ["island"]
     },
     {
       "id": "dev.vitruvian.courier",

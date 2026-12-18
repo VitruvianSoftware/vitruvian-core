@@ -86,6 +86,7 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
 
       # The crate must be named catalog (sign.rs calls catalog::sign::main),

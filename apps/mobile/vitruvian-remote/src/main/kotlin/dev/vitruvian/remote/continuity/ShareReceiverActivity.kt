@@ -25,6 +25,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -62,6 +63,9 @@ import dev.vitruvian.design.Vitruvian
 import dev.vitruvian.design.VitruvianTheme
 import dev.vitruvian.design.VitruvianType
 import dev.vitruvian.remote.MainActivity
+import dev.vitruvian.remote.mirror.MirrorBridgeService
+import dev.vitruvian.remote.mirror.MirrorBridgeWire
+import dev.vitruvian.remote.mirror.MirrorItems
 import dev.vitruvian.remote.shell.Posture
 import dev.vitruvian.remote.shell.rememberDeviceLayout
 import dev.vitruvian.remote.state.AgentClient
@@ -69,6 +73,7 @@ import dev.vitruvian.remote.state.AgentHostEntry
 import dev.vitruvian.remote.state.ContinuityPolicy
 import dev.vitruvian.remote.state.Persistence
 import dev.vitruvian.remote.state.SharedClipboardEchoSuppressor
+import kotlin.concurrent.thread
 import kotlinx.coroutines.launch
 
 /**
@@ -96,6 +101,7 @@ public class ShareReceiverActivity : ComponentActivity() {
     val persistence = Persistence(applicationContext)
     val hosts = persistence.hosts
     val defaultHostId = persistence.selectedHostId.ifBlank { hosts.firstOrNull()?.id.orEmpty() }
+    if (sendToMirror()) return
     val payload = extractPayload(intent)
 
     setContent {
@@ -116,6 +122,35 @@ public class ShareReceiverActivity : ComponentActivity() {
         )
       }
     }
+  }
+
+  /**
+   * A share made inside the Mac's phone mirror goes to the mirror window's shelf, where it is
+   * dragged onto the Mac (docs/phone-mirror.md). True when it went there.
+   */
+  private fun sendToMirror(): Boolean {
+    val bridge = MirrorBridgeService.current ?: return false
+    val here = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display?.displayId else null
+    if (!MirrorBridgeWire.shareGoesToMirror(here, bridge.mirrorDisplayId, bridge.connected))
+        return false
+    val shared = intent ?: return false
+    val uris =
+        if (shared.action == Intent.ACTION_SEND_MULTIPLE)
+            parcelableUriList(shared, Intent.EXTRA_STREAM)
+        else listOfNotNull(parcelableUri(shared, Intent.EXTRA_STREAM))
+    val sources =
+        if (uris.isNotEmpty()) {
+          uris.map { MirrorItems.Source(it, null) }
+        } else {
+          val text = shared.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
+          if (text.isBlank()) return false
+          listOf(MirrorItems.Source(null, text))
+        }
+    val context = applicationContext
+    thread(name = "mirror-share") { MirrorItems.send(context, bridge, sources, offer = true) }
+    Toast.makeText(this, "Sent to the Mac's mirror window", Toast.LENGTH_SHORT).show()
+    finish()
+    return true
   }
 
   private fun extractPayload(intent: Intent?): SharePayload {

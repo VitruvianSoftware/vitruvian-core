@@ -586,6 +586,8 @@ impl Jobs {
                     content: json!([{"type": "text", "text": text}]),
                     is_error: false,
                     truncated: false,
+                    structured_content: None,
+                    meta: None,
                 }
             }
             CANCEL => {
@@ -712,6 +714,8 @@ fn two_part(head: Value, output: String) -> BridgeOutput {
         ]),
         is_error: false,
         truncated: false,
+        structured_content: None,
+        meta: None,
     }
 }
 

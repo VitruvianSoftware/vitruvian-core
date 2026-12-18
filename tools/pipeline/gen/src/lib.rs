@@ -289,7 +289,21 @@ mod tests {
     fn queued_fast_pass_fails_safe() {
         let got = render(&[unit("alpha")]);
         assert!(crate::render::PLAN_GATE_FOR_TEST.contains("steps.queued.outputs.verdict != 'hit'"));
+        assert!(
+            crate::render::PLAN_GATE_FOR_TEST.contains("steps.fastpass.outputs.verdict != 'hit'")
+        );
         assert!(got.contains("          if [ \"$QUEUED\" = \"hit\" ]; then\n"));
+        assert!(got.contains("          if [ \"$FASTPASS\" = \"hit\" ]; then\n"));
+        let fastpass_start = got.find("        id: fastpass\n").unwrap();
+        let fastpass_block = &got[fastpass_start..got.find("Free up runner disk space").unwrap()];
+        assert!(
+            fastpass_block.contains("if: steps.release.outputs.skip != 'true' && steps.queued.outputs.verdict != 'hit'\n"),
+            "fastpass lookup step must not gate on its own output:\n{fastpass_block}"
+        );
+        assert!(
+            !fastpass_block.contains("steps.fastpass.outputs.verdict"),
+            "fastpass lookup step must not reference its own verdict:\n{fastpass_block}"
+        );
         assert!(!got.contains("fastlane"), "unexpected fastlane:\n{got}");
         assert!(
             !got.contains("agent-fast-lane"),
@@ -330,6 +344,36 @@ mod tests {
         // paths changed, never what an old file held.
         assert!(plan.contains("          fetch-depth: 0\n          filter: blob:none\n"));
         assert_eq!(got.matches("filter: blob:none").count(), 1, "{got}");
+    }
+
+    /// In the merge queue, and only there, every unit's `bazel test` retries a
+    /// failing test once (flaky_record files the ones that then pass). The
+    /// retry comes before the unit's own flags so they still win, and the
+    /// `bazel build` fallback for a unit with no tests never takes it.
+    #[test]
+    fn only_merge_queue_runs_retry_a_failing_test() {
+        let mut flagged = unit("flagged");
+        flagged.build_flags = vec!["--config=foo".into()];
+        let mut mac = unit("mac");
+        mac.runner = "xcode-27".into();
+        let got = render(&[unit("alpha"), flagged, mac]);
+        let retry = "          test_flags=()\n          if [ \"${GITHUB_EVENT_NAME}\" = merge_group ]; then\n            test_flags=(--flaky_test_attempts=2)\n          fi\n";
+        let tests: Vec<&str> = got
+            .lines()
+            .filter(|l| l.trim_start().starts_with("bazel test "))
+            .collect();
+        assert_eq!(tests.len(), 3, "{got}");
+        assert_eq!(got.matches(retry).count(), 3, "{got}");
+        for l in &tests {
+            assert!(
+                l.trim_start()
+                    .starts_with("bazel test \"${test_flags[@]}\" \"${extra_flags[@]}\" "),
+                "{l}"
+            );
+            let fallback = &l[l.find("bazel build").expect("build fallback")..];
+            assert!(!fallback.contains("test_flags"), "{l}");
+        }
+        assert_eq!(got.matches("flaky_test_attempts").count(), 3, "{got}");
     }
 
     #[test]

@@ -32,14 +32,17 @@ pub mod git;
 pub mod query;
 
 pub use gates::{
-    check_global_impact, classify_persona_and_operation, inert_tool_paths, is_docs_only,
-    resolve_packages, scoped_toolchain_dirs, scoped_toolchain_packages, INERT_TOOLS,
+    check_global_impact, check_global_impact_in, check_global_impact_with,
+    classify_persona_and_operation, inert_tool_paths, is_docs_only, is_pip_lock, resolve_packages,
+    scoped_toolchain_dirs, scoped_toolchain_packages, GRAPH_SCOPED_TOOLS, INERT_TOOLS,
+    RUNTIME_WRAPPERS,
 };
 pub use query::{
     build_test_rdeps_query, compute_rdeps_map, compute_unit_packages, earlier_map_base,
     internal_query_errors, is_mac_runner, last_lines, load_rdeps_map, map_packages,
-    parse_graph_edges, peek_rdeps_map_commit, widening_for, widening_for_go, widening_note,
-    GoReach, RdepsMap, Widening, RDEPS_MAP_SCHEMA,
+    parse_graph_edges, peek_rdeps_map_commit, reaching_query, scope_widening, widening_for,
+    widening_for_go, widening_for_scoped, widening_note, GoReach, RdepsMap, Widening,
+    RDEPS_MAP_SCHEMA,
 };
 
 use std::time::Instant;
@@ -148,6 +151,19 @@ pub trait QueryRunner {
     /// The tests that depend on the packages, sorted.
     fn query_test_rdeps(&self, repo_root: &str, packages: &[String])
         -> Result<Vec<String>, String>;
+
+    /// Of the `from` packages ("a/b", "" for the root), those with a target
+    /// that depends on a target of the `to` packages, in the build graph of
+    /// the working tree (see query::scope_widening). Err when that cannot be
+    /// told, which is what a runner that cannot ask says.
+    fn query_reaching(
+        &self,
+        _repo_root: &str,
+        _from: &[String],
+        _to: &[String],
+    ) -> Result<Vec<String>, String> {
+        Err("this query runner cannot tell".to_string())
+    }
 }
 
 /// The bit of git history the earlier-map rule needs.
@@ -329,7 +345,7 @@ impl<'a> Engine<'a> {
             Some((own_files, _)) => own_files,
             None => &files,
         };
-        let (global, reason) = check_global_impact(gated);
+        let (global, reason) = check_global_impact_in(&self.repo_root, gated);
         if global {
             plan.is_global_impact = true;
             plan.sweep_reason = reason;

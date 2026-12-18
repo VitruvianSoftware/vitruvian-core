@@ -10,6 +10,7 @@ import aiohttp
 from aiohttp import web
 
 from dashhub.api import Plugin, action, button, field, preset
+from dashhub.net import ssl_context
 
 # Injected in the tests: `clock` paces the checks, `wall` dates the changes shown to the user.
 clock = time.monotonic
@@ -26,7 +27,7 @@ DNS_ERROR = getattr(aiohttp, "ClientConnectorDNSError", ())  # aiohttp 3.11 and 
 
 
 def tls_context():
-    return ssl.create_default_context()
+    return ssl_context()
 
 
 def parse(lines):

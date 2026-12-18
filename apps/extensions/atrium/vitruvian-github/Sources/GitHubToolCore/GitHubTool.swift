@@ -14,6 +14,7 @@ public protocol ToolHost: AnyObject {
     func value(_ key: String) -> JSONValue?
     func setValue(_ value: JSONValue, for key: String)
     func showMessage(_ message: String, icon: String)
+    func showNotice(_ title: String, detail: String?, icon: String, system: Bool)
     @discardableResult
     func open(_ url: String) -> Bool
     func log(_ message: String)
@@ -72,6 +73,8 @@ public final class GitHubTool {
         public static let watchlist = "watchlist"
         public static let pollInterval = "pollInterval"
         public static let pollActiveInterval = "pollActiveInterval"
+        public static let notifyApprovals = "notifyApprovals"
+        public static let notifyFailures = "notifyFailures"
         public static let mouseIndicator = "mouseIndicator"
         public static let mouseCommand = "mouseCommand"
         public static let mouseSuccess = "mouseSuccess"
@@ -128,8 +131,12 @@ public final class GitHubTool {
     public private(set) var summary = GitHubSummary(states: [:], watched: [])
     /// The pull request open in the island panel, or nil on the main island page.
     public private(set) var selectedPull: (repo: RepoKey, number: Int)?
+    /// On-demand details for `selectedPull`.
+    public private(set) var selectedPullDetail: PullRequestDetail?
+    /// The waiting deployment run open in the island panel, or nil.
+    public private(set) var selectedDeployment: (repo: RepoKey, runID: Int64)?
     /// The repository whose default branch is open in the island panel, or
-    /// nil. A pull request open outranks it.
+    /// nil. A deployment or pull request open outranks it.
     public private(set) var selectedRepo: RepoKey?
     /// The repository picked on the island page; nil (or one no longer
     /// watched) is the first watched.
@@ -154,6 +161,14 @@ public final class GitHubTool {
     private var rejectedToken: String?
     /// The status last sent. The app shows none until one is sent.
     private var lastStatus = IslandStatus.noMark
+    private var deploymentCommentDraft = ""
+    private var confirmingRejectDeployment = false
+    private var pullCommentDraft = ""
+    private var confirmingMergePull = false
+    private var knownWaitingDeployments: Set<String> = []
+    private var knownReviewRequests: Set<String> = []
+    private var knownRepoVerdicts: [RepoKey: Verdict] = [:]
+    private var knownAuthoredPullVerdicts: [String: Verdict] = [:]
 
     public init(parts: Parts) {
         self.parts = parts
@@ -281,7 +296,17 @@ public final class GitHubTool {
         states = [:]
         summary = GitHubSummary(states: [:], watched: watched)
         selectedPull = nil
+        selectedPullDetail = nil
+        selectedDeployment = nil
         selectedRepo = nil
+        deploymentCommentDraft = ""
+        confirmingRejectDeployment = false
+        pullCommentDraft = ""
+        confirmingMergePull = false
+        knownWaitingDeployments = []
+        knownReviewRequests = []
+        knownRepoVerdicts = [:]
+        knownAuthoredPullVerdicts = [:]
         lastUpdatedAt = nil
         nextPollAt = nil
         host.badge(count: nil, dot: false)
@@ -336,6 +361,11 @@ public final class GitHubTool {
         host.open("https://github.com/pulls")
     }
 
+    /// Opens pull requests awaiting the person's review on GitHub.
+    public func openReviews() {
+        host.open("https://github.com/pulls/review-requested")
+    }
+
     private func poll() {
         guard let token, let identity else { return }
         let watched = watched
@@ -355,6 +385,8 @@ public final class GitHubTool {
                 parts.secrets.clear()
                 auth = .failed(.tokenRejected)
                 selectedPull = nil
+                selectedPullDetail = nil
+                selectedDeployment = nil
                 selectedRepo = nil
                 nextPollAt = nil
                 renderIsland()
@@ -365,7 +397,7 @@ public final class GitHubTool {
             }
         }
         states = next.filter { watched.contains($0.key) }
-        summary = GitHubSummary(states: states, watched: watched)
+        summary = GitHubSummary(states: states, watched: watched, identity: identity)
         lastUpdatedAt = parts.now()
         clearGoneSelectedPull()
         let active = summary.repositories.contains { $0.running > 0 }
@@ -378,16 +410,83 @@ public final class GitHubTool {
             locateMouse(mouseCommand())
             mouse.update(summary: summary, settings: mouseSettings, force: firstSnapshot)
         }
+        emitNotifications(previousFirstSnapshot: firstSnapshot, identity: identity)
         firstSnapshot = false
         renderIsland()
     }
 
     private func clearGoneSelectedPull() {
         if let repo = selectedRepo, !summary.repositories.contains(where: { $0.repo == repo }) { selectedRepo = nil }
+        if let dep = selectedDeployment,
+           !(states[dep.repo]?.pendingDeployments.contains(where: { $0.runID == dep.runID }) ?? false) {
+            selectedDeployment = nil
+            deploymentCommentDraft = ""
+            confirmingRejectDeployment = false
+        }
         guard let selected = selectedPull else { return }
         if !summary.pullRequests.contains(where: { $0.repo == selected.repo && $0.pullRequest.number == selected.number }) {
             selectedPull = nil
+            selectedPullDetail = nil
+            pullCommentDraft = ""
+            confirmingMergePull = false
         }
+    }
+
+    private func emitNotifications(previousFirstSnapshot: Bool, identity: GitHubIdentity) {
+        var currentDeployments: Set<String> = []
+        for run in summary.pendingDeployments where run.canApprove || run.deployments.isEmpty {
+            let key = "\(run.repo.fullName.lowercased())#\(run.runID)"
+            currentDeployments.insert(key)
+            if !previousFirstSnapshot, bool(Preference.notifyApprovals, true), !knownWaitingDeployments.contains(key) {
+                let detail = run.environmentSummary.isEmpty
+                    ? "\(run.repo.fullName) · \(run.name)"
+                    : "\(run.repo.fullName) · \(run.name) (\(run.environmentSummary))"
+                host.showNotice(Words.plain("notifyDeploymentTitle", language: host.language),
+                                detail: detail, icon: "hand.raised.fill", system: true)
+            }
+        }
+
+        var currentReviews: Set<String> = []
+        for row in summary.reviewsRequested {
+            let key = "\(row.repo.fullName.lowercased())#\(row.pullRequest.number)"
+            currentReviews.insert(key)
+            if !previousFirstSnapshot, bool(Preference.notifyApprovals, true), !knownReviewRequests.contains(key) {
+                let detail = "\(row.repo.fullName) #\(row.pullRequest.number) · \(row.pullRequest.title)"
+                host.showNotice(Words.plain("notifyReviewTitle", language: host.language),
+                                detail: detail, icon: "checklist", system: true)
+            }
+        }
+
+        var currentRepoVerdicts: [RepoKey: Verdict] = [:]
+        for repository in summary.repositories {
+            currentRepoVerdicts[repository.repo] = repository.verdict
+            if !previousFirstSnapshot, bool(Preference.notifyFailures, true), repository.verdict == .red,
+               let prev = knownRepoVerdicts[repository.repo], prev == .green || prev == .amber {
+                let title = Words.plain("notifyBranchFailedTitleFormat", language: host.language,
+                                        repository.repo.fullName)
+                let detail = Words.plain("notifyBranchFailedDetailFormat", language: host.language,
+                                         repository.defaultBranch ?? "main")
+                host.showNotice(title, detail: detail, icon: "xmark.circle.fill", system: true)
+            }
+        }
+
+        var currentAuthoredVerdicts: [String: Verdict] = [:]
+        for row in summary.pullRequests where row.pullRequest.author.lowercased() == identity.login {
+            let key = "\(row.repo.fullName.lowercased())#\(row.pullRequest.number)"
+            currentAuthoredVerdicts[key] = row.verdict
+            if !previousFirstSnapshot, bool(Preference.notifyFailures, true), row.verdict == .red,
+               let prev = knownAuthoredPullVerdicts[key], prev != .red {
+                let title = Words.plain("notifyPullFailedTitleFormat", language: host.language,
+                                        String(row.pullRequest.number))
+                let detail = "\(row.repo.fullName) · \(row.pullRequest.title)"
+                host.showNotice(title, detail: detail, icon: "xmark.circle.fill", system: true)
+            }
+        }
+
+        knownWaitingDeployments = currentDeployments
+        knownReviewRequests = currentReviews
+        knownRepoVerdicts = currentRepoVerdicts
+        knownAuthoredPullVerdicts = currentAuthoredVerdicts
     }
 
     // MARK: The status on the closed island
@@ -438,7 +537,7 @@ public final class GitHubTool {
     /// The person changed a preference in the tool's detail.
     public func preferencesChanged(_ ids: [String]) {
         if ids.contains(Preference.watchlist) {
-            summary = GitHubSummary(states: states, watched: watched)
+            summary = GitHubSummary(states: states, watched: watched, identity: identity)
             clearGoneSelectedPull()
             nextPollAt = parts.now()
             renderIsland()
@@ -461,15 +560,30 @@ public final class GitHubTool {
     // MARK: The island
 
     public func islandPage() -> UITree {
+        if auth.isSignedIn, let dep = selectedDeployment,
+           let run = states[dep.repo]?.pendingDeployments.first(where: { $0.runID == dep.runID }) {
+            return Pages.deploymentDetail(run: run, commentDraft: deploymentCommentDraft,
+                                          confirmingReject: confirmingRejectDeployment,
+                                          offersActions: host.supports(.actions))
+        }
         if auth.isSignedIn, let selected = selectedPull,
            let pull = states[selected.repo]?.pullRequests[selected.number],
            summary.pullRequests.contains(where: { $0.repo == selected.repo && $0.pullRequest.number == selected.number }) {
-            return Pages.pullDetail(repo: selected.repo, pull: pull)
+            return Pages.pullDetail(repo: selected.repo, pull: pull, detail: selectedPullDetail,
+                                    currentUserLogin: identity?.login,
+                                    hasMergeQueue: states[selected.repo]?.mergeQueue != nil,
+                                    commentDraft: pullCommentDraft, confirmingMerge: confirmingMergePull,
+                                    offersActions: host.supports(.actions),
+                                    offersComposer: host.supports(.composer),
+                                    offersMessages: host.supports(.messages))
         }
         if auth.isSignedIn, let repo = selectedRepo, summary.repositories.contains(where: { $0.repo == repo }) {
             return Pages.repoDetail(repo: repo, state: states[repo])
         }
-        return Pages.island(summary: summary, auth: auth, focus: focusedRepo, offersPicker: host.supports(.choice),
+        return Pages.island(summary: summary, auth: auth, focus: focusedRepo,
+                            offersPicker: host.supports(.choice),
+                            offersActions: host.supports(.actions),
+                            offersRichRows: host.supports(.richRows),
                             lastUpdated: lastUpdatedAt, timeZone: parts.timeZone)
     }
 
@@ -481,41 +595,85 @@ public final class GitHubTool {
     public func islandEvent(_ event: PanelEvent) -> PanelAnswer {
         switch (event.block, event.kind) {
         case (Pages.backButton?, .tap):
+            selectedDeployment = nil
             selectedPull = nil
+            selectedPullDetail = nil
             selectedRepo = nil
+            deploymentCommentDraft = ""
+            confirmingRejectDeployment = false
+            pullCommentDraft = ""
+            confirmingMergePull = false
             return .page(islandPage())
-        case (Pages.refreshButton?, .tap):
-            refresh()
-            return .page(islandPage())
-        case (Pages.openPullsButton?, .tap):
-            openPulls()
-            return .keep
-        case (Pages.openRepoButton?, .tap):
-            if let repo = focusedRepository { host.open(Pages.webURL(repo)) }
+        case (Pages.islandActionsBar?, .tap):
+            guard let id = event.row else { return .keep }
+            return handleIslandAction(id)
+        case (Pages.refreshButton?, .tap), (Pages.openPullsButton?, .tap),
+             (Pages.openRepoButton?, .tap), (Pages.rerunButton?, .tap):
+            return handleIslandAction(event.block!)
+        case (Pages.repoRerunButton?, .tap):
+            guard let token, let repo = selectedRepo,
+                  let runIDs = summary.repositories.first(where: { $0.repo == repo })?.failedRunIDs,
+                  !runIDs.isEmpty else { return .keep }
+            let started = parts.api.rerunFailedJobs(repo: repo, runIDs: runIDs, token: token).count
+            host.showMessage(Words.plain("rerunStartedFormat", language: host.language, String(started)),
+                             icon: "arrow.clockwise")
+            nextPollAt = parts.now()
             return .keep
         case (Pages.repoPicker?, .change):
             guard let picked = event.text.flatMap(RepoKey.init(fullName:)),
                   summary.repositories.contains(where: { $0.repo == picked }) else { return .keep }
             focusedRepo = picked
             return .page(islandPage())
-        case (Pages.rerunButton?, .tap):
-            guard let token else { return .keep }
-            var started = 0
-            for repository in summary.repositories where !repository.failedRunIDs.isEmpty {
-                started += parts.api.rerunFailedJobs(repo: repository.repo, runIDs: repository.failedRunIDs, token: token).count
-            }
-            host.showMessage(Words.plain("rerunStartedFormat", language: host.language, String(started)),
-                             icon: "arrow.clockwise")
-            nextPollAt = parts.now()
-            return .keep
-        case (Pages.pullsList?, .tap):
-            guard let id = event.row, let named = Pages.pull(ofRow: id),
-                  states[named.repo]?.pullRequests[named.number] != nil,
-                  summary.pullRequests.contains(where: { $0.repo == named.repo && $0.pullRequest.number == named.number })
+        case (Pages.deploymentsList?, .tap):
+            guard let id = event.row, let named = Pages.deployment(ofRow: id),
+                  states[named.repo]?.pendingDeployments.contains(where: { $0.runID == named.runID }) == true
             else { return .keep }
-            selectedPull = named
+            selectedDeployment = named
+            selectedPull = nil
+            selectedPullDetail = nil
             selectedRepo = nil
+            deploymentCommentDraft = ""
+            confirmingRejectDeployment = false
             return .page(islandPage())
+        case (Pages.deploymentCommentField?, .change), (Pages.deploymentCommentField?, .submit):
+            deploymentCommentDraft = event.text ?? ""
+            return .keep
+        case (Pages.deploymentActionsBar?, .tap):
+            guard let id = event.row else { return .keep }
+            return handleDeploymentAction(id)
+        case (Pages.approveDeploymentButton?, .tap), (Pages.rejectDeploymentButton?, .tap),
+             (Pages.confirmRejectDeploymentButton?, .tap), (Pages.cancelRejectDeploymentButton?, .tap),
+             (Pages.openDeploymentButton?, .tap):
+            return handleDeploymentAction(event.block!)
+        case (Pages.reviewsList?, .tap), (Pages.pullsList?, .tap):
+            guard let id = event.row else { return .keep }
+            return openPull(rowID: id)
+        case (Pages.pullCommentField?, .change):
+            pullCommentDraft = event.text ?? ""
+            return .keep
+        case (Pages.pullCommentField?, .submit):
+            guard let token, let selected = selectedPull else { return .keep }
+            let body = (event.text ?? pullCommentDraft).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return .keep }
+            let outcome = parts.api.commentOnPull(repo: selected.repo, number: selected.number, body: body, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            pullCommentDraft = ""
+            host.showMessage(Words.plain("commentPosted", language: host.language), icon: "text.bubble.fill")
+            loadSelectedPullDetail()
+            return .page(islandPage())
+        case (Pages.pullActionsBar?, .tap):
+            guard let id = event.row else { return .keep }
+            return handlePullAction(id)
+        case (Pages.approvePullButton?, .tap), (Pages.requestChangesButton?, .tap),
+             (Pages.markReadyButton?, .tap), (Pages.enqueuePullButton?, .tap),
+             (Pages.autoMergePullButton?, .tap), (Pages.mergePullButton?, .tap),
+             (Pages.confirmMergePullButton?, .tap), (Pages.cancelMergePullButton?, .tap),
+             (Pages.rerunPullButton?, .tap), (Pages.openPullFilesButton?, .tap),
+             (Pages.openPullGitHubButton?, .tap):
+            return handlePullAction(event.block!)
         case (Pages.checksList?, .tap):
             guard let id = event.row else { return .keep }
             if let check = Pages.check(ofRow: id),
@@ -547,6 +705,11 @@ public final class GitHubTool {
             }
             return .keep
         case (let id?, .tap):
+            if let dep = Pages.deploymentDetail(ofRow: id),
+               let run = states[dep.repo]?.pendingDeployments.first(where: { $0.runID == dep.runID }) {
+                host.open(run.htmlURL?.absoluteString ?? "\(Pages.webURL(dep.repo))/actions/runs/\(dep.runID)")
+                return .keep
+            }
             if let detail = Pages.pullDetail(ofRow: id),
                let url = states[detail.repo]?.pullRequests[detail.number]?.htmlURL {
                 host.open(url.absoluteString)
@@ -558,12 +721,219 @@ public final class GitHubTool {
             }
             guard let repo = Pages.repo(ofRow: id), summary.repositories.contains(where: { $0.repo == repo })
             else { return .keep }
+            selectedDeployment = nil
             selectedPull = nil
+            selectedPullDetail = nil
             selectedRepo = repo
             return .page(islandPage())
         default:
             return .keep
         }
+    }
+
+    private func handleIslandAction(_ actionID: String) -> PanelAnswer {
+        switch actionID {
+        case Pages.refreshButton:
+            refresh()
+            return .page(islandPage())
+        case Pages.openPullsButton:
+            openPulls()
+            return .keep
+        case Pages.openRepoButton:
+            if let repo = focusedRepository { host.open(Pages.webURL(repo)) }
+            return .keep
+        case Pages.rerunButton:
+            guard let token else { return .keep }
+            var started = 0
+            for repository in summary.repositories where !repository.failedRunIDs.isEmpty {
+                started += parts.api.rerunFailedJobs(repo: repository.repo, runIDs: repository.failedRunIDs, token: token).count
+            }
+            host.showMessage(Words.plain("rerunStartedFormat", language: host.language, String(started)),
+                             icon: "arrow.clockwise")
+            nextPollAt = parts.now()
+            return .keep
+        default:
+            return .keep
+        }
+    }
+
+    private func handleDeploymentAction(_ actionID: String) -> PanelAnswer {
+        guard let selected = selectedDeployment,
+              let run = states[selected.repo]?.pendingDeployments.first(where: { $0.runID == selected.runID })
+        else { return .keep }
+        switch actionID {
+        case Pages.openDeploymentButton:
+            host.open(run.htmlURL?.absoluteString ?? "\(Pages.webURL(run.repo))/actions/runs/\(run.runID)")
+            return .keep
+        case Pages.rejectDeploymentButton:
+            confirmingRejectDeployment = true
+            return .page(islandPage())
+        case Pages.cancelRejectDeploymentButton:
+            confirmingRejectDeployment = false
+            return .page(islandPage())
+        case Pages.approveDeploymentButton, Pages.confirmRejectDeploymentButton:
+            guard let token else { return .keep }
+            let decision: DeploymentDecision = actionID == Pages.approveDeploymentButton ? .approved : .rejected
+            let outcome = parts.api.reviewPendingDeployments(
+                repo: run.repo, runID: run.runID, environmentIDs: run.approvableEnvironmentIDs,
+                decision: decision, comment: deploymentCommentDraft, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            let messageKey = decision == .approved ? "deploymentApproved" : "deploymentRejected"
+            let icon = decision == .approved ? "checkmark.circle.fill" : "xmark.circle.fill"
+            host.showMessage(Words.plain(messageKey, language: host.language), icon: icon)
+            selectedDeployment = nil
+            deploymentCommentDraft = ""
+            confirmingRejectDeployment = false
+            poll()
+            return .page(islandPage())
+        default:
+            return .keep
+        }
+    }
+
+    private func openPull(rowID: String) -> PanelAnswer {
+        guard let named = Pages.pull(ofRow: rowID),
+              states[named.repo]?.pullRequests[named.number] != nil,
+              summary.pullRequests.contains(where: { $0.repo == named.repo && $0.pullRequest.number == named.number })
+        else { return .keep }
+        selectedPull = named
+        selectedPullDetail = nil
+        selectedDeployment = nil
+        selectedRepo = nil
+        pullCommentDraft = ""
+        confirmingMergePull = false
+        loadSelectedPullDetail()
+        return .page(islandPage())
+    }
+
+    private func loadSelectedPullDetail() {
+        guard let token, let selected = selectedPull,
+              var pull = states[selected.repo]?.pullRequests[selected.number] else { return }
+        let fetched = parts.api.pullDetail(repo: selected.repo, number: selected.number,
+                                           headSHA: pull.headSHA, token: token)
+        selectedPullDetail = fetched.detail
+        var changed = false
+        if let checks = fetched.checks {
+            pull.checks = checks
+            changed = true
+        }
+        if let reviews = fetched.reviews {
+            pull.reviews = reviews
+            changed = true
+        }
+        if changed {
+            states[selected.repo]?.pullRequests[selected.number] = pull
+            summary = GitHubSummary(states: states, watched: watched, identity: identity)
+        }
+    }
+
+    private func handlePullAction(_ actionID: String) -> PanelAnswer {
+        guard let selected = selectedPull,
+              let pull = states[selected.repo]?.pullRequests[selected.number] else { return .keep }
+        let prURL = pull.htmlURL?.absoluteString ?? "\(Pages.webURL(selected.repo))/pull/\(selected.number)"
+        switch actionID {
+        case Pages.openPullGitHubButton:
+            host.open(prURL)
+            return .keep
+        case Pages.openPullFilesButton:
+            host.open("\(prURL)/files")
+            return .keep
+        case Pages.mergePullButton:
+            confirmingMergePull = true
+            return .page(islandPage())
+        case Pages.cancelMergePullButton:
+            confirmingMergePull = false
+            return .page(islandPage())
+        case Pages.rerunPullButton:
+            guard let token, let runIDs = selectedPullDetail?.failedWorkflowRunIDs, !runIDs.isEmpty
+            else { return .keep }
+            let started = parts.api.rerunFailedJobs(repo: selected.repo, runIDs: runIDs, token: token).count
+            host.showMessage(Words.plain("rerunStartedFormat", language: host.language, String(started)),
+                             icon: "arrow.clockwise")
+            nextPollAt = parts.now()
+            return .keep
+        case Pages.approvePullButton, Pages.requestChangesButton:
+            guard let token else { return .keep }
+            let trimmed = pullCommentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            if actionID == Pages.requestChangesButton, trimmed.isEmpty {
+                host.showMessage(Words.plain("commentRequiredForChanges", language: host.language),
+                                 icon: "exclamationmark.bubble.fill")
+                return .keep
+            }
+            let event: PullReviewEvent = actionID == Pages.approvePullButton ? .approve : .requestChanges
+            let outcome = parts.api.submitPullReview(repo: selected.repo, number: selected.number,
+                                                     event: event, body: trimmed, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            pullCommentDraft = ""
+            let msgKey = event == .approve ? "pullApproved" : "changesRequestedToast"
+            let icon = event == .approve ? "checkmark.circle.fill" : "exclamationmark.bubble.fill"
+            host.showMessage(Words.plain(msgKey, language: host.language), icon: icon)
+            poll()
+            loadSelectedPullDetail()
+            return .page(islandPage())
+        case Pages.markReadyButton:
+            guard let token, let nodeID = pull.nodeID else { return .keep }
+            let outcome = parts.api.markPullReadyForReview(repo: selected.repo, nodeID: nodeID, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            host.showMessage(Words.plain("pullMarkedReady", language: host.language), icon: "checkmark.seal.fill")
+            poll()
+            return .page(islandPage())
+        case Pages.enqueuePullButton:
+            guard let token, let nodeID = pull.nodeID else { return .keep }
+            let outcome = parts.api.enqueuePull(repo: selected.repo, nodeID: nodeID, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            host.showMessage(Words.plain("addedToMergeQueue", language: host.language), icon: "arrow.triangle.merge")
+            poll()
+            return .page(islandPage())
+        case Pages.autoMergePullButton:
+            guard let token, let nodeID = pull.nodeID else { return .keep }
+            let outcome = parts.api.enableAutoMerge(repo: selected.repo, nodeID: nodeID, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            host.showMessage(Words.plain("autoMergeEnabled", language: host.language), icon: "bolt.circle.fill")
+            poll()
+            return .page(islandPage())
+        case Pages.confirmMergePullButton:
+            guard let token else { return .keep }
+            let outcome = parts.api.mergePull(repo: selected.repo, number: selected.number, token: token)
+            guard outcome.ok else {
+                showActionFailure(outcome)
+                return .keep
+            }
+            host.showMessage(Words.plain("pullMerged", language: host.language), icon: "arrow.triangle.merge")
+            selectedPull = nil
+            selectedPullDetail = nil
+            pullCommentDraft = ""
+            confirmingMergePull = false
+            poll()
+            return .page(islandPage())
+        default:
+            return .keep
+        }
+    }
+
+    private func showActionFailure(_ outcome: ActionOutcome) {
+        let message: String
+        if let reason = outcome.message, !reason.isEmpty {
+            message = Words.plain("actionFailedFormat", language: host.language, reason)
+        } else {
+            message = Words.plain("actionFailedStatusFormat", language: host.language, String(outcome.statusCode))
+        }
+        host.showMessage(message, icon: "exclamationmark.triangle.fill")
     }
 
     private func renderIsland() {

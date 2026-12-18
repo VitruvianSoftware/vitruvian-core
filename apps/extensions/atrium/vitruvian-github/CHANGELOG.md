@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-github-v1.7.1...vitruvian-github-v1.8.0) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-github:** add actionable PR reviews, deployment approvals, and alerts ([#6834](https://github.com/VitruvianSoftware/vitruvian-core/issues/6834)) ([5edb8bb](https://github.com/VitruvianSoftware/vitruvian-core/commit/5edb8bb633ccbfa10bdf52cf8a1a1b6a7b085fd8))
+
 ## [1.7.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-github-v1.7.0...vitruvian-github-v1.7.1) (2026-12-04)
 
 

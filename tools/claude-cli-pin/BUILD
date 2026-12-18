@@ -37,7 +37,20 @@ rust_library(
     crate_name = "claude_cli_pin",
     crate_root = "src/lib.rs",
     edition = "2021",
-    deps = ["@crates//:serde_json"],
+    deps = ["//packages/pycompat/vitruvian-pycompat:vitruvian_pycompat"],
+)
+
+# The sources, testdata, and committed pin file that plain-rustc builds read:
+# .github/workflows/claude-cli-pin.yaml builds the binary via rustc-build.sh,
+# and packages/pycompat/vitruvian-pycompat:rustc_build_test verifies both the
+# binary and its unit tests.
+filegroup(
+    name = "rust_sources",
+    srcs = glob([
+        "src/**/*.rs",
+        "testdata/**",
+    ]) + ["//tools/testinfra:claude_cli.bzl"],
+    visibility = ["//packages/pycompat/vitruvian-pycompat:__pkg__"],
 )
 
 rust_binary(

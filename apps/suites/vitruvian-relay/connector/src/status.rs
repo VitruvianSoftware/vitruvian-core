@@ -218,6 +218,8 @@ pub fn reloads(dir: &Path, now: u64) -> Option<u64> {
 /// what that reload did: `Ok(true)` once it has loaded `rules.toml` as it
 /// is now, `Err` with its reason if it could not. `Ok(false)` if the agent
 /// never answered. An error left by an earlier reload is not this one's.
+/// The status is read at least once, however late this runs: a process
+/// that stalled past `limit` still sees an answer that is already there.
 pub fn wait_for_reload(
     dir: &Path,
     before: Option<u64>,
@@ -225,7 +227,7 @@ pub fn wait_for_reload(
 ) -> Result<bool, String> {
     let want = crate::rules::file_sha256(dir);
     let end = std::time::Instant::now() + limit;
-    while std::time::Instant::now() < end {
+    loop {
         if let Some((sha, n, err)) = loaded_rules(dir, crate::state::now_unix()) {
             if before.is_none_or(|b| n > b) {
                 if let Some(e) = err {
@@ -236,9 +238,11 @@ pub fn wait_for_reload(
                 }
             }
         }
+        if std::time::Instant::now() >= end {
+            return Ok(false);
+        }
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
-    Ok(false)
 }
 
 pub fn link_state(dir: &Path, now: u64) -> Link {
@@ -861,13 +865,17 @@ mod reload_tests {
             std::thread::sleep(std::time::Duration::from_millis(300));
             status(&d, 2, &fixed, None);
         });
-        let got = wait_for_reload(&dir, before, std::time::Duration::from_secs(10));
+        // Only a failing run waits this long; at 10 s, a busy Mac once ran
+        // past it before the stand-in agent got to write.
+        let got = wait_for_reload(&dir, before, std::time::Duration::from_secs(60));
         agent.join().unwrap();
         assert_eq!(got, Ok(true));
-        // A reload that fails says so, with its own error.
+        // A reload that fails says so, with its own error. Its answer is on
+        // disk already, so no limit is too short to read it: a thread that
+        // stalls past the limit still reads the status once.
         status(&dir, 3, "x", Some("rules.toml: new error"));
         assert_eq!(
-            wait_for_reload(&dir, Some(2), std::time::Duration::from_secs(1)),
+            wait_for_reload(&dir, Some(2), std::time::Duration::ZERO),
             Err("rules.toml: new error".into())
         );
         // Nothing handled yet: no answer, not the old one.

@@ -30,14 +30,15 @@ use serde_json::{json, Value};
 use tokio::sync::{oneshot, Semaphore};
 use vitruvian_mcp_auth::Caller;
 use vitruvian_relay_protocol::{
-    Call, ToolDef, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS,
+    Call, CallResult, ToolDef, APPROVAL_REPLY_SECS, PARKED_RESULT_SECS, REJOIN_WINDOW_SECS,
 };
 
 use crate::dashboard::pages::iso_utc;
 use crate::devices::DeviceRecord;
 use crate::help::{help_text, RELAY_HELP};
 use crate::parked::{
-    CallHandle, Delivery, Outcome, Owned, ParkedCalls, RejoinKey, RequestId, BACKGROUND_REPLY_SECS,
+    result_bytes, CallHandle, Delivery, Outcome, Owned, ParkedCalls, RejoinKey, RequestId,
+    BACKGROUND_REPLY_SECS,
 };
 use crate::ratelimit::{
     RateLimit, OWN_TOOLS_BURST, OWN_TOOLS_PER_MINUTE_PER_USER, RATE_LIMITED_MESSAGE,
@@ -386,6 +387,24 @@ fn relay_polled(tool: &str) -> bool {
 
 fn text_result(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
+}
+
+/// The MCP tool result for what the connector answered: `content` and
+/// `isError`, plus `structuredContent` and `_meta` when the tool sent them
+/// (a tool panel reads its data from those). Every path that hands a
+/// connector's answer to an AI app goes through here, so none of them can
+/// forget the parts. Their contents are never logged.
+pub(crate) fn tool_result(r: CallResult) -> Value {
+    let mut out = json!({"content": r.content, "isError": r.is_error});
+    // Only objects: MCP says both are objects, and an app may reject a
+    // result that carries anything else.
+    if let Some(sc) = r.structured_content.filter(Value::is_object) {
+        out["structuredContent"] = sc;
+    }
+    if let Some(meta) = r.meta.filter(Value::is_object) {
+        out["_meta"] = meta;
+    }
+    out
 }
 
 /// A request's method as a fixed label for the logs. Whatever else a client
@@ -1881,12 +1900,12 @@ impl Mcp {
                 *delivery = Some(waiting.deliver());
                 match outcome_ {
                     Ok(r) => {
-                        log.result_bytes = r.content.to_string().len();
+                        log.result_bytes = result_bytes(&r);
                         log.outcome = if r.is_error { "tool_error" } else { "ok" };
                         if joined.rejoined {
                             log.outcome = "rejoined";
                         }
-                        rpc_result(id, json!({"content": r.content, "isError": r.is_error}))
+                        rpc_result(id, tool_result(r))
                     }
                     Err(e) => {
                         log.outcome = if joined.rejoined {
@@ -2255,6 +2274,8 @@ mod tests {
                 content: json!([]),
                 is_error: true,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
         );
         reg.complete(
@@ -2265,12 +2286,86 @@ mod tests {
                 content: json!([]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
         );
         assert_eq!(first.await.unwrap()["result"]["isError"], true);
         assert_eq!(other.await.unwrap()["result"]["isError"], false);
         // Finished calls leave nothing behind.
         assert!(m.in_flight.lock().unwrap().is_empty());
+    }
+
+    /// What a tool panel reads (`structuredContent`, `_meta`) comes back to
+    /// the AI app with the text; a result without them has neither key.
+    #[tokio::test]
+    async fn a_tool_result_carries_its_structured_content_and_meta() {
+        let (m, reg) = mcp();
+        let m = Arc::new(m);
+        let (tx, mut rx) = mpsc::channel(8);
+        let conn = reg.connect(
+            "d1",
+            vec![ToolDef {
+                name: "t".into(),
+                description: "".into(),
+                input_schema: json!({}),
+                ..Default::default()
+            }],
+            tx,
+        );
+        let call = |id: u64| {
+            json!({"jsonrpc": "2.0", "id": id, "method": "tools/call",
+                   "params": {"name": "t", "arguments": {"n": id}}})
+        };
+        for (id, panel) in [(1, true), (2, false)] {
+            let asked = {
+                let (m, body) = (m.clone(), call(id));
+                tokio::spawn(
+                    async move { m.handle(&body, "d1", &caller(), Some("s1")).await.unwrap() },
+                )
+            };
+            let ToConnector::Call(sent) = rx.recv().await.unwrap() else {
+                panic!()
+            };
+            reg.complete(
+                "d1",
+                conn,
+                CallResult {
+                    call_id: sent.call_id,
+                    content: json!([{"type": "text", "text": "reviewed"}]),
+                    is_error: false,
+                    truncated: false,
+                    structured_content: panel.then(|| json!({"review": {"id": "r1"}})),
+                    meta: panel.then(|| json!({"desktop-commander/approval": "x"})),
+                },
+            );
+            let answered = asked.await.unwrap();
+            let r = &answered["result"];
+            assert_eq!(r["content"][0]["text"], "reviewed", "{answered}");
+            assert_eq!(r["isError"], false, "{answered}");
+            if panel {
+                assert_eq!(r["structuredContent"], json!({"review": {"id": "r1"}}));
+                assert_eq!(r["_meta"], json!({"desktop-commander/approval": "x"}));
+            } else {
+                assert!(r.get("structuredContent").is_none(), "{answered}");
+                assert!(r.get("_meta").is_none(), "{answered}");
+            }
+        }
+    }
+
+    /// MCP says `structuredContent` and `_meta` are objects: a connector that
+    /// sends anything else gets neither key in the result.
+    #[test]
+    fn a_tool_result_leaves_out_panel_parts_that_are_not_objects() {
+        let r = tool_result(CallResult {
+            call_id: "c".into(),
+            content: json!([]),
+            is_error: false,
+            truncated: false,
+            structured_content: Some(json!("x")),
+            meta: Some(json!([1])),
+        });
+        assert_eq!(r, json!({"content": [], "isError": false}));
     }
 
     /// A request that reuses the id of one still running is refused, and
@@ -2327,6 +2422,8 @@ mod tests {
                     content: json!([]),
                     is_error: false,
                     truncated: false,
+                    structured_content: None,
+                    meta: None,
                 },
             );
         }
@@ -3408,6 +3505,8 @@ mod tests {
                     content: json!([{"type": "text", "text": got}]),
                     is_error,
                     truncated: false,
+                    structured_content: None,
+                    meta: None,
                 },
             );
             (got, asking.await.unwrap())
@@ -3835,6 +3934,8 @@ mod tests {
                 content: json!([]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
         );
         asking.await.unwrap();
@@ -3975,6 +4076,8 @@ mod tests {
                 content: json!([]),
                 is_error: false,
                 truncated: false,
+                structured_content: None,
+                meta: None,
             },
         );
         asking.await.unwrap();

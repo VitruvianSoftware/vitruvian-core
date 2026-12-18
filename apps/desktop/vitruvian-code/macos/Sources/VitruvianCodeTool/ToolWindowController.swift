@@ -55,14 +55,14 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
     private var localClickMonitor: Any?
     private var outsideClickMonitor: Any?
     private var isPinned = false {
-        didSet { if panel != nil { hosting?.rootView = chatView() } }
+        didSet { if hosting != nil { hosting?.rootView = chatView() } }
     }
     /// The frame of the slot the chat sits in; nil while it floats.
     private var slotFrame: CGRect?
     /// Asked of the app when the person presses the dock button; while nil
     /// the button is not drawn, since nothing could answer it.
     var onDockToNotch: (() -> Void)? {
-        didSet { hosting?.rootView = chatView() }
+        didSet { if hosting != nil { hosting?.rootView = chatView() } }
     }
 
     /// The level a docked chat sits at: above the menu bar and the app's
@@ -81,7 +81,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
 
     /// The app's language changed: the chat's words follow.
     func languageChanged() {
-        hosting?.rootView = chatView()
+        if hosting != nil { hosting?.rootView = chatView() }
     }
 
     func toggle() {
@@ -101,7 +101,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
         panel.styleMask.remove(.resizable)
         panel.minSize = frame.size
         panel.maxSize = frame.size
-        hosting?.rootView = chatView()
+        ensureHosting(in: panel)
         panel.setFrame(frame, display: true, animate: false)
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -120,11 +120,11 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
         panel.level = .floating
         panel.hasShadow = true
         panel.isMovableByWindowBackground = true
-        hosting?.rootView = chatView()
         guard popOut else {
             hide()
             return
         }
+        ensureHosting(in: panel)
         installMonitors(for: panel)
         let mode = engine.session.mode
         apply(mode, to: panel, frame: Layout.initialFrame(for: mode, screen: screenFrame), animated: panel.isVisible)
@@ -139,6 +139,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
             return
         }
         let panel = ensurePanel()
+        ensureHosting(in: panel)
         installMonitors(for: panel)
         if !panel.isVisible || !NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }) {
             apply(engine.session.mode, to: panel, frame: Layout.initialFrame(for: engine.session.mode, screen: screenFrame),
@@ -157,6 +158,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
         guard let panel else { return }
         removeMonitors()
         panel.orderOut(nil)
+        detachHosting()
     }
 
     /// The visible frame of the screen the pointer is on, where the person
@@ -301,16 +303,9 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
         container.wantsLayer = true
         container.layer?.backgroundColor = CGColor.clear
         container.autoresizingMask = [.width, .height]
-        let hosting = NSHostingView(rootView: chatView())
-        hosting.sizingOptions = []
-        hosting.wantsLayer = true
-        hosting.layer?.backgroundColor = CGColor.clear
-        hosting.autoresizingMask = [.width, .height]
-        hosting.frame = container.bounds
-        container.addSubview(hosting)
         panel.contentView = container
         self.panel = panel
-        self.hosting = hosting
+        ensureHosting(in: panel)
         apply(mode, to: panel, frame: Layout.initialFrame(for: mode, screen: screenFrame), animated: false)
         modeObserver = engine.session.$mode.removeDuplicates().dropFirst().sink { [weak self, weak panel] mode in
             guard let self, let panel else { return }
@@ -325,6 +320,30 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
             }
         }
         return panel
+    }
+
+    /// Attaches the SwiftUI hosting view when the panel becomes visible, or refreshes its
+    /// root view if already attached. Kept detached while hidden so SwiftUI/DisplayLink
+    /// stop scheduling layout ticks for an ordered-out panel.
+    private func ensureHosting(in panel: NSPanel) {
+        if let hosting {
+            hosting.rootView = chatView()
+            return
+        }
+        guard let container = panel.contentView else { return }
+        let hosting = NSHostingView(rootView: chatView())
+        hosting.sizingOptions = []
+        hosting.wantsLayer = true
+        hosting.layer?.backgroundColor = CGColor.clear
+        hosting.autoresizingMask = [.width, .height]
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
+        self.hosting = hosting
+    }
+
+    private func detachHosting() {
+        hosting?.removeFromSuperview()
+        hosting = nil
     }
 
     private func apply(_ mode: VitruvianCodeQuickPromptMode, to panel: NSPanel, frame: CGRect, animated: Bool) {
@@ -451,6 +470,7 @@ final class ToolWindowController: NSObject, NSWindowDelegate, NSApplicationDeleg
     func windowWillClose(_ notification: Notification) {
         if !isDockedInSlot {
             engine.session.stopConnection()
+            detachHosting()
         }
     }
 

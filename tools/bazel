@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Copyright (c) 2026 VitruvianSoftware
+#
+# Permission is hereby granted, free of charge, to any person obtaining a copy
+# of this software and associated documentation files (the "Software"), to deal
+# in the Software without restriction, including without limitation the rights
+# to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+# copies of the Software, and to permit persons to whom the Software is
+# furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+# OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+# SOFTWARE.
+
+# Bazel/Bazelisk wrapper: in secondary git worktrees whose user.bazelrc pins
+# `startup --max_idle_secs=<N>`, pass `--max_idle_secs=<N>` on the CLI so it
+# overrides any ~/.bazelrc default (which Bazel loads after %workspace%/user.bazelrc).
+# Primary checkouts, --batch/--ignore_all_rc_files, version/help, and explicit
+# CLI --max_idle_secs flags pass through untouched.
+
+set -euo pipefail
+
+if [ -z "${BAZEL_REAL:-}" ]; then
+	echo "tools/bazel: BAZEL_REAL must be set by bazel/bazelisk" >&2
+	exit 1
+fi
+
+ws=$(cd "$(dirname "$0")/.." && pwd -P)
+
+if [ -f "$ws/.git" ] && [ -f "$ws/user.bazelrc" ]; then
+	idle_secs=""
+	re='^[[:space:]]*startup[[:space:]]+--max_idle_secs=([0-9]+)[[:space:]]*$'
+	while IFS= read -r line || [ -n "$line" ]; do
+		line=${line%$'\r'}
+		if [[ "$line" =~ $re ]]; then
+			idle_secs="${BASH_REMATCH[1]}"
+		fi
+	done <"$ws/user.bazelrc"
+
+	if [ -n "$idle_secs" ]; then
+		override_allowed=true
+		subcmd=""
+		expect_val=false
+		for arg in "$@"; do
+			if [ "$expect_val" = true ]; then
+				expect_val=false
+				continue
+			fi
+			case "$arg" in
+			--)
+				break
+				;;
+			--max_idle_secs | --max_idle_secs=* | --batch | --batch=true | --batch=1 | --ignore_all_rc_files | --ignore_all_rc_files=true | --ignore_all_rc_files=1)
+				override_allowed=false
+				break
+				;;
+			--bazelrc | --output_base | --output_user_root | --install_base | --connect_timeout_secs | --local_startup_timeout_secs | --digest_function | --macos_qos_class | --server_jvm_out | --failure_detail_out | --extra_classpath | --host_jvm_args | --host_jvm_profile | --io_nice_level)
+				expect_val=true
+				;;
+			-*)
+				;;
+			*)
+				subcmd="$arg"
+				break
+				;;
+			esac
+		done
+
+		case "$subcmd" in
+		version | help)
+			override_allowed=false
+			;;
+		esac
+
+		if [ "$override_allowed" = true ]; then
+			exec "$BAZEL_REAL" "--max_idle_secs=${idle_secs}" "$@"
+		fi
+	fi
+fi
+
+exec "$BAZEL_REAL" "$@"

@@ -140,6 +140,7 @@ auth:
   clientIdMetadataDocuments:
     enabled: true
     allowedClientIdPatterns:
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/*"
       - "https://*.google.com/*"
       - "https://claude.ai/*"
@@ -147,6 +148,8 @@ auth:
       - "http://localhost:*"
       - "http://127.0.0.1:*"
     allowedRedirectUriPatterns:
+      - "https://antigravity.google/**"
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/**"
       - "https://gemini.google.com/*"
       - "https://*.google.com/**"
@@ -160,6 +163,8 @@ auth:
   experimentalDynamicClientRegistration:
     enabled: true
     allowedRedirectUriPatterns:
+      - "https://antigravity.google/**"
+      - "https://antigravity.google/*"
       - "https://gemini.google.com/**"
       - "https://gemini.google.com/*"
       - "https://*.google.com/**"

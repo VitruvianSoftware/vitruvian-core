@@ -75,6 +75,8 @@ package final class ExternalTool: HostedTool {
     private let events: Events
 
     private var allowed = false
+    private var sleeping = false
+    private var lowPower = false
     private var gaveUp = false
     private var link: ToolLink?
     /// The commands the tool said can run now; nil until it has said, and
@@ -146,6 +148,37 @@ package final class ExternalTool: HostedTool {
         dropHeld()
         link?.shutdown()
         events.onChange()
+    }
+
+    /// Pauses the tool while displays or the Mac sleep: shuts down any
+    /// running program without dropping `allowed`, so `onLaunch` tools stay
+    /// `.resting` until `resumeFromSleep()` while `canRun` stays true.
+    package func suspendForSleep() {
+        guard !sleeping else { return }
+        sleeping = true
+        idleTimer?.cancel()
+        idleTimer = nil
+        guard allowed else { return }
+        dropHeld()
+        link?.shutdown()
+        events.onChange()
+    }
+
+    /// Resumes after display/system wake, spawning `onLaunch` tools again
+    /// when allowed and not held back.
+    package func resumeFromSleep() {
+        guard sleeping else { return }
+        sleeping = false
+        settle()
+        events.onChange()
+    }
+
+    /// Updates Low Power Mode state, tightening any active `onCommand` idle
+    /// timer immediately when enabled.
+    package func setLowPower(_ enabled: Bool) {
+        guard lowPower != enabled else { return }
+        lowPower = enabled
+        if idleTimer != nil { restartIdleTimer() }
     }
 
     package func canRun(_ command: CommandID) -> Bool {
@@ -273,7 +306,7 @@ package final class ExternalTool: HostedTool {
             dropHeld()
             return
         }
-        guard link == nil, startsAtLaunch || !held.isEmpty || !heldOpens.isEmpty else { return }
+        guard link == nil, (startsAtLaunch && !sleeping) || !held.isEmpty || !heldOpens.isEmpty else { return }
         runnable = nil
         readySince = nil
         let link = makeLink(ToolLink.Events(
@@ -368,8 +401,10 @@ package final class ExternalTool: HostedTool {
     /// keeps running.
     private func restartIdleTimer() {
         guard !startsAtLaunch, openPanels.isEmpty else { return }
+        guard link?.state == .ready else { return }
         idleTimer?.cancel()
-        idleTimer = clock.after(limits.idleStop) { [weak self] in
+        let timeout = lowPower ? limits.lowPowerIdleStop : limits.idleStop
+        idleTimer = clock.after(timeout) { [weak self] in
             guard let self else { return }
             idleTimer = nil
             if let link, link.state == .ready { link.shutdown() }

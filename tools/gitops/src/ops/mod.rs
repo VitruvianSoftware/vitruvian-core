@@ -35,6 +35,7 @@ pub mod gitops_cmd;
 pub mod headscale;
 pub mod jq;
 pub mod ntfy;
+pub mod prom_query;
 pub mod rotate_otel;
 pub mod seal;
 
@@ -75,6 +76,7 @@ pub const TOOLS: &[(&str, &str)] = &[
     ("seal-backstage-github-app", "seal_backstage_github_app.sh"),
     ("seal-alert-pagerduty", "seal_alert_pagerduty.sh"),
     ("seal-pagerduty-readonly", "seal_pagerduty_readonly.sh"),
+    ("prom-query", "prom_query.sh"),
 ];
 
 /// Run tool `name` with the script's arguments; None for an unknown name.
@@ -100,6 +102,7 @@ pub fn run_tool(name: &[u8], args: &[Vec<u8>]) -> Option<i32> {
         b"seal-backstage-github-app" => seal::backstage_github_app(args),
         b"seal-alert-pagerduty" => seal::alert_pagerduty(args),
         b"seal-pagerduty-readonly" => seal::pagerduty_readonly(args),
+        b"prom-query" => prom_query::main(args),
         _ => return None,
     })
 }
@@ -201,7 +204,7 @@ mod tests {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-'));
             assert!(script.ends_with(".sh"));
         }
-        assert_eq!(TOOLS.len(), 20);
+        assert_eq!(TOOLS.len(), 21);
         assert!(run_tool(b"no-such-tool", &[]).is_none());
     }
 

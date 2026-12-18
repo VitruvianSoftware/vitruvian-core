@@ -13,6 +13,7 @@ final class FakeHost: ToolHost {
     var language = "en-US"
     var values: [String: JSONValue] = [:]
     var messages: [String] = []
+    var notices: [(title: String, detail: String?, icon: String, system: Bool)] = []
     var opened: [String] = []
     var logs: [String] = []
     var badges: [Int?] = []
@@ -25,6 +26,9 @@ final class FakeHost: ToolHost {
     func value(_ key: String) -> JSONValue? { values[key] }
     func setValue(_ value: JSONValue, for key: String) { values[key] = value }
     func showMessage(_ message: String, icon: String) { messages.append(message) }
+    func showNotice(_ title: String, detail: String?, icon: String, system: Bool) {
+        notices.append((title, detail, icon, system))
+    }
     func open(_ url: String) -> Bool { opened.append(url); return true }
     func log(_ message: String) { logs.append(message) }
     func badge(count: Int?, dot: Bool) { badges.append(count) }
@@ -79,7 +83,7 @@ final class GitHubToolTests: XCTestCase {
         transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/h1/check-runs?per_page=100"] = (200, #"{"check_runs": []}"#)
         transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?branch=main&per_page=10"] =
             (200, #"{"workflow_runs": [{"id": 9, "name": "ci", "head_sha": "h1", "status": "completed", "conclusion": "\#(conclusion)", "html_url": null}]}"#)
-        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?branch=main&per_page=10&status=waiting"] =
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
             (200, #"{"workflow_runs": []}"#)
         transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls?state=open&per_page=100"] =
             (200, #"[{"number": 3, "title": "Fix", "draft": false, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/pull/3", "user": {"login": "james"}, "head": {"sha": "p3"}, "requested_reviewers": [], "requested_teams": []}, {"number": 4, "title": "Someone else's", "draft": false, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/pull/4", "user": {"login": "stranger"}, "head": {"sha": "p4"}, "requested_reviewers": [], "requested_teams": []}]"#)
@@ -390,8 +394,8 @@ final class GitHubToolTests: XCTestCase {
         now = now.addingTimeInterval(31)
         tool.tick()
         XCTAssertEqual(host.statuses.map(\.state), [.failure, .ok])
-        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?branch=main&per_page=10&status=waiting"] =
-            (200, #"{"workflow_runs": [{"id": 10, "name": "deploy", "head_sha": "h1", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": [{"id": 10, "name": "deploy", "head_branch": "main", "head_sha": "h1", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
         now = now.addingTimeInterval(31)
         tool.tick()
         XCTAssertTrue(tool.summary.awaitingApproval)
@@ -427,7 +431,10 @@ final class GitHubToolTests: XCTestCase {
         guard case .page(let detailPage) = tool.islandEvent(
             PanelEvent(block: "pulls", kind: .tap, value: .string("pr.VitruvianSoftware.vitruvian-core.3"))
         ) else { return XCTFail() }
-        XCTAssertEqual(detailPage.ids, ["back", "prdetail.VitruvianSoftware.vitruvian-core.3", "checks"])
+        XCTAssertTrue(detailPage.ids.contains("back"))
+        XCTAssertTrue(detailPage.ids.contains("prdetail.VitruvianSoftware.vitruvian-core.3"))
+        XCTAssertTrue(detailPage.ids.contains("checks"))
+        XCTAssertTrue(detailPage.ids.contains("pullComment"))
         XCTAssertEqual(host.opened, [], "drilling in does not open a browser tab")
 
         // Tapping a check row in the detail page opens the check run's htmlURL.
@@ -566,7 +573,7 @@ final class GitHubToolTests: XCTestCase {
         guard case .page(let page) = tool.islandEvent(PanelEvent(block: "repo.VitruvianSoftware.vitruvian-core", kind: .tap))
         else { return XCTFail("a repository row drills in") }
         XCTAssertEqual(tool.selectedRepo, Watchlist.defaultRepository)
-        XCTAssertEqual(page.ids, ["back", "repodetail.VitruvianSoftware.vitruvian-core", "branchChecks"])
+        XCTAssertEqual(page.ids, ["back", "repodetail.VitruvianSoftware.vitruvian-core", "branchChecks", "repoRerun"])
         XCTAssertEqual(tool.islandPage(), page, "the page the next render draws too")
         XCTAssertEqual(host.opened, [], "drilling in opens no browser tab")
         guard case .list(let list) = page.blocks[3].content else { return XCTFail() }
@@ -734,5 +741,228 @@ final class GitHubToolTests: XCTestCase {
         XCTAssertEqual(host.opened.last, "https://github.com/VitruvianSoftware/vitruvian-core/queue/main")
         _ = tool.islandEvent(PanelEvent(block: "queue", kind: .tap, value: .string("queue.VitruvianSoftware.vitruvian-core.99")))
         XCTAssertEqual(host.opened.count, 3, "an entry no longer queued opens nothing")
+    }
+
+    // MARK: Actionable reviews, deployments, and notifications
+
+    func testDeploymentApprovalFlowAndRejectionConfirmation() throws {
+        try secrets.save(token: "gho_saved")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": [{"id": 77, "name": "Deploy Prod", "head_branch": "v2.0.0", "head_sha": "tag2", "status": "waiting", "conclusion": null, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/actions/runs/77"}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/77/pending_deployments"] =
+            (200, #"[{"environment": {"id": 501, "name": "production"}, "wait_timer": 0, "current_user_can_approve": true}]"#)
+        host.features = [.actions, .richRows]
+        tool.start()
+
+        let island = tool.islandPage()
+        XCTAssertTrue(island.ids.contains("deployments"))
+        XCTAssertEqual(host.badges.last, 1)
+
+        guard case .page(let depPage) = tool.islandEvent(
+            PanelEvent(block: "deployments", kind: .tap, value: .string("deploy.VitruvianSoftware.vitruvian-core.77"))
+        ) else { return XCTFail() }
+        XCTAssertTrue(depPage.ids.contains("deploymentActions"))
+
+        XCTAssertEqual(tool.islandEvent(PanelEvent(block: "deploymentComment", kind: .change, value: .string("LGTM"))), .keep)
+
+        // Tapping reject enters confirmation first.
+        guard case .page(let confirmPage) = tool.islandEvent(
+            PanelEvent(block: "deploymentActions", kind: .tap, value: .string("rejectDeployment"))
+        ) else { return XCTFail() }
+        XCTAssertTrue(confirmPage.english(confirmPage.blocks.count - 2)?.contains("Reject this deployment") == true)
+
+        guard case .page(let cancelPage) = tool.islandEvent(
+            PanelEvent(block: "deploymentActions", kind: .tap, value: .string("cancelRejectDeployment"))
+        ) else { return XCTFail() }
+        XCTAssertTrue(cancelPage.ids.contains("deploymentActions"))
+
+        // Approve succeeds, clears pending deployment, and returns to island.
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/77/pending_deployments"] = (200, "[]")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": []}"#)
+        guard case .page(let afterApprove) = tool.islandEvent(
+            PanelEvent(block: "deploymentActions", kind: .tap, value: .string("approveDeployment"))
+        ) else { return XCTFail() }
+        XCTAssertNil(tool.selectedDeployment)
+        XCTAssertEqual(host.messages.last, "Deployment approved")
+        XCTAssertFalse(afterApprove.ids.contains("deployments"))
+    }
+
+    func testPullRequestReviewCommentReadyEnqueueAndMergeFlows() throws {
+        try secrets.save(token: "gho_saved")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls?state=open&per_page=100"] =
+            (200, #"[{"number": 5, "node_id": "PR_5", "title": "Peer PR", "draft": false, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/pull/5", "user": {"login": "ana"}, "head": {"sha": "p5", "ref": "feat"}, "base": {"ref": "main"}, "requested_reviewers": [{"login": "james"}], "requested_teams": []}, {"number": 6, "node_id": "PR_6", "title": "My Draft", "draft": true, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/pull/6", "user": {"login": "james"}, "head": {"sha": "p6", "ref": "draft"}, "base": {"ref": "main"}, "requested_reviewers": [], "requested_teams": []}]"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/p5/check-runs?per_page=100"] = (200, #"{"check_runs": []}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/5/reviews?per_page=100"] = (200, "[]")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/p6/check-runs?per_page=100"] = (200, #"{"check_runs": []}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/6/reviews?per_page=100"] = (200, "[]")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/5"] = (200, #"{"body": "Please review", "additions": 3, "deletions": 1, "changed_files": 1, "mergeable": true, "mergeable_state": "clean", "head": {"sha": "p5"}}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?head_sha=p5&per_page=20"] = (200, #"{"workflow_runs": []}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/issues/5/comments?per_page=30"] = (200, "[]")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/5/reviews"] = (200, "{}")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/issues/5/comments"] = (201, "{}")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/5/merge"] = (200, #"{"merged": true}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/6"] = (200, #"{"body": "WIP", "additions": 1, "deletions": 0, "changed_files": 1, "mergeable": true, "mergeable_state": "clean", "head": {"sha": "p6"}}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?head_sha=p6&per_page=20"] = (200, #"{"workflow_runs": []}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/issues/6/comments?per_page=30"] = (200, "[]")
+
+        host.features = [.actions, .composer, .messages, .richRows]
+        tool.start()
+
+        let island = tool.islandPage()
+        XCTAssertTrue(island.ids.contains("reviews"), "peer PR needing review is surfaced separately")
+
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "reviews", kind: .tap, value: .string("pr.VitruvianSoftware.vitruvian-core.5"))
+        ) else { return XCTFail() }
+
+        // Request changes without comment is blocked with guidance.
+        XCTAssertEqual(tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("requestChanges"))
+        ), .keep)
+        XCTAssertEqual(host.messages.last, "Add a comment before requesting changes")
+
+        // Comment composer submit posts comment.
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pullComment", kind: .submit, value: .string("Nice refactor"))
+        ) else { return XCTFail() }
+        XCTAssertEqual(host.messages.last, "Comment posted")
+
+        // Open Files opens /files URL.
+        XCTAssertEqual(tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("openPullFiles"))
+        ), .keep)
+        XCTAssertEqual(host.opened.last, "https://github.com/VitruvianSoftware/vitruvian-core/pull/5/files")
+
+        // Approve PR succeeds.
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("approvePull"))
+        ) else { return XCTFail() }
+        XCTAssertEqual(host.messages.last, "Pull request approved")
+
+        // Merge requires confirmation then succeeds.
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("mergePull"))
+        ) else { return XCTFail() }
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("confirmMergePull"))
+        ) else { return XCTFail() }
+        XCTAssertEqual(host.messages.last, "Pull request merged")
+        XCTAssertNil(tool.selectedPull)
+
+        // Draft PR owned by user can be marked ready for review.
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pulls", kind: .tap, value: .string("pr.VitruvianSoftware.vitruvian-core.6"))
+        ) else { return XCTFail() }
+        transport.answers["/graphql"] = (200, #"{"data": {"markPullRequestReadyForReview": {"pullRequest": {"id": "PR_6"}}}}"#)
+        guard case .page = tool.islandEvent(
+            PanelEvent(block: "pullActions", kind: .tap, value: .string("markReady"))
+        ) else { return XCTFail() }
+        XCTAssertEqual(host.messages.last, "Marked ready for review")
+
+        // openReviews command opens GitHub review-requested page.
+        tool.openReviews()
+        XCTAssertEqual(host.opened.last, "https://github.com/pulls/review-requested")
+    }
+
+    func testNotificationsFireOnTransitionsOnlyAndRespectPreferences() throws {
+        try secrets.save(token: "gho_saved")
+        tool.start()
+        XCTAssertEqual(host.notices.count, 0, "initial snapshot never spams notifications")
+
+        // Next poll introduces a new waiting deployment, a new review request, and a branch failure.
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?branch=main&per_page=10"] =
+            (200, #"{"workflow_runs": [{"id": 9, "name": "ci", "head_sha": "h1", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": [{"id": 80, "name": "Deploy", "head_branch": "main", "head_sha": "h1", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/80/pending_deployments"] =
+            (200, #"[{"environment": {"id": 1, "name": "prod"}, "wait_timer": 0, "current_user_can_approve": true}]"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls?state=open&per_page=100"] =
+            (200, #"[{"number": 3, "title": "Fix", "draft": false, "html_url": null, "user": {"login": "james"}, "head": {"sha": "p3"}, "requested_reviewers": [], "requested_teams": []}, {"number": 8, "title": "Review PR", "draft": false, "html_url": null, "user": {"login": "ana"}, "head": {"sha": "p8"}, "requested_reviewers": [{"login": "james"}], "requested_teams": []}]"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/p8/check-runs?per_page=100"] = (200, #"{"check_runs": []}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/8/reviews?per_page=100"] = (200, "[]")
+
+        now = now.addingTimeInterval(31)
+        tool.tick()
+        XCTAssertEqual(host.notices.count, 3)
+        XCTAssertEqual(host.notices.map(\.title), [
+            "Deployment awaiting approval",
+            "Review requested",
+            "VitruvianSoftware/vitruvian-core failed",
+        ])
+
+        // Repeated poll does not duplicate notifications.
+        now = now.addingTimeInterval(31)
+        tool.tick()
+        XCTAssertEqual(host.notices.count, 3)
+
+        // Turning off preferences suppresses subsequent failure/approval notices.
+        host.values[GitHubTool.Preference.notifyApprovals] = .bool(false)
+        host.values[GitHubTool.Preference.notifyFailures] = .bool(false)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/p3/check-runs?per_page=100"] =
+            (200, #"{"check_runs": [{"id": 30, "name": "unit", "head_sha": "p3", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        now = now.addingTimeInterval(31)
+        tool.tick()
+        XCTAssertEqual(host.notices.count, 3)
+    }
+
+    func testAdditionalActionsRepoRerunPullRerunEnqueueAutoMergeAndConfirmReject() throws {
+        try secrets.save(token: "gho_saved")
+        answerGitHub(conclusion: "failure")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/9/rerun-failed-jobs"] = (201, "")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/77/rerun-failed-jobs"] = (201, "")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": [{"id": 88, "name": "Deploy Stage", "head_branch": "main", "head_sha": "h1", "status": "waiting", "conclusion": null, "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs/88/pending_deployments"] =
+            (200, #"[{"environment": {"id": 601, "name": "staging"}, "wait_timer": 0, "current_user_can_approve": true}]"#)
+        transport.answers["/graphql"] =
+            (200, #"{"data": {"repository": {"mergeQueue": {"url": "https://github.com/VitruvianSoftware/vitruvian-core/queue/main", "entries": {"nodes": []}}}}}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls?state=open&per_page=100"] =
+            (200, #"[{"number": 10, "node_id": "PR_10", "title": "Feature", "draft": false, "html_url": "https://github.com/VitruvianSoftware/vitruvian-core/pull/10", "user": {"login": "ana"}, "head": {"sha": "p10"}, "requested_reviewers": [{"login": "james"}], "requested_teams": []}]"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/commits/p10/check-runs?per_page=100"] =
+            (200, #"{"check_runs": [{"id": 10, "name": "ci", "head_sha": "p10", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/10/reviews?per_page=100"] = (200, "[]")
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/10"] =
+            (200, #"{"body": "Ready", "additions": 5, "deletions": 2, "changed_files": 2, "mergeable": true, "mergeable_state": "clean", "head": {"sha": "p10"}}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?head_sha=p10&per_page=20"] =
+            (200, #"{"workflow_runs": [{"id": 77, "name": "ci", "head_sha": "p10", "status": "completed", "conclusion": "failure", "html_url": null}]}"#)
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/issues/10/comments?per_page=30"] = (200, "[]")
+
+        tool.start()
+
+        // Single-repo re-run from repoDetail.
+        _ = tool.islandEvent(PanelEvent(block: "repo.VitruvianSoftware.vitruvian-core", kind: .tap))
+        XCTAssertEqual(tool.islandEvent(PanelEvent(block: "repoRerun", kind: .tap)), .keep)
+        XCTAssertEqual(host.messages.last, "Re-running 1 failed runs")
+        _ = tool.islandEvent(PanelEvent(block: "back", kind: .tap))
+
+        // Confirm reject deployment.
+        _ = tool.islandEvent(PanelEvent(block: "deployments", kind: .tap,
+                                        value: .string("deploy.VitruvianSoftware.vitruvian-core.88")))
+        _ = tool.islandEvent(PanelEvent(block: "rejectDeployment", kind: .tap))
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/actions/runs?status=waiting&per_page=20"] =
+            (200, #"{"workflow_runs": []}"#)
+        _ = tool.islandEvent(PanelEvent(block: "confirmRejectDeployment", kind: .tap))
+        XCTAssertEqual(host.messages.last, "Deployment rejected")
+        XCTAssertNil(tool.selectedDeployment)
+
+        // PR actions: request changes with comment, re-run PR checks, enable auto-merge, enqueue.
+        _ = tool.islandEvent(PanelEvent(block: "reviews", kind: .tap,
+                                        value: .string("pr.VitruvianSoftware.vitruvian-core.10")))
+        _ = tool.islandEvent(PanelEvent(block: "pullComment", kind: .change, value: .string("Please fix lint")))
+        transport.answers["/repos/VitruvianSoftware/vitruvian-core/pulls/10/reviews"] = (200, "{}")
+        _ = tool.islandEvent(PanelEvent(block: "requestChanges", kind: .tap))
+        XCTAssertEqual(host.messages.last, "Changes requested")
+
+        XCTAssertEqual(tool.islandEvent(PanelEvent(block: "rerunPull", kind: .tap)), .keep)
+        XCTAssertEqual(host.messages.last, "Re-running 1 failed runs")
+
+        transport.answers["/graphql"] = (200, #"{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"id": "PR_10"}}}}"#)
+        _ = tool.islandEvent(PanelEvent(block: "autoMergePull", kind: .tap))
+        XCTAssertEqual(host.messages.last, "Auto-merge enabled")
+
+        transport.answers["/graphql"] = (200, #"{"data": {"enqueuePullRequest": {"mergeQueueEntry": {"position": 1}}}}"#)
+        _ = tool.islandEvent(PanelEvent(block: "enqueuePull", kind: .tap))
+        XCTAssertEqual(host.messages.last, "Added to merge queue")
     }
 }

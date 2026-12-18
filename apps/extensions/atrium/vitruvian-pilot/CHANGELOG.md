@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.1.5](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.4...vitruvian-pilot-v0.1.5) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** accessibility elements, and the gate's element checks, as Freefall does ([#6757](https://github.com/VitruvianSoftware/vitruvian-core/issues/6757)) ([60f946e](https://github.com/VitruvianSoftware/vitruvian-core/commit/60f946ef3235693d0e1c18c8a5933a3de466743c))
+
+## [0.1.4](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.3...vitruvian-pilot-v0.1.4) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** the acting lock and the provider allow-list, as Freefall's safety does ([#6753](https://github.com/VitruvianSoftware/vitruvian-core/issues/6753)) ([2e240f1](https://github.com/VitruvianSoftware/vitruvian-core/commit/2e240f1ced158c27db146317de20f35838b98b42))
+
+## [0.1.3](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.2...vitruvian-pilot-v0.1.3) (2026-12-18)
+
+
+### Features
+
+* **vitruvian-pilot:** wire Atrium extension to pilot-brain and ClientSession ([#6830](https://github.com/VitruvianSoftware/vitruvian-core/issues/6830)) ([7778ab9](https://github.com/VitruvianSoftware/vitruvian-core/commit/7778ab9412d82fc355ebe97dcf3ecc62b37ae53c))
+
+## [0.1.2](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.1...vitruvian-pilot-v0.1.2) (2026-12-17)
+
+
+### Features
+
+* **vitruvian-pilot:** check the whole typed line on Return, and refuse starting another agent, as Freefall's gate does ([#6749](https://github.com/VitruvianSoftware/vitruvian-core/issues/6749)) ([377f062](https://github.com/VitruvianSoftware/vitruvian-core/commit/377f0624236bb2f8b6aea4ea7d56c738ff9a8016))
+* **vitruvian-pilot:** plan over multiple turns, prompt for prompt with Freefall's Python brain ([#6723](https://github.com/VitruvianSoftware/vitruvian-core/issues/6723)) ([60935f4](https://github.com/VitruvianSoftware/vitruvian-core/commit/60935f4b3e73c32dd21ab30c21e9f88d995d5bf5))
+* **vitruvian-pilot:** plan with real models through Freefall's adapters, in Rust ([#6739](https://github.com/VitruvianSoftware/vitruvian-core/issues/6739)) ([18a839a](https://github.com/VitruvianSoftware/vitruvian-core/commit/18a839a067f78696c9d6617a51573bde506fc0ab))
+
 ## [0.1.1](https://github.com/VitruvianSoftware/vitruvian-core/compare/vitruvian-pilot-v0.1.0...vitruvian-pilot-v0.1.1) (2026-12-17)
 
 

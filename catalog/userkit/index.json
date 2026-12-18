@@ -4,6 +4,37 @@
   "base": "https://vitruviansoftware.dev/userkit/catalog/",
   "items": [
     {
+      "id": "auto-refresh",
+      "kind": "script",
+      "name": "Auto-refresh page",
+      "description": "Reloads the current page on a configurable timer (default 10 s). Press Alt+Shift+R or use the menu to start, stop, or pick an interval; pauses while you type.",
+      "version": "1.0.0",
+      "author": "Vitruvian Software",
+      "license": "MIT",
+      "tags": [
+        "productivity",
+        "developer"
+      ],
+      "file": "items/auto-refresh/auto-refresh.user.js",
+      "sha256": "7d2626c418edb99e66348469967e890be6ef9fe8cc6dfd481af40f6b9ddbe8b6",
+      "size": 11419,
+      "sites": [
+        {
+          "match": "*://*/*"
+        }
+      ],
+      "everywhere": true,
+      "grants": [
+        "GM_getValue",
+        "GM_setValue",
+        "GM_deleteValue",
+        "GM_registerMenuCommand"
+      ],
+      "review": [
+        "every site"
+      ]
+    },
+    {
       "id": "clean-links",
       "kind": "script",
       "name": "Clean links",

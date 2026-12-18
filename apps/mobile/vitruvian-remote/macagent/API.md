@@ -1,4 +1,4 @@
-# vitruvian-remote-agent · HTTP API (v1.31 contract)
+# vitruvian-remote-agent · HTTP API (v1.32 contract)
 
 Both halves of Vitruvian Remote are built against this document: the Rust agent
 (`macagent/`) serves it, the Android app (`state/AgentClient.kt`) consumes it.
@@ -1451,3 +1451,25 @@ All outbound KDE Connect LAN endpoints require `act`-tier Bearer auth (plus LAN 
 
 - `status` is `granted`, `denied`, `not_determined` or `unknown` ("can't be checked from here"), the Swift package's names for the shared `//packages/macos-permissions/rust` crate's `allowed`, `not_allowed`, `not_asked` and `unknown`. The checks, all through that crate: `full_disk_access`, `screen_recording` and `accessibility` through `TCCAccessPreflight` (for the last two, when TCC gives no answer, `CGPreflightScreenCaptureAccess` and `AXIsProcessTrusted` stand in: a yes is `granted`, a no is `unknown`, since they can't tell "off" from "never asked"); `automation` of System Events through `AEDeterminePermissionToAutomateTarget` with asking off (`unknown` while System Events isn't running); `local_network` is always `unknown` (no API reads it without making macOS ask). Off macOS every status is `unknown`.
 - `responsible_path` is the executable of the process macOS holds responsible for the agent, the app whose name System Settings shows: the agent's own app under launchd, the menu app (or Atrium) when the agent runs as its child. Left out when it can't be found.
+
+---
+
+# v1.32: the card names the app that asks
+
+`POST /v1/claude/permission/ask` and `POST /v1/claude/questions/ask` take an optional `asker` in the
+permission body: the name of the app asking, for apps other than Claude Code that hold the hook
+token (Vitruvian Desktop Relay sends `"asker":"Vitruvian Desktop Relay"`). Claude Code's hook
+sends none.
+
+- **Title.** The card and the ntfy push say `<asker> wants to: <tool>` instead of
+  `Claude wants to: <tool>`.
+- **Only a short plain name counts:** at most 40 characters, letters and digits, single spaces and
+  `-._()`, trimmed. Anything else (missing, not a string, too long, control or direction-changing
+  characters, a colon, non-ASCII) reads as `Claude`, so a Claude Code card looks as it did.
+- **Project line.** Left out of the card, the push and the questions list when it only repeats
+  the asker's name (Desktop Relay sends `cwd` `/Vitruvian Desktop Relay` so that an older helper,
+  which shows no asker, still says where the question came from).
+- **No deny note** on a card whose asker isn't Claude: only Claude reads the note, so the field and
+  its `/note` binding are left out. Approve and Deny are unchanged.
+- `GET /v1/claude/permissions` entries gain `asker`.
+- An older helper ignores `asker` and shows `Claude wants to: <tool>`, as before.

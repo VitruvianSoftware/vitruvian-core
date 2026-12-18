@@ -62,4 +62,21 @@ public class MirrorAppsTest {
     val b = MirrorApp("Mail", "com.b.mail", "B")
     assertEquals(listOf(a, b), MirrorApps.visible(listOf(b, a), "", grid))
   }
+
+  @Test
+  public fun theGridLeavesOnlyThePhonesOwnScreen() {
+    assertEquals(true, MirrorApps.leavesScreen(0))
+    assertEquals(false, MirrorApps.leavesScreen(36))
+    assertEquals(false, MirrorApps.leavesScreen(null))
+  }
+
+  @Test
+  public fun aRefusedTileSaysSo() {
+    assertEquals(
+        "Couldn't open Calculator: Android didn't allow it on the mirror screen.",
+        MirrorApps.launchFailure("Calculator", SecurityException("Permission Denial")))
+    assertEquals(
+        "Couldn't open Maps: gone.",
+        MirrorApps.launchFailure("Maps", IllegalStateException("gone")))
+  }
 }

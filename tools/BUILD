@@ -95,7 +95,10 @@ exports_files(
     ],
 )
 
-exports_files(["workspace-status.sh"])
+exports_files([
+    "bazel",
+    "workspace-status.sh",
+])
 
 rust_library(
     name = "workspace_status_lib",

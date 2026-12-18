@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Auto-refresh fixture</title>
+<body style="font:15px system-ui,sans-serif;padding:24px">
+  <h1>Dashboard</h1>
+  <p id="loads">0</p>
+  <textarea id="note" rows="3" cols="40" placeholder="Type here…"></textarea>
+  <script>
+    const n = Number(sessionStorage.getItem("loads") || 0) + 1;
+    sessionStorage.setItem("loads", String(n));
+    document.getElementById("loads").textContent = String(n);
+  </script>
+</body>

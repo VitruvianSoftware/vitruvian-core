@@ -36,7 +36,11 @@ rust_test(
 filegroup(
     name = "srcs",
     srcs = glob(["src/**/*.rs"]) + ["rustc-build.sh"],
-    visibility = ["//tools/ci:__pkg__"],
+    visibility = [
+        "//tools/ci:__pkg__",
+        "//tools/deploy:__pkg__",
+        "//tools/preview:__pkg__",
+    ],
 )
 
 # rustc-build.sh is the out-of-Bazel build the scheduled workflows,
@@ -50,9 +54,11 @@ sh_test(
         "//catalog:srcs",
         "//packages/jq:srcs",
         "//tools/agent-app:rust_sources",
+        "//tools/claude-cli-pin:rust_sources",
         "//tools/dupcheck:rust_sources",
         "//tools/gitops/appset-render:srcs",
         "//tools/license:rust_sources",
+        "//tools/lint-naming:rust_sources",
         "//tools/osv-scan:rust_sources",
         "//tools/pipeline-status:rust_sources",
         "//tools/registry-trust:rust_sources",

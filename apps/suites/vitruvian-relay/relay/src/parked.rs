@@ -258,6 +258,13 @@ impl RequestId {
     }
 }
 
+/// A result's size as JSON text: its content plus the `structuredContent`
+/// and `_meta` it carries.
+pub fn result_bytes(r: &CallResult) -> usize {
+    let len = |v: &serde_json::Value| v.to_string().len();
+    len(&r.content) + r.structured_content.as_ref().map_or(0, len) + r.meta.as_ref().map_or(0, len)
+}
+
 /// How a call ended, and when.
 #[derive(Debug)]
 pub struct Finished {
@@ -270,7 +277,7 @@ pub struct Finished {
 
 impl Finished {
     fn new(result: Outcome) -> Self {
-        let bytes = result.as_ref().map_or(0, |r| r.content.to_string().len());
+        let bytes = result.as_ref().map_or(0, result_bytes);
         Finished {
             result,
             at: Instant::now(),
@@ -1209,7 +1216,26 @@ mod tests {
             content: json!([{"type": "text", "text": "ok"}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }
+    }
+
+    /// A kept result counts against the caps by everything it holds, not
+    /// only its content.
+    #[test]
+    fn a_finished_result_counts_its_structured_content_and_meta() {
+        let plain = Finished::new(Ok(result("c"))).bytes;
+        assert_eq!(
+            plain,
+            json!([{"type": "text", "text": "ok"}]).to_string().len()
+        );
+        let mut with = result("c");
+        with.structured_content = Some(json!({"k": "x".repeat(100)}));
+        with.meta = Some(json!({"k": "y".repeat(200)}));
+        let counted = Finished::new(Ok(with)).bytes;
+        assert_eq!(counted, plain + 100 + 8 + 200 + 8);
+        assert_eq!(Finished::new(Err(CallError::Disconnected)).bytes, 0);
     }
 
     fn parked(window_ms: u64, ttl_ms: u64) -> ParkedCalls {
@@ -1620,6 +1646,8 @@ mod tests {
             content: json!([{"type": "text", "text": "x".repeat(n)}]),
             is_error: false,
             truncated: false,
+            structured_content: None,
+            meta: None,
         }
     }
 

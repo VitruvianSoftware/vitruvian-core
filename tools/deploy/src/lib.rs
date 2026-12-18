@@ -30,7 +30,7 @@
 //!   (or _IMAGE_TAG), <PREFIX>_STABLE_REVISION and <PREFIX>_PROMOTE (#499).
 //! - the smoke step never falls back to the stable URL on a non-first deploy
 //!   (#808); the candidate URL is read from `gcloud ... --format=json`, which
-//!   the script filtered with jq and this port parses with serde_json.
+//!   the script filtered with jq and this port parses with vitruvian_pycompat::json.
 //! - the stable revision is the one carrying traffic in `gcloud ... describe
 //!   --format=json` (largest percent > 0), never `status.traffic[0]`: a
 //!   failed 0% candidate can be listed first.
@@ -38,9 +38,9 @@
 //!   or a service where nothing carries traffic, fails the deploy (exit 1)
 //!   instead of carrying on as a first deploy.
 
-use serde_json::Value;
 use shell_compat::{cat, err, out, subst};
 use std::process::{Command, Stdio};
+use vitruvian_pycompat::json::{self, DumpOptions, Value};
 
 const USAGE: &str = "Usage: bazel run //tools/deploy:cloud-run -- \\
   --pulumi-dir <dir> --service <name> --env <stack> --env-prefix <PREFIX> \\
@@ -148,14 +148,24 @@ pub fn looks_not_found(text: &[u8]) -> bool {
 /// behind the `candidate` tag can be listed first, and taking
 /// `status.traffic[0]` then promoted a revision that never started.
 pub fn serving_revision(describe_json: &[u8]) -> Option<Vec<u8>> {
-    let v: Value = serde_json::from_slice(describe_json).ok()?;
+    let text = std::str::from_utf8(describe_json).ok()?;
+    let v = json::loads(text).ok()?;
     let mut shares: Vec<(&str, f64)> = Vec::new();
-    for t in v.pointer("/status/traffic")?.as_array()? {
+    for t in v.get("status")?.get("traffic")?.as_arr()? {
         let name = match t.get("revisionName").and_then(Value::as_str) {
             Some(n) if !n.is_empty() => n,
             _ => continue,
         };
-        let pct = t.get("percent").and_then(Value::as_f64).unwrap_or(0.0);
+        // Match Int/Float explicitly rather than Value::as_f64(), which maps Bool(true) to 1.0.
+        let pct = match t.get("percent") {
+            Some(Value::Int(s)) => s
+                .parse::<f64>()
+                .ok()
+                .filter(|f| f.is_finite())
+                .unwrap_or(0.0),
+            Some(Value::Float(f)) if f.is_finite() => *f,
+            _ => 0.0,
+        };
         if pct <= 0.0 {
             continue;
         }
@@ -245,35 +255,61 @@ pub fn jq_candidate_urls(input: &[u8]) -> Vec<u8> {
     fn field<'a>(v: &'a Value, k: &str) -> Result<&'a Value, ()> {
         static NULL: Value = Value::Null;
         match v {
-            Value::Object(m) => Ok(m.get(k).unwrap_or(&NULL)),
+            Value::Obj(_) => Ok(v.get(k).unwrap_or(&NULL)),
             Value::Null => Ok(&NULL),
             _ => Err(()),
         }
     }
     fn emit(o: &mut Vec<u8>, v: &Value) {
         match v {
-            Value::String(s) => o.extend_from_slice(s.as_bytes()),
-            Value::Array(_) | Value::Object(_) => o.extend_from_slice(
-                serde_json::to_string_pretty(v)
-                    .unwrap_or_default()
-                    .as_bytes(),
+            Value::Str(s) => o.extend_from_slice(s.as_bytes()),
+            Value::Arr(_) | Value::Obj(_) => o.extend_from_slice(
+                json::dumps_with(
+                    v,
+                    &DumpOptions {
+                        indent: Some(2),
+                        ensure_ascii: false,
+                        item_sep: None,
+                        key_sep: None,
+                    },
+                )
+                .as_bytes(),
             ),
-            _ => o.extend_from_slice(v.to_string().as_bytes()),
+            _ => o.extend_from_slice(json::dumps(v).as_bytes()),
         }
         o.push(b'\n');
     }
+    let Ok(mut rest) = std::str::from_utf8(input) else {
+        return Vec::new();
+    };
     let mut o = Vec::new();
-    for doc in serde_json::Deserializer::from_slice(input).into_iter::<Value>() {
-        let Ok(doc) = doc else { break };
+    while !rest.trim().is_empty() {
+        let (doc, next_rest) = match json::loads(rest) {
+            Ok(doc) => (doc, ""),
+            Err(e) if e.msg == "Extra data" => {
+                let Some((split, _)) = rest.char_indices().nth(e.pos) else {
+                    break;
+                };
+                if split == 0 {
+                    break;
+                }
+                let Ok(doc) = json::loads(&rest[..split]) else {
+                    break;
+                };
+                (doc, &rest[split..])
+            }
+            Err(_) => break,
+        };
+        rest = next_rest;
         let step = (|| -> Result<(), ()> {
             let traffic = field(field(&doc, "status")?, "traffic")?;
             let items: Vec<&Value> = match traffic {
-                Value::Array(a) => a.iter().collect(),
-                Value::Object(m) => m.values().collect(),
+                Value::Arr(a) => a.iter().collect(),
+                Value::Obj(m) => m.iter().map(|(_, v)| v).collect(),
                 _ => Vec::new(),
             };
             for e in items {
-                if field(e, "tag")? == "candidate" {
+                if matches!(field(e, "tag")?, Value::Str(s) if s == "candidate") {
                     emit(&mut o, field(e, "url")?);
                 }
             }
@@ -1126,6 +1162,29 @@ mod tests {
             jq_candidate_urls(br#"{"status":{"traffic":[{"tag":"candidate","url":"a"}]}} {"status":{"traffic":[{"tag":"candidate","url":"b"}]}}"#),
             b"a\nb\n"
         );
+        // adjacent multi-doc without whitespace, and valid doc before invalid trailing JSON
+        assert_eq!(
+            jq_candidate_urls(br#"{"status":{"traffic":[{"tag":"candidate","url":"a"}]}}{"status":{"traffic":[{"tag":"candidate","url":"b"}]}}"#),
+            b"a\nb\n"
+        );
+        assert_eq!(
+            jq_candidate_urls(br#"{"status":{"traffic":[{"tag":"candidate","url":"a"}]}} {broken"#),
+            b"a\n"
+        );
+        // array/object/number/bool formatting
+        assert_eq!(
+            jq_candidate_urls(br#"{"status":{"traffic":[{"tag":"candidate","url":["x"]},{"tag":"candidate","url":123},{"tag":"candidate","url":true}]}}"#),
+            b"[\n  \"x\"\n]\n123\ntrue\n"
+        );
+    }
+
+    #[test]
+    fn serving_revision_ignores_boolean_percent() {
+        assert_eq!(
+            serving(r#"[{"revisionName":"A","percent":true},{"revisionName":"B","percent":100}]"#),
+            Some("B".into())
+        );
+        assert_eq!(serving(r#"[{"revisionName":"A","percent":true}]"#), None);
     }
 
     #[test]

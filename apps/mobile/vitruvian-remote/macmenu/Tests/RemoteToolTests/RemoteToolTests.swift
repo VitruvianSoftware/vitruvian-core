@@ -45,10 +45,10 @@ final class RemoteToolTests: XCTestCase {
     }
 
     /// The panel's Mirror Phone button under the tests' fake status reports
-    /// that scrcpy is missing instead of starting it: on 2026-12-16 the
+    /// that adb is missing instead of starting the mirror: on 2026-12-16 the
     /// conformance checker pressed it (the panel's first button) and opened
     /// two real mirror windows on the developer's phone.
-    func testMirrorPhoneUnderTheFakeStatusNeverStartsScrcpy() throws {
+    func testMirrorPhoneUnderTheFakeStatusNeverStartsTheMirror() throws {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("remote-mirror-\(UUID().uuidString)")
         let dataDir = tmp.appendingPathComponent("data", isDirectory: true)
         let toolDir = tmp.appendingPathComponent("tool", isDirectory: true)
@@ -74,7 +74,7 @@ final class RemoteToolTests: XCTestCase {
         let after = try XCTUnwrap(treeFrom(controller.handleIslandEvent(
             PanelEvent(block: RemotePages.Block.islandMirrorPhone, kind: .tap)
         )))
-        XCTAssertTrue(treeContains(after, "needs scrcpy and adb"))
+        XCTAssertTrue(treeContains(after, "needs adb"))
         XCTAssertFalse(controller.mirror.isRunning)
     }
 

@@ -316,7 +316,12 @@ pub fn request_body(tool: &str, summary: &str) -> Option<Value> {
     Some(json!({
         "hook_event_name": "PermissionRequest",
         "session_id": SESSION,
+        // An older Remote shows no asker, only the last part of `cwd`, so
+        // both name the relay.
         "cwd": format!("/{SOURCE}"),
+        // Remote v1.32 titles the card "<asker> wants to: <tool>" instead
+        // of "Claude wants to:".
+        "asker": SOURCE,
         "tool_name": tool,
         "tool_input": input,
     }))

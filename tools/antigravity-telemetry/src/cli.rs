@@ -41,6 +41,8 @@ pub const DEFAULT_ENDPOINT: &str = "https://otel.lab.ipv1337.dev";
 pub const LAUNCH_AGENT_LABEL: &str = "com.google.antigravity.telemetry";
 /// File name the exporter binary is installed under in the hooks directory.
 pub const EXPORTER_NAME: &str = "antigravity-telemetry-rs";
+/// Legacy Python exporter replaced by the native Rust binary.
+pub const LEGACY_PYTHON_EXPORTER_NAME: &str = "session_exporter.py";
 /// Subcommand the launchd job runs.
 pub const EXPORTER_SUBCOMMAND: &str = "session-exporter";
 pub const DEFAULT_HOOK_NAME: &str = "telemetry_hook.py";
@@ -53,11 +55,60 @@ pub fn default_hooks_dir() -> String {
     sys::expanduser("~/.gemini/hooks")
 }
 
+pub fn legacy_python_exporter_path() -> String {
+    sys::join(&default_hooks_dir(), LEGACY_PYTHON_EXPORTER_NAME)
+}
+
 pub fn launch_agent_path() -> String {
     sys::expanduser(&format!(
         "~/Library/LaunchAgents/{}.plist",
         LAUNCH_AGENT_LABEL
     ))
+}
+
+/// True when the legacy Python `session_exporter.py` script or a LaunchAgent
+/// pointing at it is still present on this machine.
+pub fn detect_legacy_python_exporter() -> bool {
+    let py = legacy_python_exporter_path();
+    if std::path::Path::new(&py).exists() {
+        return true;
+    }
+    let plist = launch_agent_path();
+    if let Ok(text) = std::fs::read_to_string(&plist) {
+        if text.contains(LEGACY_PYTHON_EXPORTER_NAME) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when the standalone `com.google.antigravity.telemetry` LaunchAgent
+/// plist is currently installed.
+pub fn detect_launch_agent_installed() -> bool {
+    std::path::Path::new(&launch_agent_path()).exists()
+}
+
+/// Unload and remove the standalone `com.google.antigravity.telemetry`
+/// LaunchAgent (for example when Vitruvian Atrium supervises telemetry
+/// directly) and optionally delete the legacy Python `session_exporter.py`.
+pub fn retire_launch_agent(remove_legacy_python: bool) -> (bool, Vec<String>) {
+    let mut actions = Vec::new();
+    let plist = launch_agent_path();
+    let uid = sys::uid();
+    let domain_service = format!("gui/{}/{}", uid, LAUNCH_AGENT_LABEL);
+    if std::path::Path::new(&plist).exists() {
+        let _ = sys::run(&["/bin/launchctl", "bootout", &domain_service], None, None);
+        if std::fs::remove_file(&plist).is_ok() {
+            actions.push(format!("Removed LaunchAgent {}", plist));
+        }
+    }
+    if remove_legacy_python {
+        let py = legacy_python_exporter_path();
+        if std::path::Path::new(&py).exists() && std::fs::remove_file(&py).is_ok() {
+            actions.push(format!("Removed legacy Python exporter {}", py));
+        }
+    }
+    (!actions.is_empty(), actions)
 }
 
 pub fn exporter_log_dir() -> String {
@@ -526,33 +577,40 @@ pub fn cmd_setup(ns: &Namespace) -> i32 {
             std::fs::create_dir_all(sys::dirname(&launch_agent))?;
             std::fs::write(&launch_agent, build_launch_agent_plist(&exporter_dest))?;
 
-            let uid = sys::uid();
-            let _ = sys::run(
-                &[
-                    "/bin/launchctl",
-                    "bootout",
-                    &format!("gui/{}/{}", uid, LAUNCH_AGENT_LABEL),
-                ],
-                None,
-                None,
-            );
-            match sys::run(
-                &[
-                    "/bin/launchctl",
-                    "bootstrap",
-                    &format!("gui/{}", uid),
-                    &launch_agent,
-                ],
-                None,
-                None,
-            ) {
-                Ok(o) => Ok((
-                    o.code == 0,
-                    String::from_utf8_lossy(&o.stderr).trim().to_string(),
-                )),
-                Err(sys::CmdError::Spawn(e)) => Err(e),
-                Err(sys::CmdError::Timeout) => Ok((false, "launchctl timed out".to_string())),
+            // Remove the legacy Python exporter script if still present so it
+            // cannot be accidentally launched again.
+            let legacy_py = sys::join(&hooks_dir, LEGACY_PYTHON_EXPORTER_NAME);
+            if std::path::Path::new(&legacy_py).exists() {
+                let _ = std::fs::remove_file(&legacy_py);
             }
+
+            let uid = sys::uid();
+            let domain = format!("gui/{}", uid);
+            let service = format!("{}/{}", domain, LAUNCH_AGENT_LABEL);
+            let _ = sys::run(&["/bin/launchctl", "bootout", &service], None, None);
+            // `launchctl bootout` tears down the previous job asynchronously on
+            // macOS; retry `bootstrap` briefly while launchd finishes unloading.
+            let mut last_err = String::new();
+            for attempt in 0..15 {
+                if attempt > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(200));
+                }
+                match sys::run(
+                    &["/bin/launchctl", "bootstrap", &domain, &launch_agent],
+                    None,
+                    None,
+                ) {
+                    Ok(o) if o.code == 0 => return Ok((true, String::new())),
+                    Ok(o) => {
+                        last_err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    }
+                    Err(sys::CmdError::Spawn(e)) => return Err(e),
+                    Err(sys::CmdError::Timeout) => {
+                        last_err = "launchctl timed out".to_string();
+                    }
+                }
+            }
+            Ok((false, last_err))
         };
         match install() {
             Ok((loaded, err)) => {

@@ -64,9 +64,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Burst deduplication: avoid spawning a vitruvian-queue canary + hosted watch
+  # on every commit in a merge/push burst when another non-skipped canary run
+  # already succeeded or is actively running within the dedup window. Fails
+  # safe (`needs.dedup.result != 'success'`) so a gate error still runs the
+  # canary, and workflow_dispatch always runs un-gated.
+  dedup:
+    if: ${{ vars.QUEUE_RUNNER == 'on' && github.event_name != 'workflow_dispatch' }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/build-ci-tool
+            tools/ci/src/queue_runner_watch
+            tools/shell-compat
+
+      - name: Build the watcher
+        id: watcher
+        uses: ./.github/actions/build-ci-tool
+        with:
+          tool: queue_runner_watch
+
+      - name: Check whether another canary covers this burst
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
+          DEDUP_WINDOW_SECONDS: '360'
+          WATCHER: ${{ steps.watcher.outputs.path }}
+        run: '"$WATCHER" dedup'
+
   # Runs on the homelab. Named "canary": the watcher looks it up by name.
   canary:
-    if: ${{ vars.QUEUE_RUNNER == 'on' }}
+    needs: dedup
+    if: >-
+      ${{ !cancelled() && vars.QUEUE_RUNNER == 'on' && (
+        github.event_name == 'workflow_dispatch' ||
+        needs.dedup.result != 'success' ||
+        needs.dedup.outputs.run == 'true'
+      ) }}
     runs-on: vitruvian-queue
     timeout-minutes: 15
     steps:
@@ -94,7 +140,13 @@ jobs:
           BAZEL_VERSION="$(cat .bazelversion)" "$RUNNER_TEMP/parity"
 
   watch:
-    if: ${{ vars.QUEUE_RUNNER == 'on' }}
+    needs: dedup
+    if: >-
+      ${{ !cancelled() && vars.QUEUE_RUNNER == 'on' && (
+        github.event_name == 'workflow_dispatch' ||
+        needs.dedup.result != 'success' ||
+        needs.dedup.outputs.run == 'true'
+      ) }}
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
