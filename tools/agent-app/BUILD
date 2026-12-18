@@ -156,12 +156,31 @@ rust_test(
     deps = ["@crates//:serde_json"],
 )
 
+# pr-hold and pr-update-branch's merge-queue guard end to end: real binary,
+# fake gh/openssl/curl, no network (tests/queue_guard.rs).
+rust_test(
+    name = "queue_guard_test",
+    size = "small",
+    srcs = ["tests/queue_guard.rs"],
+    data = [
+        "agents.tsv",
+        ":agent-app",
+    ],
+    edition = "2021",
+    env = {
+        "AGENT_APP_BIN": "$(rootpath :agent-app)",
+        "AGENT_REGISTRY_TSV": "$(rootpath agents.tsv)",
+    },
+    deps = ["@crates//:serde_json"],
+)
+
 test_suite(
     name = "agent-app_test",
     tests = [
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
         ":pr_view_rest_test",
+        ":queue_guard_test",
         ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],
@@ -173,6 +192,7 @@ test_suite(
         ":branch_delete_gate_test",
         ":permission_drift_lib_test",
         ":pr_view_rest_test",
+        ":queue_guard_test",
         ":read_token_fallback_test",
         ":workflow_run_inputs_test",
     ],
