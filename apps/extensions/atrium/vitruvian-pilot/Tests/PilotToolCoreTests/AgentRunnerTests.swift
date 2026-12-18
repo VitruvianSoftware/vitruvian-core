@@ -117,6 +117,15 @@ final class AgentRunnerTests: XCTestCase {
         XCTAssertEqual(replies.map { $0.1 }, [true])
     }
 
+    func testAnswersNameTheConfirmationTheyAnswer() {
+        XCTAssertEqual(AgentBlocks.allow("cf_9"), "allow:cf_9")
+        XCTAssertEqual(AgentBlocks.answer("allow:cf_9")?.0, true)
+        XCTAssertEqual(AgentBlocks.answer("deny:cf_9")?.0, false)
+        XCTAssertEqual(AgentBlocks.answer("deny:cf_9")?.1, "cf_9")
+        XCTAssertNil(AgentBlocks.answer("stop"))
+        XCTAssertNil(AgentBlocks.answer("allow"), "an answer with no id answers nothing")
+    }
+
     func testModelsAndTheirKeys() {
         XCTAssertNil(AgentModels.keyName(for: "ollama:gemma4:26b"))
         XCTAssertEqual(AgentModels.keyName(for: "Anthropic:claude-sonnet-5-5"), "ANTHROPIC_API_KEY")

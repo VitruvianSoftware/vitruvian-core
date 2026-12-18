@@ -95,9 +95,12 @@ public final class AgentRunner {
         changed()
     }
 
-    /// The user's answer to the confirmation the panel shows.
-    public func answerConfirm(_ approved: Bool) {
-        guard let c = state.confirm else { return }
+    /// The user's answer to confirmation `id`, if it is the one waiting.
+    public func answerConfirm(_ approved: Bool, id: String) {
+        guard let c = state.confirm, c.id == id else {
+            note("confirm answer for \(id) ignored: it is not the one waiting")
+            return
+        }
         note("confirm \(approved ? "allowed" : "denied") by the user: \(c.summary)")
         confirms?.answer(c.id, approved: approved)
     }

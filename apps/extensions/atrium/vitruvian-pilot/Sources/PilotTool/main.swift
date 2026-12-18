@@ -81,10 +81,9 @@ let island = tool.panel(PilotTool.islandPanel, onOpen: { app, _ in
         withAgent { $0.setMode(mode) }
     case AgentBlocks.stop?:
         withAgent { $0.stopTask() }
-    case AgentBlocks.allow?:
-        withAgent { $0.answerConfirm(true) }
-    case AgentBlocks.deny?:
-        withAgent { $0.answerConfirm(false) }
+    case let block? where AgentBlocks.answer(block) != nil:
+        let (approved, id) = AgentBlocks.answer(block)!
+        withAgent { $0.answerConfirm(approved, id: id) }
     case AgentBlocks.model?:
         guard event.kind == .submit, let spec = event.text else { return .keep }
         withAgent { $0.setModel(spec) }
@@ -163,6 +162,25 @@ tool.command("selfTest") { app in
 }
 
 // The status goes when the program ends, so it is set each time it starts.
+/// The confirmation a notification was last posted for.
+var noticedConfirm: String?
+
+/// A line waits for the person's OK: say so in a macOS notification too, as
+/// the island may be closed. Clicking it allows that one line (the tap names
+/// it); no answer is a no when the countdown ends.
+func noticeConfirm(_ app: App, _ confirm: AgentConfirm?) {
+    guard let confirm, confirm.id != noticedConfirm else { return }
+    noticedConfirm = confirm.id
+    do {
+        try app.showNotice("Pilot wants to: \(confirm.summary)",
+                           detail: "Click to allow it. With no answer, Pilot does not.",
+                           icon: "hand.raised", system: true,
+                           tap: NoticeTap(panel: PilotTool.islandPanel, block: AgentBlocks.allow(confirm.id)))
+    } catch {
+        app.log("no notice: \(error)")
+    }
+}
+
 tool.onStart = { app in show(app, island) }
 
 // Permissions can change while Pilot runs; read them again now and then.
@@ -182,6 +200,7 @@ if dryRun {
             let snapshot = runner.state
             waker.later { app in
                 agentState = snapshot
+                noticeConfirm(app, snapshot.confirm)
                 show(app, island)
             }
         }

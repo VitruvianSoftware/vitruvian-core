@@ -28,8 +28,18 @@ public enum AgentBlocks {
     public static let stop = "stop"
     public static let model = "model"
     public static let key = "apiKey"
-    public static let allow = "allow"
-    public static let deny = "deny"
+    /// `allow:<id>` / `deny:<id>`: answers that name the confirmation they
+    /// answer, so a late click (a notification, an old page) never answers
+    /// a newer one.
+    public static func allow(_ id: String) -> String { "allow:\(id)" }
+    public static func deny(_ id: String) -> String { "deny:\(id)" }
+
+    /// The answer a block id carries: (approved, confirmation id), or nil.
+    public static func answer(_ block: String) -> (Bool, String)? {
+        if block.hasPrefix("allow:") { return (true, String(block.dropFirst("allow:".count))) }
+        if block.hasPrefix("deny:") { return (false, String(block.dropFirst("deny:".count))) }
+        return nil
+    }
 }
 
 public extension AgentState {
@@ -53,8 +63,8 @@ public extension AgentState {
         row(nil, .plain(statusTitle), subtitle: statusDetail.map { .plain($0) }, icon: statusIcon)
         if let confirm {
             text(.plain("Pilot wants to: \(confirm.summary)"))
-            button(AgentBlocks.allow, "Allow")
-            button(AgentBlocks.deny, "Deny")
+            button(AgentBlocks.allow(confirm.id), "Allow")
+            button(AgentBlocks.deny(confirm.id), "Deny")
         }
         if busy {
             button(AgentBlocks.stop, "Stop")
