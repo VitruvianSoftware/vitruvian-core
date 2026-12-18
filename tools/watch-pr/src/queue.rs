@@ -125,6 +125,20 @@ fn open_verdict(pr: &Value) -> Verdict {
     }
 }
 
+/// What watch-pr adds while a PR waits in the queue behind the head. It only
+/// reports: it never dequeues or re-enqueues. A failure in a group behind a
+/// pending head ejects nothing by itself, and taking the PR out rebuilds every
+/// group behind it, so the hint says to let the queue decide.
+pub fn wait_hint(position: i64, state: &str) -> &'static str {
+    if position <= 1 {
+        ""
+    } else if state == "UNMERGEABLE" {
+        " Its own merge group failed; the queue removes it when that group is done."
+    } else {
+        " It is waiting behind the head: do not dequeue or re-enqueue it; let the queue decide."
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +224,14 @@ mod tests {
         assert!(parse("HTTP 401: Bad credentials").is_err());
         assert!(parse(r#"{"data":{"repository":{"pullRequest":null}}}"#).is_err());
         assert!(parse(r#"{"data":null,"errors":[{"message":"x"}]}"#).is_err());
+    }
+
+    #[test]
+    fn wait_hint_only_behind_the_head() {
+        assert_eq!(wait_hint(1, "AWAITING_CHECKS"), "");
+        assert_eq!(wait_hint(1, "UNMERGEABLE"), "");
+        assert!(wait_hint(2, "AWAITING_CHECKS").contains("do not dequeue or re-enqueue"));
+        assert!(wait_hint(3, "QUEUED").contains("let the queue decide"));
+        assert!(wait_hint(2, "UNMERGEABLE").contains("own merge group failed"));
     }
 }

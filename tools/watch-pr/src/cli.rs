@@ -660,7 +660,8 @@ pub fn run(script: &str, args: &[String]) -> i32 {
                     return 1;
                 }
                 Verdict::Queued { state, position } => info(&format!(
-                    "PR #{pr} is in the merge queue (position {position}, {state}; mergeStateStatus: {merge}). Waiting for squash merge... ({elapsed}s elapsed)"
+                    "PR #{pr} is in the merge queue (position {position}, {state}; mergeStateStatus: {merge}). Waiting for squash merge...{} ({elapsed}s elapsed)",
+                    queue::wait_hint(position, &state)
                 )),
                 Verdict::Merging => info(&format!(
                     "PR #{pr} left the merge queue as merged; waiting for GitHub to mark it MERGED... ({elapsed}s elapsed)"
