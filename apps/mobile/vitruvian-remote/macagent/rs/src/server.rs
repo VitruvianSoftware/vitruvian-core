@@ -3120,19 +3120,23 @@ mod tests {
     #[test]
     fn test_healthz_does_not_wake_tools_while_data_routes_do() {
         let (_, _, srv, dir) = new_test_agent("client-activity-scope");
-        assert!(!srv.sampler.has_recent_client_activity(Duration::from_secs(60)));
+        assert!(!srv
+            .sampler
+            .has_recent_client_activity(Duration::from_secs(60)));
 
         let hz = srv.handle(&HttpRequest::new_test("GET", "/healthz", ""));
         assert!(hz.status == 200 || hz.status == 503);
         assert!(
-            !srv.sampler.has_recent_client_activity(Duration::from_secs(60)),
+            !srv.sampler
+                .has_recent_client_activity(Duration::from_secs(60)),
             "/healthz must not mark client activity"
         );
 
         let metrics = srv.handle(&HttpRequest::new_test("GET", "/v1/metrics", ""));
         assert_eq!(metrics.status, 200);
         assert!(
-            srv.sampler.has_recent_client_activity(Duration::from_secs(60)),
+            srv.sampler
+                .has_recent_client_activity(Duration::from_secs(60)),
             "/v1/metrics should mark client activity"
         );
 

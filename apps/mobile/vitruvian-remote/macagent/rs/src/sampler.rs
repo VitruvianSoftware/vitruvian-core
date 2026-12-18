@@ -1918,7 +1918,9 @@ impl Sampler {
         let (battery, thermal, iface) = if let Some(cached) = cached {
             cached
         } else {
-            let batt = if let Ok(out) = run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-d", "1"]) {
+            let batt = if let Ok(out) =
+                run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-d", "1"])
+            {
                 let mut b = parse_battery(&out);
                 if b.present && b.temperature_c.is_none() {
                     if let Ok(full) = run_cmd("ioreg", &["-r", "-c", "AppleSmartBattery", "-l"]) {
