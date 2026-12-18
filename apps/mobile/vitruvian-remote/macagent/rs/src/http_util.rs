@@ -1532,10 +1532,8 @@ mod tests {
 
     #[test]
     fn test_cap_agent_logs_is_safe_when_stdio_differs() {
-        let dir = std::env::temp_dir().join(format!(
-            "vitruvian-macagent-logcap-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("vitruvian-macagent-logcap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("vitruvian-remote-agent.log");

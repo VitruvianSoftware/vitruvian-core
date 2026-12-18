@@ -72,8 +72,7 @@ mod unix {
             "{}.1",
             path.file_name().unwrap_or_default().to_string_lossy()
         ));
-        std::fs::copy(path, &backup)
-            .map_err(|e| format!("keep {}: {e}", backup.display()))?;
+        std::fs::copy(path, &backup).map_err(|e| format!("keep {}: {e}", backup.display()))?;
         file.set_len(0)
             .map_err(|e| format!("empty {}: {e}", path.display()))?;
         Ok(true)
@@ -158,13 +157,22 @@ mod tests {
             .unwrap();
 
         f.write_all(&[b'a'; 100]).unwrap();
-        assert!(!cap_fd(f.as_raw_fd(), &path, 100).unwrap(), "exact limit stays unrotated");
+        assert!(
+            !cap_fd(f.as_raw_fd(), &path, 100).unwrap(),
+            "exact limit stays unrotated"
+        );
         assert!(!dir.0.join("daemon.log.1").exists());
 
         f.write_all(b"b").unwrap();
-        assert!(cap_fd(f.as_raw_fd(), &path, 100).unwrap(), "over limit rotates");
+        assert!(
+            cap_fd(f.as_raw_fd(), &path, 100).unwrap(),
+            "over limit rotates"
+        );
         assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
-        assert_eq!(std::fs::read(dir.0.join("daemon.log.1")).unwrap().len(), 101);
+        assert_eq!(
+            std::fs::read(dir.0.join("daemon.log.1")).unwrap().len(),
+            101
+        );
 
         f.write_all(b"next").unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"next");
@@ -207,7 +215,10 @@ mod tests {
         fd1.write_all(&[b'z'; 150]).unwrap();
         assert!(cap_fd(fd1.as_raw_fd(), &path, 100).unwrap());
         assert!(!cap_fd(fd2.as_raw_fd(), &path, 100).unwrap());
-        assert_eq!(std::fs::read(dir.0.join("shared.log.1")).unwrap().len(), 150);
+        assert_eq!(
+            std::fs::read(dir.0.join("shared.log.1")).unwrap().len(),
+            150
+        );
     }
 
     #[test]
@@ -228,7 +239,10 @@ mod tests {
                 rotations += 1;
             }
         }
-        assert!(rotations >= 2, "expected multiple rotations over 6 MiB total writes");
+        assert!(
+            rotations >= 2,
+            "expected multiple rotations over 6 MiB total writes"
+        );
         assert!(std::fs::metadata(&path).unwrap().len() <= DEFAULT_MAX_BYTES);
         assert!(
             std::fs::metadata(dir.0.join("stress.log.1")).unwrap().len()

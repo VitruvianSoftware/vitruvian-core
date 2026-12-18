@@ -335,11 +335,7 @@ fn cmd_update(cfg: &Config, args: &[String]) -> Result<()> {
     };
     let update_agent_log = cfg.log_dir.join("update-agent.log");
     for fd in [1, 2] {
-        if let Err(e) = state::cap_log(
-            fd,
-            &update_agent_log,
-            state::DEFAULT_LOG_MAX_BYTES,
-        ) {
+        if let Err(e) = state::cap_log(fd, &update_agent_log, state::DEFAULT_LOG_MAX_BYTES) {
             eprintln!("vrelay: {e}");
         }
     }
