@@ -54,9 +54,6 @@ pub fn format_primary_branch_guard(branch: &[u8]) -> Vec<u8> {
     .into_bytes()
 }
 
-pub const LINKED_WORKTREE_NO_BAZELRC_WARN: &[u8] =
-    b"  \xe2\x9a\xa0 Linked worktree has no user.bazelrc (sharing the default Bazel server/cache).\n    Run ./tools/worktree/init-worktree.sh (or bazel run //tools/worktree -- --init) to isolate it.\n";
-
 pub fn strip_ascii_whitespace(bytes: &[u8]) -> Vec<u8> {
     bytes
         .iter()
@@ -146,11 +143,6 @@ pub fn run(_args: &[Vec<u8>]) -> i32 {
                 err(&format_primary_branch_guard(&branch));
                 return 1;
             }
-        } else if !git_dir.is_empty()
-            && git_dir != git_common_dir
-            && !Path::new("user.bazelrc").is_file()
-        {
-            err(LINKED_WORKTREE_NO_BAZELRC_WARN);
         }
     }
 
@@ -226,12 +218,5 @@ mod tests {
         let msg = String::from_utf8(format_primary_branch_guard(b"feat/demo")).unwrap();
         assert!(msg.contains("PRIMARY checkout is on 'feat/demo', not 'main'."));
         assert!(msg.contains("bazel run //tools/worktree -- feat/demo"));
-    }
-
-    #[test]
-    fn linked_worktree_warning_mentions_init_helpers() {
-        let msg = String::from_utf8_lossy(LINKED_WORKTREE_NO_BAZELRC_WARN);
-        assert!(msg.contains("init-worktree.sh"));
-        assert!(msg.contains("bazel run //tools/worktree -- --init"));
     }
 }

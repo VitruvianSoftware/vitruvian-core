@@ -6,7 +6,6 @@ Component package providing implementation for `tools/githooks/src`.
 ## Interface
 - `[check_config.rs:GITHOOKS_MSG_STDERR]`
 - `[check_config.rs:format_primary_branch_guard]`
-- `[check_config.rs:LINKED_WORKTREE_NO_BAZELRC_WARN]`
 - `[check_config.rs:strip_ascii_whitespace]`
 - `[check_config.rs:xcode_version_matches]`
 - `[check_config.rs:info_plist_path_from_dev_dir]`

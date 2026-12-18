@@ -55,6 +55,7 @@ rust_test(
     data = [
         "cleanup-worktree.sh",
         "init-worktree.sh",
+        ":worktree",
     ],
     edition = "2021",
 )

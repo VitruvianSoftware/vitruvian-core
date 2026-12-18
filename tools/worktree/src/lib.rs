@@ -4091,44 +4091,6 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         assert_eq!(first_n_chars_bytes(non_utf8, 12).len(), 12);
     }
 
-    static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    struct EnvGuard {
-        orig_dir: std::path::PathBuf,
-        orig_home: Option<OsString>,
-        orig_bwd: Option<OsString>,
-    }
-
-    impl EnvGuard {
-        fn enter(cwd: &Path, home: &Path) -> Self {
-            let orig_dir = env::current_dir().unwrap();
-            let orig_home = env::var_os("HOME");
-            let orig_bwd = env::var_os("BUILD_WORKSPACE_DIRECTORY");
-            env::remove_var("BUILD_WORKSPACE_DIRECTORY");
-            env::set_var("HOME", home);
-            env::set_current_dir(cwd).unwrap();
-            Self {
-                orig_dir,
-                orig_home,
-                orig_bwd,
-            }
-        }
-    }
-
-    impl Drop for EnvGuard {
-        fn drop(&mut self) {
-            let _ = env::set_current_dir(&self.orig_dir);
-            match &self.orig_home {
-                Some(v) => env::set_var("HOME", v),
-                None => env::remove_var("HOME"),
-            }
-            match &self.orig_bwd {
-                Some(v) => env::set_var("BUILD_WORKSPACE_DIRECTORY", v),
-                None => env::remove_var("BUILD_WORKSPACE_DIRECTORY"),
-            }
-        }
-    }
-
     fn temp_test_dir(prefix: &str) -> std::path::PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -4192,6 +4154,18 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         panic!("could not locate script {name}");
     }
 
+    fn run_worktree_bin(cwd: &Path, home: &Path, args: &[&str]) -> i32 {
+        let bin = locate_tool_script("worktree");
+        let st = Command::new(&bin)
+            .args(args)
+            .current_dir(cwd)
+            .env("HOME", home)
+            .env_remove("BUILD_WORKSPACE_DIRECTORY")
+            .status()
+            .unwrap();
+        st.code().unwrap_or(1)
+    }
+
     #[test]
     fn test_parse_pinned_output_root_bytes() {
         let cache = b"/home/u/.cache/bazel/worktrees";
@@ -4239,7 +4213,6 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
 
     #[test]
     fn test_cmd_init_linked_worktree_and_idempotency() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap();
         let root = temp_test_dir("wt-init-test");
         let home = root.join("home");
         fs::create_dir_all(&home).unwrap();
@@ -4258,34 +4231,14 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         let wt = fs::canonicalize(&wt).unwrap_or(wt);
 
         // Primary checkout: --init fails with exit 1; --init --if-linked exits 0 as no-op.
-        {
-            let _env = EnvGuard::enter(&repo, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                1
-            );
-        }
-        {
-            let _env = EnvGuard::enter(&repo, &home);
-            assert_eq!(
-                run(&[
-                    "worktree".into(),
-                    "--init".into(),
-                    "--if-linked".into(),
-                    "--quiet".into()
-                ]),
-                0
-            );
-        }
+        assert_eq!(run_worktree_bin(&repo, &home, &["--init", "--quiet"]), 1);
+        assert_eq!(
+            run_worktree_bin(&repo, &home, &["--init", "--if-linked", "--quiet"]),
+            0
+        );
 
         // Linked worktree: --init creates user.bazelrc (0600) + .vitruvian-worktree marker.
-        {
-            let _env = EnvGuard::enter(&wt, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                0
-            );
-        }
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 0);
         let rc_path = wt.join("user.bazelrc");
         let rc = fs::read_to_string(&rc_path).unwrap();
         let expected_root = home.join(".cache/bazel/worktrees/vitruvian-core-claude-demo-branch");
@@ -4319,13 +4272,7 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         // Idempotent: removing marker and re-running --init restores marker without clobbering user.bazelrc.
         fs::remove_file(expected_root.join(".vitruvian-worktree")).unwrap();
         fs::write(&rc_path, format!("{rc}# user note\n")).unwrap();
-        {
-            let _env = EnvGuard::enter(&wt, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                0
-            );
-        }
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 0);
         assert!(fs::read_to_string(&rc_path)
             .unwrap()
             .contains("# user note\n"));
@@ -4333,26 +4280,12 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
 
         // Custom user.bazelrc without --output_user_root=: preserved without --force, replaced with --force.
         fs::write(&rc_path, "build --jobs=4\n").unwrap();
-        {
-            let _env = EnvGuard::enter(&wt, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                1
-            );
-        }
+        assert_eq!(run_worktree_bin(&wt, &home, &["--init", "--quiet"]), 1);
         assert_eq!(fs::read_to_string(&rc_path).unwrap(), "build --jobs=4\n");
-        {
-            let _env = EnvGuard::enter(&wt, &home);
-            assert_eq!(
-                run(&[
-                    "worktree".into(),
-                    "--init".into(),
-                    "--force".into(),
-                    "--quiet".into()
-                ]),
-                0
-            );
-        }
+        assert_eq!(
+            run_worktree_bin(&wt, &home, &["--init", "--force", "--quiet"]),
+            0
+        );
         assert!(fs::read_to_string(&rc_path)
             .unwrap()
             .contains("startup --output_user_root="));
@@ -4362,7 +4295,6 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
 
     #[test]
     fn test_cmd_init_collision_avoids_sharing_output_root() {
-        let _lock = TEST_ENV_LOCK.lock().unwrap();
         let root = temp_test_dir("wt-init-collision");
         let home = root.join("home");
         fs::create_dir_all(&home).unwrap();
@@ -4398,20 +4330,8 @@ common:remote --bes_header=x-buildbuddy-api-key=secret
         let wt_a = fs::canonicalize(&wt_a).unwrap_or(wt_a);
         let wt_b = fs::canonicalize(&wt_b).unwrap_or(wt_b);
 
-        {
-            let _env = EnvGuard::enter(&wt_a, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                0
-            );
-        }
-        {
-            let _env = EnvGuard::enter(&wt_b, &home);
-            assert_eq!(
-                run(&["worktree".into(), "--init".into(), "--quiet".into()]),
-                0
-            );
-        }
+        assert_eq!(run_worktree_bin(&wt_a, &home, &["--init", "--quiet"]), 0);
+        assert_eq!(run_worktree_bin(&wt_b, &home, &["--init", "--quiet"]), 0);
 
         let cache_root = home.join(".cache/bazel/worktrees");
         let root_a = parse_pinned_output_root_bytes(

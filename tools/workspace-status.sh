@@ -73,11 +73,6 @@ if [ "${inside_work_tree}" = "true" ] \
 GUARD
 			exit 1
 		fi
-	elif [ -n "${git_dir}" ] && [ "${git_dir}" != "${git_common_dir}" ] && [ ! -f user.bazelrc ]; then
-		cat >&2 <<'WARN'
-  ⚠ Linked worktree has no user.bazelrc (sharing the default Bazel server/cache).
-    Run ./tools/worktree/init-worktree.sh (or bazel run //tools/worktree -- --init) to isolate it.
-WARN
 	fi
 fi
 
