@@ -46,7 +46,12 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                   "break_after": {"N": [K, "error"]} (optional: the N-th model call sends its first K
                       chunks, then fails with this error),
                   "decider_answers": {name: answer} (optional: the fake decider's answers, as
-                      FREEFALL_FAKE_ANSWERS gives them, such as {"step_done": 0.2})}]
+                      FREEFALL_FAKE_ANSWERS gives them, such as {"step_done": 0.2}),
+                  "confirm_answers": [bool, ...] (optional: the user's answers to the brain's
+                      confirmation requests, in order; no by default),
+                  "frames_after": {"N": {"kind": "changed" | "same", "captured": t, "changed_rect": [...],
+                      "windows": n}} (optional: after answering the N-th computer.commands, the client
+                      sends a new frame, its pixels changed or the same, and its metadata)}]
 
 Every done check the brain asks the fake decider is kept (`decisions`: the
 question, the text and the number of images).
@@ -301,7 +306,10 @@ async def record(sc):
             await s.receive(json.dumps(env))
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             # As freefall/server/__init__.py answers an event the session refuses.
-            if type(exc).__name__ in ("DryRunOnly", "MissingKey"):
+            if type(exc).__name__ == "DryRunOnly":
+                await s.emit("error", code="dry_run_only", message=str(exc))
+                return
+            if type(exc).__name__ == "MissingKey":
                 raise
             await s.emit(
                 "error", code="bad_event", message="Invalid event or busy session"
@@ -357,6 +365,35 @@ async def record(sc):
     # (an instant command that fails ends without going active first).
     want, current = sc["text"], None
     commands_seen = 0
+    confirm_answers = list(sc.get("confirm_answers", []))
+    next_seq = [18]
+
+    async def new_frame(spec):
+        # A later frame: other pixels (a grey a little darker each time) or
+        # the same bytes as the first, then its metadata.
+        seq = next_seq[0]
+        next_seq[0] += 1
+        if spec.get("kind", "changed") == "changed":
+            img = Image.new("RGB", (128, 96), (250 - 8 * (seq - 17),) * 3)
+            b = BytesIO()
+            img.save(b, "JPEG")
+            data = b.getvalue()
+        else:
+            data = frame
+        ts = 1.0 + 0.1 * (seq - 17)
+        sent.append(
+            {
+                "binary": {"kind": 1, "ts": ts, "seq": seq, "jpeg_base64": base64.b64encode(data).decode()},
+                "after_brain": len(ws.text),
+            }
+        )
+        s.media(HEADER.pack(1, ts, seq) + data)
+        meta = {"seq": seq, "width": 128, "height": 96, "display": 1, "scale": 2.0}
+        for k in ("captured", "changed_rect", "windows"):
+            if k in spec:
+                meta[k] = spec[k]
+        await say("media.frame.meta", **meta)
+
     async with asyncio.timeout(60):
         while not sc.get("refused"):
             ev = await ws.queue.get()
@@ -394,8 +431,11 @@ async def record(sc):
                         for c in d["cmds"]
                     ],
                 )
+                if (spec := sc.get("frames_after", {}).get(str(commands_seen))) is not None:
+                    await new_frame(spec)
             elif ev["type"] == "confirm.request":
-                await say("confirm.reply", confirm_id=d["confirm_id"], approved=False)
+                approved = confirm_answers.pop(0) if confirm_answers else False
+                await say("confirm.reply", confirm_id=d["confirm_id"], approved=approved)
             elif ev["type"] == "ax.query":
                 await say("ax.result", query_id=d["query_id"], app=None, elements=[])
             # A run ends when the user's task leaves active; tasks the model

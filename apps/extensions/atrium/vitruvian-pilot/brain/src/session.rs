@@ -1056,6 +1056,10 @@ impl Session {
                     }
                     info.meta_received = true;
                 }
+                drop(s);
+                // Readers wake on metadata too: a frame may only match now
+                // that its capture time is known.
+                self.frame_arrived.notify_waiters();
                 Ok(())
             }
             ClientEvent::ClientState(state) => {
@@ -1716,14 +1720,9 @@ impl Session {
             let s = self.inner.lock().unwrap();
             (s.platform, s.mode.clone())
         };
-        let mut st = RunState::new(platform);
+        let mut st = self.run_state(platform);
         st.recording = record;
         let max_turns = turns_for(&mode);
-        st.private_drive = {
-            let s = self.inner.lock().unwrap();
-            mode == "drive" && s.capture_mode == "app" && s.target_app.is_some()
-        };
-        st.mode = mode;
         let start = self.now();
         let mut result = RunResult::new("max_turns");
         let mut turn = 0;
@@ -2158,9 +2157,15 @@ impl Session {
         timeout: Duration,
         client_t: Option<f64>,
     ) -> Option<(f64, u64)> {
-        let deadline = Instant::now() + timeout;
-        let mut seen: HashMap<u64, Instant> = HashMap::new();
+        let deadline = tokio::time::Instant::now() + timeout;
+        let mut seen: HashMap<u64, tokio::time::Instant> = HashMap::new();
         loop {
+            // Woken by a new frame or its metadata (the ring's waiters),
+            // registered before the scan so none slips through the gap.
+            let arrived = self.frame_arrived.notified();
+            tokio::pin!(arrived);
+            arrived.as_mut().enable();
+            let mut wake = deadline;
             {
                 let s = self.inner.lock().unwrap();
                 for f in &s.frames {
@@ -2173,15 +2178,25 @@ impl Session {
                     if client_t.is_none() || info.captured.is_some() || info.meta_received {
                         return Some((f.t, f.seq));
                     }
-                    if seen.entry(f.seq).or_insert_with(Instant::now).elapsed() >= META_GRACE {
+                    // Its metadata may still say it was captured before the
+                    // input: wait for it, at most META_GRACE.
+                    let end = *seen
+                        .entry(f.seq)
+                        .or_insert_with(tokio::time::Instant::now)
+                        + META_GRACE;
+                    if tokio::time::Instant::now() >= end {
                         return Some((f.t, f.seq));
                     }
+                    wake = wake.min(end);
                 }
             }
-            if Instant::now() >= deadline {
+            if tokio::time::Instant::now() >= deadline {
                 return None;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::select! {
+                _ = arrived => {}
+                _ = tokio::time::sleep_until(wake) => {}
+            }
         }
     }
 
@@ -2836,6 +2851,7 @@ impl Session {
                     continue;
                 }
                 // A denied line stops the task; the lines after it never run.
+                st.refused_turn = true;
                 st.confirmed
                     .push(format!("{written} (denied: {})", verdict.reason));
                 let mut r = RunResult::new("stopped");
@@ -2928,6 +2944,12 @@ impl Session {
                     }
                 }
             };
+            if outcome.is_ok() && cmd.verb == "copy" && st.mode != "dry-run" && !st.clipboard_said {
+                // The picture replaced what the user had copied: say so,
+                // once per task, as the client acknowledges it.
+                st.clipboard_said = true;
+                self.emit("say", json!({ "text": crate::modes::CLIPBOARD_NOTICE }));
+            }
             // Draw reports that came while the line ran are already in
             // Python's feedback, before what the line itself adds.
             self.take_draw_feedback(st);
@@ -2958,12 +2980,6 @@ impl Session {
             }
             match outcome {
                 Ok(result) => {
-                    if cmd.verb == "copy" && st.mode != "dry-run" && !st.clipboard_said {
-                        // The picture replaced what the user had copied: say
-                        // so, once per task.
-                        st.clipboard_said = true;
-                        self.emit("say", json!({ "text": crate::modes::CLIPBOARD_NOTICE }));
-                    }
                     if cmd.verb == "open" {
                         // A URL names a resource, not the browser or mail app
                         // that handles it. In Drive the client says which app
@@ -3051,6 +3067,9 @@ impl Session {
                         // show, acted on nothing: the run goes on.
                         continue;
                     }
+                    // A previous click may have succeeded; its screen cannot
+                    // verify the refused step (no early done next turn).
+                    st.refused_turn = true;
                     let code = error.split(':').next().unwrap_or("").trim().to_string();
                     if let Some(hint) = recovery_hint(&code)
                         && crate::modes::may_recover(&st.mode)
@@ -3166,6 +3185,16 @@ impl Session {
             self.emit("clock.report", report);
             c.reported = Some((app_t, c.feedback_t));
         }
+    }
+
+    /// A new run's state in the session's mode (`BrainConfig`: the mode,
+    /// and Drive in Private mode when it captures one shared app).
+    fn run_state(&self, platform: Platform) -> RunState {
+        let mut st = RunState::new(platform);
+        let s = self.inner.lock().unwrap();
+        st.mode = s.mode.clone();
+        st.private_drive = s.mode == "drive" && s.capture_mode == "app" && s.target_app.is_some();
+        st
     }
 
     /// `refuses` and `_refuse`: Background refuses system-wide shortcuts,
@@ -3353,6 +3382,18 @@ impl Session {
     async fn run_routine(self: Arc<Self>, task: i64, routine: Routine) {
         self.publish_tasks();
         self.label("Thinking");
+        // A routine that posts real input holds the acting lock throughout.
+        let _acting = if posts_input(&self.mode()) {
+            match crate::acting::acting() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.refuse(task, &e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let result = match tokio::time::timeout(MAX_SECONDS, async {
             match self.replay(&routine).await {
                 Ok(r) => r,
@@ -3385,7 +3426,7 @@ impl Session {
             let s = self.inner.lock().unwrap();
             (s.platform, s.capabilities.iter().any(|c| c == "draw"))
         };
-        let mut st = RunState::new(platform);
+        let mut st = self.run_state(platform);
         // `completed`: the steps that ran before this one.
         for (completed, step) in routine.steps.iter().enumerate() {
             let frame = self
@@ -3483,6 +3524,33 @@ impl Session {
     /// no pointer (the pointer comes with speech, which Pilot has not yet),
     /// so a scroll lands at the frame centre and "click" asks to point.
     async fn instant(self: Arc<Self>, task: i64, title: String, intent: Intent) {
+        // Frames held by the app: the newest is from before the hold.
+        if let Some(why) = self.wait_frames().await {
+            let message = format!("Nothing was done: the app stopped sending the screen ({why}).");
+            self.emit("error", json!({ "code": "instant", "message": message }));
+            {
+                let mut s = self.inner.lock().unwrap();
+                s.tasks.note_for(Some(task), &message);
+                s.stopped.insert(task);
+                s.tasks.done(task);
+                s.current = None;
+            }
+            self.publish_tasks();
+            self.label("Listening");
+            return;
+        }
+        // Lines that post real input hold the acting lock (`raw`'s `acting`).
+        let _acting = if posts_input(&self.mode()) {
+            match crate::acting::acting() {
+                Ok(lock) => Some(lock),
+                Err(e) => {
+                    self.refuse(task, &e);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let failed = match self.instant_lines(&intent).await {
             Err(message) => {
                 self.emit("error", json!({ "code": "instant", "message": message }));
@@ -3560,7 +3628,7 @@ impl Session {
                 other => return Err(format!("invalid command batch: {other:?}")),
             }
         }
-        let mut st = RunState::new(platform);
+        let mut st = self.run_state(platform);
         st.client_focus = self.client_focus();
         let draw = {
             let s = self.inner.lock().unwrap();

@@ -97,7 +97,7 @@ built from upstream's own Rust crates (the protocol types, the command line
 grammar and the safety gate's rules, `upstream/clients/`) plus Pilot's session
 code (`brain/src/`).
 
-**What it does today:** dry-run sessions planned by a real model or by
+**What it does today:** sessions in dry-run, Background and Drive, planned by a real model or by
 Freefall's scripted ones (`fake:demo`, the default, and `fake:script`): the handshake, screen
 frames, client state, and a typed task planned over up to six turns. Each
 turn builds Freefall's prompt (the system prompt and the turn's context:
@@ -125,6 +125,37 @@ ends unverified, its note "Not verified: <the model's claim>", so it never
 reads as a success. A decider that fails or says nothing leaves the task
 done, as in Freefall. In dry-run the screen never changes, so a decider that
 cannot see the effect says so.
+
+**Background and Drive:** a client offers the modes it supports in
+`session.create` and asks for one. Drive needs the user's consent, and only
+the app that started the brain may give it (any other client only when the
+brain is started with `FREEFALL_DRIVE_ALLOWED=1`); a refused session is
+closed with Freefall's reason. Withdrawing consent mid-session stops the
+task. A scripted model never acts outside dry-run (`dry_run_only`), except in
+Background for a client bound to one app, as in Freefall. When a line really
+acts, the brain:
+
+- asks the user in the app before a line the safety gate would ask about
+  (`confirm.request`), and runs it only when they say yes;
+- refuses system-wide shortcuts in Background (and screenshot chords in
+  Private Drive), with the rest of that turn, and tells the model why;
+- refuses a Windows Drive `type` line over 1,000 characters;
+- waits for the screen to react after a turn (a frame that changed, captured
+  after the input), and tells the model when a click or Return changed
+  nothing; a done whose own action changed nothing is not done;
+- asks the decider whether the task is already done while the model plans
+  the next turn, and stops there when it is (p >= 0.8);
+- watches for an unexpected screen change while a turn runs and asks the
+  decider whether the plan is stale;
+- waits while the app holds frames (a password field it cannot hide), up to
+  30 seconds;
+- reports when the app responded to each line, and says once per task when
+  a `copy` replaced the clipboard.
+
+A refusal the model can work around (an unknown app name) gets another turn
+in Background, never in Drive, where the real pointer and keyboard are in
+play. Drive gets 10 turns, the other modes 6. Guide mode is refused by name
+(`mode_unavailable`) until it is ported.
 
 **Each line once, even over a bad connection:** a reply can reach the brain
 with a piece sent twice, pieces out of order, or the whole reply started
@@ -354,7 +385,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 149
+**How it is held to Python:** `:pilot_brain_parity_test` replays 167
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -395,7 +426,15 @@ Python and only what every run agreed on kept. The replayed sessions include 9 w
 and 12 whose replies arrive through Freefall's unreliable transport (repeats, reordering, a restart
 that agrees and one that does not, a gap, a break part way) or that its model server cannot read,
 and 8 whose done check passes, fails, sits on the threshold or rounds, reads the app's elements
-or carries a long claim, with every done question compared word for word.
+or carries a long claim, with every done question compared word for word, and 15 in Background
+or Drive (a click that changes the screen, one that does not, a frame captured before the input,
+the same frame again, the early done check, the verifier saying not yet until the turns run out, a
+refused shortcut, confirmations answered yes and no, a recoverable refusal, the clipboard notice,
+an instant command, and a scripted model refused). Which lines got an app response is compared as
+a set: when it is reported depends on timing, in Python as here.
+`:pilot_brain_modes_parity_test` holds each mode's line rules to Python's: 1,104 `press` lines on
+three platforms (refused in Background, in Private Drive), 134 `type` lines around the Windows Drive
+limit counted in characters, and which client refusals each mode lets the model work around.
 `:pilot_brain_stream_guard_parity_test` holds the stream guard to Python's on 251 chunk sequences
 (3,805 chunks), the guard's whole state compared after every chunk.
 `:pilot_brain_server_test` holds the owner check to Python's: its signatures match Python's,
@@ -413,11 +452,10 @@ answers.
 
 **Not yet ported, so refused or not done:**
 
-- Any mode but dry-run. A client asking for background, drive or guide gets
-  `dry_run_only` and the connection ends. The Python safety gate is ported
-  (rules, risk scores, element checks, the typed line, confirmations and who
-  may turn them off), but nothing this brain plans reaches an app yet: the
-  modes that post real input are not ported.
+- Guide mode (explain, point and draw; never act): refused by name.
+- Letting go of a held mouse button where it went down when a run ends
+  mid-drag (Freefall moves back first); the client still releases held input
+  when a task stops.
 - Some of Freefall's models: realtime and live voice (`openai-realtime`,
   `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
   sign-in (`codex`); asked for, they are refused by name. No proxy is used.

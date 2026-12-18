@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 152,
+        out.len() >= 167,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -144,6 +144,9 @@ fn normalize(mut ev: Value) -> Value {
     if kind == "computer.commands" && data["cmds"][0].get("image").is_some() {
         data["cmds"][0]["image"]["png"] = json!("<png>"); // compared pixel by pixel
     }
+    if kind == "confirm.request" {
+        data["confirm_id"] = json!("<confirm>"); // a fresh random id each time
+    }
     if kind == "clock.report" {
         for k in ["obs", "net", "inf", "line", "disp"] {
             assert!(
@@ -151,6 +154,13 @@ fn normalize(mut ev: Value) -> Value {
                 "clock.report {k} must be a number: {data}"
             );
             data[k] = json!("<ms>");
+        }
+        // The app's response and the model's feedback: measured once the
+        // screen changed (live modes), else none.
+        for k in ["app", "fb"] {
+            if data[k].is_number() {
+                data[k] = json!("<ms>");
+            }
         }
     }
     ev
@@ -349,6 +359,34 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         }
     }
     let escape_at = f["scenario"]["escape_at"].as_u64();
+    // A line's clock is reported again once the app responds (live modes):
+    // when depends on how its watcher and the next turn interleave, in
+    // Python as here. Those updates are compared as a set (which lines got
+    // an app response), not in the event stream; `dropped[n]` counts them
+    // among Python's first n events, for the recorded `after_brain` counts.
+    let mut dropped = vec![0u64; python.len() + 1];
+    let mut python_updates = std::collections::BTreeSet::new();
+    {
+        let mut reported = std::collections::HashSet::new();
+        let mut kept = vec![];
+        for (i, ev) in python.iter().enumerate() {
+            dropped[i + 1] = dropped[i];
+            if ev["type"] == "clock.report" {
+                let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+                if !reported.insert(id.clone()) {
+                    dropped[i + 1] += 1;
+                    if !ev["data"]["app"].is_null() {
+                        python_updates.insert(id);
+                    }
+                    continue;
+                }
+            }
+            kept.push(ev.clone());
+        }
+        python = kept;
+    }
+    let mut rust_reported = std::collections::HashSet::new();
+    let mut rust_updates = std::collections::BTreeSet::new();
 
     let (tx, mut rx) = mpsc::unbounded_channel();
     // The decider (the safety gate's and the done check's), as the
@@ -419,22 +457,42 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         .expect("a recorded task");
     let mut before: Vec<(&Value, &Value)> = vec![];
     let mut answers: Vec<(Vec<(&Value, &Value)>, &Value)> = vec![];
+    // What the client sent right after a command result, before the brain
+    // said anything more (a new frame and its metadata): sent after it.
+    let mut after: Vec<Vec<(&Value, &Value)>> = vec![];
     // Newer recordings say when each later event was sent (`after_brain`:
     // the brain events sent by then); they are sent at that point.
     let mut timed: Vec<(u64, &Value, &Value)> = vec![];
+    let mut last_result: Option<u64> = None;
     for (i, (c, d)) in client.iter().zip(data).enumerate() {
         if c["type"] == "computer.command.results" {
             answers.push((std::mem::take(&mut before), c));
+            after.push(vec![]);
+            last_result = c["after_brain"].as_u64();
         } else if i > task_at && !reactive(c) {
             match c["after_brain"].as_u64() {
-                Some(n) => timed.push((n, c, d)),
+                Some(n) if last_result == Some(n) => after.last_mut().unwrap().push((c, d)),
+                Some(n) => {
+                    last_result = None;
+                    timed.push((n - dropped[n as usize], c, d));
+                }
                 None => before.push((c, d)),
             }
+        } else {
+            last_result = None;
         }
     }
+    let mut after = after.into_iter();
+    // The id of the confirmation the brain asked last: the recorded answer
+    // carries Python's id, sent back with this one.
+    let asked: std::cell::RefCell<Option<String>> = std::cell::RefCell::new(None);
     let send = |c: &Value, d: &Value| {
         if let Some(b) = c.get("binary") {
             s.receive_binary(&binary(b)).unwrap();
+        } else if c["type"] == "confirm.reply" {
+            let mut data: Value = serde_json::from_str(d.as_str().unwrap()).unwrap();
+            data["confirm_id"] = json!(asked.borrow().clone().expect("a confirmation was asked"));
+            s.receive_text(&envelope("confirm.reply", &data, &id)).unwrap();
         } else {
             s.receive_text(&envelope_text(
                 c["type"].as_str().unwrap(),
@@ -484,7 +542,22 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
 
     let mut commands = 0;
     for (i, expected) in python.iter().enumerate() {
-        let ev = next(&mut rx, name).await;
+        let ev = loop {
+            let ev = next(&mut rx, name).await;
+            if ev["type"] == "clock.report" {
+                let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+                if !rust_reported.insert(id.clone()) {
+                    if !ev["data"]["app"].is_null() {
+                        rust_updates.insert(id);
+                    }
+                    continue;
+                }
+            }
+            break ev;
+        };
+        if ev["type"] == "confirm.request" {
+            *asked.borrow_mut() = ev["data"]["confirm_id"].as_str().map(String::from);
+        }
         send_timed(i as u64 + 1).await;
         if ev["type"] == "session.created" {
             assert_eq!(
@@ -516,6 +589,9 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
                     &id,
                 ))
                 .unwrap();
+                for (c, d) in after.next().unwrap_or_default() {
+                    send(c, d);
+                }
             }
         }
         if let Some(png) = ev["data"]["cmds"][0]["image"]["png"].as_str() {
@@ -534,10 +610,27 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             "{name}: event {i} differs from the Python brain:\n rust   {ev}\n python {expected}"
         );
     }
-    let extra = tokio::time::timeout(Duration::from_millis(300), rx.recv()).await;
-    assert!(
-        extra.is_err(),
-        "{name}: an event the Python brain did not send: {extra:?}"
+    // Late app responses may still come in a live session (a watcher waits
+    // up to 1.5 s); nothing else may.
+    let live = f["scenario"]["create"]["mode"]
+        .as_str()
+        .is_some_and(|m| m != "dry-run");
+    let wait = if live { 1800 } else { 300 };
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
+    while let Ok(Some(text)) = tokio::time::timeout_at(deadline, rx.recv()).await {
+        let ev: Value = serde_json::from_str(&text).unwrap();
+        let id = ev["data"]["cmd_id"].as_str().unwrap_or("").to_string();
+        assert!(
+            ev["type"] == "clock.report" && rust_reported.contains(&id),
+            "{name}: an event the Python brain did not send: {ev}"
+        );
+        if !ev["data"]["app"].is_null() {
+            rust_updates.insert(id);
+        }
+    }
+    assert_eq!(
+        rust_updates, python_updates,
+        "{name}: the lines whose app response was reported"
     );
     // The done checks asked, word for word (recordings that keep them).
     if let Some(python) = f["decisions"].as_array() {
@@ -717,7 +810,12 @@ async fn the_sessions_match_with_a_model_over_http() {
         // the first line runs while the next is still arriving, in Python
         // as here, where Python's scripted model handed over every line
         // before the first ran. Its sessions replay exactly above.
+        // Dry-run only: a live session holds the computer's acting lock,
+        // which the replay above may hold at the same moment, and what it
+        // adds (waiting for the screen) does not depend on the transport.
+        let live = sc["create"]["mode"].as_str().is_some_and(|m| m != "dry-run");
         if sc["provider"] != "fake:script"
+            || live
             || sc["decider"] == "local"
             || ["provider_error", "break_after", "pieces"]
                 .iter()
