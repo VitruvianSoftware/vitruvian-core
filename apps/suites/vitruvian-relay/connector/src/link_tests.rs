@@ -3514,7 +3514,17 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
     let mut p = parts();
     p.timing.status_every = Duration::from_secs(60);
     p.log = Arc::new(move |m: &str| l.lock().unwrap().push(m.to_string()));
-    p.permissions = Some(counting_check(n.clone()));
+    let hold = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let count = counting_check(n.clone());
+    let held = hold.clone();
+    // Counts the read, then stays in it while `hold` is set.
+    p.permissions = Some(Arc::new(move |x| {
+        let report = count(x);
+        while held.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        report
+    }));
     let tokens = p.tokens.clone();
     let run = start(&dir, &relay.url(), p);
     let (_c, _) = relay.welcome().await;
@@ -3541,14 +3551,29 @@ async fn a_read_again_signal_reads_permissions_without_reloading_the_rules() {
         "{:?}",
         logged.lock().unwrap()
     );
-    // A burst makes at most one read more, not one each.
+    // A burst while a read runs makes one read more, not one each. The read
+    // is held open until the whole burst is sent: with a free-running read,
+    // a busy machine could pause this loop between nudges, let a read finish
+    // and take the next nudge, and count more reads than the code ever makes
+    // for one burst (CI saw "4 -> 7").
     let before = n.load(Ordering::SeqCst);
+    hold.store(true, Ordering::SeqCst);
+    run.read_permissions.notify_one();
+    until("a read in progress", || {
+        n.load(Ordering::SeqCst) == before + 1
+    })
+    .await;
     for _ in 0..20 {
         run.read_permissions.notify_one();
     }
+    hold.store(false, Ordering::SeqCst);
+    until("the one read the burst makes", || {
+        n.load(Ordering::SeqCst) == before + 2
+    })
+    .await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     let after = n.load(Ordering::SeqCst);
-    assert!(after - before <= 2, "{before} -> {after}");
+    assert_eq!(after - before, 2, "{before} -> {after}");
 }
 
 /// ... and on a tick of its own, with no reload.
