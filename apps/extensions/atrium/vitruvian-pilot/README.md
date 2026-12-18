@@ -385,7 +385,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 167
+**How it is held to Python:** `:pilot_brain_parity_test` replays 169
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -426,9 +426,9 @@ Python and only what every run agreed on kept. The replayed sessions include 9 w
 and 12 whose replies arrive through Freefall's unreliable transport (repeats, reordering, a restart
 that agrees and one that does not, a gap, a break part way) or that its model server cannot read,
 and 8 whose done check passes, fails, sits on the threshold or rounds, reads the app's elements
-or carries a long claim, with every done question compared word for word, and 15 in Background
+or carries a long claim, with every done question compared word for word, and 17 in Background
 or Drive (a click that changes the screen, one that does not, a frame captured before the input,
-the same frame again, the early done check, the verifier saying not yet until the turns run out, a
+the same frame again, a frame that arrives after the input but was captured before it (and one captured after), the early done check, the verifier saying not yet until the turns run out, a
 refused shortcut, confirmations answered yes and no, a recoverable refusal, the clipboard notice,
 an instant command, and a scripted model refused). Which lines got an app response is compared as
 a set: when it is reported depends on timing, in Python as here.

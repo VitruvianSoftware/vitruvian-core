@@ -143,7 +143,10 @@ pub fn private_drive_shortcut(cmd: &Command, platform: Platform) -> bool {
         return false;
     };
     ["3", "4", "5"].iter().any(|k| {
-        is_one_of(&keys, &[&["cmd", "shift", k], &["cmd", "shift", k, "control"]])
+        is_one_of(
+            &keys,
+            &[&["cmd", "shift", k], &["cmd", "shift", k, "control"]],
+        )
     })
 }
 
@@ -198,9 +201,18 @@ mod tests {
 
     #[test]
     fn right_hand_modifiers_count_as_left() {
-        assert!(global_shortcut(&line("press rightcmd+space"), Platform::Macos));
+        assert!(global_shortcut(
+            &line("press rightcmd+space"),
+            Platform::Macos
+        ));
         assert!(!global_shortcut(&line("press cmd+c"), Platform::Macos));
-        assert!(private_drive_shortcut(&line("press cmd+shift+4"), Platform::Macos));
-        assert!(!private_drive_shortcut(&line("press cmd+shift+4"), Platform::Windows));
+        assert!(private_drive_shortcut(
+            &line("press cmd+shift+4"),
+            Platform::Macos
+        ));
+        assert!(!private_drive_shortcut(
+            &line("press cmd+shift+4"),
+            Platform::Windows
+        ));
     }
 }

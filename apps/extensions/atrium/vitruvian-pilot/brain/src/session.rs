@@ -314,14 +314,17 @@ fn small_change(f: &Frame, info: &FrameInfo, base: Option<&(Frame, FrameInfo)>) 
 /// changed on its own earlier in this task (8 pixels of margin). Records the
 /// area either way; at most 16 are kept.
 fn already_changing(info: &FrameInfo, areas: &mut Vec<[i64; 4]>) -> bool {
-    let Some([x, y, w, h]) = info.changed_rect.as_deref().and_then(|r| <[i64; 4]>::try_from(r).ok())
+    let Some([x, y, w, h]) = info
+        .changed_rect
+        .as_deref()
+        .and_then(|r| <[i64; 4]>::try_from(r).ok())
     else {
         return false;
     };
     let m = 8;
-    let known = areas
-        .iter()
-        .any(|[ax, ay, aw, ah]| x >= ax - m && y >= ay - m && x + w <= ax + aw + m && y + h <= ay + ah + m);
+    let known = areas.iter().any(|[ax, ay, aw, ah]| {
+        x >= ax - m && y >= ay - m && x + w <= ax + aw + m && y + h <= ay + ah + m
+    });
     if !known {
         areas.push([x, y, w, h]);
         if areas.len() > 16 {
@@ -790,7 +793,11 @@ pub const DRIVE_MAX_TURNS: u32 = 10;
 
 /// `Config.turns_for`: the turn limit for a run in `mode`.
 pub fn turns_for(mode: &str) -> u32 {
-    if mode == "drive" { DRIVE_MAX_TURNS } else { MAX_TURNS }
+    if mode == "drive" {
+        DRIVE_MAX_TURNS
+    } else {
+        MAX_TURNS
+    }
 }
 
 /// `scripted`: a provider that replays a fixed script instead of looking
@@ -1079,9 +1086,10 @@ impl Session {
                 let now = self.now();
                 let revoked = {
                     let mut s = self.inner.lock().unwrap();
-                    s.frames_held = state.frames_held.clone().map(|why| {
-                        (why, s.frames_held.as_ref().map_or(now, |(_, since)| *since))
-                    });
+                    s.frames_held = state
+                        .frames_held
+                        .clone()
+                        .map(|why| (why, s.frames_held.as_ref().map_or(now, |(_, since)| *since)));
                     s.held = state.held;
                     s.state = s.state.without(&["ax_focus", "frontmost_bundle"]);
                     s.state.update(&data);
@@ -1149,7 +1157,12 @@ impl Session {
                 Ok(())
             }
             ClientEvent::ConfirmReply(reply) => {
-                let tx = self.inner.lock().unwrap().confirms.remove(&reply.confirm_id);
+                let tx = self
+                    .inner
+                    .lock()
+                    .unwrap()
+                    .confirms
+                    .remove(&reply.confirm_id);
                 if let Some(tx) = tx {
                     let _ = tx.send(reply.approved);
                 }
@@ -1379,7 +1392,10 @@ impl Session {
             (routine, private)
         };
         // Instant commands ("scroll down", "next tab") run without a model.
-        let intent = routine.is_none().then(|| self.instant_intent(&text)).flatten();
+        let intent = routine
+            .is_none()
+            .then(|| self.instant_intent(&text))
+            .flatten();
         let (task, routine, record) = {
             let mut s = self.inner.lock().unwrap();
             // A scripted planner replays fixed clicks and keys without
@@ -1407,7 +1423,9 @@ impl Session {
         let me = Arc::clone(self);
         let job = match (routine, intent) {
             (Some(r), _) => tokio::spawn(async move { me.run_routine(task, r).await }),
-            (None, Some(intent)) => tokio::spawn(async move { me.instant(task, text, intent).await }),
+            (None, Some(intent)) => {
+                tokio::spawn(async move { me.instant(task, text, intent).await })
+            }
             (None, None) => tokio::spawn(async move { me.plan(task, text, record).await }),
         };
         self.inner.lock().unwrap().job = Some(job);
@@ -1748,20 +1766,20 @@ impl Session {
             // Overlap: after a turn that acted, the decider judges whether the
             // task is already done while the planner starts on the same frame;
             // the planner's lines wait for the answer (`_early_done`).
-            let mut early = (st.turn_mutated
-                && !st.refused_turn
-                && !st.strokes.capped
-                && st.mode != "dry-run")
-                .then(|| self.me.upgrade())
-                .flatten()
-                .map(|me| {
-                    let check = self.app_check(&st);
-                    let title = title.to_string();
-                    Early {
-                        job: Some(tokio::spawn(async move { me.early_done(&title, check).await })),
-                        answer: None,
-                    }
-                });
+            let mut early =
+                (st.turn_mutated && !st.refused_turn && !st.strokes.capped && st.mode != "dry-run")
+                    .then(|| self.me.upgrade())
+                    .flatten()
+                    .map(|me| {
+                        let check = self.app_check(&st);
+                        let title = title.to_string();
+                        Early {
+                            job: Some(tokio::spawn(
+                                async move { me.early_done(&title, check).await },
+                            )),
+                            answer: None,
+                        }
+                    });
             st.turn_mutated = false;
             st.refused_turn = false;
             let changes0 = self.inner.lock().unwrap().changes;
@@ -1771,7 +1789,10 @@ impl Session {
                 Some(e) => e.get().await,
                 None => None,
             };
-            if let Some(p) = out.early_done.or(early_p.filter(|p| *p >= EARLY_DONE_THRESHOLD)) {
+            if let Some(p) = out
+                .early_done
+                .or(early_p.filter(|p| *p >= EARLY_DONE_THRESHOLD))
+            {
                 result.status = "done";
                 result.summary = format!(
                     "verified complete by step_done (p={p:.2}) without another planner turn"
@@ -1917,7 +1938,12 @@ impl Session {
 
     /// `_after_repeat`: a repeat counts only when the screen did not change
     /// during the turn (counted, not timed).
-    fn after_repeat(&self, st: &mut RunState, out: &TurnOutcome, changes0: u64) -> Option<RunResult> {
+    fn after_repeat(
+        &self,
+        st: &mut RunState,
+        out: &TurnOutcome,
+        changes0: u64,
+    ) -> Option<RunResult> {
         let moved = self.inner.lock().unwrap().changes > changes0;
         after_repeat(st, out, moved)
     }
@@ -1978,7 +2004,8 @@ impl Session {
         if (new.len() as u64) < s.changes - m.changes0 {
             return true; // some fell out of the ring: their capture time is unknown
         }
-        new.iter().any(|i| i.captured.is_none_or(|cap| cap >= client_t))
+        new.iter()
+            .any(|i| i.captured.is_none_or(|cap| cap >= client_t))
     }
 
     /// `_app_check`: after `open "X"` in Drive, why the screen does not show
@@ -2025,7 +2052,14 @@ impl Session {
         let wait = (deadline - self.now()).max(2.0);
         let end = Instant::now() + Duration::from_secs_f64(wait);
         loop {
-            if self.inner.lock().unwrap().frames.iter().any(|f| f.t > since) {
+            if self
+                .inner
+                .lock()
+                .unwrap()
+                .frames
+                .iter()
+                .any(|f| f.t > since)
+            {
                 return None;
             }
             if Instant::now() >= end {
@@ -2064,13 +2098,23 @@ impl Session {
         let mut checked = 0;
         let base = {
             let s = self.inner.lock().unwrap();
-            s.frames.last().map(|f| (f.clone(), s.frame_info.get(&f.seq).cloned().unwrap_or_default()))
+            s.frames.last().map(|f| {
+                (
+                    f.clone(),
+                    s.frame_info.get(&f.seq).cloned().unwrap_or_default(),
+                )
+            })
         };
         loop {
             tokio::time::sleep(Duration::from_millis(100)).await;
             let newest = {
                 let s = self.inner.lock().unwrap();
-                s.frames.last().map(|f| (f.clone(), s.frame_info.get(&f.seq).cloned().unwrap_or_default()))
+                s.frames.last().map(|f| {
+                    (
+                        f.clone(),
+                        s.frame_info.get(&f.seq).cloned().unwrap_or_default(),
+                    )
+                })
             };
             let Some((f, info)) = newest else { continue };
             if !info.changed || f.t <= request_t || f.seq <= checked {
@@ -2085,13 +2129,19 @@ impl Session {
                 continue; // a caret, a counter, the pointer: not a stale plan
             }
             if already_changing(&info, &mut view.lock().unwrap().areas)
-                && self.same_elements(&f, &info, base.as_ref(), planned.as_ref()).await
+                && self
+                    .same_elements(&f, &info, base.as_ref(), planned.as_ref())
+                    .await
             {
                 continue;
             }
             let plan = {
                 let v = view.lock().unwrap();
-                if v.plan.is_empty() { title.to_string() } else { v.plan.join("; ") }
+                if v.plan.is_empty() {
+                    title.to_string()
+                } else {
+                    v.plan.join("; ")
+                }
             };
             let decider = self.decider.clone();
             let text = format!("Task: {title}\nPlan so far: {plan}");
@@ -2180,10 +2230,8 @@ impl Session {
                     }
                     // Its metadata may still say it was captured before the
                     // input: wait for it, at most META_GRACE.
-                    let end = *seen
-                        .entry(f.seq)
-                        .or_insert_with(tokio::time::Instant::now)
-                        + META_GRACE;
+                    let end =
+                        *seen.entry(f.seq).or_insert_with(tokio::time::Instant::now) + META_GRACE;
                     if tokio::time::Instant::now() >= end {
                         return Some((f.t, f.seq));
                     }
@@ -2399,7 +2447,8 @@ impl Session {
                 let view = st.replan.clone();
                 let (title, planned_table) = (title.to_string(), table.clone());
                 AbortOnDrop(tokio::spawn(async move {
-                    me.replan_watch(request_t, &title, view, planned_table, hit).await
+                    me.replan_watch(request_t, &title, view, planned_table, hit)
+                        .await
                 }))
             });
         // A model call can take seconds: it runs off the event loop, so the
@@ -2959,7 +3008,11 @@ impl Session {
             if MUTATING.contains(&cmd.verb.as_str()) {
                 // The settle wait is for the last line sent, failed or not;
                 // the no-change check for the last line that ran (#263).
-                let at = outcome.as_ref().ok().map(|r| r.at).filter(|a| a.is_finite());
+                let at = outcome
+                    .as_ref()
+                    .ok()
+                    .map(|r| r.at)
+                    .filter(|a| a.is_finite());
                 st.last_dispatch = Some((posted_t, at));
                 st.turn_mutated = true;
                 if outcome.is_ok() {
@@ -2995,7 +3048,8 @@ impl Session {
                                 .and_then(|o| o.get("opened_app"))
                                 .and_then(Value::as_str)
                                 .filter(|a| {
-                                    freefall_pycompat::text::is_printable(a) && a.chars().count() <= 256
+                                    freefall_pycompat::text::is_printable(a)
+                                        && a.chars().count() <= 256
                                 })
                                 .map(String::from);
                             Some(shown.unwrap_or(text))
@@ -3117,14 +3171,21 @@ impl Session {
             format!("{} ({target})", cmd.raw)
         } else {
             match command_element(cmd) {
-                Some(el) => format!("{} ({})", cmd.raw, crate::element_gate::element_describe(el)),
+                Some(el) => format!(
+                    "{} ({})",
+                    cmd.raw,
+                    crate::element_gate::element_describe(el)
+                ),
                 None => cmd.raw.clone(),
             }
         };
         let summary = if held.is_empty() {
             what
         } else {
-            format!("{what} (held: {})", held.iter().cloned().collect::<Vec<_>>().join(", "))
+            format!(
+                "{what} (held: {})",
+                held.iter().cloned().collect::<Vec<_>>().join(", ")
+            )
         };
         let (tx, rx) = oneshot::channel();
         self.inner.lock().unwrap().confirms.insert(key.clone(), tx);
@@ -3223,7 +3284,8 @@ impl Session {
         }
         st.refused_turn = true;
         if st.private_drive {
-            st.confirmed.push(format!("{written} (refused: private mode)"));
+            st.confirmed
+                .push(format!("{written} (refused: private mode)"));
             let why = if st.platform == Platform::Macos {
                 "in Private mode keys go only to the shared app, so system shortcuts (app search, \
                  the app switcher) and screenshots do nothing"
