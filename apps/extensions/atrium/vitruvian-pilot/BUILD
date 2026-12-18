@@ -463,6 +463,7 @@ rust_test(
         ":freefall_gate",
         ":freefall_lines",
         ":pilot_brain",
+        "@crates//:base64",
         "@crates//:serde_json",
     ],
 )

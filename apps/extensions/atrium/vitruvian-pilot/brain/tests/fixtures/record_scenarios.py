@@ -44,7 +44,12 @@ scenarios.json: [{"name": ..., "provider": "fake:demo" | "fake:script", "replies
                   "pieces": {"N": [chunk, ...]} (optional: the N-th model call's reply arrives as exactly
                       these chunks: a string, or {"text", "offset", "attempt"} for a Delta),
                   "break_after": {"N": [K, "error"]} (optional: the N-th model call sends its first K
-                      chunks, then fails with this error)}]
+                      chunks, then fails with this error),
+                  "decider_answers": {name: answer} (optional: the fake decider's answers, as
+                      FREEFALL_FAKE_ANSWERS gives them, such as {"step_done": 0.2})}]
+
+Every done check the brain asks the fake decider is kept (`decisions`: the
+question, the text and the number of images).
 
 A model call whose reply did not arrive in Freefall's plain pieces records
 the chunks it sent (`pieces`), so a replay can send the same ones.
@@ -69,6 +74,7 @@ from pathlib import Path
 from PIL import Image
 
 from freefall.config import Config
+from freefall.decide.fake import FakeDecider
 from freefall.providers import fake
 from freefall.server.session import HEADER, Session
 
@@ -85,6 +91,19 @@ OUT = Path(sys.argv[3])
 
 CALLS: list = []
 _stream = fake.FakeProvider.stream
+
+DECISIONS: list = []  # the done checks asked of the fake decider
+_decide = FakeDecider.decide
+
+
+async def recording_decide(self, questions, *, text="", images=(), state=None):
+    names = [q.name for q in questions]
+    if "step_done" in names:
+        DECISIONS.append({"questions": names, "text": text, "images": len(images)})
+    return await _decide(self, questions, text=text, images=images, state=state)
+
+
+FakeDecider.decide = recording_decide
 
 
 FAIL_AT: dict = {}  # model call number -> ProviderError text (scenario "provider_error")
@@ -221,6 +240,11 @@ async def record(sc):
     STREAM.update(
         {k: sc[k] for k in ("unreliable", "pieces", "break_after") if k in sc}
     )
+    DECISIONS.clear()
+    if "decider_answers" in sc:
+        os.environ["FREEFALL_FAKE_ANSWERS"] = json.dumps(sc["decider_answers"])
+    else:
+        os.environ.pop("FREEFALL_FAKE_ANSWERS", None)
     space = sc.get("space", "auto")
     decider = sc.get("decider", "fake")
     # Each session's own data folder: the per-app notes file the scenario
@@ -403,6 +427,7 @@ async def record(sc):
         "client": sent,
         "brain": ws.text,
         "model_calls": list(CALLS),
+        "decisions": list(DECISIONS),
     }
     (OUT / f"{sc['name']}.json").write_text(
         json.dumps(out, indent=1, ensure_ascii=False) + "\n"

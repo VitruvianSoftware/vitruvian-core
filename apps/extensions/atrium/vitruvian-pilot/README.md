@@ -117,6 +117,15 @@ asked (the model asked the user something), after six turns, stuck
 or on an error, with Python's messages ("Model call failed (...)" when the
 model's server refuses or breaks off).
 
+**Done is checked, not taken on trust:** when the model writes `done`, the
+decider looks at the newest screenshot and answers how likely it is that
+the claimed effect happened (Freefall's `step_done` question, with the
+target app's element names and values when it has them). Below 0.5 the task
+ends unverified, its note "Not verified: <the model's claim>", so it never
+reads as a success. A decider that fails or says nothing leaves the task
+done, as in Freefall. In dry-run the screen never changes, so a decider that
+cannot see the effect says so.
+
 **Each line once, even over a bad connection:** a reply can reach the brain
 with a piece sent twice, pieces out of order, or the whole reply started
 over after a reconnect. Freefall's stream guard (`brain/src/stream_guard.rs`)
@@ -345,7 +354,7 @@ rules still hold. Only the app that started the brain can turn them off,
 in its `session.create`; any client can turn them back on.
 `FREEFALL_CONFIRMATIONS=false` turns them off for every session.
 
-**How it is held to Python:** `:pilot_brain_parity_test` replays 141
+**How it is held to Python:** `:pilot_brain_parity_test` replays 149
 sessions recorded from the Python brain (`brain/tests/fixtures/scenarios/`)
 and requires the same events, in order and field for field, and the same
 messages to the model, turn for turn. Only what differs between two Python
@@ -362,7 +371,9 @@ agent rules on 66 texts. `:pilot_brain_risk_parity_test` holds the keyword
 check to Python's on 86 texts (eight languages, fullwidth and lookalike
 letters, invisible characters, accents) and the gate's risk verdicts to
 Python's in 45 decider cases, with the requests the JSON and Decisions
-deciders send. `:pilot_brain_instant_parity_test` holds the instant commands to Python's on
+deciders send, and the done check's question in 72 cases (offline, fake, failing, structured and
+Decisions deciders; good, fenced, out-of-range, wrong-type, incomplete and refused answers), each
+with the screenshot and the request sent. `:pilot_brain_instant_parity_test` holds the instant commands to Python's on
 1,278 cases (phrases in six contexts: platform, the app in front, a recent scroll),
 the lines planned for every match on several frames, links, browser names and
 pointer positions. `:pilot_brain_element_gate_parity_test` holds the element checks to
@@ -382,7 +393,9 @@ a resized window), each recorded five times in
 Python and only what every run agreed on kept. The replayed sessions include 9 with the lane on,
 7 that turn confirmations off or on, as the app that started the brain or as another client,
 and 12 whose replies arrive through Freefall's unreliable transport (repeats, reordering, a restart
-that agrees and one that does not, a gap, a break part way) or that its model server cannot read.
+that agrees and one that does not, a gap, a break part way) or that its model server cannot read,
+and 8 whose done check passes, fails, sits on the threshold or rounds, reads the app's elements
+or carries a long claim, with every done question compared word for word.
 `:pilot_brain_stream_guard_parity_test` holds the stream guard to Python's on 251 chunk sequences
 (3,805 chunks), the guard's whole state compared after every chunk.
 `:pilot_brain_server_test` holds the owner check to Python's: its signatures match Python's,
@@ -409,9 +422,8 @@ answers.
   `gemini-live`), Gemini computer use, the Vercel gateway and ChatGPT
   sign-in (`codex`); asked for, they are refused by name. No proxy is used.
   The TypeSafe Jev and Nemotron deciders (refused by name).
-- Not yet: voice, Live mode, a real done check (a decider looking at the
-  screen), and the owner-only control channel MCP clients reach the app's
-  brain through.
+- Not yet: voice, Live mode, and the owner-only control channel MCP
+  clients reach the app's brain through.
 
 ```sh
 bazel run //apps/extensions/atrium/vitruvian-pilot:pilot-brain -- --port 8765

@@ -43,7 +43,7 @@ use std::time::Duration;
 use freefall_gate::{Platform, Rules};
 use freefall_lines::{Parsed, parse_line};
 use pilot_brain::decide::local::{risk_level, risky};
-use pilot_brain::decide::{DecideError, Decider, Fake, from_spec};
+use pilot_brain::decide::{DecideError, Decider, Fake, Question, STEP_DONE, from_spec};
 use pilot_brain::frame::Frame;
 use pilot_brain::providers::Env;
 use pilot_brain::safety::{Plan, RISK_THRESHOLD, RiskCheck, TypedLine, check};
@@ -79,7 +79,7 @@ impl Decider for Failing {
     fn name(&self) -> String {
         "failing".into()
     }
-    fn risk(&self, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(&self, _: &Question, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
         Err(DecideError::Failed("RuntimeError: down".into()))
     }
 }
@@ -90,7 +90,7 @@ impl Decider for Malformed {
     fn name(&self) -> String {
         "nemo".into()
     }
-    fn risk(&self, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(&self, _: &Question, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
         Err(DecideError::Malformed)
     }
 }
@@ -101,7 +101,7 @@ impl Decider for Slow {
     fn name(&self) -> String {
         "fake".into()
     }
-    fn risk(&self, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(&self, _: &Question, _: &str, _: &[Frame]) -> Result<Option<Value>, DecideError> {
         std::thread::sleep(Duration::from_millis(500));
         Ok(Some(json!(0.0)))
     }
@@ -119,7 +119,7 @@ fn decider_for(kind: &str, port: u16) -> Option<Arc<dyn Decider>> {
     );
     env.insert("OPENAI_API_KEY".into(), "test-key-openai".into());
     let env = Env(env);
-    let fake = |score: Value| -> Option<Arc<dyn Decider>> { Some(Arc::new(Fake { score })) };
+    let fake = |score: Value| -> Option<Arc<dyn Decider>> { Some(Arc::new(Fake::scoring(score))) };
     match kind {
         "none" => None,
         "fake:true" => fake(json!(true)),
@@ -202,6 +202,74 @@ fn the_gate_scores_risk_as_python_does() {
         checked += 1;
     }
     assert!(checked >= 40, "only {checked} gate cases checked");
+}
+
+/// The done check's question, asked of each kind of decider with a
+/// screenshot: the same probability as Python (None where Python's
+/// `_decide` got an error or nothing usable), and the same request.
+#[test]
+fn the_done_check_asks_as_python_does() {
+    use base64::Engine as _;
+    let f = fixture();
+    let (port, vendor) = vendor::serve();
+    let jpeg = base64::engine::general_purpose::STANDARD
+        .decode(f["jpeg_base64"].as_str().unwrap())
+        .unwrap();
+    let frame = Frame {
+        seq: 7,
+        t: 1.0,
+        width: 128,
+        height: 96,
+        display: 1,
+        jpeg,
+        label: String::new(),
+    };
+    let mut checked = 0;
+    for (n, case) in f["done"].as_array().unwrap().iter().enumerate() {
+        let kind = case["decider"].as_str().unwrap();
+        let text = case["text"].as_str().unwrap();
+        {
+            let mut v = vendor.lock().unwrap();
+            v.seen.clear();
+            v.replies = case["replies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r["status"].as_u64().unwrap() as u16,
+                        r["content_type"].as_str().unwrap().to_string(),
+                        r["body"].as_str().unwrap().to_string(),
+                    )
+                })
+                .collect();
+        }
+        let decider: Arc<dyn Decider> = match kind {
+            "local" => Arc::new(pilot_brain::decide::Local),
+            "fake" => Arc::new(Fake::default()),
+            k if k.starts_with("fake:") => Arc::new(Fake {
+                done: json!(k[5..].parse::<f64>().unwrap()),
+                ..Fake::default()
+            }),
+            k => decider_for(k, port).unwrap(),
+        };
+        let got = decider
+            .answer(&STEP_DONE, text, std::slice::from_ref(&frame))
+            .ok()
+            .flatten()
+            .and_then(|v| v.as_f64());
+        let what = format!("done case {n}: {kind} {:.24?}", text);
+        assert_eq!(json!(got), case["probability"], "{what}");
+        let v = vendor.lock().unwrap();
+        let python = case["requests"].as_array().unwrap();
+        assert_eq!(v.seen.len(), python.len(), "{what}: requests");
+        for (rust, py) in v.seen.iter().zip(python) {
+            assert_eq!(rust.path, py["path"], "{what}: path");
+            assert_eq!(rust.body, py["body"], "{what}: request body");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 72, "only {checked} done cases checked");
 }
 
 #[test]

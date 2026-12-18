@@ -19,8 +19,9 @@
 // SOFTWARE.
 
 //! Freefall's deciders (`freefall/decide/`): bounded judgments answered by a
-//! fast backend. The safety gate asks one: how risky is this action, as a
-//! score from 0 to 4.
+//! fast backend. Two questions are asked: the safety gate's (how risky is
+//! this action, as a score from 0 to 4) and the done check's (looking at the
+//! screenshot, has the expected effect happened, as a probability).
 //!
 //! | spec | decider |
 //! |---|---|
@@ -52,6 +53,57 @@ editing a draft, saving, closing or quitting an app, dragging, copying, pasting.
 /// The risk question's name and levels (`SafetyGate.levels`).
 pub const RISK: &str = "risk";
 pub const LEVELS: u32 = 5;
+/// `decide.base.step_done`: the done check's question.
+pub const STEP_DONE_INSTRUCTIONS: &str =
+    "Looking at the latest screenshot, has the expected effect described in the text happened?";
+
+/// What a question asks for (`Question.kind`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A score from 0 to levels - 1.
+    Score(u32),
+    /// A probability from 0 to 1.
+    Predicate,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Score(_) => "score",
+            Kind::Predicate => "predicate",
+        }
+    }
+
+    /// The answer row's field, and the largest value it may hold.
+    fn field(self) -> (&'static str, f64) {
+        match self {
+            Kind::Score(levels) => ("score", f64::from(levels - 1)),
+            Kind::Predicate => ("probability", 1.0),
+        }
+    }
+}
+
+/// `decide.base.Question`: one bounded judgment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Question {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub instructions: &'static str,
+}
+
+/// `decide.base.risk(5)`.
+pub const RISK_QUESTION: Question = Question {
+    name: RISK,
+    kind: Kind::Score(LEVELS),
+    instructions: RISK_INSTRUCTIONS,
+};
+
+/// `decide.base.step_done()`.
+pub const STEP_DONE: Question = Question {
+    name: "step_done",
+    kind: Kind::Predicate,
+    instructions: STEP_DONE_INSTRUCTIONS,
+};
 
 /// Why a decider gave no answer.
 #[derive(Debug, Clone, PartialEq)]
@@ -63,12 +115,17 @@ pub enum DecideError {
     Failed(String),
 }
 
-/// A decider: the risk score of `text` (and the screenshot), as the raw
-/// value it answered (a number, or anything else a broken backend sends),
-/// or None when its answers hold no risk answer.
+/// A decider: its answer to one question about `text` (and the
+/// screenshots), as the raw value it answered (a number, or anything else a
+/// broken backend sends), or None when its answers hold none.
 pub trait Decider: Send + Sync {
     fn name(&self) -> String;
-    fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError>;
+    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError>;
+
+    /// The safety gate's question: the risk score.
+    fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+        self.answer(&RISK_QUESTION, text, images)
+    }
 }
 
 /// `normalized_score`: the answer on 0..1, or None when it is unusable:
@@ -112,21 +169,67 @@ impl Decider for Local {
         "local".into()
     }
 
-    fn risk(&self, text: &str, _images: &[Frame]) -> Result<Option<Value>, DecideError> {
-        Ok(Some(json!(local::risk_level(text, LEVELS))))
+    fn answer(&self, q: &Question, text: &str, _images: &[Frame]) -> Result<Option<Value>, DecideError> {
+        Ok(Some(match q.kind {
+            Kind::Score(levels) => json!(local::risk_level(text, levels)),
+            // Nothing offline can judge a screenshot: even odds.
+            Kind::Predicate => json!(0.5),
+        }))
     }
 }
 
-/// Freefall's scripted test decider (`FakeDecider`): the score it is given,
-/// 0 by default. The score is any JSON value, so a test can hand the gate
-/// the nonsense a broken backend sends.
+/// One question a [`Fake`] was asked: its name, the text and the number of
+/// images (Python's `FakeDecider.calls`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub question: &'static str,
+    pub text: String,
+    pub images: usize,
+}
+
+/// Freefall's scripted test decider (`FakeDecider`): the risk score it is
+/// given (0 by default) and the done check's probability (0.5 by default).
+/// Each is any JSON value, so a test can hand the brain the nonsense a
+/// broken backend sends. Every question is kept.
 pub struct Fake {
     pub score: Value,
+    pub done: Value,
+    pub asked: std::sync::Mutex<Vec<Asked>>,
+}
+
+impl Fake {
+    /// The given risk score; the done check's default.
+    pub fn scoring(score: Value) -> Fake {
+        Fake {
+            score,
+            ..Fake::default()
+        }
+    }
+
+    /// `FREEFALL_FAKE_ANSWERS`: question name -> answer.
+    pub fn answering(answers: &serde_json::Map<String, Value>) -> Fake {
+        let mut f = Fake::default();
+        if let Some(v) = answers.get(RISK) {
+            f.score = v.clone();
+        }
+        if let Some(v) = answers.get(STEP_DONE.name) {
+            f.done = v.clone();
+        }
+        f
+    }
+
+    pub fn asked(&self) -> Vec<Asked> {
+        self.asked.lock().unwrap().clone()
+    }
 }
 
 impl Default for Fake {
     fn default() -> Fake {
-        Fake { score: json!(0.0) }
+        Fake {
+            score: json!(0.0),
+            done: json!(0.5),
+            asked: std::sync::Mutex::new(vec![]),
+        }
     }
 }
 
@@ -135,14 +238,22 @@ impl Decider for Fake {
         "fake".into()
     }
 
-    fn risk(&self, _text: &str, _images: &[Frame]) -> Result<Option<Value>, DecideError> {
-        Ok(Some(self.score.clone()))
+    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+        self.asked.lock().unwrap().push(Asked {
+            question: q.name,
+            text: text.into(),
+            images: images.len(),
+        });
+        Ok(Some(match q.kind {
+            Kind::Score(_) => self.score.clone(),
+            Kind::Predicate => self.done.clone(),
+        }))
     }
 }
 
-/// `structured.answers` for the one risk question: the score from a list of
-/// answer rows, or why they do not validate.
-fn risk_row(rows: &Value) -> Result<Value, DecideError> {
+/// `structured.answers` for one question: the score or probability from a
+/// list of answer rows, or why they do not validate.
+fn answer_row(q: &Question, rows: &Value) -> Result<Value, DecideError> {
     let bad = |why: &str| DecideError::Failed(format!("ValueError: {why}"));
     let rows = rows
         .as_array()
@@ -153,12 +264,12 @@ fn risk_row(rows: &Value) -> Result<Value, DecideError> {
     {
         return Err(bad("Invalid decision answer"));
     }
-    if rows.len() != 1 || rows[0]["name"] != RISK {
+    if rows.len() != 1 || rows[0]["name"] != q.name {
         return Err(bad("Incomplete or duplicate decision answers"));
     }
     let row = &rows[0];
-    if row.get("type").is_some_and(|t| t != "score") {
-        return Err(bad("Refusal or wrong type for risk"));
+    if row.get("type").is_some_and(|t| t != q.kind.name()) {
+        return Err(bad(&format!("Refusal or wrong type for {}", q.name)));
     }
     // `number`: a JSON number (never a boolean or a string) within range.
     let number = |v: &Value, max: f64| -> Result<f64, DecideError> {
@@ -167,10 +278,11 @@ fn risk_row(rows: &Value) -> Result<Value, DecideError> {
             _ => Err(bad("Invalid decision value")),
         }
     };
-    let score = row
-        .get("score")
-        .ok_or_else(|| bad("Missing score in decision answer"))?;
-    number(score, f64::from(LEVELS - 1))?;
+    let (field, max) = q.kind.field();
+    let value = row
+        .get(field)
+        .ok_or_else(|| bad(&format!("Missing {field} in decision answer")))?;
+    number(value, max)?;
     if let Some(p) = row.get("probabilities").filter(|p| !p.is_null()) {
         let values: Vec<&Value> = match p {
             Value::Object(m) => m.values().collect(),
@@ -188,7 +300,7 @@ fn risk_row(rows: &Value) -> Result<Value, DecideError> {
     if let Some(c) = row.get("confidence").filter(|c| !c.is_null()) {
         number(c, 1.0)?;
     }
-    Ok(score.clone())
+    Ok(value.clone())
 }
 
 /// `StructuredDecider`: the question as JSON to any model, the answers as
@@ -206,14 +318,20 @@ to a number from 0 to 1). For score add score (number from 0 to levels minus 1).
 
 impl Structured {
     /// The user message: `json.dumps(payload)`, keys in Python's order.
-    pub fn payload(text: &str) -> String {
+    pub fn payload(q: &Question, text: &str) -> String {
         let s = |v: &str| Ordered::String(v.into());
         let question = Ordered::Object(vec![
-            ("name".into(), s(RISK)),
-            ("type".into(), s("score")),
-            ("instructions".into(), s(RISK_INSTRUCTIONS)),
+            ("name".into(), s(q.name)),
+            ("type".into(), s(q.kind.name())),
+            ("instructions".into(), s(q.instructions)),
             ("options".into(), Ordered::Null),
-            ("levels".into(), Ordered::Number(LEVELS.into())),
+            (
+                "levels".into(),
+                match q.kind {
+                    Kind::Score(levels) => Ordered::Number(levels.into()),
+                    Kind::Predicate => Ordered::Null,
+                },
+            ),
         ]);
         dumps(&Ordered::Object(vec![
             ("text".into(), s(text)),
@@ -231,7 +349,7 @@ impl Decider for Structured {
         )
     }
 
-    fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
         let call = ModelCall {
             messages: vec![
                 Message {
@@ -240,7 +358,7 @@ impl Decider for Structured {
                 },
                 Message {
                     role: "user",
-                    content: Structured::payload(text),
+                    content: Structured::payload(q, text),
                 },
             ],
             images: images.to_vec(),
@@ -262,7 +380,7 @@ impl Decider for Structured {
         let rows = parsed.get("answers").ok_or_else(|| {
             DecideError::Failed("ValueError: Decision reply is not a JSON answers object".into())
         })?;
-        risk_row(rows).map(Some)
+        answer_row(q, rows).map(Some)
     }
 }
 
@@ -274,9 +392,9 @@ pub struct OpenAiDecisions {
 }
 
 impl OpenAiDecisions {
-    /// The request body: the text and screenshots, and the risk question
-    /// with its five labelled levels.
-    pub fn body(text: &str, images: &[Frame]) -> Value {
+    /// The request body: the text and screenshots, and the question (a
+    /// score question with its labelled levels).
+    pub fn body(q: &Question, text: &str, images: &[Frame]) -> Value {
         let mut parts = vec![];
         if !text.is_empty() {
             parts.push(json!({"type": "input_text", "text": text}));
@@ -286,15 +404,19 @@ impl OpenAiDecisions {
                 .iter()
                 .map(|f| json!({"type": "input_image", "image_url": data_url(f)})),
         );
-        let levels: Vec<Value> = (0..LEVELS)
-            .map(|i| {
-                json!({"label": i.to_string(), "description": format!("Level {i} on a scale from 0 to {}", LEVELS - 1)})
-            })
-            .collect();
+        let mut question = json!({"name": q.name, "type": q.kind.name(), "instructions": q.instructions});
+        if let Kind::Score(levels) = q.kind {
+            let levels: Vec<Value> = (0..levels)
+                .map(|i| {
+                    json!({"label": i.to_string(), "description": format!("Level {i} on a scale from 0 to {}", levels - 1)})
+                })
+                .collect();
+            question["levels"] = json!(levels);
+        }
         json!({
             "model": "gpt-6-luna",
             "input": [{"role": "user", "content": parts}],
-            "questions": [{"name": RISK, "type": "score", "instructions": RISK_INSTRUCTIONS, "levels": levels}],
+            "questions": [question],
         })
     }
 }
@@ -304,7 +426,7 @@ impl Decider for OpenAiDecisions {
         "openai:gpt-6-luna".into()
     }
 
-    fn risk(&self, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
+    fn answer(&self, q: &Question, text: &str, images: &[Frame]) -> Result<Option<Value>, DecideError> {
         let key = self
             .key
             .clone()
@@ -316,7 +438,7 @@ impl Decider for OpenAiDecisions {
         ];
         let mut stream = match self
             .http
-            .post(&url, &headers, &OpenAiDecisions::body(text, images))
+            .post(&url, &headers, &OpenAiDecisions::body(q, text, images))
         {
             Ok(s) => s,
             Err(Failure::Status(code, _)) => {
@@ -339,7 +461,7 @@ impl Decider for OpenAiDecisions {
         let rows = parsed
             .get("answers")
             .ok_or_else(|| DecideError::Failed("KeyError: 'answers'".into()))?;
-        risk_row(rows).map(Some)
+        answer_row(q, rows).map(Some)
     }
 }
 

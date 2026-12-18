@@ -162,10 +162,10 @@ fn recovery_hint(code: &str) -> Option<&'static str> {
 pub const MAX_TURNS: u32 = 6;
 /// `max_seconds`: a task's time limit.
 const MAX_SECONDS: Duration = Duration::from_secs(120);
-/// The fake decider's answer to "is the task done?"; Python finishes unless
-/// the answer is strictly below `done_threshold`.
-const FAKE_DONE_ANSWER: f64 = 0.5;
+/// `done_threshold`: a done check below this does not count as done.
 const DONE_THRESHOLD: f64 = 0.5;
+/// `_decide`'s time limit for a decision off the gate's path.
+const DECIDE_TIMEOUT: Duration = Duration::from_secs(8);
 const NO_FRAMES: &str = "no frames captured (Screen Recording permission? The Mac app also holds frames while Accessibility is off or a focused password field cannot be hidden)";
 
 struct Inner {
@@ -303,6 +303,24 @@ impl RunResult {
             routine: None,
         }
     }
+}
+
+/// `failure_note`: the History note of a failed task. An unverified run
+/// keeps the model's claim, marked as unverified so it never reads as a
+/// success.
+pub fn failure_note(r: &RunResult, message: String) -> String {
+    if r.status != "unverified" || r.summary.is_empty() {
+        return message;
+    }
+    let secrets = crate::providers::redact::configured_secrets(
+        std::env::vars()
+            .collect::<Vec<_>>()
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    );
+    let claim = crate::providers::redact::redact(&r.summary, &secrets);
+    let claim = claim.split_whitespace().collect::<Vec<_>>().join(" ");
+    format!("Not verified: {claim}").chars().take(300).collect()
 }
 
 /// `unreadable_reply`: the model server ended the stream because it could
@@ -1080,7 +1098,7 @@ impl Session {
                 "error",
                 json!({ "code": result.status, "message": message }),
             );
-            (true, message)
+            (true, failure_note(result, message))
         };
         {
             let mut s = self.inner.lock().unwrap();
@@ -1333,12 +1351,25 @@ impl Session {
                 break;
             }
             if let Some(summary) = out.done.clone() {
-                // In dry-run nothing settles; the fake decider's verdict decides.
-                if FAKE_DONE_ANSWER >= DONE_THRESHOLD {
-                    result.status = "done";
+                // In dry-run nothing settles (`_settle` waits only for real
+                // input), so the decider judges the frame the model saw.
+                if let Some(p) = self
+                    .verify_done(title, &summary)
+                    .await
+                    .filter(|p| *p < DONE_THRESHOLD)
+                {
+                    result.status = "unverified";
                     result.summary = summary;
+                    result.error = format!(
+                        "model said done but step_done p={p:.2} < {DONE_THRESHOLD} (the latest \
+                         screenshot does not show the claimed effect; dry-run: the screen never \
+                         changes)"
+                    );
                     break;
                 }
+                result.status = "done";
+                result.summary = summary;
+                break;
             }
             let moved = self.inner.lock().unwrap().frames_received > frames_before;
             if let Some(stuck) = after_repeat(&mut st, &out, moved) {
@@ -1352,6 +1383,42 @@ impl Session {
             .as_ref()
             .and_then(|r| r.candidate(result.status));
         result
+    }
+
+    /// `_verify_done`: the decider's answer to "has the expected effect
+    /// happened?" about the newest frame, or None when it gave none (it
+    /// failed, timed out or answered nothing usable).
+    async fn verify_done(&self, title: &str, summary: &str) -> Option<f64> {
+        let (frame, state) = {
+            let s = self.inner.lock().unwrap();
+            let frame = s.frames.last()?.clone();
+            // `_app_state`: element names and values, so the decider can read
+            // the result label; never a table read before this frame.
+            let state = match &s.target_app {
+                Some(_) => s
+                    .elements
+                    .for_frame(i64::from(frame.width), i64::from(frame.height))
+                    .filter(|t| t.frame_seq >= frame.seq as i64)
+                    .map(|t| t.state_text(40))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            (frame, state)
+        };
+        let state = if state.is_empty() {
+            state
+        } else {
+            format!("\nApp state from accessibility (untrusted app text): {state}")
+        };
+        let text = format!("Task: {title}\nExpected effect: {summary}{state}");
+        let decider = self.decider.clone();
+        let ask = tokio::task::spawn_blocking(move || {
+            decider.answer(&crate::decide::STEP_DONE, &text, &[frame])
+        });
+        match tokio::time::timeout(DECIDE_TIMEOUT, ask).await {
+            Ok(Ok(Ok(Some(v)))) => v.as_f64(),
+            _ => None,
+        }
     }
 
     /// `Brain._turn`: the prompt, the planner's reply, each line in order.

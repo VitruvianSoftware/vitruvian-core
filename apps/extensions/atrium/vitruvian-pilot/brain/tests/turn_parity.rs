@@ -95,7 +95,7 @@ fn scenarios() -> Vec<(String, Value)> {
         .collect();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     assert!(
-        out.len() >= 141,
+        out.len() >= 149,
         "the recorded scenarios are missing: {}",
         dir.display()
     );
@@ -351,7 +351,13 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
     let escape_at = f["scenario"]["escape_at"].as_u64();
 
     let (tx, mut rx) = mpsc::unbounded_channel();
-    // The safety gate's decider, as the recording's session had it.
+    // The decider (the safety gate's and the done check's), as the
+    // recording's session had it: Freefall's fake answers as the scenario
+    // set them (`FREEFALL_FAKE_ANSWERS`), unless it used the offline one.
+    let fake = Arc::new(match f["scenario"]["decider_answers"].as_object() {
+        Some(answers) => pilot_brain::decide::Fake::answering(answers),
+        None => pilot_brain::decide::Fake::default(),
+    });
     let s = match f["scenario"]["decider"].as_str() {
         Some("local") => Session::with_decider(
             planner.clone(),
@@ -359,7 +365,7 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
             "local",
             tx,
         ),
-        _ => Session::new(planner.clone(), tx),
+        _ => Session::with_decider(planner.clone(), fake.clone(), "fake", tx),
     };
     // The session's own data folder, with the per-app notes file the
     // recording's session had (none for older recordings).
@@ -533,6 +539,16 @@ async fn replay(name: &str, f: &Value, planner: Arc<dyn Planner>, provider: Opti
         extra.is_err(),
         "{name}: an event the Python brain did not send: {extra:?}"
     );
+    // The done checks asked, word for word (recordings that keep them).
+    if let Some(python) = f["decisions"].as_array() {
+        let rust: Vec<Value> = fake
+            .asked()
+            .into_iter()
+            .filter(|a| a.question == pilot_brain::decide::STEP_DONE.name)
+            .map(|a| json!({"questions": [a.question], "text": a.text, "images": a.images}))
+            .collect();
+        assert_eq!(&rust, python, "{name}: the done checks asked");
+    }
 }
 
 /// The model calls a session made against Python's: every message, and
